@@ -101,9 +101,27 @@ pub fn map(done: &RunDone) -> (EngineOutcome, Vec<EngineEvent>) {
         .as_ref()
         .map_or(ErrorKind::Unknown, HostError::effective_kind);
     let failed = |reason: Option<Reason>| {
+        let raw_message = sentence(reason, done.error.as_ref());
+        let retry_info = hint.and_then(retry);
+        let is_network = crate::agents::driver::diagnostics::is_network_failure(&raw_message)
+            || (kind == ErrorKind::Network
+                && retry_info
+                    .as_ref()
+                    .is_some_and(|info| info.why == RetryWhy::Network));
+        let (message, retry) = if is_network {
+            (
+                crate::agents::driver::diagnostics::network_failure_message(&raw_message),
+                Some(retry_info.unwrap_or(RetryInfo {
+                    after_ms: None,
+                    why: RetryWhy::Network,
+                })),
+            )
+        } else {
+            (raw_message, retry_info)
+        };
         EngineOutcome::FailedWith(Failure {
-            message: sentence(reason, done.error.as_ref()),
-            retry: hint.and_then(retry),
+            message,
+            retry,
             disposition: disposition(done.disposition.as_deref()),
             code: None,
         })

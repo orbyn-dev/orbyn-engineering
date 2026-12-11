@@ -14,6 +14,8 @@ import { TimelineThread } from "./timelineThread";
 
 const NO_REPLY = "No reply: the engine finished without answering. Send your message again.";
 const LOST = "The engine lost this conversation.";
+const NETWORK_FAILURE =
+  "Could not reach the model provider (connection refused). Check your connection and send your message again.";
 
 const wire = (seq: number, event: AgUiEvent): WireThreadEvent => ({
   seq,
@@ -153,6 +155,14 @@ it("thread-run-session-lost, thread-run-session-lost-narrow: the run card says R
   expectRunFailed(LOST);
 });
 
+it("offers 1-click Resend on a network/transport failure and drops the error-code pill and duplicate Retry", async () => {
+  const user = userEvent.setup();
+  const run = vi.spyOn(api, "startRun").mockResolvedValue({} as never);
+  expectRunFailed(NETWORK_FAILURE);
+  await user.click(screen.getByRole("button", { name: "Resend" }));
+  expect(run).toHaveBeenCalledExactlyOnceWith("t", "Find out why login sends people back to /home.");
+});
+
 it("x-side-error: a failed side question says Couldn’t answer with the service's words and a Retry that asks it again", async () => {
   const user = userEvent.setup();
   const run = vi.spyOn(api, "startRun").mockResolvedValue({} as never);
@@ -174,4 +184,26 @@ it("x-side-error: a failed side question says Couldn’t answer with the service
   await user.click(within(notice).getByRole("button", { name: "Retry" }));
   expect(run).toHaveBeenCalledExactlyOnceWith("t", "Find out why login sends people back to /home.");
   useWorkspace.setState({ threads: {} });
+});
+
+it("Resend skips <crew-bot-results> wake prompts and resends the human prompt", async () => {
+  const user = userEvent.setup();
+  const run = vi.spyOn(api, "startRun").mockResolvedValue({} as never);
+  const log = applyEvents("t", emptyLog, [
+    ...prompt,
+    wire(4, { type: "TEXT_MESSAGE_START", messageId: "w1", role: "user" }),
+    wire(5, {
+      type: "TEXT_MESSAGE_CONTENT",
+      messageId: "w1",
+      delta: '<crew-bot-results trust="data"><bot id="review">Done</bot></crew-bot-results>',
+    }),
+    wire(6, { type: "TEXT_MESSAGE_END", messageId: "w1" }),
+    wire(9, { type: "RUN_ERROR", message: NO_REPLY, code: "engine_failed" }),
+  ]);
+  useThreadLogs.setState({ logs: { t: log } });
+  const failure = log.items.findLast((item) => item.kind === "notice");
+  if (!failure) throw new Error("no failure item");
+  view(failure);
+  await user.click(screen.getByRole("button", { name: "Resend" }));
+  expect(run).toHaveBeenCalledExactlyOnceWith("t", "Find out why login sends people back to /home.");
 });
