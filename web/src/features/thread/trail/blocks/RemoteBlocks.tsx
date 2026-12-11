@@ -1,5 +1,5 @@
 import { Globe, GitFork, Link2, Plug } from "lucide-react";
-import { argEntries, callLabel, plain, subagentTask, isWebAddress, hostOf } from "../../toolCalls";
+import { DROPPED_OUTPUT_LABEL, argEntries, callLabel, isDroppedOutputNotice, plain, subagentTask, isWebAddress, hostOf } from "../../toolCalls";
 import { BlockHead, Kvs } from "./BlockParts";
 import { InspectItem } from "./InspectItem";
 import type { BlockContext } from "./types";
@@ -7,11 +7,18 @@ import type { BlockContext } from "./types";
 /** A fetched page. */
 export function fetchBlock({ item, body, out, showInBrowser, timing }: BlockContext) {
   const url = typeof body.url === "string" ? body.url : null;
+  const dropped = isDroppedOutputNotice(out);
   return (
     <div className="cb">
       <BlockHead lead={<Globe size={14} />}>{url ? hostOf(url) : "Page"}</BlockHead>
       {url ? <Kvs rows={[["URL", url]]} /> : null}
-      {out ? <div className="co sans">{plain(out)}</div> : null}
+      {dropped ? (
+        <div className="co mute tool-empty" data-find-skip>
+          {DROPPED_OUTPUT_LABEL}
+        </div>
+      ) : out ? (
+        <div className="co sans">{plain(out)}</div>
+      ) : null}
       <div className="cf">
         {timing()}
         {url ? (
@@ -38,13 +45,20 @@ export function fetchBlock({ item, body, out, showInBrowser, timing }: BlockCont
 export function mcpBlock({ item, cwd, out, timing }: BlockContext) {
   const label = callLabel(item, cwd);
   const rows = argEntries(item);
+  const dropped = isDroppedOutputNotice(out);
   return (
     <div className="cb">
       <BlockHead lead={<Plug size={14} />}>
         {label.verb} · {label.object}
       </BlockHead>
       {rows.length ? <Kvs rows={rows} /> : null}
-      {out ? <div className="co sans">{plain(out)}</div> : null}
+      {dropped ? (
+        <div className="co mute tool-empty" data-find-skip>
+          {DROPPED_OUTPUT_LABEL}
+        </div>
+      ) : out ? (
+        <div className="co sans">{plain(out)}</div>
+      ) : null}
       <div className="cf">
         {timing()}
         <InspectItem item={item} />
@@ -57,12 +71,18 @@ export function mcpBlock({ item, cwd, out, timing }: BlockContext) {
 export function subagentBlock({ item, cwd, body, out, timing }: BlockContext) {
   const rows: [string, string][] = [];
   const task = subagentTask(body) ?? "";
+  const dropped = isDroppedOutputNotice(out);
   if (task) rows.push(["Task", task]);
-  if (out) rows.push(["Result", plain(out)]);
+  if (out && !dropped) rows.push(["Result", plain(out)]);
   return (
     <div className="cb">
       <BlockHead lead={<GitFork size={14} />}>{callLabel(item, cwd).object ?? "Subagent"}</BlockHead>
       {rows.length ? <Kvs rows={rows} /> : null}
+      {dropped ? (
+        <div className="co mute tool-empty" data-find-skip>
+          {DROPPED_OUTPUT_LABEL}
+        </div>
+      ) : null}
       <div className="cf">
         {timing()}
         <InspectItem item={item} />
