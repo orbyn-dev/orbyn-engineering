@@ -2966,6 +2966,10 @@ mod tests {
         config.crew_preview = true;
         config.approval_timeout = Duration::from_millis(80);
         let core = Arc::new(Core::open(config).unwrap());
+        core.gate
+            .bind_review(Arc::new(crate::crew::GateReview(Arc::downgrade(&core))));
+        core.gate
+            .bind_lease(Arc::new(crate::crew::LeaseGuard(Arc::downgrade(&core))));
         let project = core
             .store
             .add_project(NewProject {
