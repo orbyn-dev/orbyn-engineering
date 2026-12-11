@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
 import type { EngineModels, EngineStatus, ModelInfo } from "../../../api/types";
 import { useUi } from "../../../product/state/ui";
-import type { HomeBotRole as BotRole } from "./botRole";
+import type { CustomBotRole } from "./botRole";
 import {
   getCrewSettings,
   getProjectCrewProfile,
@@ -12,6 +12,7 @@ import {
 } from "./crewChannelApi";
 import {
   DEFAULT_CREW_MODEL,
+  buildCustomCrewRole,
   defaultEffortForModel,
   effortOptionsForModel,
   fromWireGlobalSettings,
@@ -235,8 +236,8 @@ export function buildProposedProfile(
   installedEngines?: readonly EngineProbeInput[],
   modelsByEngine?: Record<string, EngineModels>,
 ): ProjectCrewProfile {
-  const baseRoles =
-    current && !current.useGlobalDefaults ? current.roles : global.roles;
+  const hasOverride = Boolean(current && !current.useGlobalDefaults);
+  const baseRoles = hasOverride && current ? current.roles : global.roles;
   const base =
     current ?? buildDefaultProjectProfile(projectId, global, "proposed");
   const installed = installedProvidersOf(installedEngines);
@@ -275,7 +276,9 @@ export function buildProposedProfile(
     projectId,
     status: "proposed",
     useGlobalDefaults: false,
-    maxParallelBots: Math.min(8, Math.max(1, base.maxParallelBots)),
+    maxParallelBots: Math.min(8, Math.max(1, hasOverride ? base.maxParallelBots : global.maxParallelBots)),
+    turnLimit: hasOverride ? base.turnLimit : global.turnLimit,
+    worktreeCleanup: hasOverride ? base.worktreeCleanup : global.worktreeCleanup,
     checks: [...base.checks],
     roles,
   };
@@ -321,7 +324,7 @@ export interface CrewProfileStoreState {
   hydrateProject(projectId: string, signal?: AbortSignal): Promise<ProjectCrewProfile>;
   setGlobal(patch: Partial<CrewGlobalDefaults>): void;
   updateGlobalRole(id: string, patch: Partial<CrewRoleConfig>): void;
-  addGlobalRole(): void;
+  addGlobalRole(role?: CustomBotRole): void;
   removeGlobalRole(id: string): void;
   getProjectProfile(projectId: string): ProjectCrewProfile;
   saveProjectProfile(projectId: string, profile: Partial<ProjectCrewProfile>): void;
@@ -333,8 +336,6 @@ export interface CrewProfileStoreState {
     modelsByEngine?: Record<string, EngineModels>,
   ): ProjectCrewProfile;
 }
-
-const ROLE_CYCLE: readonly BotRole[] = ["build", "review", "research", "chief"];
 
 let globalSeq = 0;
 const projectSeq = new Map<string, number>();
@@ -447,23 +448,17 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
         if (nextGlobal) syncGlobal(nextGlobal, (reconciled) => set({ global: reconciled }));
       },
 
-      addGlobalRole() {
+      addGlobalRole(role = "build") {
         let nextGlobal: CrewGlobalDefaults | null = null;
         set((state) => {
           const existing = state.global.roles;
-          const index = existing.length + 1;
-          const botRole = ROLE_CYCLE[(index - 1) % ROLE_CYCLE.length] ?? "build";
-          const next: CrewRoleConfig = {
-            id: `role-${Date.now()}-${index}`,
-            role: botRole,
-            name: `Specialist ${index}`,
-            responsibility: "Handles focused project tasks",
-            provider: "Claude SDK",
-            model: DEFAULT_CREW_MODEL,
-            effort: "Default",
-            isolatedWorktree: botRole === "build",
-            enabled: true,
-          };
+          const next = buildCustomCrewRole(
+            role,
+            existing,
+            "Claude SDK",
+            DEFAULT_CREW_MODEL,
+            "Default",
+          );
           nextGlobal = { ...state.global, roles: [...existing, next] };
           return { global: nextGlobal };
         });
