@@ -45,8 +45,19 @@ const turnPromptsCache = new WeakMap<readonly ThreadItem[], MinimapItem[]>();
 const indexByKeyCache = new WeakMap<readonly TimelineEntry[], Map<string, number>>();
 const entryKeysCache = new WeakMap<readonly TimelineEntry[], string[]>();
 
-function isBareCompactItem(item: ThreadItem): boolean {
-  return item.kind === "message" && item.role === "user" && isBareCompactPrompt(item.text, item.attachments?.length ?? 0);
+const CREW_WAKE_PROMPT_RE = /^\s*<crew-bot-results\b[^>]*\btrust="data"[^>]*>/i;
+
+/** True when `text` is an internal Chief-of-Staff auto-wake note rather than a human turn. */
+export function isCrewWakePrompt(text: string): boolean {
+  return CREW_WAKE_PROMPT_RE.test(text);
+}
+
+function isOmittedInternalPrompt(item: ThreadItem): boolean {
+  if (item.kind !== "message" || item.role !== "user") return false;
+  return (
+    isBareCompactPrompt(item.text, item.attachments?.length ?? 0)
+    || isCrewWakePrompt(item.text)
+  );
 }
 
 function cachedTurnPrompts(items: readonly ThreadItem[]): MinimapItem[] {
@@ -55,7 +66,7 @@ function cachedTurnPrompts(items: readonly ThreadItem[]): MinimapItem[] {
   const out: MinimapItem[] = [];
   for (const item of items) {
     if (item.kind === "message" && item.role === "user") {
-      if (!isBareCompactPrompt(item.text, item.attachments?.length ?? 0)) {
+      if (!isOmittedInternalPrompt(item)) {
         out.push({ key: item.key, text: item.text, kind: "you" });
       }
     } else if (item.kind === "notice" && item.tone === "error") out.push({ key: item.key, text: item.text, kind: "failed" });
@@ -89,11 +100,11 @@ export function withLocalPrompts(
   items: readonly ThreadItem[],
   prompts: readonly LocalPrompt[],
 ): readonly ThreadItem[] {
-  const hasBareCompact = items.some(isBareCompactItem);
-  let merged = hasBareCompact ? items.filter((item) => !isBareCompactItem(item)) : items;
+  const hasOmitted = items.some(isOmittedInternalPrompt);
+  let merged = hasOmitted ? items.filter((item) => !isOmittedInternalPrompt(item)) : items;
   if (prompts.length === 0) return merged;
   for (const prompt of prompts) {
-    if (isBareCompactPrompt(prompt.text)) continue;
+    if (isBareCompactPrompt(prompt.text) || isCrewWakePrompt(prompt.text)) continue;
     const echoed = merged.some(
       (item) => item.kind === "message" && item.role === "user" && item.runId === prompt.runId,
     );

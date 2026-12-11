@@ -60,6 +60,7 @@ import { ThreadEngineMarks } from "./ThreadEngineMarks";
 import { CrewSummaryCard } from "../crew";
 import type { DelegatedBotSummary } from "../../generated/DelegatedBotSummary";
 import { ThreadBotStrip } from "./crew/ThreadBotStrip";
+import { botStatusLabelOf, isDelegatedBotLive } from "./crew/botMapping";
 import { ThreadDelegationCard } from "./crew/ThreadDelegationCard";
 import { useThreadBotPanelTabs } from "./crew/useThreadBotPanelTabs";
 import { useThreadCrewChannel } from "./crew/useThreadCrewChannel";
@@ -192,12 +193,30 @@ function GoalLine({ thread, canPause }: { thread: Thread; canPause: boolean }) {
   );
 }
 
-function RunStatusLine({ thread }: { thread: Thread }) {
+function RunStatusLine({
+  thread,
+  activeBots = [],
+}: {
+  thread: Thread;
+  activeBots?: readonly DelegatedBotSummary[];
+}) {
   const state = threadRunState(thread);
   const active = thread.active_run;
   const log = useThreadLogs((store) => store.logs[thread.id]);
   const tools = useMemo(() => (active ? runningTools(log?.items ?? []) : []), [log, active]);
   const putThread = useWorkspace((store) => store.putThread);
+
+  if (!active && activeBots.length > 0) {
+    const label = activeBots.length === 1 ? "1 bot working" : `${activeBots.length} bots working`;
+    const detail = activeBots.map((bot) => `${bot.bot_name} (${botStatusLabelOf(bot)})`).join(", ");
+    return (
+      <div className="thread-state run-status-row" role="status">
+        <Loader2 size={14} className="spin" aria-hidden />
+        <span className="run-status">{label}</span>
+        <span className="run-status-detail">{detail}</span>
+      </div>
+    );
+  }
 
   if (!state) return <div className="thread-state" role="status" />;
   if (!active) {
@@ -479,25 +498,28 @@ export function ThreadView({ id }: { id: string }) {
             <Transcript
               activeRunId={thread.active_run?.id ?? null}
               threadId={id}
-              active={thread.active_run !== null}
+              active={thread.active_run !== null || crewChannel.bots.some(isDelegatedBotLive)}
               readUpTo={lastVisit}
               header={
                 <>
                   <EarlierMessages threadId={id} imported={thread.imported_at !== undefined} />
                   <LedgerPin threadId={id} />
                   <CrewSummaryCard key={thread.id} thread={thread} />
+                </>
+              }
+              footer={
+                <>
                   <ThreadDelegationCard
                     bots={crewChannel.bots}
                     onSelectBot={botPanelTabs.openBotTab}
                   />
+                  <GoalLine thread={thread} canPause={engine?.capabilities.goal_control === true} />
+                  <RunStatusLine
+                    thread={thread}
+                    activeBots={crewChannel.bots.filter(isDelegatedBotLive)}
+                  />
                 </>
               }
-                footer={
-                  <>
-                    <GoalLine thread={thread} canPause={engine?.capabilities.goal_control === true} />
-                    <RunStatusLine thread={thread} />
-                  </>
-                }
             />
           )}
           <ImportedThreadMarker thread={thread} />

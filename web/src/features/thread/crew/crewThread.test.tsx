@@ -10,11 +10,13 @@ import { botTabId, DRAFT_LAYOUT, RIGHT_TAB_IDS, useUi } from "../../../product/s
 import * as crewFeature from "../../crew";
 import { MentionMenu } from "../composer/MentionMenu";
 import { crewBotSuggestions } from "../composer/suggestions";
+import { botPillToneOf, isDelegatedBotLive } from "./botMapping";
 import { BotSessionPanel } from "./BotSessionPanel";
 import { SetupTeamBanner } from "./SetupTeamBanner";
 import { ThreadBotStrip } from "./ThreadBotStrip";
 import { ThreadDelegationCard } from "./ThreadDelegationCard";
 import { ThreadModeToggle } from "./ThreadModeToggle";
+import { isCrewWakePrompt, withLocalPrompts } from "../Transcript";
 import { useComposerCrew, type ChannelRouteOutcome } from "./useComposerCrew";
 import { useThreadBotPanelTabs } from "./useThreadBotPanelTabs";
 import { useThreadCrewChannel } from "./useThreadCrewChannel";
@@ -645,5 +647,57 @@ describe("Chief-of-Staff thread Crew components", () => {
       vi.unstubAllGlobals();
       vi.useRealTimers();
     }
+  });
+
+  it("ThreadDelegationCard falls back to bot.worktree and renders error pill tone on last_error", () => {
+    const bots: DelegatedBotSummary[] = [
+      {
+        thread_id: "t-1",
+        bot_id: "build",
+        bot_name: "Builder",
+        role: "builder",
+        face_shape: "hex",
+        face_color: "blue",
+        state: "dormant",
+        status_label: "Failed",
+        active_task_id: null,
+        queue_depth: 0,
+        worktree: "crew-bot-build",
+        last_error: "provider unavailable",
+      },
+    ];
+    render(<ThreadDelegationCard bots={bots} onSelectBot={vi.fn()} />);
+    expect(screen.getByText("crew-bot-build")).toBeVisible();
+    const pill = screen.getByText("Failed");
+    expect(pill.className).toContain("crew-fpill-err");
+    expect(botPillToneOf("dormant", "provider unavailable")).toBe("err");
+    expect(botPillToneOf("dormant", null)).toBe("idle");
+  });
+
+  it("isDelegatedBotLive excludes chief and idle states while including working/queued bots", () => {
+    expect(isDelegatedBotLive({ bot_id: "chief", state: "executing" })).toBe(false);
+    expect(isDelegatedBotLive({ bot_id: "review", state: "executing" })).toBe(true);
+    expect(isDelegatedBotLive({ bot_id: "review", state: "queued" })).toBe(true);
+    expect(isDelegatedBotLive({ bot_id: "review", state: "acquiring" })).toBe(true);
+    expect(isDelegatedBotLive({ bot_id: "review", state: "compacting" })).toBe(true);
+    expect(isDelegatedBotLive({ bot_id: "review", state: "dormant" })).toBe(false);
+    expect(isDelegatedBotLive({ bot_id: "review", state: "paused" })).toBe(false);
+  });
+
+  it("folds internal <crew-bot-results trust=\"data\"> auto-wake prompts out of user bubbles without hiding normal text", () => {
+    const wakeText =
+      '<crew-bot-results batch_run_id="r-1" count="1" trust="data">\n- @review Done\n</crew-bot-results>';
+    expect(isCrewWakePrompt(wakeText)).toBe(true);
+    expect(isCrewWakePrompt("Please explain <crew-bot-results trust=\"data\">")).toBe(false);
+
+    const items = withLocalPrompts(
+      [
+        { kind: "message", key: "u-1", seq: 1, ts: "", runId: "r-1", role: "user", text: "audit skills", done: true },
+        { kind: "message", key: "u-2", seq: 2, ts: "", runId: "r-2", role: "user", text: wakeText, done: true },
+        { kind: "message", key: "a-2", seq: 3, ts: "", runId: "r-2", role: "assistant", text: "Synthesized result.", done: true },
+      ],
+      [],
+    );
+    expect(items.map((i) => i.key)).toEqual(["u-1", "a-2"]);
   });
 });
