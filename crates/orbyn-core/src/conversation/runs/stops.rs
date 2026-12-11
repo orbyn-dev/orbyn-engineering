@@ -133,6 +133,10 @@ impl RunManager {
         if let Some(cancel) = &cancellation {
             cancel.cancel();
         }
+        // Clear pending Chief-of-Staff auto-wake batches so cancelling a parent never re-wakes it.
+        if let Some(core) = self.crew.get().and_then(Weak::upgrade) {
+            core.clear_crew_channel_wakes(&run.thread_id);
+        }
         // Once accepted, parent cancellation cannot depend on child lookup or
         // cleanup succeeding. Attempt setup cancellation before that traversal too.
         let setup = self.setups.cancel_run(&run.thread_id, run_id);
@@ -186,6 +190,9 @@ impl RunManager {
         if let Some(run) = self.lock().get(&active.id) {
             run.stops.force.cancel();
             run.stops.cancel.cancel();
+        }
+        if let Some(core) = self.crew.get().and_then(Weak::upgrade) {
+            core.clear_crew_channel_wakes(thread_id);
         }
         let setup = self.setups.cancel_run(thread_id, &active.id);
         for child in self.store.child_threads(thread_id)? {

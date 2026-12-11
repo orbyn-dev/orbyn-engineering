@@ -18,6 +18,7 @@ use orbyn_contracts::{
 };
 use serde_json::{Value, json};
 
+use super::channel_wake::{BotWakeOutcome, ChannelWakeCoordinator, DEFAULT_MAX_CONSECUTIVE_WAKES};
 use super::guard::{redact, refuse_secret};
 use super::profile::{
     ProjectCrewStore, ResolvedBotModel, bot_effort_wire, custom_models_for_engine,
@@ -59,6 +60,7 @@ pub(crate) struct ActiveChannelBotRun {
 pub(crate) struct ChannelRunRegistry {
     pub active_by_child: HashMap<String, ActiveChannelBotRun>,
     pub persistent_child: HashMap<(String, String), String>,
+    pub wake: ChannelWakeCoordinator,
 }
 
 /// Computes the child bot thread's effective [`PermissionMode`] from its parent thread's
@@ -860,6 +862,18 @@ impl Core {
                     None,
                     Some(&scrubbed),
                 );
+                self.record_cos_wake_outcome(
+                    &thread_id,
+                    project_id,
+                    BotWakeOutcome {
+                        bot_id: bot_id.clone(),
+                        bot_name: bot_cfg.name.clone(),
+                        task_id: item.task_id.clone(),
+                        status: "Failed".to_owned(),
+                        summary: None,
+                        error: Some(scrubbed),
+                    },
+                );
                 if should_rekick {
                     self.kick_channel_drain(project_id.to_owned());
                 }
@@ -975,6 +989,18 @@ impl Core {
             "Failed",
             None,
             Some(&scrubbed),
+        );
+        self.record_cos_wake_outcome(
+            thread_id,
+            project_id,
+            BotWakeOutcome {
+                bot_id: bot_id.to_owned(),
+                bot_name: bot_name.to_owned(),
+                task_id: task_id.to_owned(),
+                status: "Failed".to_owned(),
+                summary: None,
+                error: Some(scrubbed),
+            },
         );
         if should_rekick {
             self.kick_channel_drain(project_id.to_owned());
@@ -1153,6 +1179,7 @@ impl Core {
             reg.active_by_child.remove(child_thread_id)
         };
         let Some(active) = active else {
+            self.crew_parent_run_ended(child_thread_id, run_id);
             return;
         };
 
@@ -1238,7 +1265,96 @@ impl Core {
             summary.as_deref(),
             error.as_deref(),
         );
+        self.record_cos_wake_outcome(
+            &active.parent_thread_id,
+            &active.project_id,
+            BotWakeOutcome {
+                bot_id: active.bot_id.clone(),
+                bot_name: active.bot_name.clone(),
+                task_id: active.task_id.clone(),
+                status: status_label,
+                summary,
+                error,
+            },
+        );
         self.kick_channel_drain(active.project_id);
+    }
+
+    fn max_consecutive_wakes_for_project(&self, project_id: &str) -> u32 {
+        ProjectCrewStore::new(self.store.clone())
+            .profile(project_id)
+            .ok()
+            .map(|p| p.turn_budget)
+            .filter(|b| *b > 0)
+            .unwrap_or(DEFAULT_MAX_CONSECUTIVE_WAKES)
+    }
+
+    fn enqueue_cos_wake_if_ready(
+        self: &Arc<Self>,
+        parent_thread_id: &str,
+        wake_prompt: Option<String>,
+    ) {
+        let Some(prompt) = wake_prompt else {
+            return;
+        };
+        if let Err(err) = self.runs.enqueue_crew_note(parent_thread_id, &prompt, &[]) {
+            tracing::warn!(
+                %err,
+                parent = %parent_thread_id,
+                "could not enqueue Chief of Staff auto-wake note"
+            );
+        }
+    }
+
+    fn record_cos_wake_outcome(
+        self: &Arc<Self>,
+        parent_thread_id: &str,
+        project_id: &str,
+        outcome: BotWakeOutcome,
+    ) {
+        let cap = self.max_consecutive_wakes_for_project(project_id);
+        let wake_prompt = {
+            let mut reg = self
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            reg.wake.on_bot_settled(parent_thread_id, outcome, cap)
+        };
+        self.enqueue_cos_wake_if_ready(parent_thread_id, wake_prompt);
+    }
+
+    fn crew_parent_run_ended(self: &Arc<Self>, thread_id: &str, run_id: &str) {
+        let Ok(thread) = self.store.thread(thread_id) else {
+            return;
+        };
+        let state = self.store.run(run_id).map_or(RunState::Failed, |r| r.state);
+        let cap = self.max_consecutive_wakes_for_project(&thread.project_id);
+        let wake_prompt = {
+            let mut reg = self
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            reg.wake.on_parent_run_ended(thread_id, run_id, state, cap)
+        };
+        self.enqueue_cos_wake_if_ready(thread_id, wake_prompt);
+    }
+
+    /// Clears pending Chief-of-Staff auto-wake batches when the parent thread is stopped/cancelled.
+    pub(crate) fn clear_crew_channel_wakes(&self, thread_id: &str) {
+        let mut reg = self
+            .crew_channel_runs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        reg.wake.clear_thread(thread_id);
+    }
+
+    /// Resets the consecutive auto-wake counter when a human sends a new message on `thread_id`.
+    pub(crate) fn note_crew_human_message(&self, thread_id: &str) {
+        let mut reg = self
+            .crew_channel_runs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        reg.wake.on_human_message(thread_id);
     }
 
     /// Implements the `crew_delegate` MCP tool for Chief of Staff (`depth = 0`) and bounded
@@ -1419,6 +1535,12 @@ impl Core {
             ),
         };
 
+        let register_batch = if matches!(origin, DelegationOrigin::ChiefOfStaff) {
+            batch_run_id.clone()
+        } else {
+            None
+        };
+
         self.runs.ensure_crew_bound(self);
         let (task_id, snap, _) = self
             .crew_channels
@@ -1433,6 +1555,14 @@ impl Core {
                 batch_run_id,
             )
             .map_err(|e| invalid(e.public_message()))?;
+        if let Some(batch_id) = register_batch {
+            let mut reg = self
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            reg.wake
+                .register_delegation(&target_parent_thread_id, &batch_id, &task_id);
+        }
         self.kick_channel_drain(thread.project_id.clone());
 
         Ok(json!({
@@ -2366,6 +2496,173 @@ mod tests {
         );
         let captured = recorded_efforts.lock().unwrap().clone();
         assert_eq!(captured, vec![Some("xhigh".to_owned()), None]);
+
+        core.runs.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn cos_delegation_wakes_parent_on_settlement_while_human_mention_does_not() {
+        use orbyn_contracts::{CrewGlobalSettings, DelegationOrigin, RunState, ThreadPostRequest};
+
+        let dir = TempDir::new();
+        let core = stub_core(&dir, Vec::new());
+
+        let project_dir = dir.path().join("project");
+        std::fs::create_dir_all(&project_dir).unwrap();
+        let project_path = project_dir.to_string_lossy().into_owned();
+        let project = core
+            .store
+            .add_project(NewProject {
+                path: &project_path,
+                name: "project",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        // Leave project untrusted so `drain_project_queues` deterministically fails in `fail_acquiring`
+        // without needing a live engine, exercising real settlement + wake queuing end to end.
+        let parent = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "chief".into(),
+                engine: "alpha".into(),
+                model: None,
+                cwd: project_path,
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+
+        let bot = test_bot(BotEffort::Medium);
+        let profile = core
+            .crew_save_project_profile(&project.id, test_profile(&project.id, bot.clone()))
+            .await
+            .unwrap();
+
+        // 1. Register a Chief-of-Staff delegation for parent run `run-cos-1`, let the bot fail
+        //    in `fail_acquiring`, then finish the parent run Completed -> wakes parent with `<crew-bot-results>`.
+        let (cos_task_id, _, _) = core
+            .crew_channels
+            .dispatch_bot_delegation_with_origin(
+                &parent.id,
+                &profile,
+                &bot,
+                "audit",
+                Vec::new(),
+                0,
+                DelegationOrigin::ChiefOfStaff,
+                Some("run-cos-1".to_owned()),
+            )
+            .unwrap();
+        {
+            let mut reg = core
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            reg.wake
+                .register_delegation(&parent.id, "run-cos-1", &cos_task_id);
+        }
+        core.drain_project_queues(&project.id).await;
+        wait_for_drained_failures(&core, &parent.id, 1).await;
+
+        // Bot finished before parent turn ended: no wake queued yet.
+        let parent_before = core.store.thread(&parent.id).unwrap();
+        assert!(
+            core.store.list_queue(&parent.id).unwrap().is_empty()
+                && parent_before.active_run.is_none()
+                && parent_before.last_run_state.is_none(),
+            "must not wake parent while its delegation turn is still running"
+        );
+
+        // Parent turn completes: wake prompt is enqueued via `enqueue_crew_note`.
+        let wake_prompt = {
+            let mut reg = core
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            reg.wake
+                .on_parent_run_ended(&parent.id, "run-cos-1", RunState::Completed, 20)
+        }
+        .expect("must emit wake prompt once parent completes");
+        core.enqueue_cos_wake_if_ready(&parent.id, Some(wake_prompt));
+
+        // Give drain a moment to admit or queue the crew_note run (StubDriver fails start_run,
+        // leaving a recorded run or queued entry with `<crew-bot-results`).
+        let mut saw_wake = false;
+        for _ in 0..100 {
+            let events = core.store.events_after(&parent.id, 0, 200).unwrap();
+            let queued = core.store.list_queue(&parent.id).unwrap();
+            let parent_after = core.store.thread(&parent.id).unwrap();
+            if queued
+                .iter()
+                .any(|m| m.prompt.contains("<crew-bot-results") && m.prompt.contains(&cos_task_id))
+                || events.iter().any(|row| {
+                    matches!(
+                        &row.event,
+                        AgUiEvent::TextMessageContent { delta, .. }
+                            if delta.contains("<crew-bot-results") && delta.contains(&cos_task_id)
+                    )
+                })
+                || parent_after.active_run.is_some()
+                || parent_after.last_run_state.is_some()
+            {
+                saw_wake = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(
+            saw_wake,
+            "Chief of Staff auto-wake was never enqueued/admitted"
+        );
+
+        // 2. Human @mention on a fresh thread never triggers any wake run.
+        let human_thread = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "human-mention".into(),
+                engine: "alpha".into(),
+                model: None,
+                cwd: project.path.clone(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+        let req = ThreadPostRequest {
+            project_id: project.id.clone(),
+            text: "@Builder fix".into(),
+            mode: Some(CrewThreadMode::Team),
+            run_solo_once: false,
+            estimated_files: None,
+            requires_new_test: false,
+            reply_to_task_id: None,
+            target_bot_id: None,
+        };
+        core.crew_channels
+            .post(
+                &human_thread.id,
+                &req,
+                &profile,
+                &CrewGlobalSettings::default(),
+            )
+            .unwrap();
+        core.drain_project_queues(&project.id).await;
+        wait_for_drained_failures(&core, &human_thread.id, 1).await;
+        let human_after = core.store.thread(&human_thread.id).unwrap();
+        assert!(core.store.list_queue(&human_thread.id).unwrap().is_empty());
+        assert!(
+            human_after.active_run.is_none() && human_after.last_run_state.is_none(),
+            "human @mention must never auto-wake the parent thread"
+        );
 
         core.runs.shutdown().await;
     }

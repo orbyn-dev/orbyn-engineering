@@ -20,6 +20,7 @@ pub mod changes;
 mod channel_api;
 pub mod channel_router;
 pub(crate) mod channel_runner;
+pub(crate) mod channel_wake;
 mod checks;
 mod classes;
 mod close_lead;
