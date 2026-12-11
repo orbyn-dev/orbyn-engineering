@@ -9,7 +9,6 @@ use serde_json::{Value, json};
 
 use crate::agents::driver::EngineEvent;
 
-const INTERRUPTED: &str = "Interrupted before a result.";
 const MAX_NOTIFY_MESSAGE_CHARS: usize = 500;
 const MAX_NOTIFY_TITLE_CHARS: usize = 120;
 
@@ -108,32 +107,15 @@ impl PiMapper {
         events
     }
 
-    /// What closes at the end of a run: open messages, every tool left open, then usage once.
+    /// What closes at the end of a run: open messages, every tool left open, then usage once. A tool
+    /// the engine never answered is closed and nothing else is claimed, as the Claude and ACP mappers
+    /// do: its row then reads `No result reported · ended without one` when the run ended normally
+    /// and `Outcome unknown · run interrupted` when it was stopped (C4 rows, #1701).
     pub(crate) fn finish(&mut self) -> Vec<EngineEvent> {
         let mut events = Vec::new();
         self.close_turn(&mut events);
         for call_id in std::mem::take(&mut self.tools) {
             self.completed.insert(call_id.clone());
-            events.push(
-                AgUiEvent::Custom {
-                    name: "tool.outcome".into(),
-                    value: json!({
-                        "toolCallId": call_id,
-                        "outcome": "failure",
-                        "interrupted": true,
-                    }),
-                }
-                .into(),
-            );
-            events.push(
-                AgUiEvent::ToolCallResult {
-                    message_id: format!("pi-tool-{call_id}"),
-                    tool_call_id: call_id.clone(),
-                    content: INTERRUPTED.into(),
-                    role: Some("tool".into()),
-                }
-                .into(),
-            );
             events.push(
                 AgUiEvent::ToolCallEnd {
                     tool_call_id: call_id,

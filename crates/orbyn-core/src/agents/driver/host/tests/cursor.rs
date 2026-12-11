@@ -308,7 +308,7 @@ async fn cursor_failed_tools_show_errors_stderr_and_exit_codes() {
 }
 
 #[tokio::test]
-async fn cursor_interrupt_mid_tool_reports_an_interrupted_result() {
+async fn cursor_interrupt_mid_tool_closes_the_call_without_a_result() {
     let Some(rig) = standin_family("cursor", &[], fast()) else {
         return;
     };
@@ -328,26 +328,30 @@ async fn cursor_interrupt_mid_tool_reports_an_interrupted_result() {
     started.handle.cancel.cancel();
     let (events, outcome) = started.outcome().await;
     assert_eq!(outcome, EngineOutcome::Cancelled);
-    let results = tool_results(&events);
-    assert!(
-        results
-            .iter()
-            .any(|(_, content)| content.contains("Interrupted before a result.")),
-        "{results:?}"
+    // A person stopping the run before the engine answered is not the call failing: the call is
+    // closed with no result and no outcome, and the timeline words it from the run's own outcome
+    // (`Outcome unknown · run interrupted`, C4 row c, #1701). This test previously pinned a made-up
+    // "Interrupted before a result." result and a failure outcome, which read as Failed.
+    assert_eq!(
+        tool_results(&events),
+        Vec::new(),
+        "no result is invented for a call nobody answered"
     );
-    assert!(
-        tool_outcomes(&events).contains(&("call-shell", "failure")),
-        "the interrupted tool is not a success"
+    assert_eq!(
+        tool_outcomes(&events),
+        Vec::new(),
+        "an unanswered call is not a failure"
     );
-    let result_at = events
-        .iter()
-        .position(|event| matches!(event, EngineEvent::Agui(AgUiEvent::ToolCallResult { .. })))
-        .expect("a result");
     let end_at = events
         .iter()
         .position(|event| matches!(event, EngineEvent::Agui(AgUiEvent::ToolCallEnd { .. })))
-        .expect("an end");
-    assert!(result_at < end_at, "the result precedes the end");
+        .expect("the open call still ends");
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, EngineEvent::Agui(AgUiEvent::ToolCallResult { .. }))),
+        "the call stays unanswered at the end at {end_at}"
+    );
     rig.pool.shutdown().await;
 }
 

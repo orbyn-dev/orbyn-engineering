@@ -40,6 +40,35 @@ fn fixture(name: &str) -> Vec<Value> {
     parse_updates(&text)
 }
 
+/// The `status` the recording's own `run.completed` frame ended that run with: `finished` for a run
+/// that ended normally, `cancelled` for one the person stopped. That word is the run's outcome, and
+/// it is what separates C4's two rows for a call the engine never answered.
+fn run_status(name: &str) -> String {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../engine-host/test/fixtures/cursor")
+        .join(format!("{name}.ndjson"));
+    let text = std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    let statuses: Vec<String> = text
+        .lines()
+        .map(|line| {
+            serde_json::from_str::<Value>(line)
+                .unwrap_or_else(|error| panic!("fixture line: {error}"))
+        })
+        .filter(|line| line.get("type").and_then(Value::as_str) == Some("emit_inbound"))
+        .filter_map(|line| line.get("frame").cloned())
+        .filter(|frame| frame.get("type").and_then(Value::as_str) == Some("run.completed"))
+        .filter_map(|frame| {
+            frame
+                .pointer("/result/status")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+        .collect();
+    assert_eq!(statuses.len(), 1, "{name} records one run end");
+    statuses.into_iter().next().unwrap_or_default()
+}
+
 fn replay(name: &str) -> Vec<EngineEvent> {
     let mut mapper = CursorMapper::default();
     let mut events = Vec::new();
@@ -585,6 +614,34 @@ fn subagent_replays_as_a_task_tool_call_and_keeps_inner_text_out() {
     assert_balanced(&events);
 }
 
+/// A call the engine never answered keeps its end and claims no result and no outcome. That is what
+/// the web reads as `No result reported · ended without one` when the run ended normally, and as
+/// `Outcome unknown · run interrupted` when the run was stopped (C4 per-call rows, #1701).
+fn assert_unanswered(events: &[EngineEvent], call_id: &str) {
+    let ended = events.iter().any(|event| {
+        matches!(event, EngineEvent::Agui(AgUiEvent::ToolCallEnd { tool_call_id }) if tool_call_id == call_id)
+    });
+    assert!(ended, "{call_id} keeps its end");
+    let results = events
+        .iter()
+        .filter(|event| {
+            matches!(event, EngineEvent::Agui(AgUiEvent::ToolCallResult { tool_call_id, .. }) if tool_call_id == call_id)
+        })
+        .count();
+    let outcomes = events
+        .iter()
+        .filter(|event| {
+            matches!(event, EngineEvent::Agui(AgUiEvent::Custom { name, value })
+                if name == "tool.outcome" && value["toolCallId"] == call_id)
+        })
+        .count();
+    assert_eq!(
+        (results, outcomes),
+        (0, 0),
+        "{call_id} reports no result and no outcome"
+    );
+}
+
 #[test]
 fn proposed_plan_replays_one_proposed_plan_message_and_its_tool_call() {
     let events = replay("proposed_plan");
@@ -636,12 +693,18 @@ fn proposed_plan_replays_one_proposed_plan_message_and_its_tool_call() {
             "tool.end:K6",
             "tool.outcome:K6:success",
             "tool.result:K6",
-            "tool.outcome:K4:failure",
-            "tool.result:K4",
+            // The glob call this run never answered: it ends with no result and no outcome, the
+            // C4 "No result reported · ended without one" row on a real recording. This replay used
+            // to pin `tool.outcome:K4:failure` and a made-up "Interrupted before a result." result,
+            // which showed the row as Failed (row b, #1701).
             "tool.end:K4",
             "usage:43322",
         ]
     );
+    assert_unanswered(&events, "tool_2fcd3afc-c41d-42ca-9978-6944952eba2");
+    // That run ended normally, so C4's row for the call above is `No result reported · ended
+    // without one` and not the interrupted wording (row b, #1701).
+    assert_eq!(run_status("proposed_plan"), "finished");
     let visible = text(&events);
     assert!(visible.starts_with(&fixture_text("proposed_plan")));
     let recorded = fixture("proposed_plan");
@@ -680,12 +743,17 @@ fn turn_interrupt_mid_tool_closes_the_shell_call_at_finish() {
             "text.end:T1",
             "tool.start:K1:shell",
             "tool.args:K1",
-            "tool.outcome:K1:failure",
-            "tool.result:K1",
+            // The shell call this run never answered: closed with no result and no outcome. This
+            // replay used to pin `tool.outcome:K1:failure` and a made-up "Interrupted before a
+            // result." result, which showed the row as Failed (row c, #1701).
             "tool.end:K1",
             "usage:79",
         ]
     );
+    assert_unanswered(&events, "tool_7f5e055b-d9f6-4146-8954-8a98139766d");
+    // The engine reported this run as cancelled, so the same unanswered shape reads C4's other row,
+    // `Outcome unknown · run interrupted`, rather than `No result reported · ended without one`.
+    assert_eq!(run_status("turn_interrupt_mid_tool"), "cancelled");
     assert_eq!(
         text(&events),
         "Running the command and waiting for it to finish.\n"

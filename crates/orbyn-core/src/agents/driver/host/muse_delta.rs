@@ -9,8 +9,6 @@ use serde_json::{Value, json};
 
 use crate::agents::driver::EngineEvent;
 
-const INTERRUPTED: &str = "Interrupted before a result.";
-
 /// What a Muse run sends, in item order. An item id names one message, so a repeated
 /// start or completion cannot open or close it twice.
 #[derive(Default)]
@@ -76,33 +74,16 @@ impl MuseMapper {
         events
     }
 
-    /// What closes at the end of a run: open messages, every tool left open, then usage once.
+    /// What closes at the end of a run: open messages, every tool left open, then usage once. A tool
+    /// the engine never answered is closed and nothing else is claimed, as the Claude and ACP mappers
+    /// do: its row then reads `No result reported · ended without one` when the run ended normally
+    /// and `Outcome unknown · run interrupted` when it was stopped (C4 rows, #1701).
     pub(crate) fn finish(&mut self) -> Vec<EngineEvent> {
         let mut events = Vec::new();
         self.close_text(&mut events);
         self.close_reasoning(&mut events);
         for (call_id, _) in std::mem::take(&mut self.tools) {
             self.completed.insert(call_id.clone());
-            events.push(
-                AgUiEvent::Custom {
-                    name: "tool.outcome".into(),
-                    value: json!({
-                        "toolCallId": call_id,
-                        "outcome": "failure",
-                        "interrupted": true,
-                    }),
-                }
-                .into(),
-            );
-            events.push(
-                AgUiEvent::ToolCallResult {
-                    message_id: format!("muse-tool-{call_id}"),
-                    tool_call_id: call_id.clone(),
-                    content: INTERRUPTED.into(),
-                    role: Some("tool".into()),
-                }
-                .into(),
-            );
             events.push(
                 AgUiEvent::ToolCallEnd {
                     tool_call_id: call_id,
@@ -529,7 +510,7 @@ mod tests {
     }
 
     #[test]
-    fn a_run_that_ends_mid_tool_marks_the_tool_interrupted_once() {
+    fn a_run_that_ends_mid_tool_closes_it_without_a_result() {
         let mut mapper = MuseMapper::default();
         let started = serde_json::json!({
             "method": "item/started",
@@ -542,9 +523,27 @@ mod tests {
             "a repeated start opens nothing"
         );
         let closing = mapper.finish();
+        // A call the engine never answered is closed and nothing else is claimed, as the Claude and
+        // ACP mappers already do: the timeline reads `No result reported · ended without one` on a
+        // run that ended normally and `Outcome unknown · run interrupted` on one that was stopped
+        // (C4 rows, #1701). It used to be reported as a failure with a made-up result.
+        assert_eq!(closing.len(), 1, "only the end is added: {closing:?}");
         assert_eq!(
             count(&closing, |e| matches!(e, AgUiEvent::ToolCallEnd { .. })),
             1
+        );
+        assert_eq!(
+            count(&closing, |e| matches!(e, AgUiEvent::ToolCallResult { .. })),
+            0,
+            "no result is invented for a call nobody answered"
+        );
+        assert_eq!(
+            count(
+                &closing,
+                |e| matches!(e, AgUiEvent::Custom { name, .. } if name == "tool.outcome")
+            ),
+            0,
+            "an unanswered call is not a failure"
         );
         assert!(
             mapper.finish().is_empty(),

@@ -34,9 +34,6 @@ const MAX_TEXT_CHARS: usize = 64 * 1024;
 /// The longest nested subagent text kept for one activity event, in characters.
 const MAX_SUBAGENT_CHARS: usize = 4 * 1024;
 
-/// What a person reads when a run ends while a tool is still open.
-const INTERRUPTED: &str = "Interrupted before a result.";
-
 /// One tool call that started and has not ended, in start order.
 struct OpenTool {
     id: String,
@@ -256,7 +253,7 @@ impl CursorMapper {
         self.close_turn(&mut events);
         for tool in std::mem::take(&mut self.tools) {
             self.completed.insert(tool.id.clone());
-            self.interrupted(&tool.id, &mut events);
+            self.unanswered(&tool.id, &mut events);
         }
         if let Some(usage) = self.usage_event() {
             events.push(usage);
@@ -401,29 +398,12 @@ impl CursorMapper {
         }
     }
 
-    /// A tool still open when the run ends has no result: say so before it ends, so the
-    /// timeline shows an interrupted change rather than a tool that silently succeeded.
-    fn interrupted(&mut self, call_id: &str, events: &mut Vec<EngineEvent>) {
-        events.push(
-            AgUiEvent::Custom {
-                name: "tool.outcome".into(),
-                value: json!({
-                    "toolCallId": call_id,
-                    "outcome": "failure",
-                    "interrupted": true,
-                }),
-            }
-            .into(),
-        );
-        events.push(
-            AgUiEvent::ToolCallResult {
-                message_id: format!("cursor-tool-{}", self.unique(call_id)),
-                tool_call_id: call_id.to_owned(),
-                content: INTERRUPTED.into(),
-                role: Some("tool".into()),
-            }
-            .into(),
-        );
+    /// A tool still open when the run ends has no result: close it and claim nothing else, the shape
+    /// the Claude and ACP mappers already produce. The timeline words the call from its own run, so
+    /// it reads `No result reported · ended without one` when the run ended normally and
+    /// `Outcome unknown · run interrupted` when the run was stopped. Inventing a failure here said a
+    /// call nobody answered had failed (C4 rows, #1701).
+    fn unanswered(&mut self, call_id: &str, events: &mut Vec<EngineEvent>) {
         events.push(
             AgUiEvent::ToolCallEnd {
                 tool_call_id: call_id.to_owned(),

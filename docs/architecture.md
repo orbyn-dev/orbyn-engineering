@@ -413,6 +413,10 @@ code. Command exit codes still use `tool.finished`; an actual nonzero code remai
 a failure. No new exit code is synthesized. Older logs and unsupported outcomes
 stay unknown. Group and finished-turn summaries count only reported successful
 actions, list failures separately, and use neutral wording for missing results.
+A call the run ends before the engine answered is closed with no result and no
+`tool.outcome`, in every driver, so it is never reported as a failure the engine
+did not send: its row takes the no-result wording, or the interrupted one, from
+the run's own outcome.
 
 A single call's row says what the engine reported in the place where a succeeded call
 shows its duration: `Failed · exit code N` (the code only when the engine sent a
