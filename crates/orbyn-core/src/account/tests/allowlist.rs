@@ -25,7 +25,7 @@ async fn each_catalog_key_outside_the_allowlist_from_a_peer_is_not_applied_and_i
     sent.push(("a_key_from_a_newer_app".into(), json!({"kept": true})));
     peer(&api, future(), sent.clone());
     let before = globals(&core);
-    let _worker = start(&core, &api);
+    let worker = start(&core, &api);
     until(&core, |core| {
         stored(core, "preview_appearance") == json!("dark") && online(core)
     })
@@ -81,6 +81,7 @@ async fn each_catalog_key_outside_the_allowlist_from_a_peer_is_not_applied_and_i
     for (key, value) in sent.iter().filter(|(key, _)| key != "preview_appearance") {
         assert_eq!(uploaded[key].value, *value, "{key}");
     }
+    worker.stop().await;
 }
 
 #[tokio::test]
@@ -89,7 +90,7 @@ async fn a_local_write_of_a_key_outside_the_allowlist_is_never_queued() {
     let core = on(&dir, "a");
     let api = Arc::new(FakeDeviceApi::new());
     api.set_status(DeviceStatus::SignedOut);
-    let _worker = start(&core, &api);
+    let worker = start(&core, &api);
     let mut written = 0;
     for key in not_allowlisted() {
         let (value, _) = foreign_value(&core, key);
@@ -104,6 +105,7 @@ async fn a_local_write_of_a_key_outside_the_allowlist_is_never_queued() {
     // An allowlisted key is queued, as the control.
     set(&core, "preview_appearance", json!("dark"));
     assert_eq!(waiting(&core), 1);
+    worker.stop().await;
 }
 
 #[tokio::test]
@@ -123,7 +125,7 @@ async fn a_peers_keybinding_to_an_approval_command_or_a_dialog_key_is_kept_never
     let mut sent: Vec<_> = bad.iter().map(rule_field).collect();
     sent.push(rule_field(&good));
     peer(&api, future(), sent.clone());
-    let _worker = start(&core, &api);
+    let worker = start(&core, &api);
     until(&core, |core| {
         core.keybindings().rules.iter().any(|seen| {
             seen.key == good.key && seen.command == good.command && seen.when == good.when
@@ -150,6 +152,7 @@ async fn a_peers_keybinding_to_an_approval_command_or_a_dialog_key_is_kept_never
         assert_eq!(&kept[name].value, value);
     }
     assert_eq!(waiting(&core), 0);
+    worker.stop().await;
 }
 
 #[tokio::test]
@@ -165,7 +168,7 @@ async fn a_branch_prefix_that_is_not_a_git_ref_part_is_not_applied() {
             ("preview_appearance".into(), json!("light")),
         ],
     );
-    let _worker = start(&core, &api);
+    let worker = start(&core, &api);
     until(&core, |core| {
         stored(core, "preview_appearance") == json!("light") && online(core)
     })
@@ -180,6 +183,7 @@ async fn a_branch_prefix_that_is_not_a_git_ref_part_is_not_applied() {
         stored(core, "branch_name_prefix") == json!("team/feat")
     })
     .await;
+    worker.stop().await;
 }
 
 #[tokio::test]
@@ -194,7 +198,7 @@ async fn a_synced_keybinding_replaces_the_same_chord_in_any_spelling() {
         future(),
         vec![rule_field(&rule("Mod+Y", "diff.toggle"))],
     );
-    let _worker = start(&core, &api);
+    let worker = start(&core, &api);
     until(&core, |core| {
         core.keybindings()
             .rules
@@ -210,4 +214,5 @@ async fn a_synced_keybinding_replaces_the_same_chord_in_any_spelling() {
             .count()
     };
     assert_eq!(same_chord(&core), 1);
+    worker.stop().await;
 }

@@ -122,6 +122,7 @@ async fn sign_up_runs_invite_email_password_and_code_in_that_order_then_signs_in
         a.sign_in("new@example.com", new_password()).await.unwrap(),
         AccountSignInOutcome::Signed
     );
+    core.account.pause_sync().await.unwrap();
 }
 
 /// The second-factor code a refused sign-in answers with is not carried by the error, in its
@@ -200,6 +201,7 @@ async fn five_wrong_emailed_codes_refuse_every_code_until_a_new_one_is_sent() {
     a.resend_code().await.unwrap();
     a.verify_email_code(EMAIL_CODE).await.unwrap();
     assert!(a.view("macos").await.session.is_some());
+    core.account.pause_sync().await.unwrap();
 }
 
 #[tokio::test]
@@ -218,6 +220,7 @@ async fn an_unreachable_service_does_not_count_as_a_wrong_code() {
         );
     }
     a.verify_email_code(EMAIL_CODE).await.unwrap();
+    core.account.pause_sync().await.unwrap();
 }
 
 #[tokio::test]
@@ -271,6 +274,7 @@ async fn signing_up_for_an_address_that_has_an_account_is_refused_and_leaves_it_
     );
     a.sign_in("dev@example.com", pw(PASSWORD)).await.unwrap();
     assert!(a.view("macos").await.session.is_some());
+    core.account.pause_sync().await.unwrap();
 }
 
 #[tokio::test]
@@ -313,6 +317,7 @@ async fn sign_in_answers_one_message_for_wrong_password_and_unknown_email() {
         core.account.status().state == crate::account::SyncState::Online
     })
     .await;
+    core.account.pause_sync().await.unwrap();
 }
 
 #[tokio::test]
@@ -383,6 +388,7 @@ async fn a_recovery_code_works_with_any_case_and_a_hyphen() {
         .unwrap();
     core.account.second_factor("abcde-fgh23").await.unwrap();
     assert!(core.account.view("macos").await.session.is_some());
+    core.account.pause_sync().await.unwrap();
 }
 
 #[tokio::test]
@@ -407,6 +413,7 @@ async fn signing_in_is_not_a_confirmation() {
         ),
         "reauth_required"
     );
+    core.account.pause_sync().await.unwrap();
 }
 
 #[tokio::test]
@@ -470,6 +477,7 @@ async fn a_confirmation_is_for_one_action_and_one_device_and_is_used_up() {
         .unwrap();
     a.remove_device(token, "dev-mini").await.unwrap();
     assert_eq!(a.devices().await.unwrap().len(), 2);
+    core.account.pause_sync().await.unwrap();
 }
 
 #[tokio::test]
@@ -489,6 +497,7 @@ async fn a_confirmation_ends_after_ten_minutes_and_is_peeked_without_being_used(
     assert!(!a.confirmed_for_last(&ConfirmFor::RemoveDevice("dev-mini".into())));
     a.forget_confirmation();
     assert!(!a.confirmed_for_last(&ConfirmFor::SignOutEverywhere));
+    core.account.pause_sync().await.unwrap();
 }
 
 #[tokio::test]
@@ -515,6 +524,7 @@ async fn a_confirmation_is_cleared_by_sign_out_and_does_not_survive_a_restart() 
     a.confirm(ConfirmFor::SignOutEverywhere, pw(PASSWORD))
         .await
         .unwrap();
+    core.account.pause_sync().await.unwrap();
     drop(core);
     let again = dev(&dir, "cleared");
     signed_in(&again, "dev@example.com").await;
@@ -523,6 +533,7 @@ async fn a_confirmation_is_cleared_by_sign_out_and_does_not_survive_a_restart() 
             .account
             .confirmed_for_last(&ConfirmFor::SignOutEverywhere)
     );
+    again.account.pause_sync().await.unwrap();
 }
 
 #[tokio::test]
@@ -592,6 +603,7 @@ async fn too_many_wrong_confirmations_are_rate_limited_and_the_action_is_not_don
         ),
         "reauth_required"
     );
+    core.account.pause_sync().await.unwrap();
 }
 
 #[tokio::test]
@@ -613,6 +625,7 @@ async fn devices_list_and_removal_hide_the_removed_device() {
     let left = a.devices().await.unwrap();
     assert_eq!(left.len(), 2);
     assert!(left.iter().any(|d| d.current));
+    core.account.pause_sync().await.unwrap();
 }
 
 #[tokio::test]
@@ -711,6 +724,7 @@ async fn pause_and_resume_move_the_sync_line_and_resume_restarts_the_worker() {
     })
     .await;
     a.sync_now().await.unwrap();
+    core.account.pause_sync().await.unwrap();
 }
 
 #[tokio::test]
@@ -758,6 +772,7 @@ async fn a_busy_network_gets_a_visible_check_and_a_failed_check_sends_nothing() 
         .unwrap();
     assert!(started.elapsed() >= std::time::Duration::from_millis(1400));
     a.verify_email_code("ABCD-EFGH").await.unwrap();
+    core.account.pause_sync().await.unwrap();
 }
 
 /// A value named by its label, so a test can look for it without a literal that stands in for a secret.
@@ -797,4 +812,5 @@ async fn sign_up_never_shows_the_password_or_the_code_in_debug_or_error_text() {
     let after = format!("{:?}", a.view("macos").await);
     assert!(!after.contains(&password_text));
     assert!(!after.contains(EMAIL_CODE));
+    core.account.pause_sync().await.unwrap();
 }

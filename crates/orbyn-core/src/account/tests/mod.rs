@@ -195,7 +195,7 @@ async fn a_setting_follows_the_person_to_another_device_and_back() {
     set(&a, "preview_appearance", json!("dark"));
     set(&a, "favorite_models", json!(["m1"]));
     a.save_keybinding(&rule("mod+y", "sidebar.toggle")).unwrap();
-    let (_wa, _wb) = (start(&a, &api), start(&b, &api));
+    let (wa, wb) = (start(&a, &api), start(&b, &api));
     until(&b, |b| {
         stored(b, "preview_appearance") == json!("dark")
             && stored(b, "favorite_models") == json!(["m1"])
@@ -215,6 +215,8 @@ async fn a_setting_follows_the_person_to_another_device_and_back() {
     until(&b, |b| stored(b, "favorite_models") == json!(["m2"])).await;
     until(&a, online).await;
     until(&b, online).await;
+    wa.stop().await;
+    wb.stop().await;
 }
 
 #[tokio::test]
@@ -223,7 +225,7 @@ async fn a_network_cut_mid_sync_leaves_the_app_working_and_the_queue_drains_late
     let core = on(&dir, "a");
     let mut windows = core.shell.watch();
     let api = Arc::new(FakeDeviceApi::new());
-    let _worker = start(&core, &api);
+    let worker = start(&core, &api);
     until(&core, online).await;
     api.cut_on_next_push();
     set(&core, "preview_appearance", json!("dark"));
@@ -254,6 +256,7 @@ async fn a_network_cut_mid_sync_leaves_the_app_working_and_the_queue_drains_late
     assert!(said.contains(&ShellEvent::DataChanged {
         what: "account".into()
     }));
+    worker.stop().await;
 }
 
 #[tokio::test]
@@ -261,13 +264,14 @@ async fn a_lost_answer_after_the_server_committed_does_not_upload_twice() {
     let dir = TempDir::new();
     let core = on(&dir, "a");
     let api = Arc::new(FakeDeviceApi::new());
-    let _worker = start(&core, &api);
+    let worker = start(&core, &api);
     until(&core, online).await;
     api.lose_next_answer();
     set(&core, "preview_appearance", json!("dark"));
     until(&core, |core| api.commits() == 1 && online(core)).await;
     assert_eq!(api.commits(), 1);
     assert_eq!(api.pushes().len(), 1);
+    worker.stop().await;
 }
 
 #[tokio::test]
@@ -277,7 +281,7 @@ async fn two_offline_edits_to_one_setting_converge_on_the_newer_and_surface_the_
     let mut seen_by_b = b.shell.watch();
     let api = Arc::new(FakeDeviceApi::new());
     set(&a, "preview_appearance", json!("system"));
-    let (_wa, _wb) = (start(&a, &api), start(&b, &api));
+    let (wa, wb) = (start(&a, &api), start(&b, &api));
     until(&b, |b| {
         stored(b, "preview_appearance") == json!("system") && online(b)
     })
@@ -328,6 +332,8 @@ async fn two_offline_edits_to_one_setting_converge_on_the_newer_and_surface_the_
     assert_eq!(total, 1);
     a.account.clear_conflicts().unwrap();
     assert!(a.account.conflicts().unwrap().is_empty());
+    wa.stop().await;
+    wb.stop().await;
 }
 
 #[tokio::test]
@@ -335,7 +341,7 @@ async fn rebinding_a_command_leaves_a_removal_marker_so_no_device_keeps_the_old_
     let dir = TempDir::new();
     let (a, b) = (on(&dir, "a"), on(&dir, "b"));
     let api = Arc::new(FakeDeviceApi::new());
-    let (_wa, _wb) = (start(&a, &api), start(&b, &api));
+    let (wa, wb) = (start(&a, &api), start(&b, &api));
     a.save_keybinding(&rule("mod+y", "sidebar.toggle")).unwrap();
     until(&b, |b| {
         b.keybindings().rules.iter().any(|r| r.key == "mod+y")
@@ -352,6 +358,8 @@ async fn rebinding_a_command_leaves_a_removal_marker_so_no_device_keeps_the_old_
         api.zone(ZONE).unwrap().record[&old].value["remove"],
         json!(true)
     );
+    wa.stop().await;
+    wb.stop().await;
 }
 
 #[tokio::test]
@@ -359,7 +367,7 @@ async fn a_setting_over_a_limit_stays_local_and_the_status_counts_it() {
     let dir = TempDir::new();
     let core = on(&dir, "a");
     let api = Arc::new(FakeDeviceApi::new());
-    let _worker = start(&core, &api);
+    let worker = start(&core, &api);
     until(&core, online).await;
     set(
         &core,
@@ -382,6 +390,7 @@ async fn a_setting_over_a_limit_stays_local_and_the_status_counts_it() {
             .len(),
         record::MAX_VALUE_BYTES + 1
     );
+    worker.stop().await;
 }
 
 #[tokio::test]
@@ -395,7 +404,7 @@ async fn an_invalid_keyboard_file_pauses_with_a_reason_and_still_uploads() {
         future(),
         vec![rule_field(&rule("mod+e", "sidebar.toggle"))],
     );
-    let _worker = start(&core, &api);
+    let worker = start(&core, &api);
     set(&core, "preview_appearance", json!("dark"));
     let mut status = core.account.subscribe();
     let paused = status.wait_for(|s| {
@@ -414,6 +423,7 @@ async fn an_invalid_keyboard_file_pauses_with_a_reason_and_still_uploads() {
     })
     .await;
     assert_eq!(waiting(&core), 0);
+    worker.stop().await;
 }
 
 #[tokio::test]
@@ -442,7 +452,7 @@ async fn each_client_error_becomes_the_status_and_behaviour_in_the_table() {
             backoff_base: Duration::from_millis(300),
             backoff_max: Duration::from_secs(1),
         };
-        let _worker = core
+        let worker = core
             .account
             .start_settings_sync(api.clone(), timing)
             .unwrap();
@@ -484,6 +494,7 @@ async fn each_client_error_becomes_the_status_and_behaviour_in_the_table() {
         set(&core, "branch_name_prefix", json!("m"));
         assert_eq!(waiting(&core), 2, "{error:?}");
         assert_eq!(api.commits(), 0, "{error:?}");
+        worker.stop().await;
     }
 }
 

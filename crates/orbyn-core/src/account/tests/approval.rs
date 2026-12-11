@@ -122,6 +122,7 @@ async fn allowing_asks_for_the_digits_and_never_signs_in_by_itself() {
         "the request is over once the digits are accepted"
     );
     assert_eq!(core.account.poll_approval().await.unwrap(), None);
+    core.account.pause_sync().await.unwrap();
 }
 
 #[tokio::test]
@@ -186,6 +187,7 @@ async fn wrong_digits_keep_the_request_open_and_count_down_the_tries() {
         .unwrap();
     assert_eq!(done.state, AccountApprovalState::Approved);
     assert!(core.account.view("macos").await.session.is_some());
+    core.account.pause_sync().await.unwrap();
 }
 
 #[tokio::test]
@@ -275,6 +277,7 @@ async fn digits_that_are_not_six_digits_are_refused_and_cost_no_try() {
         .unwrap()
         .unwrap();
     assert_eq!(done.state, AccountApprovalState::Approved);
+    core.account.pause_sync().await.unwrap();
 }
 
 #[tokio::test]
@@ -369,6 +372,7 @@ async fn a_digits_call_the_server_answered_keeps_the_try_it_reserved() {
         .unwrap()
         .expect("the allowed request is still open");
     assert_eq!(signed.state, AccountApprovalState::Approved);
+    core.account.pause_sync().await.unwrap();
 }
 
 #[tokio::test]
@@ -533,6 +537,7 @@ async fn a_trusted_device_lists_requests_and_letting_one_in_needs_a_confirmation
         code(a.require_confirmed_last(ask()).await.unwrap_err()),
         "reauth_required"
     );
+    core.account.pause_sync().await.unwrap();
 }
 
 #[tokio::test]
@@ -548,6 +553,7 @@ async fn refusing_needs_no_confirmation_and_cancel_closes_an_allowed_request() {
     a.deny("req-ipad").await.unwrap();
     assert_eq!(a.stand_in().decided(), vec![("req-ipad".to_owned(), false)]);
     assert!(a.approval_requests().await.unwrap().is_empty());
+    core.account.pause_sync().await.unwrap();
     // After Allow, Cancel on the digits dialog closes the request and its digits go with it.
     let ask = || ConfirmFor::ApproveDevice("req-ipad".into());
     let dir = TempDir::new();
@@ -567,6 +573,7 @@ async fn refusing_needs_no_confirmation_and_cancel_closes_an_allowed_request() {
             ("req-ipad".to_owned(), false)
         ]
     );
+    core.account.pause_sync().await.unwrap();
 }
 
 #[tokio::test]
@@ -624,6 +631,7 @@ async fn a_computer_with_settings_asks_once_before_anything_is_sent() {
     assert!(summary.synced >= 1);
     a.connect_summary_seen().await.unwrap();
     assert!(a.view("macos").await.connect_summary.is_none());
+    core.account.pause_sync().await.unwrap();
 }
 
 #[tokio::test]
@@ -639,6 +647,7 @@ async fn a_computer_with_no_settings_and_a_new_account_have_nothing_to_ask() {
         AccountConnectState::Connected
     );
     assert_ne!(core.account.status().state, SyncState::NotConnected);
+    core.account.pause_sync().await.unwrap();
 }
 
 #[tokio::test]
@@ -658,6 +667,7 @@ async fn a_computer_that_joined_before_does_not_ask_again() {
         a.view("macos").await.connect,
         AccountConnectState::Connected
     );
+    core.account.pause_sync().await.unwrap();
 }
 
 #[tokio::test]
@@ -678,6 +688,7 @@ async fn combining_keeps_the_accounts_value_where_it_has_one() {
     })
     .await;
     assert_eq!(stored(&core, "preview_appearance"), json!("light"));
+    core.account.pause_sync().await.unwrap();
 }
 
 #[tokio::test]
@@ -708,6 +719,7 @@ async fn using_this_computers_settings_wins_everywhere() {
         zone.record[&pref("preview_appearance", json!("dark")).0].value,
         json!("dark")
     );
+    core.account.pause_sync().await.unwrap();
 }
 
 #[tokio::test]
@@ -735,6 +747,7 @@ async fn using_the_accounts_settings_uploads_nothing_of_this_computers() {
     assert_eq!(stored(&core, "preview_appearance"), json!("light"));
     let zone = a.stand_in().zones().zone(ZONE).unwrap();
     assert_eq!(zone.record.len(), 1, "only what the account already held");
+    core.account.pause_sync().await.unwrap();
 }
 
 #[tokio::test]
@@ -768,6 +781,7 @@ async fn the_choices_that_overwrite_need_a_confirmation_for_that_choice() {
         a.view("macos").await.connect,
         AccountConnectState::Connected
     );
+    core.account.pause_sync().await.unwrap();
 }
 
 #[tokio::test]
@@ -816,6 +830,7 @@ async fn a_second_account_on_the_same_data_folder_starts_from_nothing() {
     );
     // The person's own settings are untouched.
     assert_eq!(stored(&core, "preview_appearance"), json!("light"));
+    core.account.pause_sync().await.unwrap();
 }
 
 #[tokio::test]
@@ -871,6 +886,7 @@ async fn a_request_that_expired_was_answered_or_was_given_up_cannot_be_answered(
         code(a.approve(token().await, "req-ipad").await.unwrap_err()),
         "request_gone"
     );
+    core.account.pause_sync().await.unwrap();
     // Left for too long.
     let dir = TempDir::new();
     let core = dev(&dir, "gone-late");
@@ -886,6 +902,7 @@ async fn a_request_that_expired_was_answered_or_was_given_up_cannot_be_answered(
         "request_gone"
     );
     assert!(a.stand_in().decided().is_empty(), "nothing was approved");
+    core.account.pause_sync().await.unwrap();
 }
 
 #[tokio::test]
@@ -924,6 +941,7 @@ async fn a_second_look_at_an_allowed_request_keeps_the_session_the_first_made() 
     // And a second poll through the route does the same.
     assert_eq!(core.account.poll_approval().await.unwrap(), None);
     assert!(core.account.stand_in().signed_in());
+    core.account.pause_sync().await.unwrap();
 }
 
 #[tokio::test]
@@ -949,6 +967,7 @@ async fn the_same_account_in_another_case_keeps_its_record_and_unsent_changes() 
     assert!(!core.store.account_record(ZONE).unwrap().is_empty());
     let owner = core.store.account_owner(ZONE).unwrap().unwrap();
     assert!(owner.eq_ignore_ascii_case("dev@example.com"));
+    core.account.pause_sync().await.unwrap();
 }
 
 #[tokio::test]
@@ -975,6 +994,7 @@ async fn a_row_from_before_the_owner_was_recorded_is_claimed_not_dropped() {
         Some("dev@example.com")
     );
     assert!(!core.store.account_record(ZONE).unwrap().is_empty());
+    core.account.pause_sync().await.unwrap();
 }
 
 #[tokio::test]
@@ -1176,6 +1196,7 @@ async fn a_cancel_that_finds_the_sign_in_finished_does_not_sign_this_computer_ou
         core.account.status().state,
         SyncState::SignedOut { .. }
     ));
+    core.account.pause_sync().await.unwrap();
 }
 
 fn late_session() -> crate::account::SessionInfo {
@@ -1263,6 +1284,7 @@ async fn a_late_answer_does_not_end_the_session_of_the_newer_request_that_signs_
     assert!(core.account.stand_in().signed_in());
     assert!(core.account.view("macos").await.session.is_some());
     assert!(!core.account.owed_sign_out().await);
+    core.account.pause_sync().await.unwrap();
 }
 
 #[tokio::test]

@@ -499,7 +499,7 @@ async fn the_worker_destroys_keys_for_an_ended_session_or_a_gone_account_and_for
         let core = on(&dir, "a");
         let api = Arc::new(FakeDeviceApi::new());
         api.fail_every_call(Some(error.clone()));
-        let _worker = start(&core, &api);
+        let worker = start(&core, &api);
         if wipes == 1 {
             until(&core, |_| api.wipes() >= 1).await;
         } else {
@@ -512,6 +512,7 @@ async fn the_worker_destroys_keys_for_an_ended_session_or_a_gone_account_and_for
             .await;
         }
         assert_eq!(api.wipes(), wipes, "{error:?}");
+        worker.stop().await;
     }
 }
 
