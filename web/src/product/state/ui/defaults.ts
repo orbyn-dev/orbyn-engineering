@@ -76,6 +76,7 @@ export const defaults: Prefs = {
     dailyDigest: true,
   },
   botAnimations: true,
+  botAnimMode: "subtle",
   confirmUnpin: false,
   confirmArchive: false,
   confirmDelete: true,

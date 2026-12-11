@@ -81,7 +81,7 @@ function defaultGlobalSettings(): CrewGlobalSettings {
 function defaultProjectProfile(projectId: string, settings: CrewGlobalSettings): ProjectCrewProfile {
   return {
     project_id: projectId,
-    state: "ready",
+    state: "unconfigured",
     stale_reasons: [],
     default_thread_mode: null,
     roster: structuredClone(settings.default_roster),
@@ -261,7 +261,7 @@ export function createCrewChannelMock() {
         const current = getThread(threadId);
         const mode = req.mode ?? profile.default_thread_mode ?? settings.default_thread_mode;
 
-        if (mode === "team" && !req.run_solo_once && (profile.state === "unconfigured" || profile.state === "stale")) {
+        if (mode === "team" && !req.run_solo_once && profile.state !== "ready") {
           const decision: ThreadPostDecision = {
             thread_id: threadId,
             state: "setup_gate",

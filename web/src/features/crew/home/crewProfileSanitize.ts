@@ -1,4 +1,4 @@
-import type { HomeBotRole as BotRole } from "./botRole";
+import { isWriterBotRole, type HomeBotRole as BotRole } from "./botRole";
 import { effortFromModelOptionId } from "./crewProfileCodec";
 import type {
   BotAnimMode,
@@ -11,7 +11,15 @@ import type {
   WorktreeCleanup,
 } from "./crewProfileTypes";
 
-const VALID_ROLES = new Set<BotRole>(["chief", "build", "review", "research"]);
+const VALID_ROLES = new Set<BotRole>([
+  "chief",
+  "build",
+  "design",
+  "review",
+  "qa",
+  "research",
+  "custom",
+]);
 const VALID_THREAD_MODES = new Set<CrewThreadMode>(["team", "solo"]);
 const VALID_ANIM_MODES = new Set<BotAnimMode>(["subtle", "expressive", "off"]);
 const VALID_WORK_MODES = new Set<CrewWorkMode>(["isolated", "parallel"]);
@@ -50,7 +58,10 @@ function sanitizeRole(
       typeof raw.effort === "string"
         ? (effortFromModelOptionId(raw.effort) ?? "Default")
         : "Default",
-    isolatedWorktree: typeof raw.isolatedWorktree === "boolean" ? raw.isolatedWorktree : raw.role === "build",
+    isolatedWorktree:
+      typeof raw.isolatedWorktree === "boolean"
+        ? raw.isolatedWorktree
+        : isWriterBotRole(raw.role as BotRole),
     enabled: typeof raw.enabled === "boolean" ? raw.enabled : true,
   };
 }
@@ -88,7 +99,7 @@ export function sanitizeGlobal(
     maxParallelBots: clampParallel(raw.maxParallelBots, fallback.maxParallelBots),
     turnLimit:
       typeof raw.turnLimit === "number" && Number.isFinite(raw.turnLimit) && raw.turnLimit > 0
-        ? Math.round(raw.turnLimit)
+        ? Math.max(1, Math.round(raw.turnLimit))
         : fallback.turnLimit,
     worktreeCleanup:
       typeof raw.worktreeCleanup === "string" && VALID_CLEANUP_MODES.has(raw.worktreeCleanup as WorktreeCleanup)
@@ -118,6 +129,15 @@ export function sanitizeProjectProfile(
       : raw.defaultThreadMode === null
         ? null
         : undefined;
+  const turnLimit =
+    typeof raw.turnLimit === "number" && Number.isFinite(raw.turnLimit) && raw.turnLimit > 0
+      ? Math.max(1, Math.round(raw.turnLimit))
+      : undefined;
+  const worktreeCleanup =
+    typeof raw.worktreeCleanup === "string" &&
+    VALID_CLEANUP_MODES.has(raw.worktreeCleanup as WorktreeCleanup)
+      ? (raw.worktreeCleanup as WorktreeCleanup)
+      : undefined;
   return {
     projectId: typeof raw.projectId === "string" && raw.projectId ? raw.projectId : projectId,
     status:
@@ -134,6 +154,8 @@ export function sanitizeProjectProfile(
     roles: sanitizeRoles(raw.roles, global.roles, defaultModelFor),
     ...(staleReasons ? { staleReasons } : {}),
     ...(defaultThreadMode !== undefined ? { defaultThreadMode } : {}),
+    ...(turnLimit !== undefined ? { turnLimit } : {}),
+    ...(worktreeCleanup !== undefined ? { worktreeCleanup } : {}),
   };
 }
 
