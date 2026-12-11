@@ -1,8 +1,26 @@
-import { prettyJson } from "../../lib/format";
 import { outputSpans } from "../../lib/ansi";
 import type { ReasoningItem, ToolItem } from "../../product/timeline/types";
 import { baseName, callOutcome, parsed, paths, toolFailed, traceTool } from "../../product/timeline/toolTrace";
 import { crewStartOutcome, isCrewStartTool } from "../crew";
+import {
+  DROPPED_OUTPUT_LABEL,
+  formatDroppedFile,
+  isDroppedOutputNotice,
+  meaningfulArgs,
+  parseDroppedMetadata,
+  type DroppedFileSummary,
+  type DroppedMetadataSummary,
+} from "./toolOutput";
+
+export {
+  DROPPED_OUTPUT_LABEL,
+  formatDroppedFile,
+  isDroppedOutputNotice,
+  meaningfulArgs,
+  parseDroppedMetadata,
+  type DroppedFileSummary,
+  type DroppedMetadataSummary,
+};
 
 /** The kind of row a tool call is drawn as; each has its own icon, words and block. */
 export type CallKind =
@@ -166,6 +184,7 @@ export interface SourceLine {
 
 /** A read result as numbered lines; `cat -n` style output carries its own numbers. */
 export function sourceLines(result: string | null, from: number): SourceLine[] {
+  if (isDroppedOutputNotice(result)) return [];
   const lines = linesOf(result ?? "");
   const numbered = lines.filter((line) => NUMBERED.test(line)).length;
   if (lines.length > 0 && numbered * 2 >= lines.length) {
@@ -188,6 +207,7 @@ const NO_RESULTS = /^(no (files|matches|results) found|0 (files|matches))/i;
 
 /** Search output as path:line rows; a plain list of paths becomes rows with no text. */
 export function resultRows(result: string | null): ResultRow[] {
+  if (isDroppedOutputNotice(result)) return [];
   const rows: ResultRow[] = [];
   for (const line of linesOf(result ?? "")) {
     const trimmed = line.trim();
@@ -200,6 +220,7 @@ export function resultRows(result: string | null): ResultRow[] {
 
 /** A listing as names, with the tree markers some engines add taken off. */
 export function listEntries(result: string | null): string[] {
+  if (isDroppedOutputNotice(result)) return [];
   return linesOf(result ?? "")
     .map((line) => line.replace(/^[\s\-*•]+/, "").trimEnd())
     .filter((line) => line !== "" && !NO_RESULTS.test(line) && !/^NOTE:/i.test(line));
@@ -265,19 +286,31 @@ export function callLabel(item: ToolItem, cwd: string | null): CallLabel {
       };
     }
     case "edit": {
+      const droppedMeta = parseDroppedMetadata(item.result);
       const files = paths(body);
-      const stat = sign(editStat(item));
-      if (files.length > 1) return { verb: `Edited ${files.length} files`, object: null, note: stat, fill: false };
-      return { verb: "Edited", object: shown ?? "files", note: stat, fill: false };
+      const metaFiles = droppedMeta?.files ?? [];
+      const fallbackStat =
+        metaFiles.length > 0 && metaFiles.some((f) => f.additions !== null || f.deletions !== null)
+          ? {
+              added: metaFiles.reduce((sum, f) => sum + (f.additions ?? 0), 0),
+              removed: metaFiles.reduce((sum, f) => sum + (f.deletions ?? 0), 0),
+            }
+          : null;
+      const stat = sign(editStat(item) ?? fallbackStat);
+      const totalFiles = files.length || metaFiles.length;
+      if (totalFiles > 1) return { verb: `Edited ${totalFiles} files`, object: null, note: stat, fill: false };
+      const objectPath = shown ?? (metaFiles[0] ? shownPath(metaFiles[0].path, cwd) : null);
+      return { verb: "Edited", object: objectPath ?? "files", note: stat, fill: false };
     }
     case "create": {
-      const created = item.result === null || /created successfully/i.test(item.result);
+      const created = item.result === null || isDroppedOutputNotice(item.result) || /created successfully/i.test(item.result);
       const stat = editStat(item);
       return { verb: created ? "Created" : "Edited", object: shown ?? "a file", note: stat ? `+${stat.added}` : null, fill: false };
     }
     case "search": {
       const query = text(body, "pattern", "query") ?? text(body, "path");
-      const rows = item.result !== null ? resultRows(item.result).length : null;
+      const dropped = isDroppedOutputNotice(item.result);
+      const rows = item.result !== null && !dropped ? resultRows(item.result).length : null;
       return {
         verb: query ? `Searched for “${query}”` : "Searched code",
         object: null,
@@ -286,7 +319,8 @@ export function callLabel(item: ToolItem, cwd: string | null): CallLabel {
       };
     }
     case "list": {
-      const entries = item.result !== null ? listEntries(item.result).length : null;
+      const dropped = isDroppedOutputNotice(item.result);
+      const entries = item.result !== null && !dropped ? listEntries(item.result).length : null;
       return {
         verb: "Listed",
         object: shown ?? "a folder",
@@ -320,8 +354,8 @@ export function callLabel(item: ToolItem, cwd: string | null): CallLabel {
   }
 }
 
-/** The command a block shows: the command itself, or the arguments when there is none. */
-export const commandText = (item: Pick<ToolItem, "name" | "args">): string => traceTool(item).command || prettyJson(item.args);
+/** The command a block shows: the command itself, or meaningful arguments when there is none. */
+export const commandText = (item: Pick<ToolItem, "name" | "args">): string => traceTool(item).command || meaningfulArgs(item.args);
 
 /** What a subagent was asked to do: its description, or its prompt when that is empty. */
 export const subagentTask = (body: Record<string, unknown>): string | null => text(body, "description", "prompt");
@@ -329,11 +363,22 @@ export const subagentTask = (body: Record<string, unknown>): string | null => te
 /** Output as it reads, without terminal escape codes. */
 export const plain = (value: string): string => outputSpans(value).map((span) => span.text).join("");
 
+function findOutputText(raw: string): string {
+  if (isDroppedOutputNotice(raw)) return "";
+  const compact = parseDroppedMetadata(raw);
+  if (compact) {
+    return [compact.error ?? "", ...compact.files.map(formatDroppedFile)].filter(Boolean).join("\n");
+  }
+  return plain(raw);
+}
+
 /** The parts of a call's block that find counts: exactly the strings the block renders as text. */
 export function callFindText(item: ToolItem): string[] {
   const kind = callKind(item);
   const body = parsed(item.args);
-  const output = plain(item.result ?? item.output);
+  const rawOut = item.result ?? item.output;
+  const output = findOutputText(rawOut);
+  const shownArgs = meaningfulArgs(item.args);
   switch (kind) {
     case "command":
       return [commandText(item), output].filter(Boolean);
@@ -343,24 +388,24 @@ export function callFindText(item: ToolItem): string[] {
     }
     case "edit": {
       const diff = editDiff(item);
-      return diff ? [...diff.removed, ...diff.added] : [prettyJson(item.args), output].filter(Boolean);
+      return diff ? [...diff.removed, ...diff.added] : [shownArgs, output].filter(Boolean);
     }
     case "create": {
       const content = typeof body.content === "string" ? body.content : null;
-      return content === null ? [prettyJson(item.args), output].filter(Boolean) : linesOf(content);
+      return content === null ? [shownArgs, output].filter(Boolean) : linesOf(content);
     }
     case "search":
-      return resultRows(item.result ?? item.output).flatMap((row) => [row.where, row.text].filter(Boolean));
+      return resultRows(rawOut).flatMap((row) => [row.where, row.text].filter(Boolean));
     case "list":
-      return listEntries(item.result ?? item.output);
+      return listEntries(rawOut);
     case "fetch":
-      return [text(body, "url"), output].filter((part): part is string => Boolean(part));
+      return [text(body, "url"), isDroppedOutputNotice(rawOut) ? "" : plain(rawOut)].filter((part): part is string => Boolean(part));
     case "mcp":
-      return [...Object.values(body).map(scalar), output].filter(Boolean);
+      return [...Object.values(body).map(scalar), isDroppedOutputNotice(rawOut) ? "" : plain(rawOut)].filter(Boolean);
     case "subagent":
-      return [subagentTask(body), output].filter((part): part is string => Boolean(part));
+      return [subagentTask(body), isDroppedOutputNotice(rawOut) ? "" : plain(rawOut)].filter((part): part is string => Boolean(part));
     default:
-      return [prettyJson(item.args), output].filter(Boolean);
+      return [shownArgs, output].filter(Boolean);
   }
 }
 

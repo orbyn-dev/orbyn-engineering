@@ -22,6 +22,13 @@ export type ChannelRouteOutcome = "admit" | "dispatched" | "blocked";
 
 /** Carries a user's Team/Solo mode chosen in DraftView onto the newly created thread. */
 const initialThreadModes = new Map<string, { mode: CrewThreadMode; soloOnce: boolean }>();
+/** Live per-thread mode selection shared between Composer and banner retries. */
+const activeThreadModes = new Map<string, { mode: CrewThreadMode | null; soloOnce: boolean }>();
+const modeListeners = new Set<(threadId: string) => void>();
+
+function notifyModeListeners(threadId: string): void {
+  for (const listener of modeListeners) listener(threadId);
+}
 
 export function hasBotMentionInText(
   text: string,
@@ -52,10 +59,12 @@ export function rememberInitialThreadMode(
 
 export function forgetInitialThreadMode(threadId: string): void {
   initialThreadModes.delete(threadId);
+  activeThreadModes.delete(threadId);
 }
 
 export function clearInitialThreadModes(): void {
   initialThreadModes.clear();
+  activeThreadModes.clear();
 }
 
 function setupGateMessage(staleReasons?: readonly string[]): string {
@@ -83,10 +92,25 @@ export function useComposerCrew(
   const applySetupGate = useCrewProfiles((state) => state.applySetupGate);
 
   const [modeOverride, setModeOverride] = useState<CrewThreadMode | null>(
-    () => initialThreadModes.get(thread.id)?.mode ?? null,
+    () => activeThreadModes.get(thread.id)?.mode ?? initialThreadModes.get(thread.id)?.mode ?? null,
   );
-  const [soloOnce, setSoloOnce] = useState(false);
+  const [soloOnce, setSoloOnce] = useState(
+    () => activeThreadModes.get(thread.id)?.soloOnce ?? false,
+  );
   const lastThreadIdRef = useRef(thread.id);
+
+  useEffect(() => {
+    const sync = (changedThreadId: string) => {
+      if (changedThreadId !== thread.id) return;
+      const entry = activeThreadModes.get(thread.id);
+      setModeOverride(entry?.mode ?? null);
+      setSoloOnce(entry?.soloOnce ?? false);
+    };
+    modeListeners.add(sync);
+    return () => {
+      modeListeners.delete(sync);
+    };
+  }, [thread.id]);
 
   useEffect(() => {
     if (lastThreadIdRef.current !== thread.id) {
@@ -94,15 +118,22 @@ export function useComposerCrew(
       const remembered = initialThreadModes.get(thread.id);
       if (remembered) {
         initialThreadModes.delete(thread.id);
+        activeThreadModes.set(thread.id, { mode: remembered.mode, soloOnce: false });
         setModeOverride(remembered.mode);
+        setSoloOnce(false);
+        notifyModeListeners(thread.id);
       } else {
-        setModeOverride(null);
+        const active = activeThreadModes.get(thread.id);
+        setModeOverride(active?.mode ?? null);
+        setSoloOnce(active?.soloOnce ?? false);
       }
-      setSoloOnce(false);
     } else if (initialThreadModes.has(thread.id)) {
       const remembered = initialThreadModes.get(thread.id)!;
       initialThreadModes.delete(thread.id);
+      activeThreadModes.set(thread.id, { mode: remembered.mode, soloOnce: false });
       setModeOverride(remembered.mode);
+      setSoloOnce(false);
+      notifyModeListeners(thread.id);
     }
   }, [thread.id]);
 
@@ -156,8 +187,10 @@ export function useComposerCrew(
       mode={mode}
       disabled={busy}
       onChange={(next) => {
+        activeThreadModes.set(thread.id, { mode: next, soloOnce: false });
         setModeOverride(next);
         setSoloOnce(false);
+        notifyModeListeners(thread.id);
       }}
     />
   ) : null;
@@ -168,8 +201,10 @@ export function useComposerCrew(
       status={profileStatus}
       staleReasons={storedProfile?.staleReasons}
       onRunSoloOnce={() => {
+        activeThreadModes.set(thread.id, { mode: "solo", soloOnce: true });
         setSoloOnce(true);
         setModeOverride("solo");
+        notifyModeListeners(thread.id);
         setError(null);
       }}
     />

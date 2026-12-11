@@ -1737,3 +1737,45 @@ fn result_extracts_max_positive_context_window_from_model_usage() {
             if usage.total_tokens == Some(15) && usage.context_window == Some(1000000)
     )));
 }
+
+#[test]
+fn goal_turns_preserve_context_via_append_system_prompt_on_claude_cli() {
+    use crate::agents::driver::GoalAction;
+
+    let mut goal = spec();
+    goal.kind = RunKind::Goal(GoalAction::Set("ship the fix".into()));
+    goal.user_prompt = "/goal ship the fix".into();
+    goal.context = "<orbyn_context>\n<chief_of_staff_coordinator>Delegate via crew_delegate.</chief_of_staff_coordinator>\n</orbyn_context>".into();
+    goal.prompt = format!("{}\n\n{}", goal.context, goal.user_prompt);
+
+    let args: Vec<String> = run_args(&goal, Path::new("/tmp/mcp.json"))
+        .into_iter()
+        .map(|arg| arg.into_string().unwrap())
+        .collect();
+    let idx = args
+        .iter()
+        .position(|arg| arg == "--append-system-prompt")
+        .expect("Goal turn must pass --append-system-prompt with spec.context");
+    assert_eq!(args[idx + 1], goal.context);
+
+    // Ordinary turns carry context in stdin prompt and must not add --append-system-prompt.
+    let mut turn = goal.clone();
+    turn.kind = RunKind::Turn;
+    let turn_args = run_args(&turn, Path::new("/tmp/mcp.json"));
+    assert!(!turn_args.iter().any(|arg| arg == "--append-system-prompt"));
+
+    // Compaction and empty context must not add --append-system-prompt.
+    let mut compact = goal.clone();
+    compact.kind = RunKind::Compact;
+    let compact_args = run_args(&compact, Path::new("/tmp/mcp.json"));
+    assert!(
+        !compact_args
+            .iter()
+            .any(|arg| arg == "--append-system-prompt")
+    );
+
+    let mut blank_goal = goal;
+    blank_goal.context = "   ".into();
+    let blank_args = run_args(&blank_goal, Path::new("/tmp/mcp.json"));
+    assert!(!blank_args.iter().any(|arg| arg == "--append-system-prompt"));
+}

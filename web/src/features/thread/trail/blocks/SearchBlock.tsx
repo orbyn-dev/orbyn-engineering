@@ -2,21 +2,27 @@ import { Search, ChevronDown } from "lucide-react";
 import { parsed } from "../../../../product/timeline/toolTrace";
 import type { ToolItem } from "../../../../product/timeline/types";
 import { useOpenState } from "../../../../ui/openState";
-import { resultRows, ROWS_SHOWN, scalar, pluralize } from "../../toolCalls";
+import { DROPPED_OUTPUT_LABEL, isDroppedOutputNotice, resultRows, ROWS_SHOWN, scalar, pluralize } from "../../toolCalls";
 import { BlockHead, FooterText, MoreBar } from "./BlockParts";
 import { InspectItem } from "./InspectItem";
 
 export function SearchBlock({ item, duration }: { item: ToolItem; duration: string | null }) {
   const [all, setAll] = useOpenState(`rows-all:${item.key}`, false);
   const body = parsed(item.args);
-  const rows = resultRows(item.result ?? item.output);
+  const raw = item.result ?? item.output;
+  const dropped = isDroppedOutputNotice(raw);
+  const rows = dropped ? [] : resultRows(raw);
   const query = scalar(body.pattern ?? body.query ?? body.path);
   return (
     <div className="cb">
-      <BlockHead lead={<Search size={14} />} note={`${pluralize(rows.length, "result", "results")}`}>
-        {query}
+      <BlockHead lead={<Search size={14} />} note={dropped ? "Output not kept" : pluralize(rows.length, "result", "results")}>
+        {query || "Code search"}
       </BlockHead>
-      {rows.length ? (
+      {dropped ? (
+        <div className="co mute tool-empty" data-find-skip>
+          {DROPPED_OUTPUT_LABEL}
+        </div>
+      ) : rows.length ? (
         <div className={`rs ${all ? (rows.length > 12 ? "scr" : "") : rows.length > ROWS_SHOWN ? "cap7" : ""}`}>
           {rows.map((row, at) => (
             <div key={at} className="r1">
