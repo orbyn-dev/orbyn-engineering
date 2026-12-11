@@ -180,11 +180,50 @@ fn outward_patterns() -> &'static (regex::Regex, regex::Regex) {
     })
 }
 
+/// Extracts a clean human-readable `error.message` from single-line JSON error payloads
+/// (or `status prefix: {...}` wrappers), unwrapping up to two nested JSON layers.
+fn extract_json_error_message(text: &str) -> Option<String> {
+    let mut current = text.trim().to_owned();
+    let mut extracted = false;
+    for _ in 0..2 {
+        let trimmed = current.trim();
+        let json_slice = if trimmed.starts_with('{') && trimmed.ends_with('}') {
+            trimmed
+        } else if trimmed.ends_with('}')
+            && let Some(start) = trimmed.find('{')
+        {
+            let prefix = trimmed[..start].trim();
+            if prefix.contains('\n') || !prefix.ends_with(':') {
+                break;
+            }
+            &trimmed[start..]
+        } else {
+            break;
+        };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(json_slice) else {
+            break;
+        };
+        let Some(message) = value
+            .pointer("/error/message")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+        else {
+            break;
+        };
+        current = message.to_owned();
+        extracted = true;
+    }
+    extracted.then_some(current)
+}
+
 /// Engine or endpoint error text fit to show: [`clean`] plus the login and credential values a URL in it
 /// carries are removed, so an endpoint that answers with its own address cannot leak one.
 pub fn outward(text: &str) -> String {
+    let plain = strip_ansi(text);
+    let body = extract_json_error_message(&plain).unwrap_or(plain);
     let (userinfo, query) = outward_patterns();
-    let without_login = userinfo.replace_all(text, "$1");
+    let without_login = userinfo.replace_all(&body, "$1");
     let without_tokens = query.replace_all(&without_login, "$1[hidden]");
     clean(&without_tokens)
 }
@@ -305,5 +344,60 @@ mod tests {
     fn a_secret_in_a_login_failure_does_not_survive() {
         let shown = failure_message("Unauthorized\ntoken=abc", Some("codex login"));
         assert!(!shown.contains("abc"), "{shown}");
+    }
+
+    #[test]
+    fn outward_extracts_codex_invalid_encrypted_content_json_message() {
+        let raw = r#"{ "error": { "code": "invalid_encrypted_content", "message": "The encrypted content for item rs_UM5PJ25DMCQIPOEQGNG4XB7BEK could not be verified. Reason: Encrypted content could not be decrypted or parsed.", "param": null, "type": "invalid_request_error" } }"#;
+        let shown = outward(raw);
+        assert_eq!(
+            shown,
+            "The encrypted content for item rs_UM5PJ25DMCQIPOEQGNG4XB7BEK could not be verified. Reason: Encrypted content could not be decrypted or parsed."
+        );
+        assert!(!shown.contains('{'));
+        assert!(!shown.contains("invalid_request_error"));
+    }
+
+    #[test]
+    fn outward_extracts_single_line_status_prefixed_json_error() {
+        let raw = r#"unexpected status 400 Bad Request: {"error":{"code":"bad_request","message":"Model unsupported."}}"#;
+        assert_eq!(outward(raw), "Model unsupported.");
+    }
+
+    #[test]
+    fn outward_unwraps_ansi_wrapped_and_nested_json_errors() {
+        let ansi_wrapped = "\u{1b}[31m{\"error\":{\"message\":\"ANSI error message.\"}}\u{1b}[0m";
+        assert_eq!(outward(ansi_wrapped), "ANSI error message.");
+
+        let nested =
+            r#"{"error":{"message":"{\"error\":{\"message\":\"Inner extracted message.\"}}"}}"#;
+        assert_eq!(outward(nested), "Inner extracted message.");
+    }
+
+    #[test]
+    fn outward_leaves_multiline_prose_and_json_without_error_message_unchanged() {
+        let multiline =
+            "first line failed\nunexpected status 400: {\"error\":{\"message\":\"not extracted\"}}";
+        assert_eq!(outward(multiline), multiline);
+
+        let no_message = r#"{"error":{"code":"bad_request","detail":"something"}}"#;
+        assert_eq!(outward(no_message), no_message);
+    }
+
+    #[test]
+    fn outward_keeps_redacting_secrets_inside_extracted_json_error_messages() {
+        let with_url_secret = r#"{"error":{"message":"Failed calling https://user:pass@api.example.com/v1?code=supersecret"}}"#;
+        let shown_url = outward(with_url_secret);
+        assert!(!shown_url.contains("user:pass"), "{shown_url}");
+        assert!(!shown_url.contains("supersecret"), "{shown_url}");
+        assert_eq!(
+            shown_url,
+            "Failed calling https://api.example.com/v1?code=[hidden]"
+        );
+
+        let with_key = r#"{"error":{"message":"Rejected key sk-proj-1234567890abcdef"}}"#;
+        let shown_key = outward(with_key);
+        assert!(!shown_key.contains("sk-proj-"), "{shown_key}");
+        assert_eq!(shown_key, HIDDEN_LINE);
     }
 }

@@ -36,6 +36,7 @@ use crate::agents::engines::probe::{probe_cli, read_login};
 use crate::error::{CoreError, Result};
 use catalog::{apply_configured_tier, parse_model};
 use limits::limit_fields;
+pub(crate) use protocol::is_invalid_encrypted_content;
 use protocol::{feedback_params, feedback_receipt, is_missing_thread};
 pub use sandbox::console_args;
 use turn::run_protocol;
@@ -371,7 +372,10 @@ impl EngineDriver for CodexDriver {
             .await
         {
             Ok(_) => {}
-            Err(error) if is_missing_thread(&error.to_string()) => {
+            Err(error)
+                if is_missing_thread(&error.to_string())
+                    || is_invalid_encrypted_content(&error.to_string()) =>
+            {
                 return Err(CoreError::SessionLost);
             }
             Err(error) => return Err(error),

@@ -11,7 +11,7 @@ use super::sandbox::{
     approval_policy, collaboration_mode, sandbox_policy, thread_config, tier_param,
 };
 use super::tools::codex_tools;
-use super::turn::{started_turn, turn_params};
+use super::turn::{exit_outcome, started_turn, turn_params};
 use crate::agents::driver::{EngineOutcome, RunKind};
 use crate::agents::selection::SERVICE_TIER;
 use crate::governance::approvals::Verdict;
@@ -1501,4 +1501,120 @@ fn context_compaction_events_emit_and_deduplicate_across_item_and_thread_compact
             if name == "context.compacted"
                 && *value == json!({ "trigger": "auto", "summary": "Next summary" })
     )));
+}
+
+#[test]
+fn invalid_encrypted_content_detector_matches_variants_case_insensitively() {
+    use super::protocol::is_invalid_encrypted_content;
+
+    assert!(is_invalid_encrypted_content(
+        r#"{"error":{"code":"INVALID_ENCRYPTED_CONTENT"}}"#
+    ));
+    assert!(is_invalid_encrypted_content(
+        "The Encrypted Content for Item rs_123 could not be verified."
+    ));
+    assert!(is_invalid_encrypted_content(
+        "Reason: Encrypted content COULD NOT BE DECRYPTED OR PARSED."
+    ));
+    assert!(!is_invalid_encrypted_content("Rate limit exceeded"));
+}
+
+#[test]
+fn resumed_turn_mapper_maps_invalid_encrypted_content_to_session_lost() {
+    let raw_payload = r#"{ "error": { "code": "invalid_encrypted_content", "message": "The encrypted content for item rs_UM5PJ25DMCQIPOEQGNG4XB7BEK could not be verified. Reason: Encrypted content could not be decrypted or parsed.", "param": null, "type": "invalid_request_error" } }"#;
+
+    // Inline turn.error.message on turn/completed.
+    let mut inline = mapper().with_resumed(true);
+    assert_eq!(
+        finished(
+            &mut inline,
+            json!({
+                "status": "failed",
+                "error": {
+                    "code": "invalid_encrypted_content",
+                    "message": raw_payload,
+                }
+            })
+        ),
+        Some(EngineOutcome::SessionLost)
+    );
+
+    // Prior non-retrying error notification + bare failed turn/completed.
+    let mut prior = mapper().with_resumed(true);
+    prior.on_notification(
+        "error",
+        &error_notification(
+            json!({
+                "code": "invalid_encrypted_content",
+                "message": "The encrypted content for item rs_UM5PJ25DMCQIPOEQGNG4XB7BEK could not be verified. Reason: Encrypted content could not be decrypted or parsed."
+            }),
+            false,
+        ),
+    );
+    assert_eq!(
+        finished(&mut prior, json!({ "status": "failed" })),
+        Some(EngineOutcome::SessionLost)
+    );
+}
+
+#[test]
+fn unresumed_turn_mapper_fails_with_clean_extracted_error_message() {
+    let raw_payload = r#"{ "error": { "code": "invalid_encrypted_content", "message": "The encrypted content for item rs_UM5PJ25DMCQIPOEQGNG4XB7BEK could not be verified. Reason: Encrypted content could not be decrypted or parsed.", "param": null, "type": "invalid_request_error" } }"#;
+    let mut unresumed = mapper().with_resumed(false);
+    assert_eq!(
+        finished(
+            &mut unresumed,
+            json!({
+                "status": "failed",
+                "error": { "message": raw_payload }
+            })
+        ),
+        Some(EngineOutcome::Failed(
+            "The encrypted content for item rs_UM5PJ25DMCQIPOEQGNG4XB7BEK could not be verified. Reason: Encrypted content could not be decrypted or parsed.".into()
+        ))
+    );
+}
+
+#[test]
+#[ignore = "subprocess fixture only"]
+fn synthetic_encrypted_content_stderr_child() {
+    use std::io::Write;
+    let _ = writeln!(
+        std::io::stderr(),
+        r#"{{"error":{{"code":"invalid_encrypted_content","message":"opaque AbCd0123EfGh4567IjKl8901MnOp2345QrSt"}}}}"#
+    );
+    std::process::exit(1);
+}
+
+#[tokio::test]
+async fn exit_outcome_checks_invalid_encrypted_content_before_outward_redaction() {
+    let executable = std::env::current_exe().unwrap();
+    let command =
+        crate::agents::driver::pipes::resolve_engine(executable.to_str().unwrap()).unwrap();
+    let args = [
+        std::ffi::OsString::from("--exact"),
+        std::ffi::OsString::from(
+            "agents::driver::codex::tests::synthetic_encrypted_content_stderr_child",
+        ),
+        std::ffi::OsString::from("--ignored"),
+        std::ffi::OsString::from("--nocapture"),
+    ];
+    let mut process =
+        crate::agents::driver::pipes::spawn_engine(&command, &args, &std::env::temp_dir()).unwrap();
+    let status = process.child.wait().await.ok();
+
+    assert_eq!(
+        exit_outcome(status, &process.stderr, true).await,
+        EngineOutcome::SessionLost
+    );
+    let failed = exit_outcome(status, &process.stderr, false).await;
+    assert!(
+        matches!(
+            &failed,
+            EngineOutcome::Failed(msg)
+                if msg.contains("[a line was hidden because it may hold a credential]")
+                    && !msg.contains("invalid_encrypted_content")
+        ),
+        "unexpected non-resumed outcome: {failed:?}"
+    );
 }
