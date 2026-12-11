@@ -139,6 +139,8 @@ mod engine_credentials_tests;
 #[cfg(test)]
 mod engine_host_tests;
 #[cfg(test)]
+mod fixture;
+#[cfg(test)]
 mod gate_tests;
 #[cfg(test)]
 mod governance_tests;

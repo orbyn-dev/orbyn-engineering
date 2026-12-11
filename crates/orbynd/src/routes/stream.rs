@@ -510,14 +510,8 @@ mod tests {
 
     #[tokio::test]
     async fn steer_markers_stay_out_of_an_external_run() {
-        let dir = std::env::temp_dir().join(format!(
-            "orbynd-stream-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        let folder = super::super::fixture::TempDir::new("orbynd-stream");
+        let dir = folder.path().to_owned();
         let core = Arc::new(
             Core::open(orbyn_core::CoreConfig::new(
                 dir.join("data"),
@@ -548,6 +542,5 @@ mod tests {
         assert!(projection.outgoing.is_empty(), "{:?}", projection.outgoing);
         projection.project(&custom("other.marker"));
         assert_eq!(projection.outgoing.len(), 1);
-        std::fs::remove_dir_all(&dir).ok();
     }
 }

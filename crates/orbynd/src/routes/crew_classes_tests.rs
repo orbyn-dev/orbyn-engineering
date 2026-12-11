@@ -7,16 +7,15 @@ use std::sync::Arc;
 use orbyn_core::crew::changes::changes_crew_state;
 use orbyn_core::{Core, CoreConfig};
 use serde_json::Value;
-use tokio::net::TcpListener;
 
+use super::fixture::{Server, TempDir};
 use super::router;
 use crate::http::AppState;
 use crate::http::access::Access;
 
-async fn serve(name: &str, preview: bool) -> (u16, std::path::PathBuf) {
-    let dir = std::env::temp_dir().join(format!("orbynd-classes-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+async fn serve(name: &str, preview: bool) -> (u16, Server) {
+    let folder = TempDir::new(&format!("orbynd-classes-{name}"));
+    let dir = folder.path().to_owned();
     let mut config = CoreConfig::new(dir.join("data"), "http://127.0.0.1:1".into());
     config.crew_preview = preview;
     let core = Arc::new(Core::open(config).unwrap());
@@ -27,10 +26,9 @@ async fn serve(name: &str, preview: bool) -> (u16, std::path::PathBuf) {
         ui_dir: None,
         images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
     });
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    (port, dir)
+    let served = Server::start(app, folder);
+    let port = served.port();
+    (port, served)
 }
 
 async fn get(port: u16, path: &str) -> (u16, Value) {
@@ -47,7 +45,7 @@ async fn get(port: u16, path: &str) -> (u16, Value) {
 
 #[tokio::test]
 async fn the_class_routes_are_hidden_with_the_flag_off() {
-    let (port, dir) = serve("off", false).await;
+    let (port, _served) = serve("off", false).await;
     let (_, absent) = get(port, "/api/crew-nothing").await;
     for path in [
         "/api/crew/classes?thread=t1",
@@ -62,12 +60,11 @@ async fn the_class_routes_are_hidden_with_the_flag_off() {
         assert_eq!(status, 404, "{path}");
         assert_eq!(body, absent, "{path} answers as an absent route does");
     }
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[tokio::test]
 async fn the_class_routes_refuse_what_names_nothing_and_change_nothing() {
-    let (port, dir) = serve("on", true).await;
+    let (port, _served) = serve("on", true).await;
     // No thread named, and a thread that does not exist.
     assert_eq!(get(port, "/api/crew/classes").await.0, 400);
     // Either id, never both and never neither; a malformed id is refused; an unknown project is not found.
@@ -142,5 +139,4 @@ async fn the_class_routes_refuse_what_names_nothing_and_change_nothing() {
             .as_u16();
         assert_eq!(status, 405, "{method}");
     }
-    let _ = std::fs::remove_dir_all(dir);
 }

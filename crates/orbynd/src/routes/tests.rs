@@ -24,14 +24,13 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use axum::Router;
-use orbyn_core::{Core, CoreConfig};
-use tokio::net::TcpListener;
-
 use super::classes::{ENFORCED, FIELD_LEVEL, PERSON};
+use super::fixture::{Server, TempDir};
 use super::router;
 use crate::http::AppState;
 use crate::http::access::Access;
+use axum::Router;
+use orbyn_core::{Core, CoreConfig};
 
 const TABLE_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/routes.json");
 const PUBLIC_PREFIXES: [&str; 3] = ["/auth/", "/hooks/", "/mcp/"];
@@ -105,13 +104,12 @@ fn test_app(dir: &std::path::Path) -> Router {
 
 /// The table as it is today: protected routes, and public ones with their status.
 async fn observed() -> Value {
-    let dir = std::env::temp_dir().join(format!("orbynd-routes-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let folder = TempDir::new("orbynd-routes");
+    let dir = folder.path().to_owned();
     let app = test_app(&dir);
     let listed = registered(&app);
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    tokio::spawn(async move { axum::serve(listener, app).await });
+    let served = Server::start(app, folder);
+    let port = served.port();
     let client = reqwest::Client::new();
     let probe = |method: &str, path: &str| {
         let url = format!("http://127.0.0.1:{port}{}", path.replace("{pid}", "1"));
@@ -145,7 +143,6 @@ async fn observed() -> Value {
             probe(method, path).await
         ]));
     }
-    let _ = std::fs::remove_dir_all(dir);
     json!({ "protected": protected, "public": public })
 }
 
@@ -229,12 +226,11 @@ async fn route_table_is_unchanged() {
 /// would quietly turn an absent route back into an offered one (#1530): change both sides in the same diff.
 #[tokio::test]
 async fn a_service_prefix_miss_answers_no_such_route() {
-    let dir = std::env::temp_dir().join(format!("orbynd-routes-gate-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
+    let folder = TempDir::new("orbynd-routes-gate");
+    let dir = folder.path().to_owned();
     let app = test_app(&dir);
-    tokio::spawn(async move { axum::serve(listener, app).await });
+    let served = Server::start(app, folder);
+    let port = served.port();
     // `/api/issues/candidates` is the read the Issues page probes with, so a path below it is the shape it meets on a
     // service that does not have the route; any unclaimed path under a service prefix answers the same.
     for path in [
@@ -253,7 +249,6 @@ async fn a_service_prefix_miss_answers_no_such_route() {
             "{path} must answer the sentence the web app reads as no such route"
         );
     }
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// A route nobody classified (a new one is written `unclassified` by the regenerate) fails here, and the

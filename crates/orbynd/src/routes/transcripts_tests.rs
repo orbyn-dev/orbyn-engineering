@@ -11,8 +11,8 @@ use orbyn_contracts::{
 use orbyn_core::store::{NewProject, NewThread};
 use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
 
+use super::fixture::{Server, TempDir};
 use super::router;
 use crate::http::AppState;
 use crate::http::access::Access;
@@ -26,12 +26,7 @@ struct Served {
     thread: String,
     work: std::path::PathBuf,
     dir: std::path::PathBuf,
-}
-
-impl Drop for Served {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
+    _served: Server,
 }
 
 fn github_token() -> String {
@@ -39,8 +34,8 @@ fn github_token() -> String {
 }
 
 async fn serve(name: &str) -> Served {
-    let dir = std::env::temp_dir().join(format!("orbynd-transcript-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let folder = TempDir::new(&format!("orbynd-transcript-{name}"));
+    let dir = folder.path().to_owned();
     let work = dir.join("work");
     std::fs::create_dir_all(&work).unwrap();
     let core = Arc::new(
@@ -83,9 +78,8 @@ async fn serve(name: &str) -> Served {
         ui_dir: None,
         images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
     });
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    tokio::spawn(async move { axum::serve(listener, app).await });
+    let served = Server::start(app, folder);
+    let port = served.port();
     Served {
         port,
         core,
@@ -93,6 +87,7 @@ async fn serve(name: &str) -> Served {
         thread: thread.id,
         work,
         dir,
+        _served: served,
     }
 }
 

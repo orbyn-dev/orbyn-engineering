@@ -10,8 +10,8 @@ use orbyn_core::crew::changes::changes_crew_state;
 use orbyn_core::crew::fixtures;
 use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
 
+use super::fixture::{Server, TempDir};
 use super::router;
 use crate::http::AppState;
 use crate::http::access::Access;
@@ -21,6 +21,7 @@ struct Served {
     core: Arc<Core>,
     project: String,
     dir: PathBuf,
+    _served: Server,
 }
 
 async fn serve(name: &str) -> Served {
@@ -43,9 +44,8 @@ async fn serve_keyed(name: &str) -> Served {
 }
 
 async fn serve_with(name: &str, access: Access, preview: bool) -> Served {
-    let dir = std::env::temp_dir().join(format!("orbynd-bg-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let folder = TempDir::new(&format!("orbynd-bg-{name}"));
+    let dir = folder.path().to_owned();
     let mut config = CoreConfig::new(dir.join("data"), "http://127.0.0.1:1".into());
     config.crew_preview = preview;
     let core = Arc::new(Core::open(config).unwrap());
@@ -57,14 +57,14 @@ async fn serve_with(name: &str, access: Access, preview: bool) -> Served {
         ui_dir: None,
         images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
     });
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    tokio::spawn(async move { axum::serve(listener, app).await });
+    let served = Server::start(app, folder);
+    let port = served.port();
     Served {
         port,
         core,
         project,
         dir,
+        _served: served,
     }
 }
 
@@ -109,12 +109,6 @@ impl Served {
             "daily": { "runs": 2, "turns": 20 },
             "utc_offset_minutes": 600
         })
-    }
-}
-
-impl Drop for Served {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 

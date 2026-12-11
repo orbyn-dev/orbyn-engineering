@@ -12,8 +12,8 @@ use orbyn_contracts::{
 use orbyn_core::crew::fixtures::{self, ThreadSeed};
 use orbyn_core::{Core, CoreConfig};
 use serde_json::json;
-use tokio::net::TcpListener;
 
+use super::fixture::{Server, TempDir};
 use super::router;
 use crate::http::AppState;
 use crate::http::access::Access;
@@ -22,13 +22,12 @@ struct Served {
     port: u16,
     core: Arc<Core>,
     dir: PathBuf,
+    _served: Server,
 }
 
 async fn serve(name: &str) -> Served {
-    let dir =
-        std::env::temp_dir().join(format!("orbynd-gate-history-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let folder = TempDir::new(&format!("orbynd-gate-history-{name}"));
+    let dir = folder.path().to_owned();
     let mut config = CoreConfig::new(dir.join("data"), "http://127.0.0.1:1".into());
     config.engines.known_engine_ids = Some(Vec::new());
     config.engines.lookup_latest = false;
@@ -41,10 +40,14 @@ async fn serve(name: &str) -> Served {
         ui_dir: None,
         images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
     });
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    Served { port, core, dir }
+    let served = Server::start(app, folder);
+    let port = served.port();
+    Served {
+        port,
+        core,
+        dir,
+        _served: served,
+    }
 }
 
 impl Served {
@@ -56,12 +59,6 @@ impl Served {
             .await
             .unwrap();
         (response.status().as_u16(), response.text().await.unwrap())
-    }
-}
-
-impl Drop for Served {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 

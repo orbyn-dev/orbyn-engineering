@@ -1,14 +1,13 @@
 //! `POST /api/crew/tasks/{id}/checks/{check}/decide` over HTTP: the person layer is the only way in, the Preview flag hides it, and the
 //! service token alone is not enough. The rules and the storage are `orbyn-core`'s (`crew::person_check` and its tests).
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use orbyn_core::crew::changes::changes_crew_state;
 use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
 
+use super::fixture::{Server, TempDir};
 use super::router;
 use crate::http::AppState;
 use crate::http::access::Access;
@@ -18,13 +17,12 @@ const DECIDE: &str = "/api/crew/tasks/sha256:0/checks/chk-manual/decide";
 struct Served {
     port: u16,
     _core: Arc<Core>,
-    dir: PathBuf,
+    _served: Server,
 }
 
 async fn serve(name: &str, preview: bool, access: Access) -> Served {
-    let dir = std::env::temp_dir().join(format!("orbynd-manual-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let folder = TempDir::new(&format!("orbynd-manual-{name}"));
+    let dir = folder.path().to_owned();
     let mut config = CoreConfig::new(dir.clone(), "http://127.0.0.1:1".into());
     config.crew_preview = preview;
     config.crew_confine_workers = false;
@@ -36,19 +34,12 @@ async fn serve(name: &str, preview: bool, access: Access) -> Served {
         ui_dir: None,
         images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
     });
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    tokio::spawn(async move { axum::serve(listener, app).await });
+    let served = Server::start(app, folder);
+    let port = served.port();
     Served {
         port,
         _core: core,
-        dir,
-    }
-}
-
-impl Drop for Served {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+        _served: served,
     }
 }
 

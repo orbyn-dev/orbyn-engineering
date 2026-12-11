@@ -9,8 +9,8 @@ use orbyn_core::agents::driver::host::{ControlError, HostConfig, Refusal, Timing
 use orbyn_core::agents::engines::host_status::HostControlFailure;
 use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
 
+use super::fixture::{Server, TempDir};
 use super::router;
 use crate::http::AppState;
 use crate::http::access::Access;
@@ -22,6 +22,7 @@ struct Served {
     core: Arc<Core>,
     state: AppState,
     _dir: std::path::PathBuf,
+    _served: Server,
 }
 
 /// What a test does when node is missing: skip, or fail when the run says node must be there.
@@ -84,9 +85,8 @@ fn a_missing_node_skips_when_it_is_not_required() {
 /// family argument the core passes.
 async fn serve(name: &str, flag_on: bool) -> Option<Served> {
     let node = node()?;
-    let dir = std::env::temp_dir().join(format!("orbynd-enghost-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let folder = TempDir::new(&format!("orbynd-enghost-{name}"));
+    let dir = folder.path().to_owned();
     let standin = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../orbyn-core/src/agents/driver/host/tests/standin.mjs");
     // The host program has to be one this platform starts: Windows cannot spawn a
@@ -130,14 +130,14 @@ async fn serve(name: &str, flag_on: bool) -> Option<Served> {
         images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
     };
     let app = router(state.clone());
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    tokio::spawn(async move { axum::serve(listener, app).await });
+    let served = Server::start(app, folder);
+    let port = served.port();
     Some(Served {
         port,
         core,
         state,
         _dir: dir,
+        _served: served,
     })
 }
 

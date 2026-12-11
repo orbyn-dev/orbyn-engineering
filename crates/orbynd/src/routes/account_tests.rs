@@ -9,9 +9,9 @@ use std::sync::Arc;
 use orbyn_core::account::{AccountBackendKind, AccountGate};
 use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
 
 use super::account::{OPEN, READS};
+use super::fixture::{Server, TempDir};
 use super::router;
 use super::tests::registered;
 use crate::http::AppState;
@@ -24,6 +24,7 @@ pub(super) struct Served {
     routes: BTreeSet<(String, String)>,
     dir: std::path::PathBuf,
     token: String,
+    _served: Server,
 }
 
 pub(super) async fn serve(name: &str, gate: AccountGate, remote: bool) -> Served {
@@ -32,8 +33,8 @@ pub(super) async fn serve(name: &str, gate: AccountGate, remote: bool) -> Served
 
 /// As [`serve`], with the service token a test chose, so the test can look for it.
 pub(super) async fn serve_as(name: &str, gate: AccountGate, remote: bool, token: &str) -> Served {
-    let dir = std::env::temp_dir().join(format!("orbynd-account-{name}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let folder = TempDir::new(&format!("orbynd-account-{name}"));
+    let dir = folder.path().to_owned();
     let mut config = CoreConfig::new(dir.clone(), "http://127.0.0.1:1".into());
     config.account_gate = gate;
     config.account_backend = AccountBackendKind::Development;
@@ -46,14 +47,14 @@ pub(super) async fn serve_as(name: &str, gate: AccountGate, remote: bool, token:
         images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
     });
     let routes = registered(&app);
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    tokio::spawn(async move { axum::serve(listener, app).await });
+    let served = Server::start(app, folder);
+    let port = served.port();
     Served {
         port,
         routes,
         dir,
         token: token.to_owned(),
+        _served: served,
     }
 }
 

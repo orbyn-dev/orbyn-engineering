@@ -12,8 +12,8 @@ use orbyn_core::crew::Stamper;
 use orbyn_core::crew::fixtures::{self, ThreadSeed};
 use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
 
+use super::fixture::{Server, TempDir};
 use super::router;
 use crate::http::AppState;
 use crate::http::access::Access;
@@ -21,7 +21,7 @@ use crate::http::access::Access;
 pub(super) struct Served {
     pub(super) port: u16,
     pub(super) core: Arc<Core>,
-    dir: std::path::PathBuf,
+    _served: Server,
 }
 
 pub(super) async fn serve(name: &str, preview: bool, remote: bool) -> Served {
@@ -36,9 +36,8 @@ pub(super) async fn serve(name: &str, preview: bool, remote: bool) -> Served {
 
 /// As [`serve`], with the caller's access: a test of a `Person` route gives it a person key and no development override.
 pub(super) async fn serve_with(name: &str, preview: bool, remote: bool, access: Access) -> Served {
-    let dir = std::env::temp_dir().join(format!("orbynd-flow-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let folder = TempDir::new(&format!("orbynd-flow-{name}"));
+    let dir = folder.path().to_owned();
     let mut config = CoreConfig::new(dir.clone(), "http://127.0.0.1:1".into());
     config.crew_preview = preview;
     config.crew_confine_workers = false;
@@ -50,10 +49,13 @@ pub(super) async fn serve_with(name: &str, preview: bool, remote: bool, access: 
         ui_dir: None,
         images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
     });
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    Served { port, core, dir }
+    let served = Server::start(app, folder);
+    let port = served.port();
+    Served {
+        port,
+        core,
+        _served: served,
+    }
 }
 
 impl Served {
@@ -93,12 +95,6 @@ impl Served {
         let status = response.status().as_u16();
         let text = response.text().await.unwrap();
         (status, serde_json::from_str(&text).unwrap_or(Value::Null))
-    }
-}
-
-impl Drop for Served {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
