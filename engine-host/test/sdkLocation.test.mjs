@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
 import { findSdkEntry, importSdk, packageEntry, sdkRoots } from "../src/sdkLocation.mjs";
 import { SDK_PACKAGES, isExcludedPackage, listAllows, resolveKey, sdkPaths, selectPackages, stagingLock, stagingManifest } from "../scripts/sdk-packages.mjs";
 
 const NAME = "@vendor/sdk";
+
+/** An absolute folder on the platform running the suite, so `join`/`resolve` spell it the way the code under test does. */
+const ROOT = process.platform === "win32" ? "C:\\app" : "/app";
 
 /** A fake install: <base>/<NAME>/package.json (ESM, exports) and its entry file. */
 function install(base, { entry = "dist/esm/index.js", exports } = {}) {
@@ -32,14 +35,14 @@ function layout() {
 }
 
 test("candidate folders: beside the executable, then the macOS bundle's Resources", () => {
-  const [first, second] = sdkRoots("/app/Contents/MacOS/orbyn-engine-host");
-  assert.equal(first, "/app/Contents/MacOS/sdk/node_modules");
-  assert.equal(second, "/app/Contents/Resources/sdk/node_modules");
+  const [first, second] = sdkRoots(join(ROOT, "Contents", "MacOS", "orbyn-engine-host"));
+  assert.equal(first, join(ROOT, "Contents", "MacOS", "sdk", "node_modules"));
+  assert.equal(second, join(ROOT, "Contents", "Resources", "sdk", "node_modules"));
 });
 
 test("the entry comes from exports, skipping types, require and bun", () => {
   const manifest = { exports: { ".": { bun: "./b.js", require: "./c.cjs", types: "./t.d.ts", import: "./esm.js", default: "./d.js" } }, main: "./m.js" };
-  assert.match(packageEntry("/p", manifest), /\/p\/esm\.js$/);
+  assert.equal(basename(packageEntry("/p", manifest)), "esm.js");
   assert.match(packageEntry("/p", { exports: { ".": "./only.mjs" } }), /only\.mjs$/);
   assert.match(packageEntry("/p", { exports: "./sugar.mjs" }), /sugar\.mjs$/);
   assert.match(packageEntry("/p", { exports: { ".": { types: "./t.d.ts", default: "./sdk.mjs" } } }), /sdk\.mjs$/);
@@ -222,8 +225,8 @@ test("the staging lock keeps entries unchanged but drops links to packages left 
 });
 
 test("the SDK folder is dist/sdk with node_modules and the notices inside", () => {
-  const paths = sdkPaths("/repo/engine-host");
-  assert.equal(paths.dir, "/repo/engine-host/dist/sdk");
-  assert.equal(paths.nodeModules, "/repo/engine-host/dist/sdk/node_modules");
-  assert.equal(paths.notices, "/repo/engine-host/dist/sdk/THIRD_PARTY_NOTICES.md");
+  const paths = sdkPaths(join(ROOT, "engine-host"));
+  assert.equal(paths.dir, join(ROOT, "engine-host", "dist", "sdk"));
+  assert.equal(paths.nodeModules, join(ROOT, "engine-host", "dist", "sdk", "node_modules"));
+  assert.equal(paths.notices, join(ROOT, "engine-host", "dist", "sdk", "THIRD_PARTY_NOTICES.md"));
 });

@@ -26,17 +26,35 @@ function boot({ spawn, ...familyOptions } = {}) {
     for (const waiter of [...waiters]) waiter();
   });
   runHost({ family: acpFamily({ spawn, ...familyOptions }), input, output });
-  const next = (predicate) =>
-    new Promise((resolve) => {
-      const check = () => {
-        const index = frames.findIndex(predicate);
-        if (index < 0) return false;
-        resolve(frames.splice(index, 1)[0]);
+  // A frame can depend on a timer the host unrefs (a request deadline, the compact command wait): a sidecar
+  // must be able to exit when it is idle, so those timers never hold the loop open. A test that awaits such
+  // a frame would let the loop drain and Node would cancel the test ("Promise resolution is still pending but
+  // the event loop has already resolved") instead of reporting a verdict. Hold the loop open while waiting.
+  const next = (predicate, timeoutMs = 60_000) =>
+    new Promise((resolve, reject) => {
+      let deadline = null;
+      function stop() {
+        if (deadline !== null) {
+          clearTimeout(deadline);
+          deadline = null;
+        }
         const indexOfCheck = waiters.indexOf(check);
         if (indexOfCheck >= 0) waiters.splice(indexOfCheck, 1);
+      }
+      function check() {
+        const index = frames.findIndex(predicate);
+        if (index < 0) return false;
+        stop();
+        resolve(frames.splice(index, 1)[0]);
         return true;
-      };
-      if (!check()) waiters.push(check);
+      }
+      if (!check()) {
+        deadline = setTimeout(() => {
+          stop();
+          reject(new Error(`timed out after ${timeoutMs}ms waiting for expected frame`));
+        }, timeoutMs);
+        waiters.push(check);
+      }
     });
   const send = (frame) => input.write(`${JSON.stringify(frame)}\n`);
   return { next, send, all, input };
