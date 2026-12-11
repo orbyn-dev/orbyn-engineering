@@ -655,4 +655,97 @@ describe("context.compacted", () => {
     const foldedEntries = arrangeTimeline(foldedTurn.items, foldedTurn.runs, null);
     expect(foldedEntries.map((entry) => entry.kind)).toEqual(["message", "fold", "notice", "notice"]);
   });
+
+  it("projects crew.bot_result into a single BotResultItem and suppresses its paired synthetic assistant message", () => {
+    const withExplicitId = applyEvents("t", emptyLog, [
+      ev(1, {
+        type: "CUSTOM",
+        name: "crew.bot_result",
+        value: {
+          botId: "review",
+          botName: "Reviewer",
+          role: "reviewer",
+          taskId: "task-r1",
+          workerThreadId: "child-1",
+          worktree: "/tmp/wt/crew-bot-review",
+          status: "Done",
+          summary: "No blocking defects found.",
+          error: null,
+          messageId: "crew-bot-msg1",
+        },
+      }),
+      ev(2, { type: "TEXT_MESSAGE_START", messageId: "crew-bot-msg1", role: "assistant" }),
+      ev(3, {
+        type: "TEXT_MESSAGE_CONTENT",
+        messageId: "crew-bot-msg1",
+        delta: "**Reviewer** (`@review`, `task-r1`) — Done:\n\nNo blocking defects found.",
+      }),
+      ev(4, { type: "TEXT_MESSAGE_END", messageId: "crew-bot-msg1" }),
+      ev(5, {
+        type: "CUSTOM",
+        name: "crew.bot_result",
+        value: { broken: true },
+      }),
+    ]);
+
+    expect(withExplicitId.items).toHaveLength(1);
+    const item = withExplicitId.items[0];
+    expect(item?.kind).toBe("bot_result");
+    if (item?.kind === "bot_result") {
+      expect(item.botId).toBe("review");
+      expect(item.botName).toBe("Reviewer");
+      expect(item.status).toBe("Done");
+      expect(item.summary).toBe("No blocking defects found.");
+      expect(item.fallbackMessageId).toBe("crew-bot-msg1");
+    }
+
+    // Legacy logs without `messageId` on `crew.bot_result` still suppress the paired `crew-bot-*` fallback.
+    const legacy = applyEvents("t", emptyLog, [
+      ev(1, {
+        type: "CUSTOM",
+        name: "crew.bot_result",
+        value: {
+          botId: "build",
+          botName: "Builder",
+          role: "builder",
+          taskId: "task-legacy-1",
+          status: "Failed",
+          error: "build failed",
+        },
+      }),
+      ev(2, { type: "TEXT_MESSAGE_START", messageId: "crew-bot-old", role: "assistant" }),
+      ev(3, {
+        type: "TEXT_MESSAGE_CONTENT",
+        messageId: "crew-bot-old",
+        delta: "**Builder** (`@build`, `task-legacy-1`) — Failed: build failed",
+      }),
+      ev(4, { type: "TEXT_MESSAGE_END", messageId: "crew-bot-old" }),
+    ]);
+    expect(legacy.items).toHaveLength(1);
+    expect(legacy.items[0]?.kind).toBe("bot_result");
+
+    // Multi-batch incremental SSE delivery suppresses fallback message arriving in a later batch.
+    const batch1 = applyEvents("t", emptyLog, [
+      ev(1, {
+        type: "CUSTOM",
+        name: "crew.bot_result",
+        value: {
+          botId: "review",
+          botName: "Reviewer",
+          role: "reviewer",
+          taskId: "task-inc-1",
+          status: "Done",
+          summary: "Incremental summary.",
+          messageId: "crew-bot-inc1",
+        },
+      }),
+    ]);
+    const batch2 = applyEvents("t", batch1, [
+      ev(2, { type: "TEXT_MESSAGE_START", messageId: "crew-bot-inc1", role: "assistant" }),
+      ev(3, { type: "TEXT_MESSAGE_CONTENT", messageId: "crew-bot-inc1", delta: "duplicate text" }),
+      ev(4, { type: "TEXT_MESSAGE_END", messageId: "crew-bot-inc1" }),
+    ]);
+    expect(batch2.items).toHaveLength(1);
+    expect(batch2.items[0]?.kind).toBe("bot_result");
+  });
 });

@@ -1026,6 +1026,7 @@ impl Core {
         summary: Option<&str>,
         error: Option<&str>,
     ) {
+        let message_id = format!("crew-bot-{}", new_id());
         let custom = AgUiEvent::Custom {
             name: "crew.bot_result".to_owned(),
             value: json!({
@@ -1038,9 +1039,9 @@ impl Core {
                 "status": status,
                 "summary": summary,
                 "error": error,
+                "messageId": message_id,
             }),
         };
-        let message_id = format!("crew-bot-{}", new_id());
         let body = match (error, summary) {
             (Some(err), _) => {
                 format!("**{bot_name}** (`@{bot_id}`, `{task_id}`) — {status}: {err}")
