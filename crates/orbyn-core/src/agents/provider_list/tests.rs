@@ -5,6 +5,7 @@ use orbyn_contracts::{
 use serde_json::json;
 
 use super::{Refused, apps_found};
+use crate::testing::TempDir;
 
 fn list(statuses: &[EngineStatus], apps: &[&str]) -> orbyn_contracts::ProviderList {
     super::list(statuses, apps, &[])
@@ -317,11 +318,11 @@ fn antigravity_has_no_app_only_row_and_is_found_when_registered() {
 
 #[test]
 fn apps_found_returns_empty_when_no_app_only_entries_exist() {
-    let folder = std::env::temp_dir().join(format!("orbyn-apps-{}", std::process::id()));
+    let world = TempDir::new();
+    let folder = world.path().join("apps");
     std::fs::create_dir_all(folder.join("Antigravity.app")).unwrap();
     assert!(apps_found(std::slice::from_ref(&folder)).is_empty());
     assert!(apps_found(&[folder.join("elsewhere")]).is_empty());
-    std::fs::remove_dir_all(&folder).unwrap();
 }
 
 #[test]
