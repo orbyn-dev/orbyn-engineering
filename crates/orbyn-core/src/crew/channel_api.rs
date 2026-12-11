@@ -505,6 +505,7 @@ impl Core {
             && !is_continue_command(&request.text)
             && profile.roster.iter().any(|b| {
                 b.enabled
+                    && !b.id.eq_ignore_ascii_case("chief")
                     && (b.id.eq_ignore_ascii_case(target) || b.name.eq_ignore_ascii_case(target))
             })
             && let Some(bot_id) = self.try_steer_channel_bot(thread_id, target, &request.text)?

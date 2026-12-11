@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, ApiFailure } from "../../../api/client";
 import * as sse from "../../../api/sse";
 import type { Thread, WireThreadEvent } from "../../../api/types";
+import { useModelStore } from "../../../product/state/modelStore";
 import { useWorkspace } from "../../../product/state/workspace";
 import * as crewFeature from "../../crew";
 import { BotSessionPanel } from "./BotSessionPanel";
@@ -967,4 +968,153 @@ describe("Interactive BotSessionPanel", () => {
     expect(within(log).getByText("Working…")).toBeInTheDocument();
   });
 
+  it("renders 14px ProviderLogo in .crew-dstrip and expanded .crew-ddetails when roleConfig is present", async () => {
+    const user = userEvent.setup();
+    const prevProjects = crewFeature.useCrewProfiles.getState().projects;
+    crewFeature.useCrewProfiles.setState((state) => ({
+      projects: {
+        ...state.projects,
+        "proj-logo": {
+          ...state.getProjectProfile("proj-logo"),
+          roles: [
+            {
+              id: "builder",
+              name: "Builder",
+              role: "build",
+              responsibility: "Implements assigned changes",
+              provider: "Codex",
+              model: "gpt-5.2-codex",
+              effort: "High",
+              isolatedWorktree: true,
+              enabled: true,
+            },
+          ],
+        },
+      },
+    }));
+    try {
+      const { container } = render(
+        <BotSessionPanel
+          bot={ACTIVE_BOT}
+          threadId="thread-main"
+          projectId="proj-logo"
+        />,
+      );
+
+      const stripLogo = container.querySelector(".crew-dstrip .crew-dstrip-model svg.provider-logo");
+      expect(stripLogo).toHaveAttribute("data-provider", "codex");
+      expect(stripLogo).toHaveAttribute("width", "14");
+      expect(stripLogo).toHaveAttribute("height", "14");
+      expect(container.querySelector(".crew-dstrip-model")).toHaveTextContent("gpt-5.2-codex");
+
+      const panel = screen.getByRole("region", { name: "Builder bot session" });
+      await user.click(within(panel).getByRole("button", { name: "Toggle session details" }));
+
+      const detailLogo = container.querySelector(".crew-ddetails .crew-dmeta-model svg.provider-logo");
+      expect(detailLogo).toHaveAttribute("data-provider", "codex");
+      expect(detailLogo).toHaveAttribute("width", "14");
+      expect(detailLogo).toHaveAttribute("height", "14");
+      expect(container.querySelector(".crew-dmeta-model")).toHaveTextContent("gpt-5.2-codex · Codex");
+    } finally {
+      crewFeature.useCrewProfiles.setState({ projects: prevProjects });
+    }
+  });
+
+  it("formats DEFAULT_CREW_MODEL cleanly instead of raw lowercase 'default' and resolves live model labels", async () => {
+    const user = userEvent.setup();
+    const prevProjects = crewFeature.useCrewProfiles.getState().projects;
+    const prevByEngine = useModelStore.getState().byEngine;
+    crewFeature.useCrewProfiles.setState((state) => ({
+      projects: {
+        ...state.projects,
+        "proj-default-model": {
+          ...state.getProjectProfile("proj-default-model"),
+          roles: [
+            {
+              id: "builder",
+              name: "Builder",
+              role: "build",
+              responsibility: "Implements assigned changes",
+              provider: "Claude SDK",
+              model: crewFeature.DEFAULT_CREW_MODEL,
+              effort: "High",
+              isolatedWorktree: true,
+              enabled: true,
+            },
+          ],
+        },
+        "proj-live-model": {
+          ...state.getProjectProfile("proj-live-model"),
+          roles: [
+            {
+              id: "builder",
+              name: "Builder",
+              role: "build",
+              responsibility: "Implements assigned changes",
+              provider: "Codex",
+              model: "gpt-5.2-codex",
+              effort: "High",
+              isolatedWorktree: true,
+              enabled: true,
+            },
+          ],
+        },
+      },
+    }));
+    useModelStore.setState({
+      byEngine: {
+        ...prevByEngine,
+        codex: {
+          engine: "codex",
+          models: [
+            {
+              id: "gpt-5.2-codex",
+              label: "GPT-5.2 Codex",
+              description: "",
+              is_default: true,
+              custom: false,
+              options: [],
+            },
+          ],
+          error: null,
+          checked_at: "2026-12-08T10:00:00Z",
+          source: "live",
+        },
+      },
+    });
+    try {
+      const { container, rerender } = render(
+        <BotSessionPanel
+          bot={ACTIVE_BOT}
+          threadId="thread-main"
+          projectId="proj-default-model"
+        />,
+      );
+
+      const stripModel = container.querySelector(".crew-dstrip-model");
+      expect(stripModel?.textContent).toBe("Default");
+      expect(stripModel?.textContent).not.toBe("default");
+
+      const panel = screen.getByRole("region", { name: "Builder bot session" });
+      await user.click(within(panel).getByRole("button", { name: "Toggle session details" }));
+
+      const metaModel = container.querySelector(".crew-dmeta-model");
+      expect(metaModel?.textContent).toBe("Default · Claude SDK");
+      expect(metaModel?.textContent).not.toContain("default ·");
+
+      rerender(
+        <BotSessionPanel
+          bot={ACTIVE_BOT}
+          threadId="thread-main"
+          projectId="proj-live-model"
+        />,
+      );
+
+      expect(container.querySelector(".crew-dstrip-model")?.textContent).toBe("GPT-5.2 Codex");
+      expect(container.querySelector(".crew-dmeta-model")?.textContent).toBe("GPT-5.2 Codex · Codex");
+    } finally {
+      crewFeature.useCrewProfiles.setState({ projects: prevProjects });
+      useModelStore.setState({ byEngine: prevByEngine });
+    }
+  });
 });

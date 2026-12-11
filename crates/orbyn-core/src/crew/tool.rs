@@ -397,8 +397,11 @@ impl Core {
         let Some(profile) = self.ready_team_profile_for_thread(thread) else {
             return Ok(None);
         };
-        let enabled_bots: Vec<&CrewBotConfig> =
-            profile.roster.iter().filter(|b| b.enabled).collect();
+        let enabled_bots: Vec<&CrewBotConfig> = profile
+            .roster
+            .iter()
+            .filter(|b| b.enabled && !b.id.eq_ignore_ascii_case("chief"))
+            .collect();
         let preferred_roles = preferred_bot_roles(role, brief.kind);
         let mut role_bots: Vec<&CrewBotConfig> = Vec::new();
         for wanted in preferred_roles {

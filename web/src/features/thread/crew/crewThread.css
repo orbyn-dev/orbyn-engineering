@@ -223,7 +223,7 @@
 }
 
 .crew-dhd {
-  min-height: 48px;
+  min-height: 44px;
   padding: 6px 10px 6px 14px;
   border-bottom: 1px solid var(--color-border);
   display: flex;
@@ -280,6 +280,13 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
+}
+
+.crew-dstrip-model {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   min-width: 0;
 }
 
@@ -544,6 +551,13 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.crew-dmeta-model {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
 }
 
 .crew-drow-mono {

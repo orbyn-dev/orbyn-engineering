@@ -8,6 +8,7 @@ import type { EngineStatus } from "../../../api/types";
 import type { PreferenceEdit } from "../../../generated/PreferenceEdit";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
+import { ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { Button } from "../../../ui/controls";
 import type { InstanceStore } from "./ProviderInstances";
 import { PreferenceInheritance } from "../rows/PreferenceInheritance";
@@ -160,7 +161,15 @@ export function ProviderTable({ engines, store, onOpen, onEdit, catalog = null }
     }
     return (
       <div key={engine.id} role="row" className={openable ? "set-tr set-tr-open" : "set-tr"} onClick={openable ? () => onOpen(engine.id) : undefined}>
-        <span role="cell"><span className="set-mark" style={engine.accent ? { background: engine.accent, color: "#fff" } : undefined}>{engine.name.charAt(0).toUpperCase()}</span></span>
+        <span role="cell">
+          <span
+            className="set-mark set-mark-logo"
+            title={engine.name}
+            style={engine.accent ? { background: engine.accent, color: "#fff", borderColor: "transparent" } : undefined}
+          >
+            <ProviderLogo engine={engine} size={16} decorative />
+          </span>
+        </span>
         <span role="cell">
           {openable
             ? <button type="button" className="set-row-open name" aria-label={accessibleName} onClick={(event) => { event.stopPropagation(); onOpen(engine.id); }}>{title}<ChevronRight size={12} aria-hidden /></button>
@@ -178,7 +187,7 @@ export function ProviderTable({ engines, store, onOpen, onEdit, catalog = null }
   // A row with no engine behind it has nothing to open, sign in to or switch: only its words.
   const plainRow = (entry: ProviderEntry) => (
     <div key={entry.id} role="row" className="set-tr">
-      <span role="cell"><span className="set-mark">{entry.name.charAt(0).toUpperCase()}</span></span>
+      <span role="cell"><span className="set-mark set-mark-logo" title={entry.name}><ProviderLogo provider={entry.id} size={16} decorative /></span></span>
       <span role="cell"><span className="name">{entry.name}</span>{entry.note ? <span className="sub">{entry.note}</span> : null}</span>
       <span role="cell" /><span role="cell" className="set-states"><Labels entry={entry} /></span><span role="cell" /><span role="cell" />
     </div>

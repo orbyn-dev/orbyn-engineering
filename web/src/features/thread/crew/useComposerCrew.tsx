@@ -62,6 +62,14 @@ function writePersistedThreadModes(map: Map<string, CrewThreadMode>): void {
   }
 }
 
+/** Live per-thread mode selection shared between Composer and banner retries. */
+const activeThreadModes = new Map<string, { mode: CrewThreadMode | null; soloOnce: boolean }>();
+const modeListeners = new Set<(threadId: string) => void>();
+
+function notifyModeListeners(threadId: string): void {
+  for (const listener of modeListeners) listener(threadId);
+}
+
 export function hasBotMentionInText(
   text: string,
   bots: readonly { id: string; name: string }[],
@@ -99,6 +107,7 @@ export function rememberInitialThreadMode(
 export function forgetInitialThreadMode(threadId: string): void {
   const map = readPersistedThreadModes();
   if (map.delete(threadId)) writePersistedThreadModes(map);
+  activeThreadModes.delete(threadId);
 }
 
 export function clearInitialThreadModes(): void {
@@ -108,6 +117,7 @@ export function clearInitialThreadModes(): void {
   } catch {
     // Storage disabled.
   }
+  activeThreadModes.clear();
 }
 
 const DISPATCHED_ATTACHMENT_WARNING =
@@ -147,20 +157,47 @@ export function useComposerCrew(
   const applySetupGate = useCrewProfiles((state) => state.applySetupGate);
 
   const [modeOverride, setModeOverride] = useState<CrewThreadMode | null>(
-    () => getRememberedThreadMode(thread.id),
+    () => activeThreadModes.get(thread.id)?.mode ?? getRememberedThreadMode(thread.id),
   );
-  const [soloOnce, setSoloOnce] = useState(false);
+  const [soloOnce, setSoloOnce] = useState(
+    () => activeThreadModes.get(thread.id)?.soloOnce ?? false,
+  );
   const lastThreadIdRef = useRef(thread.id);
+
+  useEffect(() => {
+    const sync = (changedThreadId: string) => {
+      if (changedThreadId !== thread.id) return;
+      const entry = activeThreadModes.get(thread.id);
+      setModeOverride(entry?.mode ?? null);
+      setSoloOnce(entry?.soloOnce ?? false);
+    };
+    modeListeners.add(sync);
+    return () => {
+      modeListeners.delete(sync);
+    };
+  }, [thread.id]);
 
   useEffect(() => {
     if (lastThreadIdRef.current !== thread.id) {
       lastThreadIdRef.current = thread.id;
-      setModeOverride(getRememberedThreadMode(thread.id));
-      setSoloOnce(false);
+      const active = activeThreadModes.get(thread.id);
+      if (active) {
+        setModeOverride(active.mode);
+        setSoloOnce(active.soloOnce);
+      } else {
+        setModeOverride(getRememberedThreadMode(thread.id));
+        setSoloOnce(false);
+      }
     } else {
-      const remembered = getRememberedThreadMode(thread.id);
-      if (remembered !== null && modeOverride === null && !soloOnce) {
-        setModeOverride(remembered);
+      const active = activeThreadModes.get(thread.id);
+      if (active) {
+        setModeOverride(active.mode);
+        setSoloOnce(active.soloOnce);
+      } else {
+        const remembered = getRememberedThreadMode(thread.id);
+        if (remembered !== null && modeOverride === null && !soloOnce) {
+          setModeOverride(remembered);
+        }
       }
     }
   }, [thread.id, modeOverride, soloOnce]);
@@ -216,9 +253,11 @@ export function useComposerCrew(
       mode={mode}
       disabled={busy}
       onChange={(next) => {
+        activeThreadModes.set(thread.id, { mode: next, soloOnce: false });
         setModeOverride(next);
         setSoloOnce(false);
         rememberInitialThreadMode(thread.id, next);
+        notifyModeListeners(thread.id);
       }}
     />
   ) : null;
@@ -229,7 +268,10 @@ export function useComposerCrew(
       status={profileStatus}
       staleReasons={storedProfile?.staleReasons}
       onRunSoloOnce={() => {
+        activeThreadModes.set(thread.id, { mode: "solo", soloOnce: true });
         setSoloOnce(true);
+        setModeOverride("solo");
+        notifyModeListeners(thread.id);
         setError(null);
       }}
     />
@@ -264,8 +306,13 @@ export function useComposerCrew(
       } catch {
         // Solo fallback proceeds directly when channel route is offline/404.
       }
+      if (wasSoloOnce) {
+        activeThreadModes.delete(thread.id);
+        notifyModeListeners(thread.id);
+      }
       if (wasSoloOnce && lastThreadIdRef.current === thread.id) {
         setSoloOnce(false);
+        setModeOverride(null);
       }
       return "admit";
     }

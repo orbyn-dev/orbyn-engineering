@@ -1146,13 +1146,30 @@ fn subagent_messages_are_reported_without_joining_the_turn() {
     let mut mapper = StreamMapper::default();
     let events = mapper.on_frame(&json!({
         "type":"assistant","parent_tool_use_id":"toolu_1",
-        "message":{"content":[{"type":"text","text":"inner"}]}
+        "message":{
+            "model":"claude-haiku-4-5-20251001",
+            "content":[
+                {"type":"text","text":"Checking redirect handler"},
+                {"type":"tool_use","id":"sub_1","name":"Read","input":{"file_path":"a.ts"}},
+                {"type":"tool_use","id":"sub_2","name":"Grep","input":{"pattern":"next"}}
+            ]
+        }
     }));
     assert_eq!(events.len(), 1);
-    assert!(matches!(
-        &events[0],
-        EngineEvent::Agui(AgUiEvent::Custom { name, .. }) if name == "subagent.activity"
-    ));
+    match &events[0] {
+        EngineEvent::Agui(AgUiEvent::Custom { name, value }) => {
+            assert_eq!(name, "subagent.activity");
+            assert_eq!(value["id"], "toolu_1");
+            assert_eq!(value["parentToolCallId"], "toolu_1");
+            assert_eq!(value["model"], "claude-haiku-4-5-20251001");
+            assert_eq!(value["toolCount"], 2);
+            assert_eq!(value["tool"], "Grep");
+            assert_eq!(value["tools"], json!(["Read", "Grep"]));
+            assert_eq!(value["text"], "Checking redirect handler");
+            assert_eq!(value["status"], "running");
+        }
+        other => panic!("expected subagent.activity, got {other:?}"),
+    }
 }
 
 #[test]
@@ -1736,4 +1753,46 @@ fn result_extracts_max_positive_context_window_from_model_usage() {
         EngineEvent::Usage(usage)
             if usage.total_tokens == Some(15) && usage.context_window == Some(1000000)
     )));
+}
+
+#[test]
+fn goal_turns_preserve_context_via_append_system_prompt_on_claude_cli() {
+    use crate::agents::driver::GoalAction;
+
+    let mut goal = spec();
+    goal.kind = RunKind::Goal(GoalAction::Set("ship the fix".into()));
+    goal.user_prompt = "/goal ship the fix".into();
+    goal.context = "<orbyn_context>\n<chief_of_staff_coordinator>Delegate via crew_delegate.</chief_of_staff_coordinator>\n</orbyn_context>".into();
+    goal.prompt = format!("{}\n\n{}", goal.context, goal.user_prompt);
+
+    let args: Vec<String> = run_args(&goal, Path::new("/tmp/mcp.json"))
+        .into_iter()
+        .map(|arg| arg.into_string().unwrap())
+        .collect();
+    let idx = args
+        .iter()
+        .position(|arg| arg == "--append-system-prompt")
+        .expect("Goal turn must pass --append-system-prompt with spec.context");
+    assert_eq!(args[idx + 1], goal.context);
+
+    // Ordinary turns carry context in stdin prompt and must not add --append-system-prompt.
+    let mut turn = goal.clone();
+    turn.kind = RunKind::Turn;
+    let turn_args = run_args(&turn, Path::new("/tmp/mcp.json"));
+    assert!(!turn_args.iter().any(|arg| arg == "--append-system-prompt"));
+
+    // Compaction and empty context must not add --append-system-prompt.
+    let mut compact = goal.clone();
+    compact.kind = RunKind::Compact;
+    let compact_args = run_args(&compact, Path::new("/tmp/mcp.json"));
+    assert!(
+        !compact_args
+            .iter()
+            .any(|arg| arg == "--append-system-prompt")
+    );
+
+    let mut blank_goal = goal;
+    blank_goal.context = "   ".into();
+    let blank_args = run_args(&blank_goal, Path::new("/tmp/mcp.json"));
+    assert!(!blank_args.iter().any(|arg| arg == "--append-system-prompt"));
 }

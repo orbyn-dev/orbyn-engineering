@@ -230,7 +230,7 @@
   color: var(--color-muted);
 }
 
-/* 6-column Default team template table */
+/* 5-column Default team template table */
 .crew-template-table {
   display: flex;
   flex-direction: column;
@@ -242,19 +242,19 @@
 
 .crew-template-row {
   display: grid;
-  grid-template-columns: minmax(112px, 1.2fr) minmax(88px, 0.9fr) minmax(112px, 1.2fr) minmax(88px, 0.8fr) 68px 48px;
+  grid-template-columns: minmax(112px, 1.1fr) minmax(144px, 1.35fr) minmax(76px, 0.72fr) 68px 46px;
   align-items: center;
   gap: 8px;
   width: 100%;
-  min-width: 556px;
+  min-width: 0;
   min-height: 44px;
   padding: 6px 2px;
   border-bottom: 1px solid var(--color-border);
 }
 
 .crew-template-table[data-has-removable="true"] .crew-template-row {
-  grid-template-columns: minmax(112px, 1.2fr) minmax(88px, 0.9fr) minmax(112px, 1.2fr) minmax(88px, 0.8fr) 68px 116px;
-  min-width: 624px;
+  grid-template-columns: minmax(112px, 1.1fr) minmax(144px, 1.35fr) minmax(76px, 0.72fr) 68px 116px;
+  min-width: 556px;
 }
 
 .crew-template-head {
@@ -401,6 +401,75 @@
   white-space: nowrap;
 }
 
+.crew-model-combo {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  padding: 0 2px;
+  border: 1px solid var(--color-borderStrong);
+  border-radius: var(--radius-md);
+  background: var(--color-background);
+}
+
+.crew-model-combo:has(:focus-visible) {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
+}
+
+.crew-provider-picker {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border-radius: var(--radius-sm);
+}
+
+.crew-provider-picker:hover {
+  background: var(--color-hover);
+}
+
+.crew-provider-picker:has(:focus-visible) {
+  background: var(--color-hover);
+  outline: 2px solid var(--color-focus);
+  outline-offset: -1px;
+}
+
+.crew-settings .crew-provider-picker .crew-provider-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.crew-settings .crew-model-combo .crew-model-inline-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  background-color: transparent;
+  padding: 0 20px 0 4px;
+  background-position: right 4px center;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.crew-settings .crew-model-combo .crew-model-inline-select:focus-visible {
+  outline: none;
+}
+
 .crew-role-readonly {
   font-size: var(--text-meta);
   color: var(--color-muted);
@@ -452,7 +521,8 @@
     flex: 1;
   }
 
-  .crew-settings .crew-table-select {
+  .crew-settings .crew-table-select,
+  .crew-model-combo {
     max-width: 220px;
   }
 }

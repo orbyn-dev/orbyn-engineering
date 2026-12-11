@@ -1,6 +1,22 @@
 import { describe, expect, it } from "vitest";
 import type { ToolItem } from "../../product/timeline/types";
-import { callKind, callLabel, callMs, callRuns, callState, resultRows, runLabel, runOutcomes, sourceLines, turnOutcomeText } from "./toolCalls";
+import {
+  callKind,
+  callLabel,
+  callMs,
+  callRuns,
+  callState,
+  commandText,
+  isDroppedOutputNotice,
+  listEntries,
+  meaningfulArgs,
+  parseDroppedMetadata,
+  resultRows,
+  runLabel,
+  runOutcomes,
+  sourceLines,
+  turnOutcomeText,
+} from "./toolCalls";
 import { callDuration } from "../../lib/format";
 
 const call = (name: string, args: unknown, extra: Partial<ToolItem> = {}): ToolItem => ({
@@ -156,5 +172,62 @@ describe("tool call rows", () => {
       { n: 13, text: "}" },
     ]);
     expect(sourceLines("a\nb", 5).map((line) => line.n)).toEqual([5, 6]);
+  });
+
+  it("detects dropped-output notices and avoids fake search/list/read counts or Created->Edited mislabeling", () => {
+    const dropped = "[output not kept: this run has had many tools]";
+    expect(isDroppedOutputNotice(dropped)).toBe(true);
+    expect(isDroppedOutputNotice("normal output")).toBe(false);
+    expect(resultRows(dropped)).toEqual([]);
+    expect(listEntries(dropped)).toEqual([]);
+    expect(sourceLines(dropped, 1)).toEqual([]);
+
+    expect(callLabel(call("Grep", { pattern: "foo" }, { result: dropped }), "/work")).toEqual({
+      verb: "Searched for “foo”",
+      object: null,
+      note: null,
+      fill: false,
+    });
+    expect(callLabel(call("LS", { path: "/work/src" }, { result: dropped }), "/work")).toEqual({
+      verb: "Listed",
+      object: "src",
+      note: null,
+      fill: false,
+    });
+    expect(callLabel(call("Write", { file_path: "/work/new.ts", content: "a\nb" }, { result: dropped }), "/work")).toEqual({
+      verb: "Created",
+      object: "new.ts",
+      note: "+2",
+      fill: false,
+    });
+
+    const compactEdit = JSON.stringify({
+      output: dropped,
+      metadata: {
+        files: [{ relativePath: "src/app.rs", additions: 12, deletions: 4, type: "update" }],
+      },
+    });
+    expect(parseDroppedMetadata(compactEdit)).toEqual({
+      files: [{ path: "src/app.rs", additions: 12, deletions: 4, type: "update" }],
+      error: null,
+      exitCode: null,
+    });
+    expect(callLabel(call("Edit", {}, { result: compactEdit }), "/work")).toEqual({
+      verb: "Edited",
+      object: "src/app.rs",
+      note: "+12 −4",
+      fill: false,
+    });
+  });
+
+  it("treats empty {} and cwd-only arguments as absent instead of raw JSON", () => {
+    expect(meaningfulArgs("")).toBe("");
+    expect(meaningfulArgs("{}")).toBe("");
+    expect(meaningfulArgs('{"cwd":"/work"}')).toBe("");
+    expect(meaningfulArgs('{"command":""}')).toBe("");
+    expect(meaningfulArgs('{"pattern":"foo"}')).toContain('"pattern": "foo"');
+    expect(commandText(call("Bash", {}))).toBe("");
+    expect(commandText(call("Bash", { cwd: "/work" }))).toBe("");
+    expect(commandText(call("Bash", { command: "git status" }))).toBe("git status");
   });
 });

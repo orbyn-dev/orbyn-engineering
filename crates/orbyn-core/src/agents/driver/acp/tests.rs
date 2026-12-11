@@ -572,6 +572,31 @@ fn a_turn_that_stopped_early_or_without_a_reason_is_not_success() {
     }
 }
 
+#[test]
+fn refusal_stop_reason_explains_policy_filter_and_preserves_provider_detail() {
+    use super::permissions::stop_outcome;
+
+    let EngineOutcome::Failed(bare) = stop_outcome(&json!({ "stopReason": "refusal" })) else {
+        panic!("refusal must fail");
+    };
+    assert!(
+        bare.contains("content-filter") && bare.contains("/compact"),
+        "bare refusal must give actionable guidance: {bare}"
+    );
+
+    let EngineOutcome::Failed(detailed) = stop_outcome(&json!({
+        "stopReason": "refusal",
+        "error": { "message": "Request blocked due to prohibited content guidelines." }
+    })) else {
+        panic!("detailed refusal must fail");
+    };
+    assert!(
+        detailed.contains("Request blocked due to prohibited content guidelines.")
+            && detailed.contains("/compact"),
+        "detailed refusal must keep provider detail and guidance: {detailed}"
+    );
+}
+
 /// OpenCode 1.15.10 against a database a newer OpenCode already migrated fails inside
 /// its own prompt handler and still answers the call: `end_turn`, no updates, no `usage`.
 /// A turn that really ran reports its tokens, so a silent one without them is a failure
@@ -1257,6 +1282,86 @@ fn tool_call_with_populated_raw_input_does_not_duplicate_on_update() {
             .any(|e| matches!(e, EngineEvent::Agui(AgUiEvent::ToolCallArgs { .. }))),
         "must not duplicate ToolCallArgs when already emitted on tool_call: {finish:?}"
     );
+}
+
+#[test]
+fn acp_native_subagent_tool_calls_emit_subagent_activity_with_model_and_lifecycle() {
+    let mut mapper = UpdateMapper::default();
+    let start = mapper.on_update(&json!({
+        "sessionUpdate": "tool_call",
+        "toolCallId": "sub_1",
+        "title": "invoke_subagent",
+        "rawInput": {}
+    }));
+    assert!(start.iter().any(|e| matches!(
+        e,
+        EngineEvent::Agui(AgUiEvent::ToolCallStart { tool_call_id, tool_call_name })
+            if tool_call_id == "sub_1" && tool_call_name == "invoke_subagent"
+    )));
+    let start_act = start
+        .iter()
+        .find_map(|e| match e {
+            EngineEvent::Agui(AgUiEvent::Custom { name, value }) if name == "subagent.activity" => {
+                Some(value)
+            }
+            _ => None,
+        })
+        .expect("subagent.activity on tool_call");
+    assert_eq!(start_act["id"], "sub_1");
+    assert_eq!(start_act["parentToolCallId"], "sub_1");
+    assert_eq!(start_act["tool"], "invoke_subagent");
+    assert_eq!(start_act["status"], "running");
+
+    // Deferred rawInput + _meta updates the tracked subagent's model, effort, and agent label.
+    let progress = mapper.on_update(&json!({
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "sub_1",
+        "status": "in_progress",
+        "rawInput": {
+            "agent": "explore",
+            "model": "claude-haiku-4-5",
+            "description": "Find redirect callers"
+        },
+        "_meta": { "effort": "low", "toolCount": 4 }
+    }));
+    let prog_act = progress
+        .iter()
+        .find_map(|e| match e {
+            EngineEvent::Agui(AgUiEvent::Custom { name, value }) if name == "subagent.activity" => {
+                Some(value)
+            }
+            _ => None,
+        })
+        .expect("subagent.activity on deferred rawInput update");
+    assert_eq!(prog_act["agentPath"], "explore");
+    assert_eq!(prog_act["model"], "claude-haiku-4-5");
+    assert_eq!(prog_act["effort"], "low");
+    assert_eq!(prog_act["toolCount"], 4);
+
+    // Terminal update closes the parent tool call and reports completed subagent.activity.
+    let done = mapper.on_update(&json!({
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "sub_1",
+        "status": "completed",
+        "rawOutput": "Found 3 callers"
+    }));
+    assert!(done.iter().any(|e| matches!(
+        e,
+        EngineEvent::Agui(AgUiEvent::ToolCallResult { tool_call_id, content, .. })
+            if tool_call_id == "sub_1" && content == "Found 3 callers"
+    )));
+    let done_act = done
+        .iter()
+        .find_map(|e| match e {
+            EngineEvent::Agui(AgUiEvent::Custom { name, value }) if name == "subagent.activity" => {
+                Some(value)
+            }
+            _ => None,
+        })
+        .expect("subagent.activity on completion");
+    assert_eq!(done_act["status"], "completed");
+    assert_eq!(done_act["model"], "claude-haiku-4-5");
+    assert_eq!(done_act["agentPath"], "explore");
 }
 
 #[test]

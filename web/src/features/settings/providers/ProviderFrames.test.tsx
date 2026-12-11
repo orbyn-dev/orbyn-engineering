@@ -191,7 +191,11 @@ it("acp-label: an ACP registry agent row in Settings › Providers shows its nam
   ] }} />);
   const table = await screen.findByRole("table", { name: "Providers" });
   const row = within(table).getByText("Goose", { selector: ".name" }).closest("[role=row]") as HTMLElement;
-  expect(within(row).getByText("G")).toBeVisible();
+  const mark = row.querySelector<HTMLElement>(".set-mark");
+  expect(mark).toHaveAttribute("title", "Goose");
+  const logo = mark?.querySelector<SVGElement>("svg.provider-logo");
+  expect(logo).toHaveAttribute("data-provider", "custom");
+  expect(logo).toHaveAttribute("aria-hidden", "true");
   expect(within(row).getByText("Goose")).toBeVisible();
   expect(within(row).getByText("via ACP")).toBeVisible();
   expect(within(row).getByText("1.4.0")).toBeVisible();

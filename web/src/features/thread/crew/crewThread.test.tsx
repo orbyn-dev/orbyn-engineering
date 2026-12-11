@@ -1196,7 +1196,11 @@ describe("Chief-of-Staff thread Crew components", () => {
       "t-solo-1",
       expect.objectContaining({ mode: "solo", run_solo_once: true }),
     );
-    // After one solo send, soloOnce and modeOverride reset back to Team mode.
+    // After one solo send, soloOnce and modeOverride reset back to Team mode (including shared thread state).
+    expect(result.current.mode).toBe("team");
+    expect(result.current.setupBanner).not.toBeNull();
+    rerender({ thread: makeThread("t-solo-2") });
+    rerender({ thread: makeThread("t-solo-1") });
     expect(result.current.mode).toBe("team");
     expect(result.current.setupBanner).not.toBeNull();
 

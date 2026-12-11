@@ -389,8 +389,11 @@ impl ThreadChannelService {
             });
         }
 
-        let enabled_bots: Vec<&CrewBotConfig> =
-            profile.roster.iter().filter(|b| b.enabled).collect();
+        let enabled_bots: Vec<&CrewBotConfig> = profile
+            .roster
+            .iter()
+            .filter(|b| b.enabled && !b.id.eq_ignore_ascii_case("chief"))
+            .collect();
 
         // 0. DeterministicFirst: explicit target_bot_id (direct drawer reply, 0 LLM calls).
         if let Some(target) = request
@@ -1330,6 +1333,26 @@ impl ThreadChannelService {
         self.emit(thread_id, ThreadChannelState::Idle, bots);
         ThreadChannelState::Idle
     }
+
+    /// Retires every bot session on `thread_id` (`Dormant -> Retired`) when the thread is
+    /// archived or deleted, returning `(bot_id, worktree)` pairs for optional worktree cleanup.
+    pub fn retire_thread(&self, thread_id: &str) -> Vec<(String, Option<String>)> {
+        // Transition any queued/executing/paused sessions to Dormant and release leases before retiring.
+        self.scheduler.stop_thread(thread_id);
+        let removed = {
+            let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
+            threads.remove(thread_id)
+        };
+        let mut retired = Vec::new();
+        if let Some(rec) = removed {
+            for (bot_id, bot) in rec.bots {
+                let _ = self.scheduler.retire_session(thread_id, &bot_id);
+                retired.push((bot_id, bot.worktree));
+            }
+            self.emit(thread_id, ThreadChannelState::Idle, Vec::new());
+        }
+        retired
+    }
 }
 
 #[cfg(test)]
@@ -2037,5 +2060,164 @@ mod tests {
         let decoded: BotQueueItem = serde_json::from_value(legacy_json).unwrap();
         assert_eq!(decoded.origin, DelegationOrigin::Human);
         assert_eq!(decoded.batch_run_id, None);
+    }
+
+    #[test]
+    fn chief_entry_is_excluded_from_mentions_everyone_and_direct_target() {
+        let sched = Arc::new(BotDrainScheduler::new());
+        let svc = ThreadChannelService::new(sched.clone());
+        let mut profile = ready_profile();
+        profile.roster.insert(
+            0,
+            CrewBotConfig {
+                id: "chief".to_owned(),
+                name: "Chief of Staff".to_owned(),
+                role: CrewBotRole::Architect,
+                face_shape: BotFaceShape::Diamond,
+                face_color: "#F59E0B".to_owned(),
+                provider: "claude".to_owned(),
+                model: "default".to_owned(),
+                effort: BotEffort::High,
+                worktree_isolated: false,
+                enabled: true,
+            },
+        );
+        let global = CrewGlobalSettings::default();
+
+        // @chief routes directly to CoSDirect without spawning a child bot session.
+        let chief_decision = svc
+            .post(
+                "th-chief-mention",
+                &post_req("@chief plan this"),
+                &profile,
+                &global,
+            )
+            .unwrap();
+        assert_eq!(chief_decision.target, ThreadRouteTarget::CoSDirect);
+        assert!(svc.active_bots("th-chief-mention").is_empty());
+        assert!(sched.snapshot("th-chief-mention", "chief").is_none());
+
+        // @everyone dispatches only specialist bots, never chief.
+        let everyone = svc
+            .post(
+                "th-everyone",
+                &post_req("@everyone check this"),
+                &profile,
+                &global,
+            )
+            .unwrap();
+        match everyone.target {
+            ThreadRouteTarget::Everyone { bot_ids } => {
+                assert!(!bot_ids.iter().any(|id| id == "chief"), "{bot_ids:?}");
+                assert!(bot_ids.iter().any(|id| id == "builder"), "{bot_ids:?}");
+            }
+            other => panic!("expected Everyone target, got {other:?}"),
+        }
+        assert!(sched.snapshot("th-everyone", "chief").is_none());
+
+        // Explicit target_bot_id = "chief" is rejected.
+        let mut direct_chief = post_req("hello");
+        direct_chief.target_bot_id = Some("chief".to_owned());
+        assert!(
+            svc.post("th-chief-direct", &direct_chief, &profile, &global)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn retire_thread_stops_active_queued_and_paused_sessions_before_retiring() {
+        let sched = Arc::new(BotDrainScheduler::new());
+        let svc = ThreadChannelService::new(sched.clone());
+        let profile = ready_profile();
+        let global = CrewGlobalSettings::default();
+
+        // Dispatch builder (Executing), reviewer (Paused), and designer (Queued).
+        svc.post(
+            "th-retire-active",
+            &post_req("@builder work"),
+            &profile,
+            &global,
+        )
+        .unwrap();
+        sched.try_acquire("th-retire-active", "builder", 4).unwrap();
+        let exec_snap = sched
+            .grant_execution("th-retire-active", "builder")
+            .unwrap();
+        svc.sync_bot_executing(
+            "th-retire-active",
+            "builder",
+            &exec_snap,
+            "child-builder",
+            Some("/tmp/wt-builder".to_owned()),
+            vec!["src/**".to_owned()],
+        );
+
+        let rev_decision = svc
+            .post(
+                "th-retire-active",
+                &post_req("@reviewer check"),
+                &profile,
+                &global,
+            )
+            .unwrap();
+        let rev_task = rev_decision
+            .delegated_bots
+            .iter()
+            .find(|b| b.bot_id == "reviewer")
+            .and_then(|b| b.active_task_id.clone())
+            .unwrap();
+        sched
+            .try_acquire("th-retire-active", "reviewer", 4)
+            .unwrap();
+        sched
+            .grant_execution("th-retire-active", "reviewer")
+            .unwrap();
+        svc.mark_task_paused("th-retire-active", &rev_task).unwrap();
+
+        svc.post(
+            "th-retire-active",
+            &post_req("@designer mock"),
+            &profile,
+            &global,
+        )
+        .unwrap();
+
+        assert_eq!(
+            sched.snapshot("th-retire-active", "builder").unwrap().state,
+            BotSessionState::Executing
+        );
+        assert_eq!(
+            sched
+                .snapshot("th-retire-active", "reviewer")
+                .unwrap()
+                .state,
+            BotSessionState::Paused
+        );
+        assert_eq!(
+            sched
+                .snapshot("th-retire-active", "designer")
+                .unwrap()
+                .state,
+            BotSessionState::Queued
+        );
+
+        let retired = svc.retire_thread("th-retire-active");
+        assert!(svc.active_bots("th-retire-active").is_empty());
+        assert!(
+            retired
+                .iter()
+                .any(|(id, wt)| id == "builder" && wt.as_deref() == Some("/tmp/wt-builder")),
+            "expected builder worktree in retired list: {retired:?}"
+        );
+        for bot_id in ["builder", "reviewer", "designer"] {
+            let snap = sched.snapshot("th-retire-active", bot_id).unwrap();
+            assert_eq!(
+                snap.state,
+                BotSessionState::Retired,
+                "bot {bot_id} should be Retired after retire_thread, got {:?}",
+                snap.state
+            );
+            assert_eq!(snap.queue_depth, 0);
+        }
     }
 }

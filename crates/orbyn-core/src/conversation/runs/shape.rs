@@ -19,6 +19,12 @@ const MAX_ARGS_BYTES: usize = 16 * 1024;
 const MAX_OUTPUT_BYTES: usize = 8 * 1024;
 /// Tools in one run that keep their output in the log.
 const MAX_SNAPSHOTS: usize = 64;
+/// Maximum bytes kept for an error summary on a tool past `MAX_SNAPSHOTS`.
+const MAX_DROPPED_ERROR_BYTES: usize = 1024;
+/// Maximum compact file metadata entries kept per tool past `MAX_SNAPSHOTS`.
+const MAX_DROPPED_FILES: usize = 32;
+/// Maximum bytes kept for any single string field inside compact file metadata.
+const MAX_FILE_FIELD_BYTES: usize = 512;
 const CUT_NOTICE: &str = "\n[cut off here; the full output is in the raw item]";
 const DROPPED_NOTICE: &str = "[output not kept: this run has had many tools]";
 
@@ -46,6 +52,8 @@ pub struct EventShaper {
     args: HashMap<String, usize>,
     output: HashMap<String, usize>,
     snapshots: HashSet<String>,
+    failed_tools: HashSet<String>,
+    exit_codes: HashMap<String, i64>,
     /// Keeps a reply's text back until it ends, for the `turn` streaming setting.
     whole_messages: bool,
 }
@@ -162,7 +170,9 @@ impl EventShaper {
                 role,
             } => {
                 let content = if !self.may_keep(&tool_call_id) {
-                    DROPPED_NOTICE.to_owned()
+                    let failed = self.failed_tools.contains(&tool_call_id);
+                    let exit_code = self.exit_codes.get(&tool_call_id).copied();
+                    compact_dropped_result(&content, failed, exit_code)
                 } else if content.len() > MAX_OUTPUT_BYTES {
                     format!("{}{CUT_NOTICE}", prefix(&content, MAX_OUTPUT_BYTES))
                 } else {
@@ -178,6 +188,26 @@ impl EventShaper {
             AgUiEvent::Custom { name, value } if name == "tool.output" => self
                 .bound_output(value)
                 .map(|value| AgUiEvent::Custom { name, value }),
+            AgUiEvent::Custom { name, value } if name == "tool.outcome" => {
+                if value.get("outcome").and_then(Value::as_str) == Some("failure")
+                    && let Some(id) = value.get("toolCallId").and_then(Value::as_str)
+                {
+                    self.failed_tools.insert(id.to_owned());
+                }
+                Some(AgUiEvent::Custom { name, value })
+            }
+            AgUiEvent::Custom { name, value } if name == "tool.finished" => {
+                if let (Some(id), Some(code)) = (
+                    value.get("toolCallId").and_then(Value::as_str),
+                    value.get("exitCode").and_then(Value::as_i64),
+                ) {
+                    self.exit_codes.insert(id.to_owned(), code);
+                    if code != 0 {
+                        self.failed_tools.insert(id.to_owned());
+                    }
+                }
+                Some(AgUiEvent::Custom { name, value })
+            }
             other => Some(other),
         }
     }
@@ -203,6 +233,166 @@ impl EventShaper {
         };
         Some(json!({ "toolCallId": tool, "delta": shown }))
     }
+}
+
+fn bounded_text(text: &str, max: usize) -> String {
+    if text.len() <= max {
+        text.to_owned()
+    } else {
+        format!("{}{CUT_NOTICE}", prefix(text, max))
+    }
+}
+
+/// Extracts only lightweight path/status/line-count metadata from one file entry,
+/// discarding bulky diffs and file contents.
+fn compact_file_entry(entry: &Value) -> Option<Value> {
+    let obj = entry.as_object()?;
+    let mut out = serde_json::Map::new();
+    let mut has_path = false;
+    for key in [
+        "filePath",
+        "relativePath",
+        "path",
+        "movePath",
+        "type",
+        "status",
+    ] {
+        if let Some(value) = obj.get(key).and_then(Value::as_str) {
+            let trimmed = value.trim();
+            if !trimmed.is_empty() {
+                if matches!(key, "filePath" | "relativePath" | "path") {
+                    has_path = true;
+                }
+                out.insert(key.to_owned(), json!(prefix(trimmed, MAX_FILE_FIELD_BYTES)));
+            }
+        }
+    }
+    if !has_path {
+        return None;
+    }
+    for key in ["additions", "deletions"] {
+        if let Some(count) = obj.get(key).and_then(Value::as_u64) {
+            out.insert(key.to_owned(), json!(count));
+        }
+    }
+    Some(Value::Object(out))
+}
+
+fn compact_files_array(value: &Value) -> Option<Vec<Value>> {
+    let entries: Vec<Value> = value
+        .as_array()?
+        .iter()
+        .filter_map(compact_file_entry)
+        .take(MAX_DROPPED_FILES)
+        .collect();
+    (!entries.is_empty()).then_some(entries)
+}
+
+fn extract_json_error(map: &serde_json::Map<String, Value>) -> Option<String> {
+    if let Some(err) = map.get("error") {
+        if let Some(text) = err.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            return Some(bounded_text(text, MAX_DROPPED_ERROR_BYTES));
+        }
+        if let Some(obj) = err.as_object()
+            && let Some(text) = obj
+                .get("message")
+                .or_else(|| obj.get("error"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        {
+            return Some(bounded_text(text, MAX_DROPPED_ERROR_BYTES));
+        }
+    }
+    map.get("errorMessage")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|text| bounded_text(text, MAX_DROPPED_ERROR_BYTES))
+}
+
+/// Past `MAX_SNAPSHOTS`, drops bulky stdout/file payloads while keeping lightweight structured
+/// metadata (`metadata.files` path and +/- counts, non-zero exit codes, and bounded error text
+/// on failed calls) so late-run edits and failures remain intelligible.
+fn compact_dropped_result(content: &str, failed: bool, exit_code: Option<i64>) -> String {
+    if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(content) {
+        let meta_files = map
+            .get("metadata")
+            .and_then(|m| m.get("files"))
+            .and_then(compact_files_array);
+        let meta_filediff = map
+            .get("metadata")
+            .and_then(|m| m.get("filediff"))
+            .and_then(compact_file_entry);
+        let top_files = if meta_files.is_none() {
+            map.get("files").and_then(compact_files_array)
+        } else {
+            None
+        };
+        let effective_exit = map
+            .get("exitCode")
+            .or_else(|| map.get("exit_code"))
+            .and_then(Value::as_i64)
+            .or(exit_code);
+        let explicit_error = extract_json_error(&map);
+        let json_failed = failed
+            || effective_exit.is_some_and(|code| code != 0)
+            || explicit_error.is_some()
+            || map.get("isError").and_then(Value::as_bool) == Some(true)
+            || matches!(
+                map.get("status").and_then(Value::as_str),
+                Some("error" | "failed")
+            );
+        let error_text = explicit_error.or_else(|| {
+            if !json_failed {
+                return None;
+            }
+            for key in ["stderr", "message", "output"] {
+                if let Some(text) = map
+                    .get(key)
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    return Some(bounded_text(text, MAX_DROPPED_ERROR_BYTES));
+                }
+            }
+            None
+        });
+        let has_files = meta_files.is_some() || meta_filediff.is_some() || top_files.is_some();
+        let has_nonzero_exit = effective_exit.is_some_and(|code| code != 0);
+        if has_files || error_text.is_some() || has_nonzero_exit {
+            let mut out = serde_json::Map::new();
+            out.insert("output".into(), json!(DROPPED_NOTICE));
+            if meta_files.is_some() || meta_filediff.is_some() {
+                let mut meta = serde_json::Map::new();
+                if let Some(files) = meta_files {
+                    meta.insert("files".into(), Value::Array(files));
+                }
+                if let Some(diff) = meta_filediff {
+                    meta.insert("filediff".into(), diff);
+                }
+                out.insert("metadata".into(), Value::Object(meta));
+            }
+            if let Some(files) = top_files {
+                out.insert("files".into(), Value::Array(files));
+            }
+            if let Some(code) = effective_exit {
+                out.insert("exitCode".into(), json!(code));
+            }
+            if let Some(err) = error_text {
+                out.insert("error".into(), json!(err));
+            }
+            return Value::Object(out).to_string();
+        }
+        return DROPPED_NOTICE.to_owned();
+    }
+
+    let trimmed = content.trim();
+    if (failed || trimmed.starts_with("<tool_use_error>")) && !trimmed.is_empty() {
+        return bounded_text(trimmed, MAX_DROPPED_ERROR_BYTES);
+    }
+    DROPPED_NOTICE.to_owned()
 }
 
 #[cfg(test)]
@@ -341,5 +531,159 @@ mod tests {
             early,
             Some(AgUiEvent::ToolCallResult { content, .. }) if content == "output"
         ));
+    }
+
+    #[test]
+    fn past_the_snapshot_limit_preserves_compact_file_metadata_and_drops_bulky_payloads() {
+        let mut shaper = EventShaper::default();
+        for index in 0..MAX_SNAPSHOTS {
+            shaper.bound(AgUiEvent::ToolCallResult {
+                message_id: "m".into(),
+                tool_call_id: index.to_string(),
+                content: "ok".into(),
+                role: None,
+            });
+        }
+        let bulky = json!({
+            "output": "x".repeat(20_000),
+            "metadata": {
+                "files": [
+                    {
+                        "filePath": "/repo/src/app.rs",
+                        "relativePath": "src/app.rs",
+                        "type": "update",
+                        "additions": 12,
+                        "deletions": 4,
+                        "diff": "+".repeat(10_000),
+                        "before": "old".repeat(5_000),
+                        "after": "new".repeat(5_000)
+                    }
+                ],
+                "hugeExtra": "y".repeat(10_000)
+            }
+        })
+        .to_string();
+        let Some(AgUiEvent::ToolCallResult { content, .. }) =
+            shaper.bound(AgUiEvent::ToolCallResult {
+                message_id: "m".into(),
+                tool_call_id: "late-edit".into(),
+                content: bulky,
+                role: None,
+            })
+        else {
+            panic!("expected ToolCallResult");
+        };
+        let parsed: Value = serde_json::from_str(&content).expect("compact JSON");
+        assert_eq!(parsed["output"], DROPPED_NOTICE);
+        assert_eq!(parsed["metadata"]["files"].as_array().unwrap().len(), 1);
+        let file = &parsed["metadata"]["files"][0];
+        assert_eq!(file["relativePath"], "src/app.rs");
+        assert_eq!(file["additions"], 12);
+        assert_eq!(file["deletions"], 4);
+        assert!(file.get("diff").is_none());
+        assert!(file.get("before").is_none());
+        assert!(parsed["metadata"].get("hugeExtra").is_none());
+        assert!(
+            content.len() < 512,
+            "compact summary must stay bounded: {content}"
+        );
+    }
+
+    #[test]
+    fn past_the_snapshot_limit_preserves_bounded_error_summaries_on_failed_tools() {
+        let mut shaper = EventShaper::default();
+        for index in 0..MAX_SNAPSHOTS {
+            shaper.bound(AgUiEvent::ToolCallResult {
+                message_id: "m".into(),
+                tool_call_id: index.to_string(),
+                content: "ok".into(),
+                role: None,
+            });
+        }
+        // Failed via tool.outcome before ToolCallResult (ACP / Codex / Cursor order).
+        shaper.bound(AgUiEvent::Custom {
+            name: "tool.outcome".into(),
+            value: json!({ "toolCallId": "late-fail", "outcome": "failure" }),
+        });
+        let Some(AgUiEvent::ToolCallResult { content, .. }) =
+            shaper.bound(AgUiEvent::ToolCallResult {
+                message_id: "m".into(),
+                tool_call_id: "late-fail".into(),
+                content: "error[E0308]: mismatched types".into(),
+                role: None,
+            })
+        else {
+            panic!("expected ToolCallResult");
+        };
+        assert_eq!(content, "error[E0308]: mismatched types");
+
+        // Long error message is bounded cleanly on a char boundary.
+        shaper.bound(AgUiEvent::Custom {
+            name: "tool.finished".into(),
+            value: json!({ "toolCallId": "late-long-fail", "exitCode": 101 }),
+        });
+        let Some(AgUiEvent::ToolCallResult { content, .. }) =
+            shaper.bound(AgUiEvent::ToolCallResult {
+                message_id: "m".into(),
+                tool_call_id: "late-long-fail".into(),
+                content: "é".repeat(MAX_DROPPED_ERROR_BYTES),
+                role: None,
+            })
+        else {
+            panic!("expected ToolCallResult");
+        };
+        assert!(content.len() <= MAX_DROPPED_ERROR_BYTES + CUT_NOTICE.len());
+        assert!(content.ends_with(CUT_NOTICE));
+
+        // Claude structural <tool_use_error> arrives before tool.outcome and is still preserved.
+        let Some(AgUiEvent::ToolCallResult { content, .. }) =
+            shaper.bound(AgUiEvent::ToolCallResult {
+                message_id: "m".into(),
+                tool_call_id: "late-claude-err".into(),
+                content: "<tool_use_error>File does not exist.</tool_use_error>".into(),
+                role: None,
+            })
+        else {
+            panic!("expected ToolCallResult");
+        };
+        assert_eq!(
+            content,
+            "<tool_use_error>File does not exist.</tool_use_error>"
+        );
+
+        // JSON error with bulky body drops body but retains exitCode and error text.
+        let Some(AgUiEvent::ToolCallResult { content, .. }) =
+            shaper.bound(AgUiEvent::ToolCallResult {
+                message_id: "m".into(),
+                tool_call_id: "late-json-err".into(),
+                content: json!({
+                    "exitCode": 2,
+                    "stdout": "z".repeat(10_000),
+                    "error": { "message": "command exited with status 2" }
+                })
+                .to_string(),
+                role: None,
+            })
+        else {
+            panic!("expected ToolCallResult");
+        };
+        let parsed: Value = serde_json::from_str(&content).expect("compact JSON error");
+        assert_eq!(parsed["exitCode"], 2);
+        assert_eq!(parsed["error"], "command exited with status 2");
+        assert_eq!(parsed["output"], DROPPED_NOTICE);
+        assert!(parsed.get("stdout").is_none());
+
+        // Non-error JSON with only bulky body drops to plain DROPPED_NOTICE.
+        let Some(AgUiEvent::ToolCallResult { content, .. }) =
+            shaper.bound(AgUiEvent::ToolCallResult {
+                message_id: "m".into(),
+                tool_call_id: "late-json-body".into(),
+                content: json!({ "content": "a".repeat(10_000) }).to_string(),
+                role: None,
+            })
+        else {
+            panic!("expected ToolCallResult");
+        };
+        assert_eq!(content, DROPPED_NOTICE);
     }
 }
