@@ -1071,11 +1071,31 @@ async fn an_acp_version_two_terminal_sign_in_with_an_empty_env_list_is_offered_t
     assert!(command.ends_with(" acp login"), "{custom}");
 }
 
+/// Version 2 negotiation is the default since `01d4c6cf7`; an agent that answers 1 still runs
+/// (below), so the default offer is what the contract says: version 2 beside version 1's fields.
 #[tokio::test]
-async fn the_default_acp_handshake_is_plain_version_one() {
+async fn the_default_acp_handshake_is_version_two() {
     let dir = TempDir::new();
     let inits = acp_turn_with(
         vec![("ORBYN_FAKE_ACP_RECORD_INIT".into(), "1".into())],
+        &dir,
+    )
+    .await;
+    assert_eq!(inits.len(), 1);
+    assert_eq!(inits[0]["protocolVersion"], 2);
+    assert_eq!(inits[0]["info"]["name"], "orbyn");
+    assert_eq!(inits[0]["info"], inits[0]["clientInfo"]);
+}
+
+/// The escape hatch from version 2 is still there: `ORBYN_ACP_V2=0` offers plain version 1.
+#[tokio::test]
+async fn the_acp_version_two_opt_out_still_negotiates_plain_version_one() {
+    let dir = TempDir::new();
+    let inits = acp_turn_with(
+        vec![
+            ("ORBYN_ACP_V2".into(), "0".into()),
+            ("ORBYN_FAKE_ACP_RECORD_INIT".into(), "1".into()),
+        ],
         &dir,
     )
     .await;

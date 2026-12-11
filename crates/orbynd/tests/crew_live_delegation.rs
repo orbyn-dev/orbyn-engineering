@@ -472,7 +472,15 @@ async fn posting_at_builder_drains_queue_executes_real_worker_and_streams_update
 async fn unavailable_bot_provider_fails_cleanly_without_silent_swap_or_queue_hang() {
     let dir = TempDir::new();
     let launches = dir.path().join("launches.jsonl");
-    let temp_claude = dir.path().join("temp-claude");
+    // The engine is found through the resolver (`host/process.rs`), which on Windows completes a
+    // name with no extension with every `PATHEXT` entry, so a copy named `temp-claude` would never
+    // be found and the probe would report the provider unavailable. Name it as the host names a
+    // program, the way the product's own launchers are named.
+    let temp_claude = dir.path().join(if cfg!(windows) {
+        "temp-claude.exe"
+    } else {
+        "temp-claude"
+    });
     #[cfg(unix)]
     std::os::unix::fs::symlink(FAKE, &temp_claude).unwrap();
     #[cfg(not(unix))]

@@ -7,6 +7,9 @@
 //! Codex, which may not run crew workers), that a refusal writes nothing, the Needs you item, and the success path (the person's
 //! cancel with its audit rows, the message to the lead, a second drop answered `task_busy`).
 //!
+//! On a platform with no worker confinement (Windows) the success path is not merely unproved, it is unreachable: the core
+//! refuses every engine, so the test asserts the clean 409 refusal there instead and says why (#2739).
+//!
 //! Not reachable here: the new worker. The lead's second `crew_start` on the chosen engine would be refused by the macOS
 //! restriction, and the fake lead does not act on the message anyway.
 
@@ -164,47 +167,79 @@ async fn a_task_that_could_not_start_is_reassigned_or_refused_through_the_real_r
         .await;
     assert!(status == 400 || status == 422, "status {status}");
 
+    // Windows and other platforms without a worker confinement: `host/confine/unsupported.rs`
+    // returns `UNSUPPORTED_PLATFORM`, so `crew/gather.rs` marks every engine view `crew_refusal`
+    // and `crew/retry_start.rs` admits no engine. The success path below cannot run here. The
+    // refusal is real, not a broken test, and is tracked in #2739; what this platform can still
+    // check is that the drop is a clean 409 with the card's sentence and writes nothing, not a
+    // crash or a stuck row.
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let (status, body) = reassign(&service, &task, "claude").await;
+        assert_eq!(status, 409, "{body}");
+        assert_eq!(body["code"], "task_busy", "{body}");
+        assert!(
+            body["message"]
+                .as_str()
+                .or_else(|| body["error"].as_str())
+                .is_some_and(|m| m.contains("not set up to run crew workers")),
+            "{body}"
+        );
+        let page = service
+            .json(&format!("/api/crew/flow/tasks/{task}/run"))
+            .await;
+        assert_eq!(page["state"], "needs_person", "{page}");
+        assert_eq!(cancel_rows(&service, &lead).await, 0, "nothing was written");
+        service.stop().await;
+    }
+
     // The drop on an engine that can take it: the person's cancel and a message to the lead.
-    let (status, body) = reassign(&service, &task, "claude").await;
-    assert_eq!(status, 200, "{body}");
-    assert_eq!(body["task"], task.as_str(), "{body}");
-    assert_eq!(body["lead_told"], true, "{body}");
-    let page = service
-        .json(&format!("/api/crew/flow/tasks/{task}/run"))
-        .await;
-    assert_eq!(page["state"], "cancelled", "{page}");
-    assert!(
-        cancel_rows(&service, &lead).await >= 2,
-        "intent and done rows"
-    );
+    // Needs a confinement that lets a worker start, so macOS and Linux only (the refusal above).
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        let (status, body) = reassign(&service, &task, "claude").await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body["task"], task.as_str(), "{body}");
+        assert_eq!(body["lead_told"], true, "{body}");
+        let page = service
+            .json(&format!("/api/crew/flow/tasks/{task}/run"))
+            .await;
+        assert_eq!(page["state"], "cancelled", "{page}");
+        assert!(
+            cancel_rows(&service, &lead).await >= 2,
+            "intent and done rows"
+        );
 
-    // The lead is asked: its thread takes the note as turns of its own: its first (the crew_start), the cancelled task's final result, then the person's note. The stream replays from the start and ends at the third finish.
-    let finishes = std::cell::Cell::new(0);
-    let events = service
-        .events_until(&lead, None, |event| {
-            if matches!(
-                event["event"]["type"].as_str(),
-                Some("RUN_FINISHED" | "RUN_ERROR")
-            ) {
-                finishes.set(finishes.get() + 1);
-            }
-            finishes.get() >= 3
-        })
-        .await;
-    let note = serde_json::to_string(&events).unwrap();
-    assert!(
-        note.contains("could not start") && note.contains(&task) && note.contains("engine claude"),
-        "the lead was not asked: {note}"
-    );
+        // The lead is asked: its thread takes the note as turns of its own: its first (the crew_start), the cancelled task's final result, then the person's note. The stream replays from the start and ends at the third finish.
+        let finishes = std::cell::Cell::new(0);
+        let events = service
+            .events_until(&lead, None, |event| {
+                if matches!(
+                    event["event"]["type"].as_str(),
+                    Some("RUN_FINISHED" | "RUN_ERROR")
+                ) {
+                    finishes.set(finishes.get() + 1);
+                }
+                finishes.get() >= 3
+            })
+            .await;
+        let note = serde_json::to_string(&events).unwrap();
+        assert!(
+            note.contains("could not start")
+                && note.contains(&task)
+                && note.contains("engine claude"),
+            "the lead was not asked: {note}"
+        );
 
-    // A second drop: the task is cancelled now, so it did not "start" as the route reads it, and nothing more is written.
-    let rows = cancel_rows(&service, &lead).await;
-    let (status, body) = reassign(&service, &task, "claude").await;
-    assert_eq!(
-        (status, body["code"].as_str()),
-        (409, Some("task_busy")),
-        "{body}"
-    );
-    assert_eq!(cancel_rows(&service, &lead).await, rows);
-    service.stop().await;
+        // A second drop: the task is cancelled now, so it did not "start" as the route reads it, and nothing more is written.
+        let rows = cancel_rows(&service, &lead).await;
+        let (status, body) = reassign(&service, &task, "claude").await;
+        assert_eq!(
+            (status, body["code"].as_str()),
+            (409, Some("task_busy")),
+            "{body}"
+        );
+        assert_eq!(cancel_rows(&service, &lead).await, rows);
+        service.stop().await;
+    }
 }
