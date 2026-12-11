@@ -625,7 +625,7 @@ describe("Interactive BotSessionPanel", () => {
     expect(strong.tagName).toBe("STRONG");
     expect(within(log).getByRole("table")).toBeInTheDocument();
     expect(within(log).getByText("unit")).toBeInTheDocument();
-    expect(within(log).getByText(/const ok = true;/)).toBeInTheDocument();
+    expect(log.querySelector("pre code")).toHaveTextContent("const ok = true;");
   });
 
   it("renders cached transcript synchronously on tab re-open and shows calm skeleton while cold-loading", () => {
@@ -673,5 +673,39 @@ describe("Interactive BotSessionPanel", () => {
     const log2 = screen.getByRole("log", { name: "Builder session transcript" });
     expect(within(log2).getByText("Cached reply ready.")).toBeInTheDocument();
     expect(within(log2).queryByRole("status", { name: "Loading Builder session" })).toBeNull();
+  });
+
+  it("BotSessionComposer clears unsent draft and error when threadId or bot.bot_id changes", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(crewFeature, "postThreadChannel").mockRejectedValueOnce(
+      new ApiFailure("conflict", "Session busy", 409),
+    );
+    const reviewBot: DelegatedBotSummaryExt = {
+      ...ACTIVE_BOT,
+      bot_id: "reviewer",
+      bot_name: "Reviewer",
+      role: "reviewer",
+    };
+
+    const { rerender } = render(
+      <BotSessionPanel bot={ACTIVE_BOT} threadId="thread-1" projectId="proj-1" />,
+    );
+
+    const builderInput = screen.getByPlaceholderText("Message Builder…");
+    await user.type(builderInput, "Unsent thread 1 draft{Enter}");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Session busy");
+    expect(builderInput).toHaveValue("Unsent thread 1 draft");
+
+    // Switching threadId clears draft and error.
+    rerender(<BotSessionPanel bot={ACTIVE_BOT} threadId="thread-2" projectId="proj-1" />);
+    expect(screen.getByPlaceholderText("Message Builder…")).toHaveValue("");
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    // Switching bot.bot_id also clears unsent draft.
+    await user.type(screen.getByPlaceholderText("Message Builder…"), "Builder-only draft");
+    expect(screen.getByPlaceholderText("Message Builder…")).toHaveValue("Builder-only draft");
+
+    rerender(<BotSessionPanel bot={reviewBot} threadId="thread-2" projectId="proj-1" />);
+    expect(screen.getByPlaceholderText("Message Reviewer…")).toHaveValue("");
   });
 });
