@@ -121,6 +121,8 @@ export function CrewSettingsPage() {
 
   const global = useCrewProfiles((state) => state.global);
   const projects = useCrewProfiles((state) => state.projects);
+  const hydrateGlobal = useCrewProfiles((state) => state.hydrateGlobal);
+  const hydrateProject = useCrewProfiles((state) => state.hydrateProject);
   const setGlobal = useCrewProfiles((state) => state.setGlobal);
   const updateGlobalRole = useCrewProfiles((state) => state.updateGlobalRole);
   const addGlobalRole = useCrewProfiles((state) => state.addGlobalRole);
@@ -132,6 +134,30 @@ export function CrewSettingsPage() {
   const [selectedProjectId, setSelectedProjectId] = useState("");
   const selectedProject = useMemo(() => projectsList.find((project) => project.id === selectedProjectId) ?? null, [projectsList, selectedProjectId]);
   const isProjectScope = selectedProject !== null;
+  const projectIdsKey = useMemo(() => projectsList.map((project) => project.id).join(","), [projectsList]);
+
+  useEffect(() => {
+    const abort = new AbortController();
+    void hydrateGlobal(abort.signal);
+    return () => abort.abort();
+  }, [hydrateGlobal]);
+
+  useEffect(() => {
+    const ids = projectIdsKey ? projectIdsKey.split(",") : [];
+    if (ids.length === 0) return;
+    const abort = new AbortController();
+    for (const id of ids) {
+      void hydrateProject(id, abort.signal);
+    }
+    return () => abort.abort();
+  }, [projectIdsKey, hydrateProject]);
+
+  useEffect(() => {
+    if (!selectedProjectId) return;
+    const abort = new AbortController();
+    void hydrateProject(selectedProjectId, abort.signal);
+    return () => abort.abort();
+  }, [selectedProjectId, hydrateProject]);
 
   const providerChoices = useMemo(() => {
     const set = new Set<string>(CREW_PROVIDERS);
@@ -214,11 +240,15 @@ export function CrewSettingsPage() {
 
   const scopeBadgeText = !isProjectScope
     ? "Global defaults"
-    : hasProjectOverride
-      ? "Project override"
-      : storedProjectProfile && storedProjectProfile.status !== "unconfigured"
-        ? "Using global defaults"
-        : "Not set up yet";
+    : storedProjectProfile?.status === "probing"
+      ? "Scanning…"
+      : storedProjectProfile?.status === "proposed"
+        ? "Proposal ready"
+        : hasProjectOverride
+          ? "Project override"
+          : storedProjectProfile && storedProjectProfile.status !== "unconfigured"
+            ? "Using global defaults"
+            : "Not set up yet";
 
   const templateSubtitle = !isProjectScope
     ? "Applies to projects using global defaults"
@@ -437,6 +467,22 @@ export function CrewSettingsPage() {
                     </div>
                     <div className="crew-project-cta">
                       <LinkButton small href={setupHref}>Re-probe</LinkButton>
+                    </div>
+                  </div>
+                );
+              }
+
+              if (profile.status === "proposed" || profile.status === "probing") {
+                return (
+                  <div key={project.id} className="crew-project-row">
+                    <div className="crew-project-info">
+                      <span className="crew-project-name">{project.name}</span>
+                      <span className="crew-status-pill" data-tone="warn">
+                        {profile.status === "probing" ? "Scanning…" : "Proposal ready"}
+                      </span>
+                    </div>
+                    <div className="crew-project-cta">
+                      <LinkButton tone="primary" small href={setupHref}>Review setup</LinkButton>
                     </div>
                   </div>
                 );

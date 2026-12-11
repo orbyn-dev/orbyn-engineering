@@ -85,7 +85,7 @@ export function CrewTeamTab({
     storedProjects[id]?.status ?? "unconfigured";
 
   const needsSetup = (status: ProjectSetupStatus) =>
-    status === "unconfigured" || status === "stale";
+    status === "unconfigured" || status === "stale" || status === "proposed" || status === "probing";
 
   const selectedProject = projectId
     ? projects.find((project) => project.id === projectId)
@@ -163,7 +163,11 @@ export function CrewTeamTab({
             <strong>
               {bannerStatus === "stale"
                 ? `${bannerProject.name} · Team setup needs a refresh`
-                : `${bannerProject.name} · New project — not set up yet`}
+                : bannerStatus === "proposed"
+                  ? `${bannerProject.name} · Team proposal ready to review`
+                  : bannerStatus === "probing"
+                    ? `${bannerProject.name} · Scanning repository for team setup`
+                    : `${bannerProject.name} · New project — not set up yet`}
             </strong>
             <span>Chief of Staff can scan this repository and propose roles.</span>
           </div>

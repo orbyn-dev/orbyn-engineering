@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetStreamHub, withoutSharedStream } from "../../../api/streamHub";
 import type { EngineModels, ModelInfo } from "../../../api/types";
 import { createCrewChannelMock } from "../../../../mock/crewChannel";
 import {
@@ -47,6 +48,7 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
   });
 
   afterEach(() => {
+    resetStreamHub();
     vi.restoreAllMocks();
   });
 
@@ -160,7 +162,7 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
     expect(local.status).toBe("unconfigured");
   });
 
-  it("translates UI provider labels to lowercase Rust engine IDs and back, and skips illegal unconfigured PUT on reset", async () => {
+  it("translates UI provider labels to lowercase Rust engine IDs and back, and persists project reset via PUT", async () => {
     expect(toWireProvider("Claude SDK")).toBe("claude");
     expect(toWireProvider("Codex")).toBe("codex");
     expect(toWireProvider("OpenCode")).toBe("opencode");
@@ -182,51 +184,157 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
       return jsonResponse(res?.body ?? {}, res?.status ?? 404);
     });
 
-    useCrewProfiles.getState().saveProjectProfile("proj-codec", { status: "ready" });
+    useCrewProfiles.getState().saveProjectProfile("proj-codec", {
+      status: "ready",
+      useGlobalDefaults: false,
+      maxParallelBots: 6,
+    });
     await vi.waitFor(() => {
       expect(bodies.some((b) => b.path === "/api/crew/projects/proj-codec/profile")).toBe(true);
     });
     const putBody = bodies.find((b) => b.path === "/api/crew/projects/proj-codec/profile")?.body as {
       roster: Array<{ provider: string }>;
+      max_parallel_bots: number;
     };
     expect(putBody.roster.map((r) => r.provider)).toEqual(["claude", "codex", "claude", "opencode"]);
+    expect(putBody.max_parallel_bots).toBe(6);
 
     const countBeforeReset = bodies.length;
     useCrewProfiles.getState().resetProjectToDefaults("proj-codec");
-    expect(useCrewProfiles.getState().projects["proj-codec"]?.status).toBe("unconfigured");
-    expect(bodies.length).toBe(countBeforeReset);
+    expect(useCrewProfiles.getState().projects["proj-codec"]?.useGlobalDefaults).toBe(true);
+    expect(useCrewProfiles.getState().projects["proj-codec"]?.maxParallelBots).toBe(
+      DEFAULT_CREW_GLOBAL.maxParallelBots,
+    );
+    await vi.waitFor(() => {
+      expect(bodies.length).toBeGreaterThan(countBeforeReset);
+    });
+    const resetPut = bodies.at(-1);
+    expect(resetPut?.method).toBe("PUT");
+    expect(resetPut?.path).toBe("/api/crew/projects/proj-codec/profile");
+    expect((resetPut?.body as { max_parallel_bots: number; state: string })).toMatchObject({
+      state: "ready",
+      max_parallel_bots: DEFAULT_CREW_GLOBAL.maxParallelBots,
+    });
+
+    // Re-hydrating from backend does not resurrect the old custom override.
+    const rehydrated = await useCrewProfiles.getState().hydrateProject("proj-codec");
+    expect(rehydrated.useGlobalDefaults).toBe(true);
+    expect(rehydrated.maxParallelBots).toBe(DEFAULT_CREW_GLOBAL.maxParallelBots);
   });
 
-  it("ThreadChannelSseParser and subscribeThreadChannel keep snapshot/update aligned across keep-alive frames and abort cleanly", async () => {
+  it("applySetupGate preserves proposed and probing statuses instead of overwriting them to unconfigured", () => {
+    useCrewProfiles.setState({
+      projects: {
+        "proj-prop": {
+          ...useCrewProfiles.getState().getProjectProfile("proj-prop"),
+          status: "proposed",
+        },
+        "proj-probe": {
+          ...useCrewProfiles.getState().getProjectProfile("proj-probe"),
+          status: "probing",
+        },
+      },
+    });
+    useCrewProfiles.getState().applySetupGate("proj-prop", []);
+    useCrewProfiles.getState().applySetupGate("proj-probe", []);
+    expect(useCrewProfiles.getState().projects["proj-prop"]?.status).toBe("proposed");
+    expect(useCrewProfiles.getState().projects["proj-probe"]?.status).toBe("probing");
+
+    useCrewProfiles.getState().applySetupGate("proj-prop", ["Codex signed out"]);
+    expect(useCrewProfiles.getState().projects["proj-prop"]?.status).toBe("stale");
+    expect(useCrewProfiles.getState().projects["proj-prop"]?.staleReasons).toEqual(["Codex signed out"]);
+  });
+
+  it("ThreadChannelSseParser and subscribeThreadChannel keep snapshot/update aligned, deduplicate legacy streams, and multiplex over streamHub", async () => {
     const parser = new ThreadChannelSseParser();
     const frames = parser.push(
       ": keep-alive\n\n: another\n\nevent: snapshot\ndata: {\"thread_id\":\"t1\",\"state\":\"idle\",\"bots\":[],\"timestamp\":\"2026-01-01T00:00:00Z\"}\n\n: ping\n\nevent: update\ndata: {\"thread_id\":\"t1\",\"state\":\"dispatched\",\"bots\":[],\"timestamp\":\"2026-01-01T00:00:01Z\"}\n\n",
     );
     expect(frames.map((f) => f.kind)).toEqual(["snapshot", "update"]);
 
-    const snapshots: string[] = [];
-    const updates: string[] = [];
+    // Legacy fallback: two concurrent subscribers on one thread share a single HTTP stream.
+    withoutSharedStream();
+    const snapshotsA: string[] = [];
+    const updatesA: string[] = [];
+    const snapshotsB: string[] = [];
+    const updatesB: string[] = [];
     const encoder = new TextEncoder();
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(encoder.encode(": keep-alive\n\nevent: snapshot\ndata: {\"thread_id\":\"t1\",\"state\":\"idle\",\"bots\":[],\"timestamp\":\"2026-01-01T00:00:00Z\"}\n\n"));
         controller.enqueue(encoder.encode(": keep-alive\n\nevent: update\ndata: {\"thread_id\":\"t1\",\"state\":\"dispatched\",\"bots\":[],\"timestamp\":\"2026-01-01T00:00:01Z\"}\n\n"));
-        controller.close();
       },
     });
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
       new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } }),
     );
 
-    const stop = subscribeThreadChannel("t1", {
-      onSnapshot: (e) => snapshots.push(e.state),
-      onUpdate: (e) => updates.push(e.state),
+    const stopA = subscribeThreadChannel("t1", {
+      onSnapshot: (e) => snapshotsA.push(e.state),
+      onUpdate: (e) => updatesA.push(e.state),
+    });
+    const stopB = subscribeThreadChannel("t1", {
+      onSnapshot: (e) => snapshotsB.push(e.state),
+      onUpdate: (e) => updatesB.push(e.state),
     });
     await vi.waitFor(() => {
-      expect(snapshots).toEqual(["idle"]);
-      expect(updates).toEqual(["dispatched"]);
+      expect(snapshotsA).toEqual(["idle"]);
+      expect(updatesA).toEqual(["dispatched"]);
+      expect(snapshotsB).toEqual(["idle"]);
+      expect(updatesB).toEqual(["dispatched"]);
     });
-    stop();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    stopA();
+    stopB();
+
+    // Shared streamHub multiplexing: subscribes to crew-channel:<id> on /api/stream.
+    resetStreamHub();
+    fetchSpy.mockReset();
+    const subscribedTopics: string[] = [];
+    let muxController: ReadableStreamDefaultController<Uint8Array> | null = null;
+    const muxStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        muxController = controller;
+        controller.enqueue(encoder.encode('event: hello\ndata: {"stream_id":"s-1","version":1}\n\n'));
+      },
+    });
+    fetchSpy.mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith("/api/stream")) {
+        return new Response(muxStream, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+      }
+      if (url.includes("/api/stream/s-1/subscribe")) {
+        const parsed = JSON.parse(String(init?.body ?? "{}")) as { topic?: string };
+        if (parsed.topic) subscribedTopics.push(parsed.topic);
+        return new Response(null, { status: 204 });
+      }
+      return new Response(null, { status: 204 });
+    });
+
+    const muxSnaps: string[] = [];
+    const muxUpdates: string[] = [];
+    const stopMux = subscribeThreadChannel("t-mux", {
+      onSnapshot: (e) => muxSnaps.push(e.state),
+      onUpdate: (e) => muxUpdates.push(e.state),
+    });
+    await vi.waitFor(() => {
+      expect(subscribedTopics).toContain("crew-channel:t-mux");
+    });
+    muxController!.enqueue(
+      encoder.encode(
+        'event: topic\ndata: {"topic":"crew-channel:t-mux","seq":null,"event":{"kind":"snapshot","event":{"thread_id":"t-mux","state":"idle","bots":[],"timestamp":"2026-01-01T00:00:00Z"}}}\n\n',
+      ),
+    );
+    muxController!.enqueue(
+      encoder.encode(
+        'event: topic\ndata: {"topic":"crew-channel:t-mux","seq":null,"event":{"kind":"update","event":{"thread_id":"t-mux","state":"dispatched","bots":[],"timestamp":"2026-01-01T00:00:01Z"}}}\n\n',
+      ),
+    );
+    await vi.waitFor(() => {
+      expect(muxSnaps).toEqual(["idle"]);
+      expect(muxUpdates).toEqual(["dispatched"]);
+    });
+    stopMux();
   });
 
   it("uses 'default' for built-in roles, removes fake display labels, and normalizes sentinel defaults on wire", () => {

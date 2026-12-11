@@ -62,15 +62,17 @@ export function BotSessionPanel({
 
   const resolvedThreadId = threadId ?? bot.thread_id;
   const role = botFaceRoleOf(bot.role, bot.bot_id);
-  const state = botFaceStateOf(bot.state);
+  const state = botFaceStateOf(bot);
   const statusLabel = botStatusLabelOf(bot);
-  const tone = botPillToneOf(bot.state);
+  const tone = botPillToneOf(bot);
   const pillClass =
-    tone === "warn"
-      ? "crew-fpill crew-fpill-warn"
-      : tone === "idle"
-        ? "crew-fpill crew-fpill-idle"
-        : "crew-fpill";
+    tone === "err"
+      ? "crew-fpill crew-fpill-err"
+      : tone === "warn"
+        ? "crew-fpill crew-fpill-warn"
+        : tone === "idle"
+          ? "crew-fpill crew-fpill-idle"
+          : "crew-fpill";
   const modelLabel = roleConfig
     ? `${roleConfig.provider} · ${roleConfig.model}`
     : "Configured by profile";
@@ -106,7 +108,7 @@ export function BotSessionPanel({
           <BotFace role={role} state={state} size={24} halo animated={animated} />
           <span className="crew-dhd-name">{bot.bot_name}</span>
           <span className={pillClass}>
-            <i className={botDotClassOf(role, bot.state)} aria-hidden="true" />
+            <i className={botDotClassOf(role, bot)} aria-hidden="true" />
             {statusLabel}
           </span>
         </div>
@@ -198,6 +200,7 @@ export function BotSessionPanel({
       <BotSessionTranscript
         bot={bot}
         entries={transcript.entries}
+        runs={transcript.runs}
         runningTools={transcript.runningTools}
         live={transcript.live}
         loading={transcript.loading}

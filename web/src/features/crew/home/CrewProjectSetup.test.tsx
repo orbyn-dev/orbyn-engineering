@@ -1,14 +1,16 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import type { EngineModels, EngineStatus, Project } from "../../../api/types";
 import { useModelStore } from "../../../product/state/modelStore";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { CrewProjectSetup } from "./CrewProjectSetup";
+import { toWireProjectProfile } from "./crewProfileCodec";
 import {
   CREW_PROFILES_STORAGE_KEY,
+  DEFAULT_CREW_GLOBAL,
   DEFAULT_CREW_ROLES,
   useCrewProfiles,
 } from "./crewProfileStore";
@@ -183,8 +185,9 @@ describe("CrewProjectSetup", () => {
     expect(window.localStorage.getItem(CREW_PROFILES_STORAGE_KEY)).toContain('"npm run lint"');
   });
 
-  it("re-scans purely in local draft and leaves store untouched on Cancel", async () => {
+  it("wires Re-scan to POST /api/crew/projects/{id}/profile/probe and updates profile state to proposed", async () => {
     const user = userEvent.setup();
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
     useWorkspace.setState({
       engines: {
         data: [engine("claude", "Claude Code", true)],
@@ -194,13 +197,32 @@ describe("CrewProjectSetup", () => {
     });
     render(<CrewProjectSetup projectId="p-app" />);
 
+    await waitFor(() => {
+      expect(
+        fetchSpy.mock.calls.some(
+          ([url, init]) =>
+            String(url).includes("/api/crew/projects/p-app/profile/probe")
+            && init?.method === "POST",
+        ),
+      ).toBe(true);
+    });
+
+    const probeCountBeforeClick = fetchSpy.mock.calls.filter(([url]) =>
+      String(url).includes("/api/crew/projects/p-app/profile/probe"),
+    ).length;
+
     await user.click(screen.getByRole("button", { name: "Re-scan" }));
+    await waitFor(() => {
+      const probeCountAfterClick = fetchSpy.mock.calls.filter(([url]) =>
+        String(url).includes("/api/crew/projects/p-app/profile/probe"),
+      ).length;
+      expect(probeCountAfterClick).toBeGreaterThan(probeCountBeforeClick);
+    });
     expect(screen.getByLabelText("Builder provider")).toHaveValue("Claude SDK");
-    expect(useCrewProfiles.getState().getProjectProfile("p-app").status).toBe("unconfigured");
+    expect(useCrewProfiles.getState().getProjectProfile("p-app").status).toBe("proposed");
 
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(window.location.hash).toBe("#/crew/team");
-    expect(useCrewProfiles.getState().getProjectProfile("p-app").status).toBe("unconfigured");
   });
 
   it("displays Provider default, authoritative live engine IDs, unrecognized options, and reconciles on Re-scan", async () => {
@@ -218,19 +240,25 @@ describe("CrewProjectSetup", () => {
     };
     mock.setEngineModels("claude", claudeCatalog);
     useModelStore.setState({ byEngine: { claude: claudeCatalog }, loading: {}, errors: {} });
+    const readyProfile = {
+      projectId: "p-app",
+      status: "ready" as const,
+      useGlobalDefaults: false,
+      workMode: "isolated" as const,
+      maxParallelBots: 3,
+      checks: ["npm test"],
+      roles: DEFAULT_CREW_ROLES.map((role) =>
+        role.id === "chief" ? { ...role, model: "legacy-fake-model" } : { ...role },
+      ),
+    };
+    mock.crewChannel.handle(
+      "PUT",
+      "/api/crew/projects/p-app/profile",
+      toWireProjectProfile(readyProfile, DEFAULT_CREW_GLOBAL),
+    );
     useCrewProfiles.setState({
       projects: {
-        "p-app": {
-          projectId: "p-app",
-          status: "ready",
-          useGlobalDefaults: false,
-          workMode: "isolated",
-          maxParallelBots: 3,
-          checks: ["npm test"],
-          roles: DEFAULT_CREW_ROLES.map((role) =>
-            role.id === "chief" ? { ...role, model: "legacy-fake-model" } : { ...role },
-          ),
-        },
+        "p-app": readyProfile,
       },
     });
 
@@ -300,19 +328,25 @@ describe("CrewProjectSetup", () => {
       loading: {},
       errors: {},
     });
+    const effortProfile = {
+      projectId: "p-app",
+      status: "ready" as const,
+      useGlobalDefaults: false,
+      workMode: "isolated" as const,
+      maxParallelBots: 3,
+      checks: ["npm test"],
+      roles: DEFAULT_CREW_ROLES.map((role) =>
+        role.id === "research" ? { ...role, effort: "High" as const } : { ...role },
+      ),
+    };
+    mock.crewChannel.handle(
+      "PUT",
+      "/api/crew/projects/p-app/profile",
+      toWireProjectProfile(effortProfile, DEFAULT_CREW_GLOBAL),
+    );
     useCrewProfiles.setState({
       projects: {
-        "p-app": {
-          projectId: "p-app",
-          status: "ready",
-          useGlobalDefaults: false,
-          workMode: "isolated",
-          maxParallelBots: 3,
-          checks: ["npm test"],
-          roles: DEFAULT_CREW_ROLES.map((role) =>
-            role.id === "research" ? { ...role, effort: "High" } : { ...role },
-          ),
-        },
+        "p-app": effortProfile,
       },
     });
 

@@ -1,5 +1,6 @@
 import { authHeaders, request } from "../../../api/client";
 import { serviceUrl } from "../../../api/origin";
+import { followTopic } from "../../../api/streamHub";
 import type { CrewGlobalSettings } from "../../../generated/CrewGlobalSettings";
 import type { ProjectCrewProfile as WireProjectCrewProfile } from "../../../generated/ProjectCrewProfile";
 import type { SetupProbeProposal } from "../../../generated/SetupProbeProposal";
@@ -149,69 +150,200 @@ export class ThreadChannelSseParser {
   }
 }
 
+function deliverToHandler(
+  handlers: ThreadChannelStreamHandlers,
+  event: ThreadChannelEvent,
+  kind: ThreadChannelEventKind,
+): void {
+  if (kind === "snapshot") handlers.onSnapshot?.(event);
+  else handlers.onUpdate?.(event);
+  handlers.onEvent?.(event, kind);
+}
+
+function parseMuxPayload(
+  payload: unknown,
+): { kind: ThreadChannelEventKind; event: ThreadChannelEvent } | null {
+  if (typeof payload !== "object" || payload === null) return null;
+  const record = payload as Record<string, unknown>;
+  if ("event" in record && typeof record.event === "object" && record.event !== null) {
+    const kind: ThreadChannelEventKind = record.kind === "snapshot" ? "snapshot" : "update";
+    return { kind, event: record.event as ThreadChannelEvent };
+  }
+  if (typeof record.thread_id === "string" && Array.isArray(record.bots)) {
+    return { kind: "update", event: record as unknown as ThreadChannelEvent };
+  }
+  return null;
+}
+
+interface SharedLegacyChannel {
+  subscribers: Set<ThreadChannelStreamHandlers>;
+  lastEvent: ThreadChannelEvent | null;
+  stop: () => void;
+}
+
+const activeLegacyChannels = new Map<string, SharedLegacyChannel>();
+
 /**
- * Subscribes to `GET /api/crew/threads/{id}/channel/stream` SSE events.
- * Handles both `event: snapshot` and `event: update` with graceful cleanup on abort/unmount.
+ * Legacy per-thread SSE stream (`GET /api/crew/threads/{id}/channel/stream`) used only when the
+ * shared `/api/stream` hub is unavailable or does not advertise `crew-channel:`.
+ * Deduplicates concurrent subscribers on the same `threadId` onto a single connection.
+ */
+function subscribeThreadChannelLegacy(
+  threadId: string,
+  handlers: ThreadChannelStreamHandlers,
+): () => void {
+  let shared = activeLegacyChannels.get(threadId);
+  if (shared) {
+    shared.subscribers.add(handlers);
+    if (shared.lastEvent) deliverToHandler(handlers, shared.lastEvent, "snapshot");
+  } else {
+    const controller = new AbortController();
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let attempt = 0;
+    const subscribers = new Set<ThreadChannelStreamHandlers>([handlers]);
+    const entry: SharedLegacyChannel = {
+      subscribers,
+      lastEvent: null,
+      stop: () => {
+        controller.abort();
+        if (retryTimer !== undefined) {
+          clearTimeout(retryTimer);
+          retryTimer = undefined;
+        }
+      },
+    };
+    activeLegacyChannels.set(threadId, entry);
+    shared = entry;
+
+    const dispatch = (raw: string, kind: ThreadChannelEventKind): boolean => {
+      try {
+        const parsed = JSON.parse(raw) as ThreadChannelEvent;
+        entry.lastEvent = parsed;
+        for (const sub of [...entry.subscribers]) {
+          deliverToHandler(sub, parsed, kind);
+        }
+        return true;
+      } catch {
+        // Ignore malformed SSE frames.
+        return false;
+      }
+    };
+
+    const connect = async () => {
+      try {
+        const response = await fetch(
+          serviceUrl(`/api/crew/threads/${q(threadId)}/channel/stream`),
+          {
+            signal: controller.signal,
+            credentials: "same-origin",
+            headers: { ...authHeaders(), Accept: "text/event-stream" },
+          },
+        );
+        if (!response.ok || !response.body) {
+          if (response.status === 401 || response.status === 403 || response.status === 404) return;
+          throw new Error(`Channel stream unavailable (${response.status})`);
+        }
+        const parser = new ThreadChannelSseParser();
+        const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          for (const frame of parser.push(value)) {
+            if (dispatch(frame.data, frame.kind)) attempt = 0;
+          }
+        }
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        for (const sub of [...entry.subscribers]) sub.onError?.(error);
+      }
+      if (!controller.signal.aborted && activeLegacyChannels.get(threadId) === entry) {
+        const delay = STREAM_RETRY_BACKOFF_MS[Math.min(attempt, STREAM_RETRY_BACKOFF_MS.length - 1)] ?? 60_000;
+        attempt += 1;
+        retryTimer = setTimeout(() => void connect(), delay);
+      }
+    };
+
+    void connect();
+  }
+
+  const current = shared;
+  let closed = false;
+  return () => {
+    if (closed) return;
+    closed = true;
+    current.subscribers.delete(handlers);
+    if (current.subscribers.size === 0 && activeLegacyChannels.get(threadId) === current) {
+      activeLegacyChannels.delete(threadId);
+      current.stop();
+    }
+  };
+}
+
+/**
+ * Subscribes to thread channel events, multiplexing over the shared window `streamHub`
+ * (`topic: "crew-channel:<id>"`) when supported and falling back to a deduplicated per-thread
+ * legacy SSE stream (`GET /api/crew/threads/{id}/channel/stream`) otherwise.
  */
 export function subscribeThreadChannel(
   threadId: string,
   handlers: ThreadChannelStreamHandlers,
 ): () => void {
-  const controller = new AbortController();
-  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let stopped = false;
   let attempt = 0;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let stopActive: (() => void) | undefined;
 
-  const dispatch = (raw: string, kind: ThreadChannelEventKind): boolean => {
-    try {
-      const parsed = JSON.parse(raw) as ThreadChannelEvent;
-      if (kind === "snapshot") handlers.onSnapshot?.(parsed);
-      else handlers.onUpdate?.(parsed);
-      handlers.onEvent?.(parsed, kind);
-      return true;
-    } catch {
-      // Ignore malformed SSE frames.
-      return false;
+  const connect = () => {
+    if (retryTimer !== undefined) {
+      clearTimeout(retryTimer);
+      retryTimer = undefined;
     }
-  };
-
-  const connect = async () => {
-    try {
-      const response = await fetch(
-        serviceUrl(`/api/crew/threads/${q(threadId)}/channel/stream`),
-        {
-          signal: controller.signal,
-          credentials: "same-origin",
-          headers: { ...authHeaders(), Accept: "text/event-stream" },
+    if (stopped || stopActive) return;
+    stopActive = followTopic(
+      `crew-channel:${threadId}`,
+      {
+        frames: (payloads) => {
+          if (stopped) return;
+          for (const raw of payloads) {
+            const parsed = parseMuxPayload(raw);
+            if (!parsed) continue;
+            attempt = 0;
+            deliverToHandler(handlers, parsed.event, parsed.kind);
+          }
         },
-      );
-      if (!response.ok || !response.body) {
-        if (response.status === 401 || response.status === 403 || response.status === 404) return;
-        throw new Error(`Channel stream unavailable (${response.status})`);
-      }
-      const parser = new ThreadChannelSseParser();
-      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        for (const frame of parser.push(value)) {
-          if (dispatch(frame.data, frame.kind)) attempt = 0;
-        }
-      }
-    } catch (error) {
-      if (controller.signal.aborted) return;
-      handlers.onError?.(error);
-    }
-    if (!controller.signal.aborted) {
-      const delay = STREAM_RETRY_BACKOFF_MS[Math.min(attempt, STREAM_RETRY_BACKOFF_MS.length - 1)] ?? 60_000;
-      attempt += 1;
-      retryTimer = setTimeout(() => void connect(), delay);
-    }
+        status: () => undefined,
+        closed: (reason) => {
+          stopActive = undefined;
+          if (stopped) return;
+          if (reason === "refused" || reason === "rate_limited") {
+            stopActive = subscribeThreadChannelLegacy(threadId, handlers);
+            return;
+          }
+          if (reason === "unauthorized" || reason === "forbidden" || reason === "not_found") {
+            return;
+          }
+          handlers.onError?.(new Error(`Channel stream closed (${reason})`));
+          const delay = STREAM_RETRY_BACKOFF_MS[Math.min(attempt, STREAM_RETRY_BACKOFF_MS.length - 1)] ?? 60_000;
+          attempt += 1;
+          retryTimer = setTimeout(() => {
+            retryTimer = undefined;
+            connect();
+          }, delay);
+        },
+      },
+      () => subscribeThreadChannelLegacy(threadId, handlers),
+    );
   };
 
-  void connect();
+  connect();
 
   return () => {
-    controller.abort();
-    if (retryTimer !== undefined) clearTimeout(retryTimer);
+    stopped = true;
+    if (retryTimer !== undefined) {
+      clearTimeout(retryTimer);
+      retryTimer = undefined;
+    }
+    stopActive?.();
+    stopActive = undefined;
   };
 }

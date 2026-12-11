@@ -625,7 +625,7 @@ describe("Interactive BotSessionPanel", () => {
     expect(strong.tagName).toBe("STRONG");
     expect(within(log).getByRole("table")).toBeInTheDocument();
     expect(within(log).getByText("unit")).toBeInTheDocument();
-    expect(within(log).getByText(/const ok = true;/)).toBeInTheDocument();
+    expect(log.querySelector("pre code")).toHaveTextContent("const ok = true;");
   });
 
   it("renders cached transcript synchronously on tab re-open and shows calm skeleton while cold-loading", () => {
@@ -673,5 +673,116 @@ describe("Interactive BotSessionPanel", () => {
     const log2 = screen.getByRole("log", { name: "Builder session transcript" });
     expect(within(log2).getByText("Cached reply ready.")).toBeInTheDocument();
     expect(within(log2).queryByRole("status", { name: "Loading Builder session" })).toBeNull();
+  });
+
+  it("refreshes approvals and NeedsYou on worker approval snapshot, derives live activeRunId across turns, and passes cancelled run state to ToolTrail", async () => {
+    let capturedHandlers: sse.StreamHandlers | null = null;
+    vi.spyOn(sse, "followThread").mockImplementation((_id, handlers) => {
+      capturedHandlers = handlers;
+      handlers.onStatus("live");
+      return () => undefined;
+    });
+    vi.spyOn(api, "thread").mockResolvedValueOnce({
+      id: "worker-live-1",
+      project_id: "proj-1",
+      title: "Builder worker",
+      engine: "claude",
+      model: "sonnet-4-6",
+      cwd: "/repo",
+      worktree: null,
+      skill_profile: null,
+      scratch: false,
+      created_at: "2026-12-08T00:00:00Z",
+      updated_at: "2026-12-08T00:00:00Z",
+      active_run: null,
+      last_run_state: null,
+    });
+    const refreshApprovalsSpy = vi
+      .spyOn(useWorkspace.getState(), "refreshApprovals")
+      .mockResolvedValue(undefined);
+    const refreshNeedsSpy = vi.spyOn(crewFeature, "refreshNeedsYou").mockImplementation(() => undefined);
+
+    render(
+      <BotSessionPanel
+        bot={{ ...DORMANT_BOT, worker_thread_id: "worker-live-1" }}
+        threadId="thread-main"
+        projectId="proj-1"
+      />,
+    );
+
+    // Turn 1 starts & gets cancelled while a tool call had no result -> ToolTrail should read cancelled context.
+    act(() => {
+      capturedHandlers?.onEvents([
+        {
+          seq: 1,
+          thread_id: "worker-live-1",
+          run_id: "run-turn-1",
+          ts: "2026-12-08T10:00:00Z",
+          event: { type: "RUN_STARTED", threadId: "worker-live-1", runId: "run-turn-1" },
+        },
+        {
+          seq: 2,
+          thread_id: "worker-live-1",
+          run_id: "run-turn-1",
+          ts: "2026-12-08T10:00:01Z",
+          event: { type: "TOOL_CALL_START", toolCallId: "tc-cut", toolCallName: "run_command" },
+        },
+        {
+          seq: 3,
+          thread_id: "worker-live-1",
+          run_id: "run-turn-1",
+          ts: "2026-12-08T10:00:02Z",
+          event: { type: "TOOL_CALL_ARGS", toolCallId: "tc-cut", delta: '{"command":"cargo test"}' },
+        },
+        {
+          seq: 4,
+          thread_id: "worker-live-1",
+          run_id: "run-turn-1",
+          ts: "2026-12-08T10:00:03Z",
+          event: {
+            type: "RUN_FINISHED",
+            threadId: "worker-live-1",
+            runId: "run-turn-1",
+            outcome: { type: "cancelled" },
+          },
+        },
+      ]);
+    });
+
+    const log = screen.getByRole("log", { name: "Builder session transcript" });
+    const foldBtn = within(log).getByRole("button", { name: /You stopped after 3s/i });
+    fireEvent.click(foldBtn);
+    expect(within(log).getByText("Outcome unknown · run interrupted")).toBeInTheDocument();
+    expect(within(log).queryByText("No result reported · ended without one")).toBeNull();
+
+    // Turn 2 starts on the same persistent worker thread (threadMeta.active_run was null on mount)
+    // and emits an approval snapshot -> refreshes workspace approvals & NeedsYou!
+    act(() => {
+      capturedHandlers?.onEvents([
+        {
+          seq: 5,
+          thread_id: "worker-live-1",
+          run_id: "run-turn-2",
+          ts: "2026-12-08T10:01:00Z",
+          event: { type: "RUN_STARTED", threadId: "worker-live-1", runId: "run-turn-2" },
+        },
+        {
+          seq: 6,
+          thread_id: "worker-live-1",
+          run_id: "run-turn-2",
+          ts: "2026-12-08T10:01:01Z",
+          event: {
+            type: "ACTIVITY_SNAPSHOT",
+            messageId: "appr-2",
+            activityType: "approval",
+            replace: true,
+            content: { id: "appr-2", kind: "command", summary: "Run git push", state: "pending" },
+          },
+        },
+      ]);
+    });
+
+    expect(refreshApprovalsSpy).toHaveBeenCalled();
+    expect(refreshNeedsSpy).toHaveBeenCalled();
   });
 });

@@ -371,20 +371,56 @@ export function defaultEffortForModel(
   return "Default";
 }
 
+function wireMatchesRoles(
+  wire: WireProjectCrewProfile,
+  roles: readonly CrewRoleConfig[],
+  expectedParallel: number,
+): boolean {
+  if (wire.default_thread_mode != null) return false;
+  if (wire.max_parallel_bots !== Math.min(8, Math.max(1, expectedParallel))) return false;
+  if (wire.roster.length === 0) return true;
+  const expectedWire = roles.map(toWireBot);
+  if (wire.roster.length !== expectedWire.length) return false;
+  return wire.roster.every((bot, idx) => {
+    const ref = expectedWire[idx]!;
+    return (
+      bot.id === ref.id
+      && bot.role === ref.role
+      && bot.name === ref.name
+      && bot.provider.toLowerCase() === ref.provider.toLowerCase()
+      && bot.model === ref.model
+      && bot.effort === ref.effort
+      && bot.worktree_isolated === ref.worktree_isolated
+      && bot.enabled === ref.enabled
+    );
+  });
+}
+
 export function fromWireProjectProfile(
   wire: WireProjectCrewProfile,
   global: CrewGlobalDefaults,
   existing?: ProjectCrewProfile,
+  preserveOverrideFlag = false,
 ): ProjectCrewProfile {
   const existingById = new Map((existing?.roles ?? global.roles).map((r) => [r.id, r]));
   const roles =
     wire.roster.length > 0
       ? wire.roster.map((bot) => fromWireBot(bot, existingById.get(bot.id)))
       : global.roles.map((r) => ({ ...r }));
+  const matchesGlobal = wireMatchesRoles(wire, global.roles, global.maxParallelBots);
+  const unchangedInherited =
+    Boolean(existing?.useGlobalDefaults)
+    && wireMatchesRoles(wire, existing!.roles, existing!.maxParallelBots);
+  const useGlobalDefaults =
+    wire.state === "unconfigured"
+      ? (preserveOverrideFlag ? (existing?.useGlobalDefaults ?? true) : true)
+      : preserveOverrideFlag
+        ? (existing?.useGlobalDefaults ?? true) && matchesGlobal
+        : matchesGlobal || unchangedInherited;
   return {
     projectId: wire.project_id,
     status: wire.state,
-    useGlobalDefaults: wire.state === "unconfigured" && (existing?.useGlobalDefaults ?? true),
+    useGlobalDefaults,
     workMode: existing?.workMode ?? "isolated",
     maxParallelBots: Math.min(8, Math.max(1, wire.max_parallel_bots)),
     checks: wire.checks.length > 0 ? [...wire.checks] : [...(existing?.checks ?? [])],

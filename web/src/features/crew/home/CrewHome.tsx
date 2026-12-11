@@ -13,13 +13,13 @@ import { useNeedsYou } from "../needsyou/useNeedsYou";
 import {
   BackgroundActivityReader,
   CrewActivityTab,
-  buildActivityItems,
   type ActivityFilter,
 } from "./CrewActivityTab";
 import { CrewTeamTab } from "./CrewTeamTab";
 import { toCanonicalBotRole } from "./botRole";
 import { friendlyTaskTitle } from "./crewFormat";
-import type { CrewRoleConfig } from "./crewProfileStore";
+import { useCrewProfiles, type CrewRoleConfig } from "./crewProfileStore";
+import { useCrewActivityData } from "./useCrewActivityData";
 import "./crewHome.css";
 
 export type CrewHomeTab = "team" | "activity" | "inbox";
@@ -91,6 +91,33 @@ export function CrewHome({
       : undefined) ?? defaultProject;
   const selectedProjectId = selectedProject?.id ?? null;
 
+  const hydrateGlobal = useCrewProfiles((state) => state.hydrateGlobal);
+  const hydrateProject = useCrewProfiles((state) => state.hydrateProject);
+  const projectIdsKey = useMemo(() => projects.map((project) => project.id).join(","), [projects]);
+
+  useEffect(() => {
+    const abort = new AbortController();
+    void hydrateGlobal(abort.signal);
+    return () => abort.abort();
+  }, [hydrateGlobal]);
+
+  useEffect(() => {
+    const ids = projectIdsKey ? projectIdsKey.split(",") : [];
+    if (ids.length === 0) return;
+    const abort = new AbortController();
+    for (const id of ids) {
+      void hydrateProject(id, abort.signal);
+    }
+    return () => abort.abort();
+  }, [projectIdsKey, hydrateProject]);
+
+  useEffect(() => {
+    if (!selectedProjectId) return;
+    const abort = new AbortController();
+    void hydrateProject(selectedProjectId, abort.signal);
+    return () => abort.abort();
+  }, [selectedProjectId, hydrateProject]);
+
   const flowCrews = useFlowCrews();
   const [bgData, setBgData] = useState<BackgroundRead | null>(null);
   const [bgError, setBgError] = useState<ApiFailure | null>(null);
@@ -103,10 +130,8 @@ export function CrewHome({
     }
   }, [selectedProject?.id, selectedProject?.is_git]);
 
-  const activityItems = useMemo(
-    () => buildActivityItems(flowCrews.data, effectiveBgData),
-    [flowCrews.data, effectiveBgData],
-  );
+  const activityData = useCrewActivityData(selectedProject, flowCrews, effectiveBgData);
+  const activityItems = activityData.items;
   const activeCrews = useMemo(
     () => (flowCrews.data ?? []).filter((crew) => crew.tasks > crew.finished),
     [flowCrews.data],
@@ -323,6 +348,7 @@ export function CrewHome({
             flowCrews={flowCrews}
             bgRead={effectiveBgData}
             bgError={effectiveBgError}
+            activityData={activityData}
             initialFilter={initialFilter}
             initialTaskId={initialTaskId}
           />

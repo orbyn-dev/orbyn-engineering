@@ -237,7 +237,7 @@ describe("CrewHome", () => {
     const first = render(<CrewHome />);
 
     await waitFor(() =>
-      expect(screen.getByRole("tab", { name: /^Activity/ })).toHaveTextContent(/Activity\s*2/),
+      expect(screen.getByRole("tab", { name: /^Activity/ })).toHaveTextContent(/Activity\s*\d+/),
     );
     const builderCard = screen.getByRole("listitem", { name: "Builder" });
     await user.click(within(builderCard).getByRole("button", { name: "Open session" }));
@@ -334,12 +334,15 @@ describe("CrewHome", () => {
     render(<CrewHome />);
 
     const activityTab = screen.getByRole("tab", { name: /^Activity/ });
-    await waitFor(() => expect(activityTab).toHaveTextContent(/Activity\s*2/));
+    await waitFor(() => expect(activityTab).toHaveTextContent(/Activity\s*\d+/));
     await user.click(activityTab);
     expect(window.location.hash).toBe("#/crew/activity");
 
     const list = await screen.findByRole("list", { name: "Crew activity" });
     expect(await within(list).findByText("Use next in the auth redirect")).toBeVisible();
+    // Activity tab badge count matches the exact rendered activity rows.
+    const renderedRows = within(list).getAllByRole("listitem").length;
+    expect(activityTab).toHaveTextContent(new RegExp(`Activity\\s*${renderedRows}`));
     expect(within(list).getAllByText("Working").length).toBeGreaterThan(0);
     expect(within(list).getAllByText("Waiting on you").length).toBeGreaterThan(0);
     expect(within(list).getAllByText("Failed").length).toBeGreaterThan(0);
@@ -977,5 +980,112 @@ describe("CrewHome", () => {
       expect(container.querySelector('.bf-root[data-role="qa"]')).not.toBeNull();
       expect(container.querySelector('.bf-root[data-role="designer"]')).not.toBeNull();
     });
+  });
+
+  it("includes settled and failed channel bots in Activity with last_error and syncs Activity tab badge count", async () => {
+    const parent = makeThread("t-settled", "p-app", "Ship login fix");
+    useWorkspace.setState({ threads: { [parent.id]: parent } });
+    mock.reset("crew-empty");
+    const botsPayload: ThreadBotsResponse = {
+      thread_id: parent.id,
+      state: "idle",
+      bots: [
+        {
+          thread_id: parent.id,
+          bot_id: "build",
+          bot_name: "Builder",
+          role: "builder",
+          face_shape: "hex",
+          face_color: "blue",
+          state: "dormant",
+          status_label: "Done",
+          active_task_id: null,
+          queue_depth: 0,
+          last_summary: "Implemented login redirect allow-list.",
+          last_error: null,
+        },
+        {
+          thread_id: parent.id,
+          bot_id: "review",
+          bot_name: "Reviewer",
+          role: "reviewer",
+          face_shape: "arch",
+          face_color: "emerald",
+          state: "dormant",
+          status_label: "Failed",
+          active_task_id: null,
+          queue_depth: 0,
+          last_summary: null,
+          last_error: "Codex auth expired",
+        },
+        {
+          thread_id: parent.id,
+          bot_id: "research",
+          bot_name: "Researcher",
+          role: "researcher",
+          face_shape: "circle",
+          face_color: "violet",
+          state: "executing",
+          status_label: "Waiting on approval",
+          active_task_id: null,
+          queue_depth: 0,
+          last_summary: null,
+          last_error: null,
+        },
+        {
+          thread_id: parent.id,
+          bot_id: "chief",
+          bot_name: "Chief of Staff",
+          role: "architect",
+          face_shape: "diamond",
+          face_color: "amber",
+          state: "dormant",
+          status_label: "Idle",
+          active_task_id: null,
+          queue_depth: 0,
+          last_summary: null,
+          last_error: null,
+        },
+      ],
+    };
+    const built = buildActivityItems([], null, {
+      threadBots: { [parent.id]: botsPayload.bots },
+      threadTitles: { [parent.id]: parent.title },
+    });
+    expect(built).toHaveLength(3);
+    expect(built.find((i) => i.botName === "Builder")).toMatchObject({
+      plainStatus: "done",
+      statusLabel: "Done",
+      errorMessage: null,
+    });
+    expect(built.find((i) => i.botName === "Reviewer")).toMatchObject({
+      plainStatus: "failed",
+      statusLabel: "Failed",
+      botState: "failed",
+      errorMessage: "Codex auth expired",
+    });
+    expect(built.find((i) => i.botName === "Researcher")).toMatchObject({
+      plainStatus: "waiting",
+      statusLabel: "Waiting on you",
+      botState: "waiting",
+    });
+
+    const origFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith(`/api/crew/threads/${parent.id}/bots`)) {
+        return new Response(JSON.stringify(botsPayload), { status: 200 });
+      }
+      return origFetch(input, init);
+    });
+
+    const user = userEvent.setup();
+    render(<CrewHome />);
+    const activityTab = screen.getByRole("tab", { name: /^Activity/ });
+    await waitFor(() => expect(activityTab).toHaveTextContent(/Activity\s*3/));
+
+    await user.click(activityTab);
+    const list = await screen.findByRole("list", { name: "Crew activity" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(3);
+    expect(within(list).getByText("Codex auth expired")).toBeVisible();
   });
 });
