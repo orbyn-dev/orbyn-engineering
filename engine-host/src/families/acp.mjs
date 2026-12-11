@@ -56,6 +56,7 @@ const START_TIMEOUT_MS = 20_000;
 const REQUEST_TIMEOUT_MS = 30_000;
 const CLOSE_REQUEST_TIMEOUT_MS = 2_000;
 const CANCEL_GRACE_MS = 5_000;
+const STEER_CANCEL_TIMEOUT_MS = 10_000;
 const STDERR_TAIL_MAX_CHARS = 4_096;
 const MAX_TRACKED_TOOL_CALLS = 256;
 
@@ -206,7 +207,7 @@ export function acpStderrExcerpt(text, homeDirectory = homedir(), environment = 
 const AUTH = /not logged in|log ?in|sign ?in|unauthori[sz]ed|authentication|credential|api key/i;
 const LIMIT = /rate.?limit|usage limit|quota|too many requests|429/i;
 const OVERLOAD = /overload|temporarily unavailable|\b529\b|\b503\b/i;
-const NETWORK = /\beconn\w*|network|fetch failed|socket|connection (?:lost|reset|refused|closed)|\bepipe\b|timed? ?out/i;
+const NETWORK = /\beconn\w*|\benotfound\b|\betimedout\b|\behostunreach\b|\benetunreach\b|provider\.transport|network|fetch failed|socket|connection (?:lost|reset|refused|closed)|\bepipe\b|timed? ?out/i;
 const SESSION_LOST = /session (?:not found|lost|expired|unknown|does not exist|no longer)/i;
 const CANCELLED = /cancel(?:l)?ed|interrupted|aborted/i;
 
@@ -221,7 +222,14 @@ function acpError(cause, fallback = "engine") {
   const message = typeof cause?.message === "string" ? cause.message : String(cause);
   const code = typeof cause?.code === "number" ? cause.code : undefined;
   const status = typeof cause?.status === "number" ? cause.status : typeof cause?.data?.http_status === "number" ? cause.data.http_status : undefined;
-  const detail = typeof cause?.data?.message === "string" ? cause.data.message : "";
+  const detail =
+    typeof cause?.data?.message === "string"
+      ? cause.data.message
+      : typeof cause?.data?.details === "string"
+        ? cause.data.details
+        : typeof cause?.data === "string"
+          ? cause.data
+          : "";
   const text = `${message} ${detail}`;
   let kind = fallback;
   let retryWhy;
@@ -930,9 +938,44 @@ const kiroExtensionMethods = (session) =>
     : [];
 const kiroAdvertises = (session, method) => kiroExtensionMethods(session).includes(method);
 
+function extractRefusalDetail(value) {
+  if (!isRecord(value)) return undefined;
+  const message =
+    text(value?.error?.message) ??
+    text(value?.error) ??
+    text(value?.message) ??
+    text(value?.refusal) ??
+    text(value?.refusalReason) ??
+    text(value?.reason) ??
+    text(value?.detail) ??
+    text(value?._meta?.error?.message) ??
+    text(value?._meta?.error) ??
+    text(value?._meta?.message) ??
+    text(value?._meta?.refusal) ??
+    text(value?._meta?.reason);
+  const rawCode = value?.error?.code ?? value?.code ?? value?._meta?.error?.code ?? value?._meta?.code;
+  const code =
+    typeof rawCode === "string" && rawCode.trim().length > 0
+      ? rawCode.trim()
+      : typeof rawCode === "number" && Number.isFinite(rawCode)
+        ? String(rawCode)
+        : undefined;
+  if (message !== undefined) {
+    return code !== undefined && !message.includes(code) ? `${message} (${code})` : message;
+  }
+  return code !== undefined ? `code ${code}` : undefined;
+}
+
 // ---------------------------------------------------------------------------------------------
 
-export function acpFamily({ spawn = spawnAcpAgent, startTimeoutMs = START_TIMEOUT_MS, requestTimeoutMs = REQUEST_TIMEOUT_MS, cancelGraceMs = CANCEL_GRACE_MS, platform = process.platform } = {}) {
+export function acpFamily({
+  spawn = spawnAcpAgent,
+  startTimeoutMs = START_TIMEOUT_MS,
+  requestTimeoutMs = REQUEST_TIMEOUT_MS,
+  cancelGraceMs = CANCEL_GRACE_MS,
+  steerCancelTimeoutMs = STEER_CANCEL_TIMEOUT_MS,
+  platform = process.platform,
+} = {}) {
   return {
     name: "acp",
     sdk: { name: "agent-client-protocol", version: String(ACP_PROTOCOL_VERSION) },
@@ -1038,6 +1081,19 @@ export function acpFamily({ spawn = spawnAcpAgent, startTimeoutMs = START_TIMEOU
             });
           }
           finish(session, run, { ok: true, result: { reason: delegated.reason, threadDisposition: "reusable", ...(usage ? { usage } : {}) } });
+          return;
+        }
+        if (stopReason === "refusal") {
+          const detail = extractRefusalDetail(result) ?? run.lastErrorDetail;
+          const message =
+            detail !== undefined
+              ? `The agent refused to continue: ${detail}`
+              : "The agent refused to continue (content filter or policy refusal). Try modifying your prompt or compacting the conversation.";
+          const error = hostError("AcpStopReason", message, "engine");
+          finish(session, run, {
+            ...failureFrame(error),
+            result: { reason: "refused", threadDisposition: "reusable", ...(usage ? { usage } : {}) },
+          });
           return;
         }
         if (failed) {
@@ -1596,6 +1652,17 @@ export function acpFamily({ spawn = spawnAcpAgent, startTimeoutMs = START_TIMEOU
           ctx.log({ type: "updateWithoutRun", sessionId: session.id, sessionUpdate: String(shownUpdate.sessionUpdate) });
           return;
         }
+        if (
+          shownUpdate.sessionUpdate === "error" ||
+          shownUpdate.error !== undefined ||
+          shownUpdate.refusal !== undefined ||
+          shownUpdate.refusalReason !== undefined ||
+          shownUpdate._meta?.error !== undefined ||
+          shownUpdate._meta?.refusal !== undefined
+        ) {
+          const detail = extractRefusalDetail(shownUpdate);
+          if (detail !== undefined) run.lastErrorDetail = detail;
+        }
         if (run.compact) {
           if (
             (shownUpdate.sessionUpdate === "compaction_update" || shownUpdate.sessionUpdate === "compaction_summary_chunk") &&
@@ -1894,6 +1961,8 @@ export function acpFamily({ spawn = spawnAcpAgent, startTimeoutMs = START_TIMEOU
           done: false,
           generation: 0,
           prompt: undefined,
+          steering: false,
+          lastErrorDetail: undefined,
           compact: false,
           compactId: undefined,
           sawCompactionCompleted: false,
@@ -2032,10 +2101,12 @@ export function acpFamily({ spawn = spawnAcpAgent, startTimeoutMs = START_TIMEOU
 
       const steer = async (request) => {
         const session = runOf(request.sendId);
-        if (!session || session.broken || session.run?.done) return { outcome: "rejected", messageId: request.messageId };
+        if (!session || session.broken || session.processGone || session.closing || session.run?.done) {
+          return { outcome: "rejected", messageId: request.messageId };
+        }
         if (typeof request.text !== "string") throw hostError("InvalidMessage", "steer.text must be text.", "invalid_request");
         const run = session.run;
-        if (run.compact === true) return { outcome: "rejected", messageId: request.messageId };
+        if (run.compact === true || run.steering) return { outcome: "rejected", messageId: request.messageId };
         if (isKiro(session)) {
           // Kiro's native steer queues the message for the running turn; it waits for the tool
           // in flight and never cancels it (T3's KiroSteering). The prompt's own reply ends the run.
@@ -2055,28 +2126,69 @@ export function acpFamily({ spawn = spawnAcpAgent, startTimeoutMs = START_TIMEOU
             return { outcome: "rejected", messageId: request.messageId };
           }
         }
-        refuseAsks(session, run);
-        const previousGeneration = run.generation;
-        run.generation += 1;
-        const generation = run.generation;
+        let blocks;
         try {
-          session.connection.notify("session/cancel", { sessionId: session.engineSessionId });
+          blocks = await promptBlocks(session, request.text, undefined);
         } catch (cause) {
-          run.generation = previousGeneration;
-          ctx.log({ type: "steerCancelFailed", kind: acpError(cause).kind });
-          return { outcome: "rejected", messageId: request.messageId };
-        }
-        try {
-          const blocks = await promptBlocks(session, request.text, undefined);
-          const promise = session.connection.request("session/prompt", { sessionId: session.engineSessionId, prompt: blocks }, { timeoutMs: 0 });
-          run.prompt = promise;
-          trackPrompt(session, run, promise, generation);
-          return { outcome: "accepted", messageId: request.messageId };
-        } catch (cause) {
-          // The old prompt is still the run's (the cancel that went out ends it as cancelled).
-          run.generation = previousGeneration;
           ctx.log({ type: "steerRejected", kind: acpError(cause).kind });
           return { outcome: "rejected", messageId: request.messageId };
+        }
+        if (run.done || session.broken || session.processGone || session.closing || session.run !== run || run.steering) {
+          return { outcome: "rejected", messageId: request.messageId };
+        }
+        run.steering = true;
+        try {
+          refuseAsks(session, run);
+          const previousPrompt = run.prompt;
+          const previousGeneration = run.generation;
+          run.generation += 1;
+          const generation = run.generation;
+          try {
+            session.connection.notify("session/cancel", { sessionId: session.engineSessionId });
+          } catch (cause) {
+            run.generation = previousGeneration;
+            ctx.log({ type: "steerCancelFailed", kind: acpError(cause).kind });
+            return { outcome: "rejected", messageId: request.messageId };
+          }
+          if (previousPrompt !== undefined) {
+            let timer;
+            const settled = await Promise.race([
+              previousPrompt.then(
+                () => true,
+                () => true,
+              ),
+              new Promise((resolve) => {
+                timer = setTimeout(() => resolve(false), steerCancelTimeoutMs);
+                timer.unref?.();
+              }),
+            ]);
+            if (timer !== undefined) clearTimeout(timer);
+            if (!settled) {
+              // The previous prompt is still active; sending a replacement now would trigger
+              // overlapping-prompt errors. Restore its generation so the run still settles cleanly
+              // when the old prompt completes, and reject so the core requeues the user's message.
+              run.generation = previousGeneration;
+              ctx.log({ type: "steerCancelTimeout" });
+              return { outcome: "rejected", messageId: request.messageId };
+            }
+          }
+          if (run.done || session.broken || session.processGone || session.closing || session.run !== run) {
+            ctx.log({ type: "steerRejected", kind: "cancelled" });
+            return { outcome: "rejected", messageId: request.messageId };
+          }
+          try {
+            run.lastErrorDetail = undefined;
+            const promise = session.connection.request("session/prompt", { sessionId: session.engineSessionId, prompt: blocks }, { timeoutMs: 0 });
+            run.prompt = promise;
+            trackPrompt(session, run, promise, generation);
+            return { outcome: "accepted", messageId: request.messageId };
+          } catch (cause) {
+            ctx.log({ type: "steerRejected", kind: acpError(cause).kind });
+            failRun(session, run, cause);
+            return { outcome: "rejected", messageId: request.messageId };
+          }
+        } finally {
+          run.steering = false;
         }
       };
 

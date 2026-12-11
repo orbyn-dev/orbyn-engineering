@@ -10,6 +10,7 @@ import {
   DEFAULT_BOT_STATUS_LABEL,
   readCrewFlowCrewsSafe,
   readCrewThreadBotsSafe,
+  resolveBotFaceState,
   useBotSessionFocus,
   type BotRole,
   type BotShape,
@@ -272,10 +273,15 @@ export function mapWireDelegatedBot(
   if (!mapped) return null;
   const role = mapWireBotRole(wire.role);
   const name = wire.bot_name.trim() || role;
+  const effectiveState = resolveBotFaceState(wire);
   const trimmedLabel = wire.status_label.trim();
   const statusLabel =
-    trimmedLabel || (wire.state === "queued" ? "Queued" : DEFAULT_BOT_STATUS_LABEL[mapped.state]);
-  const failedDormant = mapped.state === "idle" && /^(?:failed|error)\b/i.test(trimmedLabel);
+    trimmedLabel
+    || (wire.state === "queued"
+      ? "Queued"
+      : effectiveState === "failed"
+        ? "Failed"
+        : DEFAULT_BOT_STATUS_LABEL[effectiveState]);
   const workerThreadId = wire.worker_thread_id?.trim();
   const summary: DelegatedBotSummary = {
     id: wire.bot_id,
@@ -283,9 +289,9 @@ export function mapWireDelegatedBot(
     threadId: wire.thread_id || null,
     role,
     name,
-    state: failedDormant ? "failed" : mapped.state,
+    state: effectiveState,
     statusLabel,
-    muted: failedDormant ? false : mapped.muted,
+    muted: effectiveState === "failed" || effectiveState === "waiting" ? false : mapped.muted,
   };
   if (workerThreadId) summary.workerThreadId = workerThreadId;
   if (role === "custom") {

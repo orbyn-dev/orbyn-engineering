@@ -1,7 +1,7 @@
 import { PreparationRetryButton, ResendButton } from "./ThreadBanners";
 import { useWorkspace } from "../../product/state/workspace";
 import { MessageActions } from "./MessageActions";
-import { failureWantsResend } from "./runFailures";
+import { failureIsRefusal, failureWantsResend } from "./runFailures";
 import {
   Brain,
   Check,
@@ -40,7 +40,7 @@ import { useThreadLogs } from "../../product/state/threadLogs";
 import { turnOutcomeText, workSegments } from "./toolCalls";
 import { PlanRow } from "./trail/PlanRow";
 import { TrailRun, trailKeys } from "./trail/ToolTrail";
-import { useThreadOfTimeline } from "./timelineThread";
+import { useThreadOfTimeline, useTimelineRuns } from "./timelineThread";
 import { BotResultRow } from "./crew/BotResultRow";
 import { ClaudeHostActions, useHostFor } from "../enginehost";
 import { isClaudeEngine, useClaudeEnginePath } from "../../product/engines/claudePath";
@@ -223,10 +223,12 @@ function Notice({ item }: { item: NoticeItem }) {
   const thread = useWorkspace((state) => (threadId ? state.threads[threadId] : undefined));
   const engine = useWorkspace((state) => (thread ? state.engines.data?.find((entry) => entry.id === thread.engine) : undefined));
   const preparation = item.code === "workspace_preparation_failed" || item.code === "workspace_preparation_unavailable";
-  // A failed side question says so and offers Retry, which asks it again (x-side-error).
+  // A failed side question says so and offers Retry, which asks it again (x-side-error),
+  // except on policy/content-filter refusals where replaying the same input will fail again.
   const sideQuestion = thread?.lifecycle?.relation === "side";
+  const refusal = failureIsRefusal(item.text, item.code);
   // A failure with nothing to retry sends the message again instead.
-  const resendable = sideQuestion || failureWantsResend(item.text);
+  const resendable = (sideQuestion && !refusal) || failureWantsResend(item.text);
   const hostFailure = !!threadId && CLAUDE_HOST_FAILURES.has(item.code ?? "") && !!thread && isClaudeEngine(thread.engine, engine?.instance_of);
   if (item.code === "run_stopped") {
     return (
@@ -479,9 +481,12 @@ function GroupControls({ entries }: { entries: readonly TimelineEntry[] }) {
   const { ids, groups } = useMemo(() => groupIds(entries), [entries]);
   const tools = useMemo(() => foldTools(entries).filter((item): item is ToolItem => item.kind === "tool"), [entries]);
   const runId = tools[0]?.runId ?? null;
+  const contextRuns = useTimelineRuns();
   // The fold's own run says whether its calls are still running; the page's live flag also covers
   // a later run, so it must not decide this. A run with no recorded span has ended.
-  const run = useThreadLogs((state) => (threadId && runId ? (state.logs[threadId]?.runs[runId] ?? null) : null));
+  const storeRun = useThreadLogs((state) => (threadId && runId ? (state.logs[threadId]?.runs[runId] ?? null) : null));
+  const contextRun = runId && contextRuns && Object.hasOwn(contextRuns, runId) ? contextRuns[runId]! : null;
+  const run = contextRun ?? storeRun;
   const live = run !== null && run.endedAt === null;
   const count = useMemo(() => turnOutcomeText(tools, live, run?.outcome === "cancelled"), [tools, live, run?.outcome]);
   if (tools.length === 0) return null;

@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use super::settings::{base_settings, library_agents, run_settings_path};
 use crate::agents::console::ConsoleSpec;
-use crate::agents::driver::{CLAUDE_APPROVE_TOOL, RunSpec};
+use crate::agents::driver::{CLAUDE_APPROVE_TOOL, RunKind, RunSpec};
 
 /// The exact command line for one run. Tests pin this.
 pub fn run_args(spec: &RunSpec, mcp_config: &Path) -> Vec<OsString> {
@@ -64,6 +64,13 @@ pub fn run_args(spec: &RunSpec, mcp_config: &Path) -> Vec<OsString> {
     }
     args.push("--settings".into());
     args.push(run_settings_path(spec).into());
+    // `/goal` reaches Claude bare over stdin so the CLI recognizes it as a slash command;
+    // attach `spec.context` (including `<chief_of_staff_coordinator>`) via `--append-system-prompt`
+    // so CLI goal turns retain the same workspace and coordinator context as SDK turns.
+    if matches!(spec.kind, RunKind::Goal(_)) && !spec.context.trim().is_empty() {
+        args.push("--append-system-prompt".into());
+        args.push(spec.context.clone().into());
+    }
     if let Some(session) = &spec.resume {
         args.push("--resume".into());
         args.push(session.into());

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, ApiFailure } from "../../../api/client";
 import * as sse from "../../../api/sse";
 import type { Thread, WireThreadEvent } from "../../../api/types";
+import { useModelStore } from "../../../product/state/modelStore";
 import { useWorkspace } from "../../../product/state/workspace";
 import * as crewFeature from "../../crew";
 import { BotSessionPanel } from "./BotSessionPanel";
@@ -675,6 +676,117 @@ describe("Interactive BotSessionPanel", () => {
     expect(within(log2).queryByRole("status", { name: "Loading Builder session" })).toBeNull();
   });
 
+  it("refreshes approvals and NeedsYou on worker approval snapshot, derives live activeRunId across turns, and passes cancelled run state to ToolTrail", async () => {
+    let capturedHandlers: sse.StreamHandlers | null = null;
+    vi.spyOn(sse, "followThread").mockImplementation((_id, handlers) => {
+      capturedHandlers = handlers;
+      handlers.onStatus("live");
+      return () => undefined;
+    });
+    vi.spyOn(api, "thread").mockResolvedValueOnce({
+      id: "worker-live-1",
+      project_id: "proj-1",
+      title: "Builder worker",
+      engine: "claude",
+      model: "sonnet-4-6",
+      cwd: "/repo",
+      worktree: null,
+      skill_profile: null,
+      scratch: false,
+      created_at: "2026-12-08T00:00:00Z",
+      updated_at: "2026-12-08T00:00:00Z",
+      active_run: null,
+      last_run_state: null,
+    });
+    const refreshApprovalsSpy = vi
+      .spyOn(useWorkspace.getState(), "refreshApprovals")
+      .mockResolvedValue(undefined);
+    const refreshNeedsSpy = vi.spyOn(crewFeature, "refreshNeedsYou").mockImplementation(() => undefined);
+
+    render(
+      <BotSessionPanel
+        bot={{ ...DORMANT_BOT, worker_thread_id: "worker-live-1" }}
+        threadId="thread-main"
+        projectId="proj-1"
+      />,
+    );
+
+    // Turn 1 starts & gets cancelled while a tool call had no result -> ToolTrail should read cancelled context.
+    act(() => {
+      capturedHandlers?.onEvents([
+        {
+          seq: 1,
+          thread_id: "worker-live-1",
+          run_id: "run-turn-1",
+          ts: "2026-12-08T10:00:00Z",
+          event: { type: "RUN_STARTED", threadId: "worker-live-1", runId: "run-turn-1" },
+        },
+        {
+          seq: 2,
+          thread_id: "worker-live-1",
+          run_id: "run-turn-1",
+          ts: "2026-12-08T10:00:01Z",
+          event: { type: "TOOL_CALL_START", toolCallId: "tc-cut", toolCallName: "run_command" },
+        },
+        {
+          seq: 3,
+          thread_id: "worker-live-1",
+          run_id: "run-turn-1",
+          ts: "2026-12-08T10:00:02Z",
+          event: { type: "TOOL_CALL_ARGS", toolCallId: "tc-cut", delta: '{"command":"cargo test"}' },
+        },
+        {
+          seq: 4,
+          thread_id: "worker-live-1",
+          run_id: "run-turn-1",
+          ts: "2026-12-08T10:00:03Z",
+          event: {
+            type: "RUN_FINISHED",
+            threadId: "worker-live-1",
+            runId: "run-turn-1",
+            outcome: { type: "cancelled" },
+          },
+        },
+      ]);
+    });
+
+    const log = screen.getByRole("log", { name: "Builder session transcript" });
+    const foldBtn = within(log).getByRole("button", { name: /You stopped after 3s/i });
+    fireEvent.click(foldBtn);
+    expect(within(log).getByText("Outcome unknown · run interrupted")).toBeInTheDocument();
+    expect(within(log).queryByText("No result reported · ended without one")).toBeNull();
+
+    // Turn 2 starts on the same persistent worker thread (threadMeta.active_run was null on mount)
+    // and emits an approval snapshot -> refreshes workspace approvals & NeedsYou!
+    act(() => {
+      capturedHandlers?.onEvents([
+        {
+          seq: 5,
+          thread_id: "worker-live-1",
+          run_id: "run-turn-2",
+          ts: "2026-12-08T10:01:00Z",
+          event: { type: "RUN_STARTED", threadId: "worker-live-1", runId: "run-turn-2" },
+        },
+        {
+          seq: 6,
+          thread_id: "worker-live-1",
+          run_id: "run-turn-2",
+          ts: "2026-12-08T10:01:01Z",
+          event: {
+            type: "ACTIVITY_SNAPSHOT",
+            messageId: "appr-2",
+            activityType: "approval",
+            replace: true,
+            content: { id: "appr-2", kind: "command", summary: "Run git push", state: "pending" },
+          },
+        },
+      ]);
+    });
+
+    expect(refreshApprovalsSpy).toHaveBeenCalled();
+    expect(refreshNeedsSpy).toHaveBeenCalled();
+  });
+
   it("BotSessionComposer clears unsent draft and error when threadId or bot.bot_id changes", async () => {
     const user = userEvent.setup();
     vi.spyOn(crewFeature, "postThreadChannel").mockRejectedValueOnce(
@@ -707,5 +819,155 @@ describe("Interactive BotSessionPanel", () => {
 
     rerender(<BotSessionPanel bot={reviewBot} threadId="thread-2" projectId="proj-1" />);
     expect(screen.getByPlaceholderText("Message Reviewer…")).toHaveValue("");
+  });
+
+  it("renders 14px ProviderLogo in .crew-dstrip and expanded .crew-ddetails when roleConfig is present", async () => {
+    const user = userEvent.setup();
+    const prevProjects = crewFeature.useCrewProfiles.getState().projects;
+    crewFeature.useCrewProfiles.setState((state) => ({
+      projects: {
+        ...state.projects,
+        "proj-logo": {
+          ...state.getProjectProfile("proj-logo"),
+          roles: [
+            {
+              id: "builder",
+              name: "Builder",
+              role: "build",
+              responsibility: "Implements assigned changes",
+              provider: "Codex",
+              model: "gpt-5.2-codex",
+              effort: "High",
+              isolatedWorktree: true,
+              enabled: true,
+            },
+          ],
+        },
+      },
+    }));
+    try {
+      const { container } = render(
+        <BotSessionPanel
+          bot={ACTIVE_BOT}
+          threadId="thread-main"
+          projectId="proj-logo"
+        />,
+      );
+
+      const stripLogo = container.querySelector(".crew-dstrip .crew-dstrip-model svg.provider-logo");
+      expect(stripLogo).toHaveAttribute("data-provider", "codex");
+      expect(stripLogo).toHaveAttribute("width", "14");
+      expect(stripLogo).toHaveAttribute("height", "14");
+      expect(container.querySelector(".crew-dstrip-model")).toHaveTextContent("gpt-5.2-codex");
+
+      const panel = screen.getByRole("region", { name: "Builder bot session" });
+      await user.click(within(panel).getByRole("button", { name: "Toggle session details" }));
+
+      const detailLogo = container.querySelector(".crew-ddetails .crew-dmeta-model svg.provider-logo");
+      expect(detailLogo).toHaveAttribute("data-provider", "codex");
+      expect(detailLogo).toHaveAttribute("width", "14");
+      expect(detailLogo).toHaveAttribute("height", "14");
+      expect(container.querySelector(".crew-dmeta-model")).toHaveTextContent("gpt-5.2-codex · Codex");
+    } finally {
+      crewFeature.useCrewProfiles.setState({ projects: prevProjects });
+    }
+  });
+
+  it("formats DEFAULT_CREW_MODEL cleanly instead of raw lowercase 'default' and resolves live model labels", async () => {
+    const user = userEvent.setup();
+    const prevProjects = crewFeature.useCrewProfiles.getState().projects;
+    const prevByEngine = useModelStore.getState().byEngine;
+    crewFeature.useCrewProfiles.setState((state) => ({
+      projects: {
+        ...state.projects,
+        "proj-default-model": {
+          ...state.getProjectProfile("proj-default-model"),
+          roles: [
+            {
+              id: "builder",
+              name: "Builder",
+              role: "build",
+              responsibility: "Implements assigned changes",
+              provider: "Claude SDK",
+              model: crewFeature.DEFAULT_CREW_MODEL,
+              effort: "High",
+              isolatedWorktree: true,
+              enabled: true,
+            },
+          ],
+        },
+        "proj-live-model": {
+          ...state.getProjectProfile("proj-live-model"),
+          roles: [
+            {
+              id: "builder",
+              name: "Builder",
+              role: "build",
+              responsibility: "Implements assigned changes",
+              provider: "Codex",
+              model: "gpt-5.2-codex",
+              effort: "High",
+              isolatedWorktree: true,
+              enabled: true,
+            },
+          ],
+        },
+      },
+    }));
+    useModelStore.setState({
+      byEngine: {
+        ...prevByEngine,
+        codex: {
+          engine: "codex",
+          models: [
+            {
+              id: "gpt-5.2-codex",
+              label: "GPT-5.2 Codex",
+              description: "",
+              is_default: true,
+              custom: false,
+              options: [],
+            },
+          ],
+          error: null,
+          checked_at: "2026-12-08T10:00:00Z",
+          source: "live",
+        },
+      },
+    });
+    try {
+      const { container, rerender } = render(
+        <BotSessionPanel
+          bot={ACTIVE_BOT}
+          threadId="thread-main"
+          projectId="proj-default-model"
+        />,
+      );
+
+      const stripModel = container.querySelector(".crew-dstrip-model");
+      expect(stripModel?.textContent).toBe("Default");
+      expect(stripModel?.textContent).not.toBe("default");
+
+      const panel = screen.getByRole("region", { name: "Builder bot session" });
+      await user.click(within(panel).getByRole("button", { name: "Toggle session details" }));
+
+      const metaModel = container.querySelector(".crew-dmeta-model");
+      expect(metaModel?.textContent).toBe("Default · Claude SDK");
+      expect(metaModel?.textContent).not.toContain("default ·");
+
+      rerender(
+        <BotSessionPanel
+          bot={ACTIVE_BOT}
+          threadId="thread-main"
+          projectId="proj-live-model"
+        />,
+      );
+
+      expect(container.querySelector(".crew-dstrip-model")?.textContent).toBe("GPT-5.2 Codex");
+      expect(container.querySelector(".crew-dmeta-model")?.textContent).toBe("GPT-5.2 Codex · Codex");
+    } finally {
+      crewFeature.useCrewProfiles.setState({ projects: prevProjects });
+      useModelStore.setState({ byEngine: prevByEngine });
+    }
   });
 });

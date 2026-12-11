@@ -1,8 +1,11 @@
 import { useMemo } from "react";
 import { slugify } from "../../../lib/format";
+import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
-import { worktreePurpose } from "../../../product/state/draftStore";
+import { worktreePurpose, type DraftSnapShot } from "../../../product/state/draftStore";
 import type { Thread } from "../../../api/types";
+import { isSnapShotSource, sourceBodyToSend, useSnapshot } from "../../snapshot";
+import { api } from "../api";
 
 export type OpenMenu = { kind: "checkout"; x: number; y: number };
 
@@ -41,3 +44,30 @@ export const branchNameSeed = (text: string): string => {
   const characters = Array.from(normalized);
   return characters.length <= 50 ? normalized : `${characters.slice(0, 50).join("")}...`;
 };
+
+/** Uploads draft files and Snap Shots onto a thread, discarding failed Snap Shot captures. */
+export async function uploadDraftAttachments(
+  threadId: string,
+  files: readonly File[],
+  snapShots: readonly DraftSnapShot[],
+): Promise<string[]> {
+  const attached = await Promise.all(files.map((file) => api.uploadAttachment(threadId, file)));
+  const shots = await Promise.all(
+    snapShots.map(async (shot) => {
+      try {
+        const kept = await api.uploadAttachment(threadId, shot.file);
+        if (isSnapShotSource(shot.source)) {
+          await api.attachmentSource(
+            kept.id,
+            sourceBodyToSend(shot.source, useUi.getState().snapshotIncludeAccessibility),
+          );
+        }
+        return kept;
+      } catch (failure) {
+        await useSnapshot.getState().discard(shot.captureId);
+        throw failure;
+      }
+    }),
+  );
+  return [...attached, ...shots].map((file) => file.id);
+}

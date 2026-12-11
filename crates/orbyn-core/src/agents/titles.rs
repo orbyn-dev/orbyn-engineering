@@ -18,6 +18,7 @@ pub const AUTO_TITLES_SETTING: &str = "auto_thread_titles";
 /// How much of a first message a title sees; the start names the task.
 const FIRST_MESSAGE_CHARS: usize = 2_000;
 const TITLE_MAX_CHARS: usize = 80;
+const FALLBACK_TITLE_MAX_CHARS: usize = 60;
 
 /// What a generated title is drawn from.
 pub struct TitleCall<'a> {
@@ -55,7 +56,23 @@ pub async fn generate_title(
         source,
     } = call;
     if !driver.supports_one_shot() {
-        return Ok(false);
+        // An engine with no one-shot path is never called or audited; fall back
+        // deterministically from the conversation when naming a new thread, and
+        // return an explicit refusal on manual Regenerate title for already-titled threads.
+        if source == "user" {
+            if thread.title == NEW_THREAD_TITLE
+                && let Some(title) = fallback_title(conversation)
+            {
+                return store.apply_generated_title(&thread.id, &thread.title, &title);
+            }
+            return Err(CoreError::Unsupported(
+                "This engine does not support automatic title generation.".into(),
+            ));
+        }
+        let Some(title) = fallback_title(conversation) else {
+            return Ok(false);
+        };
+        return store.apply_generated_title(&thread.id, &thread.title, &title);
     }
     let own = crate::settings::preferences::stored_preference(
         store,
@@ -109,9 +126,171 @@ fn clean_title(reply: &str) -> Option<String> {
     (!title.is_empty()).then_some(title)
 }
 
+fn strip_markdown_prefix(line: &str) -> &str {
+    let mut text = line.trim();
+    loop {
+        let stripped = text
+            .trim_start_matches(['#', '>', '-', '*', '+'])
+            .trim_start();
+        if stripped.len() == text.len() {
+            break;
+        }
+        text = stripped;
+    }
+    // Drop leading numbered list markers like `1. ` or `2) `.
+    let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+    if digits > 0
+        && let Some(rest) = text[digits..].strip_prefix(['.', ')'])
+        && rest.starts_with(char::is_whitespace)
+    {
+        text = rest.trim_start();
+    }
+    text.trim_matches(['"', '\'', '`', '*', '_', ' '])
+}
+
+fn truncate_on_word(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_owned();
+    }
+    let slice: String = text.chars().take(max_chars).collect();
+    let cut = slice
+        .rfind(char::is_whitespace)
+        .filter(|&at| at >= slice.len() / 3)
+        .map_or(slice.as_str(), |at| &slice[..at]);
+    cut.trim_end_matches([',', ':', ';', '-', '(', ' '])
+        .to_owned()
+}
+
+/// Derives a concise deterministic title from the first meaningful line of a conversation
+/// for engines without a one-shot path. Never calls an engine or audits usage.
+pub(crate) fn fallback_title(conversation: &str) -> Option<String> {
+    let mut in_fence = false;
+    let raw = conversation.lines().find_map(|line| {
+        let trimmed = line.trim();
+        if trimmed.starts_with("```") {
+            in_fence = !in_fence;
+            return None;
+        }
+        if in_fence || trimmed.is_empty() {
+            return None;
+        }
+        if trimmed.starts_with('<') && trimmed.ends_with('>') {
+            return None;
+        }
+        let stripped = strip_markdown_prefix(trimmed);
+        (!stripped.is_empty()).then_some(stripped)
+    })?;
+    let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let truncated = truncate_on_word(&collapsed, FALLBACK_TITLE_MAX_CHARS);
+    let title = clean_title(&truncated)?;
+    (title != NEW_THREAD_TITLE).then_some(title)
+}
+
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
+    use async_trait::async_trait;
+    use orbyn_contracts::{AuthState, EngineCapabilities, EngineTier, PermissionMode};
+
     use super::*;
+    use crate::agents::driver::{
+        EngineDescriptor, EngineDriver, EngineEvent, EngineProbe, RunHandle, RunSpec,
+    };
+    use crate::app::{Core, CoreConfig};
+    use crate::store::{NewProject, NewThread};
+    use crate::testing::TempDir;
+
+    struct StubDriver {
+        one_shot_reply: Option<String>,
+    }
+
+    #[async_trait]
+    impl EngineDriver for StubDriver {
+        fn descriptor(&self) -> EngineDescriptor {
+            EngineDescriptor {
+                id: "stub".into(),
+                name: "Stub".into(),
+                tier: EngineTier::Acp,
+                capabilities: EngineCapabilities {
+                    streaming: true,
+                    approvals: true,
+                    resume: false,
+                    mcp: false,
+                    sandbox: false,
+                    managed: true,
+                    skill_delivery: Vec::new(),
+                    goal_control: false,
+                    decline_feedback: false,
+                    permission_modes: PermissionMode::ALL.to_vec(),
+                },
+            }
+        }
+
+        async fn probe(&self) -> EngineProbe {
+            EngineProbe {
+                path: Some(PathBuf::from("stub")),
+                auth: Some(AuthState::Unknown),
+                ..EngineProbe::default()
+            }
+        }
+
+        async fn start_run(
+            &self,
+            _spec: RunSpec,
+            _events: tokio::sync::mpsc::Sender<EngineEvent>,
+        ) -> Result<RunHandle> {
+            Err(CoreError::Unsupported("unused".into()))
+        }
+
+        fn supports_one_shot(&self) -> bool {
+            self.one_shot_reply.is_some()
+        }
+
+        async fn one_shot(&self, _prompt: &str, _model: Option<&str>) -> Result<String> {
+            self.one_shot_reply
+                .clone()
+                .ok_or_else(|| CoreError::Unsupported("no one-shot".into()))
+        }
+    }
+
+    fn test_core(dir: &TempDir) -> (Core, Thread) {
+        let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+        config.engines.lookup_latest = false;
+        config.engines.known_engine_ids = Some(Vec::new());
+        let absent = dir.path().join("absent-native");
+        config.engines.claude_program = absent.join("claude").to_string_lossy().into_owned();
+        config.engines.codex_program = absent.join("codex").to_string_lossy().into_owned();
+        let core = Core::open(config).unwrap();
+        let project_path = dir.path().join("project");
+        std::fs::create_dir_all(&project_path).unwrap();
+        let project = core
+            .store
+            .add_project(NewProject {
+                path: project_path.to_str().unwrap(),
+                name: "demo",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        let thread = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id,
+                title: NEW_THREAD_TITLE.into(),
+                engine: "stub".into(),
+                model: None,
+                cwd: project_path.to_string_lossy().into_owned(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+        (core, thread)
+    }
 
     #[test]
     fn titles_lose_quotes_markup_and_extra_lines() {
@@ -133,5 +312,109 @@ mod tests {
             first_message(&"é".repeat(5_000)).chars().count(),
             FIRST_MESSAGE_CHARS
         );
+    }
+
+    #[test]
+    fn fallback_title_derives_clean_title_from_first_meaningful_line() {
+        assert_eq!(
+            fallback_title("## Fix ACP tool args bug.\n\nMore details").as_deref(),
+            Some("Fix ACP tool args bug")
+        );
+        assert_eq!(
+            fallback_title(
+                "<context>\n```rust\nfn main() {}\n```\n1. Investigate ECONNREFUSED on OpenCode"
+            )
+            .as_deref(),
+            Some("Investigate ECONNREFUSED on OpenCode")
+        );
+        let long = "Investigate why OpenCode ACP steer fails when cancelling a running prompt in long sessions";
+        let derived = fallback_title(long).unwrap();
+        assert!(
+            derived.chars().count() <= FALLBACK_TITLE_MAX_CHARS,
+            "{derived}"
+        );
+        assert!(!derived.ends_with(' '));
+        assert_eq!(fallback_title("   \n\t  "), None);
+        assert_eq!(fallback_title("New thread"), None);
+    }
+
+    #[tokio::test]
+    async fn generate_title_uses_deterministic_fallback_without_auditing_when_one_shot_unsupported()
+    {
+        let dir = TempDir::new();
+        let (core, thread) = test_core(&dir);
+        let driver = StubDriver {
+            one_shot_reply: None,
+        };
+        let changed = generate_title(
+            &core.store,
+            &core.engines,
+            &driver,
+            TitleCall {
+                thread: &thread,
+                conversation: "Investigate ACP ECONNREFUSED transport retries\nmore details",
+                actor: "system:title",
+                source: "system",
+            },
+        )
+        .await
+        .unwrap();
+        assert!(changed);
+        let updated = core.store.thread(&thread.id).unwrap();
+        assert_eq!(
+            updated.title,
+            "Investigate ACP ECONNREFUSED transport retries"
+        );
+        let audit = core.store.list_audit(Some(&thread.id), 50).unwrap();
+        assert!(
+            !audit.iter().any(|row| row.action == "engine.one_shot"),
+            "fallback title must not write an engine.one_shot audit row: {audit:?}"
+        );
+
+        // Explicit Regenerate title on an already-titled thread whose engine lacks one-shot
+        // returns Unsupported instead of silently succeeding as a no-op.
+        let err = generate_title(
+            &core.store,
+            &core.engines,
+            &driver,
+            TitleCall {
+                thread: &updated,
+                conversation: "Investigate ACP ECONNREFUSED transport retries",
+                actor: "local",
+                source: "user",
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, CoreError::Unsupported(_)), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn generate_title_uses_one_shot_and_audits_when_supported() {
+        let dir = TempDir::new();
+        let (core, thread) = test_core(&dir);
+        let driver = StubDriver {
+            one_shot_reply: Some("\"Fix ACP transport errors.\"".into()),
+        };
+        let changed = generate_title(
+            &core.store,
+            &core.engines,
+            &driver,
+            TitleCall {
+                thread: &thread,
+                conversation: "ECONNREFUSED when running OpenCode",
+                actor: "system:title",
+                source: "system",
+            },
+        )
+        .await
+        .unwrap();
+        assert!(changed);
+        assert_eq!(
+            core.store.thread(&thread.id).unwrap().title,
+            "Fix ACP transport errors"
+        );
+        let audit = core.store.list_audit(Some(&thread.id), 50).unwrap();
+        assert!(audit.iter().any(|row| row.action == "engine.one_shot"));
     }
 }

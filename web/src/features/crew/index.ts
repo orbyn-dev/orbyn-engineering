@@ -7,6 +7,8 @@ export { useCrewDigestNotification } from "./notify/useCrewDigestNotification";
 export * from "./autopilot/approvals";
 export { NeedsYouShared, refreshNeedsYou } from "./needsyou/NeedsYouShared";
 export {
+  DEFAULT_CREW_MODEL,
+  formatCrewModelLabel,
   useCrewProfiles,
   type CrewGlobalDefaults,
   type CrewRoleConfig,
@@ -14,6 +16,7 @@ export {
   type ProjectCrewProfile,
   type ProjectSetupStatus,
 } from "./home/crewProfileStore";
+export { toWireProvider } from "./home/crewProfileCodec";
 export {
   getCrewSettings,
   getProjectCrewProfile,
@@ -58,8 +61,11 @@ export {
   BotStatusPill,
   DEFAULT_BOT_STATUS_LABEL,
   ROLE_META,
+  isBotFailed,
+  isBotWaitingApproval,
   readCrewFlowCrewsSafe,
   readCrewThreadBotsSafe,
+  resolveBotFaceState,
   useBotSessionFocus,
   type BotFaceProps,
   type BotRole,
@@ -68,6 +74,7 @@ export {
   type BotShape,
   type BotSize,
   type BotState,
+  type BotStatusInput,
   type BotStatusPillProps,
   type FocusedBotSession,
   type ThreadBotsReadResult,

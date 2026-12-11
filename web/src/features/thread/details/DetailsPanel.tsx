@@ -48,9 +48,10 @@ export function DetailsPanel({ thread, project }: { thread: Thread; project: Pro
   );
   const liveBranch = useThreadBranch(thread);
   const branch = liveBranch ?? thread.worktree?.branch ?? projectBranch;
-  const engineName = useWorkspace(
-    (state) => state.engines.data?.find((entry) => entry.id === thread.engine)?.name ?? thread.engine,
+  const matchedEngine = useWorkspace(
+    (state) => state.engines.data?.find((entry) => entry.id === thread.engine) ?? null,
   );
+  const engineName = matchedEngine?.name ?? thread.engine;
   const modelName = resolveModel(useEngineModels(thread.engine), thread.model)?.label ?? thread.model;
 
   /** The error row takes the place of the first row that failed; the rest of what failed goes with it. */
@@ -96,6 +97,7 @@ export function DetailsPanel({ thread, project }: { thread: Thread; project: Pro
             projectId={thread.project_id}
             engine={thread.engine}
             engineName={engineName}
+            engineIdentity={matchedEngine}
             modelName={modelName}
           />
           {shows("editor") ? <OpenInEditor threadId={thread.id} /> : null}
