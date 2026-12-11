@@ -349,8 +349,11 @@ impl ThreadChannelService {
             });
         }
 
-        let enabled_bots: Vec<&CrewBotConfig> =
-            profile.roster.iter().filter(|b| b.enabled).collect();
+        let enabled_bots: Vec<&CrewBotConfig> = profile
+            .roster
+            .iter()
+            .filter(|b| b.enabled && !b.id.eq_ignore_ascii_case("chief"))
+            .collect();
 
         // 0. DeterministicFirst: explicit target_bot_id (direct drawer reply, 0 LLM calls).
         if let Some(target) = request
@@ -1289,6 +1292,24 @@ impl ThreadChannelService {
         };
         self.emit(thread_id, ThreadChannelState::Idle, bots);
         ThreadChannelState::Idle
+    }
+
+    /// Retires every bot session on `thread_id` (`Dormant -> Retired`) when the thread is
+    /// archived or deleted, returning `(bot_id, worktree)` pairs for optional worktree cleanup.
+    pub fn retire_thread(&self, thread_id: &str) -> Vec<(String, Option<String>)> {
+        let removed = {
+            let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
+            threads.remove(thread_id)
+        };
+        let mut retired = Vec::new();
+        if let Some(rec) = removed {
+            for (bot_id, bot) in rec.bots {
+                let _ = self.scheduler.retire_session(thread_id, &bot_id);
+                retired.push((bot_id, bot.worktree));
+            }
+            self.emit(thread_id, ThreadChannelState::Idle, Vec::new());
+        }
+        retired
     }
 }
 

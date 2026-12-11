@@ -239,7 +239,7 @@ impl Core {
         let enabled: Vec<&str> = profile
             .roster
             .iter()
-            .filter(|b| b.enabled)
+            .filter(|b| b.enabled && !b.id.eq_ignore_ascii_case("chief"))
             .map(|b| b.id.as_str())
             .collect();
         if enabled.is_empty() {

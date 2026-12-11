@@ -34,6 +34,12 @@ use crate::error::Result as CoreResult;
 use crate::tools::mcp::McpBinding;
 use crate::util::new_id;
 
+/// True when `bot` represents the parent Chief of Staff coordinator entry stored in `roster`
+/// for settings/model configuration rather than a spawnable specialist worker bot.
+pub(crate) fn is_chief_bot(bot: &CrewBotConfig) -> bool {
+    bot.id.eq_ignore_ascii_case("chief")
+}
+
 /// Live state for one currently executing channel-delegated Crew bot run.
 #[derive(Clone, Debug)]
 pub(crate) struct ActiveChannelBotRun {
@@ -370,8 +376,11 @@ impl Core {
              Enabled Crew Bots (call `crew_delegate` with `bot` set to `<bot_id>`):\n",
         );
 
-        let enabled_bots: Vec<&CrewBotConfig> =
-            profile.roster.iter().filter(|b| b.enabled).collect();
+        let enabled_bots: Vec<&CrewBotConfig> = profile
+            .roster
+            .iter()
+            .filter(|b| b.enabled && !is_chief_bot(b))
+            .collect();
         if enabled_bots.is_empty() {
             text.push_str("- (none)\n");
         } else {
@@ -409,6 +418,126 @@ impl Core {
 
         text.push_str("</chief_of_staff_coordinator>");
         Some(text)
+    }
+
+    /// Returns the project's configured Chief of Staff model/effort selection when Crew Team mode
+    /// is Ready and the Chief entry targets `engine`, so newly created parent threads honor the
+    /// Chief of Staff roster configuration without silently swapping providers.
+    pub(crate) fn chief_default_selection(
+        &self,
+        project_id: &str,
+        engine: &str,
+    ) -> Option<ModelSelection> {
+        if !self.crew_enabled() {
+            return None;
+        }
+        let crew_store = ProjectCrewStore::new(self.store.clone());
+        let profile = crew_store.profile(project_id).ok()?;
+        let effective_mode = profile.default_thread_mode.unwrap_or_else(|| {
+            crew_store
+                .global_settings()
+                .map(|g| g.default_thread_mode)
+                .unwrap_or(CrewThreadMode::Team)
+        });
+        if profile.state != ProjectCrewProfileState::Ready || effective_mode != CrewThreadMode::Team
+        {
+            return None;
+        }
+        let chief = profile
+            .roster
+            .iter()
+            .find(|b| b.enabled && is_chief_bot(b))?;
+        if chief.provider != engine {
+            return None;
+        }
+        let model = (!chief.model.trim().is_empty() && !is_default_model_sentinel(&chief.model))
+            .then(|| chief.model.clone());
+        let effort = bot_effort_wire(chief.effort).map(str::to_owned);
+        if model.is_none() && effort.is_none() {
+            return None;
+        }
+        Some(ModelSelection {
+            model,
+            effort,
+            options: Default::default(),
+        })
+    }
+
+    /// Retires all Crew channel bot sessions belonging to `thread_id` (Region D
+    /// `Dormant -> Retired`) when the thread is archived or deleted, and removes unshared
+    /// bot worktrees when `profile.cleanup_worktrees` is enabled.
+    pub(crate) fn retire_crew_channel_thread(&self, thread_id: &str, project_id: &str) {
+        let retired = self.crew_channels.retire_thread(thread_id);
+        {
+            let mut reg = self
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            reg.persistent_child
+                .retain(|(parent, _), _| parent != thread_id);
+            reg.wake.clear_thread(thread_id);
+        }
+        let cleanup = ProjectCrewStore::new(self.store.clone())
+            .profile(project_id)
+            .ok()
+            .is_some_and(|p| p.cleanup_worktrees);
+        if !cleanup || retired.is_empty() {
+            return;
+        }
+        let project_root = self
+            .store
+            .project(project_id)
+            .ok()
+            .map(|p| std::path::PathBuf::from(p.path));
+        let active_cwds: BTreeSet<String> = self
+            .store
+            .list_threads(Some(project_id), false)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|t| t.id != thread_id)
+            .map(|t| t.cwd)
+            .collect();
+        let mut to_remove: Vec<std::path::PathBuf> = Vec::new();
+        for (_, worktree) in retired {
+            let Some(path) = worktree else {
+                continue;
+            };
+            if active_cwds.contains(&path) {
+                continue;
+            }
+            let wt = std::path::PathBuf::from(&path);
+            if project_root.as_ref().is_some_and(|root| root == &wt) {
+                continue;
+            }
+            if !to_remove.contains(&wt) {
+                to_remove.push(wt);
+            }
+        }
+        if to_remove.is_empty() {
+            return;
+        }
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                for wt in to_remove {
+                    if !wt.exists() {
+                        continue;
+                    }
+                    let Ok(primary) = crate::source_control::git::primary_checkout(&wt).await
+                    else {
+                        continue;
+                    };
+                    if primary == wt {
+                        continue;
+                    }
+                    let target = wt.to_string_lossy().into_owned();
+                    let _ = crate::source_control::git::git(
+                        &primary,
+                        &["worktree", "remove", "--", &target],
+                    )
+                    .await;
+                }
+            });
+        }
     }
 
     /// Spawns a background drain pass for `project_id`.
@@ -725,6 +854,20 @@ impl Core {
                 };
                 match prep {
                     Ok(()) => {
+                        // Drop any leftover/held queued prompts and reset the provider session
+                        // after a failed/cancelled turn so a retried or newly delegated task is
+                        // never concatenated with an unanswered prior prompt.
+                        if let Ok(stale_queued) = self.store.list_queue(&child_id) {
+                            for queued in stale_queued {
+                                let _ = self.store.remove_queued(&queued.id);
+                            }
+                        }
+                        if matches!(
+                            child_thread.last_run_state,
+                            Some(RunState::Failed | RunState::Cancelled | RunState::Interrupted)
+                        ) {
+                            let _ = self.store.clear_engine_session(&child_id);
+                        }
                         {
                             let mut reg = self
                                 .crew_channel_runs
@@ -1502,26 +1645,40 @@ impl Core {
             )));
         }
 
+        if bot_arg.eq_ignore_ascii_case("chief") {
+            return Err(invalid(
+                "Chief of Staff is the parent coordinator thread and cannot be spawned via crew_delegate; handle coordination directly or delegate to an enabled specialist bot",
+            ));
+        }
+
         let bot_cfg = profile
             .roster
             .iter()
-            .find(|b| b.enabled && b.id.eq_ignore_ascii_case(bot_arg))
+            .find(|b| b.enabled && !is_chief_bot(b) && b.id.eq_ignore_ascii_case(bot_arg))
             .or_else(|| {
-                profile
-                    .roster
-                    .iter()
-                    .find(|b| b.enabled && b.name.eq_ignore_ascii_case(bot_arg))
+                profile.roster.iter().find(|b| {
+                    b.enabled && !is_chief_bot(b) && b.name.eq_ignore_ascii_case(bot_arg)
+                })
             })
             .ok_or_else(|| {
+                if profile.roster.iter().any(|b| {
+                    is_chief_bot(b)
+                        && (b.id.eq_ignore_ascii_case(bot_arg)
+                            || b.name.eq_ignore_ascii_case(bot_arg))
+                }) {
+                    return invalid(
+                        "Chief of Staff is the parent coordinator thread and cannot be spawned via crew_delegate; handle coordination directly or delegate to an enabled specialist bot",
+                    );
+                }
                 let enabled: Vec<&str> = profile
                     .roster
                     .iter()
-                    .filter(|b| b.enabled)
+                    .filter(|b| b.enabled && !is_chief_bot(b))
                     .map(|b| b.id.as_str())
                     .collect();
                 if enabled.is_empty() {
                     invalid(format!(
-                        "no enabled Crew bot matching '{bot_arg}' (no bots are currently enabled)"
+                        "no enabled Crew bot matching '{bot_arg}' (no specialist bots are currently enabled)"
                     ))
                 } else {
                     invalid(format!(
@@ -2674,6 +2831,141 @@ mod tests {
             human_after.active_run.is_none() && human_after.last_run_state.is_none(),
             "human @mention must never auto-wake the parent thread"
         );
+
+        core.runs.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn chief_bot_is_excluded_from_context_delegation_and_syncs_parent_defaults() {
+        let dir = TempDir::new();
+        let core = stub_core(&dir, Vec::new());
+        let project_dir = dir.path().join("project");
+        std::fs::create_dir_all(&project_dir).unwrap();
+        let project_path = project_dir.to_string_lossy().into_owned();
+        let project = core
+            .store
+            .add_project(NewProject {
+                path: &project_path,
+                name: "project",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        core.store.trust_project(&project.id, "test").unwrap();
+        let thread = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "lead".into(),
+                engine: "alpha".into(),
+                model: None,
+                cwd: project_path,
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+
+        let chief_bot = CrewBotConfig {
+            id: "chief".into(),
+            name: "Chief of Staff".into(),
+            role: CrewBotRole::Architect,
+            face_shape: orbyn_contracts::BotFaceShape::Diamond,
+            face_color: "amber".into(),
+            provider: "alpha".into(),
+            model: "alpha-chief-v2".into(),
+            effort: BotEffort::High,
+            worktree_isolated: false,
+            enabled: true,
+        };
+        let mut profile = test_profile(&project.id, test_bot(BotEffort::Medium));
+        profile.roster.insert(0, chief_bot);
+        core.crew_save_project_profile(&project.id, profile)
+            .await
+            .unwrap();
+
+        // #3174: chief is excluded from chief_of_staff_context's Enabled Crew Bots list.
+        let ctx = core
+            .chief_of_staff_context(&thread)
+            .expect("chief_of_staff_context should render");
+        assert!(
+            !ctx.contains("`bot`: `chief`"),
+            "chief must not appear in Enabled Crew Bots: {ctx}"
+        );
+        assert!(
+            ctx.contains("`bot`: `builder`"),
+            "specialist bots must still appear: {ctx}"
+        );
+
+        // #3174: crew_delegate rejects self-delegation to chief.
+        let binding = crate::tools::mcp::McpBinding {
+            scope: crate::governance::approvals::RunScope {
+                thread_id: thread.id.clone(),
+                run_id: "run-chief".into(),
+                project_id: project.id.clone(),
+                family: "alpha".into(),
+                engine: "alpha".into(),
+                mode: PermissionMode::FullAccess,
+                write_scope: None,
+            },
+            permission_prompt: false,
+            skills: Vec::new(),
+        };
+        let err = core
+            .crew_delegate_tool(
+                &binding,
+                &serde_json::json!({ "bot": "chief", "prompt": "plan" }),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            err.message.contains("Chief of Staff"),
+            "unexpected error for chief self-delegation: {err:?}"
+        );
+
+        // #3185: chief_default_selection returns chief's model/effort when engine matches.
+        let sel = core
+            .chief_default_selection(&project.id, "alpha")
+            .expect("chief default selection");
+        assert_eq!(sel.model.as_deref(), Some("alpha-chief-v2"));
+        assert_eq!(sel.effort.as_deref(), Some("high"));
+        assert!(core.chief_default_selection(&project.id, "other").is_none());
+
+        // #3184: retiring thread clears channel bot sessions and persistent_child entries.
+        {
+            let mut reg = core.crew_channel_runs.lock().unwrap();
+            reg.persistent_child
+                .insert((thread.id.clone(), "review".into()), "child-1".into());
+        }
+        core.retire_crew_channel_thread(&thread.id, &project.id);
+        assert!(core.crew_channels.active_bots(&thread.id).is_empty());
+        assert!(
+            core.crew_channel_runs
+                .lock()
+                .unwrap()
+                .persistent_child
+                .is_empty()
+        );
+
+        // #3186: clear_engine_session clears stored engine_session cleanly.
+        let run = core
+            .store
+            .admit_run(crate::store::Admission {
+                thread_id: &thread.id,
+                prompt: "hi",
+                actor: "test",
+            })
+            .unwrap();
+        core.store.set_engine_session(&run.id, "sess-123").unwrap();
+        assert_eq!(
+            core.store.engine_session(&thread.id).unwrap().as_deref(),
+            Some("sess-123")
+        );
+        core.store.clear_engine_session(&thread.id).unwrap();
+        assert_eq!(core.store.engine_session(&thread.id).unwrap(), None);
 
         core.runs.shutdown().await;
     }
