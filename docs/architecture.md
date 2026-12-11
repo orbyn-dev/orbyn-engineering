@@ -2829,8 +2829,20 @@ Each run's prompt starts with a short context block naming the library path and
 revision, the target Git root, the selected checkout, branch and revision, and that
 the agent
 must read the target's instructions itself because discovery across a Git boundary
-is not guaranteed and target rules specialize shared methods. The event log keeps
+is not guaranteed and target rules specialize shared methods. Engines with a
+dedicated system/developer prompt channel (Claude `systemPrompt.append`, Codex
+`developerInstructions`) receive this context there; every other hosted family
+(`acp`, `cursor`, `muse`, `pi`, and any future family without a context option)
+receives it prepended to the turn prompt on non-compact runs so context (including
+`<chief_of_staff_coordinator>`) is never silently dropped. The event log keeps
 the user's prompt alone.
+
+When a Ready Team-mode parent thread has enabled Project Crew bots, the approval
+gate denies built-in engine subagent tools (`subagent`, `Agent`, `Task`,
+`spawn_agent`, `runSubagent`, etc.) before policy or `FullAccess` acceptance and
+redirects the Chief of Staff to `crew_delegate` (naming the enabled Crew bots).
+Solo-mode threads, non-Ready profiles, Crew worker threads, and Orbyn/Crew MCP
+tools are unaffected.
 
 A run writes only inside its selected checkout. The gate denies a file change
 outside it before policy runs, comparing canonical absolute paths after resolving

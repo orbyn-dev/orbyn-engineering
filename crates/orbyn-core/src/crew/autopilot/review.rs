@@ -189,6 +189,9 @@ impl Core {
             if account != Review::Pass {
                 return account;
             }
+            if let Some(denial) = self.deny_chief_of_staff_internal_subagent(scope, ask) {
+                return denial;
+            }
             return self.review_channel_bot_read_only(scope, ask).await;
         };
         match self.review_for_task(&task, &run, scope, ask).await {
@@ -198,6 +201,56 @@ impl Core {
                 Review::Deny("Orbyn could not check this action.".to_owned())
             }
         }
+    }
+
+    /// Denies built-in engine subagent tools (`subagent`, `Agent`, `Task`, `spawn_agent`, etc.)
+    /// when a Ready Team-mode parent thread has enabled Project Crew bots, redirecting the Chief
+    /// of Staff to delegate via the `crew_delegate` MCP tool instead. Runs before policy and
+    /// permission-mode acceptance so it holds even in `FullAccess` mode across all engines routed
+    /// through `ApprovalGate`.
+    fn deny_chief_of_staff_internal_subagent(
+        &self,
+        scope: &RunScope,
+        ask: &ActionAsk,
+    ) -> Option<Review> {
+        if ask.kind != ActionKind::Tool || !self.crew_enabled() {
+            return None;
+        }
+        let tool_name = ask
+            .detail
+            .get("tool")
+            .and_then(Value::as_str)
+            .unwrap_or(&ask.target)
+            .trim();
+        if !is_internal_subagent_tool(tool_name) {
+            return None;
+        }
+        let thread = self.store.thread(&scope.thread_id).ok()?;
+        if thread
+            .lifecycle
+            .as_ref()
+            .is_some_and(|l| l.relation.as_deref() == Some("subagent"))
+            || self.is_crew_worker_thread(&thread.id)
+            || self.is_channel_bot_thread(&thread.id)
+        {
+            return None;
+        }
+        let profile = self.ready_team_profile_for_thread(&thread)?;
+        let enabled: Vec<&str> = profile
+            .roster
+            .iter()
+            .filter(|b| b.enabled)
+            .map(|b| b.id.as_str())
+            .collect();
+        if enabled.is_empty() {
+            return None;
+        }
+        Some(Review::Deny(format!(
+            "This thread is in Team mode with Project Crew bots enabled ({}). \
+             Do not spawn built-in engine subagents (`{tool_name}`) — delegate via the \
+             `crew_delegate` MCP tool instead.",
+            enabled.join(", ")
+        )))
     }
 
     async fn review_channel_bot_read_only(&self, scope: &RunScope, ask: &ActionAsk) -> Review {
@@ -881,6 +934,46 @@ async fn default_branch(worktree: &Path) -> Option<String> {
     name.strip_prefix("origin/").map(str::to_owned)
 }
 
+/// Returns true when `tool` names an engine's built-in internal subagent primitive rather than
+/// an Orbyn MCP / Crew delegation tool. Also handles descriptive ACP `toolCall.title` strings
+/// such as `"Task: audit skills"` or `"subagent (explore)"` by inspecting the leading token.
+fn is_internal_subagent_tool(tool: &str) -> bool {
+    let trimmed = tool.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("mcp__")
+        || lower.starts_with("orbyn_")
+        || lower.starts_with("crew_")
+        || lower.contains("crew_delegate")
+    {
+        return false;
+    }
+    let head = lower
+        .split(|c: char| c.is_whitespace() || matches!(c, ':' | '(' | '[' | '/'))
+        .next()
+        .unwrap_or("");
+    matches!(
+        head,
+        "subagent"
+            | "agent"
+            | "task"
+            | "spawn_agent"
+            | "spawnagent"
+            | "delegate_task"
+            | "delegatetask"
+            | "runsubagent"
+            | "run_subagent"
+            | "invoke_subagent"
+            | "invokesubagent"
+            | "dispatch_agent"
+            | "dispatchagent"
+            | "create_subagent"
+            | "createsubagent"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -1047,6 +1140,222 @@ mod tests {
                 .await,
             Review::Pass
         );
+        core.runs.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn team_mode_chief_of_staff_denies_internal_subagent_tools_even_in_full_access() {
+        use crate::store::{NewProject, NewThread};
+        use orbyn_contracts::{
+            BotEffort, BotFaceShape, CrewBotConfig, CrewBotRole, CrewThreadMode,
+            ProjectCrewProfile, ProjectCrewProfileState,
+        };
+
+        let dir = TempDir::new();
+        let worktree = dir.path().join("repo");
+        std::fs::create_dir_all(&worktree).unwrap();
+        let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+        config.engines.lookup_latest = false;
+        config.engines.claude_program = "orbyn-test-no-such-claude".into();
+        config.engines.codex_program = "orbyn-test-no-such-codex".into();
+        config.engines.known_engine_ids = Some(Vec::new());
+        config.crew_preview = true;
+        let core = Arc::new(Core::open(config).unwrap());
+        let project = core
+            .store
+            .add_project(NewProject {
+                path: worktree.to_string_lossy().as_ref(),
+                name: "repo",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        let parent = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "chief".into(),
+                engine: "opencode".into(),
+                cwd: worktree.to_string_lossy().into_owned(),
+                worktree: None,
+                model: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+
+        let parent_full = scope(
+            &parent.id,
+            &project.id,
+            PermissionMode::FullAccess,
+            &worktree,
+        );
+        let subagent_ask = classify_tool("subagent", &json!({ "agent": "orbyn-scout" }));
+
+        // 1. Unconfigured profile: internal subagent tool passes.
+        assert_eq!(
+            core.crew_review_action(&parent_full, &subagent_ask).await,
+            Review::Pass
+        );
+
+        // 2. Ready Team profile with enabled Crew bots: internal subagents across engines are denied.
+        let mut profile = ProjectCrewProfile {
+            project_id: project.id.clone(),
+            state: ProjectCrewProfileState::Ready,
+            stale_reasons: Vec::new(),
+            default_thread_mode: Some(CrewThreadMode::Team),
+            max_parallel_bots: 2,
+            turn_budget: 20,
+            cleanup_worktrees: true,
+            max_depth: 1,
+            checks: Vec::new(),
+            detected_stack: Vec::new(),
+            roster: vec![
+                CrewBotConfig {
+                    id: "build".into(),
+                    name: "Builder".into(),
+                    role: CrewBotRole::Builder,
+                    face_shape: BotFaceShape::Squircle,
+                    face_color: "#4F8EF7".into(),
+                    provider: "opencode".into(),
+                    model: "default".into(),
+                    effort: BotEffort::Medium,
+                    worktree_isolated: true,
+                    enabled: true,
+                },
+                CrewBotConfig {
+                    id: "review".into(),
+                    name: "Reviewer".into(),
+                    role: CrewBotRole::Reviewer,
+                    face_shape: BotFaceShape::Squircle,
+                    face_color: "#22C55E".into(),
+                    provider: "codex".into(),
+                    model: "default".into(),
+                    effort: BotEffort::High,
+                    worktree_isolated: false,
+                    enabled: true,
+                },
+            ],
+            updated_at: None,
+        };
+        core.store
+            .save_project_crew_profile(&profile, "test")
+            .unwrap();
+
+        for tool in [
+            "subagent",
+            "Agent",
+            "Task",
+            "spawn_agent",
+            "spawnAgent",
+            "delegate_task",
+            "runSubagent",
+            "invoke_subagent",
+            "Task: audit skills",
+            "subagent (explore)",
+        ] {
+            let ask = classify_tool(tool, &json!({ "prompt": "audit" }));
+            let review = core.crew_review_action(&parent_full, &ask).await;
+            match review {
+                Review::Deny(reason) => {
+                    assert!(
+                        reason.contains("crew_delegate")
+                            && reason.contains("build")
+                            && reason.contains("review"),
+                        "denial for {tool} must point to crew_delegate and list enabled bots: {reason}"
+                    );
+                }
+                other => panic!("expected Deny for {tool} in Team mode, got {other:?}"),
+            }
+        }
+
+        // ACP permission_action shape (no `detail["tool"]`, descriptive `target`): still denied.
+        let acp_ask = ActionAsk {
+            kind: ActionKind::Tool,
+            target: "Task: inspect repository".into(),
+            summary: "Use Task: inspect repository".into(),
+            detail: json!({ "toolCall": { "title": "Task: inspect repository" } }),
+            paths: Vec::new(),
+        };
+        assert!(matches!(
+            core.crew_review_action(&parent_full, &acp_ask).await,
+            Review::Deny(ref msg) if msg.contains("crew_delegate")
+        ));
+
+        // 3. Normal tools, todo tools, and Orbyn/Crew MCP tools are never blocked.
+        for allowed in [
+            classify_tool(
+                "crew_delegate",
+                &json!({ "bot": "build", "prompt": "work" }),
+            ),
+            classify_tool(
+                "mcp__orbyn_engineering__crew_delegate",
+                &json!({ "bot": "build", "prompt": "work" }),
+            ),
+            classify_tool("TaskCreate", &json!({ "subject": "note" })),
+            classify_tool("TaskUpdate", &json!({ "id": "1" })),
+            classify_tool("Read", &json!({ "file_path": "README.md" })),
+            classify_tool("Bash", &json!({ "command": "git status" })),
+        ] {
+            assert_eq!(
+                core.crew_review_action(&parent_full, &allowed).await,
+                Review::Pass,
+                "must not block {}",
+                allowed.target
+            );
+        }
+
+        // 4. Child subagent thread is exempted from the Chief of Staff parent guardrail.
+        let child = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "child".into(),
+                engine: "opencode".into(),
+                cwd: worktree.to_string_lossy().into_owned(),
+                worktree: None,
+                model: None,
+                skill_profile: None,
+                parent_thread_id: Some(parent.id.clone()),
+                relation: Some("subagent".into()),
+                scratch: false,
+            })
+            .unwrap();
+        let child_scope = scope(
+            &child.id,
+            &project.id,
+            PermissionMode::FullAccess,
+            &worktree,
+        );
+        assert_eq!(
+            core.crew_review_action(&child_scope, &subagent_ask).await,
+            Review::Pass
+        );
+
+        // 5. Non-Ready profile passes internal subagent tools.
+        let mut stale = profile.clone();
+        stale.state = ProjectCrewProfileState::Stale;
+        core.store
+            .save_project_crew_profile(&stale, "test")
+            .unwrap();
+        assert_eq!(
+            core.crew_review_action(&parent_full, &subagent_ask).await,
+            Review::Pass
+        );
+
+        // 6. Solo mode passes internal subagent tools.
+        profile.default_thread_mode = Some(CrewThreadMode::Solo);
+        core.store
+            .save_project_crew_profile(&profile, "test")
+            .unwrap();
+        assert_eq!(
+            core.crew_review_action(&parent_full, &subagent_ask).await,
+            Review::Pass
+        );
+
         core.runs.shutdown().await;
     }
 }

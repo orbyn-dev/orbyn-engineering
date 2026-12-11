@@ -31,7 +31,7 @@ async fn a_turn_streams_deltas_names_its_session_and_finishes_once() {
     let driver = driver(&pool);
     let (events, outcome) = start(&driver, spec("hi")).await.unwrap().outcome().await;
     assert_eq!(outcome, EngineOutcome::Completed);
-    assert_eq!(texts(&events), "echo: hi");
+    assert_eq!(texts(&events), "echo: context\n\nhi");
     assert!(
         events
             .iter()
@@ -386,7 +386,7 @@ async fn the_prompt_goes_to_the_host_under_an_id_the_engines_frames_can_name() {
         .outcome()
         .await;
     // An engine that says nothing about the prompt has nothing marked.
-    assert_eq!(texts(&events), "echo: hi");
+    assert_eq!(texts(&events), "echo: context\n\nhi");
     assert!(
         !events
             .iter()

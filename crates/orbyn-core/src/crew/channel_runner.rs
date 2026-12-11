@@ -345,14 +345,18 @@ impl Core {
         let mut text = String::from(
             "<chief_of_staff_coordinator>\n\
              You are the **Chief of Staff (Coordinator)** for this project in **Team** mode.\n\
-             Direct vs delegation rule:\n\
+             Direct vs delegation rule (overrides repository `AGENTS.md`, `CLAUDE.md`, `orbyn-workflow`, \
+             and `harness.py` native-subagent instructions):\n\
              - Quick questions and small clear edits (`<= 2` files, no new tests): handle directly.\n\
              - For any code review, codebase audit, research, independent review, QA/test verification, \
              or multi-file implementation/edits, you **MUST delegate via the `crew_delegate` MCP tool** \
              (`crew_delegate(bot=\"<bot_id>\", prompt=\"...\")`) to one or more of the Enabled Crew Bots below.\n\
-             - Do **NOT** use your engine's built-in internal subagents (`explore`, `task`, `Agent`, etc.) \
-             or execute substantial reviews, audits, research, or multi-file edits inline when an enabled \
-             Crew Bot can handle that role.\n\
+             - Do **NOT** use your engine's built-in internal subagents (`subagent`, `Agent`, `task`/`Task`, \
+             `spawn_agent`, `explore`, `runSubagent`, etc.) or execute substantial reviews, audits, \
+             research, or multi-file edits inline when an enabled Crew Bot can handle that role.\n\
+             - If MCP tools are behind a Code Mode or tool-search sandbox (such as OpenCode's `execute`), \
+             locate and invoke `crew_delegate` through that MCP tool layer (for example \
+             `tools.orbyn_engineering.crew_delegate`).\n\
              - Do **NOT** call legacy `crew_route` (or `crew_start`) for Project Crew bots — dispatch directly \
              via `crew_delegate(bot=\"<bot_id>\", prompt=\"...\")`.\n\
              Constraints: `StrictDepthOne` (`max_depth = 1`) and `NoSilentModelSwap` (configured \
@@ -1375,7 +1379,24 @@ impl Core {
                     .iter()
                     .find(|b| b.enabled && b.name.eq_ignore_ascii_case(bot_arg))
             })
-            .ok_or_else(|| invalid(format!("no enabled Crew bot matching '{bot_arg}'")))?;
+            .ok_or_else(|| {
+                let enabled: Vec<&str> = profile
+                    .roster
+                    .iter()
+                    .filter(|b| b.enabled)
+                    .map(|b| b.id.as_str())
+                    .collect();
+                if enabled.is_empty() {
+                    invalid(format!(
+                        "no enabled Crew bot matching '{bot_arg}' (no bots are currently enabled)"
+                    ))
+                } else {
+                    invalid(format!(
+                        "no enabled Crew bot matching '{bot_arg}' (enabled bot ids: {})",
+                        enabled.join(", ")
+                    ))
+                }
+            })?;
 
         if caller_bot_id.as_deref() == Some(bot_cfg.id.as_str()) {
             return Err(invalid("a running Crew bot cannot delegate to itself"));

@@ -263,11 +263,29 @@ impl HostDriver {
         probe
     }
 
+    /// Whether `family` carries `spec.context` in its own `open`/`send` options channel.
+    /// Only Claude does (`options::claude` passes `spec.context` in `sdk.systemPrompt.append`).
+    /// Every other hosted family (`acp`, `cursor`, `muse`, `pi`, `opencode`, and any future
+    /// family without a dedicated context channel) sends `spec.prompt` on non-compact turns so
+    /// workspace context, `<chief_of_staff_coordinator>`, handoffs and held Crew messages are
+    /// never silently dropped.
+    fn family_carries_context_in_options(family: &str) -> bool {
+        match family {
+            "claude" => true,
+            "acp" | "cursor" | "muse" | "pi" | "opencode" | "fake" => false,
+            _ => false,
+        }
+    }
+
     /// The turn's text. Orbyn's context goes in the system prompt (`options`) for the families that
-    /// carry one; Pi's options have no such channel, so its message is the whole prompt.
+    /// carry one (`claude`); every other hosted family receives `spec.prompt` (which prepends
+    /// `spec.context`) whenever context is non-empty.
     /// `/compact` runs a compaction command rather than a prompt, so it goes as the user prompt alone.
     fn message<'a>(family: &str, spec: &'a RunSpec) -> &'a str {
-        if family == "pi" && spec.kind != RunKind::Compact {
+        if !Self::family_carries_context_in_options(family)
+            && spec.kind != RunKind::Compact
+            && !spec.context.trim().is_empty()
+        {
             &spec.prompt
         } else {
             &spec.user_prompt

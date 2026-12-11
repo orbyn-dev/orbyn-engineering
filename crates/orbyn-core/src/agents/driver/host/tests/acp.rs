@@ -806,3 +806,113 @@ async fn send_unsupported_with_resume_preserves_message_and_closes_session() {
         "expected CoreError::Invalid preserving message, got {invalid_err:?}"
     );
 }
+
+#[tokio::test]
+async fn every_hosted_family_without_context_option_delivers_context_and_compact_omits_it() {
+    let coordinator = "<chief_of_staff_coordinator>\nEnabled Crew Bots: build, review\n</chief_of_staff_coordinator>";
+    let dir = TempDir::new();
+    let make_spec = |prompt: &str| {
+        let mut s = acp_spec(prompt);
+        s.run_dir = dir.path().to_path_buf();
+        s.context = coordinator.to_owned();
+        s.user_prompt = prompt.to_owned();
+        s.prompt = format!("{coordinator}\n\n{prompt}");
+        s
+    };
+
+    let raw_requests = |rig: &Rig| -> Vec<serde_json::Value> {
+        rig.raw()
+            .lines()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect()
+    };
+
+    // ACP (OpenCode / Droid / Kiro / etc.), Cursor, Muse, and Pi carry no context option,
+    // so HostDriver must send `spec.prompt` (which prepends `spec.context`) on ordinary turns.
+    for family in ["acp", "cursor", "muse", "pi"] {
+        let Some(rig) = standin_family(family, &[], fast()) else {
+            return;
+        };
+        let driver = if family == "acp" {
+            acp_driver(&rig, "opencode", agent())
+        } else {
+            HostDriver::new(inner(family), rig.pool.clone(), family.into())
+        };
+        let (_, outcome) = start(&driver, make_spec("audit skills"))
+            .await
+            .unwrap()
+            .outcome()
+            .await;
+        assert_eq!(outcome, EngineOutcome::Completed, "family={family}");
+        let send = raw_requests(&rig)
+            .into_iter()
+            .find(|line| line["type"] == "send")
+            .unwrap_or_else(|| panic!("send frame missing for {family}"));
+        let msg = send["message"]
+            .as_str()
+            .or_else(|| send["message"]["text"].as_str())
+            .unwrap_or_default();
+        assert!(
+            msg.contains("<chief_of_staff_coordinator>") && msg.ends_with("audit skills"),
+            "family={family} dropped spec.context on wire: {send}"
+        );
+
+        // `/compact` must keep bare `user_prompt` without prepending context.
+        let mut compact = make_spec("/compact");
+        compact.kind = crate::agents::driver::RunKind::Compact;
+        let _ = start(&driver, compact).await.unwrap().outcome().await;
+        let sends: Vec<serde_json::Value> = raw_requests(&rig)
+            .into_iter()
+            .filter(|line| line["type"] == "send")
+            .collect();
+        let last_send = sends.last().unwrap();
+        let compact_msg = last_send["message"]
+            .as_str()
+            .or_else(|| last_send["message"]["text"].as_str())
+            .unwrap_or_default();
+        assert_eq!(
+            compact_msg, "/compact",
+            "family={family} must omit context on /compact: {last_send}"
+        );
+
+        // Empty/whitespace context falls back to bare `user_prompt` (no leading blank lines).
+        let mut empty_ctx = make_spec("plain question");
+        empty_ctx.context = "   ".into();
+        empty_ctx.prompt = "\n\nplain question".into();
+        let _ = start(&driver, empty_ctx).await.unwrap().outcome().await;
+        let sends: Vec<serde_json::Value> = raw_requests(&rig)
+            .into_iter()
+            .filter(|line| line["type"] == "send")
+            .collect();
+        let empty_msg = sends.last().unwrap()["message"]
+            .as_str()
+            .or_else(|| sends.last().unwrap()["message"]["text"].as_str())
+            .unwrap_or_default();
+        assert_eq!(
+            empty_msg, "plain question",
+            "family={family} must send bare user_prompt when context is blank"
+        );
+        rig.pool.shutdown().await;
+    }
+
+    // Claude carries `spec.context` in `open.options.sdk.systemPrompt.append`, so `send.message` stays bare `user_prompt`.
+    let Some(claude_rig) = standin_family("claude", &[], fast()) else {
+        return;
+    };
+    let claude_driver = HostDriver::new(inner("claude"), claude_rig.pool.clone(), probe_program());
+    let (_, outcome) = start(&claude_driver, make_spec("audit skills"))
+        .await
+        .unwrap()
+        .outcome()
+        .await;
+    assert_eq!(outcome, EngineOutcome::Completed);
+    let raw = raw_requests(&claude_rig);
+    let open = raw.iter().find(|line| line["type"] == "open").unwrap();
+    assert_eq!(
+        open["options"]["sdk"]["systemPrompt"]["append"],
+        json!(coordinator)
+    );
+    let send = raw.iter().find(|line| line["type"] == "send").unwrap();
+    assert_eq!(send["message"], json!("audit skills"));
+    claude_rig.pool.shutdown().await;
+}
