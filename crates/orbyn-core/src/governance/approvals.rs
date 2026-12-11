@@ -511,7 +511,6 @@ impl ApprovalGate {
         on_wait(true);
         let _wait_notify = WaitNotifyGuard { on_wait };
         let outcome = tokio::time::timeout(self.timeout, receiver).await;
-        drop(_wait_guard);
         pending.settled = true;
         drop(_wait_notify);
         let state = match outcome {
