@@ -2841,8 +2841,13 @@ When a Ready Team-mode parent thread has enabled Project Crew bots, the approval
 gate denies built-in engine subagent tools (`subagent`, `Agent`, `Task`,
 `spawn_agent`, `runSubagent`, etc.) before policy or `FullAccess` acceptance and
 redirects the Chief of Staff to `crew_delegate` (naming the enabled Crew bots).
-Solo-mode threads, non-Ready profiles, Crew worker threads, and Orbyn/Crew MCP
-tools are unaffected.
+When an enabled specialist writer Crew bot is present, the approval gate also caps
+direct Chief of Staff edits to at most 2 distinct files per run (denying larger
+inline edits and bulk `patch`/`git apply` writes with a redirect to `crew_delegate`),
+and drivers whose native `FullAccess` skips the gate (`codex`, `fx`) receive `Auto`
+(or `Supervised`) so mutations stay gated while `RunScope.mode` preserves `FullAccess`
+for allowed coordinator actions. Solo-mode threads, non-Ready profiles, rosters with
+no enabled writer bot, Crew worker threads, and Orbyn/Crew MCP tools are unaffected.
 
 When Chief of Staff delegates one or more channel bots via `crew_delegate` during a
 parent turn (`DelegationOrigin::ChiefOfStaff`), `ChannelWakeCoordinator` buffers
@@ -2852,22 +2857,41 @@ Once the parent turn completes `Completed` and every bot in that batch settles
 project's consecutive auto-wake cap `turn_budget` is reached), the core enqueues
 one consolidated `crew_note` wake turn wrapped in
 `<crew-bot-results batch_run_id="…" count="…" trust="data">…</crew-bot-results>`
-(redacted, closing-tag escaped, bounded to 24,000 chars). Human `@mention` and
-drawer replies (`DelegationOrigin::Human`) never auto-wake the parent, and parent
-`cancel` / `force_stop` clears pending wake batches.
+(redacted, closing-tag escaped, bounded to 24,000 chars). When a `depth = 0` Task
+Lead channel bot delegates a bounded `depth = 1` helper (`DelegationOrigin::Bot`),
+the helper's outcome and consolidated `crew_note` wake are routed back to that
+calling Task Lead bot's child thread rather than Chief of Staff. Human `@mention`
+and drawer replies (`DelegationOrigin::Human`) never auto-wake the parent, and
+parent `cancel` / `force_stop` clears pending wake batches (including nested helper
+batches).
 
-For active `crew_delegate` channel bots, Autopilot (`review_channel_bot`) enforces
-hard rules (`N1`–`N7`) and explicit `owned_paths` write leases fail-closed on
-`FileChange` actions (denying out-of-lease and protected writes even when
-Autopilot is `Off`), and under `Supervised` / `AutoEdits` with Autopilot enabled
-auto-approves safe read-only actions, in-lease writes inside `owned_paths`, and
-configured project profile `checks` commands.
+For `crew_delegate` channel bots, `StrictDepthOne` is enforced across every
+delegation surface: `Core::crew_caller` treats channel bots as workers (never
+`Caller::Lead`) so they cannot call legacy `crew_start`, `crew_review`, `crew_route`,
+or `crew_merge_*`, `tools/list` hides legacy Crew tools from channel bots (and hides
+`crew_delegate` at `depth >= 1`), and Autopilot (`review_channel_bot`) denies
+built-in engine subagent tools across all channel bots. Autopilot also enforces
+hard rules (`N1`–`N7`), denies `FileChange` writes for strictly read-only roles
+(`Reviewer`, `Researcher`) even under `AutoEdits`/`FullAccess`, requires explicit
+human approval (`Review::Person`, never silent `Review::Pass`) on `.env` and CI
+workflow writes across all permission modes, enforces `owned_paths` leases
+fail-closed (validated upfront in `crew_delegate`), routes sensitive manifest,
+lockfile, script, and check-runner config writes under `WholeWorktree` through
+`tier()`, and under `Supervised` / `AutoEdits` with Autopilot enabled auto-approves
+safe read-only actions, in-lease writes, and configured project profile `checks`
+commands. Any delegation with `worktree_isolated` or non-empty `owned_paths` is
+marked `is_writer = true`, and `SingleWriteLease` treats empty `owned_paths` or
+whole-repo globs (`"**"`, `"."`) as project-wide write leases regardless of
+`worktree_path`.
 
-When a worktree-isolated `crew_delegate` channel bot's `owned_paths` all target a
-single nested Git repository under `<project>/repo/<slug>`, `crew_bot_worktree`
-verifies the nested checkout stays inside the trusted project (and is not an
-explicitly untrusted registered project), creates `<nested>-wt/crew-bot-<bot>`,
-and strips the `repo/<slug>/` prefix from the active bot's `owned_paths` lease.
+When `crew_delegate` specifies `target_repo` or a worktree-isolated channel bot's
+`owned_paths` all target a single nested Git repository under `<project>/repo/<slug>`,
+`crew_bot_worktree` verifies the nested checkout stays inside the trusted project
+(and is not an explicitly untrusted registered project), creates a per-`(thread_id, bot_id)`
+collision-free worktree `<nested>-wt/crew-bot-<slug>-<hash>` (or `<repo>-wt/crew-bot-<slug>-<hash>`
+for outer repos), scopes the active bot's `owned_paths` relative to that worktree,
+and persists `worktree_path`, `worktree_branch`, and `worktree_base` on the delegated
+child thread row in SQLite.
 
 A run writes only inside its selected checkout. The gate denies a file change
 outside it before policy runs, comparing canonical absolute paths after resolving

@@ -222,6 +222,11 @@ pub enum Review {
 #[async_trait::async_trait]
 pub trait ActionReview: Send + Sync {
     async fn review(&self, scope: &RunScope, ask: &ActionAsk) -> Review;
+
+    /// Called by [`ApprovalGate`] when an action that did not receive `Review::Deny` from
+    /// [`Self::review`] is subsequently denied, timed out, or dropped before completion, so
+    /// stateful per-run guards can release any provisional reservation.
+    fn note_denied(&self, _scope: &RunScope, _ask: &ActionAsk) {}
 }
 
 /// The check a Crew worker's file lease installs on the gate (H10), asked when no [`ActionReview`]
@@ -415,6 +420,29 @@ impl ApprovalGate {
             })?;
             return Ok(Verdict::Deny(words));
         }
+        // Any provisional reservation made during `ActionReview::review` is released automatically
+        // if this request is denied, times out, fails, or is cancelled before returning `Allow`.
+        struct ReleaseOnDeny<'a> {
+            review: Option<&'a Arc<dyn ActionReview>>,
+            scope: &'a RunScope,
+            ask: ActionAsk,
+            allowed: bool,
+        }
+        impl Drop for ReleaseOnDeny<'_> {
+            fn drop(&mut self) {
+                if !self.allowed
+                    && let Some(review) = self.review
+                {
+                    review.note_denied(self.scope, &self.ask);
+                }
+            }
+        }
+        let mut release_guard = ReleaseOnDeny {
+            review: self.review.get(),
+            scope,
+            ask: ask.clone(),
+            allowed: false,
+        };
         let rules = self.store.list_rules()?;
         let mut decision = policy::evaluate(&rules, ask.kind, &ask.target, &scope.family);
         if decision.effect == PolicyEffect::Ask
@@ -449,7 +477,10 @@ impl ApprovalGate {
                 }),
             })?;
             return Ok(match decision.effect {
-                PolicyEffect::Allow => Verdict::Allow,
+                PolicyEffect::Allow => {
+                    release_guard.allowed = true;
+                    Verdict::Allow
+                }
                 _ => Verdict::Deny(format!("Blocked by policy: {}", decision.reason)),
             });
         }
@@ -494,7 +525,7 @@ impl ApprovalGate {
                 self.store.expire_approval(&id, "system:timeout")?.state
             }
         };
-        Ok(match state {
+        let verdict = match state {
             // The lease was asked before the wait, and a lease past its `expires_at` stops blocking another
             // member, so an allow can outlive the lease that justified it: the same lease is asked again and
             // its refusal wins. This narrows the window to the gap between this answer and the write the engine
@@ -525,7 +556,11 @@ impl ApprovalGate {
                     .unwrap_or_else(|| "Denied in Orbyn.".to_owned()),
             ),
             _ => Verdict::Deny("The approval expired without a decision.".to_owned()),
-        })
+        };
+        if verdict.is_allowed() {
+            release_guard.allowed = true;
+        }
+        Ok(verdict)
     }
 
     /// Records a decision and wakes the waiter. The durable state changes first.

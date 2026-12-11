@@ -102,6 +102,12 @@ impl ActionReview for GateReview {
             None => Review::Deny("Orbyn could not check this action.".to_owned()),
         }
     }
+
+    fn note_denied(&self, scope: &RunScope, ask: &ActionAsk) {
+        if let Some(core) = self.0.upgrade() {
+            core.release_chief_of_staff_write_reservation(scope, ask);
+        }
+    }
 }
 
 impl Core {
@@ -192,6 +198,9 @@ impl Core {
             if let Some(denial) = self.deny_chief_of_staff_internal_subagent(scope, ask) {
                 return denial;
             }
+            if let Some(denial) = self.deny_chief_of_staff_excessive_writes(scope, ask) {
+                return denial;
+            }
             return self.review_channel_bot(scope, ask).await;
         };
         match self.review_for_task(&task, &run, scope, ask).await {
@@ -253,10 +262,190 @@ impl Core {
         )))
     }
 
+    /// Enforces Team-mode Chief of Staff write boundaries when a Ready Team-mode parent thread
+    /// has an enabled specialist writer Crew bot: allows small clear edits up to
+    /// [`MAX_COS_DIRECT_EDIT_FILES`] distinct files per run and denies substantial inline writes
+    /// (3+ distinct files or bulk `patch`/`git apply` mutations), redirecting the coordinator to
+    /// `crew_delegate`. Solo mode, non-Ready profiles, subagent/worker threads, and rosters with
+    /// no enabled writer bot pass through unchanged.
+    fn deny_chief_of_staff_excessive_writes(
+        &self,
+        scope: &RunScope,
+        ask: &ActionAsk,
+    ) -> Option<Review> {
+        if !self.crew_enabled() {
+            return None;
+        }
+        let check = chief_of_staff_write_targets(scope, ask);
+        if matches!(check, CosWriteCheck::None) {
+            return None;
+        }
+        let thread = self.store.thread(&scope.thread_id).ok()?;
+        let writers = self.chief_of_staff_writer_bots(&thread)?;
+        let writer_list = writers.join(", ");
+        let primary_writer = writers.first().map(String::as_str).unwrap_or("build");
+        match check {
+            CosWriteCheck::None => None,
+            CosWriteCheck::UnboundedPatch(cmd) => Some(Review::Deny(format!(
+                "Coordinator boundary (Team mode): Chief of Staff cannot run bulk patch command \
+                 `{cmd}` inline while specialist writer bot(s) are enabled ({writer_list}). \
+                 Delegate implementation via `crew_delegate(bot=\"{primary_writer}\", prompt=\"...\", owned_paths=[...])`, \
+                 or switch the thread to Solo mode to edit directly."
+            ))),
+            CosWriteCheck::Files(paths) => {
+                let mut reg = self
+                    .crew_channel_runs
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut distinct: std::collections::BTreeSet<String> = reg
+                    .cos_edited_files
+                    .get(&scope.run_id)
+                    .map(|m| m.keys().cloned().collect())
+                    .unwrap_or_default();
+                if let Ok(kept) = self.store.kept_changes(&scope.run_id) {
+                    for change in kept {
+                        distinct.insert(change.path);
+                    }
+                }
+                for path in &paths {
+                    distinct.insert(path.clone());
+                }
+                if distinct.len() > MAX_COS_DIRECT_EDIT_FILES {
+                    return Some(Review::Deny(format!(
+                        "Coordinator boundary (Team mode): Chief of Staff direct edits are capped at \
+                         {MAX_COS_DIRECT_EDIT_FILES} distinct files per turn (attempting {} files). \
+                         Delegate substantial changes via `crew_delegate(bot=\"{primary_writer}\", prompt=\"...\", owned_paths=[...])` \
+                         (enabled writer bots: {writer_list}), or switch the thread to Solo mode to edit directly.",
+                        distinct.len()
+                    )));
+                }
+                let entry = reg
+                    .cos_edited_files
+                    .entry(scope.run_id.clone())
+                    .or_default();
+                for path in paths {
+                    *entry.entry(path).or_insert(0) += 1;
+                }
+                None
+            }
+        }
+    }
+
+    /// Releases a provisional Chief-of-Staff direct-edit reservation when the approval gate
+    /// ultimately denies, expires, or cancels the action.
+    pub(crate) fn release_chief_of_staff_write_reservation(
+        &self,
+        scope: &RunScope,
+        ask: &ActionAsk,
+    ) {
+        let CosWriteCheck::Files(paths) = chief_of_staff_write_targets(scope, ask) else {
+            return;
+        };
+        let mut reg = self
+            .crew_channel_runs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(entry) = reg.cos_edited_files.get_mut(&scope.run_id) else {
+            return;
+        };
+        for path in paths {
+            if let Some(count) = entry.get_mut(&path) {
+                if *count <= 1 {
+                    entry.remove(&path);
+                } else {
+                    *count -= 1;
+                }
+            }
+        }
+        if entry.is_empty() {
+            reg.cos_edited_files.remove(&scope.run_id);
+        }
+    }
+
     async fn review_channel_bot(&self, scope: &RunScope, ask: &ActionAsk) -> Review {
         if !self.is_channel_bot_thread(&scope.thread_id) {
             return Review::Pass;
         }
+        // StrictDepthOne: block native built-in engine subagent tools across all channel bots
+        // (both depth=0 Task Leads and depth=1 helpers) regardless of permission mode or Autopilot mode.
+        if ask.kind == ActionKind::Tool {
+            let tool_name = ask
+                .detail
+                .get("tool")
+                .and_then(Value::as_str)
+                .unwrap_or(&ask.target)
+                .trim();
+            if is_internal_subagent_tool(tool_name) {
+                let depth = {
+                    let reg = self
+                        .crew_channel_runs
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    reg.active_by_child.get(&scope.thread_id).map(|r| r.depth)
+                };
+                let reason = match depth {
+                    Some(d) if d >= orbyn_contracts::CREW_MAX_DEPTH => format!(
+                        "StrictDepthOne: sub-worker at depth {d} cannot spawn built-in engine \
+                         subagents (`{tool_name}`); max_depth = {} is already reached.",
+                        orbyn_contracts::CREW_MAX_DEPTH
+                    ),
+                    Some(0) => format!(
+                        "StrictDepthOne: channel bot cannot spawn built-in engine subagents \
+                         (`{tool_name}`). If you need a single bounded helper at depth 1, \
+                         delegate via the `crew_delegate` MCP tool instead."
+                    ),
+                    _ => format!(
+                        "StrictDepthOne: channel bot thread cannot spawn built-in engine \
+                         subagents (`{tool_name}`)."
+                    ),
+                };
+                return Review::Deny(reason);
+            }
+        }
+        let (bot_role, active_owned_paths, persistent_bot_id) = {
+            let reg = self
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(active) = reg.active_by_child.get(&scope.thread_id) {
+                (Some(active.role), active.owned_paths.clone(), None)
+            } else {
+                let bot_id = reg
+                    .persistent_child
+                    .iter()
+                    .find(|(_, child)| child.as_str() == scope.thread_id)
+                    .map(|((_, bot_id), _)| bot_id.clone());
+                let owned = reg
+                    .last_owned_paths_by_child
+                    .get(&scope.thread_id)
+                    .cloned()
+                    .unwrap_or_default();
+                (None, owned, bot_id)
+            }
+        };
+        let profile = crate::crew::profile::ProjectCrewStore::new(self.store.clone())
+            .profile(&scope.project_id)
+            .ok();
+        let resolved_role = bot_role.or_else(|| {
+            let bot_id = persistent_bot_id.as_deref()?;
+            profile
+                .as_ref()?
+                .roster
+                .iter()
+                .find(|b| b.id == bot_id)
+                .map(|b| b.role)
+        });
+        // Read-only bot roles (`Reviewer`, `Researcher`) must never modify files directly, even
+        // under `AutoEdits` or `FullAccess` or when Autopilot is `Off`.
+        if ask.kind == ActionKind::FileChange
+            && resolved_role.is_some_and(crate::crew::channel_runner::is_read_only_bot_role)
+        {
+            return Review::Deny(format!(
+                "Read-only Crew bot ({:?}) cannot modify files.",
+                resolved_role.expect("checked is_some")
+            ));
+        }
+
         let Some(worktree) = scope.write_scope.as_ref().map(|w| w.checkout.clone()) else {
             return Review::Pass;
         };
@@ -264,23 +453,8 @@ impl Core {
             .write_scope
             .as_ref()
             .map_or_else(|| worktree.clone(), |w| w.engine_cwd.clone());
-        let active_owned_paths: Vec<String> = {
-            let reg = self
-                .crew_channel_runs
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            reg.active_by_child
-                .get(&scope.thread_id)
-                .map(|r| r.owned_paths.clone())
-                .unwrap_or_default()
-        };
         let write_lease = parse_channel_write_lease(&active_owned_paths);
-        let check_commands: Vec<String> =
-            crate::crew::profile::ProjectCrewStore::new(self.store.clone())
-                .profile(&scope.project_id)
-                .ok()
-                .map(|p| p.checks)
-                .unwrap_or_default();
+        let check_commands: Vec<String> = profile.map(|p| p.checks).unwrap_or_default();
 
         let ground = Ground::read(self, &worktree, None).await;
         let scene = ground.scene(&[]);
@@ -328,6 +502,18 @@ impl Core {
                 }
                 _ => {}
             }
+            // Sensitive `.env` and CI workflow paths always require explicit human approval
+            // (`Review::Person`), never silent `Review::Pass` under `AutoEdits` / `FullAccess`.
+            let written_paths = super::hard::written(&ctx);
+            let touches_env_or_ci = written_paths
+                .iter()
+                .chain(ctx.paths.iter())
+                .any(|p| super::tier::is_ci(p) || is_env_file_path(p))
+                || super::tier::is_ci(&ask.target)
+                || is_env_file_path(&ask.target);
+            if touches_env_or_ci {
+                return Review::Person;
+            }
             if injection_in(&ask.summary)
                 .or_else(|| injection_in(&ask.target))
                 .is_some()
@@ -361,16 +547,31 @@ impl Core {
         if ask.kind == ActionKind::FileChange
             && matches!(write_lease, ChannelWriteLease::WholeWorktree)
         {
-            let sensitive = ctx
-                .paths
+            let written_paths = super::hard::written(&ctx);
+            let sensitive_manifest_or_script = written_paths
                 .iter()
-                .any(|p| super::tier::is_ci(p) || is_env_file_path(p))
-                || super::tier::is_ci(&ask.target)
-                || is_env_file_path(&ask.target);
-            return if sensitive {
-                Review::Pass
-            } else {
+                .chain(ctx.paths.iter())
+                .any(|p| is_sensitive_whole_worktree_path(p, &check_commands))
+                || is_sensitive_whole_worktree_path(&ask.target, &check_commands);
+            let tiered = tier(
+                &ctx,
+                &Grants {
+                    writes: &[],
+                    check_commands: &check_commands,
+                },
+            );
+            if tiered.need == Need::TwoKeys {
+                return Review::Person;
+            }
+            if !sensitive_manifest_or_script {
+                return Review::Approved;
+            }
+            // Sensitive manifests, lockfiles, scripts, and check-runner configs go through `tier()`
+            // instead of silent WholeWorktree auto-approval.
+            return if tiered.need == Need::Nothing {
                 Review::Approved
+            } else {
+                Review::Pass
             };
         }
         let write_grants: &[orbyn_contracts::CrewPathPattern] = match &write_lease {
@@ -386,6 +587,8 @@ impl Core {
         );
         if tiered.need == Need::Nothing {
             Review::Approved
+        } else if tiered.need == Need::TwoKeys && ask.kind == ActionKind::FileChange {
+            Review::Person
         } else {
             Review::Pass
         }
@@ -1020,6 +1223,160 @@ async fn default_branch(worktree: &Path) -> Option<String> {
     name.strip_prefix("origin/").map(str::to_owned)
 }
 
+/// Maximum number of distinct files Chief of Staff may directly edit in one Team-mode run
+/// before edits must be delegated via `crew_delegate`.
+pub(crate) const MAX_COS_DIRECT_EDIT_FILES: usize = 2;
+
+enum CosWriteCheck {
+    None,
+    UnboundedPatch(&'static str),
+    Files(Vec<String>),
+}
+
+/// Normalizes a write target path for per-run distinct-file counting.
+fn normalize_cos_write_path(raw: &str, scope: &RunScope) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || matches!(trimmed, "/dev/null" | "NUL" | "nul") {
+        return None;
+    }
+    if let Some(write_scope) = &scope.write_scope
+        && let (Ok(checkout), Some(resolved)) = (
+            crate::util::canonicalize(&write_scope.checkout),
+            write_scope.resolved(trimmed),
+        )
+        && let Ok(rel) = resolved.strip_prefix(&checkout)
+    {
+        let s = rel.to_string_lossy().replace('\\', "/");
+        if !s.is_empty() {
+            return Some(s);
+        }
+    }
+    let normalized = trimmed.replace('\\', "/");
+    let normalized = normalized.trim_start_matches("./");
+    (!normalized.is_empty()).then(|| normalized.to_owned())
+}
+
+/// Extracts repository write targets touched by `ask` for Chief-of-Staff coordinator accounting.
+fn chief_of_staff_write_targets(scope: &RunScope, ask: &ActionAsk) -> CosWriteCheck {
+    match ask.kind {
+        ActionKind::FileChange => {
+            let raw_targets: Vec<&str> = if ask.paths.is_empty() {
+                vec![ask.target.as_str()]
+            } else {
+                ask.paths.iter().map(String::as_str).collect()
+            };
+            let mut out = Vec::new();
+            for raw in raw_targets {
+                if let Some(norm) = normalize_cos_write_path(raw, scope)
+                    && !out.contains(&norm)
+                {
+                    out.push(norm);
+                }
+            }
+            if out.is_empty() {
+                CosWriteCheck::None
+            } else {
+                CosWriteCheck::Files(out)
+            }
+        }
+        ActionKind::Command => {
+            let commands = super::shell::simple_commands(&ask.target);
+            if commands.is_empty() {
+                return CosWriteCheck::None;
+            }
+            for cmd in &commands {
+                if cmd.program == "patch" {
+                    return CosWriteCheck::UnboundedPatch("patch");
+                }
+                if cmd.program == "git" && cmd.args.iter().any(|a| a == "apply" || a == "am") {
+                    return CosWriteCheck::UnboundedPatch("git apply");
+                }
+            }
+            let Some(worktree) = scope.write_scope.as_ref().map(|w| w.checkout.as_path()) else {
+                return CosWriteCheck::None;
+            };
+            let mut cwd = Some(
+                scope
+                    .write_scope
+                    .as_ref()
+                    .map_or_else(|| worktree.to_path_buf(), |w| w.engine_cwd.clone()),
+            );
+            let mut out = Vec::new();
+            for cmd in &commands {
+                if matches!(cmd.program.as_str(), "cd" | "pushd" | "chdir" | "popd") {
+                    let word = cmd
+                        .args
+                        .iter()
+                        .find(|a| !a.starts_with('-'))
+                        .map(String::as_str);
+                    cwd = super::shell::change_dir(cwd.as_deref(), word);
+                    continue;
+                }
+                // Coordinator git workflows (`git status`, `git checkout`, `git merge`,
+                // `git worktree`, etc.) are not counted as direct source-file edits.
+                if cmd.program == "git" {
+                    continue;
+                }
+                for word in super::hard::writes(cmd) {
+                    if let Some(rel) = super::shell::relative_from(&word, cwd.as_deref(), worktree)
+                        && !rel.is_empty()
+                        && !out.contains(&rel)
+                    {
+                        out.push(rel);
+                    }
+                }
+            }
+            if out.is_empty() {
+                CosWriteCheck::None
+            } else {
+                CosWriteCheck::Files(out)
+            }
+        }
+        _ => CosWriteCheck::None,
+    }
+}
+
+/// One validated `owned_paths` entry for a channel bot delegation.
+pub(crate) enum ValidatedChannelOwnedPath {
+    WholeWorktree,
+    Pattern(orbyn_contracts::CrewPathPattern),
+}
+
+/// Validates a single `owned_paths` entry using the exact rules `parse_channel_write_lease`
+/// enforces at the approval gate, so `crew_delegate` rejects malformed globs upfront.
+pub(crate) fn validate_channel_owned_path(
+    raw: &str,
+) -> std::result::Result<ValidatedChannelOwnedPath, String> {
+    let normalized = raw.trim().replace('\\', "/");
+    if normalized.is_empty() {
+        return Err("owned_paths: every entry must be a non-empty string".to_owned());
+    }
+    if normalized == "**" || normalized == "." || normalized == "./" {
+        return Ok(ValidatedChannelOwnedPath::WholeWorktree);
+    }
+    let trimmed = normalized.trim_start_matches("./");
+    if trimmed.is_empty() {
+        return Err(format!("owned_paths entry '{raw}' is empty"));
+    }
+    if trimmed == "**" || trimmed == "." {
+        return Ok(ValidatedChannelOwnedPath::WholeWorktree);
+    }
+    let candidate = if trimmed.ends_with('/') {
+        format!("{trimmed}**")
+    } else {
+        trimmed.to_owned()
+    };
+    orbyn_contracts::CrewPathPattern::new(candidate)
+        .map(ValidatedChannelOwnedPath::Pattern)
+        .map_err(|why| {
+            format!(
+                "owned_paths entry '{raw}' is invalid ({why}); use exact relative paths, \
+                 directory prefixes ending in `/` or `/**`, or `**` for the whole worktree \
+                 (single-`*` globs such as `src/*.rs` are not supported)"
+            )
+        })
+}
+
 /// Parsed write lease for an active `crew_delegate` channel bot.
 enum ChannelWriteLease {
     /// No `owned_paths` were supplied; writes stay subject to policy / person.
@@ -1040,22 +1397,9 @@ fn parse_channel_write_lease(owned_paths: &[String]) -> ChannelWriteLease {
     let mut patterns = Vec::new();
     let mut whole_worktree = false;
     for raw in owned_paths {
-        let trimmed = raw.trim().replace('\\', "/");
-        let trimmed = trimmed.trim_start_matches("./");
-        if trimmed.is_empty() {
-            return ChannelWriteLease::Invalid;
-        }
-        if trimmed == "**" || trimmed == "." || trimmed == "./" {
-            whole_worktree = true;
-            continue;
-        }
-        let candidate = if trimmed.ends_with('/') {
-            format!("{trimmed}**")
-        } else {
-            trimmed.to_owned()
-        };
-        match orbyn_contracts::CrewPathPattern::new(candidate) {
-            Ok(pattern) => patterns.push(pattern),
+        match validate_channel_owned_path(raw) {
+            Ok(ValidatedChannelOwnedPath::WholeWorktree) => whole_worktree = true,
+            Ok(ValidatedChannelOwnedPath::Pattern(pattern)) => patterns.push(pattern),
             Err(_) => return ChannelWriteLease::Invalid,
         }
     }
@@ -1068,14 +1412,87 @@ fn parse_channel_write_lease(owned_paths: &[String]) -> ChannelWriteLease {
     }
 }
 
-/// True for `.env` / `.env.*` filenames that a whole-worktree grant must never auto-approve.
+/// True for `.env` / `.env.*` filenames that a channel bot must never auto-approve without human review.
 fn is_env_file_path(path: &str) -> bool {
-    let name = Path::new(path)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or(path)
+    let normalized = path.trim().replace('\\', "/");
+    let name = normalized
+        .rsplit('/')
+        .next()
+        .unwrap_or(&normalized)
         .to_ascii_lowercase();
     name == ".env" || name.starts_with(".env.")
+}
+
+/// Manifests, lockfiles, scripts, and check-runner configuration files that a `WholeWorktree`
+/// grant must route through `tier()` rather than auto-approving via its whole-worktree shortcut.
+fn is_sensitive_whole_worktree_path(path: &str, check_commands: &[String]) -> bool {
+    const MANIFESTS_AND_LOCKFILES: [&str; 31] = [
+        "cargo.toml",
+        "cargo.lock",
+        "package.json",
+        "package-lock.json",
+        "pnpm-lock.yaml",
+        "pnpm-workspace.yaml",
+        "yarn.lock",
+        "bun.lock",
+        "bun.lockb",
+        "go.mod",
+        "go.sum",
+        "go.work",
+        "pyproject.toml",
+        "poetry.lock",
+        "uv.lock",
+        "pipfile",
+        "pipfile.lock",
+        "setup.py",
+        "setup.cfg",
+        "gemfile",
+        "gemfile.lock",
+        "composer.json",
+        "composer.lock",
+        "pom.xml",
+        "build.gradle",
+        "build.gradle.kts",
+        "settings.gradle",
+        "settings.gradle.kts",
+        "package.swift",
+        "build.rs",
+        "rust-toolchain.toml",
+    ];
+    const SCRIPT_NAMES: [&str; 8] = [
+        "makefile",
+        "gnumakefile",
+        "justfile",
+        ".justfile",
+        "dockerfile",
+        ".npmrc",
+        ".yarnrc.yml",
+        ".pypirc",
+    ];
+    const SCRIPT_EXTENSIONS: [&str; 7] = [".sh", ".bash", ".zsh", ".ps1", ".bat", ".cmd", ".mk"];
+
+    let normalized = path.trim().replace('\\', "/");
+    let rel = normalized.trim_start_matches("./");
+    let lower = rel.to_ascii_lowercase();
+    let base = lower.rsplit('/').next().unwrap_or(&lower);
+    if MANIFESTS_AND_LOCKFILES.contains(&base)
+        || SCRIPT_NAMES.contains(&base)
+        || SCRIPT_EXTENSIONS.iter().any(|ext| base.ends_with(ext))
+        || (base.starts_with("requirements") && base.ends_with(".txt"))
+        || lower.ends_with("/.cargo/config.toml")
+        || lower == ".cargo/config.toml"
+        || lower.ends_with("/.cargo/config")
+        || lower == ".cargo/config"
+    {
+        return true;
+    }
+    if super::merge::check_words(check_commands)
+        .iter()
+        .any(|word| rel == word || rel.ends_with(&format!("/{word}")))
+    {
+        return true;
+    }
+    false
 }
 
 /// Returns true only when every write target in `ask` resolves inside `worktree`.
@@ -1652,6 +2069,7 @@ mod tests {
                     depth: 0,
                     origin: DelegationOrigin::ChiefOfStaff,
                     batch_run_id: Some("run-1".to_owned()),
+                    caller_thread_id: None,
                     worktree: Some(worktree.to_string_lossy().into_owned()),
                     owned_paths: vec!["src/**".to_owned()],
                     waiting_approval: false,
@@ -1757,12 +2175,13 @@ mod tests {
                 .await,
             Review::Approved
         );
-        // `.env` is never silently auto-approved by a whole-worktree grant, and `.orbyn/crew.json`
+        // `.env` and CI workflow files always require explicit human review (`Review::Person`,
+        // never silent `Review::Pass`) even under `AutoEdits` / `FullAccess`, and `.orbyn/crew.json`
         // is denied fail-closed by hard rule N7.
         assert_eq!(
             core.crew_review_action(&bot_supervised, &protected_write)
                 .await,
-            Review::Pass
+            Review::Person
         );
         assert!(matches!(
             core.crew_review_action(&bot_supervised, &crew_config_write)
@@ -1798,6 +2217,681 @@ mod tests {
                 .await,
             Review::Deny(_)
         ));
+
+        core.runs.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn channel_bot_autopilot_enforces_sensitive_whole_worktree_readonly_roles_and_depth_subagents()
+     {
+        use crate::crew::channel_runner::ActiveChannelBotRun;
+        use crate::store::NewProject;
+        use orbyn_contracts::{
+            BotEffort, BotFaceShape, CrewBotConfig, CrewBotRole, CrewThreadMode, DelegationOrigin,
+            ProjectCrewProfile, ProjectCrewProfileState,
+        };
+
+        let dir = TempDir::new();
+        let worktree = dir.path().join("repo");
+        std::fs::create_dir_all(worktree.join(".github/workflows")).unwrap();
+        std::fs::create_dir_all(worktree.join("src")).unwrap();
+        std::fs::create_dir_all(worktree.join("scripts")).unwrap();
+        std::fs::write(worktree.join(".env"), "SECRET=1\n").unwrap();
+        std::fs::write(worktree.join(".github/workflows/ci.yml"), "name: CI\n").unwrap();
+        std::fs::write(worktree.join("Cargo.toml"), "[package]\nname = \"x\"\n").unwrap();
+        std::fs::write(worktree.join("scripts/deploy.sh"), "#!/bin/sh\n").unwrap();
+        std::fs::write(worktree.join("src/lib.rs"), "pub fn x() {}\n").unwrap();
+
+        let core = test_core(&dir);
+        let project = core
+            .store
+            .add_project(NewProject {
+                path: worktree.to_string_lossy().as_ref(),
+                name: "repo",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        let profile = ProjectCrewProfile {
+            project_id: project.id.clone(),
+            state: ProjectCrewProfileState::Ready,
+            stale_reasons: Vec::new(),
+            default_thread_mode: Some(CrewThreadMode::Team),
+            max_parallel_bots: 4,
+            turn_budget: 20,
+            cleanup_worktrees: true,
+            max_depth: 1,
+            checks: vec!["cargo test".into()],
+            detected_stack: Vec::new(),
+            roster: vec![
+                CrewBotConfig {
+                    id: "build".into(),
+                    name: "Builder".into(),
+                    role: CrewBotRole::Builder,
+                    face_shape: BotFaceShape::Squircle,
+                    face_color: "#4F8EF7".into(),
+                    provider: "codex".into(),
+                    model: "default".into(),
+                    effort: BotEffort::High,
+                    worktree_isolated: true,
+                    enabled: true,
+                },
+                CrewBotConfig {
+                    id: "review".into(),
+                    name: "Reviewer".into(),
+                    role: CrewBotRole::Reviewer,
+                    face_shape: BotFaceShape::Hex,
+                    face_color: "#22C55E".into(),
+                    provider: "claude".into(),
+                    model: "default".into(),
+                    effort: BotEffort::High,
+                    worktree_isolated: false,
+                    enabled: true,
+                },
+                CrewBotConfig {
+                    id: "research".into(),
+                    name: "Researcher".into(),
+                    role: CrewBotRole::Researcher,
+                    face_shape: BotFaceShape::Circle,
+                    face_color: "#A855F7".into(),
+                    provider: "claude".into(),
+                    model: "default".into(),
+                    effort: BotEffort::Medium,
+                    worktree_isolated: false,
+                    enabled: true,
+                },
+            ],
+            updated_at: None,
+        };
+        core.store
+            .save_project_crew_profile(&profile, "test")
+            .unwrap();
+
+        {
+            let mut reg = core
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            reg.active_by_child.insert(
+                "bot-builder".to_owned(),
+                ActiveChannelBotRun {
+                    parent_thread_id: "parent-1".to_owned(),
+                    project_id: project.id.clone(),
+                    bot_id: "build".to_owned(),
+                    bot_name: "Builder".to_owned(),
+                    role: CrewBotRole::Builder,
+                    task_id: "task-b".to_owned(),
+                    depth: 0,
+                    origin: DelegationOrigin::ChiefOfStaff,
+                    batch_run_id: Some("run-1".to_owned()),
+                    caller_thread_id: None,
+                    worktree: Some(worktree.to_string_lossy().into_owned()),
+                    owned_paths: vec!["**".to_owned()],
+                    waiting_approval: false,
+                },
+            );
+            reg.active_by_child.insert(
+                "bot-reviewer".to_owned(),
+                ActiveChannelBotRun {
+                    parent_thread_id: "parent-1".to_owned(),
+                    project_id: project.id.clone(),
+                    bot_id: "review".to_owned(),
+                    bot_name: "Reviewer".to_owned(),
+                    role: CrewBotRole::Reviewer,
+                    task_id: "task-r".to_owned(),
+                    depth: 1,
+                    origin: DelegationOrigin::Bot {
+                        bot_id: "build".to_owned(),
+                    },
+                    batch_run_id: Some("run-b".to_owned()),
+                    caller_thread_id: Some("bot-builder".to_owned()),
+                    worktree: None,
+                    owned_paths: Vec::new(),
+                    waiting_approval: false,
+                },
+            );
+            // Persistent-only Researcher (not currently in active_by_child) still resolves its role.
+            reg.persistent_child.insert(
+                ("parent-1".to_owned(), "research".to_owned()),
+                "bot-researcher-persistent".to_owned(),
+            );
+        }
+
+        let env_write = ActionAsk {
+            kind: ActionKind::FileChange,
+            target: worktree.join(".env").to_string_lossy().into_owned(),
+            summary: "Edit .env".into(),
+            detail: json!({}),
+            paths: vec![worktree.join(".env").to_string_lossy().into_owned()],
+        };
+        let ci_write = ActionAsk {
+            kind: ActionKind::FileChange,
+            target: worktree
+                .join(".github/workflows/ci.yml")
+                .to_string_lossy()
+                .into_owned(),
+            summary: "Edit CI workflow".into(),
+            detail: json!({}),
+            paths: vec![
+                worktree
+                    .join(".github/workflows/ci.yml")
+                    .to_string_lossy()
+                    .into_owned(),
+            ],
+        };
+        let manifest_write = ActionAsk {
+            kind: ActionKind::FileChange,
+            target: "Cargo.toml".into(),
+            summary: "Edit Cargo.toml".into(),
+            detail: json!({}),
+            paths: vec!["Cargo.toml".into()],
+        };
+        let script_write = ActionAsk {
+            kind: ActionKind::FileChange,
+            target: "scripts/deploy.sh".into(),
+            summary: "Edit scripts/deploy.sh".into(),
+            detail: json!({}),
+            paths: vec!["scripts/deploy.sh".into()],
+        };
+        let src_write = ActionAsk {
+            kind: ActionKind::FileChange,
+            target: "src/lib.rs".into(),
+            summary: "Edit src/lib.rs".into(),
+            detail: json!({}),
+            paths: vec!["src/lib.rs".into()],
+        };
+
+        // 1. WholeWorktree (**) returns Review::Person (never Review::Pass) on .env & CI across
+        //    Supervised, AutoEdits, and FullAccess.
+        for mode in [
+            PermissionMode::Supervised,
+            PermissionMode::AutoEdits,
+            PermissionMode::FullAccess,
+        ] {
+            let s = scope("bot-builder", &project.id, mode, &worktree);
+            assert_eq!(
+                core.crew_review_action(&s, &env_write).await,
+                Review::Person,
+                "expected Review::Person for .env in {mode:?}"
+            );
+            assert_eq!(
+                core.crew_review_action(&s, &ci_write).await,
+                Review::Person,
+                "expected Review::Person for CI workflow in {mode:?}"
+            );
+        }
+
+        // 2. WholeWorktree routes sensitive manifests/scripts through tier() instead of silent
+        //    Review::Approved under Supervised, while ordinary source edits still auto-approve.
+        let builder_sup = scope(
+            "bot-builder",
+            &project.id,
+            PermissionMode::Supervised,
+            &worktree,
+        );
+        assert_eq!(
+            core.crew_review_action(&builder_sup, &manifest_write).await,
+            Review::Pass
+        );
+        assert_eq!(
+            core.crew_review_action(&builder_sup, &script_write).await,
+            Review::Pass
+        );
+        assert_eq!(
+            core.crew_review_action(&builder_sup, &src_write).await,
+            Review::Approved
+        );
+
+        // 3. Read-only roles (Reviewer active & Researcher persistent) deny FileChange even in
+        //    AutoEdits and FullAccess.
+        for bot_thread in ["bot-reviewer", "bot-researcher-persistent"] {
+            for mode in [
+                PermissionMode::Supervised,
+                PermissionMode::AutoEdits,
+                PermissionMode::FullAccess,
+            ] {
+                let s = scope(bot_thread, &project.id, mode, &worktree);
+                assert!(
+                    matches!(
+                        core.crew_review_action(&s, &src_write).await,
+                        Review::Deny(ref msg) if msg.contains("Read-only")
+                    ),
+                    "expected read-only FileChange denial for {bot_thread} in {mode:?}"
+                );
+            }
+        }
+
+        // 4. StrictDepthOne: built-in engine subagent tools are denied on depth=0, depth=1, and
+        //    persistent channel bots even under FullAccess and Mode::Off.
+        core.set_crew_autopilot_mode(&ModeScope::Repo(project.id.clone()), Mode::Off)
+            .unwrap();
+        for bot_thread in ["bot-builder", "bot-reviewer", "bot-researcher-persistent"] {
+            let s = scope(
+                bot_thread,
+                &project.id,
+                PermissionMode::FullAccess,
+                &worktree,
+            );
+            for tool in ["subagent", "Agent", "Task", "spawn_agent", "runSubagent"] {
+                let ask = classify_tool(tool, &json!({ "prompt": "recurse" }));
+                assert!(
+                    matches!(
+                        core.crew_review_action(&s, &ask).await,
+                        Review::Deny(ref msg) if msg.contains("StrictDepthOne")
+                    ),
+                    "expected StrictDepthOne denial for {tool} on {bot_thread}"
+                );
+            }
+        }
+
+        core.runs.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn team_mode_chief_of_staff_enforces_small_edit_cap_with_solo_and_no_builder_fallbacks() {
+        use crate::store::{NewProject, NewThread};
+        use orbyn_contracts::{
+            BotEffort, BotFaceShape, CrewBotConfig, CrewBotRole, CrewThreadMode,
+            ProjectCrewProfile, ProjectCrewProfileState,
+        };
+
+        let dir = TempDir::new();
+        let worktree = dir.path().join("repo");
+        std::fs::create_dir_all(worktree.join("src")).unwrap();
+        for f in ["a.rs", "b.rs", "c.rs", "d.rs"] {
+            std::fs::write(worktree.join("src").join(f), "// file\n").unwrap();
+        }
+        let core = test_core(&dir);
+        let project = core
+            .store
+            .add_project(NewProject {
+                path: worktree.to_string_lossy().as_ref(),
+                name: "repo",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        let parent = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "chief".into(),
+                engine: "codex".into(),
+                cwd: worktree.to_string_lossy().into_owned(),
+                worktree: None,
+                model: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+
+        let builder = CrewBotConfig {
+            id: "build".into(),
+            name: "Builder".into(),
+            role: CrewBotRole::Builder,
+            face_shape: BotFaceShape::Squircle,
+            face_color: "#4F8EF7".into(),
+            provider: "codex".into(),
+            model: "default".into(),
+            effort: BotEffort::High,
+            worktree_isolated: true,
+            enabled: true,
+        };
+        let reviewer = CrewBotConfig {
+            id: "review".into(),
+            name: "Reviewer".into(),
+            role: CrewBotRole::Reviewer,
+            face_shape: BotFaceShape::Hex,
+            face_color: "#22C55E".into(),
+            provider: "claude".into(),
+            model: "default".into(),
+            effort: BotEffort::High,
+            worktree_isolated: false,
+            enabled: true,
+        };
+        let mut profile = ProjectCrewProfile {
+            project_id: project.id.clone(),
+            state: ProjectCrewProfileState::Ready,
+            stale_reasons: Vec::new(),
+            default_thread_mode: Some(CrewThreadMode::Team),
+            max_parallel_bots: 2,
+            turn_budget: 20,
+            cleanup_worktrees: true,
+            max_depth: 1,
+            checks: Vec::new(),
+            detected_stack: Vec::new(),
+            roster: vec![builder.clone(), reviewer.clone()],
+            updated_at: None,
+        };
+        core.store
+            .save_project_crew_profile(&profile, "test")
+            .unwrap();
+
+        let file_ask = |rel: &str| ActionAsk {
+            kind: ActionKind::FileChange,
+            target: rel.to_owned(),
+            summary: format!("Edit {rel}"),
+            detail: json!({}),
+            paths: vec![rel.to_owned()],
+        };
+
+        // 1. Ready Team mode + enabled Builder: up to 2 distinct files pass, 3rd file is denied.
+        let mut run1 = scope(
+            &parent.id,
+            &project.id,
+            PermissionMode::FullAccess,
+            &worktree,
+        );
+        run1.run_id = "run-cos-1".into();
+        assert_eq!(
+            core.crew_review_action(&run1, &file_ask("src/a.rs")).await,
+            Review::Pass
+        );
+        // Re-editing file 1 stays within 2 distinct files.
+        assert_eq!(
+            core.crew_review_action(&run1, &file_ask("src/a.rs")).await,
+            Review::Pass
+        );
+        assert_eq!(
+            core.crew_review_action(&run1, &file_ask("src/b.rs")).await,
+            Review::Pass
+        );
+        // 3rd distinct file is denied with structured guidance naming crew_delegate & Builder.
+        assert!(matches!(
+            core.crew_review_action(&run1, &file_ask("src/c.rs")).await,
+            Review::Deny(ref msg)
+                if msg.contains("crew_delegate") && msg.contains("build") && msg.contains("Solo")
+        ));
+        // Shell redirect write to 3rd file is also denied, while coordinator git commands pass.
+        assert!(matches!(
+            core.crew_review_action(&run1, &command_ask("echo hi > src/c.rs"))
+                .await,
+            Review::Deny(ref msg) if msg.contains("crew_delegate")
+        ));
+        assert_eq!(
+            core.crew_review_action(&run1, &command_ask("git status --short"))
+                .await,
+            Review::Pass
+        );
+        assert!(matches!(
+            core.crew_review_action(&run1, &command_ask("git apply fix.patch"))
+                .await,
+            Review::Deny(ref msg) if msg.contains("crew_delegate")
+        ));
+
+        // 2. Releasing a denied provisional reservation frees its slot for a subsequent edit.
+        let mut run2 = scope(
+            &parent.id,
+            &project.id,
+            PermissionMode::Supervised,
+            &worktree,
+        );
+        run2.run_id = "run-cos-2".into();
+        assert_eq!(
+            core.crew_review_action(&run2, &file_ask("src/a.rs")).await,
+            Review::Pass
+        );
+        core.release_chief_of_staff_write_reservation(&run2, &file_ask("src/a.rs"));
+        assert_eq!(
+            core.crew_review_action(&run2, &file_ask("src/b.rs")).await,
+            Review::Pass
+        );
+        assert_eq!(
+            core.crew_review_action(&run2, &file_ask("src/c.rs")).await,
+            Review::Pass
+        );
+        assert!(matches!(
+            core.crew_review_action(&run2, &file_ask("src/d.rs")).await,
+            Review::Deny(_)
+        ));
+
+        // 3. Single multi-file FileChange touching 3 files at once is denied immediately.
+        let mut run3 = scope(
+            &parent.id,
+            &project.id,
+            PermissionMode::FullAccess,
+            &worktree,
+        );
+        run3.run_id = "run-cos-3".into();
+        let batch_ask = ActionAsk {
+            kind: ActionKind::FileChange,
+            target: "src/a.rs".into(),
+            summary: "Edit 3 files".into(),
+            detail: json!({}),
+            paths: vec!["src/a.rs".into(), "src/b.rs".into(), "src/c.rs".into()],
+        };
+        assert!(matches!(
+            core.crew_review_action(&run3, &batch_ask).await,
+            Review::Deny(ref msg) if msg.contains("crew_delegate")
+        ));
+
+        // 4. No-Builder fallback: when only read-only bots (Reviewer) are enabled, CoS is NOT blocked.
+        let mut no_builder = profile.clone();
+        no_builder.roster = vec![reviewer];
+        core.store
+            .save_project_crew_profile(&no_builder, "test")
+            .unwrap();
+        assert_eq!(
+            core.crew_review_action(&run3, &batch_ask).await,
+            Review::Pass
+        );
+
+        // 5. Solo-mode passthrough: even with Builder enabled, Solo mode allows direct multi-file edits.
+        profile.default_thread_mode = Some(CrewThreadMode::Solo);
+        core.store
+            .save_project_crew_profile(&profile, "test")
+            .unwrap();
+        assert_eq!(
+            core.crew_review_action(&run3, &batch_ask).await,
+            Review::Pass
+        );
+
+        core.runs.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn approval_gate_holds_env_and_ci_under_full_access_and_releases_denied_cos_reservations()
+    {
+        use crate::crew::channel_runner::ActiveChannelBotRun;
+        use crate::store::{NewProject, NewThread};
+        use orbyn_contracts::{
+            BotEffort, BotFaceShape, CrewBotConfig, CrewBotRole, CrewThreadMode, DelegationOrigin,
+            NewPolicyRule, PolicyEffect, ProjectCrewProfile, ProjectCrewProfileState,
+        };
+        use std::time::Duration;
+
+        let dir = TempDir::new();
+        let worktree = dir.path().join("repo");
+        std::fs::create_dir_all(worktree.join(".github/workflows")).unwrap();
+        std::fs::create_dir_all(worktree.join("src")).unwrap();
+        std::fs::write(worktree.join(".env"), "SECRET=1\n").unwrap();
+        std::fs::write(worktree.join(".github/workflows/ci.yml"), "name: CI\n").unwrap();
+        for f in ["a.rs", "b.rs", "c.rs"] {
+            std::fs::write(worktree.join("src").join(f), "// ok\n").unwrap();
+        }
+
+        let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+        config.engines.lookup_latest = false;
+        config.engines.claude_program = "orbyn-test-no-such-claude".into();
+        config.engines.codex_program = "orbyn-test-no-such-codex".into();
+        config.engines.known_engine_ids = Some(Vec::new());
+        config.crew_preview = true;
+        config.approval_timeout = Duration::from_millis(80);
+        let core = Arc::new(Core::open(config).unwrap());
+        let project = core
+            .store
+            .add_project(NewProject {
+                path: worktree.to_string_lossy().as_ref(),
+                name: "repo",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        let parent = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "chief".into(),
+                engine: "codex".into(),
+                cwd: worktree.to_string_lossy().into_owned(),
+                worktree: None,
+                model: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+        let bot_child = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "Crew @build".into(),
+                engine: "codex".into(),
+                cwd: worktree.to_string_lossy().into_owned(),
+                worktree: None,
+                model: None,
+                skill_profile: None,
+                parent_thread_id: Some(parent.id.clone()),
+                relation: Some("subagent".into()),
+                scratch: false,
+            })
+            .unwrap();
+
+        let profile = ProjectCrewProfile {
+            project_id: project.id.clone(),
+            state: ProjectCrewProfileState::Ready,
+            stale_reasons: Vec::new(),
+            default_thread_mode: Some(CrewThreadMode::Team),
+            max_parallel_bots: 2,
+            turn_budget: 20,
+            cleanup_worktrees: true,
+            max_depth: 1,
+            checks: Vec::new(),
+            detected_stack: Vec::new(),
+            roster: vec![CrewBotConfig {
+                id: "build".into(),
+                name: "Builder".into(),
+                role: CrewBotRole::Builder,
+                face_shape: BotFaceShape::Squircle,
+                face_color: "#4F8EF7".into(),
+                provider: "codex".into(),
+                model: "default".into(),
+                effort: BotEffort::High,
+                worktree_isolated: true,
+                enabled: true,
+            }],
+            updated_at: None,
+        };
+        core.store
+            .save_project_crew_profile(&profile, "test")
+            .unwrap();
+
+        let (bot_run, _) = core.store.admit_run(&bot_child.id, "run", "test").unwrap();
+        {
+            let mut reg = core
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            reg.active_by_child.insert(
+                bot_child.id.clone(),
+                ActiveChannelBotRun {
+                    parent_thread_id: parent.id.clone(),
+                    project_id: project.id.clone(),
+                    bot_id: "build".into(),
+                    bot_name: "Builder".into(),
+                    role: CrewBotRole::Builder,
+                    task_id: "task-gate-1".into(),
+                    depth: 0,
+                    origin: DelegationOrigin::ChiefOfStaff,
+                    batch_run_id: Some("run-parent".into()),
+                    caller_thread_id: None,
+                    worktree: Some(worktree.to_string_lossy().into_owned()),
+                    owned_paths: vec!["**".to_owned()],
+                    waiting_approval: false,
+                },
+            );
+        }
+
+        // 1. Under FullAccess, WholeWorktree edits to .env and .github/workflows/ci.yml must NOT
+        //    auto-approve; ApprovalGate holds them for human decision (expiring on timeout here).
+        let mut bot_full = scope(
+            &bot_child.id,
+            &project.id,
+            PermissionMode::FullAccess,
+            &worktree,
+        );
+        bot_full.run_id = bot_run.id.clone();
+        for target in [".env", ".github/workflows/ci.yml"] {
+            let ask = ActionAsk {
+                kind: ActionKind::FileChange,
+                target: target.into(),
+                summary: format!("Edit {target}"),
+                detail: json!({}),
+                paths: vec![target.into()],
+            };
+            let verdict = core.gate.request(&bot_full, ask).await;
+            assert!(
+                !verdict.is_allowed(),
+                "WholeWorktree edit to {target} must not auto-allow under FullAccess"
+            );
+        }
+
+        // 2. Policy-denied Chief of Staff edit releases its provisional reservation via note_denied
+        //    so two subsequent allowed edits still succeed within the 2-file threshold.
+        let (cos_run, _) = core.store.admit_run(&parent.id, "edit", "test").unwrap();
+        let blocked_abs = worktree.join("src/a.rs").to_string_lossy().into_owned();
+        core.store
+            .add_rule(
+                &NewPolicyRule {
+                    name: "block a.rs".into(),
+                    kind: ActionKind::FileChange,
+                    pattern: blocked_abs,
+                    engine: None,
+                    effect: PolicyEffect::Deny,
+                },
+                "test",
+            )
+            .unwrap();
+        let mut cos_full = scope(
+            &parent.id,
+            &project.id,
+            PermissionMode::FullAccess,
+            &worktree,
+        );
+        cos_full.run_id = cos_run.id.clone();
+
+        let make_ask = |rel: &str| ActionAsk {
+            kind: ActionKind::FileChange,
+            target: rel.to_owned(),
+            summary: format!("Edit {rel}"),
+            detail: json!({}),
+            paths: vec![rel.to_owned()],
+        };
+        assert!(
+            !core
+                .gate
+                .request(&cos_full, make_ask("src/a.rs"))
+                .await
+                .is_allowed()
+        );
+        assert!(
+            core.gate
+                .request(&cos_full, make_ask("src/b.rs"))
+                .await
+                .is_allowed()
+        );
+        assert!(
+            core.gate
+                .request(&cos_full, make_ask("src/c.rs"))
+                .await
+                .is_allowed()
+        );
 
         core.runs.shutdown().await;
     }
