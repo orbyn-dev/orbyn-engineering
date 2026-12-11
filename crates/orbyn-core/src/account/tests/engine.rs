@@ -676,7 +676,7 @@ async fn trusted_pair_parts(
 #[tokio::test]
 async fn two_offline_edits_through_the_engine_converge_and_surface_the_loss() {
     let dir = TempDir::new();
-    let (a, b, server, _workers) = trusted_pair(&dir).await;
+    let (a, b, server, workers) = trusted_pair(&dir).await;
     server.set_offline(true);
     set(&a, "preview_appearance", json!("light"));
     std::thread::sleep(Duration::from_millis(5));
@@ -705,12 +705,15 @@ async fn two_offline_edits_through_the_engine_converge_and_surface_the_loss() {
         (lost[0].kept.clone(), lost[0].lost.clone()),
         (json!("dark"), json!("light"))
     );
+    for worker in workers {
+        worker.stop().await;
+    }
 }
 
 #[tokio::test]
 async fn a_setting_that_never_syncs_stays_on_its_device_through_the_engine() {
     let dir = TempDir::new();
-    let (a, b, _server, _workers) = trusted_pair(&dir).await;
+    let (a, b, _server, workers) = trusted_pair(&dir).await;
     set(&a, "default_permission_mode", json!("supervised"));
     set(&a, "preview_appearance", json!("light"));
     until(&a, online).await;
@@ -720,6 +723,9 @@ async fn a_setting_that_never_syncs_stays_on_its_device_through_the_engine() {
     })
     .await;
     assert_ne!(stored(&b, "default_permission_mode"), json!("supervised"));
+    for worker in workers {
+        worker.stop().await;
+    }
 }
 
 #[tokio::test]
@@ -803,7 +809,7 @@ fn only_a_loopback_address_builds_the_real_client() {
 #[tokio::test]
 async fn a_peer_record_with_never_sync_keys_is_refused_on_apply_through_the_engine() {
     let dir = TempDir::new();
-    let (a, _b, _server, _workers, b_zones) = trusted_pair_parts(&dir).await;
+    let (a, _b, _server, workers, b_zones) = trusted_pair_parts(&dir).await;
     let keys = super::never_sync::engine_refused_catalog_keys();
     assert!(keys.contains(&"default_permission_mode") && keys.contains(&"default_engine"));
     let before_values: Vec<(String, Value)> = keys
@@ -848,6 +854,9 @@ async fn a_peer_record_with_never_sync_keys_is_refused_on_apply_through_the_engi
         assert!(!record.contains_key(*key), "{key}");
     }
     assert!(record.contains_key("preview_appearance"));
+    for worker in workers {
+        worker.stop().await;
+    }
 }
 
 /// The smallest engine a thread can be created on: it never runs.
@@ -915,7 +924,7 @@ fn new_thread() -> orbyn_contracts::CreateThread {
 async fn a_synced_permission_mode_never_becomes_this_devices_default_or_a_new_threads_mode() {
     use orbyn_contracts::PermissionMode;
     let dir = TempDir::new();
-    let (a, _b, _server, _workers, b_zones) = trusted_pair_parts(&dir).await;
+    let (a, _b, _server, workers, b_zones) = trusted_pair_parts(&dir).await;
     a.engines.register(Arc::new(Idle));
     a.setup_workspace(orbyn_contracts::WorkspaceSetup {
         url: None,
@@ -991,4 +1000,7 @@ async fn a_synced_permission_mode_never_becomes_this_devices_default_or_a_new_th
     let later = mode(&a, later);
     assert_eq!(later, PermissionMode::Supervised);
     assert_ne!(later, PermissionMode::FullAccess);
+    for worker in workers {
+        worker.stop().await;
+    }
 }

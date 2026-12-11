@@ -86,6 +86,7 @@ async fn a_confirmation_is_only_usable_with_the_nonce_it_answered_with() {
         "a later confirmation replaces the earlier one"
     );
     assert!(a.confirmed_for(&ask(), Some(&second)));
+    core.account.pause_sync().await.unwrap();
 }
 
 #[tokio::test]
@@ -109,6 +110,7 @@ async fn cancelling_clears_the_confirmation_and_only_its_nonce_can() {
         code(a.require_confirmed(ask(), Some(&nonce)).await.unwrap_err()),
         "reauth_required"
     );
+    core.account.pause_sync().await.unwrap();
 }
 
 #[tokio::test]
@@ -131,4 +133,5 @@ async fn a_nonce_does_not_survive_signing_out_or_signing_in_again() {
         ),
         "reauth_required"
     );
+    core.account.pause_sync().await.unwrap();
 }

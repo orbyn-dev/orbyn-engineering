@@ -15,7 +15,7 @@ async fn a_setting_that_went_over_its_limit_after_it_synced_is_not_put_back() {
     let dir = TempDir::new();
     let core = on(&dir, "a");
     let api = Arc::new(FakeDeviceApi::new());
-    let _worker = start(&core, &api);
+    let worker = start(&core, &api);
     set(&core, "branch_name_instructions", json!("short"));
     until(&core, |core| api.commits() == 1 && online(core)).await;
     let big = "x".repeat(record::MAX_VALUE_BYTES + 1);
@@ -37,6 +37,7 @@ async fn a_setting_that_went_over_its_limit_after_it_synced_is_not_put_back() {
     })
     .await;
     assert_eq!(stored(&core, "branch_name_instructions"), json!(big));
+    worker.stop().await;
 }
 
 #[tokio::test]
@@ -44,7 +45,7 @@ async fn a_change_that_never_reached_the_queue_is_not_put_back() {
     let dir = TempDir::new();
     let core = on(&dir, "a");
     let api = Arc::new(FakeDeviceApi::new());
-    let _worker = start(&core, &api);
+    let worker = start(&core, &api);
     set(&core, "preview_appearance", json!("dark"));
     until(&core, |core| api.commits() == 1 && online(core)).await;
     // The write is made as a synced one is, which queues nothing: as if the queue failed.
@@ -62,6 +63,7 @@ async fn a_change_that_never_reached_the_queue_is_not_put_back() {
     nudge(&core, &api, 2).await;
     assert_eq!(stored(&core, "preview_appearance"), json!("light"));
     assert_eq!(waiting(&core), 0);
+    worker.stop().await;
 }
 
 #[tokio::test]
@@ -71,7 +73,7 @@ async fn a_hand_edited_keybindings_file_is_not_put_back() {
     let api = Arc::new(FakeDeviceApi::new());
     let synced = rule("mod+y", "sidebar.toggle");
     peer(&api, future(), vec![rule_field(&synced)]);
-    let _worker = start(&core, &api);
+    let worker = start(&core, &api);
     until(&core, |core| {
         core.keybindings().rules.iter().any(|seen| {
             seen.key == synced.key && seen.command == synced.command && seen.when == synced.when
@@ -100,6 +102,7 @@ async fn a_hand_edited_keybindings_file_is_not_put_back() {
         })
     };
     assert!(has(&mine) && !has(&synced));
+    worker.stop().await;
 }
 
 #[tokio::test]
@@ -113,7 +116,7 @@ async fn a_stamp_from_the_future_is_kept_and_passed_on_but_never_applied() {
         i64::MAX,
         vec![("preview_appearance".into(), json!("dark"))],
     );
-    let _worker = start(&core, &api);
+    let worker = start(&core, &api);
     set(&core, "branch_name_prefix", json!("m"));
     until(&core, |core| api.commits() == 1 && online(core)).await;
     assert_ne!(stored(&core, "preview_appearance"), json!("dark"));
@@ -130,6 +133,7 @@ async fn a_stamp_from_the_future_is_kept_and_passed_on_but_never_applied() {
     nudge(&core, &api, 2).await;
     assert_eq!(api.commits(), 2);
     assert_eq!(core.account.status().held_back, 1);
+    worker.stop().await;
 }
 
 #[tokio::test]
@@ -145,7 +149,7 @@ async fn a_first_sync_never_beats_a_newer_account_value() {
         crate::util::unix_now_ms() - 1,
         vec![("preview_appearance".into(), json!("dark"))],
     );
-    let _worker = start(&core, &api);
+    let worker = start(&core, &api);
     until(&core, |core| {
         stored(core, "preview_appearance") == json!("dark") && online(core)
     })
@@ -156,6 +160,7 @@ async fn a_first_sync_never_beats_a_newer_account_value() {
     assert_eq!(server["preview_appearance"].value, json!("dark"));
     assert_eq!(server["branch_name_prefix"].value, json!("mine"));
     assert!(core.account.conflicts().unwrap().is_empty());
+    worker.stop().await;
 }
 
 fn filler(n: usize, each: usize) -> Vec<(String, Value)> {
@@ -170,7 +175,7 @@ async fn a_full_record_keeps_only_the_new_setting_local_and_does_not_pause_the_z
     let core = on(&dir, "a");
     let api = Arc::new(FakeDeviceApi::new());
     peer(&api, future(), filler(8, 7_900));
-    let _worker = start(&core, &api);
+    let worker = start(&core, &api);
     until(&core, online).await;
     set(&core, "branch_name_instructions", json!("y".repeat(6_000)));
     set(&core, "preview_appearance", json!("dark"));
@@ -186,6 +191,7 @@ async fn a_full_record_keeps_only_the_new_setting_local_and_does_not_pause_the_z
             .len(),
         6_000
     );
+    worker.stop().await;
 }
 
 #[tokio::test]
@@ -197,7 +203,7 @@ async fn a_record_that_grew_past_the_limit_by_merging_drops_only_the_queued_sett
     set(&core, "branch_name_instructions", json!("y".repeat(7_000)));
     set(&core, "preview_appearance", json!("dark"));
     peer(&api, future(), filler(8, 7_900));
-    let _worker = start(&core, &api);
+    let worker = start(&core, &api);
     until(&core, |core| api.commits() == 1 && online(core)).await;
     let server = api.zone(ZONE).unwrap().record;
     assert!(crate::account::settings_record::record_bytes(&server) <= MAX_RECORD_BYTES);
@@ -211,6 +217,7 @@ async fn a_record_that_grew_past_the_limit_by_merging_drops_only_the_queued_sett
         8
     );
     assert_eq!(core.account.status().not_synced, 1);
+    worker.stop().await;
 }
 
 #[tokio::test]
@@ -233,12 +240,13 @@ async fn old_removal_markers_are_compacted_when_uploading_and_recent_ones_stay()
         vec![old.clone()],
     );
     api.peer_write(ZONE, "peer", now - 1000, vec![recent.clone()]);
-    let _worker = start(&core, &api);
+    let worker = start(&core, &api);
     set(&core, "preview_appearance", json!("dark"));
     until(&core, |core| api.commits() == 1 && online(core)).await;
     let server = api.zone(ZONE).unwrap().record;
     assert!(!server.contains_key(&old.0));
     assert!(server.contains_key(&recent.0));
+    worker.stop().await;
 }
 
 #[tokio::test]
@@ -256,7 +264,7 @@ async fn a_peer_cannot_grow_a_list_past_the_limit() {
         })
         .collect();
     peer(&api, future(), fields);
-    let _worker = start(&core, &api);
+    let worker = start(&core, &api);
     until(&core, |core| {
         stored(core, "favorite_models")
             .as_array()
@@ -268,6 +276,7 @@ async fn a_peer_cannot_grow_a_list_past_the_limit() {
         stored(&core, "favorite_models").as_array().unwrap().len(),
         MAX_LIST
     );
+    worker.stop().await;
 }
 
 #[tokio::test]
@@ -285,7 +294,7 @@ async fn a_marker_one_device_compacted_is_dropped_by_the_other_not_uploaded_agai
         crate::util::unix_now_ms() - TOMBSTONE_HORIZON_MS - 1,
         vec![old.clone()],
     );
-    let (_wa, _wb) = (start(&a, &api), start(&b, &api));
+    let (wa, wb) = (start(&a, &api), start(&b, &api));
     let holds = |core: &Core| {
         core.store
             .account_record(ZONE)
@@ -305,6 +314,8 @@ async fn a_marker_one_device_compacted_is_dropped_by_the_other_not_uploaded_agai
     assert!(!holds(&b));
     assert_eq!(waiting(&b), 0);
     assert_eq!(api.commits(), 1);
+    wa.stop().await;
+    wb.stop().await;
 }
 
 #[tokio::test]
@@ -313,7 +324,7 @@ async fn a_setting_kept_local_because_it_did_not_fit_is_not_overwritten_by_the_o
     let (a, b) = (on(&dir, "a"), on(&dir, "b"));
     let api = Arc::new(FakeDeviceApi::new());
     set(&a, "branch_name_instructions", json!("short"));
-    let (_wa, _wb) = (start(&a, &api), start(&b, &api));
+    let (wa, wb) = (start(&a, &api), start(&b, &api));
     until(&a, |a| api.commits() == 1 && online(a)).await;
     until(&b, |b| {
         stored(b, "branch_name_instructions") == json!("short") && online(b)
@@ -335,6 +346,8 @@ async fn a_setting_kept_local_because_it_did_not_fit_is_not_overwritten_by_the_o
     nudge(&a, &api, 3).await;
     assert_eq!(stored(&a, "branch_name_instructions"), big);
     assert_eq!(stored(&b, "branch_name_instructions"), json!("short"));
+    wa.stop().await;
+    wb.stop().await;
 }
 
 #[tokio::test]
@@ -353,7 +366,7 @@ async fn a_local_edit_beats_a_remote_stamp_too_far_ahead_instead_of_being_discar
         if edit_first {
             set(&core, "preview_appearance", json!("light"));
         }
-        let _worker = start(&core, &api);
+        let worker = start(&core, &api);
         if !edit_first {
             until(&core, |core| {
                 core.account.status().held_back == 1 && online(core)
@@ -371,5 +384,6 @@ async fn a_local_edit_beats_a_remote_stamp_too_far_ahead_instead_of_being_discar
         );
         assert_eq!(stored(&core, "preview_appearance"), json!("light"));
         assert_eq!(core.account.status().held_back, 0);
+        worker.stop().await;
     }
 }
