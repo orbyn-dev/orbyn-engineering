@@ -1,9 +1,11 @@
 use super::background::Background;
 use super::catalog::{apply_configured_tier, parse_model};
 use super::events::{TurnMapper, plan_content};
+#[cfg(unix)]
+use super::protocol::answer_request;
 use super::protocol::{
-    answer_request, approval_content, approval_response, classify_request, feedback_params,
-    feedback_receipt, is_tool_approval,
+    approval_content, approval_response, classify_request, feedback_params, feedback_receipt,
+    is_tool_approval,
 };
 use super::sandbox::{
     approval_policy, collaboration_mode, sandbox_policy, thread_config, tier_param,

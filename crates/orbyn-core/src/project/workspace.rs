@@ -174,6 +174,16 @@ fn remove_regular_file(path: &Path) -> std::io::Result<()> {
             if let Ok(meta) = std::fs::symlink_metadata(path) {
                 let mut perms = meta.permissions();
                 if perms.readonly() {
+                    // Clearing the read-only attribute widens write access, which clippy warns
+                    // about. The attribute is what refuses the delete where the platform has no
+                    // ignore-readonly disposition: on exFAT `fs::remove_file` returns
+                    // PermissionDenied for a read-only file, and clearing the attribute lets the
+                    // retry below remove it (measured on 1.99.1). NTFS is handled by
+                    // `fs::remove_file` itself from rustc 1.86 (this crate's floor is 1.90);
+                    // 1.85 and earlier refused even there. A sharing violation is Uncategorized
+                    // and does not match the guard. The wider mode outlives the call only when
+                    // the delete below fails, on the file the caller asked to remove.
+                    #[allow(clippy::permissions_set_readonly_false)]
                     perms.set_readonly(false);
                     let _ = std::fs::set_permissions(path, perms);
                 }
@@ -1502,6 +1512,37 @@ mod tests {
             check_target(&path, &escape).await.unwrap(),
             canonicalize(&outside).unwrap()
         );
+    }
+
+    /// The Windows twin of a removal walk over a read-only file: the walk removes the file and
+    /// the folder that holds it.
+    ///
+    /// Windows-only because the fallback in the walk is `#[cfg(windows)]`; on Unix a read-only
+    /// file is deleted when its directory lets the entry be unlinked, so the same test would
+    /// pass for a different reason. From rustc 1.86 `fs::remove_file` deletes a read-only file
+    /// itself and leaves the attribute in place, so this pins the walk's contract rather than
+    /// the fallback's clear; 1.85 and earlier returned `PermissionDenied` for the same call,
+    /// which is what the fallback was written for.
+    #[cfg(windows)]
+    #[test]
+    fn a_read_only_file_is_removed_by_the_walk() {
+        let dir = TempDir::new();
+        let tree = dir.path().join("tree");
+        std::fs::create_dir(&tree).unwrap();
+        let file = tree.join("read-only.txt");
+        std::fs::write(&file, "keep").unwrap();
+        let mut perms = std::fs::metadata(&file).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&file, perms).unwrap();
+        assert!(
+            std::fs::metadata(&file).unwrap().permissions().readonly(),
+            "the fixture must start read-only"
+        );
+
+        remove_path_no_follow(&tree).unwrap();
+
+        assert!(!file.exists(), "the read-only file is gone");
+        assert!(!tree.exists(), "the walk removes the folder too");
     }
 
     /// A fixture can sit under a `TEMP` path whose name holds `&`, which cmd.exe splits a bare
