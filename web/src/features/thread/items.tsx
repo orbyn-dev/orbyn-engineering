@@ -40,7 +40,7 @@ import { useThreadLogs } from "../../product/state/threadLogs";
 import { turnOutcomeText, workSegments } from "./toolCalls";
 import { PlanRow } from "./trail/PlanRow";
 import { TrailRun, trailKeys } from "./trail/ToolTrail";
-import { useThreadOfTimeline } from "./timelineThread";
+import { useThreadOfTimeline, useTimelineRuns } from "./timelineThread";
 import { BotResultRow } from "./crew/BotResultRow";
 import { ClaudeHostActions, useHostFor } from "../enginehost";
 import { isClaudeEngine, useClaudeEnginePath } from "../../product/engines/claudePath";
@@ -481,9 +481,12 @@ function GroupControls({ entries }: { entries: readonly TimelineEntry[] }) {
   const { ids, groups } = useMemo(() => groupIds(entries), [entries]);
   const tools = useMemo(() => foldTools(entries).filter((item): item is ToolItem => item.kind === "tool"), [entries]);
   const runId = tools[0]?.runId ?? null;
+  const contextRuns = useTimelineRuns();
   // The fold's own run says whether its calls are still running; the page's live flag also covers
   // a later run, so it must not decide this. A run with no recorded span has ended.
-  const run = useThreadLogs((state) => (threadId && runId ? (state.logs[threadId]?.runs[runId] ?? null) : null));
+  const storeRun = useThreadLogs((state) => (threadId && runId ? (state.logs[threadId]?.runs[runId] ?? null) : null));
+  const contextRun = runId && contextRuns && Object.hasOwn(contextRuns, runId) ? contextRuns[runId]! : null;
+  const run = contextRun ?? storeRun;
   const live = run !== null && run.endedAt === null;
   const count = useMemo(() => turnOutcomeText(tools, live, run?.outcome === "cancelled"), [tools, live, run?.outcome]);
   if (tools.length === 0) return null;

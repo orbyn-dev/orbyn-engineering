@@ -1,11 +1,12 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import type { EngineModels, EngineStatus, Project } from "../../../api/types";
 import { useModelStore } from "../../../product/state/modelStore";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
+import { toWireGlobalSettings, toWireProjectProfile } from "../home/crewProfileCodec";
 import { buildDefaultProjectProfile, DEFAULT_CREW_GLOBAL, useCrewProfiles } from "../home/crewProfileStore";
 import { auditA11y } from "../shared/a11yAudit.test-support";
 import { CrewSettingsPage } from "./CrewSettingsPage";
@@ -45,10 +46,15 @@ beforeEach(() => {
 });
 
 describe("Settings › Crew (CrewSettingsPage)", () => {
-  it("switches scope between Global defaults, live inherited defaults, and a per-project override, and resets to defaults", async () => {
+  it("switches scope between Global defaults, live inherited defaults, and a per-project override, and persists resets to backend", async () => {
     const user = userEvent.setup();
     const inheritedProfile = buildDefaultProjectProfile("p-web", DEFAULT_CREW_GLOBAL, "ready");
     inheritedProfile.useGlobalDefaults = true;
+    mock.crewChannel.handle(
+      "PUT",
+      "/api/crew/projects/p-web/profile",
+      toWireProjectProfile(inheritedProfile, DEFAULT_CREW_GLOBAL),
+    );
     useCrewProfiles.setState({ projects: { "p-web": inheritedProfile } });
 
     render(<CrewSettingsPage />);
@@ -80,8 +86,52 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     const resetButton = within(scopeBar).getByRole("button", { name: "Reset to global defaults" });
     await user.click(resetButton);
     expect(useCrewProfiles.getState().projects["p-app"]?.useGlobalDefaults).toBe(true);
-    expect(useCrewProfiles.getState().projects["p-app"]?.status).toBe("unconfigured");
     expect(within(scopeBar).queryByRole("button", { name: "Reset to global defaults" })).toBeNull();
+
+    // Verify backend persisted the reset so re-hydrating does not resurrect the old override.
+    await waitFor(async () => {
+      const hydrated = await useCrewProfiles.getState().hydrateProject("p-app");
+      expect(hydrated.useGlobalDefaults).toBe(true);
+    });
+  });
+
+  it("hydrates global settings and project profiles from backend on mount instead of stale local defaults", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    mock.crewChannel.handle("PUT", "/api/crew/settings", {
+      default_thread_mode: "solo",
+      auto_setup_new_projects: false,
+      bot_animations: "full",
+      default_roster: toWireProjectProfile(
+        buildDefaultProjectProfile("p-app", DEFAULT_CREW_GLOBAL, "ready"),
+        DEFAULT_CREW_GLOBAL,
+      ).roster,
+      max_parallel_bots: 5,
+      turn_budget: 60,
+      cleanup_worktrees: false,
+    });
+    mock.crewChannel.handle("PUT", "/api/crew/projects/p-app/profile", {
+      ...toWireProjectProfile(
+        buildDefaultProjectProfile("p-app", DEFAULT_CREW_GLOBAL, "proposed"),
+        DEFAULT_CREW_GLOBAL,
+      ),
+      state: "proposed",
+    });
+
+    render(<CrewSettingsPage />);
+
+    const threadTabs = screen.getByRole("tablist", { name: "Default new thread mode" });
+    await waitFor(() => {
+      expect(within(threadTabs).getByRole("tab", { name: "Solo" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+    });
+    expect(screen.getByRole("switch", { name: "Auto-setup new projects" })).not.toBeChecked();
+    expect(screen.getByText("Proposal ready")).toBeVisible();
+    expect(fetchSpy.mock.calls.some(([url]) => String(url).includes("/api/crew/settings"))).toBe(true);
+    expect(
+      fetchSpy.mock.calls.some(([url]) => String(url).includes("/api/crew/projects/p-app/profile")),
+    ).toBe(true);
   });
 
   it("updates Basics segmented controls and the Auto-setup new projects switch", async () => {
@@ -410,32 +460,46 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     const globalRoles = DEFAULT_CREW_GLOBAL.roles.map((role) =>
       role.id === "review" ? { ...role, enabled: false } : { ...role },
     );
+    const seededGlobal = {
+      ...DEFAULT_CREW_GLOBAL,
+      defaultThreadMode: "team" as const,
+      maxParallelBots: 5,
+      turnLimit: 60,
+      worktreeCleanup: "manual" as const,
+      roles: globalRoles,
+    };
+    const appInitial = {
+      ...buildDefaultProjectProfile("p-app", DEFAULT_CREW_GLOBAL, "unconfigured"),
+      useGlobalDefaults: true,
+      maxParallelBots: 2,
+      turnLimit: 40,
+      worktreeCleanup: "on_archive" as const,
+      defaultThreadMode: null,
+    };
+    const webInitial = {
+      ...buildDefaultProjectProfile("p-web", DEFAULT_CREW_GLOBAL, "unconfigured"),
+      useGlobalDefaults: true,
+      maxParallelBots: 2,
+      turnLimit: 40,
+      worktreeCleanup: "on_archive" as const,
+      defaultThreadMode: null,
+    };
+    mock.crewChannel.handle("PUT", "/api/crew/settings", toWireGlobalSettings(seededGlobal));
+    mock.crewChannel.handle(
+      "PUT",
+      "/api/crew/projects/p-app/profile",
+      toWireProjectProfile(appInitial, seededGlobal),
+    );
+    mock.crewChannel.handle(
+      "PUT",
+      "/api/crew/projects/p-web/profile",
+      toWireProjectProfile(webInitial, seededGlobal),
+    );
     useCrewProfiles.setState({
-      global: {
-        ...DEFAULT_CREW_GLOBAL,
-        defaultThreadMode: "team",
-        maxParallelBots: 5,
-        turnLimit: 60,
-        worktreeCleanup: "manual",
-        roles: globalRoles,
-      },
+      global: seededGlobal,
       projects: {
-        "p-app": {
-          ...buildDefaultProjectProfile("p-app", DEFAULT_CREW_GLOBAL, "unconfigured"),
-          useGlobalDefaults: true,
-          maxParallelBots: 2,
-          turnLimit: 40,
-          worktreeCleanup: "on_archive",
-          defaultThreadMode: null,
-        },
-        "p-web": {
-          ...buildDefaultProjectProfile("p-web", DEFAULT_CREW_GLOBAL, "unconfigured"),
-          useGlobalDefaults: true,
-          maxParallelBots: 2,
-          turnLimit: 40,
-          worktreeCleanup: "on_archive",
-          defaultThreadMode: null,
-        },
+        "p-app": appInitial,
+        "p-web": webInitial,
       },
     });
 

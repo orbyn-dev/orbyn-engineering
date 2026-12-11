@@ -3,7 +3,7 @@ import { Button } from "../../../ui/controls";
 import type { ProjectSetupStatus } from "../../crew";
 import "./crewThread.css";
 
-/** Calm inline prompt shown when Team mode is selected on an unconfigured or stale project profile. */
+/** Calm inline prompt shown when Team mode is selected on a non-ready project profile. */
 export function SetupTeamBanner({
   projectId,
   status,
@@ -15,21 +15,34 @@ export function SetupTeamBanner({
   staleReasons?: readonly string[];
   onRunSoloOnce: () => void;
 }) {
-  if (status !== "unconfigured" && status !== "stale") return null;
+  if (status === "ready") return null;
   const stale = status === "stale";
+  const proposed = status === "proposed";
+  const probing = status === "probing";
+
+  const title = stale
+    ? "Team setup needs attention"
+    : proposed
+      ? "Review proposed team setup"
+      : probing
+        ? "Scanning project for team setup"
+        : "Set up team for this project";
+
   const detail =
     stale && staleReasons && staleReasons.length > 0
       ? staleReasons.join(" · ")
       : stale
         ? "One or more Crew bot providers need attention before delegating."
-        : "Assign your Chief of Staff and specialist bots before running in Team mode.";
+        : proposed
+          ? "Chief of Staff prepared a team proposal. Confirm setup before delegating in Team mode."
+          : probing
+            ? "Detecting installed providers and repository checks. Finish setup or run Solo once."
+            : "Assign your Chief of Staff and specialist bots before running in Team mode.";
 
   return (
     <div className="crew-setup-banner" role="status" aria-label="Set up team">
       <div className="crew-setup-banner-copy">
-        <span className="crew-setup-banner-title">
-          {stale ? "Team setup needs attention" : "Set up team for this project"}
-        </span>
+        <span className="crew-setup-banner-title">{title}</span>
         <span className="crew-setup-banner-sub">{detail}</span>
       </div>
       <div className="crew-setup-banner-acts">
