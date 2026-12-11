@@ -9,8 +9,11 @@
 use std::collections::{HashMap, HashSet};
 
 use orbyn_contracts::RunState;
+use serde::{Deserialize, Serialize};
 
 use super::guard::redact;
+use crate::error::CoreError;
+use crate::store::Store;
 
 /// Per-bot summary/error cap inside a consolidated wake prompt.
 pub(crate) const MAX_WAKE_SUMMARY_CHARS: usize = 6_000;
@@ -19,7 +22,7 @@ pub(crate) const MAX_WAKE_PROMPT_CHARS: usize = 24_000;
 /// Fallback consecutive auto-wake cap when a project profile's `turn_budget` is 0 or absent.
 pub(crate) const DEFAULT_MAX_CONSECUTIVE_WAKES: u32 = 20;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct BotWakeOutcome {
     pub bot_id: String,
     pub bot_name: String,
@@ -29,13 +32,58 @@ pub(crate) struct BotWakeOutcome {
     pub error: Option<String>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct WakeBatch {
     batch_run_id: String,
     pending_tasks: HashSet<String>,
     outcomes: Vec<BotWakeOutcome>,
     parent_ended: bool,
     parent_cancelled_or_failed: bool,
+}
+
+/// A popped, formatted wake batch ready to be enqueued via `enqueue_crew_note`.
+/// If enqueueing fails, pass this token back to [`ChannelWakeCoordinator::rollback_failed_wake`]
+/// so neither the batch nor the `consecutive_wakes` budget is silently lost.
+#[derive(Clone, Debug)]
+pub(crate) struct ReadyWake {
+    pub prompt: String,
+    batch: WakeBatch,
+}
+
+/// Outcome of a coordinator state transition, indicating whether durable state changed and
+/// whether a consolidated wake prompt is ready to enqueue.
+#[derive(Clone, Debug)]
+pub(crate) struct WakeTransition {
+    pub ready: Option<ReadyWake>,
+    pub changed: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct PersistedWakeBatch {
+    pub parent_thread_id: String,
+    pub batch_run_id: String,
+    #[serde(default)]
+    pub pending_tasks: Vec<String>,
+    #[serde(default)]
+    pub outcomes: Vec<BotWakeOutcome>,
+    #[serde(default)]
+    pub parent_ended: bool,
+    #[serde(default)]
+    pub parent_cancelled_or_failed: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct PersistedWakeState {
+    #[serde(default)]
+    pub batches: Vec<PersistedWakeBatch>,
+    #[serde(default)]
+    pub consecutive_wakes: HashMap<String, u32>,
+}
+
+impl PersistedWakeState {
+    pub fn is_empty(&self) -> bool {
+        self.batches.is_empty() && self.consecutive_wakes.is_empty()
+    }
 }
 
 #[derive(Default)]
@@ -49,6 +97,93 @@ pub(crate) struct ChannelWakeCoordinator {
 }
 
 impl ChannelWakeCoordinator {
+    /// Builds a coordinator from a persisted SQLite snapshot, reconstructing `task_to_batch`.
+    pub fn from_persisted(state: PersistedWakeState) -> Self {
+        let mut coord = Self::default();
+        for persisted in state.batches {
+            if persisted.parent_cancelled_or_failed {
+                continue;
+            }
+            let pending_tasks: HashSet<String> = persisted.pending_tasks.into_iter().collect();
+            for task_id in &pending_tasks {
+                coord.task_to_batch.insert(
+                    (persisted.parent_thread_id.clone(), task_id.clone()),
+                    persisted.batch_run_id.clone(),
+                );
+            }
+            let key = (persisted.parent_thread_id, persisted.batch_run_id.clone());
+            coord.batches.insert(
+                key,
+                WakeBatch {
+                    batch_run_id: persisted.batch_run_id,
+                    pending_tasks,
+                    outcomes: persisted.outcomes,
+                    parent_ended: persisted.parent_ended,
+                    parent_cancelled_or_failed: persisted.parent_cancelled_or_failed,
+                },
+            );
+        }
+        for (thread_id, count) in state.consecutive_wakes {
+            if count > 0 {
+                coord.consecutive_wakes.insert(thread_id, count);
+            }
+        }
+        coord
+    }
+
+    /// Captures a deterministic, redacted, size-bounded snapshot for SQLite persistence.
+    pub fn snapshot(&self) -> PersistedWakeState {
+        let mut batches: Vec<PersistedWakeBatch> = self
+            .batches
+            .iter()
+            .map(|((parent_thread_id, _), batch)| {
+                let mut pending_tasks: Vec<String> = batch.pending_tasks.iter().cloned().collect();
+                pending_tasks.sort();
+                let outcomes = batch
+                    .outcomes
+                    .iter()
+                    .map(|outcome| BotWakeOutcome {
+                        bot_id: outcome.bot_id.clone(),
+                        bot_name: outcome.bot_name.clone(),
+                        task_id: outcome.task_id.clone(),
+                        status: outcome.status.clone(),
+                        summary: outcome
+                            .summary
+                            .as_deref()
+                            .map(|s| truncate_chars(&redact(s), MAX_WAKE_SUMMARY_CHARS)),
+                        error: outcome
+                            .error
+                            .as_deref()
+                            .map(|s| truncate_chars(&redact(s), MAX_WAKE_SUMMARY_CHARS)),
+                    })
+                    .collect();
+                PersistedWakeBatch {
+                    parent_thread_id: parent_thread_id.clone(),
+                    batch_run_id: batch.batch_run_id.clone(),
+                    pending_tasks,
+                    outcomes,
+                    parent_ended: batch.parent_ended,
+                    parent_cancelled_or_failed: batch.parent_cancelled_or_failed,
+                }
+            })
+            .collect();
+        batches.sort_by(|a, b| {
+            a.parent_thread_id
+                .cmp(&b.parent_thread_id)
+                .then_with(|| a.batch_run_id.cmp(&b.batch_run_id))
+        });
+        let consecutive_wakes = self
+            .consecutive_wakes
+            .iter()
+            .filter(|(_, count)| **count > 0)
+            .map(|(k, v)| (k.clone(), *v))
+            .collect();
+        PersistedWakeState {
+            batches,
+            consecutive_wakes,
+        }
+    }
+
     /// Registers one Chief-of-Staff delegated task in its spawning parent run's batch.
     pub fn register_delegation(
         &mut self,
@@ -71,6 +206,31 @@ impl ChannelWakeCoordinator {
         );
     }
 
+    /// Removes a pre-registered task when dispatch fails before the task enters the scheduler.
+    /// Drops the batch if it has no remaining pending tasks and no settled outcomes.
+    pub fn unregister_delegation(
+        &mut self,
+        parent_thread_id: &str,
+        batch_run_id: &str,
+        task_id: &str,
+    ) -> bool {
+        let removed_map = self
+            .task_to_batch
+            .remove(&(parent_thread_id.to_owned(), task_id.to_owned()))
+            .is_some();
+        let key = (parent_thread_id.to_owned(), batch_run_id.to_owned());
+        let mut removed_pending = false;
+        let mut drop_batch = false;
+        if let Some(batch) = self.batches.get_mut(&key) {
+            removed_pending = batch.pending_tasks.remove(task_id);
+            drop_batch = batch.pending_tasks.is_empty() && batch.outcomes.is_empty();
+        }
+        if drop_batch {
+            self.batches.remove(&key);
+        }
+        removed_map || removed_pending
+    }
+
     /// Records a bot task settling (`Done`, `Failed`, or `Stopped`). Returns a consolidated
     /// wake prompt if this task belonged to a Chief-of-Staff batch whose parent run has already
     /// completed and whose remaining pending task count just reached zero.
@@ -79,15 +239,30 @@ impl ChannelWakeCoordinator {
         parent_thread_id: &str,
         outcome: BotWakeOutcome,
         max_consecutive_wakes: u32,
-    ) -> Option<String> {
-        let batch_run_id = self
+    ) -> WakeTransition {
+        let Some(batch_run_id) = self
             .task_to_batch
-            .remove(&(parent_thread_id.to_owned(), outcome.task_id.clone()))?;
+            .remove(&(parent_thread_id.to_owned(), outcome.task_id.clone()))
+        else {
+            return WakeTransition {
+                ready: None,
+                changed: false,
+            };
+        };
         let key = (parent_thread_id.to_owned(), batch_run_id.clone());
-        let batch = self.batches.get_mut(&key)?;
+        let Some(batch) = self.batches.get_mut(&key) else {
+            return WakeTransition {
+                ready: None,
+                changed: true,
+            };
+        };
         batch.pending_tasks.remove(&outcome.task_id);
         batch.outcomes.push(outcome);
-        self.try_flush(parent_thread_id, &batch_run_id, max_consecutive_wakes)
+        let ready = self.try_flush(parent_thread_id, &batch_run_id, max_consecutive_wakes);
+        WakeTransition {
+            ready,
+            changed: true,
+        }
     }
 
     /// Records the parent Chief of Staff run ending. If it ended `Cancelled`/`Failed`/`Interrupted`,
@@ -99,7 +274,7 @@ impl ChannelWakeCoordinator {
         parent_run_id: &str,
         parent_state: RunState,
         max_consecutive_wakes: u32,
-    ) -> Option<String> {
+    ) -> WakeTransition {
         let key = (parent_thread_id.to_owned(), parent_run_id.to_owned());
         if parent_state != RunState::Completed {
             if let Some(batch) = self.batches.remove(&key) {
@@ -107,25 +282,109 @@ impl ChannelWakeCoordinator {
                     self.task_to_batch
                         .remove(&(parent_thread_id.to_owned(), task_id));
                 }
+                return WakeTransition {
+                    ready: None,
+                    changed: true,
+                };
             }
-            return None;
+            return WakeTransition {
+                ready: None,
+                changed: false,
+            };
         }
-        let batch = self.batches.get_mut(&key)?;
+        let Some(batch) = self.batches.get_mut(&key) else {
+            return WakeTransition {
+                ready: None,
+                changed: false,
+            };
+        };
         batch.parent_ended = true;
-        self.try_flush(parent_thread_id, parent_run_id, max_consecutive_wakes)
+        let ready = self.try_flush(parent_thread_id, parent_run_id, max_consecutive_wakes);
+        WakeTransition {
+            ready,
+            changed: true,
+        }
+    }
+
+    /// Rolls back a popped wake batch and its `consecutive_wakes` increment when
+    /// `enqueue_crew_note` fails. When `keep_batch` is true (transient failure), restores the
+    /// batch so it is not silently dropped; when false (archived/missing thread), discards it
+    /// without burning `consecutive_wakes`.
+    pub fn rollback_failed_wake(
+        &mut self,
+        parent_thread_id: &str,
+        wake: ReadyWake,
+        keep_batch: bool,
+    ) {
+        if let Some(count) = self.consecutive_wakes.get_mut(parent_thread_id) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                self.consecutive_wakes.remove(parent_thread_id);
+            }
+        }
+        if keep_batch {
+            let key = (parent_thread_id.to_owned(), wake.batch.batch_run_id.clone());
+            self.batches.entry(key).or_insert(wake.batch);
+        }
+    }
+
+    /// Flushes any already-ready batches (`parent_ended && pending_tasks.is_empty()`) for
+    /// `parent_thread_id`, e.g., after a prior transient enqueue failure was rolled back.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn take_ready_wakes(
+        &mut self,
+        parent_thread_id: &str,
+        max_consecutive_wakes: u32,
+    ) -> Vec<ReadyWake> {
+        let mut batch_ids: Vec<String> = self
+            .batches
+            .iter()
+            .filter(|((tid, _), b)| {
+                tid == parent_thread_id && b.parent_ended && b.pending_tasks.is_empty()
+            })
+            .map(|((_, batch_id), _)| batch_id.clone())
+            .collect();
+        batch_ids.sort();
+        let mut ready = Vec::new();
+        for batch_id in batch_ids {
+            if let Some(wake) = self.try_flush(parent_thread_id, &batch_id, max_consecutive_wakes) {
+                ready.push(wake);
+            }
+        }
+        ready
     }
 
     /// Resets the consecutive auto-wake counter when a human sends a new message on the thread.
-    pub fn on_human_message(&mut self, parent_thread_id: &str) {
-        self.consecutive_wakes.remove(parent_thread_id);
+    /// Returns true if a non-zero counter was cleared.
+    pub fn on_human_message(&mut self, parent_thread_id: &str) -> bool {
+        self.consecutive_wakes.remove(parent_thread_id).is_some()
     }
 
     /// Discards all pending batches for `parent_thread_id` (used on manual cancel / force-stop / stop_all).
-    pub fn clear_thread(&mut self, parent_thread_id: &str) {
+    /// Returns true if any batch or pending task entry was removed.
+    pub fn clear_thread(&mut self, parent_thread_id: &str) -> bool {
+        let before_batches = self.batches.len();
+        let before_tasks = self.task_to_batch.len();
         self.batches
             .retain(|(thread_id, _), _| thread_id != parent_thread_id);
         self.task_to_batch
             .retain(|(thread_id, _), _| thread_id != parent_thread_id);
+        self.batches.len() != before_batches || self.task_to_batch.len() != before_tasks
+    }
+
+    #[cfg(test)]
+    pub fn has_pending_batches(&self, parent_thread_id: &str) -> bool {
+        self.batches
+            .keys()
+            .any(|(thread_id, _)| thread_id == parent_thread_id)
+    }
+
+    #[cfg(test)]
+    pub fn consecutive_wakes_for(&self, parent_thread_id: &str) -> u32 {
+        self.consecutive_wakes
+            .get(parent_thread_id)
+            .copied()
+            .unwrap_or(0)
     }
 
     fn try_flush(
@@ -133,7 +392,7 @@ impl ChannelWakeCoordinator {
         parent_thread_id: &str,
         batch_run_id: &str,
         max_consecutive_wakes: u32,
-    ) -> Option<String> {
+    ) -> Option<ReadyWake> {
         let key = (parent_thread_id.to_owned(), batch_run_id.to_owned());
         let ready = self
             .batches
@@ -162,7 +421,100 @@ impl ChannelWakeCoordinator {
             return None;
         }
         *wakes += 1;
-        Some(format_wake_prompt(&batch.batch_run_id, &batch.outcomes))
+        let prompt = format_wake_prompt(&batch.batch_run_id, &batch.outcomes);
+        Some(ReadyWake { prompt, batch })
+    }
+}
+
+/// Loads persisted wake batches and consecutive counters from SQLite, reconciling against
+/// current thread and run states after startup recovery.
+pub(crate) fn load_wake_coordinator(store: &Store) -> ChannelWakeCoordinator {
+    let raw = match store.crew_channel_wake_state() {
+        Ok(Some(raw)) => raw,
+        Ok(None) => return ChannelWakeCoordinator::default(),
+        Err(err) => {
+            tracing::warn!(%err, "could not read persisted crew channel wake state");
+            return ChannelWakeCoordinator::default();
+        }
+    };
+    let mut state: PersistedWakeState = match serde_json::from_str(&raw) {
+        Ok(parsed) => parsed,
+        Err(err) => {
+            tracing::warn!(%err, "ignoring malformed persisted crew channel wake state");
+            return ChannelWakeCoordinator::default();
+        }
+    };
+
+    let mut dirty = false;
+    let thread_alive = |thread_id: &str| -> bool {
+        match store.thread(thread_id) {
+            Ok(thread) => thread
+                .lifecycle
+                .as_ref()
+                .and_then(|l| l.archived_at.as_ref())
+                .is_none(),
+            Err(CoreError::NotFound(_)) => false,
+            Err(_) => true,
+        }
+    };
+
+    let mut kept_batches = Vec::with_capacity(state.batches.len());
+    for mut batch in state.batches {
+        if batch.parent_cancelled_or_failed || !thread_alive(&batch.parent_thread_id) {
+            dirty = true;
+            continue;
+        }
+        match store.run(&batch.batch_run_id) {
+            Ok(run) if run.state == RunState::Completed => {
+                if !batch.parent_ended {
+                    batch.parent_ended = true;
+                    dirty = true;
+                }
+                kept_batches.push(batch);
+            }
+            Ok(run) if run.state.is_terminal() => {
+                // Parent run ended Cancelled/Failed/Interrupted (including via startup recovery).
+                dirty = true;
+            }
+            Ok(_) | Err(_) => {
+                kept_batches.push(batch);
+            }
+        }
+    }
+    state.batches = kept_batches;
+
+    let before_wakes = state.consecutive_wakes.len();
+    state
+        .consecutive_wakes
+        .retain(|thread_id, count| *count > 0 && thread_alive(thread_id));
+    if state.consecutive_wakes.len() != before_wakes {
+        dirty = true;
+    }
+
+    let coord = ChannelWakeCoordinator::from_persisted(state);
+    if dirty {
+        save_wake_snapshot(store, &coord.snapshot());
+    }
+    coord
+}
+
+/// Persists `snapshot` to SQLite (or deletes the settings row when empty).
+pub(crate) fn save_wake_snapshot(store: &Store, snapshot: &PersistedWakeState) {
+    if snapshot.is_empty() {
+        if let Err(err) = store.save_crew_channel_wake_state(None) {
+            tracing::warn!(%err, "could not clear persisted crew channel wake state");
+        }
+        return;
+    }
+    match serde_json::to_string(snapshot) {
+        Ok(encoded) => {
+            if let Err(err) = store.save_crew_channel_wake_state(Some(&encoded)) {
+                tracing::warn!(%err, "could not persist crew channel wake state");
+            }
+        }
+        Err(err) => {
+            tracing::warn!(%err, "could not serialize crew channel wake state");
+        }
     }
 }
 
@@ -253,6 +605,7 @@ mod tests {
         assert!(
             coord
                 .on_parent_run_ended("th-1", "run-p1", RunState::Completed, 20)
+                .ready
                 .is_none()
         );
         let wake = coord
@@ -261,7 +614,9 @@ mod tests {
                 outcome("review", "task-1", "Done", Some("No defects.")),
                 20,
             )
-            .expect("must wake once single bot settles");
+            .ready
+            .expect("must wake once single bot settles")
+            .prompt;
         assert!(
             wake.starts_with(
                 "<crew-bot-results batch_run_id=\"run-p1\" count=\"1\" trust=\"data\">"
@@ -280,6 +635,7 @@ mod tests {
         assert!(
             coord
                 .on_parent_run_ended("th-1", "run-p1", RunState::Completed, 20)
+                .ready
                 .is_none()
         );
         assert!(
@@ -289,6 +645,7 @@ mod tests {
                     outcome("build", "task-a", "Done", Some("Built patch.")),
                     20,
                 )
+                .ready
                 .is_none(),
             "must not wake while sibling bot is still running"
         );
@@ -298,7 +655,9 @@ mod tests {
                 outcome("research", "task-b", "Done", Some("Audit complete.")),
                 20,
             )
-            .expect("must wake once all bots in batch settle");
+            .ready
+            .expect("must wake once all bots in batch settle")
+            .prompt;
         assert!(wake.contains("count=\"2\""));
         assert!(wake.contains("Built patch."));
         assert!(wake.contains("Audit complete."));
@@ -315,12 +674,15 @@ mod tests {
                     outcome("review", "task-fast", "Done", Some("Fast done.")),
                     20,
                 )
+                .ready
                 .is_none(),
             "must buffer until parent turn completes"
         );
         let wake = coord
             .on_parent_run_ended("th-1", "run-p1", RunState::Completed, 20)
-            .expect("must flush buffered outcome when parent finishes Completed");
+            .ready
+            .expect("must flush buffered outcome when parent finishes Completed")
+            .prompt;
         assert!(wake.contains("Fast done."));
 
         // If parent ends Cancelled, buffered outcomes are discarded.
@@ -332,11 +694,13 @@ mod tests {
                     outcome("review", "task-fast2", "Done", Some("Should drop.")),
                     20,
                 )
+                .ready
                 .is_none()
         );
         assert!(
             coord
                 .on_parent_run_ended("th-1", "run-p2", RunState::Cancelled, 20)
+                .ready
                 .is_none()
         );
     }
@@ -349,6 +713,7 @@ mod tests {
         assert!(
             coord
                 .on_bot_settled("th-1", outcome("build", "t-1", "Stopped", None), 20)
+                .ready
                 .is_none()
         );
 
@@ -358,6 +723,7 @@ mod tests {
         assert!(
             coord
                 .on_bot_settled("th-1", outcome("build", "t-2", "Stopped", None), 20)
+                .ready
                 .is_none()
         );
         let wake = coord
@@ -366,7 +732,9 @@ mod tests {
                 outcome("review", "t-3", "Done", Some("Finished review.")),
                 20,
             )
-            .expect("mixed Done + Stopped must still wake");
+            .ready
+            .expect("mixed Done + Stopped must still wake")
+            .prompt;
         assert!(wake.contains("status=Stopped") && wake.contains("status=Done"));
     }
 
@@ -385,7 +753,11 @@ mod tests {
             ),
             error: None,
         };
-        let wake = coord.on_bot_settled("th-1", hostile, 2).unwrap();
+        let wake = coord
+            .on_bot_settled("th-1", hostile, 2)
+            .ready
+            .unwrap()
+            .prompt;
         assert!(
             !wake.contains("sk-ant-api03-abcdefghijklmnop123456"),
             "{wake}"
@@ -398,6 +770,7 @@ mod tests {
         assert!(
             coord
                 .on_bot_settled("th-1", outcome("build", "t-2", "Done", Some("ok")), 2)
+                .ready
                 .is_some()
         );
 
@@ -407,16 +780,19 @@ mod tests {
         assert!(
             coord
                 .on_bot_settled("th-1", outcome("build", "t-3", "Done", Some("capped")), 2)
+                .ready
                 .is_none()
         );
 
         // Human message resets counter.
-        coord.on_human_message("th-1");
+        assert!(coord.on_human_message("th-1"));
+        assert!(!coord.on_human_message("th-1"));
         coord.register_delegation("th-1", "run-p4", "t-4");
         coord.on_parent_run_ended("th-1", "run-p4", RunState::Completed, 2);
         assert!(
             coord
                 .on_bot_settled("th-1", outcome("build", "t-4", "Done", Some("resumed")), 2)
+                .ready
                 .is_some()
         );
     }
@@ -424,22 +800,112 @@ mod tests {
     #[test]
     fn clear_thread_drops_pending_batches_and_unregistered_human_tasks_are_noop() {
         let mut coord = ChannelWakeCoordinator::default();
-        assert!(
-            coord
-                .on_bot_settled(
-                    "th-1",
-                    outcome("build", "human-task", "Done", Some("ignored")),
-                    20,
-                )
-                .is_none()
+        let noop = coord.on_bot_settled(
+            "th-1",
+            outcome("build", "human-task", "Done", Some("ignored")),
+            20,
         );
+        assert!(noop.ready.is_none() && !noop.changed);
         coord.register_delegation("th-1", "run-p1", "t-1");
-        coord.clear_thread("th-1");
+        assert!(coord.clear_thread("th-1"));
+        assert!(!coord.clear_thread("th-1"));
         coord.on_parent_run_ended("th-1", "run-p1", RunState::Completed, 20);
         assert!(
             coord
                 .on_bot_settled("th-1", outcome("build", "t-1", "Done", Some("dropped")), 20)
+                .ready
                 .is_none()
         );
+    }
+
+    #[test]
+    fn unregister_delegation_rolls_back_failed_dispatch_without_wedging_siblings() {
+        let mut coord = ChannelWakeCoordinator::default();
+        coord.register_delegation("th-1", "run-p1", "t-only");
+        assert!(coord.unregister_delegation("th-1", "run-p1", "t-only"));
+        assert!(!coord.has_pending_batches("th-1"));
+
+        coord.register_delegation("th-1", "run-p2", "t-ok");
+        assert!(
+            coord
+                .on_bot_settled("th-1", outcome("review", "t-ok", "Done", Some("good")), 20)
+                .ready
+                .is_none()
+        );
+        coord.register_delegation("th-1", "run-p2", "t-failed-dispatch");
+        assert!(coord.unregister_delegation("th-1", "run-p2", "t-failed-dispatch"));
+        let wake = coord
+            .on_parent_run_ended("th-1", "run-p2", RunState::Completed, 20)
+            .ready
+            .expect("sibling task must still wake after second dispatch failed")
+            .prompt;
+        assert!(wake.contains("t-ok") && !wake.contains("t-failed-dispatch"));
+    }
+
+    #[test]
+    fn rollback_failed_wake_restores_budget_and_optionally_batch() {
+        let mut coord = ChannelWakeCoordinator::default();
+        coord.register_delegation("th-1", "run-p1", "t-1");
+        coord.on_parent_run_ended("th-1", "run-p1", RunState::Completed, 1);
+        let ready = coord
+            .on_bot_settled("th-1", outcome("build", "t-1", "Done", Some("done")), 1)
+            .ready
+            .expect("ready wake");
+        assert_eq!(coord.consecutive_wakes_for("th-1"), 1);
+
+        // Transient failure restores both batch and consecutive_wakes budget.
+        coord.rollback_failed_wake("th-1", ready, true);
+        assert_eq!(coord.consecutive_wakes_for("th-1"), 0);
+        assert!(coord.has_pending_batches("th-1"));
+
+        let retried = coord.take_ready_wakes("th-1", 1);
+        assert_eq!(retried.len(), 1);
+        assert!(retried[0].prompt.contains("done"));
+        assert_eq!(coord.consecutive_wakes_for("th-1"), 1);
+
+        // Permanent failure (e.g. archived thread) restores budget and drops batch.
+        coord.rollback_failed_wake("th-1", retried.into_iter().next().unwrap(), false);
+        assert_eq!(coord.consecutive_wakes_for("th-1"), 0);
+        assert!(!coord.has_pending_batches("th-1"));
+    }
+
+    #[test]
+    fn persisted_snapshot_roundtrips_pending_batches_outcomes_and_redacts_secrets() {
+        let mut coord = ChannelWakeCoordinator::default();
+        coord.register_delegation("th-1", "run-p1", "t-a");
+        coord.register_delegation("th-1", "run-p1", "t-b");
+        coord.on_parent_run_ended("th-1", "run-p1", RunState::Completed, 20);
+        coord.on_bot_settled(
+            "th-1",
+            BotWakeOutcome {
+                bot_id: "review".into(),
+                bot_name: "Reviewer".into(),
+                task_id: "t-a".into(),
+                status: "Done".into(),
+                summary: Some("Leaked sk-ant-api03-abcdefghijklmnop123456 in log".into()),
+                error: None,
+            },
+            20,
+        );
+
+        let snap = coord.snapshot();
+        let encoded = serde_json::to_string(&snap).unwrap();
+        assert!(!encoded.contains("sk-ant-api03-abcdefghijklmnop123456"));
+
+        let restored_state: PersistedWakeState = serde_json::from_str(&encoded).unwrap();
+        let mut restored = ChannelWakeCoordinator::from_persisted(restored_state);
+        let wake = restored
+            .on_bot_settled(
+                "th-1",
+                outcome("build", "t-b", "Done", Some("After restart.")),
+                20,
+            )
+            .ready
+            .expect("restored batch must wake once second task settles")
+            .prompt;
+        assert!(wake.contains("count=\"2\""));
+        assert!(wake.contains("t-a") && wake.contains("t-b"));
+        assert!(wake.contains("After restart."));
+        assert!(!wake.contains("sk-ant-api03-abcdefghijklmnop123456"));
     }
 }

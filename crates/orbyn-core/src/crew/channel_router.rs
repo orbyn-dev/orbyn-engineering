@@ -12,7 +12,7 @@
 //!   surfaced only via per-thread `DelegatedBotSummary` records + SSE broadcasts.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use orbyn_contracts::{
     BotDrainSnapshot, BotQueueItem, BotSessionState, BotToolCallKind, BotToolCallSummary,
@@ -195,11 +195,14 @@ fn is_builder_writer(cfg: &CrewBotConfig) -> bool {
     cfg.role == CrewBotRole::Builder || cfg.worktree_isolated
 }
 
+type StopAllHook = Arc<dyn Fn(&str) + Send + Sync>;
+
 /// Owner of Region B (`ThreadChannelState`), deterministic-first routing, and `IndependentReviewGate`.
 pub struct ThreadChannelService {
     threads: Mutex<HashMap<String, ThreadChannelRecord>>,
     scheduler: Arc<BotDrainScheduler>,
     events: broadcast::Sender<ThreadChannelEvent>,
+    on_stop_all: OnceLock<StopAllHook>,
 }
 
 impl ThreadChannelService {
@@ -209,7 +212,14 @@ impl ThreadChannelService {
             threads: Mutex::new(HashMap::new()),
             scheduler,
             events,
+            on_stop_all: OnceLock::new(),
         }
+    }
+
+    /// Registers a callback fired whenever [`Self::stop_all`] stops a thread (used by `Core` to
+    /// clear pending Chief-of-Staff auto-wake batches for that thread).
+    pub(crate) fn set_on_stop_all(&self, hook: StopAllHook) {
+        let _ = self.on_stop_all.set(hook);
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<ThreadChannelEvent> {
@@ -988,6 +998,36 @@ impl ThreadChannelService {
         origin: DelegationOrigin,
         batch_run_id: Option<String>,
     ) -> Result<(String, BotDrainSnapshot, Vec<DelegatedBotSummary>)> {
+        let task_id = format!("task-{}", new_id());
+        self.dispatch_bot_delegation_with_task_id(
+            thread_id,
+            profile,
+            cfg,
+            prompt,
+            owned_paths,
+            depth,
+            origin,
+            batch_run_id,
+            task_id,
+        )
+    }
+
+    /// Enqueues a bot delegation using a caller-generated `task_id` so callers such as
+    /// `crew_delegate_tool` can register the task in `ChannelWakeCoordinator` before the task
+    /// becomes visible to `BotDrainScheduler`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn dispatch_bot_delegation_with_task_id(
+        &self,
+        thread_id: &str,
+        profile: &ProjectCrewProfile,
+        cfg: &CrewBotConfig,
+        prompt: &str,
+        owned_paths: Vec<String>,
+        depth: u8,
+        origin: DelegationOrigin,
+        batch_run_id: Option<String>,
+        task_id: String,
+    ) -> Result<(String, BotDrainSnapshot, Vec<DelegatedBotSummary>)> {
         if depth > CREW_MAX_DEPTH {
             return Err(CoreError::Invalid(format!(
                 "StrictDepthOne: cannot dispatch delegation at depth {depth} (max_depth = {CREW_MAX_DEPTH})"
@@ -1002,7 +1042,6 @@ impl ThreadChannelService {
             )));
         }
 
-        let task_id = format!("task-{}", new_id());
         let is_writer =
             cfg.worktree_isolated || (cfg.role == CrewBotRole::Builder && !owned_paths.is_empty());
 
@@ -1288,6 +1327,9 @@ impl ThreadChannelService {
             rec.sorted_bots()
         };
         self.emit(thread_id, ThreadChannelState::Idle, bots);
+        if let Some(hook) = self.on_stop_all.get() {
+            hook(thread_id);
+        }
         ThreadChannelState::Idle
     }
 }

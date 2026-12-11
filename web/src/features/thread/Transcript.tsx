@@ -15,6 +15,7 @@ import { arrangeTimeline, entryForMessage, entryIndexOf, firstUnread, runningToo
 import { registerTranscript } from "./transcriptRegistry";
 import { registerTimelineScroll, runIdOf } from "../codemode";
 import { OpenStateScope } from "../../ui/openState";
+import { isCrewWakePrompt } from "../../product/timeline/botResult";
 import { isBareCompactPrompt } from "../../product/timeline/compaction";
 import { isUnmanaged } from "../../product/engines/unmanaged";
 import { engineById, useWorkspace } from "../../product/state/workspace";
@@ -45,12 +46,7 @@ const turnPromptsCache = new WeakMap<readonly ThreadItem[], MinimapItem[]>();
 const indexByKeyCache = new WeakMap<readonly TimelineEntry[], Map<string, number>>();
 const entryKeysCache = new WeakMap<readonly TimelineEntry[], string[]>();
 
-const CREW_WAKE_PROMPT_RE = /^\s*<crew-bot-results\b[^>]*\btrust="data"[^>]*>/i;
-
-/** True when `text` is an internal Chief-of-Staff auto-wake note rather than a human turn. */
-export function isCrewWakePrompt(text: string): boolean {
-  return CREW_WAKE_PROMPT_RE.test(text);
-}
+export { isCrewWakePrompt };
 
 function isOmittedInternalPrompt(item: ThreadItem): boolean {
   if (item.kind !== "message" || item.role !== "user") return false;

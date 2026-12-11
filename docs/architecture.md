@@ -2845,16 +2845,23 @@ Solo-mode threads, non-Ready profiles, Crew worker threads, and Orbyn/Crew MCP
 tools are unaffected.
 
 When Chief of Staff delegates one or more channel bots via `crew_delegate` during a
-parent turn (`DelegationOrigin::ChiefOfStaff`), `ChannelWakeCoordinator` buffers
-settled outcomes (`Done`, `Failed`, `Stopped`) by `(parent_thread_id, batch_run_id)`.
-Once the parent turn completes `Completed` and every bot in that batch settles
-(unless all were manually `Stopped`, the parent was cancelled/failed, or the
+parent turn (`DelegationOrigin::ChiefOfStaff`), `ChannelWakeCoordinator` registers
+each task before enqueuing it in `BotDrainScheduler`, buffers settled outcomes
+(`Done`, `Failed`, `Stopped`, using the finished run's assistant reply from
+`Store::run_assistant_reply` rather than whole-thread `recovery_handoff`) by
+`(parent_thread_id, batch_run_id)`, and persists active pending batches and
+`consecutive_wakes` counters in SQLite (`settings["crew_channel_wake_state"]`) across
+restarts. Once the parent turn completes `Completed` and every bot in that batch
+settles (unless all were manually `Stopped`, the parent was cancelled/failed, or the
 project's consecutive auto-wake cap `turn_budget` is reached), the core enqueues
 one consolidated `crew_note` wake turn wrapped in
 `<crew-bot-results batch_run_id="…" count="…" trust="data">…</crew-bot-results>`
-(redacted, closing-tag escaped, bounded to 24,000 chars). Human `@mention` and
-drawer replies (`DelegationOrigin::Human`) never auto-wake the parent, and parent
-`cancel` / `force_stop` clears pending wake batches.
+(redacted, closing-tag escaped, bounded to 24,000 chars); Team-mode channel parent
+`crew_note` runs are `judged_by_work`, while human turns on the same thread still owe
+a reply and reset `consecutive_wakes` on `admit`, `enqueue`, and `steer`. Human
+`@mention` and drawer replies (`DelegationOrigin::Human`) never auto-wake the parent,
+and parent `cancel`, `force_stop`, and `ThreadChannelService::stop_all` clear pending
+wake batches.
 
 For active `crew_delegate` channel bots, Autopilot (`review_channel_bot`) enforces
 hard rules (`N1`–`N7`) and explicit `owned_paths` write leases fail-closed on

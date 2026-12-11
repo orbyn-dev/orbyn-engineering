@@ -76,7 +76,10 @@ pub(crate) fn tool_specs_for_thread(include_legacy_route: bool) -> Vec<Value> {
             "description": "Preview, Chief of Staff / Task Lead: primary tool to delegate tasks directly to a \
                 configured Project Crew bot in this project (use this instead of built-in engine subagents \
                 or legacy `crew_route`). `bot` is the bot id or name. `prompt` is the clear task brief. \
-                `owned_paths` is an optional list of relative path prefixes/globs for parallel write-lease scoping.",
+                `owned_paths` is an optional list of relative path prefixes/globs for parallel write-lease scoping. \
+                Returns immediately; Orbyn automatically wakes Chief of Staff in a follow-up turn with \
+                `<crew-bot-results>` once all bots delegated in the turn settle — end your turn cleanly \
+                instead of polling with `orbyn_thread_wait`.",
             "inputSchema": {
                 "type": "object",
                 "additionalProperties": false,
