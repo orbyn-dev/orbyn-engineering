@@ -764,6 +764,42 @@ async fn a_second_review_that_agrees_confirms_a_finding() {
     }
 }
 
+/// #1864: a lane run's cost is read from the usage its stored result carries, so the second blind lane's cost
+/// can be stated from the record instead of assumed absent. The numbers here are a fake engine's; a real engine
+/// is what reports real tokens, and `tokens_reported` keeps a test's numbers from passing for a measurement.
+#[tokio::test]
+async fn the_second_blind_lane_reports_the_cost_its_runs_recorded() {
+    let (w, subject, second) = second_review(6).await;
+    let stored = w
+        .core
+        .store
+        .crew_results(&second)
+        .unwrap()
+        .pop()
+        .expect("the second review stores its result");
+    let status = w.status(&subject);
+    let cost = &status["cost"]["second_lane"];
+    assert_eq!(cost["runs"], 1, "{status}");
+    assert_eq!(cost["turns"], json!(stored.usage.turns));
+    assert_eq!(cost["minutes"], json!(stored.usage.minutes));
+    assert_eq!(cost["tokens_in"], json!(stored.usage.tokens_in));
+    assert_eq!(cost["tokens_out"], json!(stored.usage.tokens_out));
+    assert_eq!(
+        cost["tokens_reported"],
+        json!(stored.usage.tokens_in.is_some() || stored.usage.tokens_out.is_some()),
+        "{status}"
+    );
+    assert!(
+        cost["turns"].as_u64().is_some_and(|turns| turns >= 1),
+        "a lane run spends at least one turn: {status}"
+    );
+    // The run's own row carries the same numbers, and the lane that filed the finding has its cost too.
+    let row = &status["second_reviews"][0]["cost"];
+    assert_eq!(row["turns"], cost["turns"], "{status}");
+    let lane = lane_row(&status, "correctness");
+    assert_eq!(lane["rounds"][0]["cost"]["runs"], json!(1), "{status}");
+}
+
 #[tokio::test]
 async fn a_second_review_elsewhere_leaves_the_finding_unconfirmed() {
     let (w, subject, _) = second_review(50).await;

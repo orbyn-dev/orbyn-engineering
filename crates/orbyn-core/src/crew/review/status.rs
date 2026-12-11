@@ -37,6 +37,53 @@ impl FindingStatus {
     }
 }
 
+/// What a review run spent, read from the usage its own stored result carries (`crew::settle` writes it from the
+/// run's worker thread): turns, wall-clock minutes and the tokens the engine itself reported.
+///
+/// A fake engine reports no tokens, so `tokens_reported` stays false and a test's number cannot pass for a
+/// measurement. `None` is never a zero: a run that has not ended, or an engine that reports nothing, says nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct LaneCost {
+    runs: u64,
+    turns: Option<u64>,
+    minutes: Option<u64>,
+    tokens_in: Option<u64>,
+    tokens_out: Option<u64>,
+}
+
+impl LaneCost {
+    fn add(&mut self, cost: Self) {
+        self.runs = self.runs.saturating_add(cost.runs);
+        for (into, from) in [
+            (&mut self.turns, cost.turns),
+            (&mut self.minutes, cost.minutes),
+            (&mut self.tokens_in, cost.tokens_in),
+            (&mut self.tokens_out, cost.tokens_out),
+        ] {
+            if let Some(value) = from {
+                *into = Some(into.unwrap_or(0).saturating_add(value));
+            }
+        }
+    }
+
+    /// Whether any run in the total was told a token count by its engine. Only then is a token total a
+    /// measurement rather than a test's stand-in.
+    fn tokens_reported(self) -> bool {
+        self.tokens_in.is_some() || self.tokens_out.is_some()
+    }
+
+    fn value(self) -> Value {
+        json!({
+            "runs": self.runs,
+            "turns": self.turns,
+            "minutes": self.minutes,
+            "tokens_in": self.tokens_in,
+            "tokens_out": self.tokens_out,
+            "tokens_reported": self.tokens_reported(),
+        })
+    }
+}
+
 /// The standing of a finding of `fingerprint` filed in `round`, given the fingerprints each finished round of
 /// its lane reported, oldest first. A round that did not finish counts for nothing.
 pub fn status_of(rounds: &[(u32, Vec<String>)], round: u32, fingerprint: &str) -> FindingStatus {
@@ -65,6 +112,25 @@ pub fn status_of(rounds: &[(u32, Vec<String>)], round: u32, fingerprint: &str) -
 }
 
 impl Core {
+    /// What one review run spent, as the result it stored records it. A run that has not ended yet, or whose
+    /// engine reports no usage, has nothing to state: the fields stay null rather than zero.
+    fn spent_on_review(&self, task_id: &str) -> Result<LaneCost, CrewError> {
+        let mut results = self.store.crew_results(task_id).map_err(internal)?;
+        let Some(result) = results.pop() else {
+            return Ok(LaneCost {
+                runs: 1,
+                ..LaneCost::default()
+            });
+        };
+        Ok(LaneCost {
+            runs: 1,
+            turns: result.usage.turns,
+            minutes: result.usage.minutes,
+            tokens_in: result.usage.tokens_in,
+            tokens_out: result.usage.tokens_out,
+        })
+    }
+
     pub(super) fn crew_status_tool(
         &self,
         binding: &McpBinding,
@@ -123,6 +189,9 @@ impl Core {
         let mut lanes: BTreeMap<String, Vec<Value>> = BTreeMap::new();
         let mut finished: BTreeMap<String, Vec<(u32, Vec<String>)>> = BTreeMap::new();
         let mut seconds = Vec::new();
+        // What the lanes cost, per run and in total, and what only the second blind lane cost (#1864).
+        let mut lane_cost = LaneCost::default();
+        let mut second_cost = LaneCost::default();
         for review in &reviews {
             let state = self
                 .store
@@ -137,15 +206,23 @@ impl Core {
                 {
                     continue;
                 }
+                let cost = self.spent_on_review(&review.task_id)?;
+                second_cost.add(cost);
                 seconds.push(json!({
                     "finding": review.check_of, "lane": review.lane, "task": review.task_id, "state": state,
+                    "cost": cost.value(),
                 }));
                 continue;
             }
             let cancelled_added = is_cancelled_added(&review.task_id);
+            let cost = self.spent_on_review(&review.task_id)?;
+            if !cancelled_added {
+                lane_cost.add(cost);
+            }
             lanes.entry(review.lane.clone()).or_default().push(json!({
                 "round": review.round, "task": review.task_id, "state": state, "commit": review.commit,
                 "cancelled_added": cancelled_added,
+                "cost": cost.value(),
                 "same_engine_as_author": self.store.crew_run(&review.task_id).map_err(internal)?
                     .is_some_and(|r| r.worker_thread_id.is_some())
                     && self.store.crew_route_decisions(&review.task_id).map_err(internal)?
@@ -316,6 +393,7 @@ impl Core {
             "findings": shown,
             "blocked": blocked,
             "controls": controls,
+            "cost": { "lanes": lane_cost.value(), "second_lane": second_cost.value() },
         }))
     }
 }

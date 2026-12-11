@@ -634,7 +634,10 @@ stay in the [review README](../crates/orbyn-core/src/crew/review/README.md#decis
   Unblocked by #436.
 - **The second blind review lane costs a whole lane run — accepted.** A finding without a repro is checked by an independent
   run on another vendor, and a cheaper check anchored on the claim would break that independence. The cost is unmeasured
-  because it needs real engine runs; only fake engines are tested here. Unblocked by a real-lane measurement.
+  because it needs real engine runs; only fake engines are tested here. What a lane run spent is recorded, not guessed: its
+  result carries the turns, minutes and the tokens the engine reported, and `crew_review_status` reports that per run and
+  totals the second blind lane under `cost` (`tokens_reported` says whether an engine reported a count). Unblocked by a
+  real-lane measurement.
 - **A finding outside the reviewed task's own scope — closed.** A fix inherits the reviewed task's checks and writes only the
   finding's file. A finding outside the task's own `file_scope` checks now sends no fix brief; the lead is told a person must
   authorise a new task (`a_fix_outside_the_tasks_scope_checks_is_refused`). Check-defining manifests, tests, CI, rule files and
