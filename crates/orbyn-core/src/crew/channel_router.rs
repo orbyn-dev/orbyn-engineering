@@ -17,9 +17,9 @@ use std::sync::{Arc, Mutex};
 use orbyn_contracts::{
     BotDrainSnapshot, BotQueueItem, BotSessionState, BotToolCallKind, BotToolCallSummary,
     CREW_MAX_DEPTH, CrewBotConfig, CrewBotRole, CrewGlobalSettings, CrewThreadMode,
-    DelegatedBotSummary, ProjectCrewProfile, ProjectCrewProfileState, ThreadBotsResponse,
-    ThreadChannelEvent, ThreadChannelState, ThreadPostDecision, ThreadPostRequest,
-    ThreadRouteTarget,
+    DelegatedBotSummary, DelegationOrigin, ProjectCrewProfile, ProjectCrewProfileState,
+    ThreadBotsResponse, ThreadChannelEvent, ThreadChannelState, ThreadPostDecision,
+    ThreadPostRequest, ThreadRouteTarget,
 };
 use tokio::sync::broadcast;
 
@@ -44,6 +44,10 @@ pub enum ReviewVerdict {
 struct TrackedTask {
     task_id: String,
     bot_id: String,
+    #[allow(dead_code)]
+    origin: DelegationOrigin,
+    #[allow(dead_code)]
+    batch_run_id: Option<String>,
     is_builder_root: bool,
     paused: bool,
     reported: bool,
@@ -658,6 +662,8 @@ impl ThreadChannelService {
             rec.tasks.push(TrackedTask {
                 task_id: task_id.clone(),
                 bot_id: cfg.id.clone(),
+                origin: DelegationOrigin::Human,
+                batch_run_id: None,
                 is_builder_root: builder_root,
                 paused: false,
                 reported: false,
@@ -701,6 +707,8 @@ impl ThreadChannelService {
             worktree_path: None,
             is_writer: cfg.worktree_isolated,
             depth: 0,
+            origin: DelegationOrigin::Human,
+            batch_run_id: None,
             provider: Some(cfg.provider.clone()),
             model: Some(cfg.model.clone()),
             effort: Some(cfg.effort),
@@ -956,6 +964,30 @@ impl ThreadChannelService {
         owned_paths: Vec<String>,
         depth: u8,
     ) -> Result<(String, BotDrainSnapshot, Vec<DelegatedBotSummary>)> {
+        self.dispatch_bot_delegation_with_origin(
+            thread_id,
+            profile,
+            cfg,
+            prompt,
+            owned_paths,
+            depth,
+            DelegationOrigin::ChiefOfStaff,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn dispatch_bot_delegation_with_origin(
+        &self,
+        thread_id: &str,
+        profile: &ProjectCrewProfile,
+        cfg: &CrewBotConfig,
+        prompt: &str,
+        owned_paths: Vec<String>,
+        depth: u8,
+        origin: DelegationOrigin,
+        batch_run_id: Option<String>,
+    ) -> Result<(String, BotDrainSnapshot, Vec<DelegatedBotSummary>)> {
         if depth > CREW_MAX_DEPTH {
             return Err(CoreError::Invalid(format!(
                 "StrictDepthOne: cannot dispatch delegation at depth {depth} (max_depth = {CREW_MAX_DEPTH})"
@@ -990,6 +1022,8 @@ impl ThreadChannelService {
                 worktree_path: None,
                 is_writer,
                 depth,
+                origin: origin.clone(),
+                batch_run_id: batch_run_id.clone(),
                 provider: Some(cfg.provider.clone()),
                 model: Some(cfg.model.clone()),
                 effort: Some(cfg.effort),
@@ -1000,6 +1034,8 @@ impl ThreadChannelService {
             rec.tasks.push(TrackedTask {
                 task_id: task_id.clone(),
                 bot_id: cfg.id.clone(),
+                origin,
+                batch_run_id,
                 is_builder_root: builder_root,
                 paused: false,
                 reported: false,
@@ -1883,5 +1919,83 @@ mod tests {
             assert!(svc.active_bots(&th).is_empty());
             assert!(sched.snapshot(&th, "builder").is_none());
         }
+    }
+
+    #[test]
+    fn delegation_origin_and_batch_id_distinguish_human_mentions_cos_and_sub_bots() {
+        let sched = Arc::new(BotDrainScheduler::new());
+        let svc = ThreadChannelService::new(sched.clone());
+        let profile = ready_profile();
+        let global = CrewGlobalSettings::default();
+        let builder = profile.roster.iter().find(|b| b.id == "builder").unwrap();
+        let reviewer = profile.roster.iter().find(|b| b.id == "reviewer").unwrap();
+
+        svc.post("th-orig", &post_req("@builder fix"), &profile, &global)
+            .unwrap();
+        let mut drawer = post_req("check diff");
+        drawer.target_bot_id = Some("reviewer".to_owned());
+        svc.post("th-orig", &drawer, &profile, &global).unwrap();
+
+        let builder_items = sched.queued_items("th-orig", "builder");
+        assert_eq!(builder_items.len(), 1);
+        assert_eq!(builder_items[0].origin, DelegationOrigin::Human);
+        assert_eq!(builder_items[0].batch_run_id, None);
+
+        let reviewer_items = sched.queued_items("th-orig", "reviewer");
+        assert_eq!(reviewer_items.len(), 1);
+        assert_eq!(reviewer_items[0].origin, DelegationOrigin::Human);
+        assert_eq!(reviewer_items[0].batch_run_id, None);
+
+        svc.dispatch_bot_delegation_with_origin(
+            "th-cos-orig",
+            &profile,
+            builder,
+            "implement feature",
+            vec!["src/**".to_owned()],
+            0,
+            DelegationOrigin::ChiefOfStaff,
+            Some("run-parent-1".to_owned()),
+        )
+        .unwrap();
+        let cos_items = sched.queued_items("th-cos-orig", "builder");
+        assert_eq!(cos_items.len(), 1);
+        assert_eq!(cos_items[0].origin, DelegationOrigin::ChiefOfStaff);
+        assert_eq!(cos_items[0].batch_run_id.as_deref(), Some("run-parent-1"));
+
+        svc.dispatch_bot_delegation_with_origin(
+            "th-cos-orig",
+            &profile,
+            reviewer,
+            "verify patch",
+            Vec::new(),
+            1,
+            DelegationOrigin::Bot {
+                bot_id: "builder".to_owned(),
+            },
+            None,
+        )
+        .unwrap();
+        let sub_items = sched.queued_items("th-cos-orig", "reviewer");
+        assert_eq!(sub_items.len(), 1);
+        assert_eq!(
+            sub_items[0].origin,
+            DelegationOrigin::Bot {
+                bot_id: "builder".to_owned()
+            }
+        );
+        assert_eq!(sub_items[0].batch_run_id, None);
+
+        let legacy_json = serde_json::json!({
+            "task_id": "t-legacy",
+            "thread_id": "th-legacy",
+            "project_id": "p-1",
+            "bot_id": "builder",
+            "prompt": "old task",
+            "cursor": 0,
+            "enqueued_at": "2026-12-01T00:00:00Z"
+        });
+        let decoded: BotQueueItem = serde_json::from_value(legacy_json).unwrap();
+        assert_eq!(decoded.origin, DelegationOrigin::Human);
+        assert_eq!(decoded.batch_run_id, None);
     }
 }

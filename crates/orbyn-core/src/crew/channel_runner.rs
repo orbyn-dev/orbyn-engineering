@@ -13,8 +13,8 @@ use std::sync::Arc;
 
 use orbyn_contracts::{
     AgUiEvent, BotSessionState, CREW_MAX_DEPTH, CrewBotConfig, CrewBotRole, CrewGlobalSettings,
-    CrewThreadMode, DelegateTask, EngineStatus, ModelSelection, PermissionMode, ProjectCrewProfile,
-    ProjectCrewProfileState, RunState, Thread, ThreadUsage, UpdateThread,
+    CrewThreadMode, DelegateTask, DelegationOrigin, EngineStatus, ModelSelection, PermissionMode,
+    ProjectCrewProfile, ProjectCrewProfileState, RunState, Thread, ThreadUsage, UpdateThread,
 };
 use serde_json::{Value, json};
 
@@ -43,6 +43,10 @@ pub(crate) struct ActiveChannelBotRun {
     pub role: CrewBotRole,
     pub task_id: String,
     pub depth: u8,
+    #[allow(dead_code)]
+    pub origin: DelegationOrigin,
+    #[allow(dead_code)]
+    pub batch_run_id: Option<String>,
     pub worktree: Option<String>,
     #[allow(dead_code)]
     pub owned_paths: Vec<String>,
@@ -680,6 +684,8 @@ impl Core {
                 role: bot_cfg.role,
                 task_id: item.task_id.clone(),
                 depth: item.depth,
+                origin: item.origin.clone(),
+                batch_run_id: item.batch_run_id.clone(),
                 worktree: worktree_path.clone(),
                 owned_paths: item.owned_paths.clone(),
                 waiting_approval: false,
@@ -1405,16 +1411,26 @@ impl Core {
         self.check_bot_provider_available(&bot_cfg.name, &bot_cfg.provider, &statuses)
             .map_err(invalid)?;
 
+        let (origin, batch_run_id) = match caller_bot_id {
+            Some(bot_id) => (DelegationOrigin::Bot { bot_id }, None),
+            None => (
+                DelegationOrigin::ChiefOfStaff,
+                Some(binding.scope.run_id.clone()),
+            ),
+        };
+
         self.runs.ensure_crew_bound(self);
         let (task_id, snap, _) = self
             .crew_channels
-            .dispatch_bot_delegation(
+            .dispatch_bot_delegation_with_origin(
                 &target_parent_thread_id,
                 &profile,
                 bot_cfg,
                 prompt,
                 owned_paths,
                 next_depth,
+                origin,
+                batch_run_id,
             )
             .map_err(|e| invalid(e.public_message()))?;
         self.kick_channel_drain(thread.project_id.clone());

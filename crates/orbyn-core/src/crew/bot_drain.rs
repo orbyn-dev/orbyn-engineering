@@ -831,6 +831,8 @@ mod tests {
             worktree_path: worktree_path.map(str::to_owned),
             is_writer,
             depth: 0,
+            origin: orbyn_contracts::DelegationOrigin::Human,
+            batch_run_id: None,
             provider: None,
             model: None,
             effort: None,
