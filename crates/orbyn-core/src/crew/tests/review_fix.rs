@@ -592,6 +592,12 @@ async fn a_flag_that_was_there_at_the_start_refuses_admission() {
             answer.to_string().contains("flags that hide changes"),
             "{answer}"
         );
+        // Flags are the checkout's own and it says so; a Git that did not answer is refused in its
+        // own words, never as flags the checkout does not have.
+        assert!(
+            !answer.to_string().contains("could not be read"),
+            "the checkout has flags, so the refusal names them: {answer}"
+        );
     }
 }
 

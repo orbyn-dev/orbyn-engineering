@@ -2067,7 +2067,10 @@ than 20,000 entries, counted through every level and not counting the folder its
   it. A status gives up after 20 seconds, at most two run at once per project, and a snapshot keeps at most 50,000 paths. A folder is opened without following a link and checked again after its entries are read; the entries themselves are still read by path, so a swap and undo between the two checks is narrowed, not closed. A tree read
   with nothing kept waits 400 ms for Git, then answers with `changes: "pending"` and no letters,
   and `data_changed` follows when they land. `changes` is `unavailable` outside Git or when Git
-  failed. The worktree list is kept 10 seconds and shown for at most 60; a listing never waits
+  failed, and a read that failed is logged with the worktree and the reason, so a tree without
+  letters is never mistaken for a worktree without changes. A test build gives both waits ten
+  minutes instead, because a test calls the core directly and shares the machine with the rest of
+  the suite; the production 20 seconds and 400 ms are pinned at compile time. The worktree list is kept 10 seconds and shown for at most 60; a listing never waits
   for a status, so a summary not read yet is `null`.
 - **Read-only worktrees** are marked `read_only` with a reason: `missing` (the folder is gone
   or Git calls it prunable; its tree is `404`), `locked` (`git worktree lock`) or `other_session`

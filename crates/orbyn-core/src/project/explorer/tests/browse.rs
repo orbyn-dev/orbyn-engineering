@@ -1,5 +1,19 @@
 use super::*;
 
+/// The tree a read answered with, checked to have landed. A status read that gave up — its deadline
+/// expired, or Git refused — leaves a tree with its files and no letters, which is not the same
+/// answer as "this file did not change"; asserting on the letters alone would blame the cache rules
+/// for a read that failed. The message names what happened instead.
+fn landed(tree: orbyn_contracts::ExplorerTree) -> orbyn_contracts::ExplorerTree {
+    assert_eq!(
+        tree.changes,
+        ExplorerChanges::Ready,
+        "the status read did not answer, so this tree carries no letters: {:?}",
+        tree.changes
+    );
+    tree
+}
+
 #[tokio::test]
 async fn change_letters_ignored_files_and_folders_come_from_one_status() {
     let dir = TempDir::new();
@@ -128,37 +142,42 @@ async fn a_repeat_read_is_kept_until_it_is_dropped_or_forced() {
     let (project, root) = project(&core, &dir, "app").await;
     let id = main_id(&core, &project).await;
     let letter = |tree: &orbyn_contracts::ExplorerTree| entry(&tree.entries, "a.txt").change;
-    let first = core
-        .explorer_tree(&project.id, &id, "", "", true)
-        .await
-        .unwrap();
+    let first = landed(
+        core.explorer_tree(&project.id, &id, "", "", true)
+            .await
+            .unwrap(),
+    );
     assert_eq!(letter(&first), None);
     write(&root.join("a.txt"), "edited\n");
     // Within its fresh time the kept status answers, so the new edit is not there yet.
-    let kept = core
-        .explorer_tree(&project.id, &id, "", "", false)
-        .await
-        .unwrap();
+    let kept = landed(
+        core.explorer_tree(&project.id, &id, "", "", false)
+            .await
+            .unwrap(),
+    );
     assert_eq!(letter(&kept), None);
     // A refresh the person pressed reads now.
-    let forced = core
-        .explorer_tree(&project.id, &id, "", "", true)
-        .await
-        .unwrap();
+    let forced = landed(
+        core.explorer_tree(&project.id, &id, "", "", true)
+            .await
+            .unwrap(),
+    );
     assert_eq!(letter(&forced), Some(ExplorerChange::Modified));
     write(&root.join("a.txt"), "one\n");
     core.explorer.changed(&project.id);
-    let dropped = core
-        .explorer_tree(&project.id, &id, "", "", false)
-        .await
-        .unwrap();
+    let dropped = landed(
+        core.explorer_tree(&project.id, &id, "", "", false)
+            .await
+            .unwrap(),
+    );
     assert_eq!(letter(&dropped), None);
     write(&root.join("a.txt"), "again\n");
     core.explorer.invalidate();
-    let silent = core
-        .explorer_tree(&project.id, &id, "", "", false)
-        .await
-        .unwrap();
+    let silent = landed(
+        core.explorer_tree(&project.id, &id, "", "", false)
+            .await
+            .unwrap(),
+    );
     assert_eq!(letter(&silent), Some(ExplorerChange::Modified));
 }
 
@@ -307,20 +326,22 @@ async fn a_status_past_its_maximum_age_is_never_shown() {
     let (project, root) = project(&core, &dir, "app").await;
     let id = main_id(&core, &project).await;
     let letter = |tree: &orbyn_contracts::ExplorerTree| entry(&tree.entries, "a.txt").change;
-    let first = core
-        .explorer_tree(&project.id, &id, "", "", true)
-        .await
-        .unwrap();
+    let first = landed(
+        core.explorer_tree(&project.id, &id, "", "", true)
+            .await
+            .unwrap(),
+    );
     assert_eq!(letter(&first), None);
     write(&root.join("a.txt"), "edited\n");
     core.explorer
         .statuses
         .age_all(STATUS_MAX_AGE + Duration::from_secs(1));
     // Too old to show: this call waits for a new read instead of answering with it.
-    let tree = core
-        .explorer_tree(&project.id, &id, "", "", false)
-        .await
-        .unwrap();
+    let tree = landed(
+        core.explorer_tree(&project.id, &id, "", "", false)
+            .await
+            .unwrap(),
+    );
     assert_eq!(letter(&tree), Some(ExplorerChange::Modified));
 }
 

@@ -35,17 +35,38 @@ pub(super) struct Inherited {
 }
 
 /// A status that has not answered by now is given up on; its process is killed when
-/// the read is dropped.
+/// the read is dropped. Twenty seconds is the explorer's own rule (docs/architecture.md).
+#[cfg(not(test))]
 pub(super) const DEADLINE: Duration = Duration::from_secs(20);
 
-/// Runs `read`, giving up after `limit`.
+/// The same deadline in a test build. A test calls the core directly, on a machine shared with
+/// other work, and this suite runs its tests in parallel: a box slow enough to take the suite a
+/// hundred times its idle time also takes the three `git` spawns under one status past twenty
+/// seconds, and a deadline these tests never exercise would decide them. A Git that hangs still
+/// fails, by name and with the deadline that expired. Production keeps its twenty seconds, and the
+/// pin below fails the build if that changes (#1351's test clock, tdd 3.7).
+#[cfg(test)]
+pub(super) const DEADLINE: Duration = Duration::from_secs(10 * 60);
+
+/// Production's 20 seconds are part of the explorer's rule and a test build cannot see them, so
+/// this pins them at compile time: a change fails the build instead of slipping through.
+#[cfg(not(test))]
+const _: () = {
+    assert!(DEADLINE.as_secs() == 20);
+};
+
+/// Runs `read`, giving up after `limit`. A read that gave up is not an empty answer: the error
+/// says which deadline expired and how long it waited, so a caller reporting "no changes" cannot
+/// stand for a status that never answered.
 pub(super) async fn bounded<T>(
     limit: Duration,
     read: impl std::future::Future<Output = Result<T>>,
 ) -> Result<T> {
-    tokio::time::timeout(limit, read)
-        .await
-        .unwrap_or_else(|_| Err(CoreError::Git("Git took too long to answer.".into())))
+    tokio::time::timeout(limit, read).await.unwrap_or_else(|_| {
+        Err(CoreError::Git(format!(
+            "Git took too long to answer: no answer within {limit:?}."
+        )))
+    })
 }
 
 /// Reads the status of the worktree at `root` through the shared Git runner. Status
@@ -258,7 +279,13 @@ mod tests {
             Ok(())
         })
         .await;
-        assert!(matches!(hung, Err(CoreError::Git(_))));
+        let Err(CoreError::Git(text)) = &hung else {
+            panic!("a read that gave up is an error: {hung:?}");
+        };
+        assert!(
+            text.contains("no answer within 30ms"),
+            "the error names the deadline that expired, so it cannot be read as an empty answer: {text}"
+        );
         assert_eq!(
             bounded(Duration::from_secs(5), async { Ok(7) })
                 .await

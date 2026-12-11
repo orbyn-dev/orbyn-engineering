@@ -539,13 +539,21 @@ pub(super) async fn changed(site: &Site<'_>) -> Result<Vec<String>, CoreError> {
         }
         _ => return Err(CoreError::Git("Git info/attributes overrides must be absent or an empty readable regular file for Crew checks.".into())),
     }
-    // A flagged entry can hide a tracked edit, including when the flag predates this task.
+    // A flagged entry can hide a tracked edit, including when the flag predates this task. A Git that
+    // cannot list the index is its own refusal, never "no flags": the two are different failures and
+    // the sentence a person reads has to say which one happened.
     match super::index_flags::flagged(site.worktree).await {
-        Some(flags) if flags.is_empty() => {}
-        _ => {
+        Ok(flags) if flags.is_empty() => {}
+        Ok(_) => {
             return Err(CoreError::Git(
-                "The checkout has an unreadable index or flags that hide changes.".into(),
+                "The checkout has index flags that hide changes.".into(),
             ));
+        }
+        Err(error) => {
+            return Err(CoreError::Git(format!(
+                "The checkout's git index could not be read ({}).",
+                error.public_message()
+            )));
         }
     }
     let base = site.base.unwrap_or("HEAD");
