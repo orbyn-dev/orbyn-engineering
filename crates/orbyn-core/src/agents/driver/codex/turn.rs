@@ -7,7 +7,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::background::{Background, FOLLOW_UP_GRACE, idle_limit, limit};
 use super::events::{TurnMapper, parse_goal};
-use super::protocol::{answer_request, is_missing_thread, read_app};
+use super::protocol::{answer_request, is_invalid_encrypted_content, is_missing_thread, read_app};
 use super::sandbox::{
     CONNECTOR_NOTE, approval_policy, collaboration_mode, sandbox_policy, thread_config, tier_param,
 };
@@ -38,14 +38,16 @@ pub(super) async fn run_protocol(
         Err(error) => {
             let outcome = if cancel.is_cancelled() {
                 EngineOutcome::Cancelled
-            } else if matches!(error, CoreError::SessionLost) {
+            } else if matches!(error, CoreError::SessionLost)
+                || (spec.resume.is_some() && is_invalid_encrypted_content(&error.to_string()))
+            {
                 EngineOutcome::SessionLost
             } else {
                 let status = tokio::time::timeout(EXIT_WAIT, process.child.wait()).await;
                 let exited = status.ok().and_then(Result::ok);
                 match exited {
                     Some(status) => {
-                        EngineOutcome::Failed(exit_message(Some(status), &process.stderr).await)
+                        exit_outcome(Some(status), &process.stderr, spec.resume.is_some()).await
                     }
                     None => EngineOutcome::Failed(crate::agents::driver::diagnostics::outward(
                         &error.to_string(),
@@ -59,7 +61,7 @@ pub(super) async fn run_protocol(
     if let Some(turn) = &turn_id {
         let _ = events.send(EngineEvent::Turn(turn.clone())).await;
     }
-    let mut mapper = TurnMapper::new(session.clone());
+    let mut mapper = TurnMapper::new(session.clone()).with_resumed(spec.resume.is_some());
     if let Some(turn) = &turn_id {
         mapper.set_turn(turn);
     }
@@ -140,7 +142,7 @@ pub(super) async fn run_protocol(
                     if let Some(outcome) = held.take() {
                         break outcome;
                     }
-                    break EngineOutcome::Failed(exit_message(status, &process.stderr).await);
+                    break exit_outcome(status, &process.stderr, spec.resume.is_some()).await;
                 };
                 match message {
                     Inbound::Notification { method, params } => {
@@ -245,6 +247,20 @@ pub(super) fn started_turn(session: &str, params: &Value) -> Option<String> {
 
 const EXIT_WAIT: Duration = Duration::from_secs(2);
 
+pub(super) async fn exit_outcome(
+    status: Option<std::process::ExitStatus>,
+    stderr: &crate::agents::driver::pipes::StderrTail,
+    resumed: bool,
+) -> EngineOutcome {
+    if resumed {
+        stderr.drained().await;
+        if is_invalid_encrypted_content(&stderr.text()) {
+            return EngineOutcome::SessionLost;
+        }
+    }
+    EngineOutcome::Failed(exit_message(status, stderr).await)
+}
+
 async fn sleep_until(deadline: Option<tokio::time::Instant>) {
     match deadline {
         Some(deadline) => tokio::time::sleep_until(deadline).await,
@@ -346,13 +362,17 @@ async fn open_turn(
     // At the library, the model often answers that it has no file tools. Starting
     // here loads the checkout's `.codex` config, which folder trust already gates.
     let mut params = thread_params(spec, sandbox);
-    // The same thread takes a new model: a resume carries it, and the history stays.
+    // `RunManager` rotates Codex sessions when the resolved model changes so encrypted
+    // reasoning items are not replayed across incompatible models.
     let thread = match &spec.resume {
         Some(session) => {
             params["threadId"] = json!(session);
             match rpc.call("thread/resume", params, CALL_TIMEOUT).await {
                 Ok(thread) => thread,
-                Err(error) if is_missing_thread(&error.to_string()) => {
+                Err(error)
+                    if is_missing_thread(&error.to_string())
+                        || is_invalid_encrypted_content(&error.to_string()) =>
+                {
                     return Err(CoreError::SessionLost);
                 }
                 Err(error) => return Err(error),

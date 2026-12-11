@@ -4,6 +4,7 @@ use orbyn_contracts::{AgUiEvent, ThreadGoal, ThreadUsage};
 use serde_json::{Value, json};
 
 use super::limits::spent_window_reset;
+use super::protocol::{is_invalid_encrypted_content, is_unresumable_error_value};
 use super::text;
 use crate::agents::driver::{
     EngineEvent, EngineOutcome, ItemRecord, diagnostics, diff_activity, proposed_plan_events,
@@ -38,6 +39,8 @@ pub(super) struct TurnMapper {
     turn: Option<String>,
     /// Whether `context.compacted` has already been emitted for the current compaction/turn.
     compacted_emitted: bool,
+    resumed: bool,
+    last_error_unresumable: bool,
 }
 
 impl TurnMapper {
@@ -51,7 +54,14 @@ impl TurnMapper {
             limit_reset: None,
             turn: None,
             compacted_emitted: false,
+            resumed: false,
+            last_error_unresumable: false,
         }
+    }
+
+    pub(super) fn with_resumed(mut self, resumed: bool) -> Self {
+        self.resumed = resumed;
+        self
     }
 
     /// Records the turn started for the person's prompt.
@@ -146,7 +156,7 @@ impl TurnMapper {
                     step.events.push(
                         AgUiEvent::Custom {
                             name: "engine.retrying".into(),
-                            value: json!({ "message": message }),
+                            value: json!({ "message": diagnostics::outward(&message) }),
                         }
                         .into(),
                     );
@@ -159,6 +169,9 @@ impl TurnMapper {
                         step.events.push(EngineEvent::Limited {
                             resets_at: said.or(self.limit_reset),
                         });
+                    }
+                    if params.get("error").is_some_and(is_unresumable_error_value) {
+                        self.last_error_unresumable = true;
                     }
                     self.last_error = Some(message);
                 }
@@ -223,14 +236,21 @@ impl TurnMapper {
                 step.outcome = Some(match turn.get("status").and_then(Value::as_str) {
                     Some("completed") => EngineOutcome::Completed,
                     Some("interrupted") => EngineOutcome::Cancelled,
-                    _ => EngineOutcome::Failed(diagnostics::outward(
-                        &turn
+                    _ => {
+                        let unresumable = std::mem::take(&mut self.last_error_unresumable)
+                            || turn.get("error").is_some_and(is_unresumable_error_value);
+                        let message = turn
                             .pointer("/error/message")
                             .and_then(Value::as_str)
                             .map(str::to_owned)
                             .or_else(|| self.last_error.take())
-                            .unwrap_or_else(|| "Codex failed the turn.".to_owned()),
-                    )),
+                            .unwrap_or_else(|| "Codex failed the turn.".to_owned());
+                        if self.resumed && (unresumable || is_invalid_encrypted_content(&message)) {
+                            EngineOutcome::SessionLost
+                        } else {
+                            EngineOutcome::Failed(diagnostics::outward(&message))
+                        }
+                    }
                 });
             }
             _ => tracing::trace!(%method, "ignored Codex notification"),

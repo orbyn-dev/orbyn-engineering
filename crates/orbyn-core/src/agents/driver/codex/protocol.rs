@@ -125,6 +125,19 @@ pub(super) fn is_missing_thread(message: &str) -> bool {
     lower.contains("no rollout") || lower.contains("not found") || lower.contains("no thread")
 }
 
+/// True when Codex rejects encrypted reasoning items carried by a resumed session
+/// (for example after a model, endpoint, or credential mismatch).
+pub(crate) fn is_invalid_encrypted_content(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    lower.contains("invalid_encrypted_content")
+        || lower.contains("encrypted content for item")
+        || lower.contains("could not be decrypted or parsed")
+}
+
+pub(super) fn is_unresumable_error_value(value: &Value) -> bool {
+    is_invalid_encrypted_content(&value.to_string())
+}
+
 fn parse_questions(params: &Value) -> Vec<Question> {
     let items = params.get("questions").and_then(Value::as_array);
     items

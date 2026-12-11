@@ -1,6 +1,13 @@
 use super::*;
 use orbyn_contracts::ThreadUsage;
 
+struct StartedRun {
+    handle: RunHandle,
+    events: mpsc::Receiver<EngineEvent>,
+    is_compact: bool,
+    codex_resumed: bool,
+}
+
 impl RunManager {
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn attempt(
@@ -34,17 +41,34 @@ impl RunManager {
             .start(thread, scope, message, run_dir, token, &stops.cancel, retry)
             .await
         {
-            Ok(Some((handle, events, is_compact))) => {
-                self.pump(
-                    thread,
-                    scope,
-                    handle,
-                    events,
-                    stops,
-                    expects_reply,
-                    is_compact,
-                )
-                .await
+            Ok(Some(started)) => {
+                let outcome = self
+                    .pump(
+                        thread,
+                        scope,
+                        started.handle,
+                        started.events,
+                        stops,
+                        expects_reply,
+                        started.is_compact,
+                    )
+                    .await;
+                if !retry && started.codex_resumed {
+                    let is_encrypted_error = match &outcome {
+                        EngineOutcome::Failed(msg) => {
+                            crate::agents::driver::codex::is_invalid_encrypted_content(msg)
+                        }
+                        EngineOutcome::FailedWith(crate::agents::driver::Failure {
+                            message,
+                            ..
+                        }) => crate::agents::driver::codex::is_invalid_encrypted_content(message),
+                        _ => false,
+                    };
+                    if is_encrypted_error {
+                        return EngineOutcome::SessionLost;
+                    }
+                }
+                outcome
             }
             Ok(None) => EngineOutcome::Cancelled,
             Err(CoreError::RunClosed | CoreError::StaleOwner) => EngineOutcome::Cancelled,
@@ -63,7 +87,7 @@ impl RunManager {
         token: &mut Option<String>,
         cancel: &CancellationToken,
         retry: bool,
-    ) -> Result<Option<(RunHandle, mpsc::Receiver<EngineEvent>, bool)>> {
+    ) -> Result<Option<StartedRun>> {
         if !retry {
             self.store.mark_starting(&scope.run_id)?;
         }
@@ -106,6 +130,38 @@ impl RunManager {
         let mut warm = self.engines.take_warm(&thread.id).filter(|entry| {
             entry.engine == thread.engine && previous.as_deref() == Some(entry.after_run.as_str())
         });
+        let kind = RunKind::parse(&prompt);
+        let chosen = self
+            .selection_for_run(thread, driver.as_ref(), &scope.run_id)
+            .await?;
+        if cancel.is_cancelled() {
+            return Ok(None);
+        }
+        let mut handoff = self.store.run_handoff(&scope.run_id)?;
+        let mut resume = self.store.run_engine_session(&scope.run_id)?;
+        if !retry
+            && kind == RunKind::Turn
+            && driver.family() == "codex"
+            && resume.is_some()
+            && let Some(previous_model) = self.store.last_session_model(&thread.id)?
+            && selection::explicit_model(previous_model.as_deref())
+                != selection::explicit_model(chosen.model.as_deref())
+            && self.store.run_owns_engine(&scope.run_id)?
+        {
+            let rotated = self.reset_session_with_handoff(
+                thread,
+                &scope.run_id,
+                "engine.session_rotated",
+                json!({
+                    "reason": "model_changed",
+                    "from": previous_model,
+                    "to": chosen.model,
+                }),
+            )?;
+            warm = None;
+            resume = None;
+            handoff = Some(rotated);
+        }
         let mcp_url = if descriptor.capabilities.mcp {
             let binding = McpBinding {
                 scope: scope.clone(),
@@ -138,8 +194,6 @@ impl RunManager {
             return Ok(None);
         }
         let (revision, dirty) = self.workspace.identity().await?;
-        let handoff = self.store.run_handoff(&scope.run_id)?;
-        let resume = self.store.run_engine_session(&scope.run_id)?;
         let native = descriptor.tier == EngineTier::Native;
         let (mut start, mut at_checkout) =
             engine_start(driver.as_ref(), native, &root, &checkout, resume.as_deref());
@@ -186,7 +240,6 @@ impl RunManager {
         // The engine reads an attached text file itself, so it is given a masked copy in the run's
         // own folder; the person's file stays as uploaded (docs/attachments-transcripts.md).
         let files = self.masked_attachment_copies(&thread.project_id, &files, run_dir)?;
-        let kind = RunKind::parse(&prompt);
         let crew = self.crew.get().and_then(std::sync::Weak::upgrade);
         let crew_coordinator = if kind == RunKind::Turn {
             crew.as_ref()
@@ -240,9 +293,6 @@ impl RunManager {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .insert(scope.run_id.clone(), sent);
         }
-        let chosen = self
-            .selection_for_run(thread, driver.as_ref(), &scope.run_id)
-            .await?;
         match &kind {
             RunKind::Goal(GoalAction::Set(objective)) => self.store.set_goal(
                 &thread.id,
@@ -272,6 +322,7 @@ impl RunManager {
             return Ok(None);
         }
         let is_compact = sent_kind == RunKind::Compact;
+        let codex_resumed = driver.family() == "codex" && resume.is_some();
         let spec = RunSpec {
             run_id: scope.run_id.clone(),
             thread_id: thread.id.clone(),
@@ -301,18 +352,32 @@ impl RunManager {
         let matches = warm.as_mut().is_some_and(|process| {
             key.as_deref() == Some(process.key.as_str()) && process.is_alive()
         });
-        let handle = match warm {
+        let started = match warm {
             Some(process) if matches => {
                 self.store.note_thread_event(
                     &thread.id,
                     "engine.warm",
                     json!({ "adopted": true }),
                 )?;
-                driver.adopt_run(spec, sender, process).await?
+                driver.adopt_run(spec, sender, process).await
             }
             unused => {
                 drop(unused);
-                driver.start_run(spec, sender).await?
+                driver.start_run(spec, sender).await
+            }
+        };
+        let handle = match started {
+            Ok(handle) => handle,
+            Err(error) => {
+                if !retry
+                    && codex_resumed
+                    && crate::agents::driver::codex::is_invalid_encrypted_content(
+                        &error.to_string(),
+                    )
+                {
+                    return Err(CoreError::SessionLost);
+                }
+                return Err(error);
             }
         };
         self.store
@@ -331,7 +396,12 @@ impl RunManager {
         {
             core.accept_worker_held(&thread.id, held);
         }
-        Ok(Some((handle, receiver, is_compact)))
+        Ok(Some(StartedRun {
+            handle,
+            events: receiver,
+            is_compact,
+            codex_resumed,
+        }))
     }
 
     /// The selection this run goes out with, checked against the engine's current
