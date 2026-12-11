@@ -48,7 +48,21 @@ export function botStatusLabelOf(bot: Pick<DelegatedBotSummary, "state" | "statu
   }
 }
 
-export function botPillToneOf(state: BotSessionState): "default" | "warn" | "idle" {
+export function isDelegatedBotLive(bot: Pick<DelegatedBotSummary, "bot_id" | "state">): boolean {
+  if (bot.bot_id === "chief") return false;
+  return (
+    bot.state === "queued"
+    || bot.state === "acquiring"
+    || bot.state === "executing"
+    || bot.state === "compacting"
+  );
+}
+
+export function botPillToneOf(
+  state: BotSessionState,
+  lastError?: string | null,
+): "default" | "warn" | "idle" | "err" {
+  if (lastError && lastError.trim().length > 0) return "err";
   if (state === "paused") return "warn";
   if (state === "dormant" || state === "queued" || state === "retired") return "idle";
   return "default";

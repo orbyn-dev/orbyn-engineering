@@ -29,14 +29,16 @@ export function ThreadDelegationCard({
         const role = botFaceRoleOf(bot.role, bot.bot_id);
         const state = botFaceStateOf(bot.state);
         const statusLabel = botStatusLabelOf(bot);
-        const tone = botPillToneOf(bot.state);
+        const tone = botPillToneOf(bot.state, bot.last_error);
         const pillClass =
-          tone === "warn"
-            ? "crew-fpill crew-fpill-warn crew-fpill-end"
-            : tone === "idle"
-              ? "crew-fpill crew-fpill-idle crew-fpill-end"
-              : "crew-fpill crew-fpill-end";
-        const worktree = worktreeByBotId?.[bot.bot_id] ?? null;
+          tone === "err"
+            ? "crew-fpill crew-fpill-err crew-fpill-end"
+            : tone === "warn"
+              ? "crew-fpill crew-fpill-warn crew-fpill-end"
+              : tone === "idle"
+                ? "crew-fpill crew-fpill-idle crew-fpill-end"
+                : "crew-fpill crew-fpill-end";
+        const worktree = worktreeByBotId?.[bot.bot_id] ?? bot.worktree ?? null;
         return (
           <button
             key={bot.bot_id}
