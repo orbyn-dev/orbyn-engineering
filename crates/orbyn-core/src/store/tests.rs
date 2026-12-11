@@ -1302,3 +1302,19 @@ fn thread_cumulative_tokens_aggregates_per_engine_without_double_counting_codex(
         })
     );
 }
+
+#[test]
+fn last_session_model_resets_at_session_restarted_boundary() {
+    let f = fixture();
+    f.store
+        .note_thread_event(&f.thread, "engine.selection", json!({ "model": "gpt-5" }))
+        .unwrap();
+    assert_eq!(
+        f.store.last_session_model(&f.thread).unwrap(),
+        Some(Some("gpt-5".to_owned()))
+    );
+    f.store
+        .note_thread_event(&f.thread, "engine.session_restarted", json!({}))
+        .unwrap();
+    assert_eq!(f.store.last_session_model(&f.thread).unwrap(), None);
+}

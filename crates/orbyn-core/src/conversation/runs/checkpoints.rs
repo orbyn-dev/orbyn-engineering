@@ -205,11 +205,23 @@ impl RunManager {
             .await
     }
 
-    fn recover_session(&self, thread: &Thread, run: &str) -> Result<()> {
+    pub(super) fn reset_session_with_handoff(
+        &self,
+        thread: &Thread,
+        run: &str,
+        event_name: &str,
+        payload: Value,
+    ) -> Result<String> {
         let handoff = self.store.recovery_handoff(&thread.id)?;
         self.store.set_run_handoff(run, &handoff)?;
         self.store
-            .note_thread_event(&thread.id, "engine.session_lost", json!({}))
+            .note_thread_event(&thread.id, event_name, payload)?;
+        Ok(handoff)
+    }
+
+    fn recover_session(&self, thread: &Thread, run: &str) -> Result<()> {
+        self.reset_session_with_handoff(thread, run, "engine.session_lost", json!({}))?;
+        Ok(())
     }
 }
 

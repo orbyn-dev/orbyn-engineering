@@ -509,6 +509,34 @@ impl Store {
         })
     }
 
+    /// Effective model recorded when the thread's current engine session last started.
+    /// Returns `None` when no `engine.selection` has been logged since the last session boundary.
+    pub(crate) fn last_session_model(&self, thread_id: &str) -> Result<Option<Option<String>>> {
+        let row: Option<(String, Option<String>)> = self
+            .reader()
+            .query_row(
+                "SELECT json_extract(event, '$.name'), json_extract(event, '$.value.model')
+                 FROM thread_events
+                 WHERE thread_id = ?1
+                   AND json_extract(event, '$.name') IN (
+                       'engine.selection',
+                       'engine.switched',
+                       'engine.session_lost',
+                       'engine.session_rotated',
+                       'engine.session_restarted'
+                   )
+                 ORDER BY seq DESC
+                 LIMIT 1",
+                [thread_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        Ok(match row {
+            Some((name, model)) if name == "engine.selection" => Some(model),
+            _ => None,
+        })
+    }
+
     /// The run on `thread` that started last before `run`.
     pub(crate) fn previous_run(&self, thread: &str, run: &str) -> Result<Option<String>> {
         Ok(self
