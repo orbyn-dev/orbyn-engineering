@@ -277,13 +277,14 @@ impl ApprovalGate {
     /// precedes the effect. The future can be dropped safely: an abandoned
     /// approval expires rather than staying pending.
     pub async fn request(&self, scope: &RunScope, ask: ActionAsk) -> Verdict {
-        self.request_with_wait_observer(scope, ask, |_| {}).await
+        self.request_with_wait(scope, ask, |_| {}).await
     }
 
-    /// Like [`request`](Self::request), invoking `on_wait(true)` ONLY when the action actually
-    /// blocks waiting on a human approval row and `on_wait(false)` as soon as that wait ends
-    /// (including on cancellation or drop). Auto-approved / auto-denied actions never call `on_wait`.
-    pub async fn request_with_wait_observer<F>(
+    /// Like [`request`](Self::request), invoking `on_wait(true)` only when a durable
+    /// pending approval row is actually created for a person, and `on_wait(false)`
+    /// immediately once that wait ends (resolved, timed out, expired, or dropped).
+    /// Immediately allowed or denied requests never invoke `on_wait`.
+    pub async fn request_with_wait<F>(
         &self,
         scope: &RunScope,
         ask: ActionAsk,
@@ -507,17 +508,12 @@ impl ApprovalGate {
             decision,
             via: current_via(),
         })?;
-        struct WaitObserverGuard<'a, F: Fn(bool)>(&'a F);
-        impl<F: Fn(bool)> Drop for WaitObserverGuard<'_, F> {
-            fn drop(&mut self) {
-                (self.0)(false);
-            }
-        }
         on_wait(true);
-        let _wait_guard = WaitObserverGuard(on_wait);
+        let _wait_notify = WaitNotifyGuard { on_wait };
         let outcome = tokio::time::timeout(self.timeout, receiver).await;
         drop(_wait_guard);
         pending.settled = true;
+        drop(_wait_notify);
         let state = match outcome {
             Ok(Ok(state)) => state,
             // Timeout, or a waiter dropped by shutdown: the store decides what stands.
@@ -740,6 +736,17 @@ impl Drop for WaitingGuard<'_> {
                 waiting.remove(&self.run);
             }
         }
+    }
+}
+
+/// Calls `on_wait(false)` when a held approval wait ends, even on timeout or cancellation.
+struct WaitNotifyGuard<'a, F: Fn(bool)> {
+    on_wait: &'a F,
+}
+
+impl<F: Fn(bool)> Drop for WaitNotifyGuard<'_, F> {
+    fn drop(&mut self) {
+        (self.on_wait)(false);
     }
 }
 
@@ -1410,5 +1417,49 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[tokio::test]
+    async fn request_with_wait_only_notifies_when_a_human_approval_is_held() {
+        let mut f = fixture();
+        let gate = Arc::new(ApprovalGate::new(f.store.clone(), Duration::from_secs(5)));
+        let transitions = Arc::new(Mutex::new(Vec::<bool>::new()));
+
+        // FullAccess auto-approve must never pulse waiting.
+        f.scope.mode = PermissionMode::FullAccess;
+        let seen = transitions.clone();
+        let verdict = gate
+            .request_with_wait(&f.scope, ask(), move |w| seen.lock().unwrap().push(w))
+            .await;
+        assert_eq!(verdict, Verdict::Allow);
+        assert!(transitions.lock().unwrap().is_empty());
+
+        // Policy deny must never pulse waiting.
+        f.scope.mode = PermissionMode::Supervised;
+        rule(&f.store, PolicyEffect::Deny);
+        let seen = transitions.clone();
+        let verdict = gate
+            .request_with_wait(&f.scope, ask(), move |w| seen.lock().unwrap().push(w))
+            .await;
+        assert!(matches!(verdict, Verdict::Deny(_)));
+        assert!(transitions.lock().unwrap().is_empty());
+
+        // A genuinely held human approval pulses true on queue and false immediately on decide.
+        let f2 = fixture();
+        let gate2 = Arc::new(ApprovalGate::new(f2.store.clone(), Duration::from_secs(5)));
+        let transitions2 = Arc::new(Mutex::new(Vec::<bool>::new()));
+        let seen2 = transitions2.clone();
+        let gate_task = gate2.clone();
+        let scope_task = f2.scope.clone();
+        let waiting = tokio::spawn(async move {
+            gate_task
+                .request_with_wait(&scope_task, ask(), move |w| seen2.lock().unwrap().push(w))
+                .await
+        });
+        let approval = next_pending(&f2.store, &f2.scope.thread_id).await;
+        assert_eq!(*transitions2.lock().unwrap(), vec![true]);
+        gate2.decide(&approval.id, true, false, "person").unwrap();
+        assert_eq!(waiting.await.unwrap(), Verdict::Allow);
+        assert_eq!(*transitions2.lock().unwrap(), vec![true, false]);
     }
 }

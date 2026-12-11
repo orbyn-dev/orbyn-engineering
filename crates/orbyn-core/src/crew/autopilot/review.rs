@@ -213,18 +213,10 @@ impl Core {
         scope: &RunScope,
         ask: &ActionAsk,
     ) -> Option<Review> {
-        if ask.kind != ActionKind::Tool || !self.crew_enabled() {
+        if !matches!(ask.kind, ActionKind::Tool | ActionKind::Network) || !self.crew_enabled() {
             return None;
         }
-        let tool_name = ask
-            .detail
-            .get("tool")
-            .and_then(Value::as_str)
-            .unwrap_or(&ask.target)
-            .trim();
-        if !is_internal_subagent_tool(tool_name) {
-            return None;
-        }
+        let tool_name = detect_internal_subagent_tool(ask)?;
         let thread = self.store.thread(&scope.thread_id).ok()?;
         if thread
             .lifecycle
@@ -1145,22 +1137,168 @@ fn channel_write_in_lease(
     true
 }
 
+fn is_exempt_mcp_or_crew_tool(tool: &str) -> bool {
+    let lower = tool.trim().to_ascii_lowercase();
+    lower.starts_with("mcp__")
+        || lower.starts_with("orbyn_")
+        || lower.starts_with("crew_")
+        || lower.contains("crew_delegate")
+}
+
+/// Inspects an `ActionAsk` (both MCP/Claude `detail["tool"]` and ACP `detail["toolCall"]` /
+/// `rawInput` / `_meta` shapes) and returns the matched internal subagent tool label when
+/// the ask invokes an engine's built-in subagent primitive rather than an Orbyn MCP / Crew tool.
+fn detect_internal_subagent_tool(ask: &ActionAsk) -> Option<String> {
+    let explicit_names = [
+        ask.detail.get("tool").and_then(Value::as_str),
+        ask.detail.pointer("/toolCall/name").and_then(Value::as_str),
+        ask.detail
+            .pointer("/toolCall/toolName")
+            .and_then(Value::as_str),
+        ask.detail.pointer("/toolCall/tool").and_then(Value::as_str),
+        ask.detail
+            .pointer("/toolCall/title")
+            .and_then(Value::as_str),
+        ask.detail
+            .pointer("/toolCall/rawInput/variant")
+            .and_then(Value::as_str),
+        ask.detail
+            .pointer("/toolCall/rawInput/tool")
+            .and_then(Value::as_str),
+        ask.detail
+            .pointer("/toolCall/rawInput/tool_name")
+            .and_then(Value::as_str),
+        ask.detail
+            .pointer("/toolCall/rawInput/toolName")
+            .and_then(Value::as_str),
+        ask.detail
+            .pointer("/toolCall/_meta/tool")
+            .and_then(Value::as_str),
+        ask.detail
+            .pointer("/toolCall/_meta/toolName")
+            .and_then(Value::as_str),
+        Some(ask.target.as_str()),
+    ];
+    if explicit_names
+        .iter()
+        .flatten()
+        .any(|name| is_exempt_mcp_or_crew_tool(name))
+    {
+        return None;
+    }
+    for candidate in explicit_names.into_iter().flatten() {
+        if is_internal_subagent_tool(candidate) {
+            return Some(candidate.trim().to_owned());
+        }
+    }
+    if let Some(id) = ask
+        .detail
+        .pointer("/toolCall/toolCallId")
+        .and_then(Value::as_str)
+    {
+        let lower = id.trim().to_ascii_lowercase();
+        if lower.starts_with("invoke_subagent")
+            || lower.starts_with("subagent_")
+            || lower.starts_with("spawn_agent_")
+            || lower.starts_with("define_subagent_")
+        {
+            let label = ask
+                .detail
+                .pointer("/toolCall/title")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("subagent");
+            return Some(label.to_owned());
+        }
+    }
+    let meta_kind = ask
+        .detail
+        .pointer("/toolCall/_meta/kiro/kind")
+        .or_else(|| ask.detail.pointer("/toolCall/_meta/kind"))
+        .and_then(Value::as_str)
+        .map(str::to_ascii_lowercase);
+    if matches!(
+        meta_kind.as_deref(),
+        Some("agent-subtask" | "subagent" | "task")
+    ) {
+        let label = ask
+            .detail
+            .pointer("/toolCall/title")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("subagent");
+        return Some(label.to_owned());
+    }
+    if let Some(input) = ask
+        .detail
+        .pointer("/toolCall/rawInput")
+        .or_else(|| ask.detail.get("input"))
+        .and_then(Value::as_object)
+    {
+        for key in ["subagent_type", "subagentType", "agent_type", "agentType"] {
+            if let Some(kind) = input
+                .get(key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                return Some(format!("subagent ({kind})"));
+            }
+        }
+        if let Some(subagent) = input.get("subagent")
+            && (subagent.as_bool() == Some(true)
+                || subagent
+                    .as_str()
+                    .map(str::trim)
+                    .is_some_and(|s| !s.is_empty()))
+        {
+            let label = subagent
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("subagent");
+            return Some(label.to_owned());
+        }
+        if let Some(agent) = input
+            .get("agent")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let has_task_payload = ["prompt", "description", "task", "instructions"]
+                .iter()
+                .any(|k| {
+                    input
+                        .get(*k)
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .is_some_and(|s| !s.is_empty())
+                });
+            let lower = agent.to_ascii_lowercase();
+            if has_task_payload
+                || lower == "explore"
+                || lower == "general"
+                || lower.starts_with("orbyn-")
+                || is_internal_subagent_tool(agent)
+            {
+                return Some(format!("subagent ({agent})"));
+            }
+        }
+    }
+    None
+}
+
 /// Returns true when `tool` names an engine's built-in internal subagent primitive rather than
 /// an Orbyn MCP / Crew delegation tool. Also handles descriptive ACP `toolCall.title` strings
 /// such as `"Task: audit skills"` or `"subagent (explore)"` by inspecting the leading token.
 fn is_internal_subagent_tool(tool: &str) -> bool {
     let trimmed = tool.trim();
-    if trimmed.is_empty() {
+    if trimmed.is_empty() || is_exempt_mcp_or_crew_tool(trimmed) {
         return false;
     }
     let lower = trimmed.to_ascii_lowercase();
-    if lower.starts_with("mcp__")
-        || lower.starts_with("orbyn_")
-        || lower.starts_with("crew_")
-        || lower.contains("crew_delegate")
-    {
-        return false;
-    }
     let head = lower
         .split(|c: char| c.is_whitespace() || matches!(c, ':' | '(' | '[' | '/'))
         .next()
@@ -1168,8 +1306,12 @@ fn is_internal_subagent_tool(tool: &str) -> bool {
     matches!(
         head,
         "subagent"
+            | "sub-agent"
             | "agent"
             | "task"
+            | "explore"
+            | "define_subagent"
+            | "definesubagent"
             | "spawn_agent"
             | "spawnagent"
             | "delegate_task"
@@ -1458,8 +1600,13 @@ mod tests {
 
         for tool in [
             "subagent",
+            "Sub-agent: general-task-execution",
             "Agent",
             "Task",
+            "explore",
+            "Explore: find auth routes",
+            "define_subagent",
+            "defineSubagent",
             "spawn_agent",
             "spawnAgent",
             "delegate_task",
@@ -1483,18 +1630,115 @@ mod tests {
             }
         }
 
-        // ACP permission_action shape (no `detail["tool"]`, descriptive `target`): still denied.
-        let acp_ask = ActionAsk {
-            kind: ActionKind::Tool,
-            target: "Task: inspect repository".into(),
-            summary: "Use Task: inspect repository".into(),
-            detail: json!({ "toolCall": { "title": "Task: inspect repository" } }),
-            paths: Vec::new(),
-        };
-        assert!(matches!(
-            core.crew_review_action(&parent_full, &acp_ask).await,
-            Review::Deny(ref msg) if msg.contains("crew_delegate")
-        ));
+        // ACP permission_action shapes: Tool and Network (`kind: "search"`), plus descriptive titles
+        // whose `toolCall` / `rawInput` / `_meta` identify an internal subagent.
+        for acp_ask in [
+            ActionAsk {
+                kind: ActionKind::Tool,
+                target: "Task: inspect repository".into(),
+                summary: "Use Task: inspect repository".into(),
+                detail: json!({ "toolCall": { "title": "Task: inspect repository" } }),
+                paths: Vec::new(),
+            },
+            ActionAsk {
+                kind: ActionKind::Network,
+                target: "Explore: map sidebar modules".into(),
+                summary: "Explore: map sidebar modules".into(),
+                detail: json!({
+                    "toolCall": {
+                        "kind": "search",
+                        "title": "Explore: map sidebar modules",
+                        "rawInput": { "prompt": "map sidebar modules" }
+                    }
+                }),
+                paths: Vec::new(),
+            },
+            ActionAsk {
+                kind: ActionKind::Network,
+                target: "Inspect sidebar state".into(),
+                summary: "Inspect sidebar state".into(),
+                detail: json!({
+                    "toolCall": {
+                        "kind": "search",
+                        "title": "Inspect sidebar state",
+                        "rawInput": { "subagent_type": "explore", "prompt": "check sidebar" }
+                    }
+                }),
+                paths: Vec::new(),
+            },
+            ActionAsk {
+                kind: ActionKind::Tool,
+                target: "Audit auth redirects".into(),
+                summary: "Audit auth redirects".into(),
+                detail: json!({
+                    "toolCall": {
+                        "title": "Audit auth redirects",
+                        "rawInput": { "agent": "orbyn-scout", "prompt": "audit auth redirects" }
+                    }
+                }),
+                paths: Vec::new(),
+            },
+            ActionAsk {
+                kind: ActionKind::Tool,
+                target: "Run helper".into(),
+                summary: "Run helper".into(),
+                detail: json!({
+                    "toolCall": {
+                        "toolCallId": "invoke_subagent_tooluse_123",
+                        "title": "Run helper",
+                        "_meta": { "kiro": { "kind": "agent-subtask" } }
+                    }
+                }),
+                paths: Vec::new(),
+            },
+        ] {
+            assert!(
+                matches!(
+                    core.crew_review_action(&parent_full, &acp_ask).await,
+                    Review::Deny(ref msg) if msg.contains("crew_delegate")
+                ),
+                "expected Deny for ACP subagent ask: {:?}",
+                acp_ask.target
+            );
+        }
+
+        // Normal ACP Network search/fetch tools are never mistaken for subagents.
+        for allowed_network in [
+            ActionAsk {
+                kind: ActionKind::Network,
+                target: "Search web for rust async".into(),
+                summary: "Search web for rust async".into(),
+                detail: json!({
+                    "toolCall": {
+                        "kind": "search",
+                        "title": "Search web for rust async",
+                        "rawInput": { "query": "rust async" }
+                    }
+                }),
+                paths: Vec::new(),
+            },
+            ActionAsk {
+                kind: ActionKind::Network,
+                target: "Fetch https://example.com".into(),
+                summary: "Fetch https://example.com".into(),
+                detail: json!({
+                    "toolCall": {
+                        "kind": "fetch",
+                        "title": "Fetch https://example.com",
+                        "rawInput": { "url": "https://example.com" }
+                    }
+                }),
+                paths: Vec::new(),
+            },
+        ] {
+            assert_eq!(
+                core.crew_review_action(&parent_full, &allowed_network)
+                    .await,
+                Review::Pass,
+                "must not block normal network tool {}",
+                allowed_network.target
+            );
+        }
 
         // 3. Normal tools, todo tools, and Orbyn/Crew MCP tools are never blocked.
         for allowed in [

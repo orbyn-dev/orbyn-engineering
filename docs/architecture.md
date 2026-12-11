@@ -408,7 +408,7 @@ session record.
 Tool outcomes are distinct from execution exit codes. Drivers publish the existing
 `CUSTOM` event `tool.outcome` with `{toolCallId, outcome: "success" | "failure"}`
 only when the engine reports a supported outcome: Claude's `tool_result.is_error`,
-ACP's terminal tool status, or Codex's explicit completed/failed status or exit
+ACP's terminal tool status or reported exit code, or Codex's explicit completed/failed status or exit
 code. Command exit codes still use `tool.finished`; an actual nonzero code remains
 a failure. No new exit code is synthesized. Older logs and unsupported outcomes
 stay unknown. Group and finished-turn summaries count only reported successful
@@ -1863,7 +1863,11 @@ to follow. Engines make their own requests under their own terms.
 
 A thread's first message also spends one short engine call on its title, in the
 background, unless `auto_thread_titles` is off. It sees only that message and goes through
-the thread's own engine with no tools and no session. The model is the one
+the thread's own engine with no tools and no session (for Claude, Codex and managed known ACP
+engines, which deny every permission ask and delete their temporary session). Engines without
+a one-shot path skip the model lookup and `engine.one_shot` audit and derive a deterministic
+local fallback title from the first message on new threads, returning an explicit unsupported
+error on manual Regenerate title for already-titled threads. The model is the one
 [Text generators](#text-generators) resolves for that engine: its per-engine choice,
 then `text_generation_model`, then its small model, then the thread's. A thread with a
 chosen title, a delegated thread, and a goal

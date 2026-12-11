@@ -1,5 +1,5 @@
 import { FileDiff as FileDiffIcon, FileText, FolderOpen, SquarePen } from "lucide-react";
-import { editDiff, readRange, sourceLines, pluralize, editStat } from "../../toolCalls";
+import { DROPPED_OUTPUT_LABEL, editDiff, isDroppedOutputNotice, readRange, sourceLines, pluralize, editStat } from "../../toolCalls";
 import { BlockHead } from "./BlockParts";
 import { GenericBlock } from "./GenericBlock";
 import { InspectItem } from "./InspectItem";
@@ -9,15 +9,22 @@ import type { BlockContext } from "./types";
 /** A file read: its lines, with a way to open it. */
 export function readBlock({ item, origin, path, shown, revealFile, timing }: BlockContext) {
   const range = readRange(item);
-  const lines = sourceLines(item.result, range?.from ?? 1);
+  const dropped = isDroppedOutputNotice(item.result);
+  const lines = dropped ? [] : sourceLines(item.result, range?.from ?? 1);
   return (
     <div className="cb">
       <BlockHead lead={<FileText size={14} />} note={range ? `lines ${range.from}${range.to !== null ? `–${range.to}` : ""}` : null}>
         {shown ?? "File"}
       </BlockHead>
-      <SourceLines lines={lines} total={lines.length} expandable id={item.key} />
+      {dropped ? (
+        <div className="co mute tool-empty" data-find-skip>
+          {DROPPED_OUTPUT_LABEL}
+        </div>
+      ) : (
+        <SourceLines lines={lines} total={lines.length} expandable id={item.key} />
+      )}
       <div className="cf">
-        {timing(lines.length ? pluralize(lines.length, "line", "lines") : null)}
+        {timing(dropped ? "Output not kept" : lines.length ? pluralize(lines.length, "line", "lines") : null)}
         {path ? (
           <button type="button" className="bt" onClick={() => revealFile(path, range?.from ?? null, origin)}>
             <FolderOpen size={14} aria-hidden />
@@ -78,7 +85,13 @@ export function createBlock({ item, running, origin, body, duration, path, shown
       <BlockHead lead={<FileText size={14} />}>{shown ?? "File"}</BlockHead>
       <SourceLines lines={lines} total={lines.length} expandable id={item.key} />
       <div className="cf">
-        {timing(`${/created successfully/i.test(item.result ?? "") ? "New file" : "File"} · ${pluralize(lines.length, "line", "lines")}`)}
+        {timing(
+          `${
+            item.result === null || isDroppedOutputNotice(item.result) || /created successfully/i.test(item.result)
+              ? "New file"
+              : "File"
+          } · ${pluralize(lines.length, "line", "lines")}`,
+        )}
         {path ? (
           <button type="button" className="bt" onClick={() => revealFile(path, null, origin)}>
             <FolderOpen size={14} aria-hidden />

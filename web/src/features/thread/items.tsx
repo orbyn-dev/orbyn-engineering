@@ -1,7 +1,7 @@
 import { PreparationRetryButton, ResendButton } from "./ThreadBanners";
 import { useWorkspace } from "../../product/state/workspace";
 import { MessageActions } from "./MessageActions";
-import { failureWantsResend } from "./runFailures";
+import { failureIsRefusal, failureWantsResend } from "./runFailures";
 import {
   Brain,
   Check,
@@ -223,10 +223,12 @@ function Notice({ item }: { item: NoticeItem }) {
   const thread = useWorkspace((state) => (threadId ? state.threads[threadId] : undefined));
   const engine = useWorkspace((state) => (thread ? state.engines.data?.find((entry) => entry.id === thread.engine) : undefined));
   const preparation = item.code === "workspace_preparation_failed" || item.code === "workspace_preparation_unavailable";
-  // A failed side question says so and offers Retry, which asks it again (x-side-error).
+  // A failed side question says so and offers Retry, which asks it again (x-side-error),
+  // except on policy/content-filter refusals where replaying the same input will fail again.
   const sideQuestion = thread?.lifecycle?.relation === "side";
+  const refusal = failureIsRefusal(item.text, item.code);
   // A failure with nothing to retry sends the message again instead.
-  const resendable = sideQuestion || failureWantsResend(item.text);
+  const resendable = (sideQuestion && !refusal) || failureWantsResend(item.text);
   const hostFailure = !!threadId && CLAUDE_HOST_FAILURES.has(item.code ?? "") && !!thread && isClaudeEngine(thread.engine, engine?.instance_of);
   if (item.code === "run_stopped") {
     return (
