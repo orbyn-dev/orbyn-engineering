@@ -17,6 +17,9 @@ pub(crate) struct UpdateMapper {
     historical_id: Option<u64>,
     reasoning: Option<String>,
     tools: HashSet<String>,
+    /// Tool calls for which non-empty `ToolCallArgs` have already been emitted,
+    /// so deferred `rawInput` on `tool_call_update` is emitted once without duplicating.
+    tool_args_emitted: HashSet<String>,
     /// Text already shown for each version 2 `messageId`, so a whole-message
     /// update adds only what a chunk or an earlier update has not.
     shown: HashMap<String, String>,
@@ -190,7 +193,8 @@ impl UpdateMapper {
                     }
                     .into(),
                 );
-                if let Some(input) = update.get("rawInput") {
+                if let Some(input) = update.get("rawInput").filter(|v| has_non_empty_input(v)) {
+                    self.tool_args_emitted.insert(id.clone());
                     events.push(
                         AgUiEvent::ToolCallArgs {
                             tool_call_id: id,
@@ -202,10 +206,24 @@ impl UpdateMapper {
             }
             Some("tool_call_update") => {
                 let id = field(update, "toolCallId");
+                if self.tools.contains(&id)
+                    && !self.tool_args_emitted.contains(&id)
+                    && let Some(input) = update.get("rawInput").filter(|v| has_non_empty_input(v))
+                {
+                    self.tool_args_emitted.insert(id.clone());
+                    events.push(
+                        AgUiEvent::ToolCallArgs {
+                            tool_call_id: id.clone(),
+                            delta: input.to_string(),
+                        }
+                        .into(),
+                    );
+                }
                 let status = update.get("status").and_then(Value::as_str);
                 if matches!(status, Some("completed" | "failed" | "cancelled"))
                     && self.tools.remove(&id)
                 {
+                    self.tool_args_emitted.remove(&id);
                     events.push(
                         AgUiEvent::ToolCallEnd {
                             tool_call_id: id.clone(),
@@ -498,6 +516,7 @@ impl UpdateMapper {
         let mut events = Vec::new();
         self.close_text(&mut events);
         self.close_reasoning(&mut events);
+        self.tool_args_emitted.clear();
         for id in self.tools.drain() {
             events.push(AgUiEvent::ToolCallEnd { tool_call_id: id }.into());
         }
@@ -508,6 +527,15 @@ impl UpdateMapper {
             events.push(EngineEvent::Usage(parsed));
         }
         events
+    }
+}
+
+fn has_non_empty_input(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Object(map) => !map.is_empty(),
+        Value::String(text) => !text.trim().is_empty(),
+        _ => true,
     }
 }
 

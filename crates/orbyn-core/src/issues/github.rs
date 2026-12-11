@@ -788,11 +788,8 @@ impl IssueSource for GitHub {
                 "That page cursor was not issued for this repository.".into(),
             ));
         }
-        let listed = run(&self.cwd, &list_args(scope, query)).await?;
-        let issues = listed
-            .as_array()
-            .map(|a| a.iter().filter_map(|v| summary(scope, v)).collect())
-            .unwrap_or_default();
+        let args = list_args(scope, query);
+        let list_fut = run(&self.cwd, &args);
         let count = |state: &str| {
             let args: Vec<String> = [
                 "api",
@@ -809,11 +806,22 @@ impl IssueSource for GitHub {
             let cwd = self.cwd.clone();
             async move {
                 let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-                let out = call(Forge::GitHub, &cwd, &refs).await.ok()?;
+                let out = tokio::time::timeout(
+                    std::time::Duration::from_secs(6),
+                    call(Forge::GitHub, &cwd, &refs),
+                )
+                .await
+                .ok()?
+                .ok()?;
                 out.trim().parse::<u32>().ok()
             }
         };
-        let (open, closed) = tokio::join!(count("open"), count("closed"));
+        let (listed, open, closed) = tokio::join!(list_fut, count("open"), count("closed"));
+        let listed = listed?;
+        let issues = listed
+            .as_array()
+            .map(|a| a.iter().filter_map(|v| summary(scope, v)).collect())
+            .unwrap_or_default();
         Ok(ScopeList {
             issues,
             counts: open

@@ -1,4 +1,6 @@
-use orbyn_contracts::ActionKind;
+use std::sync::{Arc, Mutex};
+
+use orbyn_contracts::{ActionKind, AgUiEvent};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -7,6 +9,11 @@ use super::METHOD_NOT_FOUND;
 use crate::agents::driver::rpc::RpcClient;
 use crate::agents::driver::{EngineEvent, EngineOutcome, ask_paths};
 use crate::governance::approvals::Verdict;
+
+/// Shared slot holding the most recent policy/Autopilot denial reason for a run,
+/// so if an ACP agent cancels the turn after `reject_once`, Orbyn surfaces the real
+/// denial reason instead of reporting a silent user cancellation.
+pub(super) type DenialSlot = Arc<Mutex<Option<String>>>;
 
 /// How the turn that answered our prompt ended. `stopReason` is required by the
 /// protocol, so a reply without a known one is not proof of success: the run fails
@@ -64,6 +71,7 @@ pub(super) fn answer_request(
     rpc: &RpcClient,
     events: &mpsc::Sender<EngineEvent>,
     cancel: &CancellationToken,
+    last_denial: Option<&DenialSlot>,
     id: Value,
     method: String,
     params: Value,
@@ -78,6 +86,7 @@ pub(super) fn answer_request(
     }
     let events = events.clone();
     let cancel = cancel.clone();
+    let last_denial = last_denial.cloned();
     tokio::spawn(async move {
         let (kind, target, summary) = classify(&params);
         let paths = gate_paths(&params, kind);
@@ -87,8 +96,43 @@ pub(super) fn answer_request(
                     .to_owned(),
             )
         } else {
-            ask_paths(&events, kind, target, summary, params.clone(), paths).await
+            ask_paths(
+                &events,
+                kind,
+                target.clone(),
+                summary,
+                params.clone(),
+                paths,
+            )
+            .await
         };
+        if let Verdict::Deny(reason) = &verdict
+            && !cancel.is_cancelled()
+            && !reason.trim().is_empty()
+        {
+            if let Some(slot) = &last_denial {
+                *slot
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(reason.clone());
+            }
+            let tool_call_id = params
+                .pointer("/toolCall/toolCallId")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let _ = events
+                .send(
+                    AgUiEvent::Custom {
+                        name: "permission.denied".into(),
+                        value: json!({
+                            "toolCallId": tool_call_id,
+                            "target": target,
+                            "reason": reason,
+                        }),
+                    }
+                    .into(),
+                )
+                .await;
+        }
         let outcome = permission_outcome(&params, &verdict, cancel.is_cancelled());
         let _ = rpc.respond(id, json!({ "outcome": outcome })).await;
     });

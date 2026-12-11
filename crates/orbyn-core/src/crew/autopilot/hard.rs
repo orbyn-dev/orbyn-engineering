@@ -163,6 +163,28 @@ const CONNECTING: &[&str] = &[
     "bash",
 ];
 
+/// Whether `command` can make an HTTP/socket request that could reach a local Orbyn route.
+/// Pure remote-forge CLI text subcommands (`gh issue`, `gh pr`, `glab issue`, `glab mr`,
+/// `gh release`) only talk to the remote forge API and cannot hit local `orbynd` routes,
+/// so issue/PR descriptions mentioning route paths do not trigger N1 false positives.
+/// `gh api`, `glab api`, unknown subcommands, and all other `CONNECTING` programs stay denied.
+fn is_connecting_command(command: &Simple) -> bool {
+    let program = command.program.as_str();
+    if !CONNECTING.contains(&program) {
+        return false;
+    }
+    if matches!(program, "gh" | "glab") {
+        let subcommand = command.args.iter().find(|arg| !arg.starts_with('-'));
+        if matches!(
+            subcommand.map(String::as_str),
+            Some("issue" | "pr" | "mr" | "release")
+        ) {
+            return false;
+        }
+    }
+    true
+}
+
 /// Whether an action reaches a state-changing account route. A file's path, a search, a read of a document that
 /// merely names the route are not a request to it: only a network, browser or tool action, or a command run by a
 /// connecting program, is looked at.
@@ -174,9 +196,7 @@ pub fn account_refused(kind: ActionKind, target: &str, paths: &[String]) -> bool
         // The text is read raw and again word by word with the quotes taken off, so `/api/"crew"/...` is seen.
         ActionKind::Command => {
             let commands = shell::simple_commands(target);
-            commands
-                .iter()
-                .any(|command| CONNECTING.contains(&command.program.as_str()))
+            commands.iter().any(is_connecting_command)
                 && (account_change(target)
                     || commands.iter().any(|command| {
                         std::iter::once(&command.raw)
@@ -878,4 +898,42 @@ fn n3(ctx: &Ctx<'_>) -> bool {
     from_commands
         .chain(from_text)
         .any(|host| !host_allowed(&host, ctx.scene.allowed_hosts))
+}
+
+#[cfg(test)]
+mod account_refused_tests {
+    use super::*;
+
+    #[test]
+    fn gh_issue_and_pr_prose_mentioning_crew_routes_are_not_refused_as_n1() {
+        let gh_issue = r#"gh issue create --repo orbyn-dev/orbyn-engineering --body "POST /api/crew/threads/1/channel/stop""#;
+        assert!(
+            !account_refused(ActionKind::Command, gh_issue, &[]),
+            "gh issue body prose should not trigger N1"
+        );
+        let gh_pr = r#"gh pr create --title "fix" --body "mentions /api/account/sign-out in docs""#;
+        assert!(
+            !account_refused(ActionKind::Command, gh_pr, &[]),
+            "gh pr body prose should not trigger N1"
+        );
+    }
+
+    #[test]
+    fn gh_api_and_curl_hitting_crew_or_account_routes_stay_refused() {
+        assert!(account_refused(
+            ActionKind::Command,
+            "gh api /api/crew/autopilot/mode",
+            &[]
+        ));
+        assert!(account_refused(
+            ActionKind::Command,
+            "curl -X POST http://127.0.0.1:4100/api/account/sign-out",
+            &[]
+        ));
+        assert!(account_refused(
+            ActionKind::Command,
+            "python3 -c 'import urllib.request; urllib.request.urlopen(\"http://127.0.0.1/api/crew/autopilot/mode\")'",
+            &[]
+        ));
+    }
 }

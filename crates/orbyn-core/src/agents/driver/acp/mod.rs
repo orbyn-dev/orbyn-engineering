@@ -41,7 +41,7 @@ use models::{
     delete_probe_session, enforce_kiro_autopilot, parse_models, parse_session_options,
     probe_model_options, require_offered, select_model,
 };
-use permissions::{answer_request, stop_outcome_for};
+use permissions::{DenialSlot, answer_request, stop_outcome_for};
 use replay::{RestoreFailure, resume_without_replay};
 use sign_in::SignInSlot;
 pub use sign_in::known_sign_in;
@@ -732,6 +732,7 @@ async fn run_protocol(
     let idle_deadline = tokio::time::Instant::now() + PROMPT_TIMEOUT;
     // The re-advert correction in flight, joined before the run acts on the prompt's answer (see below).
     let mut correction: Option<tokio::task::JoinHandle<()>> = None;
+    let last_denial: DenialSlot = std::sync::Arc::new(std::sync::Mutex::new(None));
     let outcome = loop {
         if let Some(update) = idle.as_ref().filter(|_| accepted) {
             if let Some(correction) = correction.take() {
@@ -778,7 +779,15 @@ async fn run_protocol(
                         }
                     }
                     Some(Inbound::Request { id, method, params }) => {
-                        answer_request(&rpc, &events, &cancel, id, method, params);
+                        answer_request(
+                            &rpc,
+                            &events,
+                            &cancel,
+                            Some(&last_denial),
+                            id,
+                            method,
+                            params,
+                        );
                     }
                     None => {
                         if cancel.is_cancelled() {
@@ -795,7 +804,15 @@ async fn run_protocol(
                 while let Ok(message) = inbound.try_recv() {
                     // A request drained here (a permission ask) still needs its answer, or the agent waits on it.
                     if let Inbound::Request { id, method, params } = message {
-                        answer_request(&rpc, &events, &cancel, id, method, params);
+                        answer_request(
+                            &rpc,
+                            &events,
+                            &cancel,
+                            Some(&last_denial),
+                            id,
+                            method,
+                            params,
+                        );
                         continue;
                     }
                     if let Inbound::Notification { method, params } = message
@@ -850,12 +867,29 @@ async fn run_protocol(
     for event in mapper.close() {
         let _ = events.send(event).await;
     }
-    let outcome = if cancel.is_cancelled() {
+    let outcome = resolve_denied_outcome(outcome, cancel.is_cancelled(), &last_denial);
+    let _ = events.send(EngineEvent::Finished(outcome)).await;
+}
+
+pub(super) fn resolve_denied_outcome(
+    outcome: EngineOutcome,
+    user_cancelled: bool,
+    last_denial: &DenialSlot,
+) -> EngineOutcome {
+    if user_cancelled {
         EngineOutcome::Cancelled
+    } else if matches!(outcome, EngineOutcome::Cancelled) {
+        let denied = last_denial
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        match denied {
+            Some(reason) => EngineOutcome::Failed(reason),
+            None => outcome,
+        }
     } else {
         outcome
-    };
-    let _ = events.send(EngineEvent::Finished(outcome)).await;
+    }
 }
 
 /// An ACP session opened by `open_session`, carrying the normalized `initialize` payload.
@@ -907,7 +941,7 @@ async fn handle_pre_compact_inbound(
             }
         }
         Inbound::Request { id, method, params } => {
-            answer_request(rpc, events, cancel, id, method, params);
+            answer_request(rpc, events, cancel, None, id, method, params);
         }
     }
     true
@@ -1006,7 +1040,7 @@ async fn run_kiro_compact(
                         }
                     }
                     Some(Inbound::Request { id, method, params }) => {
-                        answer_request(rpc, events, cancel, id, method, params);
+                        answer_request(rpc, events, cancel, None, id, method, params);
                     }
                     None => {
                         if cancel.is_cancelled() {
@@ -1021,7 +1055,7 @@ async fn run_kiro_compact(
             result = &mut compact_call => {
                 while let Ok(message) = inbound.try_recv() {
                     if let Inbound::Request { id, method, params } = message {
-                        answer_request(rpc, events, cancel, id, method, params);
+                        answer_request(rpc, events, cancel, None, id, method, params);
                         continue;
                     }
                     if let Inbound::Notification { method, params } = message
