@@ -11,11 +11,7 @@ use crate::error::CoreError;
 use crate::testing::run_git;
 
 fn git_out(repo: &Path, args: &[&str]) -> String {
-    let out = std::process::Command::new("git")
-        .args(args)
-        .current_dir(repo)
-        .output()
-        .unwrap();
+    let out = crate::testing::git(repo, args);
     assert!(out.status.success(), "git {args:?}");
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }

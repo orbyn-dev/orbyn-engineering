@@ -386,7 +386,8 @@ fn no_crew_or_autopilot_code_reaches_the_library() {
 // ---- reading committed .orbyn/ files ----
 
 fn git(dir: &std::path::Path, args: &[&str]) {
-    let status = std::process::Command::new("git")
+    let mut command = std::process::Command::new("git");
+    command
         .args([
             "-c",
             "user.name=t",
@@ -396,10 +397,9 @@ fn git(dir: &std::path::Path, args: &[&str]) {
             "commit.gpgsign=false",
         ])
         .args(args)
-        .current_dir(dir)
-        .status()
-        .unwrap();
-    assert!(status.success(), "git {args:?}");
+        .current_dir(dir);
+    let output = crate::testing::git_output(command);
+    assert!(output.status.success(), "git {args:?}");
 }
 
 struct Repo {

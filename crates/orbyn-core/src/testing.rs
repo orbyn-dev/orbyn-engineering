@@ -64,9 +64,18 @@ impl Drop for TempDir {
     }
 }
 
-/// Runs git and panics on failure, for arranging repositories in tests.
-pub fn run_git(cwd: &Path, args: &[&str]) {
-    let status = std::process::Command::new("git")
+/// How long one git command a test runs may take before the harness kills it and fails the test.
+/// `git status` in these fixtures takes about 0.15 s and the protect test that hung takes under
+/// 2 s when it passes, so a call still running after a minute is wedged — a hung fsmonitor
+/// daemon, a held lock, a question on a terminal — not slow. Without a bound the `--lib` suite
+/// can wait for it for ever, and `--no-fail-fast` cannot fail a child that never returns.
+const GIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The git command a test runs, with the variables that would point it at another repository
+/// removed.
+fn git_command(cwd: &Path, args: &[&str]) -> std::process::Command {
+    let mut command = std::process::Command::new("git");
+    command
         .args(args)
         .current_dir(cwd)
         // A hook or a parent git process may leave these set; they would send the command to another repository.
@@ -76,11 +85,121 @@ pub fn run_git(cwd: &Path, args: &[&str]) {
         .env_remove("GIT_COMMON_DIR")
         .env_remove("GIT_OBJECT_DIRECTORY")
         .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES")
-        .env_remove("GIT_PREFIX")
-        .stdout(std::process::Stdio::null())
-        .status()
-        .unwrap();
-    assert!(status.success(), "git {args:?}");
+        .env_remove("GIT_PREFIX");
+    command
+}
+
+/// The command line a failure names, as `git status --porcelain`.
+fn command_line(command: &std::process::Command) -> String {
+    command.get_args().fold(
+        command.get_program().to_string_lossy().into_owned(),
+        |line, arg| format!("{line} {}", arg.to_string_lossy()),
+    )
+}
+
+/// Waits for `child`, killing it after `timeout` and returning the reason instead of waiting for
+/// ever. `shown` names the command in the reason, and `tail` reads whatever the child wrote.
+fn wait_within(
+    child: &mut std::process::Child,
+    shown: &str,
+    timeout: std::time::Duration,
+    tail: impl FnOnce() -> String,
+) -> Result<std::process::ExitStatus, String> {
+    let started = std::time::Instant::now();
+    let mut pause = std::time::Duration::from_millis(1);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status),
+            Ok(None) => {}
+            Err(error) => return Err(format!("{shown} could not be waited for: {error}")),
+        }
+        if started.elapsed() >= timeout {
+            if let Err(error) = child.kill() {
+                // Waiting after a kill that failed would block exactly as the wait did.
+                return Err(format!(
+                    "{shown} did not finish within {timeout:?} (waited {:?}) and could not be killed: {error}",
+                    started.elapsed()
+                ));
+            }
+            let _ = child.wait();
+            let tail = tail();
+            let tail = tail.trim();
+            let tail = if tail.is_empty() {
+                String::new()
+            } else {
+                format!("; stderr: {tail}")
+            };
+            return Err(format!(
+                "{shown} did not finish within {timeout:?} (waited {:?}); killed it{tail}",
+                started.elapsed()
+            ));
+        }
+        std::thread::sleep(pause);
+        pause = (pause * 2).min(std::time::Duration::from_millis(20));
+    }
+}
+
+/// Runs a git command to completion, capturing its stdout and stderr, or kills it after
+/// `timeout` and returns the reason instead. The output goes to temporary files rather than
+/// pipes: a pipe held open by a grandchild that outlives the killed child — git's fsmonitor
+/// daemon starts one — would block the read exactly as the wait blocked.
+fn output_within(
+    mut command: std::process::Command,
+    timeout: std::time::Duration,
+) -> Result<std::process::Output, String> {
+    let shown = command_line(&command);
+    let folder = std::env::temp_dir();
+    let id = crate::util::new_id();
+    let out = folder.join(format!("orbyn-git-{id}.out"));
+    let err = folder.join(format!("orbyn-git-{id}.err"));
+    let capture = |path: &Path, stream: &str| {
+        std::fs::File::create(path)
+            .map(std::process::Stdio::from)
+            .map_err(|error| format!("{shown}: could not capture {stream}: {error}"))
+    };
+    command
+        .stdin(std::process::Stdio::null())
+        .stdout(capture(&out, "stdout")?)
+        .stderr(capture(&err, "stderr")?);
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("{shown} could not start: {error}"))?;
+    let waited = wait_within(&mut child, &shown, timeout, || {
+        std::fs::read_to_string(&err).unwrap_or_default()
+    });
+    let output = waited.map(|status| std::process::Output {
+        status,
+        stdout: std::fs::read(&out).unwrap_or_default(),
+        stderr: std::fs::read(&err).unwrap_or_default(),
+    });
+    let _ = std::fs::remove_file(&out);
+    let _ = std::fs::remove_file(&err);
+    output
+}
+
+/// Runs a git command the caller built, with its own `-c` overrides say, and panics naming it
+/// when it does not finish within [`GIT_TIMEOUT`].
+pub fn git_output(command: std::process::Command) -> std::process::Output {
+    match output_within(command, GIT_TIMEOUT) {
+        Ok(output) => output,
+        Err(reason) => panic!("{reason}"),
+    }
+}
+
+/// Runs git in `cwd` and returns what it wrote, or fails the test naming the command and how long
+/// it waited when it does not finish within [`GIT_TIMEOUT`].
+pub fn git(cwd: &Path, args: &[&str]) -> std::process::Output {
+    git_output(git_command(cwd, args))
+}
+
+/// Runs git and panics on failure, for arranging repositories in tests.
+pub fn run_git(cwd: &Path, args: &[&str]) {
+    let output = git(cwd, args);
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr).trim()
+    );
 }
 
 /// A second name for a folder: a symlink on Unix, a junction on Windows, where a
@@ -324,4 +443,35 @@ pub async fn assert_process_reaped(pid: u32, how: &str) {
         .stderr(std::process::Stdio::null())
         .status();
     panic!("a descendant survived {how}");
+}
+
+/// A child that never returns is killed at the deadline and the failure names it, so a wedged git
+/// call fails its test instead of stopping the suite. The child is the platform's own sleeper:
+/// what is under test is the deadline, not git.
+#[test]
+fn a_command_that_never_returns_is_killed_and_the_failure_names_it() {
+    #[cfg(windows)]
+    let command = {
+        let mut command = std::process::Command::new("ping");
+        command.args(["-n", "60", "127.0.0.1"]);
+        command
+    };
+    #[cfg(unix)]
+    let command = {
+        let mut command = std::process::Command::new("sh");
+        command.args(["-c", "exec sleep 60"]);
+        command
+    };
+    let started = std::time::Instant::now();
+    let reason = output_within(command, std::time::Duration::from_millis(200))
+        .expect_err("a child that outlives its deadline must fail");
+    assert!(
+        reason.contains("did not finish within 200ms") && reason.contains("killed it"),
+        "{reason}"
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(10),
+        "the deadline did not stop the child promptly: {:?}",
+        started.elapsed()
+    );
 }

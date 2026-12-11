@@ -366,7 +366,10 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::{CoreConfig, testing::TempDir};
+    use crate::{
+        CoreConfig,
+        testing::{TempDir, run_git},
+    };
 
     fn seconds(profile: Profile, minutes: f64) -> Option<u64> {
         period(profile, minutes).map(|duration| duration.as_secs())
@@ -696,17 +699,6 @@ mod tests {
             .stderr(std::process::Stdio::null())
             .status()
             .is_ok_and(|status| status.success())
-    }
-
-    fn run_git(cwd: &Path, args: &[&str]) {
-        let status = std::process::Command::new("git")
-            .args(args)
-            .current_dir(cwd)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .expect("git is installed");
-        assert!(status.success(), "git {args:?}");
     }
 
     fn make_repo(dir: &Path, name: &str) -> PathBuf {
