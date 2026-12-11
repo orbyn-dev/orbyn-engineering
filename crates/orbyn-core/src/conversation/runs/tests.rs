@@ -2018,6 +2018,7 @@ async fn channel_bot_auto_approved_permissions_never_enter_waiting_approval() {
                     bot_id: bot_id.clone(),
                     bot_name: "Reviewer".into(),
                     role: CrewBotRole::Reviewer,
+                    worktree_isolated: false,
                     task_id: "task-1".into(),
                     depth: 0,
                     origin: DelegationOrigin::Human,
@@ -2025,6 +2026,10 @@ async fn channel_bot_auto_approved_permissions_never_enter_waiting_approval() {
                     worktree: None,
                     owned_paths: Vec::new(),
                     waiting_approval: false,
+                    turn_budget: 20,
+                    turns_used: 0,
+                    step_count: 0,
+                    turn_budget_hit: false,
                 },
             );
         }
@@ -2241,6 +2246,7 @@ async fn channel_bot_held_human_approval_and_question_enter_and_exit_waiting_app
                 bot_id: bot_id.clone(),
                 bot_name: "Builder".into(),
                 role: CrewBotRole::Builder,
+                worktree_isolated: false,
                 task_id: "task-1".into(),
                 depth: 0,
                 origin: DelegationOrigin::Human,
@@ -2248,6 +2254,10 @@ async fn channel_bot_held_human_approval_and_question_enter_and_exit_waiting_app
                 worktree: None,
                 owned_paths: Vec::new(),
                 waiting_approval: false,
+                turn_budget: 20,
+                turns_used: 0,
+                step_count: 0,
+                turn_budget_hit: false,
             },
         );
     }
