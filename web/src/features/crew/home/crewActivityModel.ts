@@ -73,6 +73,9 @@ const HOME_ROLE_FROM_CREW_BOT: Partial<Record<CrewBotRole, BotRole>> = {
   reviewer: "review",
   researcher: "research",
   architect: "chief",
+  designer: "design",
+  tester: "qa",
+  custom: "custom",
 };
 
 const CANONICAL_FROM_CREW_BOT: Partial<Record<CrewBotRole, CanonicalBotRole>> = {

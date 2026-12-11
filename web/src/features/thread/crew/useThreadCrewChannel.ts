@@ -76,9 +76,9 @@ export function useThreadCrewChannel(
     lastWaitingRef.current = "";
     refreshAbortRef.current?.abort();
     refreshAbortRef.current = null;
+    setBots([]);
+    setChannelState("idle");
     if (!enabled) {
-      setBots([]);
-      setChannelState("idle");
       return;
     }
 

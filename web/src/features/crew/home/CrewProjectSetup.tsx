@@ -6,28 +6,26 @@ import { useVisibleProjects, useWorkspace } from "../../../product/state/workspa
 import { Button } from "../../../ui/controls";
 import { BotFace } from "../bot-faces";
 import { SetupRulesCard } from "./CrewProjectSetupRules";
-import { toCanonicalBotRole, type HomeBotRole as BotRole } from "./botRole";
-import { toWireProvider } from "./crewProfileCodec";
+import {
+  CUSTOM_BOT_ROLE_OPTIONS,
+  isCoreRoleId,
+  type CustomBotRole,
+} from "./botRole";
+import { buildCustomCrewRole, toWireProvider } from "./crewProfileCodec";
 import {
   CREW_PROVIDERS,
-  DEFAULT_CREW_MODEL,
   buildProposedProfile,
   defaultEffortForModel,
   defaultModelForProvider,
-  effortOptionsForModel,
   isAuthoritativeEngineModels,
-  isDefaultCrewModel,
-  modelOptionsForProvider,
   normalizeProviderName,
   useCrewProfiles,
-  type CrewEffort,
   type CrewRoleConfig,
   type CrewWorkMode,
   type ProjectCrewProfile,
 } from "./crewProfileStore";
+import { CrewSetupRoleTable } from "./CrewSetupRoleTable";
 import "./crewHome.css";
-
-const ROLE_CYCLE: readonly BotRole[] = ["build", "review", "research", "chief"];
 
 function cloneDraft(profile: ProjectCrewProfile): ProjectCrewProfile {
   return {
@@ -129,6 +127,7 @@ function CrewProjectSetupForm({
       byEngine,
     );
   });
+  const [newRoleType, setNewRoleType] = useState<CustomBotRole>("build");
 
   useEffect(() => {
     const abort = new AbortController();
@@ -206,34 +205,32 @@ function CrewProjectSetupForm({
     }));
   };
 
-  const handleAddRole = () => {
+  const handleAddRole = (roleType: CustomBotRole) => {
     userEditedRef.current = true;
     setDraft((current) => {
-      const index = current.roles.length + 1;
-      const botRole = ROLE_CYCLE[(index - 1) % ROLE_CYCLE.length] ?? "build";
       const provider = installedProviders[0] ?? "Claude SDK";
       const model = defaultModelForProvider(liveModelsFor(provider));
-      const next: CrewRoleConfig = {
-        id: `role-${Date.now()}-${index}`,
-        role: botRole,
-        name: `Specialist ${index}`,
-        responsibility: "Handles focused project tasks",
+      const effort = defaultEffortForModel(
         provider,
         model,
-        effort: defaultEffortForModel(
-          provider,
-          model,
-          "Default",
-          byEngine[toWireProvider(provider)],
-        ),
-        isolatedWorktree: botRole === "build",
-        enabled: true,
-      };
+        "Default",
+        byEngine[toWireProvider(provider)],
+      );
+      const next = buildCustomCrewRole(roleType, current.roles, provider, model, effort);
       return {
         ...current,
         roles: [...current.roles, next],
       };
     });
+  };
+
+  const handleRemoveRole = (id: string) => {
+    if (isCoreRoleId(id)) return;
+    userEditedRef.current = true;
+    setDraft((current) => ({
+      ...current,
+      roles: current.roles.filter((role) => role.id !== id),
+    }));
   };
 
   const handleProviderChange = (role: CrewRoleConfig, provider: string) => {
@@ -379,119 +376,34 @@ function CrewProjectSetupForm({
         <section className="ch-section-card" aria-label="Role mapping">
           <div className="ch-section-head">
             <h2>Team roles</h2>
-            <Button tone="quiet" small onClick={handleAddRole}>
-              + Add role
-            </Button>
+            <div className="ch-role-add">
+              <select
+                aria-label="New role type"
+                className="ch-role-type-add"
+                value={newRoleType}
+                onChange={(event) => setNewRoleType(event.target.value as CustomBotRole)}
+              >
+                {CUSTOM_BOT_ROLE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+              <Button tone="quiet" small onClick={() => handleAddRole(newRoleType)}>
+                + Add role
+              </Button>
+            </div>
           </div>
-          <table className="ch-role-table">
-            <thead>
-              <tr>
-                <th scope="col">Role</th>
-                <th scope="col">Responsibility</th>
-                <th scope="col">Provider</th>
-                <th scope="col">Model</th>
-                <th scope="col">Effort</th>
-              </tr>
-            </thead>
-            <tbody>
-              {draft.roles.map((role) => {
-                const engineEntry = byEngine[toWireProvider(role.provider)];
-                const modelOptions = modelOptionsForProvider(
-                  role.provider,
-                  role.model,
-                  liveModelsFor(role.provider),
-                );
-                const selectedModel = isDefaultCrewModel(role.model)
-                  ? DEFAULT_CREW_MODEL
-                  : role.model.trim();
-                const effortOptions = effortOptionsForModel(
-                  role.provider,
-                  selectedModel,
-                  role.effort,
-                  engineEntry,
-                );
-                return (
-                  <tr key={role.id}>
-                    <td>
-                      <div className="ch-role-cell">
-                        <BotFace
-                          role={toCanonicalBotRole(role.role)}
-                          state="idle"
-                          size={28}
-                          halo
-                          animated={animated}
-                        />
-                        <b>{role.name}</b>
-                      </div>
-                    </td>
-                    <td>{role.responsibility}</td>
-                    <td>
-                      <select
-                        aria-label={`${role.name} provider`}
-                        className="ch-role-select"
-                        value={role.provider}
-                        onChange={(event) =>
-                          handleProviderChange(role, event.target.value)
-                        }
-                      >
-                        {providerOptions.map((provider) => (
-                          <option key={provider} value={provider}>
-                            {provider}
-                          </option>
-                        ))}
-                      </select>
-                    </td>
-                    <td>
-                      <select
-                        aria-label={`${role.name} model`}
-                        className="ch-role-select"
-                        value={selectedModel}
-                        onChange={(event) => {
-                          const nextModel = event.target.value;
-                          const nextEffort = defaultEffortForModel(
-                            role.provider,
-                            nextModel,
-                            role.effort,
-                            engineEntry,
-                          );
-                          updateRole(role.id, { model: nextModel, effort: nextEffort });
-                        }}
-                      >
-                        {modelOptions.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                    </td>
-                    <td>
-                      <select
-                        aria-label={`${role.name} effort`}
-                        className="ch-role-select"
-                        value={role.effort}
-                        title={
-                          effortOptions.length === 1 && role.effort === "Default"
-                            ? "Uses the model's default reasoning effort"
-                            : undefined
-                        }
-                        onChange={(event) =>
-                          updateRole(role.id, {
-                            effort: event.target.value as CrewEffort,
-                          })
-                        }
-                      >
-                        {effortOptions.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+          <CrewSetupRoleTable
+            roles={draft.roles}
+            providerOptions={providerOptions}
+            byEngine={byEngine}
+            animated={animated}
+            liveModelsFor={liveModelsFor}
+            onProviderChange={handleProviderChange}
+            onUpdateRole={updateRole}
+            onRemoveRole={handleRemoveRole}
+          />
         </section>
 
         <SetupRulesCard

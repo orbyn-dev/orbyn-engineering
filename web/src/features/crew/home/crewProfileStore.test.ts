@@ -491,6 +491,168 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
     expect(roles[1]?.model).toBe("default");
   });
 
+  it("round-trips designer, tester, and custom wire roles and honors empty wire checks", async () => {
+    const { fromWireProjectProfile, toWireProjectProfile, toWireRole, fromWireRole } = await import(
+      "./crewProfileCodec"
+    );
+    const { buildDefaultProjectProfile } = await import("./crewProfileStore");
+    expect(fromWireRole(toWireRole("design"), "design")).toBe("design");
+    expect(fromWireRole(toWireRole("qa"), "qa")).toBe("qa");
+    expect(fromWireRole(toWireRole("custom"), "spec-1")).toBe("custom");
+    const existing = buildDefaultProjectProfile("proj-checks", DEFAULT_CREW_GLOBAL, "ready");
+    existing.checks = ["npm test"];
+    const hydrated = fromWireProjectProfile(
+      {
+        project_id: "proj-checks",
+        state: "ready",
+        stale_reasons: [],
+        default_thread_mode: "solo",
+        roster: [
+          {
+            id: "des-1",
+            name: "Designer",
+            role: "designer",
+            face_shape: "squircle",
+            face_color: "pink",
+            provider: "claude",
+            model: "default",
+            effort: "medium",
+            worktree_isolated: true,
+            enabled: true,
+          },
+          {
+            id: "qa-1",
+            name: "QA",
+            role: "tester",
+            face_shape: "pill",
+            face_color: "teal",
+            provider: "codex",
+            model: "default",
+            effort: "high",
+            worktree_isolated: true,
+            enabled: true,
+          },
+          {
+            id: "custom-1",
+            name: "Docs Bot",
+            role: "custom",
+            face_shape: "squircle",
+            face_color: "indigo",
+            provider: "opencode",
+            model: "default",
+            effort: "default",
+            worktree_isolated: false,
+            enabled: true,
+          },
+        ],
+        max_parallel_bots: 2,
+        turn_budget: 25,
+        cleanup_worktrees: false,
+        max_depth: 1,
+        checks: [],
+        detected_stack: [],
+        updated_at: null,
+      },
+      DEFAULT_CREW_GLOBAL,
+      existing,
+    );
+    expect(hydrated.checks).toEqual([]);
+    expect(hydrated.turnLimit).toBe(25);
+    expect(hydrated.worktreeCleanup).toBe("manual");
+    expect(hydrated.roles.map((r) => r.role)).toEqual(["design", "qa", "custom"]);
+
+    const wireOut = toWireProjectProfile(hydrated, DEFAULT_CREW_GLOBAL);
+    expect(wireOut.turn_budget).toBe(25);
+    expect(wireOut.cleanup_worktrees).toBe(false);
+    expect(wireOut.roster.map((b) => b.role)).toEqual(["designer", "tester", "custom"]);
+    expect(wireOut.roster.map((b) => b.worktree_isolated)).toEqual([true, true, false]);
+
+    // Project overrides omitted -> falls back to global turnLimit and worktreeCleanup on wire.
+    const fallbackProfile = buildDefaultProjectProfile("proj-fallback", DEFAULT_CREW_GLOBAL, "ready");
+    const wireFallback = toWireProjectProfile(fallbackProfile, {
+      ...DEFAULT_CREW_GLOBAL,
+      turnLimit: 60,
+      worktreeCleanup: "manual",
+    });
+    expect(wireFallback.turn_budget).toBe(60);
+    expect(wireFallback.cleanup_worktrees).toBe(false);
+  });
+
+  it("persist rehydration clamps fractional turnLimit (0.1 -> 1) and preserves project worktreeCleanup and design/qa/custom roles", async () => {
+    window.localStorage.setItem(
+      CREW_PROFILES_STORAGE_KEY,
+      JSON.stringify({
+        state: {
+          global: {
+            ...DEFAULT_CREW_GLOBAL,
+            turnLimit: 0.1,
+          },
+          projects: {
+            "proj-rehydrate": {
+              projectId: "proj-rehydrate",
+              status: "ready",
+              useGlobalDefaults: false,
+              workMode: "isolated",
+              maxParallelBots: 4,
+              checks: ["npm test"],
+              turnLimit: 0.1,
+              worktreeCleanup: "on_complete",
+              defaultThreadMode: "solo",
+              roles: [
+                {
+                  id: "r-design",
+                  role: "design",
+                  name: "Designer",
+                  responsibility: "Designs UI",
+                  provider: "Claude SDK",
+                  model: "default",
+                  effort: "Medium",
+                  enabled: true,
+                },
+                {
+                  id: "r-qa",
+                  role: "qa",
+                  name: "QA",
+                  responsibility: "Tests release",
+                  provider: "Codex",
+                  model: "default",
+                  effort: "High",
+                  isolatedWorktree: true,
+                  enabled: true,
+                },
+                {
+                  id: "r-custom",
+                  role: "custom",
+                  name: "Specialist",
+                  responsibility: "Focused tasks",
+                  provider: "OpenCode",
+                  model: "default",
+                  effort: "Default",
+                  isolatedWorktree: false,
+                  enabled: true,
+                },
+              ],
+            },
+          },
+        },
+        version: 0,
+      }),
+    );
+
+    await useCrewProfiles.persist.rehydrate();
+    expect(useCrewProfiles.getState().global.turnLimit).toBe(1);
+    const project = useCrewProfiles.getState().projects["proj-rehydrate"];
+    expect(project).toBeDefined();
+    expect(project?.turnLimit).toBe(1);
+    expect(project?.worktreeCleanup).toBe("on_complete");
+    expect(project?.defaultThreadMode).toBe("solo");
+    expect(project?.roles.map((r) => [r.role, r.isolatedWorktree])).toEqual([
+      ["design", true],
+      ["qa", true],
+      ["custom", false],
+    ]);
+  });
+
   it("maps effort aliases, round-trips wire efforts, and sanitizes persisted effort values", async () => {
     expect(DEFAULT_CREW_ROLES.find((r) => r.id === "research")?.effort).toBe("Default");
 

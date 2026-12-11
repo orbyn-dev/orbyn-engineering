@@ -785,4 +785,38 @@ describe("Interactive BotSessionPanel", () => {
     expect(refreshApprovalsSpy).toHaveBeenCalled();
     expect(refreshNeedsSpy).toHaveBeenCalled();
   });
+
+  it("BotSessionComposer clears unsent draft and error when threadId or bot.bot_id changes", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(crewFeature, "postThreadChannel").mockRejectedValueOnce(
+      new ApiFailure("conflict", "Session busy", 409),
+    );
+    const reviewBot: DelegatedBotSummaryExt = {
+      ...ACTIVE_BOT,
+      bot_id: "reviewer",
+      bot_name: "Reviewer",
+      role: "reviewer",
+    };
+
+    const { rerender } = render(
+      <BotSessionPanel bot={ACTIVE_BOT} threadId="thread-1" projectId="proj-1" />,
+    );
+
+    const builderInput = screen.getByPlaceholderText("Message Builder…");
+    await user.type(builderInput, "Unsent thread 1 draft{Enter}");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Session busy");
+    expect(builderInput).toHaveValue("Unsent thread 1 draft");
+
+    // Switching threadId clears draft and error.
+    rerender(<BotSessionPanel bot={ACTIVE_BOT} threadId="thread-2" projectId="proj-1" />);
+    expect(screen.getByPlaceholderText("Message Builder…")).toHaveValue("");
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    // Switching bot.bot_id also clears unsent draft.
+    await user.type(screen.getByPlaceholderText("Message Builder…"), "Builder-only draft");
+    expect(screen.getByPlaceholderText("Message Builder…")).toHaveValue("Builder-only draft");
+
+    rerender(<BotSessionPanel bot={reviewBot} threadId="thread-2" projectId="proj-1" />);
+    expect(screen.getByPlaceholderText("Message Reviewer…")).toHaveValue("");
+  });
 });

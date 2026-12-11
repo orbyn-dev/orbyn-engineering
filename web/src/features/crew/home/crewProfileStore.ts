@@ -3,7 +3,7 @@ import { persist, type PersistStorage, type StorageValue } from "zustand/middlew
 import { ApiFailure } from "../../../api/client";
 import type { EngineModels } from "../../../api/types";
 import { useUi } from "../../../product/state/ui";
-import type { HomeBotRole as BotRole } from "./botRole";
+import type { CustomBotRole } from "./botRole";
 import {
   getCrewSettings,
   getProjectCrewProfile,
@@ -13,6 +13,7 @@ import {
 } from "./crewChannelApi";
 import {
   DEFAULT_CREW_MODEL,
+  buildCustomCrewRole,
   defaultEffortForModel,
   effortOptionsForModel,
   fromWireGlobalSettings,
@@ -130,7 +131,7 @@ export interface CrewProfileStoreState {
   hydrateProject(projectId: string, signal?: AbortSignal): Promise<ProjectCrewProfile>;
   setGlobal(patch: Partial<CrewGlobalDefaults>): void;
   updateGlobalRole(id: string, patch: Partial<CrewRoleConfig>): void;
-  addGlobalRole(): void;
+  addGlobalRole(role?: CustomBotRole): void;
   removeGlobalRole(id: string): void;
   getProjectProfile(projectId: string): ProjectCrewProfile;
   saveProjectProfile(projectId: string, profile: Partial<ProjectCrewProfile>): void;
@@ -143,8 +144,6 @@ export interface CrewProfileStoreState {
     signal?: AbortSignal,
   ): Promise<ProjectCrewProfile>;
 }
-
-const ROLE_CYCLE: readonly BotRole[] = ["build", "review", "research", "chief"];
 
 let globalSeq = 0;
 let globalWriteChain: Promise<void> = Promise.resolve();
@@ -290,23 +289,17 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
         if (nextGlobal) syncGlobal(nextGlobal, (reconciled) => set({ global: reconciled }));
       },
 
-      addGlobalRole() {
+      addGlobalRole(role = "build") {
         let nextGlobal: CrewGlobalDefaults | null = null;
         set((state) => {
           const existing = state.global.roles;
-          const index = existing.length + 1;
-          const botRole = ROLE_CYCLE[(index - 1) % ROLE_CYCLE.length] ?? "build";
-          const next: CrewRoleConfig = {
-            id: `role-${Date.now()}-${index}`,
-            role: botRole,
-            name: `Specialist ${index}`,
-            responsibility: "Handles focused project tasks",
-            provider: "Claude SDK",
-            model: DEFAULT_CREW_MODEL,
-            effort: "Default",
-            isolatedWorktree: botRole === "build",
-            enabled: true,
-          };
+          const next = buildCustomCrewRole(
+            role,
+            existing,
+            "Claude SDK",
+            DEFAULT_CREW_MODEL,
+            "Default",
+          );
           nextGlobal = { ...state.global, roles: [...existing, next] };
           return { global: nextGlobal };
         });

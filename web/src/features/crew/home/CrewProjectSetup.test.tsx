@@ -6,6 +6,7 @@ import type { EngineModels, EngineStatus, Project } from "../../../api/types";
 import { useModelStore } from "../../../product/state/modelStore";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
+import { auditA11y } from "../shared/a11yAudit.test-support";
 import { CrewProjectSetup } from "./CrewProjectSetup";
 import { toWireProjectProfile } from "./crewProfileCodec";
 import {
@@ -87,6 +88,8 @@ describe("CrewProjectSetup", () => {
       "Provider",
       "Model",
       "Effort",
+      "Isolated",
+      "Enabled",
     ]);
     expect(within(table).getAllByRole("row")).toHaveLength(5);
 
@@ -375,5 +378,44 @@ describe("CrewProjectSetup", () => {
     expect(
       within(screen.getByLabelText("Builder effort")).getAllByRole("option").map((o) => o.textContent),
     ).toEqual(["Default"]);
+  });
+
+  it("supports editing role names, picking custom role types, toggling isolated/enabled, and removing custom roles", async () => {
+    const user = userEvent.setup();
+    const { container } = render(<CrewProjectSetup projectId="p-app" />);
+
+    const table = screen.getByRole("table");
+    expect(table).not.toHaveAttribute("data-has-removable");
+
+    // Add a Designer role via the role-type picker and verify writer-capable isolated switch + Remove.
+    await user.selectOptions(screen.getByRole("combobox", { name: "New role type" }), "design");
+    await user.click(screen.getByRole("button", { name: "+ Add role" }));
+    expect(table).toHaveAttribute("data-has-removable", "true");
+    expect(within(table).getByRole("switch", { name: "Isolated worktree for Designer" })).toBeChecked();
+    expect(auditA11y(container)).toEqual([]);
+
+    // Edit role name, change role type to QA, and toggle Builder isolated/enabled.
+    const nameInput = within(table).getByRole("textbox", { name: "Role name for Designer" });
+    await user.clear(nameInput);
+    await user.type(nameInput, "UI QA");
+    await user.selectOptions(within(table).getByRole("combobox", { name: "Role type for UI QA" }), "qa");
+    await user.click(within(table).getByRole("switch", { name: "Isolated worktree for UI QA" }));
+    await user.click(within(table).getByRole("switch", { name: "Enable Researcher" }));
+
+    // Add a second custom role and remove it before saving.
+    await user.selectOptions(screen.getByRole("combobox", { name: "New role type" }), "custom");
+    await user.click(screen.getByRole("button", { name: "+ Add role" }));
+    expect(within(table).getAllByRole("row")).toHaveLength(7);
+    await user.click(within(table).getByRole("button", { name: "Remove Custom" }));
+    expect(within(table).getAllByRole("row")).toHaveLength(6);
+
+    await user.click(screen.getByRole("button", { name: "Save team setup" }));
+    const saved = useCrewProfiles.getState().getProjectProfile("p-app");
+    expect(saved.roles.find((r) => r.id === "research")?.enabled).toBe(false);
+    expect(saved.roles.find((r) => r.name === "UI QA")).toMatchObject({
+      role: "qa",
+      isolatedWorktree: false,
+      enabled: true,
+    });
   });
 });

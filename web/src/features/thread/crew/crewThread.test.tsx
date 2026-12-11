@@ -77,6 +77,7 @@ const SAMPLE_BOTS: DelegatedBotSummary[] = [
 
 describe("Chief-of-Staff thread Crew components", () => {
   afterEach(() => {
+    clearInitialThreadModes();
     vi.restoreAllMocks();
   });
   it("ThreadBotStrip renders active bots, selected ring, and toggles drawer selection", async () => {
@@ -992,5 +993,164 @@ describe("Chief-of-Staff thread Crew components", () => {
     expect(propError).toHaveBeenCalledWith(expect.stringContaining("proposed team setup"));
     expect(crewFeature.useCrewProfiles.getState().projects["proj-proposed"]?.status).toBe("proposed");
     propHook.unmount();
+  });
+
+  it("useThreadCrewChannel clears bots and channelState immediately on threadId switch while enabled", async () => {
+    let resolveSecond: ((value: { thread_id: string; state: "idle"; bots: DelegatedBotSummary[] }) => void) | null = null;
+    vi.spyOn(crewFeature, "getThreadBots").mockImplementation((id) => {
+      if (id === "t-first") {
+        return Promise.resolve({ thread_id: "t-first", state: "dispatched", bots: SAMPLE_BOTS });
+      }
+      return new Promise((resolve) => {
+        resolveSecond = resolve;
+      });
+    });
+    vi.spyOn(crewFeature, "subscribeThreadChannel").mockReturnValue(() => undefined);
+
+    const { result, rerender } = renderHook(
+      ({ id }: { id: string }) => useThreadCrewChannel(id, true),
+      { initialProps: { id: "t-first" } },
+    );
+    await vi.waitFor(() => {
+      expect(result.current.bots).toHaveLength(3);
+      expect(result.current.channelState).toBe("dispatched");
+    });
+
+    rerender({ id: "t-second" });
+    expect(result.current.bots).toEqual([]);
+    expect(result.current.channelState).toBe("idle");
+
+    await act(async () => {
+      resolveSecond?.({ thread_id: "t-second", state: "idle", bots: [] });
+    });
+  });
+
+  it("useComposerCrew resets soloOnce and modeOverride after one solo send and on thread.id switch within the same project", async () => {
+    const user = userEvent.setup();
+    useConnection.setState({ crewPreview: true });
+    crewFeature.useCrewProfiles.setState((state) => ({
+      global: { ...state.global, defaultThreadMode: "team" },
+      projects: {
+        ...state.projects,
+        "proj-stale": {
+          ...state.getProjectProfile("proj-stale"),
+          status: "stale",
+          staleReasons: ["Codex signed out"],
+          defaultThreadMode: "team",
+        },
+      },
+    }));
+    const makeThread = (id: string): Thread => ({
+      id,
+      project_id: "proj-stale",
+      title: `Thread ${id}`,
+      engine: "claude",
+      model: "sonnet-4-6",
+      cwd: "/repo",
+      worktree: null,
+      skill_profile: null,
+      scratch: false,
+      created_at: "2026-12-08T00:00:00Z",
+      updated_at: "2026-12-08T00:00:00Z",
+      active_run: null,
+      last_run_state: null,
+    });
+    const setError = vi.fn();
+    vi.spyOn(crewFeature.useCrewProfiles.getState(), "hydrateProject").mockImplementation(async (projectId) =>
+      crewFeature.useCrewProfiles.getState().getProjectProfile(projectId),
+    );
+    const postSpy = vi.spyOn(crewFeature, "postThreadChannel").mockResolvedValue({
+      thread_id: "t-solo-1",
+      state: "idle",
+      target: { kind: "cos_direct" },
+      llm_routing_calls: 0,
+      stale_reasons: [],
+      delegated_bots: [],
+    });
+
+    const { result, rerender } = renderHook(
+      ({ thread }: { thread: Thread }) => useComposerCrew(thread, false, false, setError),
+      { initialProps: { thread: makeThread("t-solo-1") } },
+    );
+
+    expect(result.current.mode).toBe("team");
+    const { unmount } = render(<>{result.current.setupBanner}</>);
+    await user.click(screen.getByRole("button", { name: "Run Solo once" }));
+    unmount();
+
+    expect(result.current.mode).toBe("solo");
+    expect(result.current.setupBanner).toBeNull();
+
+    let firstOutcome: ChannelRouteOutcome = "blocked";
+    await act(async () => {
+      firstOutcome = await result.current.routeChannelPost("Quick solo question");
+    });
+    expect(firstOutcome).toBe("admit");
+    expect(postSpy).toHaveBeenCalledWith(
+      "t-solo-1",
+      expect.objectContaining({ mode: "solo", run_solo_once: true }),
+    );
+    // After one solo send, soloOnce and modeOverride reset back to Team mode.
+    expect(result.current.mode).toBe("team");
+    expect(result.current.setupBanner).not.toBeNull();
+
+    // Switching thread.id within the same project also resets manual modeOverride.
+    const toggleView = render(<>{result.current.modeToggle}</>);
+    await user.click(within(toggleView.container).getByRole("tab", { name: "Solo" }));
+    toggleView.unmount();
+    expect(result.current.mode).toBe("solo");
+
+    rerender({ thread: makeThread("t-solo-2") });
+    expect(result.current.mode).toBe("team");
+  });
+
+  it("useThreadBotPanelTabs gives bot.worktree precedence over parent thread branch and keys BotSessionPanel by threadId:botId", () => {
+    const parentThread: Thread = {
+      id: "t-parent-1",
+      project_id: "proj-1",
+      title: "Parent",
+      engine: "claude",
+      model: "sonnet-4-6",
+      cwd: "/repo",
+      worktree: { path: "/repo-wt/parent", branch: "wt/parent-branch", base: "main" },
+      skill_profile: null,
+      scratch: false,
+      created_at: "2026-12-08T00:00:00Z",
+      updated_at: "2026-12-08T00:00:00Z",
+      active_run: null,
+      last_run_state: null,
+    };
+    const botWithOwnWorktree: DelegatedBotSummary = {
+      ...SAMPLE_BOTS[1]!,
+      worktree: "wt/bot-builder",
+    };
+
+    const { result, rerender } = renderHook(
+      ({ thread, bots }: { thread: Thread; bots: DelegatedBotSummary[] }) =>
+        useThreadBotPanelTabs({
+          threadId: thread.id,
+          thread,
+          bots,
+          onRefreshThread: async () => undefined,
+        }),
+      { initialProps: { thread: parentThread, bots: [botWithOwnWorktree] } },
+    );
+
+    const firstEl = result.current.renderBotTab("build") as { key: string | null } | null;
+    expect(firstEl?.key).toBe("t-parent-1:build");
+
+    const { unmount } = render(<>{result.current.renderBotTab("build")}</>);
+    expect(screen.getByText("wt/bot-builder")).toBeVisible();
+    expect(screen.queryByText("wt/parent-branch")).toBeNull();
+    unmount();
+
+    // Switching thread produces a distinct React key and falls back to parent branch when bot.worktree is null.
+    const nextThread = { ...parentThread, id: "t-parent-2" };
+    rerender({ thread: nextThread, bots: [{ ...SAMPLE_BOTS[1]!, worktree: null }] });
+    const secondEl = result.current.renderBotTab("build") as { key: string | null } | null;
+    expect(secondEl?.key).toBe("t-parent-2:build");
+
+    render(<>{result.current.renderBotTab("build")}</>);
+    expect(screen.getByText("wt/parent-branch")).toBeVisible();
   });
 });

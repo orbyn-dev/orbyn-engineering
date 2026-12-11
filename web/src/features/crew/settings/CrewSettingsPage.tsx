@@ -8,26 +8,27 @@ import { CrewDiskFloor } from "../autopilot/approvals/CrewDiskFloor";
 import { BacktestEntry, EscapesEntry } from "../autopilot/approvals/CrewEntries";
 import { CapacityEntry } from "../capacity/live/CapacityEntry";
 import { OracleEntry } from "../oracle/live/OracleEntry";
-import { BotFace } from "../bot-faces";
-import { toCanonicalBotRole } from "../home/botRole";
-import { toWireProvider } from "../home/crewProfileCodec";
+import {
+  CUSTOM_BOT_ROLE_OPTIONS,
+  isCoreRoleId,
+  isWriterBotRole,
+  type CustomBotRole,
+} from "../home/botRole";
+import { buildCustomCrewRole, toWireProvider } from "../home/crewProfileCodec";
 import {
   CREW_PROVIDERS,
-  DEFAULT_CREW_MODEL,
   defaultEffortForModel,
   defaultModelForProvider,
-  effortOptionsForModel,
   isAuthoritativeEngineModels,
-  isDefaultCrewModel,
-  modelOptionsForProvider,
   normalizeProviderName,
   useCrewProfiles,
   type BotAnimMode,
-  type CrewEffort,
   type CrewRoleConfig,
   type CrewThreadMode,
+  type ProjectCrewProfile,
   type WorktreeCleanup,
 } from "../home/crewProfileStore";
+import { CrewTemplateTable } from "./CrewTemplateTable";
 import "./crewSettings.css";
 
 const TURN_LIMIT_OPTIONS = [12, 24, 40, 60] as const;
@@ -126,12 +127,14 @@ export function CrewSettingsPage() {
   const setGlobal = useCrewProfiles((state) => state.setGlobal);
   const updateGlobalRole = useCrewProfiles((state) => state.updateGlobalRole);
   const addGlobalRole = useCrewProfiles((state) => state.addGlobalRole);
+  const removeGlobalRole = useCrewProfiles((state) => state.removeGlobalRole);
   const getProjectProfile = useCrewProfiles((state) => state.getProjectProfile);
   const saveProjectProfile = useCrewProfiles((state) => state.saveProjectProfile);
   const resetProjectToDefaults = useCrewProfiles((state) => state.resetProjectToDefaults);
 
   const projectsList = useMemo(() => (rawProjects ?? []).filter((project) => !project.library && !project.scratch), [rawProjects]);
   const [selectedProjectId, setSelectedProjectId] = useState("");
+  const [newRoleType, setNewRoleType] = useState<CustomBotRole>("build");
   const selectedProject = useMemo(() => projectsList.find((project) => project.id === selectedProjectId) ?? null, [projectsList, selectedProjectId]);
   const isProjectScope = selectedProject !== null;
   const projectIdsKey = useMemo(() => projectsList.map((project) => project.id).join(","), [projectsList]);
@@ -172,48 +175,70 @@ export function CrewSettingsPage() {
   const hasProjectOverride = Boolean(storedProjectProfile && !storedProjectProfile.useGlobalDefaults);
   const activeRoles = hasProjectOverride && scopedProfile ? scopedProfile.roles : global.roles;
   const maxParallelBots = hasProjectOverride && scopedProfile ? scopedProfile.maxParallelBots : global.maxParallelBots;
+  const activeDefaultThreadMode: CrewThreadMode =
+    hasProjectOverride && scopedProfile?.defaultThreadMode
+      ? scopedProfile.defaultThreadMode
+      : global.defaultThreadMode;
+  const activeTurnLimit =
+    hasProjectOverride && scopedProfile?.turnLimit
+      ? scopedProfile.turnLimit
+      : global.turnLimit;
+  const activeWorktreeCleanup: WorktreeCleanup =
+    hasProjectOverride && scopedProfile?.worktreeCleanup
+      ? scopedProfile.worktreeCleanup
+      : global.worktreeCleanup;
+
+  const patchScopedProject = (patch: Partial<ProjectCrewProfile>) => {
+    if (!selectedProject || !scopedProfile) return;
+    saveProjectProfile(selectedProject.id, {
+      ...scopedProfile,
+      roles: activeRoles,
+      maxParallelBots,
+      defaultThreadMode: hasProjectOverride ? scopedProfile.defaultThreadMode : null,
+      turnLimit: activeTurnLimit,
+      worktreeCleanup: activeWorktreeCleanup,
+      ...patch,
+      status: scopedProfile.status === "unconfigured" ? "ready" : scopedProfile.status,
+      useGlobalDefaults: false,
+    });
+  };
+
+  const handleRemoveRole = (id: string) => {
+    if (isCoreRoleId(id)) return;
+    if (!selectedProject || !scopedProfile) {
+      removeGlobalRole(id);
+      return;
+    }
+    patchScopedProject({
+      roles: activeRoles.filter((role) => role.id !== id),
+    });
+  };
 
   const handleUpdateRole = (id: string, patch: Partial<CrewRoleConfig>) => {
     if (!selectedProject || !scopedProfile) {
       updateGlobalRole(id, patch);
       return;
     }
-    saveProjectProfile(selectedProject.id, {
-      ...scopedProfile,
-      status: scopedProfile.status === "unconfigured" ? "ready" : scopedProfile.status,
-      useGlobalDefaults: false,
+    patchScopedProject({
       roles: activeRoles.map((role) => (role.id === id ? { ...role, ...patch } : role)),
     });
   };
 
-  const handleAddRole = () => {
+  const handleAddRole = (roleType: CustomBotRole) => {
     if (!selectedProject || !scopedProfile) {
-      addGlobalRole();
+      addGlobalRole(roleType);
       return;
     }
-    const index = activeRoles.length + 1;
     const provider = providerChoices[0] ?? "Claude SDK";
     const model = defaultModelForProvider(liveModelsFor(provider));
-    const newRole: CrewRoleConfig = {
-      id: `role-${Date.now()}-${index}`,
-      role: "build",
-      name: `Specialist ${index}`,
-      responsibility: "Handles focused project tasks",
+    const effort = defaultEffortForModel(
       provider,
       model,
-      effort: defaultEffortForModel(
-        provider,
-        model,
-        "Default",
-        byEngine[toWireProvider(provider)],
-      ),
-      isolatedWorktree: true,
-      enabled: true,
-    };
-    saveProjectProfile(selectedProject.id, {
-      ...scopedProfile,
-      status: scopedProfile.status === "unconfigured" ? "ready" : scopedProfile.status,
-      useGlobalDefaults: false,
+      "Default",
+      byEngine[toWireProvider(provider)],
+    );
+    const newRole = buildCustomCrewRole(roleType, activeRoles, provider, model, effort);
+    patchScopedProject({
       roles: [...activeRoles, newRole],
     });
   };
@@ -224,19 +249,14 @@ export function CrewSettingsPage() {
       setGlobal({ maxParallelBots: clamped });
       return;
     }
-    saveProjectProfile(selectedProject.id, {
-      ...scopedProfile,
-      status: scopedProfile.status === "unconfigured" ? "ready" : scopedProfile.status,
-      useGlobalDefaults: false,
-      maxParallelBots: clamped,
-    });
+    patchScopedProject({ maxParallelBots: clamped });
   };
 
   const turnLimits = useMemo(() => {
     const values = new Set<number>(TURN_LIMIT_OPTIONS);
-    if (Number.isFinite(global.turnLimit) && global.turnLimit > 0) values.add(global.turnLimit);
+    if (Number.isFinite(activeTurnLimit) && activeTurnLimit > 0) values.add(activeTurnLimit);
     return [...values].sort((a, b) => a - b);
-  }, [global.turnLimit]);
+  }, [activeTurnLimit]);
 
   const scopeBadgeText = !isProjectScope
     ? "Global defaults"
@@ -284,9 +304,13 @@ export function CrewSettingsPage() {
         <SettingLine id="crew-default-new-thread-mode" title="Default new thread mode" description="Start every new thread with your project team, or chat with a single model.">
           <CrewSegmented<CrewThreadMode>
             label="Default new thread mode"
-            value={global.defaultThreadMode}
+            value={activeDefaultThreadMode}
             options={[{ value: "team", label: "Chief of Staff (Team)" }, { value: "solo", label: "Solo" }]}
-            onChange={(next) => setGlobal({ defaultThreadMode: next })}
+            onChange={(next) =>
+              isProjectScope
+                ? patchScopedProject({ defaultThreadMode: next })
+                : setGlobal({ defaultThreadMode: next })
+            }
           />
         </SettingLine>
 
@@ -313,119 +337,31 @@ export function CrewSettingsPage() {
             <h2 id="crew-template-heading" className="crew-block-title">Default team template</h2>
             <p className="crew-block-subtitle">{templateSubtitle}</p>
           </div>
-          <Button small onClick={handleAddRole}>+ Add custom role</Button>
-        </div>
-
-        <div className="crew-template-table" role="table" aria-label="Default team template">
-          <div className="crew-template-row crew-template-head" role="row">
-            <span role="columnheader">Role</span>
-            <span role="columnheader">Provider</span>
-            <span role="columnheader">Model</span>
-            <span role="columnheader">Effort</span>
-            <span role="columnheader" data-align="center">Isolated</span>
-            <span role="columnheader" data-align="end">Enabled</span>
+          <div className="crew-block-actions">
+            <select
+              className="crew-role-type-add"
+              aria-label="New role type"
+              value={newRoleType}
+              onChange={(event) => setNewRoleType(event.target.value as CustomBotRole)}
+            >
+              {CUSTOM_BOT_ROLE_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            <Button small onClick={() => handleAddRole(newRoleType)}>+ Add custom role</Button>
           </div>
-
-          {activeRoles.map((roleEntry) => {
-            const roleLabel = roleEntry.name || roleEntry.role;
-            const providerOptions = providerChoices.includes(roleEntry.provider) ? providerChoices : [roleEntry.provider, ...providerChoices];
-            const engineEntry = byEngine[toWireProvider(roleEntry.provider)];
-            const modelOptions = modelOptionsForProvider(
-              roleEntry.provider,
-              roleEntry.model,
-              liveModelsFor(roleEntry.provider),
-            );
-            const selectedModel = isDefaultCrewModel(roleEntry.model) ? DEFAULT_CREW_MODEL : roleEntry.model.trim();
-            const effortOptions = effortOptionsForModel(
-              roleEntry.provider,
-              selectedModel,
-              roleEntry.effort,
-              engineEntry,
-            );
-            const isBuilder = roleEntry.role === "build";
-
-            return (
-              <div key={roleEntry.id} className="crew-template-row" role="row">
-                <div className="crew-template-cell" role="cell" data-label="Role">
-                  <div className="crew-role-cell">
-                    <BotFace role={toCanonicalBotRole(roleEntry.role)} size={24} halo animated={false} />
-                    <span className="crew-role-dot" data-role={roleEntry.role} aria-hidden />
-                    <input type="text" className="crew-role-name-input" aria-label={`Role name for ${roleLabel}`} value={roleEntry.name} onChange={(event) => handleUpdateRole(roleEntry.id, { name: event.target.value })} />
-                  </div>
-                </div>
-
-                <div className="crew-template-cell" role="cell" data-label="Provider">
-                  <select
-                    className="crew-table-select"
-                    aria-label={`Provider for ${roleLabel}`}
-                    value={roleEntry.provider}
-                    onChange={(event) => {
-                      const nextProvider = event.target.value;
-                      const nextModel = defaultModelForProvider(liveModelsFor(nextProvider));
-                      const nextEffort = defaultEffortForModel(
-                        nextProvider,
-                        nextModel,
-                        roleEntry.effort,
-                        byEngine[toWireProvider(nextProvider)],
-                      );
-                      handleUpdateRole(roleEntry.id, { provider: nextProvider, model: nextModel, effort: nextEffort });
-                    }}
-                  >
-                    {providerOptions.map((provider) => <option key={provider} value={provider}>{provider}</option>)}
-                  </select>
-                </div>
-
-                <div className="crew-template-cell" role="cell" data-label="Model">
-                  <select
-                    className="crew-table-select"
-                    aria-label={`Model for ${roleLabel}`}
-                    value={selectedModel}
-                    onChange={(event) => {
-                      const nextModel = event.target.value;
-                      const nextEffort = defaultEffortForModel(
-                        roleEntry.provider,
-                        nextModel,
-                        roleEntry.effort,
-                        engineEntry,
-                      );
-                      handleUpdateRole(roleEntry.id, { model: nextModel, effort: nextEffort });
-                    }}
-                  >
-                    {modelOptions.map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
-                  </select>
-                </div>
-
-                <div className="crew-template-cell" role="cell" data-label="Effort">
-                  <select
-                    className="crew-table-select"
-                    aria-label={`Effort for ${roleLabel}`}
-                    value={roleEntry.effort}
-                    title={
-                      effortOptions.length === 1 && roleEntry.effort === "Default"
-                        ? "Uses the model's default reasoning effort"
-                        : undefined
-                    }
-                    onChange={(event) => handleUpdateRole(roleEntry.id, { effort: event.target.value as CrewEffort })}
-                  >
-                    {effortOptions.map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
-                  </select>
-                </div>
-
-                <div className="crew-template-cell" role="cell" data-align="center" data-label="Isolated worktree">
-                  {isBuilder ? (
-                    <input type="checkbox" role="switch" aria-label={`Isolated worktree for ${roleLabel}`} checked={roleEntry.isolatedWorktree} onChange={(event) => handleUpdateRole(roleEntry.id, { isolatedWorktree: event.target.checked })} />
-                  ) : (
-                    <span className="crew-role-readonly">Read-only</span>
-                  )}
-                </div>
-
-                <div className="crew-template-cell" role="cell" data-align="end" data-label="Enabled">
-                  <input type="checkbox" role="switch" aria-label={`Enable ${roleLabel}`} checked={roleEntry.enabled} onChange={(event) => handleUpdateRole(roleEntry.id, { enabled: event.target.checked })} />
-                </div>
-              </div>
-            );
-          })}
         </div>
+
+        <CrewTemplateTable
+          roles={activeRoles}
+          providerChoices={providerChoices}
+          byEngine={byEngine}
+          liveModelsFor={liveModelsFor}
+          onUpdateRole={handleUpdateRole}
+          onRemoveRole={handleRemoveRole}
+        />
       </section>
 
       <section id="crew-per-project-teams" tabIndex={-1} className="crew-block" aria-labelledby="crew-projects-heading">
@@ -504,7 +440,9 @@ export function CrewSettingsPage() {
               }
 
               const count = profile.roles.filter((role) => role.enabled).length;
-              const isolated = profile.workMode === "isolated" || profile.roles.some((role) => role.enabled && role.role === "build" && role.isolatedWorktree);
+              const isolated =
+                profile.workMode === "isolated" ||
+                profile.roles.some((role) => role.enabled && isWriterBotRole(role.role) && role.isolatedWorktree);
               return (
                 <div key={project.id} className="crew-project-row">
                   <div className="crew-project-info">
@@ -532,13 +470,29 @@ export function CrewSettingsPage() {
           </SettingLine>
 
           <SettingLine id="crew-turn-limit-per-task" title="Turn limit per task" description="Pause and ask you before a bot runs past this limit.">
-            <select aria-label="Turn limit per task" value={String(global.turnLimit)} onChange={(event) => setGlobal({ turnLimit: Number(event.target.value) })}>
+            <select
+              aria-label="Turn limit per task"
+              value={String(activeTurnLimit)}
+              onChange={(event) => {
+                const next = Number(event.target.value);
+                if (isProjectScope) patchScopedProject({ turnLimit: next });
+                else setGlobal({ turnLimit: next });
+              }}
+            >
               {turnLimits.map((turns) => <option key={turns} value={String(turns)}>{turns} turns</option>)}
             </select>
           </SettingLine>
 
           <SettingLine id="crew-clean-up-bot-worktrees" title="Clean up bot worktrees" description="Remove temporary worktree folders automatically after work finishes.">
-            <select aria-label="Clean up bot worktrees" value={global.worktreeCleanup} onChange={(event) => setGlobal({ worktreeCleanup: event.target.value as WorktreeCleanup })}>
+            <select
+              aria-label="Clean up bot worktrees"
+              value={activeWorktreeCleanup}
+              onChange={(event) => {
+                const next = event.target.value as WorktreeCleanup;
+                if (isProjectScope) patchScopedProject({ worktreeCleanup: next });
+                else setGlobal({ worktreeCleanup: next });
+              }}
+            >
               <option value="on_archive">When thread is archived</option>
               <option value="on_complete">When task finishes</option>
               <option value="manual">Manually</option>

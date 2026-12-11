@@ -264,7 +264,9 @@ export function useComposerCrew(
       } catch {
         // Solo fallback proceeds directly when channel route is offline/404.
       }
-      if (wasSoloOnce) setSoloOnce(false);
+      if (wasSoloOnce && lastThreadIdRef.current === thread.id) {
+        setSoloOnce(false);
+      }
       return "admit";
     }
 

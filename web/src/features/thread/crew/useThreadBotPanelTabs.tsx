@@ -146,11 +146,11 @@ export function useThreadBotPanelTabs({
       }
       return (
         <BotSessionPanel
-          key={bot.bot_id}
+          key={`${thread.id}:${bot.bot_id}`}
           bot={bot}
           threadId={thread.id}
           projectId={thread.project_id}
-          worktree={thread.worktree?.branch ?? null}
+          worktree={bot.worktree ?? thread.worktree?.branch ?? null}
           onStop={
             thread.active_run
               ? () => {

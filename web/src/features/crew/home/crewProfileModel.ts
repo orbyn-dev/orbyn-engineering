@@ -189,8 +189,8 @@ export function buildProposedProfile(
   installedEngines?: readonly EngineProbeInput[],
   modelsByEngine?: Record<string, EngineModels>,
 ): ProjectCrewProfile {
-  const baseRoles =
-    current && !current.useGlobalDefaults ? current.roles : global.roles;
+  const hasOverride = Boolean(current && !current.useGlobalDefaults);
+  const baseRoles = hasOverride && current ? current.roles : global.roles;
   const base =
     current ?? buildDefaultProjectProfile(projectId, global, "proposed");
   const installed = installedProvidersOf(installedEngines);
@@ -229,7 +229,9 @@ export function buildProposedProfile(
     projectId,
     status: "proposed",
     useGlobalDefaults: false,
-    maxParallelBots: Math.min(8, Math.max(1, base.maxParallelBots)),
+    maxParallelBots: Math.min(8, Math.max(1, hasOverride ? base.maxParallelBots : global.maxParallelBots)),
+    turnLimit: hasOverride ? base.turnLimit : global.turnLimit,
+    worktreeCleanup: hasOverride ? base.worktreeCleanup : global.worktreeCleanup,
     checks: [...base.checks],
     roles,
   };

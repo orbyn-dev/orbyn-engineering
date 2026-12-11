@@ -56,11 +56,11 @@ export function BotSessionPanel({
 
   const transcript = useBotSessionTranscript(bot, toolCalls);
 
+  const resolvedThreadId = threadId ?? bot.thread_id;
+
   useEffect(() => {
     setDetailsOpen(false);
-  }, [bot.bot_id]);
-
-  const resolvedThreadId = threadId ?? bot.thread_id;
+  }, [resolvedThreadId, bot.bot_id]);
   const role = botFaceRoleOf(bot.role, bot.bot_id);
   const state = botFaceStateOf(bot);
   const statusLabel = botStatusLabelOf(bot);

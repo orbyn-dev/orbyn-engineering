@@ -7,7 +7,13 @@ import type { CrewBotRole } from "../../../generated/CrewBotRole";
 import type { CrewGlobalSettings } from "../../../generated/CrewGlobalSettings";
 import type { ProjectCrewProfile as WireProjectCrewProfile } from "../../../generated/ProjectCrewProfile";
 import { defaultModel, effortOption } from "../../../product/state/modelStore";
-import type { HomeBotRole as BotRole } from "./botRole";
+import {
+  BOT_ROLE_RESPONSIBILITY,
+  isWriterBotRole,
+  nextUniqueRoleName,
+  type CustomBotRole,
+  type HomeBotRole as BotRole,
+} from "./botRole";
 import type {
   BotAnimMode,
   CrewEffort,
@@ -17,25 +23,24 @@ import type {
   WorktreeCleanup,
 } from "./crewProfileTypes";
 
-const BOT_ROLE_RESPONSIBILITY: Record<BotRole, string> = {
-  chief: "Plans work, delegates tasks, summarizes results",
-  build: "Edits code and runs tests in isolated worktrees",
-  review: "Audits diffs and checks before merge",
-  research: "Reads codebases and traces edge cases",
-};
-
 const BOT_ROLE_SHAPE: Record<BotRole, BotFaceShape> = {
   chief: "diamond",
   build: "hex",
+  design: "squircle",
   review: "arch",
+  qa: "pill",
   research: "circle",
+  custom: "squircle",
 };
 
 const BOT_ROLE_COLOR: Record<BotRole, string> = {
   chief: "amber",
   build: "blue",
+  design: "pink",
   review: "emerald",
+  qa: "teal",
   research: "violet",
+  custom: "indigo",
 };
 
 export function toWireRole(role: BotRole): CrewBotRole {
@@ -44,17 +49,26 @@ export function toWireRole(role: BotRole): CrewBotRole {
       return "architect";
     case "build":
       return "builder";
+    case "design":
+      return "designer";
     case "review":
       return "reviewer";
+    case "qa":
+      return "tester";
     case "research":
       return "researcher";
+    case "custom":
+      return "custom";
   }
 }
 
 export function fromWireRole(role: CrewBotRole, id?: string): BotRole {
   if (id === "chief" || role === "architect") return "chief";
+  if (role === "designer") return "design";
   if (role === "reviewer") return "review";
+  if (role === "tester") return "qa";
   if (role === "researcher") return "research";
+  if (role === "custom") return "custom";
   return "build";
 }
 
@@ -232,7 +246,7 @@ export function fromWireGlobalSettings(
     autoSetupProjects: wire.auto_setup_new_projects,
     botAnimations: fromWireAnim(wire.bot_animations),
     maxParallelBots: Math.min(8, Math.max(1, wire.max_parallel_bots)),
-    turnLimit: Math.max(1, wire.turn_budget),
+    turnLimit: Math.max(1, Math.round(wire.turn_budget)),
     worktreeCleanup: fromWireCleanup(wire.cleanup_worktrees, current.worktreeCleanup),
     roles,
   };
@@ -249,8 +263,8 @@ export function toWireProjectProfile(
     default_thread_mode: profile.defaultThreadMode ?? null,
     roster: profile.roles.map(toWireBot),
     max_parallel_bots: profile.maxParallelBots,
-    turn_budget: global.turnLimit,
-    cleanup_worktrees: global.worktreeCleanup !== "manual",
+    turn_budget: profile.turnLimit ?? global.turnLimit,
+    cleanup_worktrees: (profile.worktreeCleanup ?? global.worktreeCleanup) !== "manual",
     max_depth: 1,
     checks: [...profile.checks],
     detected_stack: [],
@@ -371,13 +385,64 @@ export function defaultEffortForModel(
   return "Default";
 }
 
-function wireMatchesRoles(
+export function buildCustomCrewRole(
+  role: CustomBotRole,
+  existingRoles: readonly CrewRoleConfig[],
+  provider: string,
+  model: string,
+  effort: CrewEffort,
+): CrewRoleConfig {
+  const index = existingRoles.length + 1;
+  return {
+    id: `role-${Date.now()}-${index}`,
+    role,
+    name: nextUniqueRoleName(
+      role,
+      existingRoles.map((entry) => entry.name),
+    ),
+    responsibility: BOT_ROLE_RESPONSIBILITY[role],
+    provider,
+    model,
+    effort,
+    isolatedWorktree: isWriterBotRole(role),
+    enabled: true,
+  };
+}
+
+export function roleTypeUpdatePatch(
+  current: CrewRoleConfig,
+  nextRole: CustomBotRole,
+): Partial<CrewRoleConfig> {
+  const nextWriter = isWriterBotRole(nextRole);
+  const prevWriter = isWriterBotRole(current.role);
+  const isolatedWorktree = !nextWriter
+    ? false
+    : !prevWriter
+      ? true
+      : current.isolatedWorktree;
+  const shouldUpdateResp =
+    !current.responsibility ||
+    current.responsibility === BOT_ROLE_RESPONSIBILITY[current.role];
+  return {
+    role: nextRole,
+    isolatedWorktree,
+    ...(shouldUpdateResp ? { responsibility: BOT_ROLE_RESPONSIBILITY[nextRole] } : {}),
+  };
+}
+
+function wireMatchesDefaults(
   wire: WireProjectCrewProfile,
   roles: readonly CrewRoleConfig[],
   expectedParallel: number,
+  expectedTurnLimit: number,
+  expectedCleanup: WorktreeCleanup,
 ): boolean {
   if (wire.default_thread_mode != null) return false;
   if (wire.max_parallel_bots !== Math.min(8, Math.max(1, expectedParallel))) return false;
+  if (Math.max(1, Math.round(wire.turn_budget)) !== Math.max(1, Math.round(expectedTurnLimit))) {
+    return false;
+  }
+  if (wire.cleanup_worktrees !== (expectedCleanup !== "manual")) return false;
   if (wire.roster.length === 0) return true;
   const expectedWire = roles.map(toWireBot);
   if (wire.roster.length !== expectedWire.length) return false;
@@ -407,10 +472,22 @@ export function fromWireProjectProfile(
     wire.roster.length > 0
       ? wire.roster.map((bot) => fromWireBot(bot, existingById.get(bot.id)))
       : global.roles.map((r) => ({ ...r }));
-  const matchesGlobal = wireMatchesRoles(wire, global.roles, global.maxParallelBots);
+  const matchesGlobal = wireMatchesDefaults(
+    wire,
+    global.roles,
+    global.maxParallelBots,
+    global.turnLimit,
+    global.worktreeCleanup,
+  );
   const unchangedInherited =
     Boolean(existing?.useGlobalDefaults)
-    && wireMatchesRoles(wire, existing!.roles, existing!.maxParallelBots);
+    && wireMatchesDefaults(
+      wire,
+      existing!.roles,
+      existing!.maxParallelBots,
+      existing!.turnLimit ?? global.turnLimit,
+      existing!.worktreeCleanup ?? global.worktreeCleanup,
+    );
   const useGlobalDefaults =
     wire.state === "unconfigured"
       ? (preserveOverrideFlag ? (existing?.useGlobalDefaults ?? true) : true)
@@ -423,9 +500,14 @@ export function fromWireProjectProfile(
     useGlobalDefaults,
     workMode: existing?.workMode ?? "isolated",
     maxParallelBots: Math.min(8, Math.max(1, wire.max_parallel_bots)),
-    checks: wire.checks.length > 0 ? [...wire.checks] : [...(existing?.checks ?? [])],
+    checks: [...wire.checks],
     roles,
     staleReasons: [...wire.stale_reasons],
     defaultThreadMode: wire.default_thread_mode ?? null,
+    turnLimit: Math.max(1, Math.round(wire.turn_budget)),
+    worktreeCleanup: fromWireCleanup(
+      wire.cleanup_worktrees,
+      existing?.worktreeCleanup ?? global.worktreeCleanup,
+    ),
   };
 }
