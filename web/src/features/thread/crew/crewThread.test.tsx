@@ -10,6 +10,7 @@ import { botTabId, DRAFT_LAYOUT, RIGHT_TAB_IDS, useUi } from "../../../product/s
 import * as crewFeature from "../../crew";
 import { MentionMenu } from "../composer/MentionMenu";
 import { crewBotSuggestions } from "../composer/suggestions";
+import { BotResultRow } from "./BotResultRow";
 import { botPillToneOf, isDelegatedBotLive } from "./botMapping";
 import { BotSessionPanel } from "./BotSessionPanel";
 import { SetupTeamBanner } from "./SetupTeamBanner";
@@ -699,5 +700,88 @@ describe("Chief-of-Staff thread Crew components", () => {
       [],
     );
     expect(items.map((i) => i.key)).toEqual(["u-1", "a-2"]);
+  });
+
+  it("BotResultRow renders Done (with collapsible long summary), Failed, Stopped, and opens the bot PanelHost tab", async () => {
+    const user = userEvent.setup();
+    useUi.setState({ panelOpen: false, panelTab: "details" });
+
+    const longSummary =
+      "First paragraph summary of findings.\n\nSecond paragraph with full details and verification logs across files.";
+    render(
+      <div>
+        <BotResultRow
+          item={{
+            kind: "bot_result",
+            key: "bot_result:t-1:1",
+            seq: 1,
+            ts: "2026-12-11T00:00:00Z",
+            runId: null,
+            botId: "build",
+            botName: "Builder",
+            role: "builder",
+            taskId: "task-b1",
+            workerThreadId: "child-1",
+            worktree: "/workspace/wt/crew-bot-build",
+            status: "Done",
+            summary: longSummary,
+            error: null,
+            fallbackMessageId: "crew-bot-1",
+          }}
+        />
+        <BotResultRow
+          item={{
+            kind: "bot_result",
+            key: "bot_result:t-2:2",
+            seq: 2,
+            ts: "2026-12-11T00:01:00Z",
+            runId: null,
+            botId: "review",
+            botName: "Reviewer",
+            role: "reviewer",
+            taskId: "task-r1",
+            workerThreadId: "child-2",
+            worktree: null,
+            status: "Failed",
+            summary: null,
+            error: "provider unavailable",
+            fallbackMessageId: "crew-bot-2",
+          }}
+        />
+        <BotResultRow
+          item={{
+            kind: "bot_result",
+            key: "bot_result:t-3:3",
+            seq: 3,
+            ts: "2026-12-11T00:02:00Z",
+            runId: null,
+            botId: "research",
+            botName: "Researcher",
+            role: "researcher",
+            taskId: "task-s1",
+            workerThreadId: null,
+            worktree: null,
+            status: "Stopped",
+            summary: null,
+            error: null,
+            fallbackMessageId: "crew-bot-3",
+          }}
+        />
+      </div>,
+    );
+
+    const doneCard = screen.getByRole("article", { name: "Builder result: Done" });
+    expect(within(doneCard).getByText("crew-bot-build")).toBeVisible();
+    expect(within(doneCard).getByText("Full summary")).toBeVisible();
+
+    const failedCard = screen.getByRole("article", { name: "Reviewer result: Failed" });
+    expect(within(failedCard).getByRole("alert")).toHaveTextContent("provider unavailable");
+
+    const stoppedCard = screen.getByRole("article", { name: "Researcher result: Stopped" });
+    expect(within(stoppedCard).getByText("Stopped")).toBeVisible();
+
+    await user.click(within(doneCard).getByRole("button", { name: /Open session/ }));
+    expect(useUi.getState().panelOpen).toBe(true);
+    expect(useUi.getState().panelTab).toBe(botTabId("build"));
   });
 });

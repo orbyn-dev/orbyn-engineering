@@ -29,6 +29,10 @@ function itemText(item: ThreadItem): string {
       // The file paths are button labels behind a toggle, and find skips button text, so they
       // are not counted either.
       return "";
+    case "bot_result":
+      return [item.botName, item.taskId, item.error ?? "", item.summary ? markdownText(item.summary) : ""]
+        .filter(Boolean)
+        .join("\n");
     default:
       return "";
   }

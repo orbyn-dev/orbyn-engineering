@@ -101,6 +101,23 @@ export interface StoppedItem extends ItemBase {
   tasks: StoppedTask[];
 }
 
+export type BotResultStatus = "Done" | "Failed" | "Stopped";
+
+/** Structured terminal outcome for one delegated Project Crew bot, from `crew.bot_result`. */
+export interface BotResultItem extends ItemBase {
+  kind: "bot_result";
+  botId: string;
+  botName: string;
+  role: string;
+  taskId: string;
+  workerThreadId: string | null;
+  worktree: string | null;
+  status: BotResultStatus;
+  summary: string | null;
+  error: string | null;
+  fallbackMessageId: string | null;
+}
+
 export type ThreadItem =
   | MessageItem
   | ReasoningItem
@@ -110,7 +127,8 @@ export type ThreadItem =
   | DiffSummaryItem
   | ActivityItem
   | NoticeItem
-  | StoppedItem;
+  | StoppedItem
+  | BotResultItem;
 
 export interface TimelineEntry {
   seq: number;
