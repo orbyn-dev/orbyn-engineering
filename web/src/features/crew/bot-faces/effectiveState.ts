@@ -20,10 +20,13 @@ export function isBotWaitingApproval(bot: BotStatusInput): boolean {
 
 /** Returns true when a delegated bot settled with an error or explicit Failed label. */
 export function isBotFailed(bot: BotStatusInput): boolean {
-  if (bot.last_error && bot.last_error.trim().length > 0) return true;
+  // The session state decides first: a bot that is still active is not failed, even when an
+  // earlier attempt left `last_error` behind. A settled bot's explicit label wins too, so a
+  // "Done" result is not read as Failed just because an old error was stored.
   if (bot.state !== "dormant" && bot.state !== "retired") return false;
   const label = bot.status_label?.trim() ?? "";
-  return label.length > 0 && FAILED_LABEL_RE.test(label);
+  if (label.length > 0) return FAILED_LABEL_RE.test(label);
+  return Boolean(bot.last_error && bot.last_error.trim().length > 0);
 }
 
 /** Resolves canonical `BotState` from wire `(state, status_label, last_error)`. */

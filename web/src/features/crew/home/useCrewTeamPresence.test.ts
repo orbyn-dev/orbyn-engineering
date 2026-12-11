@@ -96,7 +96,7 @@ describe("buildTeamPresence", () => {
       {
         "t-one": [bot("t-one", "chief", "architect", "paused")],
         "t-two": [
-          bot("t-two", "qa", "tester", "executing", { last_error: "tests failed" }),
+          bot("t-two", "qa", "tester", "dormant", { last_error: "tests failed" }),
           bot("t-two", "design", "designer", "compacting", { status_label: "Compacting context" }),
         ],
       },
