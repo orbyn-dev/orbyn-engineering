@@ -243,6 +243,46 @@ impl ThreadChannelService {
         }
     }
 
+    /// Reconciles persisted bot summaries into `thread_id` without overwriting live in-memory
+    /// summaries or emitting SSE traffic, returning the merged sorted `ThreadBotsResponse`.
+    pub fn merge_persisted_bots(
+        &self,
+        thread_id: &str,
+        persisted: Vec<DelegatedBotSummary>,
+    ) -> ThreadBotsResponse {
+        if persisted.is_empty() {
+            return self.thread_bots(thread_id);
+        }
+        let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
+        let rec = threads.entry(thread_id.to_owned()).or_default();
+        for bot in persisted {
+            if bot.bot_id.eq_ignore_ascii_case("chief") {
+                continue;
+            }
+            let same_bot = rec
+                .bots
+                .values()
+                .any(|existing| existing.bot_id.eq_ignore_ascii_case(&bot.bot_id));
+            let same_worker = bot.worker_thread_id.as_deref().is_some_and(|wid| {
+                rec.bots
+                    .values()
+                    .any(|existing| existing.worker_thread_id.as_deref() == Some(wid))
+            });
+            if same_bot || same_worker {
+                continue;
+            }
+            rec.known_roles
+                .entry(bot.bot_id.clone())
+                .or_insert(bot.role);
+            rec.bots.insert(bot.bot_id.clone(), bot);
+        }
+        ThreadBotsResponse {
+            thread_id: thread_id.to_owned(),
+            state: rec.state,
+            bots: rec.sorted_bots(),
+        }
+    }
+
     /// Builds a fresh snapshot `ThreadChannelEvent` with a real RFC 3339 timestamp for SSE streams.
     pub fn snapshot_event(&self, thread_id: &str) -> ThreadChannelEvent {
         let current = self.thread_bots(thread_id);

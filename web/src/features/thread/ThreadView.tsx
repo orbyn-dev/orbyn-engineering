@@ -129,7 +129,7 @@ export function TopBar({
         <ReposChip thread={thread} />
         <IssueChip thread={thread} />
         <PullChip thread={thread} />
-        <FamilyChip thread={thread} />
+        <FamilyChip thread={thread} bots={bots} />
       </div>
       {bots && bots.length > 0 && onSelectBot ? (
         <ThreadBotStrip bots={bots} selectedBotId={selectedBotId ?? null} onSelectBot={onSelectBot} />

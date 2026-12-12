@@ -15,11 +15,11 @@ import { Presence } from "../../../ui/Presence";
 import { ErrorState, Loading } from "../../../product/ui/states";
 import {
   arrangeThreads,
-  attentionRank,
   dropVerb,
   emptyProjectsOf,
   foldersOf,
   projectDrop,
+  summarizeFolder,
   sweepIds,
   drawnOrder,
   ledgerGroupsOf,
@@ -371,12 +371,9 @@ export const Sidebar = memo(function Sidebar({ route, inert = false }: { route: 
   }, []);
   const selectBot = useCallback((parent: Thread, bot: DelegatedBotSummary) => {
     setSelection(new Set());
+    const workerThreadId = bot.workerThreadId ?? (bot.threadId && bot.threadId !== parent.id ? bot.threadId : null);
     useBotSessionFocus.getState().focus({
-      id: bot.id,
-      role: bot.role,
-      label: bot.name,
-      threadId: parent.id,
-      state: bot.state,
+      id: bot.id, role: bot.role, label: bot.name, threadId: parent.id, workerThreadId, statusLabel: bot.statusLabel, state: bot.state,
     });
     navigate({ name: "thread", id: parent.id });
   }, []);
@@ -509,6 +506,7 @@ export const Sidebar = memo(function Sidebar({ route, inert = false }: { route: 
                   : foldersView
                   ? folders.map((folder) => {
                       const key = `folder:${folder.key}`;
+                      const summary = summarizeFolder(folder, shown, waitingTerminals);
                       const collapsed = folder.threads.length === 0 ? closedGroups[key] !== true : closedGroups[key] === false;
                       // Untrusted empty projects keep their warning row; trusted empty projects render as collapsed folders.
                       const bare = folder.projects.filter((project) => emptyProjects.some((empty) => empty.id === project.id));
@@ -523,8 +521,8 @@ export const Sidebar = memo(function Sidebar({ route, inert = false }: { route: 
                           project={folder.project}
                           label={folder.label}
                           collapsed={collapsed}
-                          count={folder.threads.length}
-                          needs={folder.threads.filter((thread) => attentionRank(thread, waitingTerminals.has(thread.id)) === 0).length}
+                          count={summary.count}
+                          needs={summary.needs}
                           onToggle={() => toggleGroup(key, folder.threads.length > 0)}
                           onMenu={(event) => folderMenu(event, folder)}
                         />,
@@ -532,7 +530,7 @@ export const Sidebar = memo(function Sidebar({ route, inert = false }: { route: 
                           ? []
                           : [
                               ...(folder.threads.length === 0
-                                ? [<li key={`${key}:empty`} className="folder-empty">No threads</li>]
+                                ? [<li key={`${key}:empty`} className="folder-empty">{summary.emptyLabel}</li>]
                                 : folder.threads.map((thread) => row(thread, "active", true, false, true))),
                               ...(crewPreview && folder.projects.some((p) => threadBots.unconfiguredProjects.has(p.id))
                                 ? [<li key={`${key}:setup`}><SetupTeamRow projectName={folder.label} /></li>]
