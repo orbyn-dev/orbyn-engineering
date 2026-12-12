@@ -91,6 +91,7 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
     ("POST", "/api/crew/profile/apply"),
     ("PUT", "/api/crew/settings"),
     ("PUT", "/api/crew/projects/{id}/profile"),
+    ("DELETE", "/api/crew/projects/{id}/profile"),
     ("POST", "/api/crew/projects/{id}/profile/probe"),
     ("POST", "/api/crew/threads/{id}/channel/post"),
     ("POST", "/api/crew/threads/{id}/bots/{bot_id}/stop"),
