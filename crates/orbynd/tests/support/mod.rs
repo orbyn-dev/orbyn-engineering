@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use serde_json::{Value, json};
+use tokio::time::Instant;
 
 /// The browser the browser tests drive, or `None` when this run has none.
 ///
@@ -324,6 +325,98 @@ fn effective_env(env: &[(String, String)]) -> BTreeMap<&str, &str> {
         .collect()
 }
 
+/// How often a wait looks. The budget below is wall clock; this only decides the interval,
+/// so a poll's round trip no longer silently changes how long a case may wait.
+const POLL_PAUSE: Duration = Duration::from_millis(10);
+
+/// How long [`Service::finished`] waits for a run to reach a terminal state: the whole route a
+/// thread takes, engine turns and tool calls included.
+///
+/// A lead's one `crew_start` spent 22.5 s here (13.4 s of git subprocesses plus 7.5 s of engine
+/// probes, issue #3171), a correct run reached `RUN_FINISHED` 26.8 s after admit, and 40–57 s
+/// bodies are already normal (`01b532842`). 120 s is about 5× the measured route and 3.7× the
+/// worst body seen to fail (32–34 s), so host spawn cost can inflate under load while a real
+/// hang still fails inside any job timeout.
+const RUN_BUDGET: Duration = Duration::from_secs(120);
+
+/// How long [`Service::pending`] waits for an approval: one engine turn's ask, not a run. The
+/// count it replaces gave it ~10 s of sleeps plus a round trip each; 60 s covers a slow host and
+/// stays under the run budget the caller spends afterwards.
+const APPROVAL_BUDGET: Duration = Duration::from_secs(60);
+
+/// How long [`Service::wait_for_launch`] waits for the fake engine to record a launch: one
+/// process start inside a turn, on the same setup an approval follows.
+const LAUNCH_BUDGET: Duration = Duration::from_secs(60);
+
+/// How long [`Service::stop`] waits for a service that was asked to exit to be gone: a flush, a
+/// closed listener and its engines. The count it replaces gave it ~10 s of sleeps; a shutdown
+/// that answers takes a second, so the bound stays where it was rather than growing, because on
+/// Windows there is no exit to observe at all (see [`Service::stop`]) and a bigger bound would
+/// only make every case wait longer.
+const STOP_BUDGET: Duration = Duration::from_secs(10);
+
+/// How long [`Service::kill`] waits for the processes it killed to leave the process table. The
+/// kill is already sent, so only the process table has to catch up; the count it replaces gave it
+/// ~5 s, and this loop only runs on Unix (`descendants` is empty elsewhere).
+const KILL_BUDGET: Duration = Duration::from_secs(10);
+
+/// A wall-clock budget for a wait, checked between polls.
+///
+/// A count of polls is not a budget: each poll costs a round trip (an HTTP request, a file read,
+/// a `ps`) whose price belongs to the host, so `for _ in 0..1500 { …sleep(10ms) }` was a 15 s
+/// budget on paper, ~17–18 s in practice, and too short for a correct route on a host whose git
+/// spawns cost 100–160 ms (issue #3171). The wall clock is the budget, and a failure says what
+/// it waited for and for how long, which a bare "run did not finish" did not.
+struct Wait {
+    /// What the wait is for, phrased to finish "waited … for …".
+    what: String,
+    start: Instant,
+    budget: Duration,
+}
+
+impl Wait {
+    fn new(what: impl Into<String>, budget: Duration) -> Self {
+        Self {
+            what: what.into(),
+            start: Instant::now(),
+            budget,
+        }
+    }
+
+    fn waited(&self) -> Duration {
+        self.start.elapsed()
+    }
+
+    fn spent(&self) -> bool {
+        self.waited() >= self.budget
+    }
+
+    /// Fails the case when the budget is spent, so a genuine hang still fails and the message
+    /// carries the elapsed time and the state that never arrived.
+    fn check(&self) {
+        if self.spent() {
+            panic!(
+                "timed out after {:.1?} (budget {:.1?}) waiting for {}",
+                self.waited(),
+                self.budget,
+                self.what
+            );
+        }
+    }
+
+    /// Says the wait gave up, for a wait whose case does not assert on the outcome: never panic
+    /// here, because a panic would turn a slow host into a red case that this harness's own
+    /// tidying should not decide.
+    fn give_up(&self) {
+        eprintln!(
+            "gave up after {:.1?} (budget {:.1?}) waiting for {}",
+            self.waited(),
+            self.budget,
+            self.what
+        );
+    }
+}
+
 pub struct Service {
     pub url: String,
     pub token: String,
@@ -516,25 +609,30 @@ impl Service {
 
     /// Waits for the thread's latest run to reach a terminal state.
     pub async fn finished(&self, thread: &str) -> String {
-        for _ in 0..1500 {
+        let wait = Wait::new(
+            format!("the run on thread {thread} to reach a terminal state"),
+            RUN_BUDGET,
+        );
+        loop {
             let thread_body = self.json(&format!("/api/threads/{thread}")).await;
             if thread_body["active_run"].is_null() {
                 return thread_body["last_run_state"].as_str().unwrap().to_owned();
             }
-            tokio::time::sleep(Duration::from_millis(10)).await;
+            wait.check();
+            tokio::time::sleep(POLL_PAUSE).await;
         }
-        panic!("run did not finish");
     }
 
     pub async fn pending(&self) -> Value {
-        for _ in 0..1000 {
+        let wait = Wait::new("a pending approval to appear", APPROVAL_BUDGET);
+        loop {
             let approvals = self.json("/api/approvals?state=pending").await;
             if approvals.as_array().is_some_and(|list| !list.is_empty()) {
                 return approvals[0].clone();
             }
-            tokio::time::sleep(Duration::from_millis(10)).await;
+            wait.check();
+            tokio::time::sleep(POLL_PAUSE).await;
         }
-        panic!("no approval appeared");
     }
 
     pub async fn decide(&self, approval: &str, allow: bool) -> (u16, Value) {
@@ -638,18 +736,32 @@ impl Service {
             .clone()
     }
 
-    /// Asks for a graceful exit by closing the parent pipe or sending SIGTERM.
+    /// Asks for a graceful exit, by SIGTERM on Unix, and waits for it.
+    ///
+    /// Measured on Windows (issue #3171): a service started without `--parent-stdin` ignores its
+    /// stdin and never exits on its own, and one started with it exits only when its stdin closes,
+    /// which this wait does not do. So there this loop spends its budget and the drop below kills
+    /// the service. Sending an exit Windows honours is its own defect; the budget is a wall clock
+    /// here, not a poll count, so at least it no longer shrinks with the host.
     pub async fn stop(mut self) {
         #[cfg(unix)]
         {
             let pid = self.child.id().to_string();
             let _ = Command::new("kill").args(["-TERM", &pid]).status();
         }
-        for _ in 0..1000 {
+        let wait = Wait::new("the service to exit", STOP_BUDGET);
+        loop {
             if self.child.try_wait().unwrap().is_some() {
                 return;
             }
-            tokio::time::sleep(Duration::from_millis(10)).await;
+            if wait.spent() {
+                // Not a failed case: the guard below still kills what is left, exactly as the
+                // exhausted count did, but a service that outlives its budget is worth saying
+                // out loud instead of passing silently.
+                wait.give_up();
+                return;
+            }
+            tokio::time::sleep(POLL_PAUSE).await;
         }
     }
 
@@ -664,11 +776,13 @@ impl Service {
             end(*pid);
         }
         // `kill` returns before its target is gone, so wait until every one has exited.
-        for _ in 0..500 {
-            if !below.iter().any(|pid| running(*pid)) {
+        let wait = Wait::new("the killed processes to exit", KILL_BUDGET);
+        while below.iter().any(|pid| running(*pid)) {
+            if wait.spent() {
+                wait.give_up();
                 return;
             }
-            std::thread::sleep(Duration::from_millis(10));
+            std::thread::sleep(POLL_PAUSE);
         }
     }
 
@@ -693,7 +807,11 @@ impl Service {
     /// This is the kill point a crash case waits for instead of sleeping: the engine itself
     /// says it reached the step, so the test kills at a chosen point, not a guessed one.
     pub async fn wait_for_launch(&self, mode: &str) -> Value {
-        for _ in 0..1000 {
+        let wait = Wait::new(
+            format!("the fake engine to record a {mode} launch"),
+            LAUNCH_BUDGET,
+        );
+        loop {
             if let Some(record) = self
                 .launches()
                 .into_iter()
@@ -701,9 +819,9 @@ impl Service {
             {
                 return record;
             }
-            tokio::time::sleep(Duration::from_millis(10)).await;
+            wait.check();
+            tokio::time::sleep(POLL_PAUSE).await;
         }
-        panic!("the fake engine recorded no {mode} launch");
     }
 
     /// The path of a record file this service's options give the fake engine.
