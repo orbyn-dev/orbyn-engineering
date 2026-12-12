@@ -387,6 +387,7 @@ impl RunManager {
         }
         let is_compact = sent_kind == RunKind::Compact;
         let codex_resumed = driver.family() == "codex" && resume.is_some();
+        let driver_mode = self.coordinator_driver_mode(thread, driver.as_ref(), scope.mode);
         let spec = RunSpec {
             run_id: scope.run_id.clone(),
             thread_id: thread.id.clone(),
@@ -397,7 +398,7 @@ impl RunManager {
             prompt: format!("{context}\n\n{sent_prompt}"),
             context,
             kind: sent_kind,
-            mode: scope.mode,
+            mode: driver_mode,
             user_prompt: sent_prompt,
             model: chosen.model.clone(),
             effort: chosen.effort.clone(),

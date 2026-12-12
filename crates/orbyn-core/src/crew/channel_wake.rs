@@ -206,31 +206,6 @@ impl ChannelWakeCoordinator {
         );
     }
 
-    /// Removes a pre-registered task when dispatch fails before the task enters the scheduler.
-    /// Drops the batch if it has no remaining pending tasks and no settled outcomes.
-    pub fn unregister_delegation(
-        &mut self,
-        parent_thread_id: &str,
-        batch_run_id: &str,
-        task_id: &str,
-    ) -> bool {
-        let removed_map = self
-            .task_to_batch
-            .remove(&(parent_thread_id.to_owned(), task_id.to_owned()))
-            .is_some();
-        let key = (parent_thread_id.to_owned(), batch_run_id.to_owned());
-        let mut removed_pending = false;
-        let mut drop_batch = false;
-        if let Some(batch) = self.batches.get_mut(&key) {
-            removed_pending = batch.pending_tasks.remove(task_id);
-            drop_batch = batch.pending_tasks.is_empty() && batch.outcomes.is_empty();
-        }
-        if drop_batch {
-            self.batches.remove(&key);
-        }
-        removed_map || removed_pending
-    }
-
     /// Records a bot task settling (`Done`, `Failed`, or `Stopped`). Returns a consolidated
     /// wake prompt if this task belonged to a Chief-of-Staff batch whose parent run has already
     /// completed and whose remaining pending task count just reached zero.
@@ -358,6 +333,26 @@ impl ChannelWakeCoordinator {
     /// Returns true if a non-zero counter was cleared.
     pub fn on_human_message(&mut self, parent_thread_id: &str) -> bool {
         self.consecutive_wakes.remove(parent_thread_id).is_some()
+    }
+
+    /// Removes a pre-registered task if dispatch fails before enqueueing.
+    pub fn unregister_task(&mut self, parent_thread_id: &str, task_id: &str) {
+        let Some(batch_run_id) = self
+            .task_to_batch
+            .remove(&(parent_thread_id.to_owned(), task_id.to_owned()))
+        else {
+            return;
+        };
+        let key = (parent_thread_id.to_owned(), batch_run_id);
+        let remove_batch = if let Some(batch) = self.batches.get_mut(&key) {
+            batch.pending_tasks.remove(task_id);
+            batch.pending_tasks.is_empty() && batch.outcomes.is_empty()
+        } else {
+            false
+        };
+        if remove_batch {
+            self.batches.remove(&key);
+        }
     }
 
     /// Discards all pending batches for `parent_thread_id` (used on manual cancel / force-stop / stop_all).
@@ -819,10 +814,10 @@ mod tests {
     }
 
     #[test]
-    fn unregister_delegation_rolls_back_failed_dispatch_without_wedging_siblings() {
+    fn unregister_task_rolls_back_failed_dispatch_without_wedging_siblings() {
         let mut coord = ChannelWakeCoordinator::default();
         coord.register_delegation("th-1", "run-p1", "t-only");
-        assert!(coord.unregister_delegation("th-1", "run-p1", "t-only"));
+        coord.unregister_task("th-1", "t-only");
         assert!(!coord.has_pending_batches("th-1"));
 
         coord.register_delegation("th-1", "run-p2", "t-ok");
@@ -833,7 +828,7 @@ mod tests {
                 .is_none()
         );
         coord.register_delegation("th-1", "run-p2", "t-failed-dispatch");
-        assert!(coord.unregister_delegation("th-1", "run-p2", "t-failed-dispatch"));
+        coord.unregister_task("th-1", "t-failed-dispatch");
         let wake = coord
             .on_parent_run_ended("th-1", "run-p2", RunState::Completed, 20)
             .ready

@@ -2,7 +2,7 @@
 
 mod approval;
 
-use orbyn_contracts::{DelegateTask, ModelSelection, Thread};
+use orbyn_contracts::{DelegateTask, ModelSelection, Thread, Worktree};
 
 use crate::app::Core;
 use crate::error::{CoreError, Result};
@@ -24,7 +24,7 @@ impl Core {
         actor: &str,
         before_start: impl FnOnce(&Thread) -> Result<()>,
     ) -> Result<Thread> {
-        self.delegate_then_selected(parent, task, actor, None, before_start)
+        self.delegate_then_selected(parent, task, actor, None, None, before_start)
     }
 
     pub(crate) fn delegate_then_in_checkout(
@@ -35,7 +35,27 @@ impl Core {
         checkout: &str,
         before_start: impl FnOnce(&Thread) -> Result<()>,
     ) -> Result<Thread> {
-        self.delegate_then_selected(parent, task, actor, Some(checkout), before_start)
+        self.delegate_then_selected(parent, task, actor, Some(checkout), None, before_start)
+    }
+
+    /// Delegates work to a child thread inside a dedicated Git worktree, persisting
+    /// `worktree_path`, `worktree_branch`, and `worktree_base` on the child thread row.
+    pub(crate) fn delegate_then_in_worktree(
+        &self,
+        parent: &str,
+        task: &DelegateTask,
+        actor: &str,
+        worktree: &Worktree,
+        before_start: impl FnOnce(&Thread) -> Result<()>,
+    ) -> Result<Thread> {
+        self.delegate_then_selected(
+            parent,
+            task,
+            actor,
+            Some(&worktree.path),
+            Some(worktree.clone()),
+            before_start,
+        )
     }
 
     fn delegate_then_selected(
@@ -44,6 +64,7 @@ impl Core {
         task: &DelegateTask,
         actor: &str,
         checkout: Option<&str>,
+        worktree: Option<Worktree>,
         before_start: impl FnOnce(&Thread) -> Result<()>,
     ) -> Result<Thread> {
         let owner = self.store.thread(parent)?;
@@ -68,7 +89,7 @@ impl Core {
                 .map(str::to_owned)
                 .unwrap_or_else(|| owner.cwd.clone()),
             worktree: if checkout.is_some() {
-                None
+                worktree
             } else {
                 owner.worktree.clone()
             },
@@ -92,5 +113,151 @@ impl Core {
         self.runs
             .enqueue_with(&child.id, &task.prompt, &[], &wanted)?;
         self.store.thread(&child.id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use async_trait::async_trait;
+    use orbyn_contracts::{
+        AuthState, DelegateTask, EngineCapabilities, EngineTier, PermissionMode, Worktree,
+    };
+    use tokio::sync::mpsc;
+
+    use crate::CoreConfig;
+    use crate::agents::driver::{
+        EngineDescriptor, EngineDriver, EngineEvent, EngineProbe, ModelCatalog, RunHandle, RunSpec,
+    };
+    use crate::app::Core;
+    use crate::error::{CoreError, Result as CoreResult};
+    use crate::store::{NewProject, NewThread};
+    use crate::testing::TempDir;
+
+    struct StubDriver;
+
+    #[async_trait]
+    impl EngineDriver for StubDriver {
+        fn descriptor(&self) -> EngineDescriptor {
+            EngineDescriptor {
+                id: "stub".into(),
+                name: "Stub".into(),
+                tier: EngineTier::Acp,
+                capabilities: EngineCapabilities {
+                    streaming: true,
+                    approvals: true,
+                    resume: true,
+                    mcp: true,
+                    sandbox: true,
+                    managed: true,
+                    skill_delivery: Vec::new(),
+                    goal_control: false,
+                    decline_feedback: false,
+                    permission_modes: PermissionMode::ALL.to_vec(),
+                },
+            }
+        }
+
+        async fn probe(&self) -> EngineProbe {
+            EngineProbe {
+                path: std::env::current_exe().ok(),
+                version: Some("1.0.0".into()),
+                auth: Some(AuthState::NotApplicable),
+                ..EngineProbe::default()
+            }
+        }
+
+        async fn models(&self) -> CoreResult<Option<ModelCatalog>> {
+            Ok(Some(ModelCatalog::engine(Vec::new())))
+        }
+
+        async fn start_run(
+            &self,
+            _: RunSpec,
+            _: mpsc::Sender<EngineEvent>,
+        ) -> CoreResult<RunHandle> {
+            Err(CoreError::Invalid("stub does not execute runs".into()))
+        }
+    }
+
+    #[tokio::test]
+    async fn delegate_then_in_worktree_persists_worktree_metadata_in_sqlite() {
+        let dir = TempDir::new();
+        let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+        config.engines.lookup_latest = false;
+        config.engines.claude_program = "orbyn-test-no-such-claude".into();
+        config.engines.codex_program = "orbyn-test-no-such-codex".into();
+        config.engines.known_engine_ids = Some(Vec::new());
+        let core = Arc::new(Core::open(config).unwrap());
+        core.engines.register(Arc::new(StubDriver));
+
+        let repo_dir = dir.path().join("repo");
+        let wt_dir = dir.path().join("repo-wt").join("crew-bot-build-abc");
+        std::fs::create_dir_all(&repo_dir).unwrap();
+        std::fs::create_dir_all(&wt_dir).unwrap();
+
+        let project = core
+            .store
+            .add_project(NewProject {
+                path: repo_dir.to_string_lossy().as_ref(),
+                name: "repo",
+                is_git: true,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        core.store.trust_project(&project.id, "test").unwrap();
+
+        let parent = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "chief".into(),
+                engine: "stub".into(),
+                model: None,
+                cwd: repo_dir.to_string_lossy().into_owned(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+
+        let wt = Worktree {
+            path: wt_dir.to_string_lossy().into_owned(),
+            branch: "crew-bot-build-abc".into(),
+            base: "deadbeef".into(),
+        };
+        let task = DelegateTask {
+            prompt: "implement fix".into(),
+            title: Some("Crew @build".into()),
+            engine: Some("stub".into()),
+            model: None,
+            effort: None,
+            options: Default::default(),
+        };
+
+        let child = core
+            .delegate_then_in_worktree(&parent.id, &task, "crew", &wt, |_| Ok(()))
+            .unwrap();
+        let reloaded = core.store.thread(&child.id).unwrap();
+        assert_eq!(reloaded.cwd, wt.path);
+        assert_eq!(reloaded.worktree.as_ref(), Some(&wt));
+
+        // Plain checkout delegation without Worktree keeps worktree = None.
+        let plain_child = core
+            .delegate_then_in_checkout(
+                &parent.id,
+                &task,
+                "crew",
+                repo_dir.to_string_lossy().as_ref(),
+                |_| Ok(()),
+            )
+            .unwrap();
+        assert_eq!(core.store.thread(&plain_child.id).unwrap().worktree, None);
+
+        core.runs.shutdown().await;
     }
 }

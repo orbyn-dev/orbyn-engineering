@@ -52,6 +52,35 @@ pub fn tool_specs() -> Vec<Value> {
     tool_specs_for_thread(true)
 }
 
+pub(crate) fn delegate_tool_spec() -> Value {
+    json!({
+        "name": DELEGATE_TOOL,
+        "description": "Preview, Chief of Staff / Task Lead: primary tool to delegate tasks directly to a \
+            configured Project Crew bot in this project (use this instead of built-in engine subagents \
+            or legacy `crew_route`). `bot` is the bot id or name. `prompt` is the clear task brief. \
+            `owned_paths` is an optional list of relative paths or `dir/**` prefixes (or `**` for whole \
+            worktree) for parallel write-lease scoping. `target_repo` is an optional nested repository \
+            slug (or `repo/<slug>`) under `<project>/repo/` when targeting a nested Git repository. \
+            Returns immediately; Orbyn automatically wakes the caller in a follow-up turn with \
+            `<crew-bot-results>` once every bot delegated in the turn settles — end your turn cleanly \
+            instead of polling with `orbyn_thread_wait`.",
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "bot": { "type": "string" },
+                "prompt": { "type": "string" },
+                "owned_paths": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                },
+                "target_repo": { "type": "string" },
+            },
+            "required": ["bot", "prompt"],
+        },
+    })
+}
+
 pub(crate) fn tool_specs_for_thread(include_legacy_route: bool) -> Vec<Value> {
     let mut tools = Vec::new();
     if include_legacy_route {
@@ -71,29 +100,7 @@ pub(crate) fn tool_specs_for_thread(include_legacy_route: bool) -> Vec<Value> {
                 "required": ["brief", "answer_key"],
             },
         }),
-        json!({
-            "name": DELEGATE_TOOL,
-            "description": "Preview, Chief of Staff / Task Lead: primary tool to delegate tasks directly to a \
-                configured Project Crew bot in this project (use this instead of built-in engine subagents \
-                or legacy `crew_route`). `bot` is the bot id or name. `prompt` is the clear task brief. \
-                `owned_paths` is an optional list of relative path prefixes/globs for parallel write-lease scoping. \
-                Returns immediately; Orbyn automatically wakes Chief of Staff in a follow-up turn with \
-                `<crew-bot-results>` once all bots delegated in the turn settle — end your turn cleanly \
-                instead of polling with `orbyn_thread_wait`.",
-            "inputSchema": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                    "bot": { "type": "string" },
-                    "prompt": { "type": "string" },
-                    "owned_paths": {
-                        "type": "array",
-                        "items": { "type": "string" },
-                    },
-                },
-                "required": ["bot", "prompt"],
-            },
-        }),
+        delegate_tool_spec(),
         json!({
             "name": REPORT_TOOL,
             "description": "Preview: a Crew worker's result at the end of an attempt. `summary` is required; \
