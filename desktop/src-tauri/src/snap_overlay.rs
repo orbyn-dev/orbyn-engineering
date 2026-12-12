@@ -439,7 +439,15 @@ mod win {
     ///
     /// A placement records the client area it was made in, so that a later size message can tell
     /// whether the page's rectangle is still the button's place.
+    ///
+    /// Dispatched onto the window's UI thread so `window_context` reads, `SetWindowPos`, and
+    /// `ShowWindow` are serialized with `window_proc` and `WM_NCDESTROY` teardown.
     pub fn set_bounds(window: &WebviewWindow, rect: Option<Rect>) {
+        let target = window.clone();
+        let _ = window.run_on_main_thread(move || set_bounds_on_main_thread(&target, rect));
+    }
+
+    fn set_bounds_on_main_thread(window: &WebviewWindow, rect: Option<Rect>) {
         let Ok(handle) = window.hwnd() else {
             return;
         };
@@ -604,9 +612,11 @@ mod win {
             }
             WM_NCDESTROY => {
                 // SAFETY: the value is the box `install` made, and this is the one place it is
-                // freed.
+                // freed. Clearing GWLP_USERDATA first ensures no stale pointer remains reachable.
                 let context = unsafe { window_context(hwnd) };
                 if !context.is_null() {
+                    // SAFETY: `hwnd` is this module's window and is being destroyed.
+                    unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) };
                     // SAFETY: the pointer came from `Box::into_raw` and this window is going away.
                     unsafe { drop(Box::from_raw(context)) };
                 }
