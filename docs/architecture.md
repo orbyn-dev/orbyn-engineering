@@ -2425,8 +2425,12 @@ and subscribes topics with plain POSTs. The old routes stay.
   subscribe is refused with the topic's own answer (400 "That topic is not valid.", 404 for an unknown thread, 400 for bad
   explorer pairs, and the same for `vcs-branch:`, which also answers 400 for a folder outside Git); a second subscribe to a topic restarts it; unsubscribing a topic that is not subscribed is not an error.
   `GET /api/stream/connections` returns `{"open": n}`, so a test can assert one connection per window.
-- Topics: `environment`, `shell`, `engine-updates`, `thread:{id}`, `explorer:{json [[project, worktree], ...]}` (the
-  worktree filter belongs to that subscription) and `vcs-branch:{json [[project, worktree], ...]}` (the branch status stream, below). `setup:{thread}` sends the thread's setup action (`ThreadSetup`, or `null` when it has none) first and again each time it differs: a state change, a cancel, or its process ending (the manager's change signal; a thread nobody has is 404, a deleted one answers `closed`). Only a thread has a real `seq`, the event log's; `last_seq` past the log's
+- Topics: `environment`, `shell`, `engine-updates`, `thread:{id}`, `crew-channel:{thread_id}`,
+  `explorer:{json [[project, worktree], ...]}` (the worktree filter belongs to that subscription) and
+  `vcs-branch:{json [[project, worktree], ...]}` (the branch status stream, below). `crew-channel:` sends, first and on each
+  change, `{kind: "snapshot"|"update", event}` with the same `ThreadChannelEvent` the separate
+  `GET /api/crew/threads/{id}/channel/stream` sends; a lagging broadcast receiver re-reads the snapshot instead of dropping the
+  topic. `setup:{thread}` sends the thread's setup action (`ThreadSetup`, or `null` when it has none) first and again each time it differs: a state change, a cancel, or its process ending (the manager's change signal; a thread nobody has is 404, a deleted one answers `closed`). Only a thread has a real `seq`, the event log's; `last_seq` past the log's
   newest answers `resync`. The other topics send a snapshot on subscribe and `seq: null`.
 - `vcs-branch:` sends, first and per worktree, `{project_id, worktree_id, branch, detached, head, upstream, ahead, behind}` read
   from Git now (`branch` is null when HEAD is detached; the counts are against the upstream, 0 with none), then one more frame

@@ -485,4 +485,97 @@ mod tests {
         ));
         assert!(Topic::parse("crew-channel:").is_err());
     }
+
+    #[tokio::test]
+    async fn crew_channel_topic_delivers_a_snapshot_then_an_update_and_refuses_a_blank_id() {
+        use orbyn_contracts::{CrewThreadMode, ThreadPostRequest};
+        use orbyn_core::store::NewProject;
+        use orbyn_core::{Core, CoreConfig};
+
+        let folder = crate::routes::fixture::TempDir::new("stream-mux-crew");
+        let dir = folder.path().to_owned();
+        let mut config = CoreConfig::new(dir.join("data"), "http://127.0.0.1:1".into());
+        config.crew_preview = true;
+        let core = Arc::new(Core::open(config).unwrap());
+        let project = core
+            .store
+            .add_project(NewProject {
+                path: &dir.to_string_lossy(),
+                name: "p",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+
+        let hub = Arc::new(Hub::with_patience(Duration::from_secs(1)));
+        let (id, mut rx, _lease) = hub.open("alice").unwrap();
+        let tx = hub.sender(&id, "alice").unwrap();
+        start(
+            core.clone(),
+            hub.clone(),
+            id.clone(),
+            tx,
+            "crew-channel:th-mux".into(),
+            Topic::CrewChannel("th-mux".into()),
+            0,
+        )
+        .await
+        .unwrap();
+
+        let first = rx.recv().await.unwrap();
+        assert_eq!(first.topic, "crew-channel:th-mux");
+        match first.body {
+            Body::Event(value) => {
+                assert_eq!(value["kind"], "snapshot");
+                assert_eq!(value["event"]["thread_id"], "th-mux");
+                assert_eq!(value["event"]["state"], "idle");
+            }
+            _ => panic!("expected a snapshot event"),
+        }
+
+        // A Solo post reaches the same broadcast the separate channel route reads.
+        core.crew_post_thread_channel(
+            "th-mux",
+            &ThreadPostRequest {
+                project_id: project.id,
+                text: "hello".into(),
+                mode: Some(CrewThreadMode::Solo),
+                reply_to_task_id: None,
+                run_solo_once: false,
+                estimated_files: None,
+                requires_new_test: false,
+                target_bot_id: None,
+            },
+        )
+        .await
+        .unwrap();
+        let update = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        match update.body {
+            Body::Event(value) => {
+                assert_eq!(value["kind"], "update");
+                assert_eq!(value["event"]["state"], "cos_direct");
+            }
+            _ => panic!("expected an update event"),
+        }
+
+        // The subscribe answers the topic's own refusal for an id it cannot use.
+        let (id, _rx, _lease) = hub.open("bob").unwrap();
+        let tx = hub.sender(&id, "bob").unwrap();
+        let refused = start(
+            core,
+            hub.clone(),
+            id,
+            tx,
+            "crew-channel:   ".into(),
+            Topic::CrewChannel("   ".into()),
+            0,
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(refused, CoreError::Invalid(_)), "{refused:?}");
+    }
 }
