@@ -1917,7 +1917,7 @@ mod tests {
     async fn team_mode_chief_of_staff_denies_internal_subagent_tools_even_in_full_access() {
         use crate::store::{NewProject, NewThread};
         use orbyn_contracts::{
-            BotEffort, BotFaceShape, CrewBotConfig, CrewBotRole, CrewThreadMode,
+            BotEffort, BotFaceShape, CrewBotConfig, CrewBotRole, CrewThreadMode, CrewWorkMode,
             ProjectCrewProfile, ProjectCrewProfileState,
         };
 
@@ -1977,6 +1977,7 @@ mod tests {
             state: ProjectCrewProfileState::Ready,
             stale_reasons: Vec::new(),
             default_thread_mode: Some(CrewThreadMode::Team),
+            work_mode: CrewWorkMode::Isolated,
             max_parallel_bots: 2,
             turn_budget: 20,
             cleanup_worktrees: true,
@@ -2261,8 +2262,8 @@ mod tests {
         use crate::crew::channel_runner::ActiveChannelBotRun;
         use crate::store::NewProject;
         use orbyn_contracts::{
-            BotEffort, BotFaceShape, CrewBotConfig, CrewBotRole, CrewThreadMode, DelegationOrigin,
-            ProjectCrewProfile, ProjectCrewProfileState,
+            BotEffort, BotFaceShape, CrewBotConfig, CrewBotRole, CrewThreadMode, CrewWorkMode,
+            DelegationOrigin, ProjectCrewProfile, ProjectCrewProfileState,
         };
 
         let dir = TempDir::new();
@@ -2296,6 +2297,7 @@ mod tests {
             state: ProjectCrewProfileState::Ready,
             stale_reasons: Vec::new(),
             default_thread_mode: Some(CrewThreadMode::Team),
+            work_mode: CrewWorkMode::Isolated,
             max_parallel_bots: 2,
             turn_budget: 20,
             cleanup_worktrees: true,
@@ -2500,8 +2502,8 @@ mod tests {
         use crate::crew::channel_runner::ActiveChannelBotRun;
         use crate::store::NewProject;
         use orbyn_contracts::{
-            BotEffort, BotFaceShape, CrewBotConfig, CrewBotRole, CrewThreadMode, DelegationOrigin,
-            ProjectCrewProfile, ProjectCrewProfileState,
+            BotEffort, BotFaceShape, CrewBotConfig, CrewBotRole, CrewThreadMode, CrewWorkMode,
+            DelegationOrigin, ProjectCrewProfile, ProjectCrewProfileState,
         };
 
         let dir = TempDir::new();
@@ -2531,6 +2533,7 @@ mod tests {
             state: ProjectCrewProfileState::Ready,
             stale_reasons: Vec::new(),
             default_thread_mode: Some(CrewThreadMode::Team),
+            work_mode: CrewWorkMode::Isolated,
             max_parallel_bots: 4,
             turn_budget: 20,
             cleanup_worktrees: true,
@@ -2775,7 +2778,7 @@ mod tests {
     async fn team_mode_chief_of_staff_enforces_small_edit_cap_with_solo_and_no_builder_fallbacks() {
         use crate::store::{NewProject, NewThread};
         use orbyn_contracts::{
-            BotEffort, BotFaceShape, CrewBotConfig, CrewBotRole, CrewThreadMode,
+            BotEffort, BotFaceShape, CrewBotConfig, CrewBotRole, CrewThreadMode, CrewWorkMode,
             ProjectCrewProfile, ProjectCrewProfileState,
         };
 
@@ -2841,6 +2844,7 @@ mod tests {
             state: ProjectCrewProfileState::Ready,
             stale_reasons: Vec::new(),
             default_thread_mode: Some(CrewThreadMode::Team),
+            work_mode: CrewWorkMode::Isolated,
             max_parallel_bots: 2,
             turn_budget: 20,
             cleanup_worktrees: true,
@@ -2983,7 +2987,8 @@ mod tests {
         use crate::store::{NewProject, NewThread};
         use orbyn_contracts::{
             BotEffort, BotFaceShape, CreatePolicyRule, CrewBotConfig, CrewBotRole, CrewThreadMode,
-            DelegationOrigin, PolicyEffect, ProjectCrewProfile, ProjectCrewProfileState,
+            CrewWorkMode, DelegationOrigin, PolicyEffect, ProjectCrewProfile,
+            ProjectCrewProfileState,
         };
         use std::time::Duration;
 
@@ -3056,6 +3061,7 @@ mod tests {
             state: ProjectCrewProfileState::Ready,
             stale_reasons: Vec::new(),
             default_thread_mode: Some(CrewThreadMode::Team),
+            work_mode: CrewWorkMode::Isolated,
             max_parallel_bots: 2,
             turn_budget: 20,
             cleanup_worktrees: true,

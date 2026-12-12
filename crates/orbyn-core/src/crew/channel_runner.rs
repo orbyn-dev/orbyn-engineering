@@ -2792,8 +2792,8 @@ mod tests {
     use async_trait::async_trait;
     use orbyn_contracts::{
         AgUiEvent, AuthState, BotEffort, BotFaceShape, BotSessionState, CrewBotConfig, CrewBotRole,
-        CrewThreadMode, EngineCapabilities, EngineTier, ModelInfo, ModelOption, ModelOptionValue,
-        PermissionMode, ProjectCrewProfile, ProjectCrewProfileState,
+        CrewThreadMode, CrewWorkMode, EngineCapabilities, EngineTier, ModelInfo, ModelOption,
+        ModelOptionValue, PermissionMode, ProjectCrewProfile, ProjectCrewProfileState,
     };
     use tokio::sync::mpsc;
 
@@ -2889,6 +2889,7 @@ mod tests {
             state: ProjectCrewProfileState::Ready,
             stale_reasons: Vec::new(),
             default_thread_mode: Some(CrewThreadMode::Team),
+            work_mode: CrewWorkMode::Isolated,
             roster: vec![bot],
             max_parallel_bots: 4,
             turn_budget: 20,

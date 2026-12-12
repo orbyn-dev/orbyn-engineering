@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use orbyn_contracts::{
     BotEffort, BotFaceShape, CREW_MAX_DEPTH, CrewBotConfig, CrewBotRole, CrewGlobalSettings,
-    EngineModels, EngineStatus, ModelOption, ProjectCrewProfile, ProjectCrewProfileState,
-    SetupProbeProposal,
+    CrewWorkMode, EngineModels, EngineStatus, ModelOption, ProjectCrewProfile,
+    ProjectCrewProfileState, SetupProbeProposal,
 };
 use serde_json::Value;
 
@@ -618,6 +618,7 @@ impl SetupProber {
             state: ProjectCrewProfileState::Proposed,
             stale_reasons: Vec::new(),
             default_thread_mode: None,
+            work_mode: CrewWorkMode::Isolated,
             roster,
             max_parallel_bots: defaults.max_parallel_bots.max(1),
             turn_budget: defaults.turn_budget.max(1),
@@ -856,7 +857,7 @@ impl ProjectCrewStore {
                     ProjectCrewProfileState::Probing,
                     ProjectCrewProfileState::Proposed,
                 )?;
-                let proposal = SetupProber::probe_with_models(
+                let mut proposal = SetupProber::probe_with_models(
                     project_id,
                     repo_root,
                     statuses,
@@ -864,6 +865,8 @@ impl ProjectCrewStore {
                     custom_models_by_engine,
                     &defaults,
                 );
+                // A probe refreshes roster/stack/checks; it must not reset the person's work mode.
+                proposal.profile.work_mode = current.work_mode;
                 let next = proposal.profile.clone();
                 proposal_out = Some(proposal);
                 Ok((next, true))
@@ -1212,6 +1215,58 @@ mod tests {
     }
 
     #[test]
+    fn reprobe_keeps_saved_work_mode() {
+        let dir =
+            std::env::temp_dir().join(format!("orbyn-profile-work-mode-{}", crate::util::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Arc::new(Store::open(&dir.join("state.db"), "test-epoch").unwrap());
+        let project = store
+            .add_project(crate::store::NewProject {
+                path: &dir.to_string_lossy(),
+                name: "Demo",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+
+        let crew_store = ProjectCrewStore::new(store.clone());
+        let statuses = vec![fake_engine("codex", true, AuthState::LoggedIn, true)];
+
+        let proposal = crew_store
+            .probe_and_propose(&project.id, Some(&dir), &statuses, "person")
+            .unwrap();
+        let mut confirmed = proposal.profile;
+        confirmed.state = ProjectCrewProfileState::Ready;
+        confirmed.work_mode = CrewWorkMode::Parallel;
+        let saved = crew_store
+            .save_profile(&project.id, confirmed, Some(&statuses), "person")
+            .unwrap();
+        assert_eq!(saved.work_mode, CrewWorkMode::Parallel);
+
+        // Re-probing a Ready project must not reset the person's saved work mode.
+        let reproposed = crew_store
+            .probe_and_propose(&project.id, Some(&dir), &statuses, "person")
+            .unwrap();
+        assert_eq!(reproposed.profile.state, ProjectCrewProfileState::Proposed);
+        assert_eq!(reproposed.profile.work_mode, CrewWorkMode::Parallel);
+
+        let stored = crew_store.profile(&project.id).unwrap();
+        assert_eq!(stored.state, ProjectCrewProfileState::Proposed);
+        assert_eq!(stored.work_mode, CrewWorkMode::Parallel);
+
+        // The next Save keeps the work mode too.
+        let mut confirmed_again = reproposed.profile;
+        confirmed_again.state = ProjectCrewProfileState::Ready;
+        let saved_again = crew_store
+            .save_profile(&project.id, confirmed_again, Some(&statuses), "person")
+            .unwrap();
+        assert_eq!(saved_again.work_mode, CrewWorkMode::Parallel);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn resolve_reviewer_bot_returns_single_source_of_truth_and_refuses_stale_without_swapping() {
         let statuses_ok = vec![
             fake_engine("codex", true, AuthState::LoggedIn, true),
@@ -1537,6 +1592,7 @@ mod tests {
             state: ProjectCrewProfileState::Ready,
             stale_reasons: Vec::new(),
             default_thread_mode: None,
+            work_mode: CrewWorkMode::Isolated,
             roster: vec![
                 CrewBotConfig {
                     id: "builder".to_owned(),
@@ -1636,6 +1692,7 @@ mod tests {
             state: ProjectCrewProfileState::Ready,
             stale_reasons: Vec::new(),
             default_thread_mode: None,
+            work_mode: CrewWorkMode::Isolated,
             roster: vec![bot_with_model(model)],
             max_parallel_bots: 4,
             turn_budget: 20,
@@ -1964,6 +2021,7 @@ mod tests {
             state: ProjectCrewProfileState::Ready,
             stale_reasons: Vec::new(),
             default_thread_mode: Some(orbyn_contracts::CrewThreadMode::Team),
+            work_mode: CrewWorkMode::Isolated,
             roster: vec![CrewBotConfig {
                 id: "reviewer".to_owned(),
                 name: "Reviewer".to_owned(),

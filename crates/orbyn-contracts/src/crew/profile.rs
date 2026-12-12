@@ -21,6 +21,16 @@ pub enum CrewThreadMode {
 }
 
 wire_enum! {
+/// Per-project work mode for Crew threads: isolated worktrees (`isolated`) or parallel runs (`parallel`).
+#[derive(Default)]
+pub enum CrewWorkMode {
+    #[default]
+    Isolated,
+    Parallel,
+}
+}
+
+wire_enum! {
 /// Motion setting for animated Crew Bot Face avatars.
 #[derive(Default)]
 pub enum BotAnimationMode {
@@ -174,6 +184,9 @@ pub struct ProjectCrewProfile {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub default_thread_mode: Option<CrewThreadMode>,
+    /// Per-project work mode for Crew threads.
+    #[serde(default)]
+    pub work_mode: CrewWorkMode,
     #[serde(default)]
     pub roster: Vec<CrewBotConfig>,
     #[serde(default = "default_max_parallel_bots")]
@@ -203,6 +216,7 @@ impl ProjectCrewProfile {
             state: ProjectCrewProfileState::Unconfigured,
             stale_reasons: Vec::new(),
             default_thread_mode: None,
+            work_mode: CrewWorkMode::Isolated,
             roster: Vec::new(),
             max_parallel_bots: DEFAULT_MAX_PARALLEL_BOTS,
             turn_budget: DEFAULT_TURN_BUDGET,
@@ -228,4 +242,29 @@ pub struct SetupProbeProposal {
     #[serde(default)]
     pub warnings: Vec<String>,
 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_profile_persisted_before_work_mode_reads_as_isolated() {
+        let profile: ProjectCrewProfile =
+            serde_json::from_str(r#"{"project_id":"proj-1"}"#).unwrap();
+        assert_eq!(profile.work_mode, CrewWorkMode::Isolated);
+    }
+
+    #[test]
+    fn work_mode_round_trips_on_the_wire() {
+        let profile = ProjectCrewProfile {
+            work_mode: CrewWorkMode::Parallel,
+            ..ProjectCrewProfile::unconfigured("proj-1")
+        };
+        let json = serde_json::to_string(&profile).unwrap();
+        assert!(json.contains(r#""work_mode":"parallel""#), "{json}");
+        let parsed: ProjectCrewProfile = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.work_mode, CrewWorkMode::Parallel);
+        assert_eq!(parsed, profile);
+    }
 }
