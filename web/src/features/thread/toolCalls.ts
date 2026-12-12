@@ -40,7 +40,7 @@ export type CallKind =
 
 const IMAGE = /^image_view/i;
 const MCP = /^mcp[_.:]/i;
-const SUBAGENT = /^(task|agent|subagent)$/i;
+const SUBAGENT = /^(task|agent|subagent|spawn_agent|invoke_subagent|delegate_task|run_?subagent)$/i;
 const LIST = /^(ls|list_?dir|list_?files?)$/i;
 const SEARCH = /^(grep|glob|find|search_files)/i;
 const FETCH = /^web_?fetch/i;
@@ -343,7 +343,7 @@ export function callLabel(item: ToolItem, cwd: string | null): CallLabel {
       return { verb: server, object: tool || null, note: first ? `· “${first}”` : null, fill: false };
     }
     case "subagent": {
-      const who = text(body, "subagent_type", "description", "name");
+      const who = text(body, "subagent_type", "agent", "agent_name", "description", "name");
       return { verb: "Subagent", object: who, note: null, fill: false };
     }
     case "image": {
@@ -358,7 +358,16 @@ export function callLabel(item: ToolItem, cwd: string | null): CallLabel {
 export const commandText = (item: Pick<ToolItem, "name" | "args">): string => traceTool(item).command || meaningfulArgs(item.args);
 
 /** What a subagent was asked to do: its description, or its prompt when that is empty. */
-export const subagentTask = (body: Record<string, unknown>): string | null => text(body, "description", "prompt");
+export const subagentTask = (body: Record<string, unknown>): string | null =>
+  text(body, "description", "prompt", "task", "message");
+
+/** The model a subagent ran on, when named in its tool arguments. */
+export const subagentModel = (body: Record<string, unknown>): string | null =>
+  text(body, "model", "subagent_model", "model_id", "modelId");
+
+/** The reasoning effort a subagent ran with, when named in its tool arguments. */
+export const subagentEffort = (body: Record<string, unknown>): string | null =>
+  text(body, "effort", "reasoning_effort", "reasoningEffort");
 
 /** Output as it reads, without terminal escape codes. */
 export const plain = (value: string): string => outputSpans(value).map((span) => span.text).join("");

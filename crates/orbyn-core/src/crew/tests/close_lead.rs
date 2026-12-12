@@ -312,3 +312,145 @@ async fn a_bad_thread_id_is_refused() {
         ));
     }
 }
+
+#[tokio::test]
+async fn live_channel_bots_are_listed_and_cancelled_when_closing_a_lead() {
+    let w = world(true, Arc::new(|_, _| Turn::Hang)).await;
+    let lead = w.core.store.thread(&w.lead).unwrap();
+    let other_lead = lead_thread(&w);
+
+    // Start a live hanging subagent worker thread owned by `w.lead` in `ChannelRunRegistry::active_by_child`.
+    let child = w
+        .core
+        .store
+        .create_thread(crate::store::NewThread {
+            project_id: lead.project_id.clone(),
+            title: "Crew @build".into(),
+            engine: lead.engine.clone(),
+            model: None,
+            cwd: lead.cwd.clone(),
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: Some(w.lead.clone()),
+            relation: Some("subagent".into()),
+            scratch: false,
+        })
+        .unwrap();
+    w.core
+        .runs
+        .enqueue(&child.id, "Build feature", &[])
+        .unwrap();
+    w.until("channel bot worker run is running", |w| {
+        w.core
+            .store
+            .thread(&child.id)
+            .unwrap()
+            .active_run
+            .is_some_and(|r| r.state == wire::RunState::Running)
+    })
+    .await;
+    let run_id = w
+        .core
+        .store
+        .thread(&child.id)
+        .unwrap()
+        .active_run
+        .unwrap()
+        .id;
+
+    let other_child = w
+        .core
+        .store
+        .create_thread(crate::store::NewThread {
+            project_id: lead.project_id.clone(),
+            title: "Crew @review".into(),
+            engine: lead.engine.clone(),
+            model: None,
+            cwd: lead.cwd.clone(),
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: Some(other_lead.clone()),
+            relation: Some("subagent".into()),
+            scratch: false,
+        })
+        .unwrap();
+
+    {
+        let mut reg = w.core.crew_channel_runs.lock().unwrap();
+        reg.active_by_child.insert(
+            child.id.clone(),
+            crate::crew::channel_runner::ActiveChannelBotRun {
+                parent_thread_id: w.lead.clone(),
+                project_id: lead.project_id.clone(),
+                bot_id: "build".into(),
+                bot_name: "Builder".into(),
+                role: wire::CrewBotRole::Builder,
+                task_id: "task-chan-1".into(),
+                depth: 0,
+                origin: wire::DelegationOrigin::ChiefOfStaff,
+                batch_run_id: Some("batch-1".into()),
+                worktree: None,
+                owned_paths: Vec::new(),
+                waiting_approval: false,
+            },
+        );
+        reg.wake
+            .register_delegation(&w.lead, "batch-1", "task-chan-1");
+        reg.active_by_child.insert(
+            other_child.id.clone(),
+            crate::crew::channel_runner::ActiveChannelBotRun {
+                parent_thread_id: other_lead.clone(),
+                project_id: lead.project_id.clone(),
+                bot_id: "review".into(),
+                bot_name: "Reviewer".into(),
+                role: wire::CrewBotRole::Reviewer,
+                task_id: "task-other-1".into(),
+                depth: 0,
+                origin: wire::DelegationOrigin::ChiefOfStaff,
+                batch_run_id: None,
+                worktree: None,
+                owned_paths: Vec::new(),
+                waiting_approval: false,
+            },
+        );
+    }
+
+    let live = w.core.crew_lead_live(&w.lead).unwrap();
+    assert_eq!(live.tasks.len(), 1);
+    assert_eq!(live.tasks[0].id, "task-chan-1");
+    assert_eq!(live.tasks[0].name, "Builder (@build)");
+    assert_eq!(live.tasks[0].state, "running");
+
+    let closed = w.core.crew_close_lead(&w.lead, "user").await.unwrap();
+    assert_eq!(closed.closed, vec!["task-chan-1".to_owned()]);
+    assert!(closed.failed.is_empty(), "{closed:?}");
+    assert!(w.core.crew_lead_live(&w.lead).unwrap().tasks.is_empty());
+
+    // The channel bot's worker run was stopped and removed from active_by_child; another lead's bot was untouched.
+    assert!(w.core.store.thread(&child.id).unwrap().active_run.is_none());
+    assert_eq!(
+        w.core.store.run(&run_id).unwrap().state,
+        wire::RunState::Cancelled
+    );
+    assert_eq!(
+        w.core.crew_lead_live(&other_lead).unwrap().tasks.len(),
+        1,
+        "another thread's live channel bot must stay intact"
+    );
+
+    // An audit row was recorded with REASON and the closing lead thread was not woken.
+    let audit_rows: Vec<_> = w
+        .core
+        .store
+        .list_audit(None, 200)
+        .unwrap()
+        .into_iter()
+        .filter(|row| row.action == "crew.channel_bot.cancel" && row.target == "task-chan-1")
+        .collect();
+    assert_eq!(audit_rows.len(), 1);
+    assert_eq!(
+        audit_rows[0].detail["reason"],
+        crate::crew::close_lead::REASON
+    );
+    assert!(w.core.store.list_queue(&w.lead).unwrap().is_empty());
+}

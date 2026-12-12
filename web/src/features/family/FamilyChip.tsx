@@ -1,6 +1,7 @@
 import { Network, X } from "lucide-react";
 import { useState } from "react";
 import type { Thread } from "../../api/types";
+import type { DelegatedBotSummary } from "../../generated/DelegatedBotSummary";
 import { useLayoutWidth } from "../../lib/useLayout";
 import { useWorkspace } from "../../product/state/workspace";
 import { IconButton } from "../../ui/controls";
@@ -14,7 +15,13 @@ import "./family.css";
  * The header's Linked chip, with the number of other threads in the family, opening the family as one tree.
  * A thread with no relatives has no chip; while the family is read the chip shows only for a thread known to have some.
  */
-export function FamilyChip({ thread }: { thread: Thread }) {
+export function FamilyChip({
+  thread,
+  bots,
+}: {
+  thread: Thread;
+  bots?: readonly DelegatedBotSummary[];
+}) {
   const read = useFamily(thread.id);
   const known = useWorkspace((state) => hasKnownRelatives(thread, state.threads));
   const [open, setOpen] = useState<HTMLElement | null>(null);
@@ -52,13 +59,13 @@ export function FamilyChip({ thread }: { thread: Thread }) {
                   </div>
                 </div>
                 <div className="pulls-sheet-body">
-                  <FamilyTree rows={rows} onOpen={dismiss} />
+                  <FamilyTree rows={rows} bots={bots} onOpen={dismiss} />
                 </div>
               </>
             ) : (
               <div className="fam-pop">
                 <div className="fam-head">{heading}</div>
-                <FamilyTree rows={rows} onOpen={dismiss} />
+                <FamilyTree rows={rows} bots={bots} onOpen={dismiss} />
               </div>
             )
           }

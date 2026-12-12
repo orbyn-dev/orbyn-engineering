@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { CSSProperties } from "react";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { Project, Thread } from "../../../api/types";
+import type { EngineStatus, Project, Thread } from "../../../api/types";
 import { DEFAULT_SIDEBAR_WIDTH, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
@@ -150,4 +150,79 @@ it("stacks untrusted empty project status cleanly below the project name in the 
   expect(within(stack!).getByText("orbyn-core")).toHaveClass("thread-row-title");
   expect(within(stack!).getByText("Not trusted")).toBeVisible();
   expect(link.querySelector(".row-status.tone-warn")).not.toBeNull();
+});
+
+const engine = (id: string, name: string, installed = true, instance_of?: string): EngineStatus => ({
+  id,
+  name,
+  tier: "native",
+  capabilities: {
+    streaming: true,
+    approvals: true,
+    resume: true,
+    mcp: true,
+    sandbox: true,
+    managed: true,
+    skill_delivery: [],
+    goal_control: true,
+    decline_feedback: true,
+    permission_modes: [],
+  },
+  installed,
+  path: installed ? `/usr/local/bin/${id}` : null,
+  version: installed ? "1.0.0" : null,
+  auth: "logged_in",
+  installer: "unknown",
+  latest: null,
+  support: "tested",
+  update_command: null,
+  manual_hint: null,
+  sign_in_command: null,
+  updating: false,
+  problem: null,
+  ...(instance_of ? { instance_of } : {}),
+});
+
+it("renders the sidebar footer Engines pill with 13px ProviderLogo marks when active engines exist, and omits it when none are active", async () => {
+  useWorkspace.setState({
+    engines: {
+      data: [
+        engine("claude", "Claude"),
+        engine("claude-work", "Claude · Work", true, "claude"),
+        engine("codex", "Codex"),
+        engine("gemini", "Gemini"),
+        engine("cursor", "Cursor"),
+        engine("aider", "Aider", false),
+      ],
+      error: null,
+      loading: false,
+    },
+  });
+  const { rerender } = render(<Sidebar route={{ name: "home" }} />);
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+
+  const pill = screen.getByRole("link", { name: "5 active engines: Claude, Claude · Work, Codex, Gemini, Cursor" });
+  expect(pill).toHaveAttribute("href", "#/settings/providers");
+  expect(pill).toHaveAttribute("title", "Claude, Claude · Work, Codex, Gemini, Cursor active");
+  expect(pill.querySelector(".sidebar-engines-count")).toHaveTextContent("5");
+  expect(pill.querySelector(".sidebar-engines-label")).toHaveTextContent("Engines");
+  const logos = [...pill.querySelectorAll<SVGElement>("svg.provider-logo")];
+  expect(logos).toHaveLength(3);
+  expect(logos.map((svg) => svg.getAttribute("data-provider"))).toEqual(["claude", "codex", "gemini"]);
+  for (const svg of logos) {
+    expect(svg).toHaveAttribute("width", "13");
+    expect(svg).toHaveAttribute("height", "13");
+    expect(svg).toHaveAttribute("aria-hidden", "true");
+  }
+
+  rerender(<Sidebar route={{ name: "settings", section: "providers" }} />);
+  expect(screen.getByRole("link", { name: /5 active engines/ })).toHaveAttribute("aria-current", "page");
+
+  act(() => {
+    useWorkspace.setState({
+      engines: { data: [engine("aider", "Aider", false)], error: null, loading: false },
+    });
+  });
+  rerender(<Sidebar route={{ name: "home" }} />);
+  expect(screen.queryByRole("link", { name: /active engine/ })).toBeNull();
 });

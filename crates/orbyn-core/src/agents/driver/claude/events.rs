@@ -240,13 +240,7 @@ impl StreamMapper {
                 events.extend(self.workflows.launched(frame));
                 events
             }
-            Some("assistant") => vec![
-                AgUiEvent::Custom {
-                    name: "subagent.activity".into(),
-                    value: json!({ "parentToolCallId": frame.get("parent_tool_use_id") }),
-                }
-                .into(),
-            ],
+            Some("assistant") => vec![nested_subagent_activity(frame)],
             Some("rate_limit_event") => rejected_limit(frame).into_iter().collect(),
             Some("system")
                 if !nested && frame.get("subtype").and_then(Value::as_str) == Some("status") =>
@@ -744,6 +738,79 @@ fn end_event(block: &Block) -> AgUiEvent {
             tool_call_id: id.clone(),
         },
     }
+}
+
+const MAX_NESTED_SUBAGENT_TOOLS: usize = 16;
+const MAX_NESTED_SUBAGENT_TEXT_CHARS: usize = 512;
+
+fn nested_subagent_activity(frame: &Value) -> EngineEvent {
+    let mut payload = serde_json::Map::new();
+    let parent = frame
+        .get("parent_tool_use_id")
+        .cloned()
+        .unwrap_or(Value::Null);
+    if let Some(id) = parent.as_str().filter(|id| !id.is_empty()) {
+        payload.insert("id".into(), json!(id));
+    }
+    payload.insert("parentToolCallId".into(), parent);
+    payload.insert("status".into(), json!("running"));
+    if let Some(model) = frame
+        .pointer("/message/model")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|model| !model.is_empty())
+    {
+        payload.insert("model".into(), json!(model));
+    }
+    if let Some(content) = frame.pointer("/message/content").and_then(Value::as_array) {
+        let mut tool_count = 0u64;
+        let mut tools = Vec::new();
+        let mut snippet: Option<String> = None;
+        for block in content {
+            match block.get("type").and_then(Value::as_str) {
+                Some("tool_use") => {
+                    tool_count += 1;
+                    if tools.len() < MAX_NESTED_SUBAGENT_TOOLS
+                        && let Some(name) = block
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|name| !name.is_empty())
+                    {
+                        tools.push(name.to_owned());
+                    }
+                }
+                Some("text") if snippet.is_none() => {
+                    if let Some(text) = block
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|text| !text.is_empty())
+                    {
+                        let capped: String =
+                            text.chars().take(MAX_NESTED_SUBAGENT_TEXT_CHARS).collect();
+                        snippet = Some(capped);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if tool_count > 0 {
+            payload.insert("toolCount".into(), json!(tool_count));
+        }
+        if let Some(last) = tools.last() {
+            payload.insert("tool".into(), json!(last));
+            payload.insert("tools".into(), json!(tools));
+        }
+        if let Some(text) = snippet {
+            payload.insert("text".into(), json!(text));
+        }
+    }
+    AgUiEvent::Custom {
+        name: "subagent.activity".into(),
+        value: Value::Object(payload),
+    }
+    .into()
 }
 
 fn is_compaction_stdout_noise(text: &str) -> bool {

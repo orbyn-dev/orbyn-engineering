@@ -85,13 +85,25 @@ describe("CrewProjectSetup", () => {
     expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
       "Role",
       "Responsibility",
-      "Provider",
       "Model",
       "Effort",
       "Isolated",
       "Enabled",
     ]);
     expect(within(table).getAllByRole("row")).toHaveLength(5);
+
+    const logos = Array.from(table.querySelectorAll<SVGSVGElement>(".ch-model-combo svg.provider-logo"));
+    expect(logos).toHaveLength(4);
+    expect(logos.map((el) => el.getAttribute("data-provider"))).toEqual([
+      "claude",
+      "codex",
+      "claude",
+      "opencode",
+    ]);
+    for (const logo of logos) {
+      expect(logo).toHaveAttribute("width", "14");
+      expect(logo).toHaveAttribute("height", "14");
+    }
 
     const rules = screen.getByRole("region", { name: "Workspace rules" });
     expect(within(rules).getByRole("radio", { name: "Isolated" })).toHaveAttribute("aria-checked", "true");
@@ -143,7 +155,14 @@ describe("CrewProjectSetup", () => {
     expect(within(researcherEffort).getAllByRole("option").map((o) => o.textContent)).toEqual(["Default"]);
     expect(researcherEffort).toHaveValue("Default");
 
-    await user.selectOptions(screen.getByLabelText("Builder provider"), "Claude SDK");
+    const builderProviderSelect = screen.getByLabelText("Builder provider");
+    expect(
+      builderProviderSelect.closest(".ch-provider-picker")?.querySelector("svg.provider-logo"),
+    ).toHaveAttribute("data-provider", "codex");
+    await user.selectOptions(builderProviderSelect, "Claude SDK");
+    expect(
+      builderProviderSelect.closest(".ch-provider-picker")?.querySelector("svg.provider-logo"),
+    ).toHaveAttribute("data-provider", "claude");
     expect(screen.getByLabelText("Builder model")).toHaveValue("sonnet");
     await user.selectOptions(screen.getByLabelText("Builder model"), "opus");
     await user.selectOptions(screen.getByLabelText("Builder effort"), "Max");
