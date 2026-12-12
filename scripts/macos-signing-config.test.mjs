@@ -93,7 +93,8 @@ test("the release check allows the host exactly the keys its plist carries", () 
 // artifacts off; the dmg and the updater archive have to be made from the signed app by other means.
 /**
  * The problems with how a workflow's jobs combine the signer with `tauri build` / `tauri bundle`. A job that does
- * not call the signer is not looked at, so today's workflow, which has no signer step, yields none.
+ * not call the signer is not looked at; any job that calls `sign-macos-release.sh` (such as `package-macos`) must
+ * only invoke `tauri build --bundles app` with `createUpdaterArtifacts: false`.
  * @param {string} workflow the workflow's YAML text
  * @returns {string[]} one message per offending command, naming its job
  */
@@ -197,30 +198,60 @@ function stepText(workflow, name) {
   return step.join("\n");
 }
 
-// The credential path, refused on purpose until the split in #2418 lands (#877). Tauri signs every binary from
-// bundle.macOS.entitlements, which tauri.conf.json no longer sets, so a Developer ID build made by Tauri alone gives
-// the engine host no entitlements: it crashes at launch, and verify-macos-release.sh passes it anyway because the
-// seal and the notarization ticket are both valid. The job fails before building instead, so the broken build cannot
-// be produced. A repository without the Apple secrets is unaffected: the step's condition is false there.
-test("release.yml refuses a Developer ID build before it builds", () => {
+// The split macOS release pipeline (#2418, #877): package-macos fails fast if Apple signing secrets
+// are only partially configured, builds the .app alone (createUpdaterArtifacts: false), imports the
+// Developer ID certificate into a temporary keychain (always cleaned up), runs scripts/sign-macos-release.sh
+// per binary, notarizes and staples the .app, then packages the .dmg (scripts/pack-macos-dmg.sh) and
+// updater archive from that signed .app so Tauri never recreates or re-signs it without entitlements.
+test("release.yml splits macOS packaging, fails fast on partial Apple secrets, and cleans up the keychain", () => {
   const workflow = read(".github", "workflows", "release.yml");
-  const step = stepText(workflow, "Refuse a Developer ID build");
-  assert.ok(step, "release.yml has the step that refuses a Developer ID build");
-  const condition = step.split("\n").find((line) => /^\s*if: /.test(line));
-  assert.ok(condition, "the refusal is conditional");
-  // Gated on the job env, which carries the secrets: a step `if` cannot read the secrets context.
-  assert.doesNotMatch(condition, /secrets\./, "a step if cannot read secrets; the job env carries them");
-  assert.match(condition, /runner\.os == 'macOS'/, "the refusal is macOS-only");
-  assert.match(condition, /env\.APPLE_SIGNING_IDENTITY != ''/);
-  assert.match(condition, /env\.APPLE_CERTIFICATE != ''/);
-  assert.match(step, /^\s*exit 1$/m, "the step fails the job, so the broken build is not made");
-  assert.match(step, /#877/);
-  assert.match(step, /#2418/, "the message names the split that has to land first");
-  // Ordered before the build, so a credentialed run fails in seconds instead of after one.
-  assert.ok(
-    workflow.indexOf("Refuse a Developer ID build") < workflow.search(/npx tauri build/),
-    "the refusal comes before the build",
-  );
+  const verifySecrets = stepText(workflow, "Verify Apple signing secrets");
+  assert.ok(verifySecrets, "release.yml has the fail-fast Apple signing secrets check");
+  for (const name of [
+    "APPLE_CERTIFICATE",
+    "APPLE_CERTIFICATE_PASSWORD",
+    "APPLE_SIGNING_IDENTITY",
+    "APPLE_ID",
+    "APPLE_PASSWORD",
+    "APPLE_TEAM_ID",
+  ]) {
+    assert.match(verifySecrets, new RegExp(`\\b${name}\\b`), `checks ${name}`);
+  }
+  assert.match(verifySecrets, /^\s*exit 1$/m, "partial Apple secrets fail the job before building");
+
+  const appBuild = stepText(workflow, "Build the macOS app bundle");
+  assert.ok(appBuild, "release.yml builds the macOS .app in its own step");
+  assert.match(appBuild, /npx tauri build .*--bundles app\b/);
+  assert.match(appBuild, /"createUpdaterArtifacts":false/);
+
+  const signStep = stepText(workflow, "Sign macOS app per binary");
+  assert.ok(signStep, "release.yml runs the per-binary macOS signer");
+  assert.match(signStep, /scripts\/sign-macos-release\.sh --identity "\$APPLE_SIGNING_IDENTITY"/);
+
+  const dmgStep = stepText(workflow, "Pack macOS DMG from the signed app");
+  assert.ok(dmgStep, "release.yml packs the DMG from the signed .app");
+  assert.match(dmgStep, /scripts\/pack-macos-dmg\.sh/);
+  assert.doesNotMatch(dmgStep, /\btauri\s+(build|bundle)\b/);
+
+  const cleanupStep = stepText(workflow, "Clean up temporary signing keychain");
+  assert.ok(cleanupStep, "release.yml cleans up the temporary signing keychain");
+  assert.match(cleanupStep, /if:\s*always\(\)/);
+  assert.match(cleanupStep, /security delete-keychain/);
+
+  // Ordering: fail-fast secrets check -> app build -> keychain import -> per-binary sign -> notarize -> DMG pack -> verify.
+  const idxVerify = workflow.indexOf("Verify Apple signing secrets");
+  const idxBuild = workflow.indexOf("Build the macOS app bundle");
+  const idxImport = workflow.indexOf("Import Developer ID certificate");
+  const idxSign = workflow.indexOf("Sign macOS app per binary");
+  const idxNotarize = workflow.indexOf("Notarize and staple macOS app");
+  const idxDmg = workflow.indexOf("Pack macOS DMG from the signed app");
+  const idxSeal = workflow.indexOf("Verify the macOS bundle seal");
+  assert.ok(idxVerify < idxBuild, "secret check comes before app build");
+  assert.ok(idxBuild < idxImport, "app build comes before keychain import");
+  assert.ok(idxImport < idxSign, "keychain import comes before per-binary signing");
+  assert.ok(idxSign < idxNotarize, "per-binary signing comes before notarization");
+  assert.ok(idxNotarize < idxDmg, "notarization comes before DMG packing");
+  assert.ok(idxDmg < idxSeal, "DMG packing comes before bundle seal verification");
 });
 
 test("the step reader finds a named step and stops at the next one", () => {
