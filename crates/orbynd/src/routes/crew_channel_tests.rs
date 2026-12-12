@@ -266,6 +266,39 @@ async fn profile_probe_save_and_thread_channel_routing() {
     assert_eq!(status, 400);
     assert_eq!(body["code"], "invalid_input");
 
+    // A saved Proposed profile persists until the person resets it with DELETE.
+    let (status, body) = served
+        .call(
+            "PUT",
+            &profile_url,
+            Some(json!({
+                "project_id": project,
+                "state": "proposed",
+                "stale_reasons": [],
+                "roster": [],
+                "max_parallel_bots": 4,
+                "turn_budget": 20,
+                "cleanup_worktrees": true,
+                "max_depth": 1
+            })),
+            true,
+        )
+        .await;
+    assert_eq!(status, 200, "{body:?}");
+    assert_eq!(body["state"], "proposed");
+
+    let (status, body) = served.call("GET", &profile_url, None, false).await;
+    assert_eq!(status, 200);
+    assert_eq!(body["state"], "proposed");
+
+    let (status, body) = served.call("DELETE", &profile_url, None, true).await;
+    assert_eq!(status, 200, "{body:?}");
+    assert_eq!(body["state"], "unconfigured");
+
+    let (status, body) = served.call("GET", &profile_url, None, false).await;
+    assert_eq!(status, 200);
+    assert_eq!(body["state"], "unconfigured");
+
     // GET /api/crew/threads/th-1/bots returns SetupGate state deterministically.
     let (status, bots_body) = served
         .call("GET", "/api/crew/threads/th-1/bots", None, false)
@@ -360,6 +393,11 @@ async fn remote_caller_is_refused_on_all_crew_channel_writes() {
         (
             "POST",
             format!("/api/crew/projects/{project}/profile/probe"),
+            None,
+        ),
+        (
+            "DELETE",
+            format!("/api/crew/projects/{project}/profile"),
             None,
         ),
         (

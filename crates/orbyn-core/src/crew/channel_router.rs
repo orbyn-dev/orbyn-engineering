@@ -283,14 +283,16 @@ impl ThreadChannelService {
         if thread_id.trim().is_empty() {
             return Err(CoreError::Invalid("thread_id must not be empty".into()));
         }
-        if request.text.trim().is_empty() {
-            return Err(CoreError::Invalid("message text must not be empty".into()));
-        }
 
         let effective_mode = request
             .mode
             .or(profile.default_thread_mode)
             .unwrap_or(global.default_thread_mode);
+        // An explicit Solo turn may carry no text: the post records the mode (or an
+        // attachment-only send), and Team mode still requires a message to route.
+        if request.text.trim().is_empty() && effective_mode != CrewThreadMode::Solo {
+            return Err(CoreError::Invalid("message text must not be empty".into()));
+        }
         let recorded_mode = if request.run_solo_once {
             CrewThreadMode::Solo
         } else {
@@ -1598,6 +1600,26 @@ mod tests {
         svc.post("th-solo-once", &solo_once, &stale, &global)
             .unwrap();
         assert_eq!(svc.thread_mode("th-solo-once"), Some(CrewThreadMode::Solo));
+    }
+
+    #[test]
+    fn solo_accepts_an_empty_message_while_team_still_requires_text() {
+        let sched = Arc::new(BotDrainScheduler::new());
+        let svc = ThreadChannelService::new(sched);
+        let profile = ready_profile();
+        let global = CrewGlobalSettings::default();
+
+        let mut solo = post_req("");
+        solo.mode = Some(CrewThreadMode::Solo);
+        let decision = svc.post("th-empty-solo", &solo, &profile, &global).unwrap();
+        assert_eq!(decision.target, ThreadRouteTarget::CoSDirect);
+        assert_eq!(svc.thread_mode("th-empty-solo"), Some(CrewThreadMode::Solo));
+
+        let team = post_req("   ");
+        let err = svc
+            .post("th-empty-team", &team, &profile, &global)
+            .unwrap_err();
+        assert!(err.to_string().contains("must not be empty"), "{err:?}");
     }
 
     #[test]

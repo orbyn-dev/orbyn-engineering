@@ -1072,6 +1072,10 @@ pub(crate) fn delete_thread_in(tx: &Transaction<'_>, id: &str, actor: &str) -> R
     )?;
     for member in &family {
         device_grants::delete_thread_grants(tx, member)?;
+        tx.execute(
+            "DELETE FROM settings WHERE key = ?1",
+            [format!("crew_thread_mode:{member}")],
+        )?;
     }
     let deleted = tx.execute("DELETE FROM threads WHERE id = ?1", [id])?;
     if deleted == 0 {

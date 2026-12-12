@@ -294,8 +294,10 @@ impl Core {
                         .map(|((parent, _), _)| parent.clone())
                 })
         };
+        let thread_id = parent_id.as_deref().unwrap_or(thread_id);
         self.crew_channels
-            .thread_mode(parent_id.as_deref().unwrap_or(thread_id))
+            .thread_mode(thread_id)
+            .or_else(|| self.store.crew_thread_mode(thread_id).ok().flatten())
             .or(profile.default_thread_mode)
             .unwrap_or(global.default_thread_mode)
     }
