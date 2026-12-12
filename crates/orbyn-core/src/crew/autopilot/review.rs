@@ -481,16 +481,20 @@ impl Core {
                 ChannelWriteLease::Patterns(grants)
                     if !channel_write_in_lease(ask, &worktree, &lease_base, grants) =>
                 {
-                    return Review::Deny(
-                        "This write is outside the bot's leased owned_paths.".to_owned(),
-                    );
+                    return Review::Deny(channel_write_denial(
+                        "This write is outside the bot's leased owned_paths.",
+                        ask,
+                        &active_owned_paths,
+                    ));
                 }
                 ChannelWriteLease::WholeWorktree
                     if !channel_write_in_worktree(ask, &worktree, &lease_base) =>
                 {
-                    return Review::Deny(
-                        "This write is outside the bot's leased worktree.".to_owned(),
-                    );
+                    return Review::Deny(channel_write_denial(
+                        "This write is outside the bot's leased worktree.",
+                        ask,
+                        &active_owned_paths,
+                    ));
                 }
                 _ => {}
             }
@@ -1381,6 +1385,36 @@ enum ChannelWriteLease {
     Invalid,
 }
 
+/// Describe file targets only; command summaries and tool input can contain secrets.
+fn channel_write_denial(prefix: &str, ask: &ActionAsk, grants: &[String]) -> String {
+    let targets = if ask.paths.is_empty() {
+        std::slice::from_ref(&ask.target)
+    } else {
+        ask.paths.as_slice()
+    };
+    let display = |values: &[String]| {
+        let mut text = String::new();
+        for (index, value) in values.iter().enumerate() {
+            if index > 0 {
+                text.push_str(", ");
+            }
+            for c in value.chars() {
+                if c.is_control() {
+                    text.extend(c.escape_default());
+                } else {
+                    text.push(c);
+                }
+            }
+        }
+        text
+    };
+    format!(
+        "{prefix} Write targets: {}; lease: {}.",
+        display(targets),
+        display(grants)
+    )
+}
+
 /// Parses `owned_paths` strings from a channel bot delegation into a [`ChannelWriteLease`].
 fn parse_channel_write_lease(owned_paths: &[String]) -> ChannelWriteLease {
     if owned_paths.is_empty() {
@@ -1795,6 +1829,26 @@ mod tests {
             detail: json!({ "command": cmd }),
             paths: Vec::new(),
         }
+    }
+
+    #[test]
+    fn channel_write_denial_reports_targets_and_grants_without_command_text() {
+        let mut ask = ActionAsk {
+            kind: ActionKind::FileChange,
+            target: "edit with private arguments".into(),
+            summary: "private summary".into(),
+            detail: json!({ "command": "private command" }),
+            paths: vec!["src/ok.rs".into(), "../outside.rs".into()],
+        };
+        let denial = channel_write_denial("denied", &ask, &["**".into()]);
+        assert!(denial.contains("../outside.rs"));
+        assert!(denial.contains("src/ok.rs"));
+        assert!(denial.contains("**"));
+        assert!(!denial.contains("private"));
+        ask.paths.clear();
+        ask.target = "C:\\work\\my file\n.txt".into();
+        let denial = channel_write_denial("denied", &ask, &["src/**".into()]);
+        assert!(denial.contains("C:\\work\\my file\\n.txt"));
     }
 
     #[tokio::test]
@@ -2394,7 +2448,7 @@ mod tests {
         assert!(matches!(
             core.crew_review_action(&bot_supervised, &out_of_lease_write)
                 .await,
-            Review::Deny(ref msg) if msg.contains("owned_paths")
+            Review::Deny(ref msg) if msg.contains("docs/guide.md") && msg.contains("src/**") && msg.contains("write")
         ));
         // 4. Protected secret file write is denied by hard rule.
         assert!(matches!(
@@ -2448,6 +2502,26 @@ mod tests {
                 .await,
             Review::Approved
         );
+        // A relative target can resolve outside the checkout when engine_cwd differs.
+        let mut other_cwd = scope(
+            "bot-child-lease",
+            &project.id,
+            PermissionMode::Supervised,
+            &worktree,
+        );
+        other_cwd.write_scope.as_mut().unwrap().engine_cwd = dir.path().to_path_buf();
+        let outside_write = ActionAsk {
+            kind: ActionKind::FileChange,
+            target: "outside file.txt".into(),
+            summary: "Edit file".into(),
+            detail: json!({}),
+            paths: vec!["outside file.txt".into()],
+        };
+        assert!(matches!(
+            core.crew_review_action(&other_cwd, &outside_write).await,
+            Review::Deny(ref msg) if msg.contains("leased worktree")
+                && msg.contains("outside file.txt") && msg.contains("**")
+        ));
         // `.env` and CI workflow files always require explicit human review (`Review::Person`,
         // never silent `Review::Pass`) even under `AutoEdits` / `FullAccess`, and `.orbyn/crew.json`
         // is denied fail-closed by hard rule N7.
