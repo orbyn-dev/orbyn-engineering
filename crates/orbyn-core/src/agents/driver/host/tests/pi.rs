@@ -870,6 +870,7 @@ async fn pi_default_model_and_thinking_defaults_are_sent_and_non_active_models_l
         })
     );
     rig.pool.shutdown().await;
+    drop(core);
 }
 
 #[tokio::test]
@@ -986,4 +987,5 @@ async fn pi_fallback_model_runs_when_selected_model_is_gone_and_keeps_unconfigur
     assert_eq!(sends[2]["options"]["model"], "openrouter/plain");
     assert!(sends[2]["options"].get("effort").is_none());
     rig.pool.shutdown().await;
+    drop(core);
 }

@@ -509,6 +509,7 @@ async fn admission_is_durable_before_the_engine_starts() {
     let run = f.core.runs.admit(&f.thread, "go", "t").unwrap();
     until_terminal(&f.core, &run.id).await;
     assert_eq!(*seen.lock().unwrap(), Some(RunState::Starting));
+    drop(store_slot);
 }
 
 #[tokio::test]
@@ -893,6 +894,7 @@ async fn a_forced_stop_closes_a_run_nothing_owns() {
     let stopped = f.core.runs.force_stop(&f.thread, "t").await.unwrap();
     assert_eq!(stopped.state, Some(RunState::Cancelled));
     owner.stops.force.cancel();
+    let _ = owner.task.unwrap().await;
 }
 
 fn silent_engine() -> Script {
@@ -924,6 +926,7 @@ async fn a_delegated_run_that_goes_silent_is_ended_and_says_why() {
     assert_eq!(until_terminal(&f.core, &run.id).await, RunState::Failed);
     let error = f.core.store.run(&run.id).unwrap().error.unwrap();
     assert!(error.contains("stopped responding"), "{error}");
+    f.core.runs.shutdown().await;
 }
 
 #[tokio::test]
@@ -1276,7 +1279,7 @@ async fn a_queued_follow_up_reaches_the_engine_masked_and_stays_queued_as_typed(
         tokio::time::sleep(Duration::from_millis(2)).await;
     }
     release.notify_one();
-    let specs = seen.lock().unwrap();
+    let specs = seen.lock().unwrap().clone();
     assert_eq!(specs.len(), 2);
     assert!(!specs[1].prompt.contains(&secret));
     assert!(
@@ -1284,6 +1287,7 @@ async fn a_queued_follow_up_reaches_the_engine_masked_and_stays_queued_as_typed(
             .user_prompt
             .contains("then use [hidden: GitHub token]")
     );
+    f.core.runs.shutdown().await;
 }
 
 #[tokio::test]
@@ -1350,6 +1354,7 @@ async fn a_steer_reaches_the_engine_masked_and_the_timeline_keeps_it_as_typed() 
     let queued = f.core.store.list_queue(&f.thread).unwrap();
     assert_eq!(queued[0].prompt, format!("also {secret}"));
     release.notify_one();
+    f.core.runs.shutdown().await;
 }
 
 #[tokio::test]

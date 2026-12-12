@@ -553,6 +553,7 @@ async fn a_quiet_console_with_a_question_appends_the_waiting_event() {
     );
     let _ = core.terminals.close_one(&thread_id, "engine-console");
     task.abort();
+    let _ = task.await;
 }
 
 /// The attention values in a thread's log, oldest first, as the window reads them.
@@ -848,6 +849,7 @@ async fn a_conpty_repaint_after_a_resize_leaves_the_item_open() {
     // closed here rather than left to the end of the child.
     let _ = core.terminals.close_one(&thread_id, "engine-console");
     task.abort();
+    let _ = task.await;
 }
 
 /// #2040, the other half of the window: a read inside a resize's window is the pty's repaint and
@@ -911,6 +913,8 @@ async fn a_first_read_read_as_a_repaint_still_starts_the_quiet_watch() {
     resizing.abort();
     let _ = core.terminals.close_one(&thread_id, "engine-console");
     task.abort();
+    let _ = resizing.await;
+    let _ = task.await;
 }
 
 #[cfg(unix)]
@@ -1038,6 +1042,7 @@ async fn turning_the_setting_off_stops_new_detection_on_an_open_console() {
     }
     let _ = core.terminals.close_one(&thread_id, "engine-console");
     task.abort();
+    let _ = task.await;
 }
 
 fn set_enabled(core: &Core, on: bool) {
