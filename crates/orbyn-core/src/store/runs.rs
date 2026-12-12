@@ -561,6 +561,21 @@ impl Store {
             .flatten())
     }
 
+    /// Clears a thread's saved engine session so its next turn starts a fresh provider session
+    /// without replaying an unanswered failed prompt.
+    pub(crate) fn clear_engine_session(&self, thread_id: &str) -> Result<()> {
+        self.writer().execute(
+            "UPDATE threads SET engine_session = NULL WHERE id = ?1",
+            [thread_id],
+        )?;
+        let _ = self.note_thread_event(
+            thread_id,
+            "engine.session_restarted",
+            serde_json::json!({ "reason": "crew_retry_clean_session" }),
+        );
+        Ok(())
+    }
+
     /// Ends a run. Pending approvals expire in the same transaction, so there is
     /// no instant at which a decision can land on a finished run.
     pub fn finish_run(

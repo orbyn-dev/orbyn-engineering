@@ -1,7 +1,9 @@
 import type { ReactNode } from "react";
 import { callDuration } from "../../../../lib/format";
+import { findSubagentForCall } from "../../../../product/timeline/subagent";
 import { parsed, toolFailed } from "../../../../product/timeline/toolTrace";
 import type { ToolItem } from "../../../../product/timeline/types";
+import { useThreadLogs } from "../../../../product/state/threadLogs";
 import { useUi } from "../../../../product/state/ui";
 import { useThreadOfTimeline } from "../../timelineThread";
 import { callKind, callPath, listEntries, shownPath, type CallState } from "../../toolCalls";
@@ -24,6 +26,9 @@ function stopNote(state: CallState): ReactNode {
 export function Block({ item, running, state, ms, cwd, live = false, onNavigate }: { item: ToolItem; running: boolean; state: CallState; ms: number | null; cwd: string | null; live?: boolean; onNavigate?: () => void }) {
   const kind = callKind(item);
   const origin = { threadId: useThreadOfTimeline() ?? "", cwd: cwd ?? "" };
+  const subagent = useThreadLogs((state) =>
+    kind === "subagent" ? findSubagentForCall(state.logs[origin.threadId]?.subagents, item.callId) : undefined,
+  );
   const revealFile = useUi((s) => s.revealFile);
   const revealDiff = useUi((s) => s.revealDiff);
   const showInBrowser = useUi((s) => s.showInBrowser);
@@ -59,6 +64,7 @@ export function Block({ item, running, state, ms, cwd, live = false, onNavigate 
     path,
     shown,
     stopped,
+    subagent,
     revealFile: (...args) => { onNavigate?.(); revealFile(...args); },
     revealDiff: (...args) => { onNavigate?.(); revealDiff(...args); },
     showInBrowser: (...args) => { onNavigate?.(); showInBrowser(...args); },

@@ -61,6 +61,9 @@ interface Posted {
 
 type Support = "unknown" | "yes" | "no";
 
+/** Slow filesystem/VCS topics get their own per-topic lane so they never head-of-line block thread/crew topics. */
+const SLOW_TOPIC = /^(?:vcs[-_]|explorer:)/;
+
 class Hub {
   private support: Support = "unknown";
   private readonly topics = new Map<string, Topic>();
@@ -73,8 +76,8 @@ class Hub {
   /** Why the service will not give this window a stream (401/403), until a follow starts again with none held. */
   private failed: string | null = null;
   private readonly waiting = new Set<() => void>();
-  /** Every subscribe and unsubscribe goes out in the order it was asked, so a quick follow and stop cannot leave a topic running. */
-  private chain: Promise<void> = Promise.resolve();
+  /** Subscribe/unsubscribe chains by lane, so each topic stays ordered without slow VCS topics blocking thread topics. */
+  private readonly chains = new Map<string, Promise<void>>();
 
   private settle(support: Support) {
     if (support !== "unknown") this.support = support;
@@ -147,7 +150,7 @@ class Hub {
     this.topics.delete(topic.topic);
     const id = this.streamId;
     if (topic.sent && id !== null) {
-      this.enqueue(async () => {
+      this.enqueue(topic.topic, async () => {
         if (this.streamId === id) await this.post(`/api/stream/${encodeURIComponent(id)}/unsubscribe`, { topic: topic.topic });
       });
     }
@@ -170,9 +173,18 @@ class Hub {
     void this.connect();
   }
 
-  private enqueue(task: () => Promise<void>) {
+  private laneOf(topicName: string): string {
+    return SLOW_TOPIC.test(topicName) ? topicName : "fast";
+  }
+
+  private enqueue(topicName: string, task: () => Promise<void>) {
+    const lane = this.laneOf(topicName);
+    const prev = this.chains.get(lane) ?? Promise.resolve();
     // A task that throws (a follow's own handler) must not leave every later subscribe behind it.
-    this.chain = this.chain.then(task).catch(() => undefined);
+    const next = prev.then(task).catch(() => undefined).finally(() => {
+      if (this.chains.get(lane) === next) this.chains.delete(lane);
+    });
+    this.chains.set(lane, next);
   }
 
   private async post(path: string, body: unknown): Promise<Posted> {
@@ -216,12 +228,21 @@ class Hub {
     topic.sent = true;
     const lastSeq = this.fromSeq(topic);
     topic.fromStart = false;
-    this.enqueue(async () => {
+    this.enqueue(topic.topic, async () => {
       if (this.streamId !== id || this.topics.get(topic.topic) !== topic) return;
       const answer = await this.post(`/api/stream/${encodeURIComponent(id)}/subscribe`, { topic: topic.topic, last_seq: lastSeq });
       if (this.streamId !== id || this.topics.get(topic.topic) !== topic) return;
       this.answered(topic, answer);
     });
+  }
+
+  /** Re-sends subscribe from each sink's current lastSeq to catch up on any missed frames. */
+  resubscribe(topicName: string) {
+    if (this.streamId === null) return;
+    const topic = this.topics.get(topicName);
+    if (!topic) return;
+    topic.sent = false;
+    this.subscribe(topic);
   }
 
   /** A refused subscribe ends that topic only; the stream is dropped only when it is the stream that is gone or unreachable. */
@@ -406,7 +427,7 @@ class Hub {
     this.support = "unknown";
     this.failed = null;
     this.waiting.clear();
-    this.chain = Promise.resolve();
+    this.chains.clear();
     if (this.limited !== undefined) clearTimeout(this.limited);
     this.limited = undefined;
   }
@@ -427,6 +448,8 @@ const hub = new Hub();
 
 /** Follows one topic on the window's single stream, or runs `legacy` (the follow's own old stream) when the service has none. */
 export const followTopic = (topic: string, sink: HubSink, legacy: () => () => void): (() => void) => hub.follow(topic, sink, legacy);
+/** Requests a catch-up replay from the topic's current lastSeq on the shared stream, if active. */
+export const resubscribeTopic = (topic: string): void => hub.resubscribe(topic);
 
 export const resetStreamHub = () => hub.reset();
 export const withoutSharedStream = () => hub.noStream();

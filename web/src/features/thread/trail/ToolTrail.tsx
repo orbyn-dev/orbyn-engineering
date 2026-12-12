@@ -1,6 +1,6 @@
 import { Check, ChevronRight, Copy, Eye, FileText, Folder, Globe, GitFork, Image as ImageIcon, Loader2, Minus, Plug, Search, Square, SquarePen, SquareTerminal, X, AppWindow, Wrench, type LucideIcon } from "lucide-react";
 import { use, useEffect, useRef, useState } from "react";
-import { callDuration, prettyJson } from "../../../lib/format";
+import { callDuration } from "../../../lib/format";
 import { useLayoutWidth } from "../../../lib/useLayout";
 import { callOutcome, traceTool, type CallOutcome } from "../../../product/timeline/toolTrace";
 import type { ToolItem } from "../../../product/timeline/types";
@@ -14,8 +14,8 @@ import { ToolbarPopover } from "../../pulls";
 import { HtmlRender } from "../HtmlRender";
 import { McpApp } from "../McpApp";
 import { SurfacedWorkflows, WorkflowCards } from "../WorkflowControls";
-import { useThreadOfTimeline } from "../timelineThread";
-import { callKind, callLabel, callMs, callState, commandText, plain, runLabel, runOutcomes, type CallKind, type CallRun, type CallState } from "../toolCalls";
+import { useThreadOfTimeline, useTimelineRuns } from "../timelineThread";
+import { callKind, callLabel, callMs, callState, commandText, isDroppedOutputNotice, meaningfulArgs, plain, runLabel, runOutcomes, type CallKind, type CallRun, type CallState } from "../toolCalls";
 import { crewStartDiskLow } from "../../crew";
 import { Block } from "./blocks/Block";
 import { useRunRow } from "../../codemode";
@@ -138,8 +138,10 @@ export function ToolCallRow({ item, live }: { item: ToolItem; live: boolean }) {
   const phone = useLayoutWidth() === "phone";
   const [sheet, setSheet] = useState<{ anchor: HTMLElement; seq: number } | null>(null);
   const sheetSeq = useRef(0);
+  const contextRuns = useTimelineRuns();
   const cwd = useWorkspace((s) => (threadId ? s.threads[threadId]?.cwd ?? null : null));
-  const cancelled = useThreadLogs((s) => (threadId && item.runId ? s.logs[threadId]?.runs[item.runId]?.outcome === "cancelled" : false));
+  const storeCancelled = useThreadLogs((s) => (threadId && item.runId ? s.logs[threadId]?.runs[item.runId]?.outcome === "cancelled" : false));
+  const cancelled = (item.runId && contextRuns ? contextRuns[item.runId]?.outcome === "cancelled" : false) || storeCancelled;
   const surfaced = use(SurfacedWorkflows);
   // A Code Mode run is drawn from its run, not from the call: it can be paused or failed while the call itself finished.
   const codeRow = useRunRow(item, live);
@@ -190,9 +192,12 @@ export function ToolCallRow({ item, live }: { item: ToolItem; live: boolean }) {
       </span>
     </>
   );
-  const sheetTitle = kind === "command" ? commandText(item) : full;
+  const sheetTitle = kind === "command" ? (commandText(item) || full) : full;
   const rawOut = item.result ?? item.output;
-  const sheetCopyValue = rawOut && rawOut.trim() !== "" ? plain(rawOut) : (command ?? (prettyJson(item.args) || full));
+  const sheetCopyValue =
+    rawOut && rawOut.trim() !== "" && !isDroppedOutputNotice(rawOut)
+      ? plain(rawOut)
+      : (command ?? (meaningfulArgs(item.args) || full));
   const sheetStatus = outcome === "failed" || state === "failed"
     ? <span className="tc-sheet-status fail">Failed{failedExit(item)}</span>
     : outcome === "no-result"
@@ -288,7 +293,10 @@ export function TrailRun({ run, live }: { run: CallRun; live: boolean }) {
   const [open, setOpen] = useOpenState(`tg:${run.key}`, false);
   const { peek } = useOpenControl();
   const threadId = useThreadOfTimeline();
-  const cancelled = useThreadLogs((s) => (threadId && run.items[0]?.runId ? s.logs[threadId]?.runs[run.items[0].runId]?.outcome === "cancelled" : false));
+  const contextRuns = useTimelineRuns();
+  const runId = run.items[0]?.runId ?? null;
+  const storeCancelled = useThreadLogs((s) => (threadId && runId ? s.logs[threadId]?.runs[runId]?.outcome === "cancelled" : false));
+  const cancelled = (runId && contextRuns ? contextRuns[runId]?.outcome === "cancelled" : false) || storeCancelled;
   const only = run.items[0];
   const states = run.items.map((item) => callState(item, live, cancelled));
   const running = states.includes("running");

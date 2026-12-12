@@ -13,8 +13,11 @@ import { useWorkspace } from "../../product/state/workspace";
 import { Button, IconButton } from "../../ui/controls";
 import { usageShare } from "./composer/ComposerExtras";
 import { useCompacting } from "./useCompacting";
-import { failureWantsResend } from "./runFailures";
+import { failureIsRefusal, failureWantsResend, isCrewWakePrompt } from "./runFailures";
 import { isClaudeEngine } from "../../product/engines/claudePath";
+import { isBareCompactPrompt } from "../../product/timeline/compaction";
+import type { MessageItem, ThreadItem } from "../../product/timeline/types";
+import { useComposerCrew } from "./crew/useComposerCrew";
 
 const dismissed = new Set<string>();
 
@@ -216,37 +219,82 @@ export function ContextFullBanner({ thread }: { thread: Thread }) {
   );
 }
 
+function isRetryableUserPrompt(item: ThreadItem): item is MessageItem {
+  return (
+    item.kind === "message" &&
+    item.role === "user" &&
+    !isCrewWakePrompt(item.text) &&
+    !isBareCompactPrompt(item.text, item.attachments?.length ?? 0)
+  );
+}
+
 /** The latest failure, with a way to send the same prompt again. Dismissal lasts the session. */
 export function ThreadErrorBanner({ thread }: { thread: Thread }) {
   const items = useThreadLogs((state) => state.logs[thread.id]?.items);
   const [, redraw] = useState(0);
+  const [retrying, setRetrying] = useState(false);
+  const pending = useRef(false);
   const refreshThread = useWorkspace((state) => state.refreshThread);
   const pushToast = useUi((state) => state.pushToast);
   const engine = useWorkspace((state) => state.engines.data?.find((entry) => entry.id === thread.engine));
+  const crew = useComposerCrew(
+    thread,
+    thread.lifecycle?.relation === "side",
+    thread.active_run != null,
+    (message) => {
+      if (message) pushToast(message);
+    },
+  );
   if (thread.active_run || thread.last_run_state !== "failed" || thread.lifecycle?.limit || !items) return null;
   const failure = items.findLast((item) => item.kind === "notice" && item.tone === "error");
   if (!failure || failure.kind !== "notice" || dismissed.has(failure.key)) return null;
   // The Claude host failures keep their two actions on the failed run; a second Retry here would send the message.
   if (isClaudeEngine(thread.engine, engine?.instance_of)
     && (failure.code === "engine_unavailable" || failure.code === "engine_host_stopped")) return null;
-  const prompt = items.findLast((item) => item.kind === "message" && item.role === "user");
+  const prompt = items.findLast(isRetryableUserPrompt);
   if (failure.code === "workspace_preparation_failed" || failure.code === "workspace_preparation_unavailable") return null;
-  // A no-reply or lost-conversation failure keeps only Resend, which sits on the
-  // failed run itself; every other failure keeps Retry on this line.
+  // A no-reply or lost-conversation failure keeps only Resend on the failed run itself;
+  // a policy/content-filter refusal drops blind Retry so it never loops the same prompt.
   const resend = failureWantsResend(failure.text);
+  const refusal = failureIsRefusal(failure.text, failure.code);
   const retry = () => {
-    if (prompt?.kind !== "message") return;
-    api.startRun(thread.id, prompt.text).then(
-      () => void refreshThread(thread.id),
-      (error: unknown) => pushToast(`Couldn't retry. ${toFailure(error).message}`),
-    );
+    if (pending.current || prompt?.kind !== "message") return;
+    const text = prompt.text;
+    const startDirect = () =>
+      api.startRun(thread.id, text).then(
+        () => void refreshThread(thread.id),
+        (error: unknown) => pushToast(`Couldn't retry. ${toFailure(error).message}`),
+      );
+    pending.current = true;
+    setRetrying(true);
+    if (!crew.crewEnabled) {
+      void startDirect().finally(() => {
+        pending.current = false;
+        setRetrying(false);
+      });
+      return;
+    }
+    void crew
+      .routeChannelPost(text.trim(), false)
+      .then((outcome) => {
+        if (outcome === "blocked") return;
+        if (outcome === "dispatched") {
+          void refreshThread(thread.id);
+          return;
+        }
+        return startDirect();
+      })
+      .finally(() => {
+        pending.current = false;
+        setRetrying(false);
+      });
   };
   return (
     <div className="thread-error">
       <CircleAlert size={14} aria-hidden />
       <span>{failure.text}</span>
-      {prompt && !resend ? (
-        <Button small tone="quiet" icon={<RotateCcw size={12} aria-hidden />} onClick={retry}>
+      {prompt && !resend && !refusal ? (
+        <Button small tone="quiet" disabled={retrying} icon={<RotateCcw size={12} aria-hidden />} onClick={retry}>
           Retry
         </Button>
       ) : null}
@@ -271,21 +319,47 @@ export function ResendButton({ threadId, seq, label = "Resend" }: { threadId: st
   const pushToast = useUi((state) => state.pushToast);
   const [sending, setSending] = useState(false);
   const pending = useRef(false);
-  const prompt = items?.findLast(
-    (item) => item.kind === "message" && item.role === "user" && item.seq < seq,
+  const crew = useComposerCrew(
+    thread ?? ({ id: threadId, project_id: "" } as Thread),
+    !thread || thread.lifecycle?.relation === "side",
+    thread?.active_run != null,
+    (message) => {
+      if (message) pushToast(message);
+    },
   );
+  const prompt = items?.findLast((item) => item.seq < seq && isRetryableUserPrompt(item));
   if (!prompt || prompt.kind !== "message") return null;
   const send = () => {
     if (pending.current) return;
+    const text = prompt.text;
+    const startDirect = () =>
+      api.startRun(threadId, text).then(
+        () => void refreshThread(threadId),
+        (error: unknown) => pushToast(`Couldn't resend. ${toFailure(error).message}`),
+      );
     pending.current = true;
     setSending(true);
-    api.startRun(threadId, prompt.text).then(
-      () => void refreshThread(threadId),
-      (error: unknown) => pushToast(`Couldn't resend. ${toFailure(error).message}`),
-    ).finally(() => {
-      pending.current = false;
-      setSending(false);
-    });
+    if (!crew.crewEnabled) {
+      void startDirect().finally(() => {
+        pending.current = false;
+        setSending(false);
+      });
+      return;
+    }
+    void crew
+      .routeChannelPost(text.trim(), false)
+      .then((outcome) => {
+        if (outcome === "blocked") return;
+        if (outcome === "dispatched") {
+          void refreshThread(threadId);
+          return;
+        }
+        return startDirect();
+      })
+      .finally(() => {
+        pending.current = false;
+        setSending(false);
+      });
   };
   return (
     <Button

@@ -268,10 +268,13 @@ where
 pub(super) const NO_SESSION: &str = "No conversation found";
 
 /// Slash commands reach the CLI bare, or it would read them as ordinary text.
+/// On `RunKind::Goal(_)`, `spec.context` is passed through `--append-system-prompt` in
+/// `args::run_args` so Claude still parses `/goal` as a slash command without losing
+/// workspace or `<chief_of_staff_coordinator>` context.
 fn user_message(spec: &RunSpec, uuid: &str) -> String {
     let text = match spec.kind {
         RunKind::Turn => &spec.prompt,
-        _ => &spec.user_prompt,
+        RunKind::Compact | RunKind::Goal(_) => &spec.user_prompt,
     };
     json!({ "type": "user", "uuid": uuid, "message": { "role": "user", "content": text } })
         .to_string()
@@ -469,5 +472,50 @@ mod tests {
             hold.due(),
             (Some(began + HOLD_LIMIT), Some(now + HOLD_IDLE))
         );
+    }
+
+    #[test]
+    fn user_message_keeps_slash_commands_bare_and_prepends_context_on_ordinary_turns() {
+        use crate::agents::driver::GoalAction;
+
+        let base = RunSpec {
+            run_id: "r".into(),
+            thread_id: "t".into(),
+            cwd: std::path::PathBuf::from("/repo"),
+            checkout: std::path::PathBuf::from("/repo"),
+            library: std::path::PathBuf::from("/lib"),
+            local_skills: None,
+            context: "<orbyn_context>ctx</orbyn_context>".into(),
+            user_prompt: "hello".into(),
+            prompt: "<orbyn_context>ctx</orbyn_context>\n\nhello".into(),
+            kind: RunKind::Turn,
+            mode: orbyn_contracts::PermissionMode::Supervised,
+            model: None,
+            effort: None,
+            options: std::collections::BTreeMap::new(),
+            resume: None,
+            mcp_url: None,
+            run_dir: std::path::PathBuf::from("/run"),
+            confine: None,
+            crew_task: None,
+            result_schema: None,
+            attachments: Vec::new(),
+        };
+        let turn_msg: Value = serde_json::from_str(&user_message(&base, "u1")).unwrap();
+        assert_eq!(turn_msg["message"]["content"], base.prompt);
+
+        let mut goal = base.clone();
+        goal.kind = RunKind::Goal(GoalAction::Set("fix bug".into()));
+        goal.user_prompt = "/goal fix bug".into();
+        goal.prompt = format!("{}\n\n{}", goal.context, goal.user_prompt);
+        let goal_msg: Value = serde_json::from_str(&user_message(&goal, "u2")).unwrap();
+        assert_eq!(goal_msg["message"]["content"], "/goal fix bug");
+
+        let mut compact = base;
+        compact.kind = RunKind::Compact;
+        compact.user_prompt = "/compact".into();
+        compact.prompt = format!("{}\n\n{}", compact.context, compact.user_prompt);
+        let compact_msg: Value = serde_json::from_str(&user_message(&compact, "u3")).unwrap();
+        assert_eq!(compact_msg["message"]["content"], "/compact");
     }
 }

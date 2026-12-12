@@ -9,6 +9,7 @@ use std::sync::Arc;
 use futures_util::StreamExt;
 use futures_util::future::BoxFuture;
 use futures_util::stream::FuturesUnordered;
+use orbyn_contracts::AgUiEvent;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
@@ -25,9 +26,16 @@ use crate::conversation::questions::Answers;
 use crate::governance::approvals::Verdict;
 use crate::tools::mcp::{OWN_TOOL_PREFIX, classify_tool, parse_questions};
 
+struct AskResolution {
+    request_id: String,
+    decision: Value,
+    /// `(tool_call_id, reason)` when an ACP permission request was denied by policy/Autopilot.
+    denied: Option<(String, String)>,
+}
+
 /// An ask the core is deciding: the request id it answers and the `respond` decision it becomes.
 /// Dropping the set drops every hold, so a verdict that comes later finds nobody to tell.
-type Waiting = FuturesUnordered<BoxFuture<'static, (String, Value)>>;
+type Waiting = FuturesUnordered<BoxFuture<'static, AskResolution>>;
 
 pub(super) struct Run {
     pub pool: Arc<Pool>,
@@ -232,11 +240,28 @@ impl Run {
             return false;
         }
         let id = ask.request_id;
+        let is_acp = self.family == "acp";
+        let tool_call_id = ask
+            .input
+            .pointer("/toolCall/toolCallId")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
         waiting.push(Box::pin(async move {
-            let verdict = verdict
-                .await
-                .unwrap_or_else(|_| Verdict::Deny("The run has ended.".to_owned()));
-            (id, decision(verdict))
+            let (verdict, denied) = match verdict.await {
+                Ok(Verdict::Deny(reason)) => {
+                    let denied = (is_acp && !reason.trim().is_empty())
+                        .then(|| (tool_call_id, reason.clone()));
+                    (Verdict::Deny(reason), denied)
+                }
+                Ok(Verdict::Allow) => (Verdict::Allow, None),
+                Err(_) => (Verdict::Deny("The run has ended.".to_owned()), None),
+            };
+            AskResolution {
+                request_id: id,
+                decision: decision(verdict),
+                denied,
+            }
         }));
         true
     }
@@ -259,7 +284,11 @@ impl Run {
         }
         let id = ask.request_id;
         waiting.push(Box::pin(async move {
-            (id, answered(answers.await.ok().flatten()))
+            AskResolution {
+                request_id: id,
+                decision: answered(answers.await.ok().flatten()),
+                denied: None,
+            }
         }));
         true
     }
@@ -268,6 +297,7 @@ impl Run {
         let mut waiting = Waiting::new();
         let mut turn = Turn::Unknown;
         let mut tasks: HashMap<String, String> = HashMap::new();
+        let mut last_denial: Option<String> = None;
         let mut cancel_sent = false;
         let mut grace: Option<tokio::time::Instant> = None;
         for event in self.accepted_events() {
@@ -288,8 +318,30 @@ impl Run {
                 }
                 () = sleep_until_opt(grace), if grace.is_some() => break EngineOutcome::Cancelled,
                 Some(steer) = self.steering.recv() => self.steer(steer),
-                Some((request_id, decision)) = waiting.next(), if !waiting.is_empty() => {
-                    self.respond(&request_id, decision);
+                Some(resolution) = waiting.next(), if !waiting.is_empty() => {
+                    if let Some((tool_call_id, reason)) = resolution.denied
+                        && !cancel_sent
+                        && !self.cancel.is_cancelled()
+                    {
+                        let scrubbed = crate::agents::driver::diagnostics::outward(&reason);
+                        if !scrubbed.is_empty() {
+                            last_denial = Some(scrubbed.clone());
+                            let _ = self
+                                .events
+                                .send(
+                                    AgUiEvent::Custom {
+                                        name: "permission.denied".into(),
+                                        value: json!({
+                                            "toolCallId": tool_call_id,
+                                            "reason": scrubbed,
+                                        }),
+                                    }
+                                    .into(),
+                                )
+                                .await;
+                        }
+                    }
+                    self.respond(&resolution.request_id, resolution.decision);
                 }
                 Some(RunControl::StopWorkflow { tool_call_id }) = self.controls.recv() => {
                     if let Some(task) = tasks.get(&tool_call_id) {
@@ -399,8 +451,18 @@ impl Run {
         // and a verdict that comes later is dropped, never sent.
         drop(waiting);
         // A run the person cancelled ends as cancelled, whatever the host's last word was.
+        // For ACP, if the agent cancelled the turn after a policy/Autopilot denial (and the person
+        // did not cancel), surface the real denial reason instead of a silent Cancelled/Stopped.
         let outcome = if cancel_sent && !matches!(outcome, EngineOutcome::SessionLost) {
             EngineOutcome::Cancelled
+        } else if self.family == "acp"
+            && matches!(outcome, EngineOutcome::Cancelled)
+            && !self.cancel.is_cancelled()
+        {
+            match last_denial {
+                Some(reason) => EngineOutcome::Failed(reason),
+                None => outcome,
+            }
         } else {
             outcome
         };

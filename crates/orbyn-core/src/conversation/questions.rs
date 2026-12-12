@@ -35,6 +35,20 @@ impl QuestionDesk {
     /// Opens a question and waits for the person. Anything but an answer, a
     /// failed write included, comes back as `None`.
     pub async fn ask(&self, run_id: &str, questions: Vec<Question>) -> Option<Answers> {
+        self.ask_with_wait(run_id, questions, |_| {}).await
+    }
+
+    /// Like [`ask`](Self::ask), invoking `on_wait(true)` once the pending question row
+    /// is durably open and `on_wait(false)` immediately when the wait ends or is dropped.
+    pub async fn ask_with_wait<F>(
+        &self,
+        run_id: &str,
+        questions: Vec<Question>,
+        on_wait: F,
+    ) -> Option<Answers>
+    where
+        F: Fn(bool) + Send + Sync,
+    {
         // The waiter must exist before the row does, or a fast answer is lost.
         let id = new_id();
         let (reply, answer) = oneshot::channel();
@@ -44,6 +58,8 @@ impl QuestionDesk {
             self.lock().remove(&id);
             return None;
         }
+        on_wait(true);
+        let _wait_notify = QuestionWaitGuard { on_wait: &on_wait };
         match tokio::time::timeout(self.timeout, answer).await {
             Ok(Ok(answers)) => answers,
             _ => {
@@ -148,5 +164,16 @@ impl QuestionDesk {
         self.waiters
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+/// Calls `on_wait(false)` when a pending question wait settles or is dropped.
+struct QuestionWaitGuard<'a, F: Fn(bool)> {
+    on_wait: &'a F,
+}
+
+impl<F: Fn(bool)> Drop for QuestionWaitGuard<'_, F> {
+    fn drop(&mut self) {
+        (self.on_wait)(false);
     }
 }

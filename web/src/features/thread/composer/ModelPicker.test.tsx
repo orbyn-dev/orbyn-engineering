@@ -353,3 +353,56 @@ it("keeps the visible Unmanaged word at phone width, where the trigger ellipsis 
   expect(`${pickerCss}\n${baseCss}`).toMatch(/\.unmanaged-label\s*\{[^}]*flex:\s*none/);
   expect(pickerCss).toMatch(/\.unmanaged-label-chip\s*\{[^}]*white-space:\s*nowrap/);
 });
+
+it("renders ProviderLogo on trigger (14px), provider chips (14px), group headers (16px), and via Ollama pill (12px) only on proxied Ollama models", async () => {
+  const codexWithOllama: EngineModels = {
+    ...codex,
+    models: [
+      ...codex.models,
+      { id: "ollama/qwen3:0.6b", label: "qwen3:0.6b", description: "Ollama model", is_default: false, custom: false, options: [] },
+    ],
+  };
+  lists({ claude, codex: codexWithOllama });
+  const user = userEvent.setup();
+  render(<ModelPickerTrigger engines={two} selected={{ engine: "codex", model: "small" }} onPick={vi.fn()} />);
+
+  const trigger = screen.getByRole("button", { name: "Small model" });
+  const triggerLogo = trigger.querySelector("svg.provider-logo");
+  expect(triggerLogo).toHaveAttribute("data-provider", "codex");
+  expect(triggerLogo).toHaveAttribute("width", "14");
+  expect(triggerLogo).toHaveAttribute("height", "14");
+
+  await user.click(trigger);
+  const picker = await screen.findByRole("dialog", { name: "Choose a model" });
+
+  // All chip stays text-only; provider chips render 14px logos.
+  expect(within(picker).getByRole("button", { name: "All" }).querySelector("svg.provider-logo")).toBeNull();
+  const claudeChipLogo = within(picker).getByRole("button", { name: "Claude" }).querySelector("svg.provider-logo");
+  expect(claudeChipLogo).toHaveAttribute("data-provider", "claude");
+  expect(claudeChipLogo).toHaveAttribute("width", "14");
+  const codexChipLogo = within(picker).getByRole("button", { name: "Codex" }).querySelector("svg.provider-logo");
+  expect(codexChipLogo).toHaveAttribute("data-provider", "codex");
+  expect(codexChipLogo).toHaveAttribute("width", "14");
+
+  // Group headers render 16px logos.
+  const claudeGroup = within(picker).getByRole("group", { name: "Claude" });
+  const claudeHeadLogo = claudeGroup.querySelector(".model-group-title svg.provider-logo");
+  expect(claudeHeadLogo).toHaveAttribute("data-provider", "claude");
+  expect(claudeHeadLogo).toHaveAttribute("width", "16");
+  const codexGroup = within(picker).getByRole("group", { name: "Codex" });
+  const codexHeadLogo = codexGroup.querySelector(".model-group-title svg.provider-logo");
+  expect(codexHeadLogo).toHaveAttribute("data-provider", "codex");
+  expect(codexHeadLogo).toHaveAttribute("width", "16");
+
+  // Proxied Ollama model under Codex shows 12px Ollama via pill; standard Codex models do not.
+  const ollamaOption = within(codexGroup).getByRole("option", { name: /qwen3:0\.6b/ });
+  const viaPill = ollamaOption.querySelector(".model-via-pill");
+  expect(viaPill).not.toBeNull();
+  expect(viaPill).toHaveTextContent("via Ollama");
+  const viaLogo = viaPill?.querySelector("svg.provider-logo");
+  expect(viaLogo).toHaveAttribute("data-provider", "ollama");
+  expect(viaLogo).toHaveAttribute("width", "12");
+
+  const standardOption = within(codexGroup).getByRole("option", { name: /Small model/ });
+  expect(standardOption.querySelector(".model-via-pill")).toBeNull();
+});

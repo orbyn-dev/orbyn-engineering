@@ -2,11 +2,13 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
+import type { EngineStatus } from "../../../api/types";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { wireWrites } from "../../../wire.test-support";
 import { AcpRegistryView } from "./AcpRegistry";
+import { ProviderTable } from "./ProviderTable";
 import { HistoryImportView } from "./ProviderViews";
 
 let mock: MockApi;
@@ -76,13 +78,23 @@ it("install-registry: lists binary, npx, and uvx registry agents, installs only 
   const rowOf = (name: string) => within(table).getByText(name, { selector: ".name" }).closest("[role=row]") as HTMLElement;
 
   const kimi = rowOf("Kimi Code");
-  expect(within(kimi).getByText("K", { selector: ".set-mark" })).toBeVisible();
+  const kimiMark = kimi.querySelector<HTMLElement>(".set-mark")!;
+  expect(kimiMark).toHaveAttribute("title", "Kimi Code");
+  const kimiLogo = kimiMark.querySelector<SVGElement>("svg.provider-logo")!;
+  expect(kimiLogo).toHaveAttribute("data-provider", "kimi");
+  expect(kimiLogo).toHaveAttribute("aria-hidden", "true");
+  expect(kimiLogo).toHaveAttribute("width", "16");
   expect(within(kimi).getByText("Checksummed binary")).toBeVisible();
   expect(within(kimi).getByText("Binary", { selector: ".set-pill" })).toBeVisible();
   expect(within(kimi).getByRole("button", { name: "Install Kimi Code" })).toBeVisible();
 
   const vibe = rowOf("Mistral Vibe");
-  expect(within(vibe).getByText("M", { selector: ".set-mark" })).toBeVisible();
+  const vibeMark = vibe.querySelector<HTMLElement>(".set-mark")!;
+  expect(vibeMark).toHaveAttribute("title", "Mistral Vibe");
+  const vibeLogo = vibeMark.querySelector<SVGElement>("svg.provider-logo")!;
+  expect(vibeLogo).toHaveAttribute("data-provider", "custom");
+  expect(vibeLogo).toHaveAttribute("aria-hidden", "true");
+  expect(vibeLogo).toHaveAttribute("width", "16");
   expect(within(vibe).getByText("Runs with uvx · downloads when you start it")).toBeVisible();
   expect(within(vibe).getByText("uvx", { selector: ".set-pill" })).toBeVisible();
 
@@ -130,4 +142,66 @@ it("s-x-history-import-none: an empty scan says no coding agent kept sessions, n
     expect(screen.getByRole("button", { name: "Scan again" })).toBeVisible();
     expect(screen.queryByText(/Claude|Codex/)).toBeNull();
   } finally { vi.unstubAllGlobals(); }
+});
+
+const stubEngine = (id: string, name: string): EngineStatus => ({
+  id,
+  name,
+  tier: "native",
+  capabilities: {
+    streaming: true,
+    approvals: true,
+    resume: true,
+    mcp: true,
+    sandbox: true,
+    managed: true,
+    skill_delivery: [],
+    goal_control: true,
+    decline_feedback: true,
+    permission_modes: [],
+  },
+  installed: true,
+  path: `/usr/local/bin/${id}`,
+  version: "1.0.0",
+  auth: "logged_in",
+  installer: "unknown",
+  latest: null,
+  support: "tested",
+  update_command: null,
+  manual_hint: null,
+  sign_in_command: null,
+  updating: false,
+  problem: null,
+});
+
+it("renders canonical 16px ProviderLogo marks in the Providers table for every brand and Custom fallback", async () => {
+  const cases: Array<[string, string, string]> = [
+    ["claude", "Claude", "claude"],
+    ["codex", "Codex", "codex"],
+    ["gemini", "Gemini", "gemini"],
+    ["cursor", "Cursor", "cursor"],
+    ["opencode", "OpenCode", "opencode"],
+    ["ollama", "Ollama", "ollama"],
+    ["aider", "Aider", "aider"],
+    ["kimi", "Kimi", "kimi"],
+    ["mystery-acp", "Mystery ACP", "custom"],
+  ];
+  render(
+    <ProviderTable
+      engines={cases.map(([id, name]) => stubEngine(id, name))}
+      store={{ raw: [], instances: [], disabled: false, error: null, conflict: false, reload: () => undefined, save: async () => null }}
+      onOpen={() => undefined}
+      onEdit={() => undefined}
+    />,
+  );
+  const table = await screen.findByRole("table", { name: "Providers" });
+  for (const [, name, expectedBrand] of cases) {
+    const mark = table.querySelector<HTMLElement>(`.set-mark[title="${name}"]`);
+    expect(mark).toHaveClass("set-mark-logo");
+    const logo = mark?.querySelector<SVGElement>("svg.provider-logo");
+    expect(logo).toHaveAttribute("data-provider", expectedBrand);
+    expect(logo).toHaveAttribute("aria-hidden", "true");
+    expect(logo).toHaveAttribute("width", "16");
+    expect(logo).toHaveAttribute("height", "16");
+  }
 });

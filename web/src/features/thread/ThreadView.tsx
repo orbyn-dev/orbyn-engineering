@@ -57,7 +57,7 @@ import { FavoriteEditorShortcut } from "./OpenInEditor";
 import { ProjectActionShortcuts } from "./ProjectActionShortcuts";
 import { RedactionOffChip } from "./RedactionOffChip";
 import { ThreadEngineMarks } from "./ThreadEngineMarks";
-import { CrewSummaryCard } from "../crew";
+import { CrewSummaryCard, isBotWaitingApproval } from "../crew";
 import type { DelegatedBotSummary } from "../../generated/DelegatedBotSummary";
 import { ThreadBotStrip } from "./crew/ThreadBotStrip";
 import { botStatusLabelOf, isDelegatedBotLive } from "./crew/botMapping";
@@ -129,7 +129,7 @@ export function TopBar({
         <ReposChip thread={thread} />
         <IssueChip thread={thread} />
         <PullChip thread={thread} />
-        <FamilyChip thread={thread} />
+        <FamilyChip thread={thread} bots={bots} />
       </div>
       {bots && bots.length > 0 && onSelectBot ? (
         <ThreadBotStrip bots={bots} selectedBotId={selectedBotId ?? null} onSelectBot={onSelectBot} />
@@ -207,7 +207,9 @@ function RunStatusLine({
   const putThread = useWorkspace((store) => store.putThread);
 
   if (!active && activeBots.length > 0) {
-    const label = activeBots.length === 1 ? "1 bot working" : `${activeBots.length} bots working`;
+    const allWaiting = activeBots.every((bot) => isBotWaitingApproval(bot));
+    const verb = allWaiting ? "waiting" : "working";
+    const label = activeBots.length === 1 ? `1 bot ${verb}` : `${activeBots.length} bots ${verb}`;
     const detail = activeBots.map((bot) => `${bot.bot_name} (${botStatusLabelOf(bot)})`).join(", ");
     return (
       <div className="thread-state run-status-row" role="status">
@@ -350,7 +352,7 @@ export function ThreadView({ id }: { id: string }) {
     (state) => (state.logs[id]?.items.length ?? 0) > 0 || (state.prompts[id]?.length ?? 0) > 0,
   );
   const motion = usePanelMotion();
-  useThreadStream(id);
+  useThreadStream(id, thread ? (thread.active_run?.id ?? null) : undefined);
   // The thread's own stream is the app's live signal for the service: it only fails to connect when
   // the service, or the network under it, does not answer.
   useEffect(() => {
@@ -370,6 +372,7 @@ export function ThreadView({ id }: { id: string }) {
     bots: crewChannel.bots,
     onRefreshThread: refreshThread,
     onRefreshBots: crewChannel.refresh,
+    onStopBot: crewChannel.stopBot,
   });
   useProactivePanels(id, thread?.active_run?.id ?? null);
   const lastVisit = useVisit(id, thread?.lifecycle?.visited_at ?? null, thread?.updated_at);
@@ -387,6 +390,7 @@ export function ThreadView({ id }: { id: string }) {
   const hero =
     !docked &&
     !hasContent &&
+    crewChannel.bots.length === 0 &&
     stream === "live" &&
     thread !== undefined &&
     thread.imported_at === undefined &&
@@ -512,6 +516,7 @@ export function ThreadView({ id }: { id: string }) {
                   <ThreadDelegationCard
                     bots={crewChannel.bots}
                     onSelectBot={botPanelTabs.openBotTab}
+                    onStopAll={crewChannel.stopAll}
                   />
                   <GoalLine thread={thread} canPause={engine?.capabilities.goal_control === true} />
                   <RunStatusLine

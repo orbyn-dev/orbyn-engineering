@@ -1,4 +1,5 @@
 import type { EngineStatus } from "../../../api/types";
+import { ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { Button } from "../../../ui/controls";
 import { engineGap, plain, useEngineHosts, type Gap } from "../../enginehost";
 import { hasProviderDetail } from "../providers/providerDetailFamily";
@@ -34,7 +35,7 @@ export function NeedsAttentionGroup({ engines, onOpen }: { engines: EngineStatus
       <div className="set-tbl eh-table" role="table" aria-label="Needs attention">
         {rows.map(({ engine, gap }) => (
           <div key={engine.id} role="row" className="set-tr">
-            <span role="cell"><span className="set-mark">{plain(engine.name).charAt(0).toUpperCase()}</span></span>
+            <span role="cell"><span className="set-mark set-mark-logo" title={plain(engine.name)}><ProviderLogo engine={engine} size={16} decorative /></span></span>
             <span role="cell"><span className="name">{plain(engine.name)}</span><br /><span className="sub eh-sub">{gap.sentence}</span></span>
             <span role="cell" className="eh-chips"><HostPill chip={gap.chip} /></span>
             <span role="cell" className="row-actions">

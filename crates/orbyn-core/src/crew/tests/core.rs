@@ -732,8 +732,8 @@ async fn setting_and_reading_check_the_preview_flag_and_the_project() {
 #[tokio::test]
 async fn ready_team_profile_hides_crew_route_and_routes_via_profile_without_tier_below_lead() {
     use orbyn_contracts::{
-        BotEffort, BotFaceShape, CrewBotConfig, CrewBotRole, CrewThreadMode, ProjectCrewProfile,
-        ProjectCrewProfileState, ThreadPostRequest,
+        BotEffort, BotFaceShape, CrewBotConfig, CrewBotRole, CrewThreadMode, CrewWorkMode,
+        ProjectCrewProfile, ProjectCrewProfileState, ThreadPostRequest,
     };
 
     fn opencode_fixture(installed: bool, auth: AuthState) -> Fixture {
@@ -756,6 +756,7 @@ async fn ready_team_profile_hides_crew_route_and_routes_via_profile_without_tier
             state: ProjectCrewProfileState::Ready,
             stale_reasons: Vec::new(),
             default_thread_mode: Some(mode),
+            work_mode: CrewWorkMode::Isolated,
             roster: vec![
                 CrewBotConfig {
                     id: "review".into(),

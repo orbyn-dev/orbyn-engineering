@@ -5,7 +5,8 @@
 //! while the router still refuses. Nothing here starts a process or reads a file.
 
 use orbyn_contracts::{
-    AuthState, CompatibilityStatus, EngineCapabilities, EngineStatus, ProviderLabel,
+    AuthState, CompatibilityStatus, EngineCapabilities, EngineStartIssueKind, EngineStatus,
+    ProviderLabel,
 };
 
 /// Why an engine cannot be used at all, in the order the router checks them.
@@ -16,6 +17,10 @@ pub enum Unavailable {
     SignInUnconfirmed,
     /// The signed manifest names the installed version as known-incompatible.
     Broken(String),
+    /// The last engine launch failed at runtime.
+    StartFailed(String),
+    /// The engine status reported a runtime problem.
+    Problem(String),
 }
 
 /// Why an engine cannot take a writing brief.
@@ -33,6 +38,8 @@ pub struct ProviderFacts {
     auth: AuthState,
     broken: Option<String>,
     limited: Option<String>,
+    start_issue: Option<(EngineStartIssueKind, String)>,
+    problem: Option<String>,
     managed: bool,
     approvals: bool,
 }
@@ -46,13 +53,24 @@ impl ProviderFacts {
                 .filter(|found| wanted(found.status))
                 .map(|found| found.message.clone())
         };
-        Self::from_parts(
+        let mut facts = Self::from_parts(
             status.installed,
             status.auth,
             warning(|state| state == CompatibilityStatus::Broken),
             warning(|state| state != CompatibilityStatus::Broken),
             &status.capabilities,
-        )
+        );
+        facts.start_issue = status
+            .start_issue
+            .as_ref()
+            .map(|issue| (issue.kind, issue.message.clone()));
+        facts.problem = status
+            .problem
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned);
+        facts
     }
 
     pub fn from_parts(
@@ -67,6 +85,8 @@ impl ProviderFacts {
             auth,
             broken,
             limited,
+            start_issue: None,
+            problem: None,
             managed: capabilities.managed,
             approvals: capabilities.approvals,
         }
@@ -86,12 +106,21 @@ impl ProviderFacts {
         if !self.installed {
             return Some(Unavailable::NotInstalled);
         }
+        if let Some((EngineStartIssueKind::SignedOut, _)) = &self.start_issue {
+            return Some(Unavailable::SignedOut);
+        }
         match self.auth {
             AuthState::LoggedIn | AuthState::NotApplicable => {}
             AuthState::LoggedOut => return Some(Unavailable::SignedOut),
             AuthState::Unknown => return Some(Unavailable::SignInUnconfirmed),
         }
-        self.broken.clone().map(Unavailable::Broken)
+        if let Some(broken) = &self.broken {
+            return Some(Unavailable::Broken(broken.clone()));
+        }
+        if let Some((EngineStartIssueKind::Failed, message)) = &self.start_issue {
+            return Some(Unavailable::StartFailed(message.clone()));
+        }
+        self.problem.clone().map(Unavailable::Problem)
     }
 
     /// Why a brief that writes cannot go to this engine, or `None`.

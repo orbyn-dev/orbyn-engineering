@@ -10,8 +10,11 @@
 //! Writes (`PUT`/`POST`, `Person` + `local_only` + `STATE_CHANGING`):
 //! - `PUT /api/crew/settings`
 //! - `PUT /api/crew/projects/{id}/profile`
+//! - `DELETE /api/crew/projects/{id}/profile`
 //! - `POST /api/crew/projects/{id}/profile/probe`
 //! - `POST /api/crew/threads/{id}/channel/post`
+//! - `POST /api/crew/threads/{id}/bots/{bot_id}/stop`
+//! - `POST /api/crew/threads/{id}/stop-all`
 
 use std::convert::Infallible;
 use std::time::Duration;
@@ -44,7 +47,10 @@ pub fn reads() -> Router<AppState> {
 pub fn writes() -> Router<AppState> {
     Router::new()
         .route("/api/crew/settings", put(put_settings))
-        .route("/api/crew/projects/{id}/profile", put(put_project_profile))
+        .route(
+            "/api/crew/projects/{id}/profile",
+            put(put_project_profile).delete(delete_project_profile),
+        )
         .route(
             "/api/crew/projects/{id}/profile/probe",
             post(probe_project_profile),
@@ -52,6 +58,14 @@ pub fn writes() -> Router<AppState> {
         .route(
             "/api/crew/threads/{id}/channel/post",
             post(post_thread_channel),
+        )
+        .route(
+            "/api/crew/threads/{id}/bots/{bot_id}/stop",
+            post(stop_thread_bot),
+        )
+        .route(
+            "/api/crew/threads/{id}/stop-all",
+            post(stop_all_thread_bots),
         )
 }
 
@@ -81,6 +95,13 @@ async fn put_project_profile(
     Ok(Json(state.core.crew_save_project_profile(&id, body).await?))
 }
 
+async fn delete_project_profile(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.crew_reset_project_profile(&id).await?))
+}
+
 async fn probe_project_profile(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -101,6 +122,20 @@ async fn post_thread_channel(
     ApiJson(body): ApiJson<wire::ThreadPostRequest>,
 ) -> ApiResult<impl IntoResponse> {
     Ok(Json(state.core.crew_post_thread_channel(&id, &body).await?))
+}
+
+async fn stop_thread_bot(
+    State(state): State<AppState>,
+    Path((id, bot_id)): Path<(String, String)>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.crew_stop_thread_bot(&id, &bot_id)?))
+}
+
+async fn stop_all_thread_bots(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.crew_stop_all_thread_bots(&id)?))
 }
 
 async fn stream_thread_channel(

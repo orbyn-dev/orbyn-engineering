@@ -7,6 +7,7 @@ import { isUnmanaged } from "../../../product/engines/unmanaged";
 import { Button } from "../../../ui/controls";
 import { NewThreadDialog, useRepos } from "../../repos";
 import { ModelPickerTrigger, useTraitsMenu } from "../../thread";
+import { useDraftCrewControls, type DraftCrewControls } from "./DraftCrewControls";
 import type { ModelChoice } from "./draftHelpers";
 
 /** The new-thread dialog's Permission control: the composer's own permission menu, with the modes the engine refuses dimmed. */
@@ -36,17 +37,20 @@ function PermissionControl({ engine, access, onAccess }: { engine: EngineStatus;
  * repository dialog. It draws nothing unless the service reports two or more repositories for the project, so every other project
  * keeps today's New thread. The Engine and Permission rows are the composer's own pickers, so a choice made in either shows in both.
  */
-export function RepoStart({ project, engines, engine, model, access, onModel, onAccess }: {
+export function RepoStart({ project, engines, engine, model, access, crew: providedCrew, onModel, onAccess }: {
   project: { id: string; name: string };
   engines: EngineStatus[];
   engine: EngineStatus;
   model: string | null;
   access: PermissionMode;
+  crew?: DraftCrewControls;
   onModel(choice: ModelChoice): void;
   onAccess(mode: PermissionMode): void;
 }) {
   const { view } = useRepos(project.id);
   const [open, setOpen] = useState(false);
+  const fallbackCrew = useDraftCrewControls(providedCrew ? null : project.id, false);
+  const crew = providedCrew ?? fallbackCrew;
   const count = view?.repositories.length ?? 0;
   if (count < 2) return null;
   const refused = refusedModes(engine);
@@ -63,6 +67,7 @@ export function RepoStart({ project, engines, engine, model, access, onModel, on
           <NewThreadDialog projectId={project.id} projectName={project.name} start={{ engine: engine.id, model, permission_mode: access }}
             engineControl={<ModelPickerTrigger engines={engines} selected={{ engine: engine.id, model }} onPick={onModel} />}
             permissionControl={unmanaged ? <UnmanagedLabel engine={engine} variant="text" icon={<ShieldOff size={12} aria-hidden />} /> : <PermissionControl engine={engine} access={access} onAccess={onAccess} />}
+            crew={crew}
             note={refused.length > 0 ? refusalSentence(engine.id, engine.name, refused) : null}
             onClose={() => setOpen(false)} />
         ) : null}

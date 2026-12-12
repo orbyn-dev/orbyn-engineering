@@ -1,7 +1,8 @@
+import { isCrewWakePrompt } from "../../../product/timeline/botResult";
 import { isBareCompactPrompt } from "../../../product/timeline/compaction";
 import type { ThreadItem } from "../../../product/timeline/types";
 
-export { isBareCompactPrompt };
+export { isBareCompactPrompt, isCrewWakePrompt };
 
 export const LARGE_PASTE_BYTES = 32 * 1024;
 
@@ -23,7 +24,8 @@ export const promptHistory = (items: readonly ThreadItem[]): string[] => {
     if (
       item.kind === "message" &&
       item.role === "user" &&
-      !isBareCompactPrompt(item.text, item.attachments?.length ?? 0)
+      !isBareCompactPrompt(item.text, item.attachments?.length ?? 0) &&
+      !isCrewWakePrompt(item.text)
     ) {
       out.push(item.text);
     }

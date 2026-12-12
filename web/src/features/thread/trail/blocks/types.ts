@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { ToolItem } from "../../../../product/timeline/types";
+import type { SubagentActivity, ToolItem } from "../../../../product/timeline/types";
 import type { useUi } from "../../../../product/state/ui";
 import type { callPath } from "../../toolCalls";
 import type { parsed } from "../../../../product/timeline/toolTrace";
@@ -18,6 +18,8 @@ export interface BlockContext {
   path: ReturnType<typeof callPath>;
   shown: string | null;
   stopped: ReactNode;
+  /** Projected nested subagent activity matching this call, when present. */
+  subagent?: SubagentActivity;
   revealFile: ReturnType<typeof useUi.getState>["revealFile"];
   revealDiff: ReturnType<typeof useUi.getState>["revealDiff"];
   showInBrowser: ReturnType<typeof useUi.getState>["showInBrowser"];

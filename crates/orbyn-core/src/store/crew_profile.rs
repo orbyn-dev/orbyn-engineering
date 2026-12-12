@@ -3,7 +3,7 @@
 //! Every write records an audit row in the same SQLite transaction (`self.commit`).
 //! Malformed stored JSON fails closed with `CoreError::StoredDataDamaged`.
 
-use orbyn_contracts::{CrewGlobalSettings, ProjectCrewProfile};
+use orbyn_contracts::{BotQueueItem, CrewGlobalSettings, CrewThreadMode, ProjectCrewProfile};
 use rusqlite::{OptionalExtension, params};
 use serde_json::json;
 
@@ -12,6 +12,8 @@ use crate::error::{CoreError, Result};
 
 const GLOBAL_SETTINGS_KEY: &str = "crew_global_settings";
 const PROJECT_PROFILE_KEY: &str = "crew_profile";
+const THREAD_MODE_PREFIX: &str = "crew_thread_mode:";
+const CHANNEL_WAKE_STATE_KEY: &str = "crew_channel_wake_state";
 
 fn audit_source_for(actor: &str) -> &'static str {
     if actor.starts_with("system:") {
@@ -98,6 +100,54 @@ impl Store {
         raw.as_deref()
             .map(|text| parse_project_profile(project_id, text))
             .transpose()
+    }
+
+    /// Reads the last Crew thread mode persisted for `thread_id`, if any.
+    pub fn crew_thread_mode(&self, thread_id: &str) -> Result<Option<CrewThreadMode>> {
+        let key = format!("{THREAD_MODE_PREFIX}{thread_id}");
+        let Some(raw) = self.setting(&key)? else {
+            return Ok(None);
+        };
+        serde_json::from_str(&raw).map(Some).map_err(|err| {
+            CoreError::StoredDataDamaged(format!(
+                "corrupted crew thread mode JSON for '{thread_id}': {err}"
+            ))
+        })
+    }
+
+    /// Persists the last Crew thread mode for `thread_id` so an explicit Solo choice
+    /// still holds after a restart.
+    pub fn set_crew_thread_mode(&self, thread_id: &str, mode: CrewThreadMode) -> Result<()> {
+        let key = format!("{THREAD_MODE_PREFIX}{thread_id}");
+        self.set_setting(&key, &serde_json::to_string(&mode)?)
+    }
+
+    /// Removes a project's saved Crew profile so it falls back to the global defaults.
+    /// Returns whether a stored profile existed. The delete is audited in the same transaction.
+    pub fn delete_project_crew_profile(&self, project_id: &str, actor: &str) -> Result<bool> {
+        let source = audit_source_for(actor);
+        self.commit(|tx, _| {
+            let removed = tx.execute(
+                "DELETE FROM project_preferences WHERE project_id = ?1 AND key = ?2",
+                params![project_id, PROJECT_PROFILE_KEY],
+            )?;
+            if removed > 0 {
+                insert_audit(
+                    tx,
+                    &AuditRecord {
+                        actor: actor.to_owned(),
+                        action: "crew.project_profile.delete".to_owned(),
+                        target: project_id.to_owned(),
+                        decision: None,
+                        source: source.to_owned(),
+                        thread_id: None,
+                        run_id: None,
+                        detail: json!({ "deleted": removed }),
+                    },
+                )?;
+            }
+            Ok(removed > 0)
+        })
     }
 
     /// Saves a project's Crew profile in `project_preferences` with an audit row in the same transaction.
@@ -194,5 +244,120 @@ impl Store {
             }
             Ok(next)
         })
+    }
+
+    /// Persists a queued Region D channel bot task so daemon restarts do not drop unstarted work.
+    pub fn enqueue_crew_bot_queue_item(&self, item: &BotQueueItem) -> Result<()> {
+        let encoded = serde_json::to_string(item)?;
+        self.commit(|tx, _| {
+            tx.execute(
+                "INSERT INTO crew_bot_queue (task_id, thread_id, project_id, bot_id, item_json, enqueued_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(task_id) DO UPDATE SET
+                   thread_id = excluded.thread_id,
+                   project_id = excluded.project_id,
+                   bot_id = excluded.bot_id,
+                   item_json = excluded.item_json,
+                   enqueued_at = excluded.enqueued_at",
+                params![
+                    item.task_id,
+                    item.thread_id,
+                    item.project_id,
+                    item.bot_id,
+                    encoded,
+                    item.enqueued_at,
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Removes a single queued Region D channel bot task once execution starts or is cancelled.
+    pub fn remove_crew_bot_queue_item(&self, task_id: &str) -> Result<()> {
+        self.commit(|tx, _| {
+            tx.execute(
+                "DELETE FROM crew_bot_queue WHERE task_id = ?1",
+                params![task_id],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Clears all persisted queued bot tasks for a parent thread (`Stop All`).
+    pub fn clear_crew_bot_queue_for_thread(&self, thread_id: &str) -> Result<()> {
+        self.commit(|tx, _| {
+            tx.execute(
+                "DELETE FROM crew_bot_queue WHERE thread_id = ?1",
+                params![thread_id],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Clears persisted queued bot tasks for a single `(thread_id, bot_id)` session.
+    pub fn clear_crew_bot_queue_for_bot(&self, thread_id: &str, bot_id: &str) -> Result<()> {
+        self.commit(|tx, _| {
+            tx.execute(
+                "DELETE FROM crew_bot_queue WHERE thread_id = ?1 AND bot_id = ?2",
+                params![thread_id, bot_id],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Lists all persisted queued Region D bot tasks in FIFO insertion order (`seq ASC`).
+    pub fn list_crew_bot_queue_items(&self) -> Result<Vec<BotQueueItem>> {
+        let conn = self.reader();
+        let mut stmt = conn.prepare("SELECT item_json FROM crew_bot_queue ORDER BY seq ASC")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        let mut items = Vec::new();
+        for row in rows {
+            let raw = row?;
+            let item = serde_json::from_str::<BotQueueItem>(&raw).map_err(|err| {
+                CoreError::StoredDataDamaged(format!("corrupted crew_bot_queue JSON: {err}"))
+            })?;
+            items.push(item);
+        }
+        Ok(items)
+    }
+
+    /// Lists non-archived subagent child threads of `parent_thread_id` matching `"Crew @<bot_id>"`
+    /// (newest first) so channel bots reuse their persistent child thread across daemon restarts.
+    pub fn find_crew_child_threads(
+        &self,
+        parent_thread_id: &str,
+        bot_id: &str,
+    ) -> Result<Vec<String>> {
+        let expected_title = format!("Crew @{bot_id}");
+        let conn = self.reader();
+        let mut stmt = conn.prepare(
+            "SELECT id FROM threads
+             WHERE parent_thread_id = ?1
+               AND relation = 'subagent'
+               AND lower(title) = lower(?2)
+               AND archived_at IS NULL
+             ORDER BY updated_at DESC, created_at DESC",
+        )?;
+        let rows = stmt.query_map(params![parent_thread_id, expected_title], |row| row.get(0))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Reads the persisted Chief-of-Staff channel wake coordinator JSON snapshot, if any.
+    pub fn crew_channel_wake_state(&self) -> Result<Option<String>> {
+        self.setting(CHANNEL_WAKE_STATE_KEY)
+    }
+
+    /// Persists or clears (`None`) the Chief-of-Staff channel wake coordinator JSON snapshot.
+    pub fn save_crew_channel_wake_state(&self, encoded: Option<&str>) -> Result<()> {
+        match encoded {
+            Some(value) => self.set_setting(CHANNEL_WAKE_STATE_KEY, value),
+            None => self.commit(|tx, _| {
+                tx.execute(
+                    "DELETE FROM settings WHERE key = ?1",
+                    [CHANNEL_WAKE_STATE_KEY],
+                )?;
+                Ok(())
+            }),
+        }
     }
 }

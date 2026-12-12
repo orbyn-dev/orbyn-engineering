@@ -35,8 +35,8 @@ pub use merge::{
     ReviewAnswer, ReviewItem, ReviewQueue, Risk, Scored, WatchOutcome, area_of, areas_of,
     check_words, lane_ran, owed_lanes, review_window, score, sensitive, valid_id,
 };
-pub(crate) use review::GateReview;
 pub use review::{Autopilot, ModeScope};
+pub(crate) use review::{GateReview, validate_channel_owned_path};
 pub(crate) use screen::Screened;
 pub use tier::{Grants, Need, tier_of};
 pub(crate) use tripwire::hidden;

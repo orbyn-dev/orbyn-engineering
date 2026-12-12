@@ -338,19 +338,7 @@ impl TurnMapper {
             Some("agentMessage") => self.open_message(id, events),
             Some("reasoning") => self.open_reasoning(id, events),
             Some("collabAgentToolCall" | "subAgentActivity") => {
-                events.push(
-                    AgUiEvent::Custom {
-                        name: "subagent.activity".into(),
-                        value: json!({
-                            "id": id,
-                            "kind": item.get("type"),
-                            "tool": item.get("tool"),
-                            "status": item.get("status"),
-                            "agentPath": item.get("agentPath"),
-                        }),
-                    }
-                    .into(),
-                );
+                events.push(codex_subagent_activity(id, item));
             }
             Some(kind) => {
                 if let Some((name, args)) = tool_shape(kind, item) {
@@ -446,6 +434,9 @@ impl TurnMapper {
                     );
                 }
             }
+            Some("collabAgentToolCall" | "subAgentActivity") => {
+                events.push(codex_subagent_activity(id, item));
+            }
             Some(kind) => {
                 let Some((name, args)) = tool_shape(kind, item) else {
                     return;
@@ -501,6 +492,63 @@ impl TurnMapper {
             })
             .collect()
     }
+}
+
+fn non_empty_str(value: Option<&Value>) -> Option<&str> {
+    value
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+fn codex_subagent_activity(id: &str, item: &Value) -> EngineEvent {
+    let mut payload = serde_json::Map::new();
+    payload.insert("id".into(), json!(id));
+    payload.insert(
+        "kind".into(),
+        item.get("type").cloned().unwrap_or(Value::Null),
+    );
+    payload.insert(
+        "tool".into(),
+        item.get("tool").cloned().unwrap_or(Value::Null),
+    );
+    let status = item
+        .get("status")
+        .filter(|value| !value.is_null())
+        .or_else(|| {
+            (item.get("type").and_then(Value::as_str) == Some("subAgentActivity"))
+                .then(|| item.get("kind"))
+                .flatten()
+        })
+        .cloned()
+        .unwrap_or(Value::Null);
+    payload.insert("status".into(), status);
+    payload.insert(
+        "agentPath".into(),
+        item.get("agentPath").cloned().unwrap_or(Value::Null),
+    );
+    let model = non_empty_str(item.get("model"))
+        .or_else(|| non_empty_str(item.pointer("/arguments/model")))
+        .or_else(|| non_empty_str(item.pointer("/agent/model")));
+    if let Some(model) = model {
+        payload.insert("model".into(), json!(model));
+    }
+    let effort = non_empty_str(item.get("effort"))
+        .or_else(|| non_empty_str(item.get("reasoningEffort")))
+        .or_else(|| non_empty_str(item.get("reasoning_effort")))
+        .or_else(|| non_empty_str(item.pointer("/arguments/reasoning_effort")))
+        .or_else(|| non_empty_str(item.pointer("/arguments/effort")));
+    if let Some(effort) = effort {
+        payload.insert("effort".into(), json!(effort));
+    }
+    if let Some(agent_thread_id) = non_empty_str(item.get("agentThreadId")) {
+        payload.insert("agentThreadId".into(), json!(agent_thread_id));
+    }
+    AgUiEvent::Custom {
+        name: "subagent.activity".into(),
+        value: Value::Object(payload),
+    }
+    .into()
 }
 
 pub(super) fn parse_goal(goal: &Value) -> ThreadGoal {

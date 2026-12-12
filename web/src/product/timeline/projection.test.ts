@@ -3,6 +3,7 @@ import type { AgUiEvent, JsonValue, WireThreadEvent } from "../../api/types";
 import { applyEvents, emptyLog } from "./projection";
 import { isCompactingThread } from "./compaction";
 import { arrangeTimeline } from "./timeline";
+import { toolFailed, traceTool } from "./toolTrace";
 
 const ev = (seq: number, event: AgUiEvent): WireThreadEvent => ({
   seq,
@@ -747,5 +748,180 @@ describe("context.compacted", () => {
     ]);
     expect(batch2.items).toHaveLength(1);
     expect(batch2.items[0]?.kind).toBe("bot_result");
+  });
+
+  it("projects subagent.activity metadata (model, effort, toolCount, transcriptPath, recentText) across harnesses", () => {
+    const log = applyEvents("t", emptyLog, [
+      ev(1, { type: "TOOL_CALL_START", toolCallId: "toolu_1", toolCallName: "Agent" }),
+      ev(2, {
+        type: "CUSTOM",
+        name: "subagent.activity",
+        value: {
+          parentToolCallId: "toolu_1",
+          model: "claude-haiku-4-5-20251001",
+          toolCount: 2,
+          tools: ["Read", "Grep"],
+          tool: "Grep",
+          text: "Scanning auth files",
+          status: "running",
+        },
+      }),
+      ev(3, {
+        type: "CUSTOM",
+        name: "subagent.activity",
+        value: {
+          parentToolCallId: "toolu_1",
+          toolCount: 1,
+          tools: ["Bash"],
+          tool: "Bash",
+          status: "running",
+        },
+      }),
+      ev(4, { type: "TOOL_CALL_RESULT", messageId: "m1", toolCallId: "toolu_1", content: "4 files", role: "tool" }),
+      ev(5, {
+        type: "CUSTOM",
+        name: "subagent.activity",
+        value: {
+          id: "codex-sub-1",
+          tool: "spawn_agent",
+          status: "inProgress",
+          agentPath: "root/reviewer",
+          model: "gpt-5.4-mini",
+          reasoningEffort: "high",
+        },
+      }),
+      ev(6, {
+        type: "CUSTOM",
+        name: "subagent.activity",
+        value: {
+          id: "cursor-sub-1",
+          parentToolCallId: "cursor-call-1",
+          agentPath: "Read package.json",
+          kind: "tool-call-started",
+          tool: "read",
+          status: "running",
+          model: "claude-4.5-haiku",
+          transcriptPath: "/tmp/cursor/agent-1.jsonl",
+        },
+      }),
+      ev(7, {
+        type: "CUSTOM",
+        name: "subagent.activity",
+        value: {
+          id: "cursor-sub-1",
+          parentToolCallId: "cursor-call-1",
+          kind: "text-delta",
+          tool: "text",
+          status: "running",
+          text: "Reading package.json",
+        },
+      }),
+    ]);
+
+    expect(log.subagents).toEqual([
+      {
+        id: "toolu_1",
+        parentToolCallId: "toolu_1",
+        tool: "Bash",
+        status: "completed",
+        agentPath: null,
+        model: "claude-haiku-4-5-20251001",
+        toolCount: 3,
+        recentTools: ["Read", "Grep", "Bash"],
+        recentText: "Scanning auth files",
+      },
+      {
+        id: "codex-sub-1",
+        tool: "spawn_agent",
+        status: "inProgress",
+        agentPath: "root/reviewer",
+        model: "gpt-5.4-mini",
+        effort: "high",
+      },
+      {
+        id: "cursor-sub-1",
+        parentToolCallId: "cursor-call-1",
+        tool: "text",
+        status: "running",
+        agentPath: "Read package.json",
+        model: "claude-4.5-haiku",
+        toolCount: 1,
+        recentTools: ["read"],
+        transcriptPath: "/tmp/cursor/agent-1.jsonl",
+        recentText: "Reading package.json",
+      },
+    ]);
+  });
+
+  it("replaces complete JSON object tool args on update while preserving streaming partial JSON chunks", () => {
+    const replaced = applyEvents("t", emptyLog, [
+      ev(1, { type: "TOOL_CALL_START", toolCallId: "shell-1", toolCallName: "shell" }),
+      ev(2, { type: "TOOL_CALL_ARGS", toolCallId: "shell-1", delta: '{"cwd":"/repo"}' }),
+      ev(3, { type: "TOOL_CALL_ARGS", toolCallId: "shell-1", delta: '{"command":"cargo test","cwd":"/repo"}' }),
+      ev(4, { type: "TOOL_CALL_END", toolCallId: "shell-1" }),
+      ev(5, { type: "CUSTOM", name: "tool.finished", value: { toolCallId: "shell-1", exitCode: 101 } }),
+      ev(6, { type: "CUSTOM", name: "tool.outcome", value: { toolCallId: "shell-1", outcome: "failure" } }),
+      ev(7, { type: "TOOL_CALL_RESULT", messageId: "m1", toolCallId: "shell-1", content: "test failed", role: "tool" }),
+    ]);
+    const tool = replaced.items[0];
+    expect(tool?.kind).toBe("tool");
+    if (tool?.kind === "tool") {
+      expect(tool.args).toBe('{"command":"cargo test","cwd":"/repo"}');
+      expect(traceTool(tool)).toEqual({ action: "command", label: "cargo test", command: "cargo test" });
+      expect(tool.exitCode).toBe(101);
+      expect(tool.outcome).toBe("failure");
+      expect(toolFailed(tool)).toBe(true);
+    }
+
+    // Streaming partial JSON chunks still concatenate normally, even when a nested object chunk is valid JSON.
+    const streamed = applyEvents("t", emptyLog, [
+      ev(1, { type: "TOOL_CALL_START", toolCallId: "stream-1", toolCallName: "shell" }),
+      ev(2, { type: "TOOL_CALL_ARGS", toolCallId: "stream-1", delta: '{"a"' }),
+      ev(3, { type: "TOOL_CALL_ARGS", toolCallId: "stream-1", delta: ':1,"nested":' }),
+      ev(4, { type: "TOOL_CALL_ARGS", toolCallId: "stream-1", delta: '{"b":2}' }),
+      ev(5, { type: "TOOL_CALL_ARGS", toolCallId: "stream-1", delta: "}" }),
+    ]);
+    const streamedTool = streamed.items[0];
+    expect(streamedTool?.kind).toBe("tool");
+    if (streamedTool?.kind === "tool") {
+      expect(streamedTool.args).toBe('{"a":1,"nested":{"b":2}}');
+      expect(JSON.parse(streamedTool.args)).toEqual({ a: 1, nested: { b: 2 } });
+    }
+  });
+
+  it("projects CUSTOM permission.denied into a timeline notice and log entry even when the run completes", () => {
+    const log = applyEvents("t", emptyLog, [
+      ev(1, { type: "RUN_STARTED", threadId: "t", runId: "r" }),
+      ev(2, { type: "TOOL_CALL_START", toolCallId: "c1", toolCallName: "Edit" }),
+      ev(3, {
+        type: "CUSTOM",
+        name: "permission.denied",
+        value: { toolCallId: "c1", reason: "Refused by N1: changing account, device or sign-in state" },
+      }),
+      ev(4, { type: "TEXT_MESSAGE_START", messageId: "a1", role: "assistant" }),
+      ev(5, { type: "TEXT_MESSAGE_CONTENT", messageId: "a1", delta: "I skipped that action." }),
+      ev(6, { type: "TEXT_MESSAGE_END", messageId: "a1" }),
+      ev(7, { type: "RUN_FINISHED", threadId: "t", runId: "r", outcome: { type: "success" } }),
+    ]);
+    expect(log.items.filter((item) => item.kind === "notice")).toEqual([
+      {
+        key: "notice:3",
+        seq: 3,
+        ts: "2026-10-31T10:00:00Z",
+        runId: "r",
+        kind: "notice",
+        tone: "neutral",
+        text: "Permission denied: Refused by N1: changing account, device or sign-in state",
+        code: "permission.denied",
+      },
+    ]);
+    expect(log.timeline).toContainEqual({
+      seq: 3,
+      ts: "2026-10-31T10:00:00Z",
+      label: "Permission denied",
+      detail: "Refused by N1: changing account, device or sign-in state",
+      tone: "attention",
+      call: "tool:r:c1",
+    });
   });
 });

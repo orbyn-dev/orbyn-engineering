@@ -1,12 +1,12 @@
-import { prettyJson } from "../../../../lib/format";
 import type { ToolItem } from "../../../../product/timeline/types";
+import { meaningfulArgs } from "../../toolCalls";
 import { FooterText } from "./BlockParts";
 import { InspectItem } from "./InspectItem";
 import { OutputBlock } from "./OutputBlock";
 
 /** What a call with no drawn block shows: its arguments, then its output. */
 export function GenericBlock({ item, running, duration }: { item: ToolItem; running: boolean; duration: string | null }) {
-  const args = prettyJson(item.args);
+  const args = meaningfulArgs(item.args);
   return (
     <div className="cb">
       {args ? (

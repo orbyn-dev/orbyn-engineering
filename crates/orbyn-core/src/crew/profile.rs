@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use orbyn_contracts::{
     BotEffort, BotFaceShape, CREW_MAX_DEPTH, CrewBotConfig, CrewBotRole, CrewGlobalSettings,
-    EngineModels, EngineStatus, ModelOption, ProjectCrewProfile, ProjectCrewProfileState,
-    SetupProbeProposal,
+    CrewWorkMode, EngineModels, EngineStatus, ModelOption, ProjectCrewProfile,
+    ProjectCrewProfileState, SetupProbeProposal,
 };
 use serde_json::Value;
 
@@ -261,6 +261,8 @@ fn unavailable_reason(reason: &Unavailable) -> String {
         Unavailable::SignedOut => "signed out".to_owned(),
         Unavailable::SignInUnconfirmed => "sign-in unconfirmed".to_owned(),
         Unavailable::Broken(note) => format!("incompatible version: {note}"),
+        Unavailable::StartFailed(note) => format!("launch failed: {note}"),
+        Unavailable::Problem(note) => format!("provider problem: {note}"),
     }
 }
 
@@ -616,6 +618,7 @@ impl SetupProber {
             state: ProjectCrewProfileState::Proposed,
             stale_reasons: Vec::new(),
             default_thread_mode: None,
+            work_mode: CrewWorkMode::Isolated,
             roster,
             max_parallel_bots: defaults.max_parallel_bots.max(1),
             turn_budget: defaults.turn_budget.max(1),
@@ -854,7 +857,7 @@ impl ProjectCrewStore {
                     ProjectCrewProfileState::Probing,
                     ProjectCrewProfileState::Proposed,
                 )?;
-                let proposal = SetupProber::probe_with_models(
+                let mut proposal = SetupProber::probe_with_models(
                     project_id,
                     repo_root,
                     statuses,
@@ -862,6 +865,8 @@ impl ProjectCrewStore {
                     custom_models_by_engine,
                     &defaults,
                 );
+                // A probe refreshes roster/stack/checks; it must not reset the person's work mode.
+                proposal.profile.work_mode = current.work_mode;
                 let next = proposal.profile.clone();
                 proposal_out = Some(proposal);
                 Ok((next, true))
@@ -1210,6 +1215,58 @@ mod tests {
     }
 
     #[test]
+    fn reprobe_keeps_saved_work_mode() {
+        let dir =
+            std::env::temp_dir().join(format!("orbyn-profile-work-mode-{}", crate::util::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Arc::new(Store::open(&dir.join("state.db"), "test-epoch").unwrap());
+        let project = store
+            .add_project(crate::store::NewProject {
+                path: &dir.to_string_lossy(),
+                name: "Demo",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+
+        let crew_store = ProjectCrewStore::new(store.clone());
+        let statuses = vec![fake_engine("codex", true, AuthState::LoggedIn, true)];
+
+        let proposal = crew_store
+            .probe_and_propose(&project.id, Some(&dir), &statuses, "person")
+            .unwrap();
+        let mut confirmed = proposal.profile;
+        confirmed.state = ProjectCrewProfileState::Ready;
+        confirmed.work_mode = CrewWorkMode::Parallel;
+        let saved = crew_store
+            .save_profile(&project.id, confirmed, Some(&statuses), "person")
+            .unwrap();
+        assert_eq!(saved.work_mode, CrewWorkMode::Parallel);
+
+        // Re-probing a Ready project must not reset the person's saved work mode.
+        let reproposed = crew_store
+            .probe_and_propose(&project.id, Some(&dir), &statuses, "person")
+            .unwrap();
+        assert_eq!(reproposed.profile.state, ProjectCrewProfileState::Proposed);
+        assert_eq!(reproposed.profile.work_mode, CrewWorkMode::Parallel);
+
+        let stored = crew_store.profile(&project.id).unwrap();
+        assert_eq!(stored.state, ProjectCrewProfileState::Proposed);
+        assert_eq!(stored.work_mode, CrewWorkMode::Parallel);
+
+        // The next Save keeps the work mode too.
+        let mut confirmed_again = reproposed.profile;
+        confirmed_again.state = ProjectCrewProfileState::Ready;
+        let saved_again = crew_store
+            .save_profile(&project.id, confirmed_again, Some(&statuses), "person")
+            .unwrap();
+        assert_eq!(saved_again.work_mode, CrewWorkMode::Parallel);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn resolve_reviewer_bot_returns_single_source_of_truth_and_refuses_stale_without_swapping() {
         let statuses_ok = vec![
             fake_engine("codex", true, AuthState::LoggedIn, true),
@@ -1535,6 +1592,7 @@ mod tests {
             state: ProjectCrewProfileState::Ready,
             stale_reasons: Vec::new(),
             default_thread_mode: None,
+            work_mode: CrewWorkMode::Isolated,
             roster: vec![
                 CrewBotConfig {
                     id: "builder".to_owned(),
@@ -1634,6 +1692,7 @@ mod tests {
             state: ProjectCrewProfileState::Ready,
             stale_reasons: Vec::new(),
             default_thread_mode: None,
+            work_mode: CrewWorkMode::Isolated,
             roster: vec![bot_with_model(model)],
             max_parallel_bots: 4,
             turn_budget: 20,
@@ -1951,5 +2010,94 @@ mod tests {
             &defaults,
         );
         assert_eq!(custom_proposal.profile.roster[0].effort, BotEffort::Default);
+    }
+
+    #[test]
+    fn runtime_start_issue_and_problem_transition_ready_profile_to_stale_without_swapping() {
+        use orbyn_contracts::{EngineStartIssue, EngineStartIssueKind};
+
+        let make_ready = || ProjectCrewProfile {
+            project_id: "proj-runtime".to_owned(),
+            state: ProjectCrewProfileState::Ready,
+            stale_reasons: Vec::new(),
+            default_thread_mode: Some(orbyn_contracts::CrewThreadMode::Team),
+            work_mode: CrewWorkMode::Isolated,
+            roster: vec![CrewBotConfig {
+                id: "reviewer".to_owned(),
+                name: "Reviewer".to_owned(),
+                role: CrewBotRole::Reviewer,
+                face_shape: BotFaceShape::Hex,
+                face_color: "#22C55E".to_owned(),
+                provider: "claude".to_owned(),
+                model: "claude-opus".to_owned(),
+                effort: BotEffort::High,
+                worktree_isolated: false,
+                enabled: true,
+            }],
+            max_parallel_bots: 4,
+            turn_budget: 20,
+            cleanup_worktrees: true,
+            max_depth: CREW_MAX_DEPTH,
+            checks: Vec::new(),
+            detected_stack: Vec::new(),
+            updated_at: None,
+        };
+
+        // 1. Runtime SignedOut start_issue (even when cached auth still says LoggedIn).
+        let mut signed_out = fake_engine("claude", true, AuthState::LoggedIn, true);
+        signed_out.start_issue = Some(EngineStartIssue {
+            kind: EngineStartIssueKind::SignedOut,
+            message: "Sign in to Claude again.".to_owned(),
+            at: "2026-12-11T00:00:00Z".to_owned(),
+        });
+        let mut p1 = make_ready();
+        let reasons1 = SetupProber::evaluate_staleness(&mut p1, std::slice::from_ref(&signed_out));
+        assert_eq!(p1.state, ProjectCrewProfileState::Stale);
+        assert_eq!(p1.roster[0].provider, "claude");
+        assert_eq!(p1.roster[0].model, "claude-opus");
+        assert!(
+            reasons1.iter().any(|r| r.contains("signed out")),
+            "{reasons1:?}"
+        );
+        assert!(matches!(
+            resolve_reviewer_bot(&p1, std::slice::from_ref(&signed_out)),
+            Err(ReviewerSetupError::Stale { .. })
+        ));
+
+        // 2. Runtime Failed start_issue.
+        let mut failed_start = fake_engine("claude", true, AuthState::LoggedIn, true);
+        failed_start.start_issue = Some(EngineStartIssue {
+            kind: EngineStartIssueKind::Failed,
+            message: "Claude binary exited immediately.".to_owned(),
+            at: "2026-12-11T00:00:00Z".to_owned(),
+        });
+        let mut p2 = make_ready();
+        let reasons2 =
+            SetupProber::evaluate_staleness(&mut p2, std::slice::from_ref(&failed_start));
+        assert_eq!(p2.state, ProjectCrewProfileState::Stale);
+        assert!(
+            reasons2
+                .iter()
+                .any(|r| r.contains("launch failed") && r.contains("exited immediately")),
+            "{reasons2:?}"
+        );
+        assert!(matches!(
+            resolve_reviewer_bot(&make_ready(), std::slice::from_ref(&failed_start)),
+            Err(ReviewerSetupError::Stale { .. })
+        ));
+
+        // 3. Runtime status.problem without compatibility broken flag.
+        let mut with_problem = fake_engine("claude", true, AuthState::LoggedIn, true);
+        with_problem.problem = Some("The engine host stopped responding.".to_owned());
+        let mut p3 = make_ready();
+        let reasons3 =
+            SetupProber::evaluate_staleness(&mut p3, std::slice::from_ref(&with_problem));
+        assert_eq!(p3.state, ProjectCrewProfileState::Stale);
+        assert!(
+            reasons3
+                .iter()
+                .any(|r| r.contains("provider problem") && r.contains("stopped responding")),
+            "{reasons3:?}"
+        );
     }
 }

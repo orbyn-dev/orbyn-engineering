@@ -778,9 +778,13 @@ fn read_template(name: &str, file: &Value) -> Option<IssueTemplate> {
     })
 }
 
-#[async_trait]
-impl IssueSource for GitHub {
-    async fn list(&self, scope: &str, query: &IssueQuery) -> Result<ScopeList> {
+impl GitHub {
+    async fn list_with_counts(
+        &self,
+        scope: &str,
+        query: &IssueQuery,
+        include_counts: bool,
+    ) -> Result<ScopeList> {
         scope_ok(scope)?;
         if query.cursors.contains_key(&format!("github {scope}")) {
             // GitHub's answer has one page and issues no cursor, so any that arrives was not ours.
@@ -789,34 +793,38 @@ impl IssueSource for GitHub {
             ));
         }
         let args = list_args(scope, query);
-        let list_fut = run(&self.cwd, &args);
-        let count = |state: &str| {
-            let args: Vec<String> = [
-                "api",
-                "-X",
-                "GET",
-                "search/issues",
-                "-f",
-                &format!("q=repo:{scope} is:issue is:{state}"),
-                "--jq",
-                ".total_count",
-            ]
-            .map(str::to_owned)
-            .into();
-            let cwd = self.cwd.clone();
-            async move {
-                let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-                let out = tokio::time::timeout(
-                    std::time::Duration::from_secs(6),
-                    call(Forge::GitHub, &cwd, &refs),
-                )
-                .await
-                .ok()?
-                .ok()?;
-                out.trim().parse::<u32>().ok()
-            }
+        let (listed, open, closed) = if include_counts {
+            let list_fut = run(&self.cwd, &args);
+            let count = |state: &str| {
+                let args: Vec<String> = [
+                    "api",
+                    "-X",
+                    "GET",
+                    "search/issues",
+                    "-f",
+                    &format!("q=repo:{scope} is:issue is:{state}"),
+                    "--jq",
+                    ".total_count",
+                ]
+                .map(str::to_owned)
+                .into();
+                let cwd = self.cwd.clone();
+                async move {
+                    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+                    let out = tokio::time::timeout(
+                        std::time::Duration::from_secs(6),
+                        call(Forge::GitHub, &cwd, &refs),
+                    )
+                    .await
+                    .ok()?
+                    .ok()?;
+                    out.trim().parse::<u32>().ok()
+                }
+            };
+            tokio::join!(list_fut, count("open"), count("closed"))
+        } else {
+            (run(&self.cwd, &args).await, None, None)
         };
-        let (listed, open, closed) = tokio::join!(list_fut, count("open"), count("closed"));
         let listed = listed?;
         let issues = listed
             .as_array()
@@ -829,6 +837,17 @@ impl IssueSource for GitHub {
                 .map(|(open, closed)| IssueCounts { open, closed }),
             next: None,
         })
+    }
+}
+
+#[async_trait]
+impl IssueSource for GitHub {
+    async fn list(&self, scope: &str, query: &IssueQuery) -> Result<ScopeList> {
+        self.list_with_counts(scope, query, true).await
+    }
+
+    async fn list_without_counts(&self, scope: &str, query: &IssueQuery) -> Result<ScopeList> {
+        self.list_with_counts(scope, query, false).await
     }
 
     async fn dependency_updates(&self, scope: &str) -> Result<DependencyFeed> {
@@ -1489,6 +1508,89 @@ mod tests {
         };
         let refused = github.list("o/r", &query).await.map(|_| ());
         assert!(matches!(refused, Err(CoreError::Invalid(_))));
+    }
+
+    #[tokio::test]
+    async fn list_without_counts_skips_github_search_count_queries() {
+        use crate::source_control::forge::with_crew_input_fixture;
+        use std::path::Path;
+        use std::sync::{Arc, Mutex};
+
+        type GhAnswer =
+            Arc<dyn Fn(Forge, &Path, &[&str], Option<&str>) -> Result<String> + Send + Sync>;
+
+        let github = GitHub {
+            cwd: std::env::temp_dir(),
+        };
+        let calls = Arc::new(Mutex::new(Vec::<Vec<String>>::new()));
+        let seen = calls.clone();
+        let fixture: GhAnswer = Arc::new(move |_forge, _cwd, args, _input| {
+            seen.lock()
+                .unwrap()
+                .push(args.iter().map(|a| (*a).to_owned()).collect());
+            if args.first() == Some(&"issue") {
+                return Ok(json!([
+                    {
+                        "number": 7,
+                        "title": "Fast list",
+                        "state": "OPEN",
+                        "stateReason": null,
+                        "labels": [],
+                        "assignees": [],
+                        "author": { "login": "alice" },
+                        "url": "https://github.com/o/r/issues/7",
+                        "createdAt": "2026-12-01T00:00:00Z",
+                        "updatedAt": "2026-12-02T00:00:00Z"
+                    }
+                ])
+                .to_string());
+            }
+            if args.contains(&"search/issues") {
+                return Ok("12\n".to_owned());
+            }
+            Err(CoreError::Invalid(format!("unexpected gh call: {args:?}")))
+        });
+
+        let without = with_crew_input_fixture(fixture.clone(), async {
+            github
+                .list_without_counts("o/r", &IssueQuery::default())
+                .await
+        })
+        .await
+        .unwrap();
+        assert_eq!(without.issues.len(), 1);
+        assert_eq!(without.counts, None);
+        {
+            let recorded = calls.lock().unwrap();
+            assert_eq!(recorded.len(), 1, "only `gh issue list` runs: {recorded:?}");
+            assert!(
+                !recorded
+                    .iter()
+                    .any(|args| args.iter().any(|a| a == "search/issues")),
+                "no search/issues count queries run"
+            );
+        }
+
+        calls.lock().unwrap().clear();
+        let with = with_crew_input_fixture(fixture, async {
+            github.list("o/r", &IssueQuery::default()).await
+        })
+        .await
+        .unwrap();
+        assert_eq!(with.issues.len(), 1);
+        assert_eq!(
+            with.counts,
+            Some(IssueCounts {
+                open: 12,
+                closed: 12
+            })
+        );
+        let recorded = calls.lock().unwrap();
+        assert_eq!(
+            recorded.len(),
+            3,
+            "counted list runs issue list + 2 search/issues count calls: {recorded:?}"
+        );
     }
 
     #[test]

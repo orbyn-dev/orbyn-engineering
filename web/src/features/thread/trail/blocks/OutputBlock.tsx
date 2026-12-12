@@ -4,11 +4,20 @@ import type { ToolItem } from "../../../../product/timeline/types";
 import { Dialog } from "../../../../ui/Dialog";
 import { useOpenState } from "../../../../ui/openState";
 import { outputSpans } from "../../../../lib/ansi";
-import { LINES_SHOWN, lineCount } from "../../toolCalls";
+import {
+  DROPPED_OUTPUT_LABEL,
+  LINES_SHOWN,
+  formatDroppedFile,
+  isDroppedOutputNotice,
+  lineCount,
+  parseDroppedMetadata,
+} from "../../toolCalls";
 import { MoreBar } from "./BlockParts";
 
 export function OutputBlock({ item, running }: { item: ToolItem; running: boolean }) {
   const text = item.result ?? item.output;
+  const dropped = !running && isDroppedOutputNotice(text);
+  const droppedMeta = !running && !dropped ? parseDroppedMetadata(text) : null;
   const [all, setAll] = useOpenState(`out-all:${item.key}`, false);
   const [wrap, setWrap] = useOpenState(`out-wrap:${item.key}`, true);
   // A dialog is open only while its block is on the page: keep it as plain local state, not in the
@@ -16,7 +25,7 @@ export function OutputBlock({ item, running }: { item: ToolItem; running: boolea
   const [log, setLog] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const following = useRef(true);
-  const lines = lineCount(text ?? "");
+  const lines = dropped || droppedMeta ? 0 : lineCount(text ?? "");
   const capped = !running && lines > LINES_SHOWN && !all;
   const mode = running ? "tail scr" : capped ? "cap" : lines > LINES_SHOWN ? "scr" : "";
   // Only a running call follows its end. A capped block is clipped, so whatever it had scrolled to would
@@ -46,6 +55,26 @@ export function OutputBlock({ item, running }: { item: ToolItem; running: boolea
     return () => observer.disconnect();
   }, [text, all, mode]);
   if (!text) return running ? null : <div className="co mute tool-empty">No output</div>;
+  if (dropped) {
+    return (
+      <div className="co mute tool-empty" data-find-skip>
+        {DROPPED_OUTPUT_LABEL}
+      </div>
+    );
+  }
+  if (droppedMeta) {
+    return (
+      <div className="co">
+        {droppedMeta.error ? <div>{droppedMeta.error}</div> : null}
+        {droppedMeta.files.map((file, at) => (
+          <div key={at}>{formatDroppedFile(file)}</div>
+        ))}
+        <div className="mute" data-find-skip>
+          {DROPPED_OUTPUT_LABEL}
+        </div>
+      </div>
+    );
+  }
   return (
     <>
       <div

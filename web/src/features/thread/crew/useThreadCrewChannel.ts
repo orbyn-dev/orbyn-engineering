@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
+import type { ThreadBotsResponse } from "../../../generated/ThreadBotsResponse";
 import type { ThreadChannelState } from "../../../generated/ThreadChannelState";
 import type { ThreadPostDecision } from "../../../generated/ThreadPostDecision";
 import type { ThreadPostRequest } from "../../../generated/ThreadPostRequest";
+import { useWorkspace } from "../../../product/state/workspace";
 import {
   getThreadBots,
+  isBotWaitingApproval,
   postThreadChannel,
   refreshNeedsYou,
+  stopAllThreadBots,
+  stopThreadBot,
   subscribeThreadChannel,
   useCrewFlag,
 } from "../../crew";
@@ -17,13 +22,15 @@ export interface ThreadCrewChannel {
   selectedBotId: string | null;
   setSelectedBotId: (botId: string | null) => void;
   postToChannel: (body: ThreadPostRequest) => Promise<ThreadPostDecision>;
+  stopBot: (botId: string) => Promise<ThreadBotsResponse>;
+  stopAll: () => Promise<ThreadBotsResponse>;
   refresh: () => void;
   waitingCount: number;
 }
 
-function pausedIdsOf(bots: readonly DelegatedBotSummary[]): string {
+function waitingIdsOf(bots: readonly DelegatedBotSummary[]): string {
   return bots
-    .filter((bot) => bot.state === "paused")
+    .filter((bot) => isBotWaitingApproval(bot))
     .map((bot) => bot.bot_id)
     .sort()
     .join(",");
@@ -31,7 +38,8 @@ function pausedIdsOf(bots: readonly DelegatedBotSummary[]): string {
 
 /**
  * Subscribes to `GET /api/crew/threads/{id}/bots` + SSE `channel/stream` when Crew Preview is active.
- * Refreshes the shared `NeedsYou` inbox & sidebar badge whenever any bot enters/exits `paused` ("Waiting on you").
+ * Refreshes the shared `NeedsYou` inbox, approvals, and sidebar badges whenever any bot enters/exits
+ * `paused` or approval-waiting ("Waiting on you" / "Waiting on approval").
  */
 export function useThreadCrewChannel(
   threadId: string,
@@ -42,14 +50,15 @@ export function useThreadCrewChannel(
   const [bots, setBots] = useState<DelegatedBotSummary[]>([]);
   const [channelState, setChannelState] = useState<ThreadChannelState>("idle");
   const [selectedBotId, setSelectedBotId] = useState<string | null>(null);
-  const lastPausedRef = useRef<string>("");
+  const lastWaitingRef = useRef<string>("");
   const refreshAbortRef = useRef<AbortController | null>(null);
 
   const applyBots = useCallback((nextBots: DelegatedBotSummary[], nextState: ThreadChannelState) => {
-    const nextPaused = pausedIdsOf(nextBots);
-    if (nextPaused !== lastPausedRef.current) {
-      lastPausedRef.current = nextPaused;
+    const nextWaiting = waitingIdsOf(nextBots);
+    if (nextWaiting !== lastWaitingRef.current) {
+      lastWaitingRef.current = nextWaiting;
       refreshNeedsYou();
+      void useWorkspace.getState().refreshApprovals();
     }
     setBots(nextBots);
     setChannelState(nextState);
@@ -69,12 +78,12 @@ export function useThreadCrewChannel(
 
   useEffect(() => {
     setSelectedBotId(null);
-    lastPausedRef.current = "";
+    lastWaitingRef.current = "";
     refreshAbortRef.current?.abort();
     refreshAbortRef.current = null;
+    setBots([]);
+    setChannelState("idle");
     if (!enabled) {
-      setBots([]);
-      setChannelState("idle");
       return;
     }
 
@@ -107,8 +116,23 @@ export function useThreadCrewChannel(
     [threadId, applyBots],
   );
 
+  const stopBot = useCallback(
+    async (botId: string): Promise<ThreadBotsResponse> => {
+      const res = await stopThreadBot(threadId, botId);
+      applyBots(res.bots, res.state);
+      return res;
+    },
+    [threadId, applyBots],
+  );
+
+  const stopAll = useCallback(async (): Promise<ThreadBotsResponse> => {
+    const res = await stopAllThreadBots(threadId);
+    applyBots(res.bots, res.state);
+    return res;
+  }, [threadId, applyBots]);
+
   const waitingCount = useMemo(
-    () => bots.filter((bot) => bot.state === "paused").length,
+    () => bots.filter((bot) => isBotWaitingApproval(bot)).length,
     [bots],
   );
 
@@ -118,6 +142,8 @@ export function useThreadCrewChannel(
     selectedBotId,
     setSelectedBotId,
     postToChannel,
+    stopBot,
+    stopAll,
     refresh,
     waitingCount,
   };

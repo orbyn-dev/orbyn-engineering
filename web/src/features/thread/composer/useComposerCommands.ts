@@ -5,6 +5,7 @@ import { useCommand as useSharedCommand } from "../../../product/shell/shortcuts
 import { effortOption, effortValue } from "../../../product/state/modelStore";
 import { navigate } from "../../../product/state/route";
 import { steerWithMark } from "../../../product/state/steerMarks";
+import { isCrewWakePrompt } from "../../../product/timeline/botResult";
 import { api } from "../api";
 import { effortButton } from "./composerConstants";
 import type { useTraitsMenu } from "./ComposerTraits";
@@ -59,14 +60,15 @@ export function useComposerCommands({
     });
   });
   useOwnCommand("thread.steerQueuedMessage", () => {
-    const oldest = queued?.[0];
+    const oldest = queued?.find((item) => !isCrewWakePrompt(item.prompt));
     if (!oldest || !busy) return false;
     void steerWithMark(thread.id, oldest.prompt)
       .then(() => api.removeQueued(oldest.id))
       .then(reloadQueue, (failure: unknown) => setError(`Couldn't steer. ${toFailure(failure).message}`));
   });
   useOwnCommand("thread.editQueuedMessage", () => {
-    const last = queued?.at(-1);
+    const editable = queued?.filter((item) => !isCrewWakePrompt(item.prompt));
+    const last = editable?.at(-1);
     if (!last) return false;
     void api.removeQueued(last.id).then(() => {
       setDraft(thread.id, last.prompt);

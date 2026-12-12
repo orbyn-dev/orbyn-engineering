@@ -4,6 +4,7 @@ import type { AcpRegistryEntry, EngineStatus, ProviderEntry, ProviderList } from
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
+import { ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { Empty, Loading } from "../../../product/ui/states";
 import { Button } from "../../../ui/controls";
 import { addRegistryEntry, api, listRegistry } from "../api";
@@ -303,10 +304,11 @@ export function AddProviderView({
                   <div key={engine.id} role="row" className="set-tr">
                     <span role="cell">
                       <span
-                        className="set-mark"
-                        style={engine.accent ? { background: engine.accent, color: "#fff" } : undefined}
+                        className="set-mark set-mark-logo"
+                        title={engine.name}
+                        style={engine.accent ? { background: engine.accent, color: "#fff", borderColor: "transparent" } : undefined}
                       >
-                        {engine.name.charAt(0).toUpperCase()}
+                        <ProviderLogo engine={engine} size={16} decorative />
                       </span>
                     </span>
                     <span role="cell">
@@ -392,7 +394,9 @@ export function AddProviderView({
               {showLocalAcp ? (
                 <div key="acp" role="row" className="set-tr">
                   <span role="cell">
-                    <span className="set-mark">A</span>
+                    <span className="set-mark set-mark-logo" title="Custom local ACP command">
+                      <ProviderLogo provider="custom" size={16} decorative />
+                    </span>
                   </span>
                   <span role="cell">
                     <span className="name">Custom local ACP command</span>
@@ -446,7 +450,9 @@ export function AddProviderView({
                 return (
                   <div key={entry.id} role="row" className="set-tr">
                     <span role="cell">
-                      <span className="set-mark">{entry.name.charAt(0).toUpperCase()}</span>
+                      <span className="set-mark set-mark-logo" title={entry.name}>
+                        <ProviderLogo engine={linked ?? { id: entry.engine ?? entry.id, name: entry.name }} size={16} decorative />
+                      </span>
                     </span>
                     <span role="cell">
                       <span className="name">{entry.name}</span>

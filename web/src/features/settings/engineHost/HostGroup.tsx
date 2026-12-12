@@ -1,9 +1,7 @@
+import { ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { useEngineHosts, listLine } from "../../enginehost";
 import { HostChip, TryAgain, hostActionLabel } from "./HostParts";
 import "./engineHost.css";
-
-/** The first letter of an engine's name, as the provider rows' mark. */
-const mark = (name: string) => name.trim().charAt(0).toUpperCase();
 
 /**
  * The Engine host group at the end of the Providers page: one row per engine family, with its state chip and one
@@ -21,7 +19,7 @@ export function EngineHostGroup() {
           const actionLabel = hostActionLabel(row);
           return (
             <div key={row.id} role="row" className="set-tr">
-              <span role="cell"><span className="set-mark">{mark(row.name)}</span></span>
+              <span role="cell"><span className="set-mark set-mark-logo" title={row.name}><ProviderLogo provider={row.id} size={16} decorative /></span></span>
               <span role="cell"><span className="name">{row.name}</span>{row.state === "not_started" ? null : <><br /><span className="sub eh-sub">{listLine(row)}</span></>}</span>
               <span role="cell" className="eh-chips"><HostChip state={row.state} /></span>
               <span role="cell" className="row-actions">{actionLabel ? <TryAgain row={row} label={actionLabel} onDone={reload} /> : null}</span>

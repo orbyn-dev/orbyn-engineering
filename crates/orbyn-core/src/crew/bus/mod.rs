@@ -314,6 +314,12 @@ impl Core {
                 lead_thread: binding.scope.thread_id.clone(),
                 thread: binding.scope.thread_id.clone(),
             },
+            Caller::ChannelBot => {
+                return Err(CrewError::new(
+                    ErrorCode::NotAuthorized,
+                    format!("channel bots cannot call {tool}"),
+                ));
+            }
         })
     }
 }

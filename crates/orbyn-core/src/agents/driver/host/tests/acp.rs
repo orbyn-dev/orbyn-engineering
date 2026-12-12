@@ -916,3 +916,98 @@ async fn every_hosted_family_without_context_option_delivers_context_and_compact
     assert_eq!(send["message"], json!("audit skills"));
     claude_rig.pool.shutdown().await;
 }
+
+#[tokio::test]
+async fn acp_host_denial_emits_permission_denied_and_converts_cancelled_to_failed() {
+    let Some(rig) = acp_rig(&[]) else {
+        return;
+    };
+    let driver = acp_driver(&rig, "opencode", agent());
+
+    // Agent cancels after reject_once (OpenCode behavior): emits permission.denied and fails with scrubbed reason.
+    let (started, ask) = permission(&driver, "[acp-perm-cancel]").await;
+    ask.reply
+        .send(Verdict::Deny(
+            "Refused by N1: https://user:secret@local.test/api/crew/autopilot/mode".into(),
+        ))
+        .unwrap();
+    let (events, outcome) = started.outcome().await;
+    let EngineOutcome::Failed(reason) = outcome else {
+        panic!("expected Failed after ACP denial cancellation, got {outcome:?}");
+    };
+    assert!(reason.contains("Refused by N1"), "{reason}");
+    assert!(
+        !reason.contains("user:secret"),
+        "must scrub credentials: {reason}"
+    );
+    let denied = events.iter().find_map(|event| match event {
+        EngineEvent::Agui(AgUiEvent::Custom { name, value }) if name == "permission.denied" => {
+            Some(value)
+        }
+        _ => None,
+    });
+    let denied = denied.expect("permission.denied custom event must be emitted");
+    assert_eq!(denied["toolCallId"], "call-edit");
+    assert_eq!(denied["reason"], reason);
+    assert!(
+        denied.get("target").is_none(),
+        "permission.denied must omit unredacted target: {denied}"
+    );
+
+    // Agent recovers after reject_once: still emits permission.denied and completes.
+    let (started, ask) = permission(&driver, "[acp-perm]").await;
+    ask.reply
+        .send(Verdict::Deny("Blocked by policy.".into()))
+        .unwrap();
+    let (events, outcome) = started.outcome().await;
+    assert_eq!(outcome, EngineOutcome::Completed);
+    assert!(events.iter().any(|event| matches!(
+        event,
+        EngineEvent::Agui(AgUiEvent::Custom { name, value })
+            if name == "permission.denied"
+                && value["toolCallId"] == "call-edit"
+                && value["reason"] == "Blocked by policy."
+    )));
+
+    // User-initiated cancel after a denial stays Cancelled.
+    let (started, ask) = permission(&driver, "[acp-perm-cancel]").await;
+    started.handle.cancel.cancel();
+    let _ = ask.reply.send(Verdict::Deny("Refused by N1".into()));
+    let (_, outcome) = started.outcome().await;
+    assert_eq!(outcome, EngineOutcome::Cancelled);
+
+    rig.pool.shutdown().await;
+}
+
+#[tokio::test]
+async fn host_driver_delegates_one_shot_for_known_acp_and_blocks_cursor_muse_pi() {
+    use crate::agents::engines::known::known_engine;
+
+    let Some(rig) = acp_rig(&[]) else {
+        return;
+    };
+    let opencode = known_engine("opencode").unwrap();
+    let acp_known = HostDriver::for_acp(
+        Arc::new(AcpDriver::known(opencode.as_custom(), opencode)),
+        rig.pool.clone(),
+        agent(),
+    );
+    assert!(acp_known.supports_one_shot());
+    rig.pool.shutdown().await;
+
+    for family in ["cursor", "muse", "pi"] {
+        let Some(other_rig) = standin_family(family, &[], fast()) else {
+            return;
+        };
+        let drv = HostDriver::new(
+            Arc::new(AcpDriver::known(opencode.as_custom(), opencode)),
+            other_rig.pool.clone(),
+            family.into(),
+        );
+        assert!(
+            !drv.supports_one_shot(),
+            "family={family} must keep supports_one_shot=false"
+        );
+        other_rig.pool.shutdown().await;
+    }
+}

@@ -533,6 +533,49 @@ describe("the trail of tool calls", () => {
     await openAll();
     expect(screen.queryByRole("dialog", { name: "Full log" })).toBeNull();
   });
+
+  it("renders dropped-output sentinels as a calm muted note across search, list, read, write, and command blocks", async () => {
+    const dropped = "[output not kept: this run has had many tools]";
+    render(
+      <Trail
+        items={[
+          make("Grep", {}, { result: dropped }),
+          make("LS", { path: "/p/src" }, { result: dropped }),
+          make("Read", { file_path: "/p/a.ts" }, { result: dropped }),
+          make("Write", { file_path: "/p/new.ts", content: "one\ntwo" }, { result: dropped }),
+          make("Bash", { cwd: "/p" }, { exitCode: 0, result: dropped }),
+          make("Mystery", {}, { result: dropped }),
+        ]}
+      />,
+    );
+    expect(rows()[0]).not.toHaveTextContent("1 result");
+    expect(rows()[1]).not.toHaveTextContent("1 entry");
+    expect(rows()[3]).toHaveTextContent("Created");
+    await openAll();
+    expect(screen.getAllByText("Output not kept (this run had many tools)")).toHaveLength(5);
+    expect(screen.getByText("Code search")).toBeInTheDocument();
+    expect(screen.getByText("New file · 2 lines")).toBeInTheDocument();
+    expect(screen.getByText("None")).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("{}");
+    expect(document.body.textContent).not.toContain(dropped);
+  });
+
+  it("renders compact dropped metadata with error and file summaries without raw JSON", async () => {
+    const dropped = "[output not kept: this run has had many tools]";
+    const compact = JSON.stringify({
+      output: dropped,
+      exitCode: 1,
+      error: "cargo test failed on 1 test",
+      metadata: {
+        files: [{ relativePath: "src/lib.rs", additions: 5, deletions: 2, type: "update" }],
+      },
+    });
+    render(<Trail items={[make("Bash", { command: "cargo test" }, { exitCode: 1, result: compact })]} />);
+    await openAll();
+    expect(screen.getByText("cargo test failed on 1 test")).toBeInTheDocument();
+    expect(screen.getByText("src/lib.rs (+5 −2)")).toBeInTheDocument();
+    expect(screen.getByText("Output not kept (this run had many tools)")).toBeInTheDocument();
+  });
 });
 
 describe("Expand all and Collapse all", () => {

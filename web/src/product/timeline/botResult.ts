@@ -56,3 +56,10 @@ export function matchesLegacyBotResultMessage(
   }
   return false;
 }
+
+const CREW_WAKE_PROMPT_RE = /^\s*<crew-bot-results\b[^>]*\btrust="data"[^>]*>/i;
+
+/** True when `text` is an internal Chief-of-Staff auto-wake note rather than a human turn. */
+export function isCrewWakePrompt(text: string): boolean {
+  return CREW_WAKE_PROMPT_RE.test(text);
+}

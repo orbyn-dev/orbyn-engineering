@@ -272,6 +272,162 @@ impl Store {
         self.handoff_text(thread_id, self.latest_seq(thread_id)?)
     }
 
+    /// Extracts only the `assistant` reply produced during `run_id` on `thread_id`.
+    /// Never includes `user:` prompts or output from earlier runs on a reused child thread.
+    /// When a run contains multiple assistant messages separated by tool calls, returns the
+    /// assistant text emitted after the final tool call (falling back to the latest non-empty
+    /// assistant message for `run_id`).
+    pub fn run_assistant_reply(&self, thread_id: &str, run_id: &str) -> Result<Option<String>> {
+        if run_id.is_empty() {
+            return Ok(None);
+        }
+        let conn = self.reader();
+        let mut statement = conn.prepare_cached(
+            "SELECT seq, text FROM thread_messages
+             WHERE thread_id = ?1 AND run_key = ?2 AND role = 'assistant'
+             ORDER BY seq ASC",
+        )?;
+        let indexed: Vec<(i64, String)> = statement
+            .query_map(params![thread_id, run_id], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?
+            .into_iter()
+            .filter_map(|(seq, text)| {
+                let trimmed = text.trim();
+                (!trimmed.is_empty()).then(|| (seq, trimmed.to_owned()))
+            })
+            .collect();
+
+        if !indexed.is_empty() {
+            if indexed.len() == 1 {
+                return Ok(indexed.into_iter().next().map(|(_, text)| text));
+            }
+            let first_seq = indexed.first().map_or(0, |(seq, _)| *seq);
+            let last_seq = indexed.last().map_or(0, |(seq, _)| *seq);
+            let last_tool_seq: Option<i64> = conn.query_row(
+                "SELECT MAX(seq) FROM thread_events
+                 WHERE thread_id = ?1
+                   AND seq > ?2
+                   AND seq < ?3
+                   AND run_id = ?4
+                   AND json_extract(event, '$.type') IN ('TOOL_CALL_START', 'TOOL_CALL_END')",
+                params![thread_id, first_seq, last_seq, run_id],
+                |row| row.get(0),
+            )?;
+            let selected: Vec<&str> = match last_tool_seq {
+                Some(tool_seq) => {
+                    let after: Vec<&str> = indexed
+                        .iter()
+                        .filter(|(seq, _)| *seq > tool_seq)
+                        .map(|(_, text)| text.as_str())
+                        .collect();
+                    if after.is_empty() {
+                        indexed
+                            .last()
+                            .map(|(_, text)| vec![text.as_str()])
+                            .unwrap_or_default()
+                    } else {
+                        after
+                    }
+                }
+                None => indexed.iter().map(|(_, text)| text.as_str()).collect(),
+            };
+            let joined = selected.join("\n\n");
+            return Ok((!joined.is_empty()).then_some(joined));
+        }
+
+        // Fallback to raw run events when `thread_messages` has no indexed assistant rows.
+        let mut event_stmt = conn.prepare_cached(
+            "SELECT seq, event FROM thread_events
+             WHERE thread_id = ?1 AND run_id = ?2
+             ORDER BY seq ASC",
+        )?;
+        let rows = event_stmt
+            .query_map(params![thread_id, run_id], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+
+        let mut roles: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+        let mut messages: Vec<(i64, String, String)> = Vec::new();
+        let mut message_pos: std::collections::HashMap<String, usize> =
+            std::collections::HashMap::new();
+        let mut tool_seqs: Vec<i64> = Vec::new();
+
+        for (seq, raw) in rows {
+            let Ok(event) = serde_json::from_str::<AgUiEvent>(&raw) else {
+                continue;
+            };
+            match event {
+                AgUiEvent::TextMessageStart { message_id, role } => {
+                    roles.insert(message_id, role);
+                }
+                AgUiEvent::TextMessageContent { message_id, delta } => {
+                    let is_assistant = roles
+                        .get(&message_id)
+                        .map(String::as_str)
+                        .unwrap_or("assistant")
+                        == "assistant";
+                    if !is_assistant {
+                        continue;
+                    }
+                    if let Some(&idx) = message_pos.get(&message_id) {
+                        messages[idx].2.push_str(&delta);
+                    } else {
+                        let idx = messages.len();
+                        message_pos.insert(message_id.clone(), idx);
+                        messages.push((seq, message_id, delta));
+                    }
+                }
+                AgUiEvent::ToolCallStart { .. } | AgUiEvent::ToolCallEnd { .. } => {
+                    tool_seqs.push(seq);
+                }
+                _ => {}
+            }
+        }
+
+        let non_empty: Vec<(i64, String)> = messages
+            .into_iter()
+            .filter_map(|(seq, _, text)| {
+                let trimmed = text.trim();
+                (!trimmed.is_empty()).then(|| (seq, trimmed.to_owned()))
+            })
+            .collect();
+        if non_empty.is_empty() {
+            return Ok(None);
+        }
+        if non_empty.len() == 1 {
+            return Ok(non_empty.into_iter().next().map(|(_, text)| text));
+        }
+        let first_seq = non_empty.first().map_or(0, |(seq, _)| *seq);
+        let last_seq = non_empty.last().map_or(0, |(seq, _)| *seq);
+        let last_tool_seq = tool_seqs
+            .into_iter()
+            .filter(|seq| *seq > first_seq && *seq < last_seq)
+            .max();
+        let selected: Vec<&str> = match last_tool_seq {
+            Some(tool_seq) => {
+                let after: Vec<&str> = non_empty
+                    .iter()
+                    .filter(|(seq, _)| *seq > tool_seq)
+                    .map(|(_, text)| text.as_str())
+                    .collect();
+                if after.is_empty() {
+                    non_empty
+                        .last()
+                        .map(|(_, text)| vec![text.as_str()])
+                        .unwrap_or_default()
+                } else {
+                    after
+                }
+            }
+            None => non_empty.iter().map(|(_, text)| text.as_str()).collect(),
+        };
+        let joined = selected.join("\n\n");
+        Ok((!joined.is_empty()).then_some(joined))
+    }
+
     /// Ends the engine session and leaves `handoff` for the next run.
     /// Takes messages past a rewind out of search, as clients hide them. The log
     /// keeps them.
@@ -521,5 +677,165 @@ impl Store {
         let conn = self.reader();
         let thread = conn.query_row("SELECT * FROM threads WHERE id = ?1", [&id], thread_row)?;
         with_run_state(&conn, thread)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use orbyn_contracts::{AgUiEvent, RunState};
+
+    use crate::store::tests::{admit, fixture};
+
+    #[test]
+    fn run_assistant_reply_is_scoped_to_run_and_never_includes_user_prompts_or_prior_runs() {
+        let f = fixture();
+
+        // Turn 1: user prompt + assistant reply.
+        let r1 = f
+            .store
+            .admit_run(crate::store::Admission {
+                thread_id: &f.thread,
+                prompt: "You are Crew bot **Reviewer** executing Task 1.",
+                actor: "crew",
+            })
+            .unwrap();
+        f.store.mark_starting(&r1.id).unwrap();
+        f.store.mark_running(&r1.id).unwrap();
+        f.store
+            .append_run_event(
+                &r1.id,
+                &AgUiEvent::TextMessageStart {
+                    message_id: "m-t1".into(),
+                    role: "assistant".into(),
+                },
+            )
+            .unwrap();
+        f.store
+            .append_run_event(
+                &r1.id,
+                &AgUiEvent::TextMessageContent {
+                    message_id: "m-t1".into(),
+                    delta: "Task 1 review: found issue A.".into(),
+                },
+            )
+            .unwrap();
+        f.store
+            .finish_run(&r1.id, RunState::Completed, None)
+            .unwrap();
+
+        assert_eq!(
+            f.store
+                .run_assistant_reply(&f.thread, &r1.id)
+                .unwrap()
+                .as_deref(),
+            Some("Task 1 review: found issue A.")
+        );
+
+        // Turn 2 on the same persistent thread: narration -> tool call -> final reply.
+        let r2 = f
+            .store
+            .admit_run(crate::store::Admission {
+                thread_id: &f.thread,
+                prompt: "You are Crew bot **Reviewer** executing Task 2.",
+                actor: "crew",
+            })
+            .unwrap();
+        f.store.mark_starting(&r2.id).unwrap();
+        f.store.mark_running(&r2.id).unwrap();
+        for ev in [
+            AgUiEvent::TextMessageStart {
+                message_id: "m-t2-pre".into(),
+                role: "assistant".into(),
+            },
+            AgUiEvent::TextMessageContent {
+                message_id: "m-t2-pre".into(),
+                delta: "Let me inspect the changed files first.".into(),
+            },
+            AgUiEvent::ToolCallStart {
+                tool_call_id: "tc-1".into(),
+                tool_call_name: "Read".into(),
+            },
+            AgUiEvent::ToolCallEnd {
+                tool_call_id: "tc-1".into(),
+            },
+            AgUiEvent::TextMessageStart {
+                message_id: "m-t2-final".into(),
+                role: "assistant".into(),
+            },
+            AgUiEvent::TextMessageContent {
+                message_id: "m-t2-final".into(),
+                delta: "Task 2 review: ".into(),
+            },
+            AgUiEvent::TextMessageContent {
+                message_id: "m-t2-final".into(),
+                delta: "all green, zero defects.".into(),
+            },
+        ] {
+            f.store.append_run_event(&r2.id, &ev).unwrap();
+        }
+        f.store
+            .finish_run(&r2.id, RunState::Completed, None)
+            .unwrap();
+
+        let reply2 = f
+            .store
+            .run_assistant_reply(&f.thread, &r2.id)
+            .unwrap()
+            .expect("turn 2 assistant reply");
+        assert_eq!(reply2, "Task 2 review: all green, zero defects.");
+        assert!(!reply2.contains("You are Crew bot"));
+        assert!(!reply2.contains("Task 1 review"));
+        assert!(!reply2.contains("Let me inspect"));
+
+        // Run with no assistant message returns None (never returns the user prompt).
+        let r3 = admit(&f.store, &f.thread).unwrap();
+        f.store.mark_starting(&r3.id).unwrap();
+        f.store.mark_running(&r3.id).unwrap();
+        f.store
+            .finish_run(&r3.id, RunState::Completed, None)
+            .unwrap();
+        assert_eq!(
+            f.store.run_assistant_reply(&f.thread, &r3.id).unwrap(),
+            None
+        );
+        assert_eq!(f.store.run_assistant_reply(&f.thread, "").unwrap(), None);
+    }
+
+    #[test]
+    fn run_assistant_reply_falls_back_to_latest_assistant_message_when_trailing_tool_runs() {
+        let f = fixture();
+        let run = admit(&f.store, &f.thread).unwrap();
+        f.store.mark_starting(&run.id).unwrap();
+        f.store.mark_running(&run.id).unwrap();
+        for ev in [
+            AgUiEvent::TextMessageStart {
+                message_id: "m-1".into(),
+                role: "assistant".into(),
+            },
+            AgUiEvent::TextMessageContent {
+                message_id: "m-1".into(),
+                delta: "Applied fix and verified.".into(),
+            },
+            AgUiEvent::ToolCallStart {
+                tool_call_id: "tc-last".into(),
+                tool_call_name: "Bash".into(),
+            },
+            AgUiEvent::ToolCallEnd {
+                tool_call_id: "tc-last".into(),
+            },
+        ] {
+            f.store.append_run_event(&run.id, &ev).unwrap();
+        }
+        f.store
+            .finish_run(&run.id, RunState::Completed, None)
+            .unwrap();
+
+        assert_eq!(
+            f.store
+                .run_assistant_reply(&f.thread, &run.id)
+                .unwrap()
+                .as_deref(),
+            Some("Applied fix and verified.")
+        );
     }
 }

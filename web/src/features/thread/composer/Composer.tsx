@@ -266,7 +266,11 @@ export function Composer({
       const routeOutcome = await crew.routeChannelPost(prompt.trim(), hasOutboundAttachments);
       if (routeOutcome === "blocked") return false;
       if (routeOutcome === "dispatched") {
-        if (!hasOutboundAttachments) {
+        if (hasOutboundAttachments) {
+          setError(
+            "Message routed to a Crew bot without forwarding attachments. Your attachments were kept so you can send them to Chief of Staff.",
+          );
+        } else {
           setAttachments([]);
           transcripts.consume();
         }
@@ -453,6 +457,7 @@ export function Composer({
       ) : null}
       {isClaudeEngine(thread.engine, engine?.instance_of) ? <ClaudePathLine engineId={thread.engine} instanceOf={engine?.instance_of} /> : null}
       {crew.setupBanner}
+      {crew.replyBanner}
       <div className="composer-box" {...boxProps}>
         <SuggestionPopover
           listboxId={suggestId}

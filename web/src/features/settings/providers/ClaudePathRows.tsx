@@ -9,6 +9,7 @@ import {
   type ClaudeEnginePath,
 } from "../../../product/engines/claudePath";
 import { useHostFor } from "../../enginehost";
+import { ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { HostChip } from "../engineHost/HostParts";
 import "./providersUnified.css";
 
@@ -90,10 +91,11 @@ export function ClaudeCollapsibleRow({
       >
         <span role="cell">
           <span
-            className="set-mark"
-            style={engine.accent ? { background: engine.accent, color: "#fff" } : undefined}
+            className="set-mark set-mark-logo"
+            title={engine.name}
+            style={engine.accent ? { background: engine.accent, color: "#fff", borderColor: "transparent" } : undefined}
           >
-            {engine.name.charAt(0).toUpperCase()}
+            <ProviderLogo engine={engine} size={16} decorative />
           </span>
         </span>
         <span role="cell">

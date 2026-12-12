@@ -64,6 +64,39 @@ describe("the Engine row of Details", () => {
     render(<EngineNote projectId="p" engine="x" engineName="<b>Bold</b>" modelName="<i>m</i>" />);
     expect(document.querySelector("b, i")).toBeNull();
   });
+
+  it("renders ProviderLogo with data-provider for cursor, claude, and custom fallback for kiro", () => {
+    const cases: Array<{ engine: string; engineName: string; expected: string }> = [
+      { engine: "cursor", engineName: "Cursor", expected: "cursor" },
+      { engine: "claude", engineName: "Claude Code", expected: "claude" },
+      { engine: "kiro", engineName: "Kiro", expected: "custom" },
+    ];
+    for (const testCase of cases) {
+      const { container, unmount } = render(
+        <EngineNote projectId="p" engine={testCase.engine} engineName={testCase.engineName} />,
+      );
+      const logo = container.querySelector("svg.provider-logo");
+      expect(logo).toHaveAttribute("data-provider", testCase.expected);
+      expect(logo).toHaveAttribute("width", "16");
+      expect(logo).toHaveAttribute("height", "16");
+      unmount();
+    }
+  });
+
+  it("preserves instance_of brand resolution for named provider instances via engineIdentity", () => {
+    const { container } = render(
+      <EngineNote
+        projectId="p"
+        engine="personal"
+        engineName="Claude Code · Personal"
+        engineIdentity={{ id: "personal", instance_of: "claude", name: "Claude Code · Personal" }}
+      />,
+    );
+    const logo = container.querySelector("svg.provider-logo");
+    expect(logo).toHaveAttribute("data-provider", "claude");
+    expect(logo).toHaveAttribute("width", "16");
+    expect(logo).toHaveAttribute("height", "16");
+  });
 });
 
 describe("Reviewer only", () => {

@@ -21,10 +21,10 @@ use crate::tools::mcp::McpBinding;
 use orbyn_contracts::{
     ActionKind, AddPullComment, CommentIssue, CreateIssue, CreateThread, DelegateTask,
     DeviceActionInput, DeviceActionOutput, IssueKey, IssueSetStateInput, MergePull, PermissionMode,
-    TaskSchedule, Thread, UpdateThread, UpsertTask,
+    Project, TaskSchedule, Thread, UpdateThread, UpsertTask,
 };
 use serde_json::{Value, json};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The key an issue tool asks for, in the tracker and scope its project's own reader named.
 /// The request cannot supply either, so a key outside this project's scope is impossible by
@@ -82,10 +82,92 @@ fn audit_device_target(id: &str) -> &str {
     }
 }
 
+/// Finds an unambiguous nested Git target under `<root>/repo/` when `root` is an outer
+/// Orbyn library workspace (`skills/catalog.json` + `repo/`). Prefers `<root>/repo/<name>`
+/// matching the workspace folder's name, otherwise a sole non-`-wt` Git checkout under `repo/`.
+fn nested_workspace_repo(root: &Path) -> Option<PathBuf> {
+    if !root.join("skills/catalog.json").is_file() {
+        return None;
+    }
+    let repo_dir = root.join("repo");
+    if !repo_dir.is_dir() {
+        return None;
+    }
+    if let Some(name) = root.file_name() {
+        let same = repo_dir.join(name);
+        if same.is_dir() && same.join(".git").exists() {
+            return Some(same);
+        }
+    }
+    let entries = std::fs::read_dir(&repo_dir).ok()?;
+    let mut found: Option<PathBuf> = None;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if name.starts_with('.') || name.ends_with("-wt") {
+            continue;
+        }
+        let path = entry.path();
+        if path.is_dir() && path.join(".git").exists() {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(path);
+        }
+    }
+    found
+}
+
 impl Core {
+    /// Returns true if a registered project more specific than `outer` covers `candidate`
+    /// and is explicitly untrusted.
+    fn nested_checkout_untrusted(&self, candidate: &Path, outer: &Project) -> bool {
+        let outer_root = Path::new(&outer.path);
+        let candidate_real =
+            crate::util::canonicalize(candidate).unwrap_or_else(|_| candidate.to_path_buf());
+        let outer_real =
+            crate::util::canonicalize(outer_root).unwrap_or_else(|_| outer_root.to_path_buf());
+        self.store
+            .list_projects()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|entry| entry.id != outer.id && !entry.trusted)
+            .any(|entry| {
+                let entry_root = Path::new(&entry.path);
+                let entry_real = crate::util::canonicalize(entry_root)
+                    .unwrap_or_else(|_| entry_root.to_path_buf());
+                entry_real != outer_real
+                    && entry_real.starts_with(&outer_real)
+                    && candidate_real.starts_with(&entry_real)
+            })
+    }
+
     /// The caller project's issue reader, or the one refusal every issue tool shares.
+    /// Prefers the thread's active checkout/worktree (`own.cwd`) or nested `repo/*` target
+    /// over the outer project path so nested workspaces query the active repository.
     async fn issue_reader(&self, own: &Thread) -> Result<ProjectReader> {
         let project = self.store.project(&own.project_id)?;
+        if project.scratch || !project.trusted {
+            return Err(CoreError::Invalid(NO_ISSUE_READER.into()));
+        }
+        let project_root = Path::new(&project.path);
+        let cwd = Path::new(&own.cwd);
+        if !own.cwd.is_empty()
+            && cwd != project_root
+            && cwd.is_dir()
+            && !self.nested_checkout_untrusted(cwd, &project)
+            && let Some(reader) = self.checkout_issue_reader(cwd).await?
+        {
+            return Ok(reader);
+        }
+        if let Some(nested) = nested_workspace_repo(project_root)
+            && !self.nested_checkout_untrusted(&nested, &project)
+            && let Some(reader) = self.checkout_issue_reader(&nested).await?
+        {
+            return Ok(reader);
+        }
         self.project_issue_reader(&project)
             .await?
             .ok_or_else(|| CoreError::Invalid(NO_ISSUE_READER.into()))
@@ -914,7 +996,7 @@ impl Core {
                 let reader = self.issue_reader(&own).await?;
                 let query = issue_query(args, reader.tracker)?;
                 let page = self
-                    .scope_issues(reader.tracker, &reader.scope, &query)
+                    .scope_issues_without_counts(reader.tracker, &reader.scope, &query)
                     .await?;
                 json!({
                     "issues": page.issues.iter().map(issue_summary_value).collect::<Vec<_>>(),

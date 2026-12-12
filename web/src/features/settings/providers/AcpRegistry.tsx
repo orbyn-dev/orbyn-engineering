@@ -7,6 +7,7 @@ import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useConnection } from "../../../product/state/connection";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
+import { ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { Button } from "../../../ui/controls";
 import { ConfirmDialog } from "../../../ui/Dialog";
 import { Empty, Loading } from "../../../product/ui/states";
@@ -85,7 +86,7 @@ export function AcpRegistryView({ onBack }: { onBack(): void }) {
             const busy = installing === entry.id || (entry.engine !== null && entry.engine in running);
             return (
               <div key={entry.id} role="row" className="set-tr">
-                <span role="cell"><span className="set-mark">{entry.name.charAt(0).toUpperCase()}</span></span>
+                <span role="cell"><span className="set-mark set-mark-logo" title={entry.name}><ProviderLogo provider={entry.engine ?? entry.id} size={16} decorative /></span></span>
                 <span role="cell">
                   <span className="name">{entry.name}</span><br />
                   <span className="sub">{entry.engine ? `Installed${version ? ` · ${version}` : ""}` : how ? how.line : entry.description}</span>

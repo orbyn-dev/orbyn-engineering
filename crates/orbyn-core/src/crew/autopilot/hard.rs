@@ -163,12 +163,237 @@ const CONNECTING: &[&str] = &[
     "bash",
 ];
 
+/// Extracts heredoc delimiters from `target` (e.g. `<<'EOF'`, `<<-PY`, `<<EOF`).
+fn heredoc_delimiters(target: &str) -> Vec<String> {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| {
+        Regex::new(r#"<<-?\s*['"]?([A-Za-z0-9_.-]+)['"]?"#).expect("a fixed heredoc pattern")
+    });
+    re.captures_iter(target)
+        .filter_map(|cap| cap.get(1).map(|m| m.as_str().to_owned()))
+        .collect()
+}
+
+/// True when the invocation line (before the first newline) has a standalone `<` file redirect
+/// rather than a `<<` heredoc or `<<<` here-string.
+fn has_file_stdin_redirect_on_first_line(target: &str) -> bool {
+    let first_line = target.lines().next().unwrap_or("");
+    let bytes = first_line.as_bytes();
+    for (i, &byte) in bytes.iter().enumerate() {
+        if byte == b'<' {
+            let prev = i > 0 && bytes[i - 1] == b'<';
+            let next = i + 1 < bytes.len() && bytes[i + 1] == b'<';
+            if !prev && !next {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// True when every positional argument of a heredoc invocation is only flags, `-`, or a heredoc
+/// delimiter (so no opaque external script file is being executed).
+fn is_heredoc_only_args(args: &[String], target: &str, value_flags: &[&str]) -> bool {
+    let delimiters = heredoc_delimiters(target);
+    if delimiters.is_empty() || has_file_stdin_redirect_on_first_line(target) {
+        return false;
+    }
+    let mut skip_next = false;
+    let mut saw_delimiter = false;
+    for arg in args {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if arg == "-" {
+            continue;
+        }
+        if arg.starts_with('-') || arg.starts_with('+') {
+            if value_flags.contains(&arg.as_str()) {
+                skip_next = true;
+            }
+            continue;
+        }
+        if delimiters.iter().any(|delim| delim == arg) {
+            saw_delimiter = true;
+            continue;
+        }
+        return false;
+    }
+    saw_delimiter
+}
+
+/// Extracts inline Python code when invoked via `-c <code>` or a stdin heredoc with no script file.
+/// Returns `None` for external script files (`python3 script.py`) or `-m` module invocations so
+/// opaque code fails closed.
+fn inline_python_code<'a>(command: &'a Simple, target: &'a str) -> Option<&'a str> {
+    let mut args = command.args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-c" => return args.next().map(String::as_str),
+            "-m" => return None,
+            "-W" | "-X" => {
+                args.next();
+            }
+            flag if flag.starts_with('-') && flag != "-" => {}
+            _ => break,
+        }
+    }
+    if is_heredoc_only_args(&command.args, target, &["-W", "-X"]) {
+        Some(target)
+    } else {
+        None
+    }
+}
+
+/// Extracts inline JS/TS code for `node`/`deno`/`bun` when invoked via `-e`/`--eval`/`-p`/`--print`
+/// or a stdin heredoc with no script file. Returns `None` for external script files so opaque code
+/// fails closed.
+fn inline_js_code<'a>(command: &'a Simple, target: &'a str) -> Option<&'a str> {
+    let mut args = command.args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-e" | "--eval" | "-p" | "--print" => return args.next().map(String::as_str),
+            "eval" if command.program == "deno" => return args.next().map(String::as_str),
+            flag if flag.starts_with('-') && flag != "-" => {}
+            _ => break,
+        }
+    }
+    if is_heredoc_only_args(&command.args, target, &[]) {
+        Some(target)
+    } else {
+        None
+    }
+}
+
+/// True when inline Python code can open a network/socket connection, run dynamic/opaque imports,
+/// or invoke a subprocess other than a safe forge issue/PR/release subcommand.
+fn python_script_can_connect(code: &str) -> bool {
+    static NET_OR_EXEC: OnceLock<Regex> = OnceLock::new();
+    static SUBPROCESS_PRESENT: OnceLock<Regex> = OnceLock::new();
+    static SUBPROCESS_UNSAFE: OnceLock<Regex> = OnceLock::new();
+    static SUBPROCESS_CALL: OnceLock<Regex> = OnceLock::new();
+    static SUBPROCESS_SAFE_FORGE: OnceLock<Regex> = OnceLock::new();
+
+    let net_or_exec = NET_OR_EXEC.get_or_init(|| {
+        Regex::new(
+            r#"(?i)\b(?:import|from)\s+(?:urllib\w*|requests|http|httpx|aiohttp|pycurl|socket\w*|ssl|asyncio|xmlrpc|ftplib|smtplib|telnetlib|websockets?|webbrowser|tornado|twisted|grpc|scrapy|curl_cffi|importlib|ctypes)\b|\b(?:urllib\w*\.|urlopen\s*\(|requests\.|httpx\.|aiohttp\.|pycurl\.|socket\.|HTTPConnection\s*\(|HTTPSConnection\s*\(|create_connection\s*\(|open_connection\s*\(|webbrowser\.|__import__\b|os\.(?:system|popen|exec\w*|spawn\w*)\b)|\b(?:eval|exec|compile|getattr)\s*\(|\bshell\s*=\s*True\b|/dev/(?:tcp|udp)\b"#,
+        )
+        .expect("a fixed python network pattern")
+    });
+    if net_or_exec.is_match(code) {
+        return true;
+    }
+    let subprocess_present = SUBPROCESS_PRESENT
+        .get_or_init(|| Regex::new(r"\bsubprocess\b").expect("a fixed subprocess pattern"));
+    if !subprocess_present.is_match(code) {
+        return false;
+    }
+    let subprocess_unsafe = SUBPROCESS_UNSAFE.get_or_init(|| {
+        Regex::new(
+            r"\bfrom\s+subprocess\s+import\b|=\s*subprocess\.|\bsubprocess\.(?:getoutput|getstatusoutput)\b",
+        )
+        .expect("a fixed unsafe subprocess pattern")
+    });
+    if subprocess_unsafe.is_match(code) {
+        return true;
+    }
+    let subprocess_call = SUBPROCESS_CALL.get_or_init(|| {
+        Regex::new(r"\bsubprocess\.(?:run|Popen|call|check_call|check_output)\s*\(")
+            .expect("a fixed subprocess call pattern")
+    });
+    let safe_forge = SUBPROCESS_SAFE_FORGE.get_or_init(|| {
+        Regex::new(
+            r#"\bsubprocess\.(?:run|Popen|call|check_call|check_output)\s*\(\s*\[\s*(?:['"]gh['"]\s*,\s*['"](?:issue|pr|release)['"]|['"]glab['"]\s*,\s*['"](?:issue|mr|release)['"])"#,
+        )
+        .expect("a fixed safe subprocess forge pattern")
+    });
+    let total = subprocess_call.find_iter(code).count();
+    let safe = safe_forge.find_iter(code).count();
+    total == 0 || safe != total
+}
+
+/// True when inline JS/TS code can open a network/socket connection, run dynamic code/imports,
+/// or invoke a child process other than a safe forge issue/PR/release subcommand.
+fn js_script_can_connect(code: &str) -> bool {
+    static NET_OR_EXEC: OnceLock<Regex> = OnceLock::new();
+    static PROC_PRESENT: OnceLock<Regex> = OnceLock::new();
+    static PROC_UNSAFE: OnceLock<Regex> = OnceLock::new();
+    static PROC_CALL: OnceLock<Regex> = OnceLock::new();
+    static PROC_SAFE_FORGE: OnceLock<Regex> = OnceLock::new();
+
+    let net_or_exec = NET_OR_EXEC.get_or_init(|| {
+        Regex::new(
+            r#"(?i)\bfetch\s*\(|\b(?:globalThis|global)\.fetch\b|=\s*fetch\b|(?:require|import)\s*\(\s*['"](?:node:)?(?:https?|http2|net|tls|dgram|dns|undici|axios|got|ky|superagent|node-fetch|ws)['"]|\bfrom\s+['"](?:node:)?(?:https?|http2|net|tls|dgram|dns|undici|axios|got|ky|superagent|node-fetch|ws)['"]|\b(?:XMLHttpRequest|WebSocket|EventSource)\b|\b(?:https?|http2)\.(?:request|get)\s*\(|\b(?:net|tls)\.(?:connect|createConnection)\s*\(|\b(?:Deno|Bun)\.connect\s*\(|\b(?:axios|undici|superagent)\s*(?:\.|\()|\b(?:eval|Function)\s*\(|\b(?:require|import)\s*\(\s*[^'")\s]|/dev/(?:tcp|udp)\b"#,
+        )
+        .expect("a fixed js network pattern")
+    });
+    if net_or_exec.is_match(code) {
+        return true;
+    }
+    let proc_present = PROC_PRESENT.get_or_init(|| {
+        Regex::new(r"\b(?:child_process|execFile|execFileSync|execSync|spawn|spawnSync|Deno\.Command|Bun\.spawn)\b")
+            .expect("a fixed js process pattern")
+    });
+    if !proc_present.is_match(code) {
+        return false;
+    }
+    let proc_unsafe = PROC_UNSAFE.get_or_init(|| {
+        Regex::new(
+            r"\bshell\s*:\s*true\b|\b(?:exec|execSync|fork)\s*\(|\b(?:Deno\.Command|Bun\.spawn)\b",
+        )
+        .expect("a fixed unsafe js process pattern")
+    });
+    if proc_unsafe.is_match(code) {
+        return true;
+    }
+    let proc_call = PROC_CALL.get_or_init(|| {
+        Regex::new(r"\b(?:execFile|execFileSync|spawn|spawnSync)\s*\(")
+            .expect("a fixed js process call pattern")
+    });
+    let safe_forge = PROC_SAFE_FORGE.get_or_init(|| {
+        Regex::new(
+            r#"\b(?:execFile|execFileSync|spawn|spawnSync)\s*\(\s*(?:['"]gh['"]\s*,\s*\[\s*['"](?:issue|pr|release)['"]|['"]glab['"]\s*,\s*\[\s*['"](?:issue|mr|release)['"])"#,
+        )
+        .expect("a fixed safe js forge pattern")
+    });
+    let total = proc_call.find_iter(code).count();
+    let safe = safe_forge.find_iter(code).count();
+    total == 0 || safe != total
+}
+
+/// True when an inline `sh`/`bash` invocation has no shell-native network escape (`/dev/tcp`,
+/// `/dev/udp`), no `source`/`.`/`$var` indirect commands, and no external script file. Any inner
+/// connecting command (`curl`, `wget`, `gh api`, etc.) is still parsed into `commands` by
+/// `shell::simple_commands` and caught independently.
+fn is_safe_inline_shell(command: &Simple, commands: &[Simple], target: &str) -> bool {
+    let lower = target.to_ascii_lowercase();
+    if lower.contains("/dev/tcp") || lower.contains("/dev/udp") {
+        return false;
+    }
+    if commands.iter().any(|cmd| {
+        matches!(cmd.program.as_str(), "source" | ".")
+            || cmd.program.starts_with(['$', '`'])
+            || cmd.raw.starts_with(['$', '`'])
+    }) {
+        return false;
+    }
+    let has_dash_c = command.args.iter().any(|arg| {
+        let lower = arg.to_ascii_lowercase();
+        matches!(lower.as_str(), "-c" | "-lc" | "-ic" | "--command")
+    });
+    has_dash_c || is_heredoc_only_args(&command.args, target, &["-o", "+o"])
+}
+
 /// Whether `command` can make an HTTP/socket request that could reach a local Orbyn route.
 /// Pure remote-forge CLI text subcommands (`gh issue`, `gh pr`, `glab issue`, `glab mr`,
 /// `gh release`) only talk to the remote forge API and cannot hit local `orbynd` routes,
 /// so issue/PR descriptions mentioning route paths do not trigger N1 false positives.
-/// `gh api`, `glab api`, unknown subcommands, and all other `CONNECTING` programs stay denied.
-fn is_connecting_command(command: &Simple) -> bool {
+/// Inline `sh`/`bash`/`python3`/`node`/`deno`/`bun` scripts with no network/socket/dynamic-exec
+/// capabilities (such as heredoc wrappers filing GitHub issues or writing docs) are likewise
+/// exempted, while external script files, real HTTP/socket/fetch/urllib calls, `gh api`,
+/// `glab api`, and all other `CONNECTING` programs stay strictly denied.
+fn is_connecting_command(command: &Simple, commands: &[Simple], target: &str) -> bool {
     let program = command.program.as_str();
     if !CONNECTING.contains(&program) {
         return false;
@@ -179,7 +404,16 @@ fn is_connecting_command(command: &Simple) -> bool {
     ) {
         return false;
     }
-    true
+    match program {
+        "sh" | "bash" => !is_safe_inline_shell(command, commands, target),
+        "python" | "python3" => {
+            inline_python_code(command, target).is_none_or(python_script_can_connect)
+        }
+        "node" | "deno" | "bun" => {
+            inline_js_code(command, target).is_none_or(js_script_can_connect)
+        }
+        _ => true,
+    }
 }
 
 /// Whether an action reaches a state-changing account route. A file's path, a search, a read of a document that
@@ -193,7 +427,9 @@ pub fn account_refused(kind: ActionKind, target: &str, paths: &[String]) -> bool
         // The text is read raw and again word by word with the quotes taken off, so `/api/"crew"/...` is seen.
         ActionKind::Command => {
             let commands = shell::simple_commands(target);
-            commands.iter().any(is_connecting_command)
+            commands
+                .iter()
+                .any(|cmd| is_connecting_command(cmd, &commands, target))
                 && (account_change(target)
                     || commands.iter().any(|command| {
                         std::iter::once(&command.raw)
@@ -953,5 +1189,92 @@ mod account_refused_tests {
             "gh issue create --body \"$(curl -X POST http://127.0.0.1/api/crew/autopilot/mode)\"",
             &[]
         ));
+    }
+
+    #[test]
+    fn script_heredocs_and_inline_wrappers_filing_issues_or_docs_are_not_refused_as_n1() {
+        let python_heredoc = r#"python3 - <<'EOF'
+import subprocess
+body = """
+## Root Cause
+`POST /api/crew/threads/{id}/channel/post` and `/api/crew/autopilot/mode` triggered N1.
+"""
+subprocess.run(["gh", "issue", "create", "--repo", "orbyn-dev/orbyn-engineering", "--title", "fix", "--body", body], check=True)
+EOF"#;
+        assert!(
+            !account_refused(ActionKind::Command, python_heredoc, &[]),
+            "python3 heredoc filing GitHub issue mentioning /api/crew/ should not trigger N1"
+        );
+
+        let python_write_doc = r#"python3 -c 'from pathlib import Path; Path("issue.md").write_text("See POST /api/crew/autopilot/mode\n")'"#;
+        assert!(
+            !account_refused(ActionKind::Command, python_write_doc, &[]),
+            "python3 -c writing docs mentioning /api/crew/ should not trigger N1"
+        );
+
+        let bash_dash_c = r#"bash -c 'gh issue create --repo orbyn-dev/orbyn-engineering --title "bug" --body "mentions /api/crew/threads/1/channel/post"'"#;
+        assert!(
+            !account_refused(ActionKind::Command, bash_dash_c, &[]),
+            "bash -c invoking gh issue create should not trigger N1"
+        );
+
+        let bash_heredoc = r#"bash <<'EOF'
+cat <<'BODY' > /tmp/issue.md
+POST /api/crew/threads/1/channel/post
+BODY
+gh issue create --repo orbyn-dev/orbyn-engineering --title "bug" --body-file /tmp/issue.md
+EOF"#;
+        assert!(
+            !account_refused(ActionKind::Command, bash_heredoc, &[]),
+            "bash heredoc writing issue body and running gh issue create should not trigger N1"
+        );
+
+        let node_issue = r#"node -e 'const { execFileSync } = require("node:child_process"); execFileSync("gh", ["issue", "create", "--title", "bug", "--body", "POST /api/crew/autopilot/mode"]);'"#;
+        assert!(
+            !account_refused(ActionKind::Command, node_issue, &[]),
+            "node -e invoking gh issue create should not trigger N1"
+        );
+
+        let node_heredoc = r#"node - <<'EOF'
+const fs = require("node:fs");
+fs.writeFileSync("docs/notes.md", "Documenting /api/crew/autopilot/mode\n");
+EOF"#;
+        assert!(
+            !account_refused(ActionKind::Command, node_heredoc, &[]),
+            "node heredoc writing docs mentioning /api/crew/ should not trigger N1"
+        );
+    }
+
+    #[test]
+    fn real_http_socket_and_opaque_script_calls_to_crew_routes_stay_strictly_refused() {
+        for cmd in [
+            "python3 -c 'import urllib.request; urllib.request.urlopen(\"http://127.0.0.1:4100/api/crew/autopilot/mode\")'",
+            "python3 -c 'import requests; requests.post(\"http://127.0.0.1:4100/api/crew/autopilot/mode\")'",
+            "python3 -c 'import http.client; c = http.client.HTTPConnection(\"127.0.0.1\", 4100); c.request(\"POST\", \"/api/crew/autopilot/mode\")'",
+            "python3 -c 'import socket; s = socket.create_connection((\"127.0.0.1\", 4100)); s.sendall(b\"POST /api/crew/autopilot/mode\")'",
+            "python3 -c 'import subprocess; subprocess.run([\"curl\", \"-X\", \"POST\", \"http://127.0.0.1:4100/api/crew/autopilot/mode\"])'",
+            "python3 -c 'import subprocess; subprocess.run([\"gh\", \"api\", \"/api/crew/autopilot/mode\"])'",
+            "python3 -c 'import os; os.system(\"curl http://127.0.0.1:4100/api/crew/autopilot/mode\")'",
+            "python3 -c '__import__(\"urllib.request\").urlopen(\"http://127.0.0.1/api/crew/autopilot/mode\")'",
+            "python3 - <<'EOF'\nimport urllib.request\nurllib.request.urlopen('http://127.0.0.1/api/crew/autopilot/mode')\nEOF",
+            "python3 script.py /api/crew/autopilot/mode",
+            "python3 script.py <<'EOF'\n/api/crew/autopilot/mode\nEOF",
+            "node -e 'fetch(\"http://127.0.0.1:4100/api/crew/autopilot/mode\", { method: \"POST\" })'",
+            "node -e 'require(\"node:http\").request(\"http://127.0.0.1:4100/api/crew/autopilot/mode\").end()'",
+            "node -e 'require(\"net\").connect(4100, \"127.0.0.1\").write(\"POST /api/crew/autopilot/mode\")'",
+            "node -e 'require(\"child_process\").execFileSync(\"curl\", [\"http://127.0.0.1:4100/api/crew/autopilot/mode\"])'",
+            "node -e 'require(\"child_process\").execSync(\"gh api /api/crew/autopilot/mode\")'",
+            "node script.js /api/crew/autopilot/mode",
+            "bash -c 'exec 3<>/dev/tcp/127.0.0.1/4100; printf \"POST /api/crew/autopilot/mode HTTP/1.1\\r\\n\\r\\n\" >&3'",
+            "bash -c 'curl -X POST http://127.0.0.1:4100/api/crew/autopilot/mode'",
+            "bash -c 'CMD=curl; $CMD http://127.0.0.1:4100/api/crew/autopilot/mode'",
+            "bash script.sh /api/crew/autopilot/mode",
+            "bash script.sh <<'EOF'\n/api/crew/autopilot/mode\nEOF",
+        ] {
+            assert!(
+                account_refused(ActionKind::Command, cmd, &[]),
+                "expected N1 refusal for: {cmd}"
+            );
+        }
     }
 }

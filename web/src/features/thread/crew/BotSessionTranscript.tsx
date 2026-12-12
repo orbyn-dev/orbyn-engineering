@@ -1,17 +1,18 @@
 import { AlertCircle, Eye, FileEdit, Terminal } from "lucide-react";
 import { memo, useEffect, useRef } from "react";
 import type { TimelineEntry } from "../../../product/timeline/timeline";
-import type { ToolItem } from "../../../product/timeline/types";
+import type { RunSpan, ToolItem } from "../../../product/timeline/types";
 import { OpenStateScope } from "../../../ui/openState";
 import { Markdown } from "../../content";
 import { TimelineRow } from "../items";
 import { ThreadScope } from "../MessageActions";
-import { TimelineThread } from "../timelineThread";
+import { TimelineRuns, TimelineThread } from "../timelineThread";
 import type { BotToolCallItem, DelegatedBotSummaryExt } from "./botSessionTypes";
 
 export interface BotSessionTranscriptProps {
   bot: DelegatedBotSummaryExt;
   entries: readonly TimelineEntry[];
+  runs?: Readonly<Record<string, RunSpan>>;
   runningTools: ToolItem[];
   live: boolean;
   loading: boolean;
@@ -31,6 +32,29 @@ function emptyStateCopyOf(bot: DelegatedBotSummaryExt): string {
   return `No messages yet — message ${bot.bot_name} directly below.`;
 }
 
+function emptyLiveCopyOf(bot: DelegatedBotSummaryExt): string {
+  if (bot.state === "acquiring") return `Starting ${bot.bot_name}…`;
+  if (bot.state === "compacting") return `Compacting ${bot.bot_name}…`;
+  if (bot.state === "queued") return `Starting ${bot.bot_name}…`;
+  if (!bot.worker_thread_id) return `Starting ${bot.bot_name}…`;
+  const trimmed = bot.status_label.trim();
+  if (trimmed && /^working\s*·/i.test(trimmed)) return trimmed;
+  return "Working…";
+}
+
+function liveFooterCopyOf(
+  bot: DelegatedBotSummaryExt,
+  runningTools: readonly ToolItem[],
+): string {
+  if (runningTools.length === 1) return `Running ${runningTools[0]!.name}…`;
+  if (runningTools.length > 1) return `Running ${runningTools.length} tools…`;
+  if (bot.state === "compacting") return "Compacting context…";
+  if (bot.state === "acquiring") return `Starting ${bot.bot_name}…`;
+  const trimmed = bot.status_label.trim();
+  if (trimmed && /^working\s*·/i.test(trimmed)) return trimmed;
+  return "Working…";
+}
+
 /**
  * Live scrollable `(thread, bot)` transcript body for `BotSessionPanel`.
  * Uses the native Chief-of-Staff `TimelineRow` primitives for Markdown, reasoning,
@@ -39,6 +63,7 @@ function emptyStateCopyOf(bot: DelegatedBotSummaryExt): string {
 export function BotSessionTranscript({
   bot,
   entries,
+  runs,
   runningTools,
   live,
   loading,
@@ -64,7 +89,7 @@ export function BotSessionTranscript({
     const el = scrollRef.current;
     if (!el || !stickToBottomRef.current) return;
     el.scrollTop = el.scrollHeight;
-  }, [entries, fallbackToolCalls, fallbackSummary, fallbackError]);
+  }, [entries, fallbackToolCalls, fallbackSummary, fallbackError, live]);
 
   const workerThreadId = bot.worker_thread_id ?? null;
   const hasContent =
@@ -72,6 +97,7 @@ export function BotSessionTranscript({
     fallbackToolCalls.length > 0 ||
     Boolean(fallbackSummary) ||
     Boolean(fallbackError);
+  const showActiveEmpty = live || (bot.state === "queued" && bot.queue_depth === 0);
 
   return (
     <div
@@ -93,9 +119,17 @@ export function BotSessionTranscript({
           <span className="crew-bskel-line crew-bskel-line-short" aria-hidden="true" />
         </div>
       ) : !hasContent ? (
-        <p className="crew-chat-empty">{emptyStateCopyOf(bot)}</p>
+        showActiveEmpty ? (
+          <div className="crew-chat-live crew-chat-live-empty" role="status" aria-live="polite">
+            <span className="crew-spin-sm" aria-hidden="true" />
+            <span>{emptyLiveCopyOf(bot)}</span>
+          </div>
+        ) : (
+          <p className="crew-chat-empty">{emptyStateCopyOf(bot)}</p>
+        )
       ) : (
         <TimelineThread.Provider value={workerThreadId}>
+          <TimelineRuns.Provider value={runs ?? null}>
           <ThreadScope.Provider value={workerThreadId}>
             <OpenStateScope.Provider value={`bot-panel:${workerThreadId ?? bot.bot_id}`}>
             <div className="crew-chat">
@@ -132,9 +166,16 @@ export function BotSessionTranscript({
                   <span>{fallbackError}</span>
                 </div>
               ) : null}
+              {live ? (
+                <div className="crew-chat-live" role="status" aria-live="polite">
+                  <span className="crew-spin-sm" aria-hidden="true" />
+                  <span>{liveFooterCopyOf(bot, runningTools)}</span>
+                </div>
+              ) : null}
             </div>
             </OpenStateScope.Provider>
           </ThreadScope.Provider>
+          </TimelineRuns.Provider>
         </TimelineThread.Provider>
       )}
     </div>

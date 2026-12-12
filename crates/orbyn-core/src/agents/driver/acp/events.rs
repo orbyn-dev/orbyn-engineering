@@ -6,6 +6,15 @@ use serde_json::{Value, json};
 use crate::agents::driver::EngineEvent;
 use crate::util::new_id;
 
+#[derive(Clone, Default)]
+struct AcpSubagent {
+    tool: String,
+    agent_path: Option<String>,
+    model: Option<String>,
+    effort: Option<String>,
+    transcript_path: Option<String>,
+}
+
 /// Maps `session/update` payloads. Text and reasoning chunks each form one
 /// message, kept open side by side: a thought chunk leaves the text message open
 /// and an assistant chunk leaves the reasoning message open. A role change, a
@@ -17,9 +26,12 @@ pub(crate) struct UpdateMapper {
     historical_id: Option<u64>,
     reasoning: Option<String>,
     tools: HashSet<String>,
-    /// Tool calls for which non-empty `ToolCallArgs` have already been emitted,
-    /// so deferred `rawInput` on `tool_call_update` is emitted once without duplicating.
-    tool_args_emitted: HashSet<String>,
+    /// Last `rawInput` emitted per open `toolCallId`, so a deferred or richer
+    /// `rawInput` on `tool_call_update` replaces an initial placeholder without
+    /// duplicating identical payloads or downgrading to a strict subset.
+    tool_args: HashMap<String, Value>,
+    /// Active native ACP subagent tool calls keyed by `toolCallId`.
+    subagents: HashMap<String, AcpSubagent>,
     /// Text already shown for each version 2 `messageId`, so a whole-message
     /// update adds only what a chunk or an earlier update has not.
     shown: HashMap<String, String>,
@@ -185,32 +197,17 @@ impl UpdateMapper {
                 self.close_text(&mut events);
                 self.close_reasoning(&mut events);
                 let id = field(update, "toolCallId");
+                let title = field(update, "title");
                 self.tools.insert(id.clone());
                 events.push(
                     AgUiEvent::ToolCallStart {
                         tool_call_id: id.clone(),
-                        tool_call_name: field(update, "title"),
+                        tool_call_name: title.clone(),
                     }
                     .into(),
                 );
                 if let Some(input) = update.get("rawInput").filter(|v| has_non_empty_input(v)) {
-                    self.tool_args_emitted.insert(id.clone());
-                    events.push(
-                        AgUiEvent::ToolCallArgs {
-                            tool_call_id: id,
-                            delta: input.to_string(),
-                        }
-                        .into(),
-                    );
-                }
-            }
-            Some("tool_call_update") => {
-                let id = field(update, "toolCallId");
-                if self.tools.contains(&id)
-                    && !self.tool_args_emitted.contains(&id)
-                    && let Some(input) = update.get("rawInput").filter(|v| has_non_empty_input(v))
-                {
-                    self.tool_args_emitted.insert(id.clone());
+                    self.tool_args.insert(id.clone(), input.clone());
                     events.push(
                         AgUiEvent::ToolCallArgs {
                             tool_call_id: id.clone(),
@@ -219,18 +216,69 @@ impl UpdateMapper {
                         .into(),
                     );
                 }
-                let status = update.get("status").and_then(Value::as_str);
-                if matches!(status, Some("completed" | "failed" | "cancelled"))
-                    && self.tools.remove(&id)
+                if let Some(sub) = acp_subagent_start(&title, update) {
+                    let event = acp_subagent_event(&id, &sub, "running", update);
+                    self.subagents.insert(id, sub);
+                    events.push(event);
+                }
+            }
+            Some("tool_call_update") => {
+                let id = field(update, "toolCallId");
+                if self.tools.contains(&id)
+                    && let Some(input) = update.get("rawInput").filter(|v| has_non_empty_input(v))
                 {
-                    self.tool_args_emitted.remove(&id);
+                    let should_emit = self
+                        .tool_args
+                        .get(&id)
+                        .is_none_or(|prev| is_richer_input(prev, input));
+                    if should_emit {
+                        self.tool_args.insert(id.clone(), input.clone());
+                        events.push(
+                            AgUiEvent::ToolCallArgs {
+                                tool_call_id: id.clone(),
+                                delta: input.to_string(),
+                            }
+                            .into(),
+                        );
+                    }
+                }
+                let status = update.get("status").and_then(Value::as_str);
+                let terminal = matches!(status, Some("completed" | "failed" | "cancelled"));
+                if let Some(sub) = self.subagents.get_mut(&id) {
+                    let changed = merge_acp_subagent(sub, update);
+                    let has_meta_count = acp_subagent_tool_count(update).is_some();
+                    if !terminal && (changed || has_meta_count) {
+                        let live_status = status.unwrap_or("running");
+                        events.push(acp_subagent_event(&id, sub, live_status, update));
+                    }
+                }
+                if terminal && self.tools.remove(&id) {
+                    self.tool_args.remove(&id);
+                    let finished_sub = self.subagents.remove(&id);
                     events.push(
                         AgUiEvent::ToolCallEnd {
                             tool_call_id: id.clone(),
                         }
                         .into(),
                     );
+                    let exit_code = if matches!(status, Some("completed" | "failed")) {
+                        tool_exit_code(update)
+                    } else {
+                        None
+                    };
+                    if let Some(code) = exit_code {
+                        events.push(
+                            AgUiEvent::Custom {
+                                name: "tool.finished".into(),
+                                value: json!({ "toolCallId": id, "exitCode": code }),
+                            }
+                            .into(),
+                        );
+                    }
                     if let Some(outcome) = match status {
+                        Some("completed") if exit_code.is_some_and(|code| code != 0) => {
+                            Some("failure")
+                        }
                         Some("completed") => Some("success"),
                         Some("failed") => Some("failure"),
                         _ => None,
@@ -246,12 +294,20 @@ impl UpdateMapper {
                     events.push(
                         AgUiEvent::ToolCallResult {
                             message_id: self.next_message_id(),
-                            tool_call_id: id,
+                            tool_call_id: id.clone(),
                             content: tool_output(update),
                             role: Some("tool".into()),
                         }
                         .into(),
                     );
+                    if let Some(sub) = finished_sub {
+                        events.push(acp_subagent_event(
+                            &id,
+                            &sub,
+                            status.unwrap_or("completed"),
+                            update,
+                        ));
+                    }
                 }
             }
             Some("available_commands_update") => {
@@ -516,7 +572,8 @@ impl UpdateMapper {
         let mut events = Vec::new();
         self.close_text(&mut events);
         self.close_reasoning(&mut events);
-        self.tool_args_emitted.clear();
+        self.tool_args.clear();
+        self.subagents.clear();
         for id in self.tools.drain() {
             events.push(AgUiEvent::ToolCallEnd { tool_call_id: id }.into());
         }
@@ -537,6 +594,245 @@ fn has_non_empty_input(value: &Value) -> bool {
         Value::String(text) => !text.trim().is_empty(),
         _ => true,
     }
+}
+
+fn non_empty_str(value: Option<&Value>) -> Option<&str> {
+    value
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+}
+
+fn is_acp_subagent_tool(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "subagent"
+            | "invoke_subagent"
+            | "delegate_task"
+            | "task"
+            | "agent"
+            | "spawn_agent"
+            | "run_subagent"
+            | "runsubagent"
+    )
+}
+
+fn acp_subagent_tool_name<'a>(title: &'a str, update: &'a Value) -> Option<&'a str> {
+    if is_acp_subagent_tool(title) {
+        return Some(title.trim());
+    }
+    for pointer in [
+        "/_meta/toolName",
+        "/_meta/claudeCode/toolName",
+        "/_meta/tool_name",
+        "/name",
+    ] {
+        if let Some(name) = non_empty_str(update.pointer(pointer))
+            && is_acp_subagent_tool(name)
+        {
+            return Some(name);
+        }
+    }
+    if non_empty_str(update.get("kind")).is_some_and(|kind| kind.eq_ignore_ascii_case("subagent")) {
+        return Some(if title.trim().is_empty() {
+            "subagent"
+        } else {
+            title.trim()
+        });
+    }
+    None
+}
+
+fn first_str_in(sources: &[Option<&Value>], keys: &[&str]) -> Option<String> {
+    for source in sources.iter().flatten() {
+        for key in keys {
+            if let Some(value) = non_empty_str(source.get(*key)) {
+                return Some(value.to_owned());
+            }
+        }
+    }
+    None
+}
+
+fn merge_acp_subagent(sub: &mut AcpSubagent, update: &Value) -> bool {
+    let raw_input = update.get("rawInput");
+    let meta = update.get("_meta");
+    let sources = [raw_input, meta];
+    let mut changed = false;
+    if let Some(agent_path) = first_str_in(
+        &sources,
+        &[
+            "subagent_type",
+            "agent",
+            "agent_name",
+            "agentName",
+            "agentPath",
+            "subagent",
+            "name",
+            "description",
+        ],
+    ) && sub.agent_path.as_deref() != Some(agent_path.as_str())
+    {
+        sub.agent_path = Some(agent_path);
+        changed = true;
+    }
+    if let Some(model) = first_str_in(
+        &sources,
+        &[
+            "model",
+            "subagent_model",
+            "subagentModel",
+            "model_id",
+            "modelId",
+        ],
+    ) && sub.model.as_deref() != Some(model.as_str())
+    {
+        sub.model = Some(model);
+        changed = true;
+    }
+    if let Some(effort) = first_str_in(&sources, &["effort", "reasoningEffort", "reasoning_effort"])
+        && sub.effort.as_deref() != Some(effort.as_str())
+    {
+        sub.effort = Some(effort);
+        changed = true;
+    }
+    if let Some(transcript) = first_str_in(
+        &sources,
+        &["transcriptPath", "transcript_path", "sessionPath"],
+    ) && sub.transcript_path.as_deref() != Some(transcript.as_str())
+    {
+        sub.transcript_path = Some(transcript);
+        changed = true;
+    }
+    changed
+}
+
+fn acp_subagent_start(title: &str, update: &Value) -> Option<AcpSubagent> {
+    let tool = acp_subagent_tool_name(title, update)?.to_owned();
+    let mut sub = AcpSubagent {
+        tool,
+        ..AcpSubagent::default()
+    };
+    merge_acp_subagent(&mut sub, update);
+    Some(sub)
+}
+
+fn acp_subagent_tool_count(update: &Value) -> Option<u64> {
+    update
+        .pointer("/_meta/toolCount")
+        .or_else(|| update.pointer("/_meta/tool_count"))
+        .and_then(Value::as_u64)
+}
+
+fn acp_subagent_event(id: &str, sub: &AcpSubagent, status: &str, update: &Value) -> EngineEvent {
+    let mut payload = serde_json::Map::new();
+    payload.insert("id".into(), json!(id));
+    payload.insert("parentToolCallId".into(), json!(id));
+    payload.insert("tool".into(), json!(sub.tool));
+    payload.insert("status".into(), json!(status));
+    if let Some(agent_path) = &sub.agent_path {
+        payload.insert("agentPath".into(), json!(agent_path));
+    }
+    if let Some(model) = &sub.model {
+        payload.insert("model".into(), json!(model));
+    }
+    if let Some(effort) = &sub.effort {
+        payload.insert("effort".into(), json!(effort));
+    }
+    if let Some(transcript_path) = &sub.transcript_path {
+        payload.insert("transcriptPath".into(), json!(transcript_path));
+    }
+    if let Some(tool_count) = acp_subagent_tool_count(update) {
+        payload.insert("toolCount".into(), json!(tool_count));
+    }
+    AgUiEvent::Custom {
+        name: "subagent.activity".into(),
+        value: Value::Object(payload),
+    }
+    .into()
+}
+
+/// True when `next` adds new information beyond `prev`, avoiding duplicate emits
+/// for unchanged `rawInput` or downgrades to a strict subset of already-emitted keys.
+fn is_richer_input(prev: &Value, next: &Value) -> bool {
+    if prev == next {
+        return false;
+    }
+    match (prev, next) {
+        (Value::Object(prev_map), Value::Object(next_map)) => !next_map
+            .iter()
+            .all(|(k, v)| prev_map.get(k).is_some_and(|pv| pv == v)),
+        _ => true,
+    }
+}
+
+const RAW_OUTPUT_PAYLOAD_KEYS: &[&str] = &[
+    "output", "stdout", "stderr", "content", "text", "result", "message",
+];
+
+const RAW_OUTPUT_META_KEYS: &[&str] = &[
+    "metadata",
+    "exit",
+    "exitCode",
+    "exit_code",
+    "status",
+    "truncated",
+    "matches",
+    "duration",
+    "durationMs",
+    "duration_ms",
+];
+
+fn is_non_empty_value(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::String(text) => !text.is_empty(),
+        Value::Array(items) => !items.is_empty(),
+        Value::Object(map) => !map.is_empty(),
+        _ => true,
+    }
+}
+
+fn is_metadata_only_raw_output(map: &serde_json::Map<String, Value>) -> bool {
+    if map.is_empty() {
+        return true;
+    }
+    let has_payload = RAW_OUTPUT_PAYLOAD_KEYS
+        .iter()
+        .any(|key| map.get(*key).is_some_and(is_non_empty_value));
+    if has_payload {
+        return false;
+    }
+    map.contains_key("metadata")
+        || map
+            .keys()
+            .all(|key| RAW_OUTPUT_META_KEYS.contains(&key.as_str()))
+}
+
+fn tool_exit_code(update: &Value) -> Option<i64> {
+    let raw = update.get("rawOutput")?;
+    raw.pointer("/metadata/exit")
+        .or_else(|| raw.pointer("/metadata/exitCode"))
+        .or_else(|| raw.pointer("/metadata/exit_code"))
+        .or_else(|| raw.get("exitCode"))
+        .or_else(|| raw.get("exit_code"))
+        .or_else(|| raw.get("exit"))
+        .and_then(Value::as_i64)
+}
+
+fn content_output(update: &Value) -> String {
+    let Some(content) = update.get("content") else {
+        return String::new();
+    };
+    if let Some(parts) = content.as_array() {
+        return parts
+            .iter()
+            .filter_map(content_block_text)
+            .collect::<Vec<_>>()
+            .join("\n");
+    }
+    content_block_text(content).unwrap_or_default().to_owned()
 }
 
 fn whole_message_chunk_kind(kind: Option<&str>) -> Option<&'static str> {
@@ -560,22 +856,16 @@ pub(super) use crate::util::json::text as field;
 
 fn tool_output(update: &Value) -> String {
     if let Some(output) = update.get("rawOutput") {
-        return match output {
-            Value::String(text) => text.clone(),
-            other => other.to_string(),
-        };
+        match output {
+            Value::Null => {}
+            Value::String(text) if !text.is_empty() => return text.clone(),
+            Value::String(_) => {}
+            Value::Array(items) if items.is_empty() => {}
+            Value::Object(map) if is_metadata_only_raw_output(map) => {}
+            other => return other.to_string(),
+        }
     }
-    update
-        .get("content")
-        .and_then(Value::as_array)
-        .map(|parts| {
-            parts
-                .iter()
-                .filter_map(|part| part.pointer("/content/text").and_then(Value::as_str))
-                .collect::<Vec<_>>()
-                .join("\n")
-        })
-        .unwrap_or_default()
+    content_output(update)
 }
 
 fn compaction_trigger(update: &Value) -> Option<&str> {

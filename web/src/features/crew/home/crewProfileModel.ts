@@ -1,0 +1,238 @@
+import type { EngineModels, EngineStatus, ModelInfo } from "../../../api/types";
+import {
+  DEFAULT_CREW_MODEL,
+  defaultEffortForModel,
+  isAuthoritativeEngineModels,
+  isDefaultCrewModel,
+  toWireProvider,
+} from "./crewProfileCodec";
+import type {
+  CrewGlobalDefaults,
+  CrewRoleConfig,
+  ProjectCrewProfile,
+  ProjectSetupStatus,
+} from "./crewProfileTypes";
+
+export const DEFAULT_CHECKS: readonly string[] = ["npm test", "cargo test"];
+
+export interface CrewModelOption {
+  value: string;
+  label: string;
+  unrecognized?: boolean;
+}
+
+export const PROVIDER_MODELS: Record<string, readonly string[]> = {
+  "Claude SDK": [],
+  Codex: [],
+  OpenCode: [],
+  "Gemini CLI": [],
+};
+
+export const CREW_PROVIDERS: readonly string[] = Object.keys(PROVIDER_MODELS);
+
+export function defaultModelForProvider(liveModels?: readonly ModelInfo[]): string {
+  return (liveModels?.find((m) => m.is_default) ?? liveModels?.[0])?.id ?? DEFAULT_CREW_MODEL;
+}
+
+export function modelOptionsForProvider(
+  _provider: string,
+  currentModel?: string,
+  liveModels?: readonly ModelInfo[],
+): CrewModelOption[] {
+  const options: CrewModelOption[] = [
+    { value: DEFAULT_CREW_MODEL, label: "Provider default" },
+  ];
+  const seen = new Set<string>([DEFAULT_CREW_MODEL]);
+  for (const m of liveModels ?? []) {
+    if (!m.id || seen.has(m.id)) continue;
+    seen.add(m.id);
+    options.push({ value: m.id, label: m.label || m.id });
+  }
+  const trimmedCurrent = currentModel?.trim();
+  if (
+    trimmedCurrent &&
+    !isDefaultCrewModel(trimmedCurrent) &&
+    !seen.has(trimmedCurrent)
+  ) {
+    const hasLive = Boolean(liveModels && liveModels.length > 0);
+    options.unshift({
+      value: trimmedCurrent,
+      label: hasLive ? `${trimmedCurrent} (unrecognized)` : trimmedCurrent,
+      unrecognized: hasLive,
+    });
+  }
+  return options;
+}
+
+export function modelsForProvider(
+  provider: string,
+  currentModel?: string,
+  liveModels?: readonly ModelInfo[],
+): string[] {
+  return modelOptionsForProvider(provider, currentModel, liveModels).map((o) => o.value);
+}
+
+export function formatCrewModelLabel(
+  model?: string | null,
+  liveModels?: readonly ModelInfo[],
+): string {
+  if (isDefaultCrewModel(model)) return "Default";
+  const trimmed = model!.trim();
+  return liveModels?.find((m) => m.id === trimmed)?.label || trimmed;
+}
+
+export const DEFAULT_CREW_ROLES: readonly CrewRoleConfig[] = [
+  {
+    id: "chief",
+    role: "chief",
+    name: "Chief of Staff",
+    responsibility: "Plans work, delegates tasks, summarizes results",
+    provider: "Claude SDK",
+    model: DEFAULT_CREW_MODEL,
+    effort: "Medium",
+    isolatedWorktree: false,
+    enabled: true,
+  },
+  {
+    id: "build",
+    role: "build",
+    name: "Builder",
+    responsibility: "Edits code and runs tests in isolated worktrees",
+    provider: "Codex",
+    model: DEFAULT_CREW_MODEL,
+    effort: "High",
+    isolatedWorktree: true,
+    enabled: true,
+  },
+  {
+    id: "review",
+    role: "review",
+    name: "Reviewer",
+    responsibility: "Audits diffs and checks before merge",
+    provider: "Claude SDK",
+    model: DEFAULT_CREW_MODEL,
+    effort: "High",
+    isolatedWorktree: false,
+    enabled: true,
+  },
+  {
+    id: "research",
+    role: "research",
+    name: "Researcher",
+    responsibility: "Reads codebases and traces edge cases",
+    provider: "OpenCode",
+    model: DEFAULT_CREW_MODEL,
+    effort: "Default",
+    isolatedWorktree: false,
+    enabled: true,
+  },
+];
+
+export const cloneRoles = (roles: readonly CrewRoleConfig[]): CrewRoleConfig[] =>
+  roles.map((role) => ({ ...role }));
+
+export const DEFAULT_CREW_GLOBAL: CrewGlobalDefaults = {
+  defaultThreadMode: "team",
+  autoSetupProjects: true,
+  botAnimations: "subtle",
+  maxParallelBots: 3,
+  turnLimit: 40,
+  worktreeCleanup: "on_archive",
+  roles: cloneRoles(DEFAULT_CREW_ROLES),
+};
+
+export type EngineProbeInput = EngineStatus | string;
+
+export function normalizeProviderName(input: EngineProbeInput): string {
+  const raw = typeof input === "string" ? input : input.id || input.name;
+  const key = raw.trim().toLowerCase();
+  if (key.includes("claude")) return "Claude SDK";
+  if (key.includes("codex")) return "Codex";
+  if (key.includes("opencode")) return "OpenCode";
+  if (key.includes("gemini")) return "Gemini CLI";
+  return typeof input === "string" ? input : input.name || input.id;
+}
+
+function installedProvidersOf(installedEngines?: readonly EngineProbeInput[]): string[] {
+  if (!installedEngines || installedEngines.length === 0) return [];
+  const list = installedEngines
+    .filter((entry) => typeof entry === "string" || entry.installed !== false)
+    .map(normalizeProviderName)
+    .filter(Boolean);
+  return [...new Set(list)];
+}
+
+export function buildDefaultProjectProfile(
+  projectId: string,
+  global: CrewGlobalDefaults,
+  status: ProjectSetupStatus = "unconfigured",
+): ProjectCrewProfile {
+  return {
+    projectId,
+    status,
+    useGlobalDefaults: true,
+    workMode: "isolated",
+    maxParallelBots: Math.min(8, Math.max(1, global.maxParallelBots)),
+    checks: [...DEFAULT_CHECKS],
+    roles: cloneRoles(global.roles),
+  };
+}
+
+/**
+ * Purely computes a suggested ProjectCrewProfile from the current/global config
+ * and detected installed engines without mutating persisted store state.
+ */
+export function buildProposedProfile(
+  projectId: string,
+  current: ProjectCrewProfile | undefined,
+  global: CrewGlobalDefaults,
+  installedEngines?: readonly EngineProbeInput[],
+  modelsByEngine?: Record<string, EngineModels>,
+): ProjectCrewProfile {
+  const hasOverride = Boolean(current && !current.useGlobalDefaults);
+  const baseRoles = hasOverride && current ? current.roles : global.roles;
+  const base =
+    current ?? buildDefaultProjectProfile(projectId, global, "proposed");
+  const installed = installedProvidersOf(installedEngines);
+  const roles = cloneRoles(baseRoles).map((role) => {
+    const nextProvider =
+      installed.length === 0 || installed.includes(role.provider)
+        ? role.provider
+        : installed[0]!;
+    const providerChanged = nextProvider !== role.provider;
+    const entry = modelsByEngine?.[toWireProvider(nextProvider)];
+    const live = isAuthoritativeEngineModels(entry) ? entry.models : undefined;
+    let nextModel: string;
+    if (providerChanged) {
+      nextModel = defaultModelForProvider(live);
+    } else if (!live) {
+      nextModel = isDefaultCrewModel(role.model) ? DEFAULT_CREW_MODEL : role.model;
+    } else if (isDefaultCrewModel(role.model)) {
+      nextModel = defaultModelForProvider(live);
+    } else if (live.some((m) => m.id === role.model)) {
+      nextModel = role.model;
+    } else {
+      const target = role.model.trim().toLowerCase();
+      const matches = live.filter((m) => m.label.trim().toLowerCase() === target);
+      nextModel = matches.length === 1 ? matches[0]!.id : defaultModelForProvider(live);
+    }
+    const nextEffort = defaultEffortForModel(nextProvider, nextModel, role.effort, entry);
+    return {
+      ...role,
+      provider: nextProvider,
+      model: nextModel,
+      effort: nextEffort,
+    };
+  });
+  return {
+    ...base,
+    projectId,
+    status: "proposed",
+    useGlobalDefaults: false,
+    maxParallelBots: Math.min(8, Math.max(1, hasOverride ? base.maxParallelBots : global.maxParallelBots)),
+    turnLimit: hasOverride ? base.turnLimit : global.turnLimit,
+    worktreeCleanup: hasOverride ? base.worktreeCleanup : global.worktreeCleanup,
+    checks: [...base.checks],
+    roles,
+  };
+}

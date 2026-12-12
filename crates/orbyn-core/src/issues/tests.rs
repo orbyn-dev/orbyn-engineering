@@ -36,8 +36,8 @@ fn a_keychain_failure_never_carries_a_token() {
 #[test]
 fn a_write_drops_only_the_scope_whose_name_it_names() {
     let query = IssueQuery::default();
-    let written = IssueDesk::list_key(TrackerKind::AzureDevops, "org/Project", &query);
-    let longer = IssueDesk::list_key(TrackerKind::AzureDevops, "org/Project Two", &query);
+    let written = IssueDesk::list_key(TrackerKind::AzureDevops, "org/Project", &query, true);
+    let longer = IssueDesk::list_key(TrackerKind::AzureDevops, "org/Project Two", &query, true);
     let mut listings = Listings::default();
     let dropped = listings.dropped;
     for key in [&written, &longer] {

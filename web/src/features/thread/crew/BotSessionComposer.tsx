@@ -41,8 +41,9 @@ export function BotSessionComposer({
   }, [draft, resize]);
 
   useEffect(() => {
+    setDraft("");
     setError(null);
-  }, [bot.bot_id]);
+  }, [threadId, bot.bot_id]);
 
   const submit = useCallback(async () => {
     const trimmed = draft.trim();

@@ -53,10 +53,13 @@ const http: ReposApi = {
     try {
       // `404` is an ordinary thread (or the flag off): nothing draws. An answer that is not a list is "nothing" as well.
       const list = await request<ThreadRepo[]>("GET", `/api/threads/${q(threadId)}/repos`, undefined, signal, { share: true });
-      return Array.isArray(list) ? list : null;
+      if (!Array.isArray(list)) return null;
+      offered = true;
+      return list;
     } catch (error) {
-      if (isMissing(error)) return null;
-      throw error;
+      if (!isMissing(error)) throw error;
+      if (offered === null) offered = false;
+      return null;
     }
   },
   async scan(projectId, path, signal) {

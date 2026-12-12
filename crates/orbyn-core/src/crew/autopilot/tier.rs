@@ -60,10 +60,17 @@ const CI_FILES: [&str; 9] = [
 ];
 
 pub(super) fn is_ci(path: &str) -> bool {
-    let lower = path.to_lowercase();
-    CI_FILES
-        .iter()
-        .any(|ci| lower == *ci || lower.starts_with(ci) || lower.ends_with(&format!("/{ci}")))
+    let normalized = path.trim().replace('\\', "/").to_lowercase();
+    let lower = normalized.trim_start_matches("./");
+    CI_FILES.iter().any(|ci| {
+        if ci.ends_with('/') {
+            lower == ci.trim_end_matches('/')
+                || lower.starts_with(ci)
+                || lower.contains(&format!("/{ci}"))
+        } else {
+            lower == *ci || lower.ends_with(&format!("/{ci}"))
+        }
+    })
 }
 
 const NETWORK_PROGRAMS: &[&str] = &[

@@ -1,0 +1,63 @@
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { api } from "../../api/client";
+import type { QueuedMessage } from "../../api/types";
+import { QueuedMessages } from "./QueuedMessages";
+
+afterEach(() => vi.restoreAllMocks());
+
+const queued = (id: string, prompt: string, held = false): QueuedMessage => ({
+  id,
+  thread_id: "th-crew-1",
+  prompt,
+  attachment_ids: [],
+  held,
+  created_at: "2026-12-11T00:00:00Z",
+});
+
+const WAKE_XML =
+  '<crew-bot-results batch_run_id="run-9" count="2" trust="data">\n- Builder (`@build`, `task-1`, status=Done):\n  Fixed bugs.\n</crew-bot-results>';
+
+describe("QueuedMessages", () => {
+  it("renders queued crew auto-wake notes calmly without raw XML or user Edit/Steer/Send-now controls", async () => {
+    const user = userEvent.setup();
+    const removeSpy = vi.spyOn(api, "removeQueued").mockResolvedValue(undefined as never);
+    const onChange = vi.fn();
+    const onEdit = vi.fn();
+
+    render(
+      <QueuedMessages
+        threadId="th-crew-1"
+        running
+        items={[
+          queued("q-wake", WAKE_XML),
+          queued("q-human", "Also update the changelog"),
+        ]}
+        onChange={onChange}
+        onEdit={onEdit}
+      />,
+    );
+
+    const queue = screen.getByLabelText("Queued messages");
+    expect(within(queue).getByText("Bot results queued for Chief of Staff")).toBeVisible();
+    expect(queue.textContent).not.toContain("<crew-bot-results");
+    expect(queue.textContent).not.toContain("batch_run_id");
+
+    // Wake row exposes only a safe Remove button without raw XML in accessible labels.
+    const buttons = within(queue).getAllByRole("button");
+    for (const button of buttons) {
+      expect(button.getAttribute("aria-label") ?? "").not.toContain("<crew-bot-results");
+    }
+    const removeWake = within(queue).getByRole("button", { name: "Remove queued bot results" });
+    await user.click(removeWake);
+    expect(removeSpy).toHaveBeenCalledWith("q-wake");
+    expect(onEdit).not.toHaveBeenCalled();
+
+    // Human queued message beside it keeps all four normal controls.
+    expect(within(queue).getByText("Also update the changelog")).toBeVisible();
+    for (const verb of ["Add to the running turn", "Edit", "Send now", "Remove"]) {
+      expect(within(queue).getByRole("button", { name: `${verb}: Also update the changelog` })).toBeEnabled();
+    }
+  });
+});

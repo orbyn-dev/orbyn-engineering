@@ -13,13 +13,14 @@ import { useNeedsYou } from "../needsyou/useNeedsYou";
 import {
   BackgroundActivityReader,
   CrewActivityTab,
-  buildActivityItems,
   type ActivityFilter,
 } from "./CrewActivityTab";
 import { CrewTeamTab } from "./CrewTeamTab";
 import { toCanonicalBotRole } from "./botRole";
 import { friendlyTaskTitle } from "./crewFormat";
-import type { CrewRoleConfig } from "./crewProfileStore";
+import { useCrewProfiles, type CrewRoleConfig } from "./crewProfileStore";
+import { useCrewActivityData } from "./useCrewActivityData";
+import { useCrewTeamPresence } from "./useCrewTeamPresence";
 import "./crewHome.css";
 
 export type CrewHomeTab = "team" | "activity" | "inbox";
@@ -65,7 +66,6 @@ export function CrewHome({
 
   const visibleProjects = useVisibleProjects();
   const rawProjects = useWorkspace((state) => state.projects.data);
-  const threadsMap = useWorkspace((state) => state.threads);
   const projects = useMemo(
     () =>
       visibleProjects ??
@@ -91,6 +91,24 @@ export function CrewHome({
       : undefined) ?? defaultProject;
   const selectedProjectId = selectedProject?.id ?? null;
 
+  const hydrateGlobal = useCrewProfiles((state) => state.hydrateGlobal);
+  const hydrateProject = useCrewProfiles((state) => state.hydrateProject);
+  const projectIdsKey = useMemo(() => projects.map((project) => project.id).join(","), [projects]);
+
+  useEffect(() => {
+    const ids = projectIdsKey ? projectIdsKey.split(",") : [];
+    const abort = new AbortController();
+    void (async () => {
+      // Every project profile derives its roles from the global defaults, so the global
+      // settings must settle first. One pass hydrates each project once, the selected one
+      // included; asking for it again raced the profile already stored for it.
+      await hydrateGlobal(abort.signal);
+      if (abort.signal.aborted) return;
+      await Promise.all(ids.map((id) => hydrateProject(id, abort.signal)));
+    })();
+    return () => abort.abort();
+  }, [projectIdsKey, hydrateGlobal, hydrateProject]);
+
   const flowCrews = useFlowCrews();
   const [bgData, setBgData] = useState<BackgroundRead | null>(null);
   const [bgError, setBgError] = useState<ApiFailure | null>(null);
@@ -103,10 +121,8 @@ export function CrewHome({
     }
   }, [selectedProject?.id, selectedProject?.is_git]);
 
-  const activityItems = useMemo(
-    () => buildActivityItems(flowCrews.data, effectiveBgData),
-    [flowCrews.data, effectiveBgData],
-  );
+  const activityData = useCrewActivityData(selectedProject, flowCrews, effectiveBgData);
+  const activityItems = activityData.items;
   const activeCrews = useMemo(
     () => (flowCrews.data ?? []).filter((crew) => crew.tasks > crew.finished),
     [flowCrews.data],
@@ -114,6 +130,7 @@ export function CrewHome({
   const activeLabel = activeCrews[0]
     ? friendlyTaskTitle(activeCrews[0].label, "Active team run")
     : undefined;
+  const teamPresence = useCrewTeamPresence(tab === "team" ? selectedProjectId : null);
 
   const sharedNeeds = useSharedNeeds();
   const [aloneNeedsCount, setAloneNeedsCount] = useState(0);
@@ -154,48 +171,25 @@ export function CrewHome({
     selectTab(target.id);
   };
 
-  const handleOpenSession = (role: CrewRoleConfig) => {
-    const parentThread = selectedProjectId
-      ? Object.values(threadsMap)
-          .filter(
-            (thread) =>
-              thread.project_id === selectedProjectId &&
-              !thread.scratch &&
-              !thread.lifecycle?.archived_at &&
-              !thread.lifecycle?.settled_at &&
-              !thread.lifecycle?.parent_thread_id &&
-              thread.lifecycle?.relation !== "subagent",
-          )
-          .sort((a, b) => {
-            const ta = Date.parse(a.updated_at || a.created_at) || 0;
-            const tb = Date.parse(b.updated_at || b.created_at) || 0;
-            return tb - ta;
-          })[0]
-      : undefined;
-
-    if (parentThread) {
-      if (role.role !== "chief") {
-        useBotSessionFocus.getState().focus({
-          id: role.id,
-          role: toCanonicalBotRole(role.role),
-          parentThreadId: parentThread.id,
-          threadId: parentThread.id,
-          name: role.name,
-          label: role.name,
-        });
-      } else {
-        useBotSessionFocus.getState().clear();
-      }
-      navigate({ name: "thread", id: parentThread.id });
+  const handleOpenSession = (role: CrewRoleConfig, threadId?: string) => {
+    if (!threadId) {
+      navigate({ name: "new", projectId: selectedProjectId });
       return;
     }
 
-    if (activityItems.length > 0) {
-      selectTab("activity");
-      return;
+    if (role.role !== "chief") {
+      useBotSessionFocus.getState().focus({
+        id: role.id,
+        role: toCanonicalBotRole(role.role),
+        parentThreadId: threadId,
+        threadId,
+        name: role.name,
+        label: role.name,
+      });
+    } else {
+      useBotSessionFocus.getState().clear();
     }
-
-    navigate({ name: "new", projectId: selectedProjectId });
+    navigate({ name: "thread", id: threadId });
   };
 
   const handleSetup = (projectId: string) => {
@@ -307,6 +301,7 @@ export function CrewHome({
             projects={projects}
             activeCrewsCount={activeCrews.length}
             activeLabel={activeLabel}
+            presence={teamPresence}
             onOpenSession={handleOpenSession}
             onEditRole={(id) =>
               navigate({
@@ -323,6 +318,7 @@ export function CrewHome({
             flowCrews={flowCrews}
             bgRead={effectiveBgData}
             bgError={effectiveBgError}
+            activityData={activityData}
             initialFilter={initialFilter}
             initialTaskId={initialTaskId}
           />

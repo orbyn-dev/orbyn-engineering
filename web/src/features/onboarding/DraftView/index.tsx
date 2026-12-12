@@ -26,11 +26,11 @@ import { DraftProjectPicker } from "../DraftProjectPicker";
 import { DRAFT_KEY, SCRATCH, useDraftStore } from "../../../product/state/draftStore";
 import { DraftHero } from "./DraftHero";
 import { DraftModelControls } from "./DraftModelControls";
-import { SnapshotCapturingChip, SnapshotDraftChip, isSnapShotSource, sourceBodyToSend, useSnapshot, useSnapshotDraftFlow, withoutAccessibleText, type SnapShotSource } from "../../snapshot";
+import { SnapshotCapturingChip, SnapshotDraftChip, isSnapShotSource, useSnapshot, useSnapshotDraftFlow, withoutAccessibleText, type SnapShotSource } from "../../snapshot";
 import { RepoStart } from "./RepoStart";
 import { NamingBranch, useNamingWait } from "./NamingBranch";
-import { useDraftCrewControls } from "./DraftCrewControls";
-import { branchNameSeed, recentWorktreePurposes, uniquePurpose, useThreadList, type ModelChoice, type OpenMenu } from "./draftHelpers";
+import { DRAFT_DISPATCHED_ATTACHMENT_WARNING, useDraftCrewControls } from "./DraftCrewControls";
+import { branchNameSeed, recentWorktreePurposes, uniquePurpose, uploadDraftAttachments, useThreadList, type ModelChoice, type OpenMenu } from "./draftHelpers";
 
 export { SCRATCH } from "../../../product/state/draftStore";
 
@@ -173,9 +173,10 @@ export function DraftView({ projectId }: { projectId: string | null }) {
     return true;
   };
 
-  /** Creates and starts one thread, leaving the draft and the route alone. */
+  /** Creates and starts one thread, cleaning up if Crew routing blocks before any uploads or runs. */
   const launch = async (choice: ModelChoice, purpose: string | null, text: string) => {
     const newWorktree = purpose !== null && purpose !== reused;
+    const hasAttachments = files.length > 0 || snapShots.length > 0;
     const thread = await api.createThread({
       ...(project ? { project_id: project.id } : {}),
       engine: choice.engine,
@@ -186,32 +187,17 @@ export function DraftView({ projectId }: { projectId: string | null }) {
       ...(newWorktree && baseBranch.trim() ? { base_branch: baseBranch.trim() } : {}),
       skill_profile: null,
     });
-    putThread(thread);
-    draftCrew.rememberForThread(thread.id);
-    const attached = await Promise.all(files.map((file) => api.uploadAttachment(thread.id, file)));
-    const shots = await Promise.all(snapShots.map(async (shot) => {
-      try {
-        const kept = await api.uploadAttachment(thread.id, shot.file);
-        if (isSnapShotSource(shot.source)) await api.attachmentSource(kept.id, sourceBodyToSend(shot.source, useUi.getState().snapshotIncludeAccessibility));
-        return kept;
-      } catch (failure) {
-        await useSnapshot.getState().discard(shot.captureId);
-        throw failure;
-      }
-    }));
-    const attachmentIds = [...attached, ...shots].map((file) => file.id);
-    const routeOutcome = await draftCrew.routeChannelPost(
-      thread.id,
-      text,
-      attachmentIds.length > 0,
-      setError,
-    );
+    const routeOutcome = await draftCrew.routeChannelPost(thread.id, text, hasAttachments, setError);
     if (routeOutcome === "blocked") {
+      await api.deleteThread(thread.id).catch(() => undefined);
       return null;
     }
+    putThread(thread);
+    draftCrew.rememberForThread(thread.id);
     if (routeOutcome === "dispatched") {
-      return thread;
+      return { thread, preservedAttachments: hasAttachments };
     }
+    const attachmentIds = await uploadDraftAttachments(thread.id, files, snapShots);
     const run = await api.startRun(
       thread.id,
       text,
@@ -223,7 +209,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
       },
     );
     addPrompt(thread.id, { runId: run.id, text });
-    return thread;
+    return { thread, preservedAttachments: false };
   };
 
   /** A model picked in the composer or in the repository dialog: the same choice, so both show it. */
@@ -243,7 +229,8 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   const submitDraft = async (background: boolean) => {
     const text = prompt.trim();
     if (!text || busy || checkoutLoading || checkoutError || modelDefaults.loading || modelDefaults.error || !engine || untrusted()) return;
-    const preBlock = draftCrew.preLaunchBlockReason(text, files.length > 0 || snapShots.length > 0);
+    const hasAttachments = files.length > 0 || snapShots.length > 0;
+    const preBlock = draftCrew.preLaunchBlockReason(text, hasAttachments);
     if (preBlock) {
       setError(preBlock);
       return;
@@ -251,6 +238,12 @@ export function DraftView({ projectId }: { projectId: string | null }) {
     setBusy(true);
     setError(null);
     try {
+      const freshBlock = await draftCrew.preflightCheck(text, hasAttachments);
+      if (freshBlock) {
+        setError(freshBlock);
+        setBusy(false);
+        return;
+      }
       const purpose = worktree === null
         ? null
         : worktree === reused
@@ -258,17 +251,22 @@ export function DraftView({ projectId }: { projectId: string | null }) {
           : background
             ? uniquePurpose(worktree)
             : slugify(worktree) || uniquePurpose(text);
-      const thread = await launch({ engine: engine.id, model: pickedModel }, purpose, text);
-      if (!thread) {
+      const launched = await launch({ engine: engine.id, model: pickedModel }, purpose, text);
+      if (!launched) {
         setBusy(false);
         return;
       }
+      const { thread, preservedAttachments } = launched;
       setPrompt("");
-      setFiles([]);
-      setSnapShots([]);
+      if (preservedAttachments) {
+        useUi.getState().pushToast(DRAFT_DISPATCHED_ATTACHMENT_WARNING);
+      } else {
+        setFiles([]);
+        setSnapShots([]);
+      }
       recordUserPrompt();
       if (background) {
-        useUi.getState().pushToast(`Started ${thread.title}`);
+        if (!preservedAttachments) useUi.getState().pushToast(`Started ${thread.title}`);
       } else {
         setPrefs({ lastModel: { engine: engine.id, model: pickedModel, effort: pickedEffort } });
         adoptLayout(thread.id);
@@ -516,7 +514,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                         </dd>
                       </div>
                     ) : null}
-                    {engine ? <RepoStart project={project} engines={installed} engine={engine} model={pickedModel} access={access} onModel={pickModel} onAccess={pickAccess} /> : null}
+                    {engine ? <RepoStart project={project} engines={installed} engine={engine} model={pickedModel} access={access} crew={draftCrew} onModel={pickModel} onAccess={pickAccess} /> : null}
                   </dl>
                   ) : (
                     <span />

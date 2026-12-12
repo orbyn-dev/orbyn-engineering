@@ -86,6 +86,7 @@ export const prefsOf = (state: Prefs & { desktopPanelOpen?: boolean | null }): P
   crewNotifications: state.crewNotifications,
   crewNotificationTriggers: state.crewNotificationTriggers,
   botAnimations: state.botAnimations,
+  botAnimMode: state.botAnimMode,
   confirmUnpin: state.confirmUnpin,
   confirmArchive: state.confirmArchive,
   confirmDelete: state.confirmDelete,
@@ -278,6 +279,10 @@ export function savedPrefs(): Partial<Prefs> {
     sidebarWidthCustom: saved.sidebarWidthCustom === true,
     crewNotificationTriggers: cleanCrewNotificationTriggers(saved.crewNotificationTriggers),
     botAnimations: saved.botAnimations !== false,
+    botAnimMode:
+      saved.botAnimMode === "expressive" || saved.botAnimMode === "off"
+        ? saved.botAnimMode
+        : "subtle",
   };
 }
 

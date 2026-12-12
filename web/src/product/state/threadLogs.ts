@@ -1,7 +1,8 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { create } from "zustand";
 import type { ApiFailure } from "../../api/client";
 import { followThread, type StreamStatus } from "../../api/sse";
+import { resubscribeTopic } from "../../api/streamHub";
 import type { WireThreadEvent } from "../../api/types";
 import { applyEvents, emptyLog } from "../timeline/projection";
 import type { ThreadLog } from "../timeline/types";
@@ -120,9 +121,29 @@ function followLog(threadId: string): () => void {
   });
 }
 
-/** Keeps the visible thread following its log. The held log resumes by seq. */
-export function useThreadStream(threadId: string): void {
+/**
+ * Keeps the visible thread following its log. The held log resumes by seq.
+ * When the server already reports the thread idle (`activeRunId === null`) while the held
+ * log still has an unfinished run span (`endedAt === null`), request one catch-up replay
+ * from `lastSeq` so trailing tool results and `RUN_FINISHED` arrive promptly.
+ */
+export function useThreadStream(threadId: string, activeRunId?: string | null): void {
   useEffect(() => followLog(threadId), [threadId]);
+  const stream = useThreadLogs((state) => state.streams[threadId]?.status);
+  const log = useThreadLogs((state) => state.logs[threadId]);
+  const nudged = useRef(new Set<string>());
+  useEffect(() => {
+    if (activeRunId !== null || stream !== "live" || !log) return;
+    const openRuns = Object.entries(log.runs)
+      .filter(([, span]) => span.endedAt === null)
+      .map(([runId]) => runId)
+      .sort();
+    if (openRuns.length === 0) return;
+    const key = `${threadId}:${openRuns.join(",")}:${log.lastSeq}`;
+    if (nudged.current.has(key)) return;
+    nudged.current.add(key);
+    resubscribeTopic(`thread:${threadId}`);
+  }, [threadId, activeRunId, stream, log]);
 }
 
 /** How long a read started ahead of a click waits for the thread to open before it lets go. */

@@ -81,9 +81,10 @@ function defaultGlobalSettings(): CrewGlobalSettings {
 function defaultProjectProfile(projectId: string, settings: CrewGlobalSettings): ProjectCrewProfile {
   return {
     project_id: projectId,
-    state: "ready",
+    state: "unconfigured",
     stale_reasons: [],
     default_thread_mode: null,
+    work_mode: "isolated",
     roster: structuredClone(settings.default_roster),
     max_parallel_bots: settings.max_parallel_bots,
     turn_budget: settings.turn_budget,
@@ -245,12 +246,67 @@ export function createCrewChannelMock() {
           profiles.set(projectId, structuredClone(next));
           return { status: 200, body: structuredClone(next) };
         }
+        if (!isProbe && method === "DELETE") {
+          profiles.delete(projectId);
+          return { status: 200, body: structuredClone(defaultProjectProfile(projectId, settings)) };
+        }
       }
 
       const botsMatch = /^\/api\/crew\/threads\/([^/]+)\/bots$/.exec(path);
       if (botsMatch && method === "GET") {
         const threadId = decodeURIComponent(botsMatch[1] ?? "");
         return { status: 200, body: structuredClone(getThread(threadId)) };
+      }
+
+      const stopBotMatch = /^\/api\/crew\/threads\/([^/]+)\/bots\/([^/]+)\/stop$/.exec(path);
+      if (stopBotMatch && method === "POST") {
+        const threadId = decodeURIComponent(stopBotMatch[1] ?? "");
+        const botId = decodeURIComponent(stopBotMatch[2] ?? "");
+        const current = getThread(threadId);
+        const nextBots = current.bots.map((bot) =>
+          bot.bot_id.toLowerCase() === botId.toLowerCase()
+            ? {
+                ...bot,
+                state: bot.state === "executing" || bot.state === "acquiring" || bot.state === "compacting"
+                  ? ("paused" as const)
+                  : ("dormant" as const),
+                status_label: "Stopped",
+                queue_depth: bot.state === "queued" ? 0 : bot.queue_depth,
+                active_tool_calls: [],
+              }
+            : bot,
+        );
+        const updated: ThreadBotsResponse = {
+          thread_id: threadId,
+          state: current.state,
+          bots: nextBots,
+        };
+        threads.set(threadId, updated);
+        emit(threadId, updated.state, updated.bots);
+        return { status: 200, body: structuredClone(updated) };
+      }
+
+      const stopAllMatch = /^\/api\/crew\/threads\/([^/]+)\/stop-all$/.exec(path);
+      if (stopAllMatch && method === "POST") {
+        const threadId = decodeURIComponent(stopAllMatch[1] ?? "");
+        const current = getThread(threadId);
+        const nextBots = current.bots.map((bot) => ({
+          ...bot,
+          state: "dormant" as const,
+          status_label: "Idle",
+          active_task_id: null,
+          queue_depth: 0,
+          owned_paths: [],
+          active_tool_calls: [],
+        }));
+        const updated: ThreadBotsResponse = {
+          thread_id: threadId,
+          state: "idle",
+          bots: nextBots,
+        };
+        threads.set(threadId, updated);
+        emit(threadId, updated.state, updated.bots);
+        return { status: 200, body: structuredClone(updated) };
       }
 
       const postMatch = /^\/api\/crew\/threads\/([^/]+)\/channel\/post$/.exec(path);
@@ -261,7 +317,7 @@ export function createCrewChannelMock() {
         const current = getThread(threadId);
         const mode = req.mode ?? profile.default_thread_mode ?? settings.default_thread_mode;
 
-        if (mode === "team" && !req.run_solo_once && (profile.state === "unconfigured" || profile.state === "stale")) {
+        if (mode === "team" && !req.run_solo_once && profile.state !== "ready") {
           const decision: ThreadPostDecision = {
             thread_id: threadId,
             state: "setup_gate",

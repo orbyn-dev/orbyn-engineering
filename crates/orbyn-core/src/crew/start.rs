@@ -154,6 +154,10 @@ pub(super) enum Caller {
         task: Box<crate::store::CrewTask>,
         run: Box<crate::store::CrewRun>,
     },
+    /// A channel-delegated Crew bot thread (`crew_delegate` / `@Bot` session).
+    /// Treated as a worker (never `Caller::Lead`) so `StrictDepthOne` cannot be bypassed via
+    /// legacy `crew_start` / `crew_review` / `crew_merge_*` / `crew_route` tools.
+    ChannelBot,
 }
 
 /// Why a worker cannot start on a volume with `free` bytes: below the `floor_gb` floor it
@@ -188,21 +192,23 @@ pub(super) fn free_text(bytes: u64) -> String {
 }
 
 impl Core {
-    /// The caller is a worker when its thread works a Crew task.
+    /// The caller is a worker when its thread works a Crew task, or a channel bot when its thread
+    /// is owned by a channel-delegated Crew bot session. Neither is ever treated as `Caller::Lead`.
     pub(super) fn crew_caller(&self, binding: &McpBinding) -> Result<Caller, CrewError> {
-        Ok(
-            match self
-                .store
-                .crew_task_for_worker(&binding.scope.thread_id)
-                .map_err(internal)?
-            {
-                Some((task, run)) => Caller::Worker {
-                    task: Box::new(task),
-                    run: Box::new(run),
-                },
-                None => Caller::Lead,
-            },
-        )
+        if let Some((task, run)) = self
+            .store
+            .crew_task_for_worker(&binding.scope.thread_id)
+            .map_err(internal)?
+        {
+            return Ok(Caller::Worker {
+                task: Box::new(task),
+                run: Box::new(run),
+            });
+        }
+        if self.is_channel_bot_thread(&binding.scope.thread_id) {
+            return Ok(Caller::ChannelBot);
+        }
+        Ok(Caller::Lead)
     }
 
     /// `crew_start`. Only the lead starts a task (H3); a worker's call is `depth_exceeded`,
@@ -215,12 +221,21 @@ impl Core {
         if !self.crew_enabled() {
             return Err(CrewError::new(ErrorCode::UnknownTool, "crew_start"));
         }
-        if let Caller::Worker { task, .. } = self.crew_caller(binding)? {
-            return Err(if crate::crew::lifecycle::is_final(&task.state) {
-                CrewError::new(ErrorCode::RunEnded, "this run has ended")
-            } else {
-                CrewError::new(ErrorCode::DepthExceeded, "only the lead starts a task")
-            });
+        match self.crew_caller(binding)? {
+            Caller::Lead => {}
+            Caller::Worker { task, .. } => {
+                return Err(if crate::crew::lifecycle::is_final(&task.state) {
+                    CrewError::new(ErrorCode::RunEnded, "this run has ended")
+                } else {
+                    CrewError::new(ErrorCode::DepthExceeded, "only the lead starts a task")
+                });
+            }
+            Caller::ChannelBot => {
+                return Err(CrewError::new(
+                    ErrorCode::DepthExceeded,
+                    "StrictDepthOne: channel bots cannot call crew_start",
+                ));
+            }
         }
         let Some(fields) = args.as_object() else {
             return Err(invalid("arguments: an object"));
@@ -871,9 +886,7 @@ impl Core {
             worktree.is_some(),
             "a start whose decision names its own checkout makes one"
         );
-        let checkout = worktree
-            .as_ref()
-            .map(|worktree| worktree.worktree.path.as_str());
+        let wt_meta = worktree.as_ref().map(|w| &w.worktree);
         // The run records the worktree's own base, so the verifier reads the commit the worker
         // began at, and its own checkout, so it reads the files the worker wrote.
         let recorded_base = worktree
@@ -903,7 +916,7 @@ impl Core {
                 brief.id.as_str(),
                 recorded_base,
                 correction_subject,
-                checkout,
+                wt_meta,
             )
             .await
         {
@@ -1037,13 +1050,20 @@ impl Core {
         task_id: &str,
         base: Option<&str>,
         correction_subject: Option<&str>,
-        checkout: Option<&str>,
+        worktree: Option<&orbyn_contracts::Worktree>,
     ) -> Result<orbyn_contracts::Thread, CrewError> {
         let Some(subject) = correction_subject else {
-            return match checkout {
-                Some(checkout) => {
-                    self.attach_crew_worker_selected(lead_id, task, task_id, base, Some(checkout))
-                        .await
+            return match worktree {
+                Some(worktree) => {
+                    self.attach_crew_worker_selected(
+                        lead_id,
+                        task,
+                        task_id,
+                        base,
+                        Some(worktree.path.as_str()),
+                        Some(worktree),
+                    )
+                    .await
                 }
                 None => self.attach_crew_worker(lead_id, task, task_id, base).await,
             };
@@ -1051,8 +1071,15 @@ impl Core {
         let selected = self
             .correction_review_thread(&self.store.thread(lead_id).map_err(internal)?, subject)
             .await?;
-        self.attach_crew_worker_selected(lead_id, task, task_id, base, Some(&selected.cwd))
-            .await
+        self.attach_crew_worker_selected(
+            lead_id,
+            task,
+            task_id,
+            base,
+            Some(&selected.cwd),
+            selected.worktree.as_ref(),
+        )
+        .await
     }
 
     /// Makes the worker's thread, records it on the task and starts it. A task that ended while this ran (a person's cancel) gets no
@@ -1065,7 +1092,7 @@ impl Core {
         task_id: &str,
         base: Option<&str>,
     ) -> Result<orbyn_contracts::Thread, CrewError> {
-        self.attach_crew_worker_selected(lead_id, task, task_id, base, None)
+        self.attach_crew_worker_selected(lead_id, task, task_id, base, None, None)
             .await
     }
 
@@ -1076,6 +1103,7 @@ impl Core {
         task_id: &str,
         base: Option<&str>,
         checkout: Option<&str>,
+        worktree: Option<&orbyn_contracts::Worktree>,
     ) -> Result<orbyn_contracts::Thread, CrewError> {
         let before_start = |child: &orbyn_contracts::Thread| {
             let recorded = self
@@ -1088,11 +1116,14 @@ impl Core {
             }
             recorded
         };
-        let thread = match checkout {
-            Some(checkout) => {
+        let thread = match (worktree, checkout) {
+            (Some(worktree), _) => {
+                self.delegate_then_in_worktree(lead_id, task, "crew", worktree, before_start)
+            }
+            (None, Some(checkout)) => {
                 self.delegate_then_in_checkout(lead_id, task, "crew", checkout, before_start)
             }
-            None => self.delegate_then(lead_id, task, "crew", before_start),
+            (None, None) => self.delegate_then(lead_id, task, "crew", before_start),
         }
         .map_err(|e| CrewError::new(ErrorCode::InvalidObject, e.public_message()))?;
         if let Err(error) = self.store.move_crew_task(task_id, "running", None) {

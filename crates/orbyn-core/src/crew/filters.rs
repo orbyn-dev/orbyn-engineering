@@ -222,6 +222,14 @@ pub fn screen<'a>(
                 format!("{name}'s installed version is known to be broken: {note}"),
             ));
         }
+        Some(Unavailable::StartFailed(message) | Unavailable::Problem(message)) => {
+            let note: String = message.chars().take(300).collect();
+            return Err(rejection(
+                view,
+                RejectionWhy::CompatibilityBroken,
+                format!("{name} could not start: {note}"),
+            ));
+        }
     }
     if want.writes {
         match facts.write_block() {

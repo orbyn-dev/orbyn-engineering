@@ -14,13 +14,14 @@ export function ThreadBotStrip({
   onSelectBot: (botId: string | null) => void;
 }) {
   const animated = useCrewProfiles((state) => state.global.botAnimations !== "off");
-  if (bots.length === 0) return null;
+  const delegated = bots.filter((bot) => bot.bot_id.trim().toLowerCase() !== "chief");
+  if (delegated.length === 0) return null;
 
   return (
     <div className="crew-strip" role="group" aria-label="Active bots">
-      {bots.map((bot) => {
+      {delegated.map((bot) => {
         const role = botFaceRoleOf(bot.role, bot.bot_id);
-        const state = botFaceStateOf(bot.state);
+        const state = botFaceStateOf(bot);
         const statusLabel = botStatusLabelOf(bot);
         const selected = selectedBotId === bot.bot_id;
         return (
@@ -34,8 +35,8 @@ export function ThreadBotStrip({
             data-bot-strip-id={bot.bot_id}
             onClick={() => onSelectBot(selected ? null : bot.bot_id)}
           >
-            <span className={botBadgeClassOf(role, bot.state)} aria-hidden="true" />
-            <BotFace role={role} state={state} size={28} halo animated={animated} />
+            <span className={botBadgeClassOf(role, bot)} aria-hidden="true" />
+            <BotFace role={role} state={state} size={28} halo animated={animated} phaseSeed={bot.bot_id} />
           </button>
         );
       })}

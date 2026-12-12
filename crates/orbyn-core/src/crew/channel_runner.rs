@@ -13,26 +13,39 @@ use std::sync::Arc;
 
 use orbyn_contracts::{
     AgUiEvent, BotSessionState, CREW_MAX_DEPTH, CrewBotConfig, CrewBotRole, CrewGlobalSettings,
-    CrewThreadMode, DelegateTask, DelegationOrigin, EngineStatus, ModelSelection, PermissionMode,
-    ProjectCrewProfile, ProjectCrewProfileState, RunState, Thread, ThreadUsage, UpdateThread,
+    CrewThreadMode, DelegateTask, DelegationOrigin, EngineStartIssueKind, EngineStatus,
+    ModelSelection, PermissionMode, ProjectCrewProfile, ProjectCrewProfileState, RunState, Thread,
+    ThreadBotsResponse, ThreadChannelState, ThreadUsage, UpdateThread,
 };
 use serde_json::{Value, json};
 
-use super::channel_wake::{BotWakeOutcome, ChannelWakeCoordinator, DEFAULT_MAX_CONSECUTIVE_WAKES};
+use super::channel_router::{ReviewVerdict, bot_matches_identifier};
+use super::channel_wake::{
+    BotWakeOutcome, ChannelWakeCoordinator, DEFAULT_MAX_CONSECUTIVE_WAKES, WakeTransition,
+    load_wake_coordinator, save_wake_snapshot,
+};
 use super::guard::{redact, refuse_secret};
 use super::profile::{
-    ProjectCrewStore, ResolvedBotModel, bot_effort_wire, custom_models_for_engine,
-    resolve_bot_model,
+    ProjectCrewStore, ResolvedBotModel, ReviewerSetupError, bot_effort_wire,
+    custom_models_for_engine, resolve_bot_model,
 };
 use super::tool::invalid;
-use crate::agents::driver::EngineDriver;
+use crate::agents::driver::{EngineDriver, diagnostics};
+use crate::agents::engines::start_issue;
 use crate::agents::permission_modes::{effective, never_asks};
 use crate::agents::provider_facts::{ProviderFacts, Unavailable};
 use crate::agents::selection::is_default_model_sentinel;
 use crate::app::Core;
-use crate::error::Result as CoreResult;
+use crate::error::{CoreError, Result as CoreResult};
+use crate::store::Store;
 use crate::tools::mcp::McpBinding;
 use crate::util::new_id;
+
+/// True when `bot` represents the parent Chief of Staff coordinator entry stored in `roster`
+/// for settings/model configuration rather than a spawnable specialist worker bot.
+pub(crate) fn is_chief_bot(bot: &CrewBotConfig) -> bool {
+    bot.id.eq_ignore_ascii_case("chief")
+}
 
 /// Live state for one currently executing channel-delegated Crew bot run.
 #[derive(Clone, Debug)]
@@ -42,16 +55,21 @@ pub(crate) struct ActiveChannelBotRun {
     pub bot_id: String,
     pub bot_name: String,
     pub role: CrewBotRole,
+    pub worktree_isolated: bool,
     pub task_id: String,
     pub depth: u8,
-    #[allow(dead_code)]
     pub origin: DelegationOrigin,
     #[allow(dead_code)]
     pub batch_run_id: Option<String>,
+    /// Calling `depth = 0` Task Lead bot's child thread ID when `origin` is `DelegationOrigin::Bot`.
+    pub caller_thread_id: Option<String>,
     pub worktree: Option<String>,
-    #[allow(dead_code)]
     pub owned_paths: Vec<String>,
     pub waiting_approval: bool,
+    pub turn_budget: u32,
+    pub turns_used: u32,
+    pub step_count: u32,
+    pub turn_budget_hit: bool,
 }
 
 /// Tracks active child bot runs and persistent `(parent_thread_id, bot_id) -> child_thread_id`
@@ -60,7 +78,35 @@ pub(crate) struct ActiveChannelBotRun {
 pub(crate) struct ChannelRunRegistry {
     pub active_by_child: HashMap<String, ActiveChannelBotRun>,
     pub persistent_child: HashMap<(String, String), String>,
+    /// Explicit optional `target_repo` slug per queued `task_id` supplied to `crew_delegate`.
+    pub task_target_repo: HashMap<String, String>,
+    /// Calling Task Lead bot's child thread ID per queued `depth = 1` helper `task_id`.
+    pub helper_caller_by_task: HashMap<String, String>,
+    /// Last effective `owned_paths` lease applied to a persistent child bot thread.
+    pub last_owned_paths_by_child: HashMap<String, Vec<String>>,
+    /// Distinct files provisionally/actually edited per Team-mode Chief-of-Staff `run_id`
+    /// (`normalized_path -> active_reservation_count`).
+    pub cos_edited_files: HashMap<String, HashMap<String, usize>>,
     pub wake: ChannelWakeCoordinator,
+}
+
+impl ChannelRunRegistry {
+    pub(crate) fn load(store: &Store) -> Self {
+        Self {
+            wake: load_wake_coordinator(store),
+            ..Default::default()
+        }
+    }
+}
+
+/// Returns true for strictly read-only Crew bot roles that must never modify repository files.
+pub(crate) fn is_read_only_bot_role(role: CrewBotRole) -> bool {
+    matches!(role, CrewBotRole::Reviewer | CrewBotRole::Researcher)
+}
+
+/// Returns true when a configured roster bot can take delegated code-writing work.
+pub(crate) fn is_writer_bot_config(bot: &CrewBotConfig) -> bool {
+    !is_read_only_bot_role(bot.role) && (bot.role == CrewBotRole::Builder || bot.worktree_isolated)
 }
 
 /// Computes the child bot thread's effective [`PermissionMode`] from its parent thread's
@@ -85,6 +131,8 @@ fn unavailable_reason(reason: &Unavailable) -> String {
         Unavailable::SignedOut => "signed out".to_owned(),
         Unavailable::SignInUnconfirmed => "sign-in unconfirmed".to_owned(),
         Unavailable::Broken(note) => format!("incompatible version: {note}"),
+        Unavailable::StartFailed(note) => format!("launch failed: {note}"),
+        Unavailable::Problem(note) => format!("provider problem: {note}"),
     }
 }
 
@@ -146,16 +194,60 @@ fn build_worker_prompt(bot: &CrewBotConfig, task_id: &str, depth: u8, prompt: &s
     )
 }
 
+fn parse_review_verdict(summary: Option<&str>) -> ReviewVerdict {
+    let Some(text) = summary else {
+        return ReviewVerdict::Approve;
+    };
+    for line in text.lines() {
+        let upper = line.trim().to_ascii_uppercase();
+        if upper.is_empty() {
+            continue;
+        }
+        let negated = upper.contains("NO CHANGES REQUESTED")
+            || upper.contains("NO REQUEST_CHANGES")
+            || upper.contains("0 CHANGES REQUESTED")
+            || upper.contains("WITHOUT REQUEST_CHANGES");
+        if negated {
+            continue;
+        }
+        if upper.contains("REQUEST_CHANGES")
+            || upper.contains("CHANGES_REQUESTED")
+            || upper.contains("VERDICT: REQUEST CHANGES")
+            || upper.contains("VERDICT: CHANGES REQUESTED")
+            || upper.contains("VERDICT: REJECT")
+        {
+            return ReviewVerdict::RequestChanges;
+        }
+    }
+    ReviewVerdict::Approve
+}
+
+fn is_persisted_crew_child_thread(thread: &Thread) -> bool {
+    thread
+        .lifecycle
+        .as_ref()
+        .is_some_and(|l| l.relation.as_deref() == Some("subagent"))
+        && thread.title.to_ascii_lowercase().starts_with("crew @")
+}
+
 impl Core {
     /// Returns true when `thread_id` is an active or persistent child thread owned by a
-    /// channel-delegated Crew bot.
+    /// channel-delegated Crew bot (including persisted `"Crew @<id>"` subagent rows after restart).
     pub(crate) fn is_channel_bot_thread(&self, thread_id: &str) -> bool {
-        let reg = self
-            .crew_channel_runs
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        reg.active_by_child.contains_key(thread_id)
-            || reg.persistent_child.values().any(|id| id == thread_id)
+        let in_memory = {
+            let reg = self
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            reg.active_by_child.contains_key(thread_id)
+                || reg.persistent_child.values().any(|id| id == thread_id)
+        };
+        in_memory
+            || self
+                .store
+                .thread(thread_id)
+                .ok()
+                .is_some_and(|t| is_persisted_crew_child_thread(&t))
     }
 
     /// Returns true when `thread_id` is a Crew worker thread (either a channel-delegated bot
@@ -250,9 +342,19 @@ impl Core {
             reg.active_by_child
                 .iter()
                 .find_map(|(child_thread_id, run)| {
+                    let target_compact: String = target_bot
+                        .split_whitespace()
+                        .collect::<String>()
+                        .to_ascii_lowercase();
+                    let name_compact: String = run
+                        .bot_name
+                        .split_whitespace()
+                        .collect::<String>()
+                        .to_ascii_lowercase();
                     if run.parent_thread_id == parent_thread_id
                         && (run.bot_id.eq_ignore_ascii_case(target_bot)
-                            || run.bot_name.eq_ignore_ascii_case(target_bot))
+                            || run.bot_name.eq_ignore_ascii_case(target_bot)
+                            || (!target_compact.is_empty() && name_compact == target_compact))
                     {
                         Some((child_thread_id.clone(), run.bot_id.clone()))
                     } else {
@@ -294,8 +396,10 @@ impl Core {
                         .map(|((parent, _), _)| parent.clone())
                 })
         };
+        let thread_id = parent_id.as_deref().unwrap_or(thread_id);
         self.crew_channels
-            .thread_mode(parent_id.as_deref().unwrap_or(thread_id))
+            .thread_mode(thread_id)
+            .or_else(|| self.store.crew_thread_mode(thread_id).ok().flatten())
             .or(profile.default_thread_mode)
             .unwrap_or(global.default_thread_mode)
     }
@@ -327,7 +431,67 @@ impl Core {
             return false;
         };
         self.ready_team_profile_for_thread(&thread)
-            .is_some_and(|p| p.roster.iter().any(|b| b.enabled))
+            .is_some_and(|p| p.roster.iter().any(|b| b.enabled && !is_chief_bot(b)))
+    }
+
+    /// Returns true when `thread` is a Team-mode Project Crew channel parent thread (either
+    /// backed by a Ready Team profile or carrying delegated channel bots), so internal
+    /// `crew_note` auto-wake runs on it are judged by work rather than failing as "No reply".
+    pub(crate) fn is_crew_channel_parent_thread(&self, thread: &Thread) -> bool {
+        self.ready_team_profile_for_thread(thread).is_some()
+            || !self.crew_channels.thread_bots(&thread.id).bots.is_empty()
+    }
+
+    /// Returns the enabled specialist writer bot IDs when `thread` is a Ready Team-mode
+    /// Chief-of-Staff parent thread with at least one enabled writer/builder Crew bot.
+    /// Returns `None` for Solo mode, non-Ready profiles, subagent/worker/channel-bot threads,
+    /// or rosters without an enabled writer bot (escape hatches so users are never deadlocked).
+    pub(crate) fn chief_of_staff_writer_bots(&self, thread: &Thread) -> Option<Vec<String>> {
+        if !self.crew_enabled() {
+            return None;
+        }
+        if thread
+            .lifecycle
+            .as_ref()
+            .is_some_and(|l| l.relation.as_deref() == Some("subagent"))
+            || self.is_crew_worker_thread(&thread.id)
+            || self.is_channel_bot_thread(&thread.id)
+        {
+            return None;
+        }
+        let profile = self.ready_team_profile_for_thread(thread)?;
+        let writers: Vec<String> = profile
+            .roster
+            .iter()
+            .filter(|b| b.enabled && is_writer_bot_config(b))
+            .map(|b| b.id.clone())
+            .collect();
+        (!writers.is_empty()).then_some(writers)
+    }
+
+    /// Returns the Crew MCP tool specs visible in `tools/list` for `thread_id`.
+    /// Channel-delegated bots never see legacy lead-only `crew_start` / `crew_route` /
+    /// `crew_review` / `crew_merge_*` tools; `depth = 0` Task Leads see only `crew_delegate`,
+    /// and `depth >= 1` helpers see no Crew delegation tools at all (`StrictDepthOne`).
+    pub(crate) fn crew_tool_specs_for_thread(&self, thread_id: &str) -> Vec<Value> {
+        if self.is_channel_bot_thread(thread_id) {
+            let can_delegate_helper = {
+                let reg = self
+                    .crew_channel_runs
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                reg.active_by_child
+                    .get(thread_id)
+                    .is_some_and(|run| run.depth < CREW_MAX_DEPTH)
+            };
+            return if can_delegate_helper {
+                vec![super::delegate_tool_spec()]
+            } else {
+                Vec::new()
+            };
+        }
+        let include_legacy_route = !self.should_hide_legacy_crew_route(thread_id);
+        super::tool_specs_for_thread(include_legacy_route)
     }
 
     /// Returns the `<chief_of_staff_coordinator>` context block for a Team-mode parent thread
@@ -365,13 +529,20 @@ impl Core {
              `tools.orbyn_engineering.crew_delegate`).\n\
              - Do **NOT** call legacy `crew_route` (or `crew_start`) for Project Crew bots — dispatch directly \
              via `crew_delegate(bot=\"<bot_id>\", prompt=\"...\")`.\n\
+             - **Auto-wake (do NOT poll):** After calling `crew_delegate`, briefly tell the user what you \
+             delegated and **end your turn immediately**. Do **NOT** poll or block with `orbyn_thread_wait`, \
+             `sleep`, or repeated status reads — Orbyn automatically wakes you in a follow-up turn with a \
+             consolidated `<crew-bot-results>` summary once every bot delegated in this turn settles.\n\
              Constraints: `StrictDepthOne` (`max_depth = 1`) and `NoSilentModelSwap` (configured \
              bot providers/models are never silently substituted).\n\n\
              Enabled Crew Bots (call `crew_delegate` with `bot` set to `<bot_id>`):\n",
         );
 
-        let enabled_bots: Vec<&CrewBotConfig> =
-            profile.roster.iter().filter(|b| b.enabled).collect();
+        let enabled_bots: Vec<&CrewBotConfig> = profile
+            .roster
+            .iter()
+            .filter(|b| b.enabled && !is_chief_bot(b))
+            .collect();
         if enabled_bots.is_empty() {
             text.push_str("- (none)\n");
         } else {
@@ -395,6 +566,21 @@ impl Core {
             }
         }
 
+        let channel = self.crew_channels.thread_bots(&thread.id);
+        if channel.state == ThreadChannelState::Reviewing {
+            let reviewer_hint = profile
+                .roster
+                .iter()
+                .find(|b| b.enabled && b.role == CrewBotRole::Reviewer)
+                .map(|b| format!("`@{}` ({})", b.id, b.name))
+                .unwrap_or_else(|| "an independent Reviewer bot".to_owned());
+            text.push_str(&format!(
+                "\nIndependentReviewGate (state=reviewing): substantial Builder work is awaiting \
+                 independent review by {reviewer_hint} before closing. Delegate review via \
+                 `crew_delegate` rather than closing unreviewed.\n"
+            ));
+        }
+
         let active = self.crew_channels.active_bots(&thread.id);
         if !active.is_empty() {
             text.push_str("\nActive delegated bots (do NOT duplicate their active work inline):\n");
@@ -409,6 +595,164 @@ impl Core {
 
         text.push_str("</chief_of_staff_coordinator>");
         Some(text)
+    }
+
+    /// Returns the project's configured Chief of Staff model/effort selection when Crew Team mode
+    /// is Ready and the Chief entry targets `engine`, so newly created parent threads honor the
+    /// Chief of Staff roster configuration without silently swapping providers.
+    pub(crate) fn chief_default_selection(
+        &self,
+        project_id: &str,
+        engine: &str,
+    ) -> Option<ModelSelection> {
+        if !self.crew_enabled() {
+            return None;
+        }
+        let crew_store = ProjectCrewStore::new(self.store.clone());
+        let profile = crew_store.profile(project_id).ok()?;
+        let effective_mode = profile.default_thread_mode.unwrap_or_else(|| {
+            crew_store
+                .global_settings()
+                .map(|g| g.default_thread_mode)
+                .unwrap_or(CrewThreadMode::Team)
+        });
+        if profile.state != ProjectCrewProfileState::Ready || effective_mode != CrewThreadMode::Team
+        {
+            return None;
+        }
+        let chief = profile
+            .roster
+            .iter()
+            .find(|b| b.enabled && is_chief_bot(b))?;
+        if !chief.provider.eq_ignore_ascii_case(engine) {
+            return None;
+        }
+        let model = (!chief.model.trim().is_empty() && !is_default_model_sentinel(&chief.model))
+            .then(|| chief.model.clone());
+        let effort = bot_effort_wire(chief.effort).map(str::to_owned);
+        if model.is_none() && effort.is_none() {
+            return None;
+        }
+        Some(ModelSelection {
+            model,
+            effort,
+            options: Default::default(),
+        })
+    }
+
+    /// Retires all Crew channel bot sessions belonging to `thread_id` (Region D
+    /// `Dormant -> Retired`) when the thread is archived or deleted, and removes unshared
+    /// bot worktrees when `profile.cleanup_worktrees` is enabled.
+    pub(crate) fn retire_crew_channel_thread(&self, thread_id: &str, project_id: &str) {
+        let retired = self.crew_channels.retire_thread(thread_id);
+        let active_children: Vec<String> = {
+            let mut reg = self
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut children = Vec::new();
+            reg.active_by_child.retain(|child_id, entry| {
+                if entry.parent_thread_id == thread_id {
+                    children.push(child_id.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+            reg.persistent_child
+                .retain(|(parent, _), _| parent != thread_id);
+            reg.wake.clear_thread(thread_id);
+            children
+        };
+        for child_id in active_children {
+            if let Ok(stale_queued) = self.store.list_queue(&child_id) {
+                for queued in stale_queued {
+                    let _ = self.store.remove_queued(&queued.id);
+                }
+            }
+            if let Ok(Some(run)) = self.store.thread(&child_id).map(|t| t.active_run) {
+                let _ = self.runs.cancel(&run.id);
+            }
+        }
+        let cleanup = ProjectCrewStore::new(self.store.clone())
+            .profile(project_id)
+            .ok()
+            .is_some_and(|p| p.cleanup_worktrees);
+        if !cleanup || retired.is_empty() {
+            return;
+        }
+        let project_root = self
+            .store
+            .project(project_id)
+            .ok()
+            .map(|p| std::path::PathBuf::from(p.path))
+            .map(|p| crate::util::canonicalize(&p).unwrap_or(p));
+        let live_threads = self
+            .store
+            .list_threads(Some(project_id), false)
+            .unwrap_or_default();
+        let live_ids: BTreeSet<&str> = live_threads
+            .iter()
+            .filter(|t| t.id != thread_id)
+            .map(|t| t.id.as_str())
+            .collect();
+        let active_cwds: BTreeSet<std::path::PathBuf> = live_threads
+            .iter()
+            .filter(|t| {
+                t.id != thread_id
+                    && t.lifecycle
+                        .as_ref()
+                        .and_then(|l| l.parent_thread_id.as_deref())
+                        .is_none_or(|parent| parent != thread_id && live_ids.contains(parent))
+            })
+            .map(|t| {
+                let p = std::path::PathBuf::from(&t.cwd);
+                crate::util::canonicalize(&p).unwrap_or(p)
+            })
+            .collect();
+        let mut to_remove: Vec<std::path::PathBuf> = Vec::new();
+        for (_, worktree) in retired {
+            let Some(path) = worktree else {
+                continue;
+            };
+            let wt = std::path::PathBuf::from(&path);
+            let wt_key = crate::util::canonicalize(&wt).unwrap_or_else(|_| wt.clone());
+            if active_cwds.contains(&wt_key) {
+                continue;
+            }
+            if project_root.as_ref().is_some_and(|root| root == &wt_key) {
+                continue;
+            }
+            if !to_remove.contains(&wt_key) {
+                to_remove.push(wt_key);
+            }
+        }
+        if to_remove.is_empty() {
+            return;
+        }
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                for wt in to_remove {
+                    if !wt.exists() {
+                        continue;
+                    }
+                    let Ok(primary) = crate::source_control::git::primary_checkout(&wt).await
+                    else {
+                        continue;
+                    };
+                    let wt_canon = crate::util::canonicalize(&wt).unwrap_or_else(|_| wt.clone());
+                    if primary == wt_canon {
+                        continue;
+                    }
+                    let target = wt_canon.to_string_lossy().into_owned();
+                    let _ = crate::source_control::git::git(
+                        &primary,
+                        &["worktree", "remove", "--", &target],
+                    )
+                    .await;
+                }
+            });
+        }
     }
 
     /// Spawns a background drain pass for `project_id`.
@@ -467,6 +811,40 @@ impl Core {
             return;
         };
 
+        // Region A / NoSilentModelSwap gate: never execute queued bots on a non-Ready (Stale,
+        // Unconfigured, Probing, or Proposed) profile. Fail queued items cleanly with explicit
+        // stale reasons so nothing launches on a broken provider or hangs silently.
+        if profile.state != ProjectCrewProfileState::Ready {
+            let detail = if profile.stale_reasons.is_empty() {
+                format!("state is {:?}", profile.state)
+            } else {
+                profile.stale_reasons.join("; ")
+            };
+            let reason = format!(
+                "NoSilentModelSwap: Project Crew profile is {:?} ({detail}); open Project Crew Setup to confirm or reconnect providers.",
+                profile.state
+            );
+            for (thread_id, bot_id) in candidates {
+                let Ok(acq_snap) = self.crew_bot_drain.try_acquire(
+                    &thread_id,
+                    &bot_id,
+                    profile.max_parallel_bots.max(1),
+                ) else {
+                    continue;
+                };
+                self.crew_channels
+                    .sync_bot_acquiring(&thread_id, &bot_id, &acq_snap);
+                let task_id = self
+                    .crew_bot_drain
+                    .peek_active_item(&thread_id, &bot_id)
+                    .map(|item| item.task_id)
+                    .unwrap_or_else(|| "unknown".to_owned());
+                let bot_cfg = profile.roster.iter().find(|b| b.id == bot_id);
+                self.fail_acquiring(&thread_id, project_id, &bot_id, &task_id, bot_cfg, &reason);
+            }
+            return;
+        }
+
         for (thread_id, bot_id) in candidates {
             let acq_snap = match self.crew_bot_drain.try_acquire(
                 &thread_id,
@@ -510,7 +888,11 @@ impl Core {
                 continue;
             }
 
-            let Some(bot_cfg) = profile.roster.iter().find(|b| b.id == bot_id && b.enabled) else {
+            let Some(bot_cfg) = profile
+                .roster
+                .iter()
+                .find(|b| b.id == bot_id && b.enabled && !is_chief_bot(b))
+            else {
                 self.fail_acquiring(
                     &thread_id,
                     project_id,
@@ -614,11 +996,30 @@ impl Core {
                 }
             }
 
+            let (target_repo, caller_thread_id) = {
+                let reg = self
+                    .crew_channel_runs
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                (
+                    reg.task_target_repo.get(&item.task_id).cloned(),
+                    reg.helper_caller_by_task.get(&item.task_id).cloned(),
+                )
+            };
+
             let mut worktree_path = item.worktree_path.clone();
+            let mut bot_worktree: Option<orbyn_contracts::Worktree> = None;
+            let mut target_checkout: Option<String> = None;
             let mut effective_owned_paths = item.owned_paths.clone();
             if bot_cfg.worktree_isolated && self.config.crew_writer_worktrees {
                 match self
-                    .crew_bot_worktree(project_id, &bot_cfg.id, &item.owned_paths)
+                    .crew_bot_worktree(
+                        project_id,
+                        &thread_id,
+                        &bot_cfg.id,
+                        &item.owned_paths,
+                        target_repo.as_deref(),
+                    )
                     .await
                 {
                     Ok(Some((wt, scoped_paths))) => {
@@ -637,7 +1038,8 @@ impl Core {
                             );
                             continue;
                         }
-                        worktree_path = Some(wt.path);
+                        worktree_path = Some(wt.path.clone());
+                        bot_worktree = Some(wt);
                         effective_owned_paths = scoped_paths;
                     }
                     Ok(None) => {}
@@ -653,6 +1055,76 @@ impl Core {
                         continue;
                     }
                 }
+            } else if let Some(ref explicit_repo) = target_repo {
+                match self
+                    .resolve_verified_nested_target_repo(
+                        project_id,
+                        explicit_repo,
+                        &item.owned_paths,
+                    )
+                    .await
+                {
+                    Ok((nested, scoped_paths)) => {
+                        target_checkout = Some(nested.to_string_lossy().into_owned());
+                        effective_owned_paths = scoped_paths;
+                    }
+                    Err(msg) => {
+                        self.fail_acquiring(
+                            &thread_id,
+                            project_id,
+                            &bot_id,
+                            &item.task_id,
+                            Some(bot_cfg),
+                            &msg,
+                        );
+                        continue;
+                    }
+                }
+            }
+
+            // Region C: enforce per-task `turn_budget` (`TurnBudgetHit -> Stopped/Paused`).
+            let prior_turns = self
+                .crew_channels
+                .task_turns_used(&thread_id, &item.task_id);
+            if profile.turn_budget > 0 && prior_turns >= profile.turn_budget {
+                let budget_msg = format!(
+                    "Turn budget ({}) reached for task '{}'. Reply \"continue\" to grant another turn window and resume.",
+                    profile.turn_budget, item.task_id
+                );
+                let _ = self.crew_channels.pause_bot_task(
+                    &thread_id,
+                    &bot_id,
+                    &item.task_id,
+                    "Stopped · turn budget".to_owned(),
+                    None,
+                    Some(budget_msg.clone()),
+                );
+                self.post_bot_outcome_to_parent(
+                    &thread_id,
+                    &bot_id,
+                    &bot_cfg.name,
+                    bot_cfg.role,
+                    &item.task_id,
+                    None,
+                    worktree_path.as_deref(),
+                    "Stopped",
+                    None,
+                    Some(&budget_msg),
+                    None,
+                );
+                self.record_cos_wake_outcome(
+                    &thread_id,
+                    project_id,
+                    BotWakeOutcome {
+                        bot_id: bot_id.clone(),
+                        bot_name: bot_cfg.name.clone(),
+                        task_id: item.task_id.clone(),
+                        status: "Stopped".to_owned(),
+                        summary: None,
+                        error: Some(budget_msg),
+                    },
+                );
+                continue;
             }
 
             let exec_snap = match self.crew_bot_drain.grant_execution(&thread_id, &bot_id) {
@@ -665,6 +1137,18 @@ impl Core {
                     continue;
                 }
             };
+            {
+                let mut reg = self
+                    .crew_channel_runs
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                reg.task_target_repo.remove(&item.task_id);
+                reg.helper_caller_by_task.remove(&item.task_id);
+            }
+
+            let turns_used = self
+                .crew_channels
+                .record_task_turn_started(&thread_id, &item.task_id);
 
             let wanted = ModelSelection {
                 model: resolved_model.clone(),
@@ -680,6 +1164,7 @@ impl Core {
             );
             let expected_cwd = worktree_path
                 .as_deref()
+                .or(target_checkout.as_deref())
                 .unwrap_or(&parent_thread.cwd)
                 .to_owned();
 
@@ -689,13 +1174,19 @@ impl Core {
                 bot_id: bot_id.clone(),
                 bot_name: bot_cfg.name.clone(),
                 role: bot_cfg.role,
+                worktree_isolated: bot_cfg.worktree_isolated,
                 task_id: item.task_id.clone(),
                 depth: item.depth,
                 origin: item.origin.clone(),
                 batch_run_id: item.batch_run_id.clone(),
+                caller_thread_id,
                 worktree: worktree_path.clone(),
                 owned_paths: effective_owned_paths.clone(),
                 waiting_approval: false,
+                turn_budget: profile.turn_budget,
+                turns_used,
+                step_count: 0,
+                turn_budget_hit: false,
             };
 
             let reusable_child =
@@ -725,6 +1216,20 @@ impl Core {
                 };
                 match prep {
                     Ok(()) => {
+                        // Drop any leftover/held queued prompts and reset the provider session
+                        // after a failed/cancelled turn so a retried or newly delegated task is
+                        // never concatenated with an unanswered prior prompt.
+                        if let Ok(stale_queued) = self.store.list_queue(&child_id) {
+                            for queued in stale_queued {
+                                let _ = self.store.remove_queued(&queued.id);
+                            }
+                        }
+                        if matches!(
+                            child_thread.last_run_state,
+                            Some(RunState::Failed | RunState::Cancelled | RunState::Interrupted)
+                        ) {
+                            let _ = self.store.clear_engine_session(&child_id);
+                        }
                         {
                             let mut reg = self
                                 .crew_channel_runs
@@ -732,6 +1237,8 @@ impl Core {
                                 .unwrap_or_else(std::sync::PoisonError::into_inner);
                             reg.active_by_child
                                 .insert(child_id.clone(), active_entry.clone());
+                            reg.last_owned_paths_by_child
+                                .insert(child_id.clone(), effective_owned_paths.clone());
                         }
                         self.crew_channels.sync_bot_executing(
                             &thread_id,
@@ -792,6 +1299,8 @@ impl Core {
                             .unwrap_or_else(std::sync::PoisonError::into_inner);
                         reg.active_by_child
                             .insert(child.id.clone(), active_entry.clone());
+                        reg.last_owned_paths_by_child
+                            .insert(child.id.clone(), effective_owned_paths.clone());
                     }
                     self.crew_channels.sync_bot_executing(
                         &thread_id,
@@ -803,15 +1312,27 @@ impl Core {
                     );
                     Ok(())
                 };
-                let created = match worktree_path.as_deref() {
-                    Some(checkout) => self.delegate_then_in_checkout(
+                let created = match (
+                    bot_worktree.as_ref(),
+                    worktree_path.as_deref().or(target_checkout.as_deref()),
+                ) {
+                    (Some(wt), _) => self.delegate_then_in_worktree(
+                        &thread_id,
+                        &delegate_task,
+                        "crew",
+                        wt,
+                        before_start,
+                    ),
+                    (None, Some(checkout)) => self.delegate_then_in_checkout(
                         &thread_id,
                         &delegate_task,
                         "crew",
                         checkout,
                         before_start,
                     ),
-                    None => self.delegate_then(&thread_id, &delegate_task, "crew", before_start),
+                    (None, None) => {
+                        self.delegate_then(&thread_id, &delegate_task, "crew", before_start)
+                    }
                 };
                 match created {
                     Ok(child) => {
@@ -837,10 +1358,14 @@ impl Core {
             if let Err(err) = start_result {
                 let scrubbed = redact(&err.public_message());
                 let mut should_rekick = false;
-                if let Ok(snap) = self
-                    .crew_bot_drain
-                    .settle_interrupted_turn(&thread_id, &bot_id, true)
-                {
+                let failed_snap =
+                    self.crew_bot_drain
+                        .fail_turn(&thread_id, &bot_id)
+                        .or_else(|_| {
+                            self.crew_bot_drain
+                                .settle_interrupted_turn(&thread_id, &bot_id, true)
+                        });
+                if let Ok(snap) = failed_snap {
                     should_rekick = snap.state == BotSessionState::Queued
                         || !self
                             .crew_bot_drain
@@ -855,8 +1380,15 @@ impl Core {
                         Some(scrubbed.clone()),
                     );
                 }
-                self.post_bot_outcome_to_parent(
+                self.crew_channels
+                    .mark_task_failed(&thread_id, &item.task_id);
+                let outcome_target = self.resolve_bot_outcome_target(
                     &thread_id,
+                    &item.origin,
+                    active_entry.caller_thread_id.as_deref(),
+                );
+                self.post_bot_outcome_to_parent(
+                    &outcome_target,
                     &bot_id,
                     &bot_cfg.name,
                     bot_cfg.role,
@@ -866,9 +1398,10 @@ impl Core {
                     "Failed",
                     None,
                     Some(&scrubbed),
+                    None,
                 );
                 self.record_cos_wake_outcome(
-                    &thread_id,
+                    &outcome_target,
                     project_id,
                     BotWakeOutcome {
                         bot_id: bot_id.clone(),
@@ -924,35 +1457,90 @@ impl Core {
         expected_engine: &str,
         expected_cwd: &str,
     ) -> Option<Thread> {
-        let candidate_id = {
+        let key = (parent_thread_id.to_owned(), bot_id.to_owned());
+        let cached_id = {
             let reg = self
                 .crew_channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let id = reg
-                .persistent_child
-                .get(&(parent_thread_id.to_owned(), bot_id.to_owned()))?
-                .clone();
-            if reg.active_by_child.contains_key(&id) {
-                return None;
-            }
-            id
+            reg.persistent_child.get(&key).cloned()
         };
-        let thread = self.store.thread(&candidate_id).ok()?;
-        let archived = thread
-            .lifecycle
-            .as_ref()
-            .and_then(|l| l.archived_at.as_ref())
-            .is_some();
-        if !archived
-            && thread.engine == expected_engine
-            && thread.cwd == expected_cwd
-            && thread.active_run.is_none()
-        {
-            Some(thread)
-        } else {
-            None
+
+        let mut candidate_ids: Vec<String> = Vec::new();
+        if let Some(id) = cached_id {
+            candidate_ids.push(id);
         }
+        // Rehydrate persistent child thread bindings from SQLite after daemon restarts so follow-up
+        // delegations reuse the existing `Crew @<bot_id>` subagent thread instead of spawning duplicates.
+        if let Ok(stored_ids) = self.store.find_crew_child_threads(parent_thread_id, bot_id) {
+            for id in stored_ids {
+                if !candidate_ids.contains(&id) {
+                    candidate_ids.push(id);
+                }
+            }
+        }
+
+        for candidate_id in candidate_ids {
+            {
+                let reg = self
+                    .crew_channel_runs
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if reg.active_by_child.contains_key(&candidate_id) {
+                    continue;
+                }
+            }
+            let Ok(thread) = self.store.thread(&candidate_id) else {
+                continue;
+            };
+            let archived = thread
+                .lifecycle
+                .as_ref()
+                .and_then(|l| l.archived_at.as_ref())
+                .is_some();
+            if !archived
+                && thread.engine == expected_engine
+                && thread.cwd == expected_cwd
+                && thread.active_run.is_none()
+            {
+                let mut reg = self
+                    .crew_channel_runs
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                reg.persistent_child.insert(key, thread.id.clone());
+                return Some(thread);
+            }
+        }
+        None
+    }
+
+    /// Resolves which thread receives a settled bot's outcome event/message and auto-wake note:
+    /// - For `DelegationOrigin::Bot { bot_id }` (`depth = 1` helper): the calling `depth = 0`
+    ///   Task Lead bot's child thread (preferring explicit `caller_thread_id`, falling back to
+    ///   `persistent_child[(parent_thread_id, bot_id)]`, then `parent_thread_id`).
+    /// - For `ChiefOfStaff` / `Human`: `parent_thread_id`.
+    fn resolve_bot_outcome_target(
+        &self,
+        parent_thread_id: &str,
+        origin: &DelegationOrigin,
+        caller_thread_id: Option<&str>,
+    ) -> String {
+        if let Some(caller) = caller_thread_id {
+            return caller.to_owned();
+        }
+        if let DelegationOrigin::Bot { bot_id } = origin {
+            let reg = self
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(child_id) = reg
+                .persistent_child
+                .get(&(parent_thread_id.to_owned(), bot_id.clone()))
+            {
+                return child_id.clone();
+            }
+        }
+        parent_thread_id.to_owned()
     }
 
     fn fail_acquiring(
@@ -965,6 +1553,14 @@ impl Core {
         reason: &str,
     ) {
         let scrubbed = redact(reason);
+        let caller_thread_id = {
+            let mut reg = self
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            reg.task_target_repo.remove(task_id);
+            reg.helper_caller_by_task.remove(task_id)
+        };
         let mut should_rekick = false;
         if let Ok(snap) = self.crew_bot_drain.abort_acquiring(thread_id, bot_id) {
             should_rekick = snap.state == BotSessionState::Queued
@@ -981,10 +1577,12 @@ impl Core {
                 Some(scrubbed.clone()),
             );
         }
+        self.crew_channels.mark_task_failed(thread_id, task_id);
+        let outcome_target = caller_thread_id.as_deref().unwrap_or(thread_id);
         let bot_name = bot_cfg.map_or(bot_id, |b| b.name.as_str());
         let role = bot_cfg.map_or(CrewBotRole::Custom, |b| b.role);
         self.post_bot_outcome_to_parent(
-            thread_id,
+            outcome_target,
             bot_id,
             bot_name,
             role,
@@ -994,9 +1592,10 @@ impl Core {
             "Failed",
             None,
             Some(&scrubbed),
+            None,
         );
         self.record_cos_wake_outcome(
-            thread_id,
+            outcome_target,
             project_id,
             BotWakeOutcome {
                 bot_id: bot_id.to_owned(),
@@ -1025,22 +1624,35 @@ impl Core {
         status: &str,
         summary: Option<&str>,
         error: Option<&str>,
+        review_gate: Option<(&str, Option<&str>)>,
     ) {
         let message_id = format!("crew-bot-{}", new_id());
+        let mut payload = json!({
+            "botId": bot_id,
+            "botName": bot_name,
+            "role": role,
+            "taskId": task_id,
+            "workerThreadId": child_thread_id,
+            "worktree": worktree,
+            "status": status,
+            "summary": summary,
+            "error": error,
+            "messageId": message_id,
+        });
+        if let Some((reviewer_bot_id, review_warning)) = review_gate
+            && let Some(obj) = payload.as_object_mut()
+        {
+            obj.insert("reviewRequired".to_owned(), json!(true));
+            if !reviewer_bot_id.is_empty() {
+                obj.insert("reviewerBotId".to_owned(), json!(reviewer_bot_id));
+            }
+            if let Some(warning) = review_warning {
+                obj.insert("reviewWarning".to_owned(), json!(warning));
+            }
+        }
         let custom = AgUiEvent::Custom {
             name: "crew.bot_result".to_owned(),
-            value: json!({
-                "botId": bot_id,
-                "botName": bot_name,
-                "role": role,
-                "taskId": task_id,
-                "workerThreadId": child_thread_id,
-                "worktree": worktree,
-                "status": status,
-                "summary": summary,
-                "error": error,
-                "messageId": message_id,
-            }),
+            value: payload,
         };
         let body = match (error, summary) {
             (Some(err), _) => {
@@ -1115,14 +1727,41 @@ impl Core {
         }
     }
 
-    /// Mirrors context usage percentage from a channel bot's child run onto its parent thread.
+    /// Mirrors context usage percentage from a channel bot's child run onto its parent thread,
+    /// and enforces per-task `turn_budget` (`TurnBudgetHit`) across engine steps.
     pub(crate) fn crew_channel_observe_usage(
         &self,
         child_thread_id: &str,
         usage: Option<&ThreadUsage>,
     ) {
-        let Some((parent_thread_id, bot_id)) = self.active_channel_bot_key(child_thread_id) else {
-            return;
+        let is_post_compaction = usage.is_some_and(|u| {
+            u.raw.get("compacted").is_some()
+                || u.raw.get("used").is_some()
+                || u.raw.pointer("/last/totalTokens").is_some()
+        });
+        let (parent_thread_id, bot_id, hit_budget) = {
+            let mut reg = self
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let Some(entry) = reg.active_by_child.get_mut(child_thread_id) else {
+                return;
+            };
+            let mut hit = false;
+            if usage.is_some() && !is_post_compaction {
+                entry.step_count = entry.step_count.saturating_add(1);
+                let effective_turns = entry
+                    .turns_used
+                    .saturating_add(entry.step_count.saturating_sub(1));
+                if entry.turn_budget > 0
+                    && effective_turns > entry.turn_budget
+                    && !entry.turn_budget_hit
+                {
+                    entry.turn_budget_hit = true;
+                    hit = true;
+                }
+            }
+            (entry.parent_thread_id.clone(), entry.bot_id.clone(), hit)
         };
         let percent = usage.and_then(|u| match (u.total_tokens, u.context_window) {
             (Some(total), Some(window)) if window > 0 => {
@@ -1133,6 +1772,12 @@ impl Core {
         });
         self.crew_channels
             .record_bot_context_percent(&parent_thread_id, &bot_id, percent);
+        if hit_budget
+            && let Ok(child) = self.store.thread(child_thread_id)
+            && let Some(active_run) = child.active_run
+        {
+            let _ = self.runs.cancel(&active_run.id);
+        }
     }
 
     /// Mirrors approval wait/resume transitions from a channel bot's child run onto its parent
@@ -1171,7 +1816,8 @@ impl Core {
     }
 
     /// Handles completion, failure, or cancellation of a channel bot's child run, settling
-    /// Region D state, surfacing the outcome on the parent thread, and triggering the next drain.
+    /// Region B/C/D state, enforcing `IndependentReviewGate` & `TurnBudgetHit`, surfacing the
+    /// outcome on the parent thread, and triggering the next drain.
     pub(crate) async fn crew_channel_run_ended(
         self: &Arc<Self>,
         child_thread_id: &str,
@@ -1185,88 +1831,268 @@ impl Core {
             reg.active_by_child.remove(child_thread_id)
         };
         let Some(active) = active else {
-            self.crew_parent_run_ended(child_thread_id, run_id);
+            if !self.is_channel_bot_thread(child_thread_id) {
+                self.crew_parent_run_ended(child_thread_id, run_id);
+            }
             return;
         };
 
         let ended = self.store.run(run_id).ok();
         let run_state = ended.as_ref().map_or(RunState::Failed, |r| r.state);
         let run_error = ended.as_ref().and_then(|r| r.error.as_deref()).map(redact);
-        let handoff = self
+        let summary_text = self
             .store
-            .recovery_handoff(child_thread_id)
+            .run_assistant_reply(child_thread_id, run_id)
             .ok()
+            .flatten()
             .map(|text| redact(&text))
             .map(|text| text.trim().to_owned())
             .filter(|text| !text.is_empty());
 
-        let (snap, status_label, wake_status, summary, error) = match run_state {
+        let stopped_or_budget =
+            active.turn_budget_hit || !matches!(run_state, RunState::Completed | RunState::Failed);
+
+        if stopped_or_budget {
+            let (status_label, err) = if active.turn_budget_hit {
+                (
+                    "Stopped · turn budget".to_owned(),
+                    Some(format!(
+                        "Turn budget ({}) reached. Reply \"continue\" to grant another turn window and resume.",
+                        active.turn_budget
+                    )),
+                )
+            } else {
+                ("Stopped".to_owned(), run_error)
+            };
+            let _ = self.crew_channels.pause_bot_task(
+                &active.parent_thread_id,
+                &active.bot_id,
+                &active.task_id,
+                status_label,
+                summary_text.clone(),
+                err.clone(),
+            );
+            self.post_bot_outcome_to_parent(
+                &active.parent_thread_id,
+                &active.bot_id,
+                &active.bot_name,
+                active.role,
+                &active.task_id,
+                Some(child_thread_id),
+                active.worktree.as_deref(),
+                "Stopped",
+                summary_text.as_deref(),
+                err.as_deref(),
+                None,
+            );
+            self.record_cos_wake_outcome(
+                &active.parent_thread_id,
+                &active.project_id,
+                BotWakeOutcome {
+                    bot_id: active.bot_id.clone(),
+                    bot_name: active.bot_name.clone(),
+                    task_id: active.task_id.clone(),
+                    status: "Stopped".to_owned(),
+                    summary: summary_text,
+                    error: err,
+                },
+            );
+            self.kick_channel_drain(active.project_id);
+            return;
+        }
+
+        let (snap, status_label, wake_status, mut summary, error, succeeded) = match run_state {
             RunState::Completed => {
-                let snap = match self
+                let snap = self
                     .crew_bot_drain
                     .complete_turn(&active.parent_thread_id, &active.bot_id)
+                    .or_else(|_| {
+                        self.crew_bot_drain.settle_interrupted_turn(
+                            &active.parent_thread_id,
+                            &active.bot_id,
+                            false,
+                        )
+                    })
+                    .ok();
+                let label = if snap
+                    .as_ref()
+                    .is_some_and(|s| s.state == BotSessionState::Queued)
                 {
-                    Ok(snap) => snap,
-                    Err(_) => match self.crew_bot_drain.settle_interrupted_turn(
-                        &active.parent_thread_id,
-                        &active.bot_id,
-                        false,
-                    ) {
-                        Ok(snap) => snap,
-                        Err(_) => return,
-                    },
-                };
-                let label = if snap.state == BotSessionState::Queued {
                     "Queued".to_owned()
                 } else {
                     "Done".to_owned()
                 };
-                (snap, label, "Done".to_owned(), handoff, None)
+                (snap, label, "Done".to_owned(), summary_text, None, true)
             }
             RunState::Failed => {
-                let Ok(snap) = self.crew_bot_drain.settle_interrupted_turn(
-                    &active.parent_thread_id,
-                    &active.bot_id,
-                    true,
-                ) else {
-                    return;
-                };
+                let snap = self
+                    .crew_bot_drain
+                    .fail_turn(&active.parent_thread_id, &active.bot_id)
+                    .or_else(|_| {
+                        self.crew_bot_drain.settle_interrupted_turn(
+                            &active.parent_thread_id,
+                            &active.bot_id,
+                            true,
+                        )
+                    })
+                    .ok();
+                if let Some(err_text) = run_error.as_deref()
+                    && diagnostics::is_sign_in_failure(err_text)
+                    && let Ok(child) = self.store.thread(child_thread_id)
+                {
+                    start_issue::note_start_issue(
+                        &child.engine,
+                        EngineStartIssueKind::SignedOut,
+                        err_text,
+                    );
+                }
                 let err = run_error.or_else(|| Some("Bot run failed.".to_owned()));
-                (snap, "Failed".to_owned(), "Failed".to_owned(), handoff, err)
-            }
-            RunState::Admitted
-            | RunState::Starting
-            | RunState::Running
-            | RunState::AwaitingApproval
-            | RunState::Cancelled
-            | RunState::Interrupted => {
-                let Ok(snap) = self.crew_bot_drain.settle_interrupted_turn(
-                    &active.parent_thread_id,
-                    &active.bot_id,
-                    false,
-                ) else {
-                    return;
-                };
                 (
                     snap,
-                    "Stopped".to_owned(),
-                    "Stopped".to_owned(),
-                    handoff,
-                    run_error,
+                    "Failed".to_owned(),
+                    "Failed".to_owned(),
+                    summary_text,
+                    err,
+                    false,
                 )
             }
+            _ => unreachable!("handled above"),
         };
 
-        self.crew_channels.sync_bot_finished(
+        if let Some(snap) = snap.as_ref() {
+            self.crew_channels.sync_bot_finished(
+                &active.parent_thread_id,
+                &active.bot_id,
+                snap,
+                status_label,
+                summary.clone(),
+                error.clone(),
+            );
+        } else {
+            tracing::warn!(
+                parent = %active.parent_thread_id,
+                bot = %active.bot_id,
+                task = %active.task_id,
+                state = ?run_state,
+                "bot drain session was already settled before channel run end; recording wake outcome anyway"
+            );
+        }
+        let outcome_target = self.resolve_bot_outcome_target(
             &active.parent_thread_id,
-            &active.bot_id,
-            &snap,
-            status_label.clone(),
-            summary.clone(),
-            error.clone(),
+            &active.origin,
+            active.caller_thread_id.as_deref(),
         );
+
+        let mut review_gate_meta: Option<(String, Option<String>)> = None;
+        if succeeded {
+            let is_builder = active.role == CrewBotRole::Builder || active.worktree_isolated;
+            if is_builder {
+                let _ = self
+                    .crew_channels
+                    .report_builder_task(&active.parent_thread_id, &active.task_id);
+                match self.crew_reviewer_bot_for_project(&active.project_id).await {
+                    Ok(Ok(reviewer)) if reviewer.id != active.bot_id => {
+                        let note = format!(
+                            "IndependentReviewGate: substantial work from @{} requires independent review by @{} ({}) before closing.",
+                            active.bot_id, reviewer.id, reviewer.name
+                        );
+                        review_gate_meta = Some((reviewer.id, None));
+                        summary = Some(match summary {
+                            Some(existing) if !existing.trim().is_empty() => {
+                                format!("{existing}\n\n{note}")
+                            }
+                            _ => note,
+                        });
+                    }
+                    Ok(Err(err @ ReviewerSetupError::Stale { .. })) => {
+                        let warning = err.to_string();
+                        review_gate_meta = Some((String::new(), Some(warning.clone())));
+                        summary = Some(match summary {
+                            Some(existing) if !existing.trim().is_empty() => {
+                                format!("{existing}\n\nIndependentReviewGate warning: {warning}")
+                            }
+                            _ => format!("IndependentReviewGate warning: {warning}"),
+                        });
+                    }
+                    _ => {
+                        self.crew_channels
+                            .settle_without_reviewer(&active.parent_thread_id);
+                    }
+                }
+            } else if active.role == CrewBotRole::Reviewer
+                && self
+                    .crew_channels
+                    .thread_bots(&active.parent_thread_id)
+                    .state
+                    == ThreadChannelState::Reviewing
+            {
+                let verdict = parse_review_verdict(summary.as_deref());
+                match self.crew_channels.record_review_verdict(
+                    &active.parent_thread_id,
+                    &active.bot_id,
+                    verdict,
+                ) {
+                    Ok(ThreadChannelState::Verifying) => {
+                        let tester_active = self
+                            .crew_channels
+                            .active_bots(&active.parent_thread_id)
+                            .iter()
+                            .any(|b| b.role == CrewBotRole::Tester);
+                        if !tester_active {
+                            let _ = self
+                                .crew_channels
+                                .record_verification_result(&active.parent_thread_id, true);
+                            let _ = self
+                                .crew_channels
+                                .close_substantial_work(&active.parent_thread_id);
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(err) => {
+                        let warning = err.public_message();
+                        summary = Some(match summary {
+                            Some(existing) if !existing.trim().is_empty() => {
+                                format!("{existing}\n\n{warning}")
+                            }
+                            _ => warning,
+                        });
+                    }
+                }
+            } else if active.role == CrewBotRole::Tester
+                && self
+                    .crew_channels
+                    .thread_bots(&active.parent_thread_id)
+                    .state
+                    == ThreadChannelState::Verifying
+            {
+                let _ = self
+                    .crew_channels
+                    .record_verification_result(&active.parent_thread_id, true);
+                let _ = self
+                    .crew_channels
+                    .close_substantial_work(&active.parent_thread_id);
+            }
+        } else {
+            self.crew_channels
+                .mark_task_failed(&active.parent_thread_id, &active.task_id);
+            if active.role == CrewBotRole::Tester
+                && self
+                    .crew_channels
+                    .thread_bots(&active.parent_thread_id)
+                    .state
+                    == ThreadChannelState::Verifying
+            {
+                let _ = self
+                    .crew_channels
+                    .record_verification_result(&active.parent_thread_id, false);
+            }
+        }
+
+        let review_gate_ref = review_gate_meta
+            .as_ref()
+            .map(|(id, warn)| (id.as_str(), warn.as_deref()));
         self.post_bot_outcome_to_parent(
-            &active.parent_thread_id,
+            &outcome_target,
             &active.bot_id,
             &active.bot_name,
             active.role,
@@ -1276,9 +2102,10 @@ impl Core {
             &wake_status,
             summary.as_deref(),
             error.as_deref(),
+            review_gate_ref,
         );
         self.record_cos_wake_outcome(
-            &active.parent_thread_id,
+            &outcome_target,
             &active.project_id,
             BotWakeOutcome {
                 bot_id: active.bot_id.clone(),
@@ -1289,7 +2116,25 @@ impl Core {
                 error,
             },
         );
+        // If this finished Task Lead bot (`depth = 0`) delegated `depth = 1` helpers during
+        // `run_id`, mark its own wake batch ended so it wakes once its helpers settle.
+        self.crew_parent_run_ended(child_thread_id, run_id);
         self.kick_channel_drain(active.project_id);
+    }
+
+    fn persist_crew_wake_state(&self) {
+        let _persist = self
+            .crew_wake_persist_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let snapshot = {
+            let reg = self
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            reg.wake.snapshot()
+        };
+        save_wake_snapshot(&self.store, &snapshot);
     }
 
     fn max_consecutive_wakes_for_project(&self, project_id: &str) -> u32 {
@@ -1304,17 +2149,29 @@ impl Core {
     fn enqueue_cos_wake_if_ready(
         self: &Arc<Self>,
         parent_thread_id: &str,
-        wake_prompt: Option<String>,
+        transition: WakeTransition,
     ) {
-        let Some(prompt) = wake_prompt else {
-            return;
-        };
-        if let Err(err) = self.runs.enqueue_crew_note(parent_thread_id, &prompt, &[]) {
-            tracing::warn!(
-                %err,
-                parent = %parent_thread_id,
-                "could not enqueue Chief of Staff auto-wake note"
-            );
+        if let Some(ready) = transition.ready {
+            if let Err(err) = self
+                .runs
+                .enqueue_crew_note(parent_thread_id, &ready.prompt, &[])
+            {
+                tracing::warn!(
+                    %err,
+                    parent = %parent_thread_id,
+                    "could not enqueue Chief of Staff auto-wake note; rolling back wake budget"
+                );
+                let keep_batch = !matches!(err, CoreError::ThreadArchived | CoreError::NotFound(_));
+                let mut reg = self
+                    .crew_channel_runs
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                reg.wake
+                    .rollback_failed_wake(parent_thread_id, ready, keep_batch);
+            }
+            self.persist_crew_wake_state();
+        } else if transition.changed {
+            self.persist_crew_wake_state();
         }
     }
 
@@ -1325,48 +2182,314 @@ impl Core {
         outcome: BotWakeOutcome,
     ) {
         let cap = self.max_consecutive_wakes_for_project(project_id);
-        let wake_prompt = {
+        let transition = {
             let mut reg = self
                 .crew_channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             reg.wake.on_bot_settled(parent_thread_id, outcome, cap)
         };
-        self.enqueue_cos_wake_if_ready(parent_thread_id, wake_prompt);
+        self.enqueue_cos_wake_if_ready(parent_thread_id, transition);
     }
 
     fn crew_parent_run_ended(self: &Arc<Self>, thread_id: &str, run_id: &str) {
+        {
+            let mut reg = self
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            reg.cos_edited_files.remove(run_id);
+        }
+        if self.is_channel_bot_thread(thread_id) {
+            return;
+        }
         let Ok(thread) = self.store.thread(thread_id) else {
             return;
         };
         let state = self.store.run(run_id).map_or(RunState::Failed, |r| r.state);
         let cap = self.max_consecutive_wakes_for_project(&thread.project_id);
-        let wake_prompt = {
+        let transition = {
             let mut reg = self
                 .crew_channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             reg.wake.on_parent_run_ended(thread_id, run_id, state, cap)
         };
-        self.enqueue_cos_wake_if_ready(thread_id, wake_prompt);
+        let had_wake = transition.ready.is_some();
+        self.enqueue_cos_wake_if_ready(thread_id, transition);
+        // Region B: `CoSDirect -> Idle` once the parent Chief of Staff turn ends with no live bots.
+        if !had_wake
+            && self.crew_channels.active_bots(thread_id).is_empty()
+            && self.crew_channels.thread_bots(thread_id).state == ThreadChannelState::CoSDirect
+        {
+            let _ = self.crew_channels.complete_cos_direct(thread_id);
+        }
     }
 
-    /// Clears pending Chief-of-Staff auto-wake batches when the parent thread is stopped/cancelled.
+    /// Cancels ONLY the named bot's active worker run on `thread_id` (NEVER cancelling the parent
+    /// Chief of Staff run), pauses/settles its drain slot cleanly so `"continue"` can resume it,
+    /// releases its `max_parallel_bots` slot, and returns the updated thread bots snapshot.
+    pub(crate) fn stop_channel_bot(
+        self: &Arc<Self>,
+        thread_id: &str,
+        bot_id: &str,
+    ) -> CoreResult<ThreadBotsResponse> {
+        let needle = bot_id.trim();
+        let canonical_bot_id = {
+            let current = self.crew_channels.thread_bots(thread_id);
+            current
+                .bots
+                .iter()
+                .find(|b| {
+                    b.bot_id.eq_ignore_ascii_case(needle) || b.bot_name.eq_ignore_ascii_case(needle)
+                })
+                .map(|b| b.bot_id.clone())
+                .or_else(|| {
+                    self.crew_bot_drain
+                        .thread_snapshots(thread_id)
+                        .into_iter()
+                        .find(|s| s.bot_id.eq_ignore_ascii_case(needle))
+                        .map(|s| s.bot_id)
+                })
+                .unwrap_or_else(|| needle.to_owned())
+        };
+
+        let (stopped_child, stopped_active, fallback_child_id) = {
+            let mut reg = self
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let active_key = reg
+                .active_by_child
+                .iter()
+                .find(|(_, run)| {
+                    run.parent_thread_id == thread_id
+                        && (run.bot_id.eq_ignore_ascii_case(&canonical_bot_id)
+                            || run.bot_name.eq_ignore_ascii_case(needle))
+                })
+                .map(|(child_id, _)| child_id.clone());
+            let removed = active_key
+                .as_ref()
+                .and_then(|child_id| reg.active_by_child.remove(child_id));
+            let persistent = reg
+                .persistent_child
+                .get(&(thread_id.to_owned(), canonical_bot_id.clone()))
+                .cloned();
+            (active_key, removed, persistent)
+        };
+
+        // Cancel ONLY this bot's worker run — never the parent thread's run.
+        let child_to_cancel = stopped_child.as_deref().or(fallback_child_id.as_deref());
+        if let Some(child_id) = child_to_cancel
+            && let Ok(child) = self.store.thread(child_id)
+            && let Some(active_run) = child.active_run
+        {
+            let _ = self.runs.cancel(&active_run.id);
+        }
+
+        let handoff = child_to_cancel
+            .and_then(|cid| self.store.recovery_handoff(cid).ok())
+            .map(|text| redact(&text))
+            .map(|text| text.trim().to_owned())
+            .filter(|text| !text.is_empty());
+
+        let task_id = stopped_active
+            .as_ref()
+            .map(|a| a.task_id.clone())
+            .or_else(|| {
+                self.crew_bot_drain
+                    .snapshot(thread_id, &canonical_bot_id)
+                    .and_then(|s| s.active_task_id)
+            })
+            .unwrap_or_default();
+
+        let _ = self.crew_channels.pause_bot_task(
+            thread_id,
+            &canonical_bot_id,
+            &task_id,
+            "Stopped".to_owned(),
+            handoff.clone(),
+            None,
+        );
+
+        if let Some(active) = stopped_active {
+            self.post_bot_outcome_to_parent(
+                thread_id,
+                &active.bot_id,
+                &active.bot_name,
+                active.role,
+                &active.task_id,
+                stopped_child.as_deref(),
+                active.worktree.as_deref(),
+                "Stopped",
+                handoff.as_deref(),
+                None,
+                None,
+            );
+            self.record_cos_wake_outcome(
+                thread_id,
+                &active.project_id,
+                BotWakeOutcome {
+                    bot_id: active.bot_id.clone(),
+                    bot_name: active.bot_name.clone(),
+                    task_id: active.task_id.clone(),
+                    status: "Stopped".to_owned(),
+                    summary: handoff,
+                    error: None,
+                },
+            );
+            self.kick_channel_drain(active.project_id);
+        } else if let Some(snap) = self.crew_bot_drain.snapshot(thread_id, &canonical_bot_id) {
+            self.kick_channel_drain(snap.project_id);
+        }
+
+        Ok(self.crew_channels.thread_bots(thread_id))
+    }
+
+    /// Cancels all active delegated bot runs on `thread_id`, clears queued tasks and pending
+    /// Chief-of-Staff wake batches, resets `ThreadChannelService::stop_all`, and returns the
+    /// updated thread bots snapshot (never cancelling the parent Chief of Staff run).
+    pub(crate) fn stop_all_channel_bots(
+        self: &Arc<Self>,
+        thread_id: &str,
+    ) -> CoreResult<ThreadBotsResponse> {
+        let (stopped_runs, persistent_children) = {
+            let mut reg = self
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            reg.wake.clear_thread(thread_id);
+            let active_keys: Vec<String> = reg
+                .active_by_child
+                .iter()
+                .filter(|(_, run)| run.parent_thread_id == thread_id)
+                .map(|(child_id, _)| child_id.clone())
+                .collect();
+            let mut removed = Vec::with_capacity(active_keys.len());
+            for child_id in active_keys {
+                if let Some(entry) = reg.active_by_child.remove(&child_id) {
+                    removed.push((child_id, entry));
+                }
+            }
+            let persistent: Vec<String> = reg
+                .persistent_child
+                .iter()
+                .filter(|((parent, _), _)| parent == thread_id)
+                .map(|(_, child_id)| child_id.clone())
+                .collect();
+            (removed, persistent)
+        };
+
+        let mut affected_projects: BTreeSet<String> = self
+            .crew_bot_drain
+            .thread_snapshots(thread_id)
+            .into_iter()
+            .map(|s| s.project_id)
+            .collect();
+
+        let mut cancelled_children: BTreeSet<String> = BTreeSet::new();
+        for (child_id, active) in &stopped_runs {
+            affected_projects.insert(active.project_id.clone());
+            cancelled_children.insert(child_id.clone());
+            if let Ok(child) = self.store.thread(child_id)
+                && let Some(active_run) = child.active_run
+            {
+                let _ = self.runs.cancel(&active_run.id);
+            }
+        }
+        for child_id in persistent_children {
+            if cancelled_children.insert(child_id.clone())
+                && let Ok(child) = self.store.thread(&child_id)
+                && let Some(active_run) = child.active_run
+            {
+                let _ = self.runs.cancel(&active_run.id);
+            }
+        }
+
+        self.crew_channels.stop_all(thread_id);
+
+        for (child_id, active) in stopped_runs {
+            let handoff = self
+                .store
+                .recovery_handoff(&child_id)
+                .ok()
+                .map(|text| redact(&text))
+                .map(|text| text.trim().to_owned())
+                .filter(|text| !text.is_empty());
+            self.post_bot_outcome_to_parent(
+                thread_id,
+                &active.bot_id,
+                &active.bot_name,
+                active.role,
+                &active.task_id,
+                Some(&child_id),
+                active.worktree.as_deref(),
+                "Stopped",
+                handoff.as_deref(),
+                None,
+                None,
+            );
+        }
+
+        for project_id in affected_projects {
+            self.kick_channel_drain(project_id);
+        }
+
+        Ok(self.crew_channels.thread_bots(thread_id))
+    }
+
+    /// Kicks channel drains on daemon startup for every project that has persisted FIFO bot tasks.
+    pub fn resume_persisted_crew_queues(self: &Arc<Self>) {
+        if !self.crew_enabled() {
+            return;
+        }
+        let projects = self.crew_bot_drain.queued_projects();
+        if projects.is_empty() {
+            return;
+        }
+        self.runs.ensure_crew_bound(self);
+        for project_id in projects {
+            self.kick_channel_drain(project_id);
+        }
+    }
+
+    /// Clears pending Chief-of-Staff (and nested Task Lead helper) auto-wake batches when the
+    /// parent thread is stopped/cancelled.
     pub(crate) fn clear_crew_channel_wakes(&self, thread_id: &str) {
-        let mut reg = self
-            .crew_channel_runs
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        reg.wake.clear_thread(thread_id);
+        let changed = {
+            let mut reg = self
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut changed = reg.wake.clear_thread(thread_id);
+            let child_ids: Vec<String> = reg
+                .persistent_child
+                .iter()
+                .filter(|((parent, _), _)| parent == thread_id)
+                .map(|(_, child)| child.clone())
+                .collect();
+            for child_id in child_ids {
+                changed |= reg.wake.clear_thread(&child_id);
+            }
+            changed
+        };
+        if changed {
+            self.persist_crew_wake_state();
+        }
     }
 
     /// Resets the consecutive auto-wake counter when a human sends a new message on `thread_id`.
     pub(crate) fn note_crew_human_message(&self, thread_id: &str) {
-        let mut reg = self
-            .crew_channel_runs
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        reg.wake.on_human_message(thread_id);
+        let changed = {
+            let mut reg = self
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            reg.wake.on_human_message(thread_id)
+        };
+        if changed {
+            self.persist_crew_wake_state();
+        }
     }
 
     /// Implements the `crew_delegate` MCP tool for Chief of Staff (`depth = 0`) and bounded
@@ -1389,7 +2512,7 @@ impl Core {
         };
         if let Some(extra) = fields
             .keys()
-            .find(|k| !["bot", "prompt", "owned_paths"].contains(&k.as_str()))
+            .find(|k| !["bot", "prompt", "owned_paths", "target_repo"].contains(&k.as_str()))
         {
             return Err(invalid(format!(
                 "{extra}: not an argument of crew_delegate"
@@ -1412,16 +2535,29 @@ impl Core {
             Some(Value::Array(items)) => items
                 .iter()
                 .map(|v| {
-                    v.as_str()
+                    let s = v
+                        .as_str()
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
-                        .map(str::to_owned)
                         .ok_or_else(|| {
                             invalid("owned_paths: every entry must be a non-empty string")
-                        })
+                        })?;
+                    super::autopilot::validate_channel_owned_path(s).map_err(invalid)?;
+                    Ok(s.to_owned())
                 })
                 .collect::<std::result::Result<Vec<String>, _>>()?,
             Some(_) => return Err(invalid("owned_paths: must be an array of strings")),
+        };
+        let target_repo: Option<String> = match fields.get("target_repo") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) => {
+                let trimmed = s.trim();
+                if trimmed.is_empty() {
+                    return Err(invalid("target_repo: must be a non-empty string"));
+                }
+                Some(trimmed.to_owned())
+            }
+            Some(_) => return Err(invalid("target_repo: must be a string")),
         };
 
         if let Ok(Some((task, _))) = self.store.crew_task_for_worker(&binding.scope.thread_id) {
@@ -1445,31 +2581,31 @@ impl Core {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             reg.active_by_child.get(&binding.scope.thread_id).cloned()
         };
-        let (target_parent_thread_id, caller_bot_id, next_depth) = if let Some(active) =
-            caller_active
-        {
-            if active.depth >= CREW_MAX_DEPTH {
+        let (target_parent_thread_id, caller_bot_id, caller_child_thread_id, next_depth) =
+            if let Some(active) = caller_active {
+                if active.depth >= CREW_MAX_DEPTH {
+                    return Err(orbyn_contracts::CrewError::new(
+                        orbyn_contracts::ErrorCode::DepthExceeded,
+                        format!(
+                            "StrictDepthOne: sub-worker at depth {} cannot delegate further (max_depth = {CREW_MAX_DEPTH})",
+                            active.depth
+                        ),
+                    ));
+                }
+                (
+                    active.parent_thread_id,
+                    Some(active.bot_id),
+                    Some(binding.scope.thread_id.clone()),
+                    active.depth + 1,
+                )
+            } else if self.is_channel_bot_thread(&binding.scope.thread_id) {
                 return Err(orbyn_contracts::CrewError::new(
                     orbyn_contracts::ErrorCode::DepthExceeded,
-                    format!(
-                        "StrictDepthOne: sub-worker at depth {} cannot delegate further (max_depth = {CREW_MAX_DEPTH})",
-                        active.depth
-                    ),
+                    "StrictDepthOne: channel bot thread has no active delegation context",
                 ));
-            }
-            (
-                active.parent_thread_id,
-                Some(active.bot_id),
-                active.depth + 1,
-            )
-        } else if self.is_channel_bot_thread(&binding.scope.thread_id) {
-            return Err(orbyn_contracts::CrewError::new(
-                orbyn_contracts::ErrorCode::DepthExceeded,
-                "StrictDepthOne: channel bot thread has no active delegation context",
-            ));
-        } else {
-            (binding.scope.thread_id.clone(), None, 0)
-        };
+            } else {
+                (binding.scope.thread_id.clone(), None, None, 0)
+            };
 
         let thread = self
             .store
@@ -1481,6 +2617,12 @@ impl Core {
             .map_err(|e| invalid(e.public_message()))?;
         if !project.trusted {
             return Err(invalid("project folder is not trusted"));
+        }
+
+        if let Some(ref tr) = target_repo {
+            self.resolve_verified_nested_target_repo(&thread.project_id, tr, &owned_paths)
+                .await
+                .map_err(invalid)?;
         }
 
         let statuses = self.engines.statuses(false).await.unwrap_or_default();
@@ -1503,26 +2645,35 @@ impl Core {
             )));
         }
 
+        if bot_arg.eq_ignore_ascii_case("chief") {
+            return Err(invalid(
+                "Chief of Staff is the parent coordinator thread and cannot be spawned via crew_delegate; handle coordination directly or delegate to an enabled specialist bot",
+            ));
+        }
+
         let bot_cfg = profile
             .roster
             .iter()
-            .find(|b| b.enabled && b.id.eq_ignore_ascii_case(bot_arg))
-            .or_else(|| {
-                profile
-                    .roster
-                    .iter()
-                    .find(|b| b.enabled && b.name.eq_ignore_ascii_case(bot_arg))
-            })
+            .find(|b| b.enabled && !is_chief_bot(b) && bot_matches_identifier(b, bot_arg))
             .ok_or_else(|| {
+                if profile.roster.iter().any(|b| {
+                    is_chief_bot(b)
+                        && (b.id.eq_ignore_ascii_case(bot_arg)
+                            || b.name.eq_ignore_ascii_case(bot_arg))
+                }) {
+                    return invalid(
+                        "Chief of Staff is the parent coordinator thread and cannot be spawned via crew_delegate; handle coordination directly or delegate to an enabled specialist bot",
+                    );
+                }
                 let enabled: Vec<&str> = profile
                     .roster
                     .iter()
-                    .filter(|b| b.enabled)
+                    .filter(|b| b.enabled && !is_chief_bot(b))
                     .map(|b| b.id.as_str())
                     .collect();
                 if enabled.is_empty() {
                     invalid(format!(
-                        "no enabled Crew bot matching '{bot_arg}' (no bots are currently enabled)"
+                        "no enabled Crew bot matching '{bot_arg}' (no specialist bots are currently enabled)"
                     ))
                 } else {
                     invalid(format!(
@@ -1539,43 +2690,85 @@ impl Core {
         self.check_bot_provider_available(&bot_cfg.name, &bot_cfg.provider, &statuses)
             .map_err(invalid)?;
 
-        let (origin, batch_run_id) = match caller_bot_id {
-            Some(bot_id) => (DelegationOrigin::Bot { bot_id }, None),
+        let (origin, batch_run_id, wake_thread_id) = match caller_bot_id {
+            Some(bot_id) => {
+                let caller_thread = caller_child_thread_id
+                    .clone()
+                    .unwrap_or_else(|| binding.scope.thread_id.clone());
+                (
+                    DelegationOrigin::Bot { bot_id },
+                    Some(binding.scope.run_id.clone()),
+                    caller_thread,
+                )
+            }
             None => (
                 DelegationOrigin::ChiefOfStaff,
                 Some(binding.scope.run_id.clone()),
+                target_parent_thread_id.clone(),
             ),
         };
 
-        let register_batch = if matches!(origin, DelegationOrigin::ChiefOfStaff) {
-            batch_run_id.clone()
-        } else {
-            None
-        };
-
-        self.runs.ensure_crew_bound(self);
-        let (task_id, snap, _) = self
-            .crew_channels
-            .dispatch_bot_delegation_with_origin(
-                &target_parent_thread_id,
-                &profile,
-                bot_cfg,
-                prompt,
-                owned_paths,
-                next_depth,
-                origin,
-                batch_run_id,
-            )
-            .map_err(|e| invalid(e.public_message()))?;
-        if let Some(batch_id) = register_batch {
+        let task_id = format!("task-{}", new_id());
+        // Register before enqueuing into BotDrainScheduler so an in-flight drain pass that
+        // immediately settles or fails this task never races ahead of wake registration.
+        {
             let mut reg = self
                 .crew_channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            reg.wake
-                .register_delegation(&target_parent_thread_id, &batch_id, &task_id);
+            if let Some(ref tr) = target_repo {
+                reg.task_target_repo.insert(task_id.clone(), tr.clone());
+            }
+            if let Some(ref caller_child) = caller_child_thread_id {
+                reg.helper_caller_by_task
+                    .insert(task_id.clone(), caller_child.clone());
+            }
+            if let Some(ref batch_id) = batch_run_id {
+                reg.wake
+                    .register_delegation(&wake_thread_id, batch_id, &task_id);
+            }
         }
+        if batch_run_id.is_some() {
+            self.persist_crew_wake_state();
+        }
+        let auto_wake = batch_run_id.is_some();
+
+        self.runs.ensure_crew_bound(self);
+        let (task_id, snap, _) = match self.crew_channels.dispatch_bot_delegation_with_id(
+            task_id.clone(),
+            &target_parent_thread_id,
+            &profile,
+            bot_cfg,
+            prompt,
+            owned_paths,
+            next_depth,
+            origin,
+            batch_run_id,
+        ) {
+            Ok(dispatched) => dispatched,
+            Err(err) => {
+                {
+                    let mut reg = self
+                        .crew_channel_runs
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    reg.task_target_repo.remove(&task_id);
+                    reg.helper_caller_by_task.remove(&task_id);
+                    reg.wake.unregister_task(&wake_thread_id, &task_id);
+                }
+                if auto_wake {
+                    self.persist_crew_wake_state();
+                }
+                return Err(invalid(err.public_message()));
+            }
+        };
         self.kick_channel_drain(thread.project_id.clone());
+
+        let next_step = if auto_wake {
+            "Orbyn will automatically wake you in a follow-up turn with <crew-bot-results> once all bots delegated in this turn settle. Briefly tell the user what you delegated and end this turn now; do NOT poll with orbyn_thread_wait."
+        } else {
+            "Delegated helper task queued."
+        };
 
         Ok(json!({
             "dispatched": true,
@@ -1585,6 +2778,8 @@ impl Core {
             "bot_name": bot_cfg.name,
             "state": snap.state,
             "depth": next_depth,
+            "auto_wake": auto_wake,
+            "next_step": next_step,
         }))
     }
 }
@@ -1597,8 +2792,8 @@ mod tests {
     use async_trait::async_trait;
     use orbyn_contracts::{
         AgUiEvent, AuthState, BotEffort, BotFaceShape, BotSessionState, CrewBotConfig, CrewBotRole,
-        CrewThreadMode, EngineCapabilities, EngineTier, ModelInfo, ModelOption, ModelOptionValue,
-        PermissionMode, ProjectCrewProfile, ProjectCrewProfileState,
+        CrewThreadMode, CrewWorkMode, EngineCapabilities, EngineTier, ModelInfo, ModelOption,
+        ModelOptionValue, PermissionMode, ProjectCrewProfile, ProjectCrewProfileState,
     };
     use tokio::sync::mpsc;
 
@@ -1694,6 +2889,7 @@ mod tests {
             state: ProjectCrewProfileState::Ready,
             stale_reasons: Vec::new(),
             default_thread_mode: Some(CrewThreadMode::Team),
+            work_mode: CrewWorkMode::Isolated,
             roster: vec![bot],
             max_parallel_bots: 4,
             turn_budget: 20,
@@ -1710,9 +2906,54 @@ mod tests {
         thread_id: &str,
         expected_outcomes: usize,
     ) -> (usize, Option<String>) {
-        for _ in 0..200 {
+        let mut last_seen = String::new();
+        // Generous: the engine turn starts on a background task, and a loaded machine can
+        // take well over two seconds to fail it.
+        for _ in 0..3000 {
             let bots = core.crew_thread_bots(thread_id).unwrap();
             let events = core.store.events_after(thread_id, 0, 100).unwrap();
+            let active = {
+                let reg = core.crew_channel_runs.lock().unwrap();
+                reg.active_by_child.keys().cloned().collect::<Vec<_>>()
+            };
+            let children: Vec<_> = active
+                .iter()
+                .map(|id| {
+                    (
+                        id.clone(),
+                        core.store.thread(id).ok().map(|t| {
+                            (
+                                t.active_run.as_ref().map(|r| r.id.clone()),
+                                t.active_run.as_ref().map(|r| r.state),
+                            )
+                        }),
+                        core.store.list_queue(id).map(|q| {
+                            q.into_iter()
+                                .map(|m| {
+                                    (m.id, m.held, m.prompt.chars().take(40).collect::<String>())
+                                })
+                                .collect::<Vec<_>>()
+                        }),
+                    )
+                })
+                .collect();
+            last_seen = format!(
+                "bots={:?} active={:?} events={:?} children={:?}",
+                bots.bots
+                    .iter()
+                    .map(|b| (&b.bot_id, b.state, b.queue_depth, &b.last_error))
+                    .collect::<Vec<_>>(),
+                active,
+                events
+                    .iter()
+                    .filter_map(|row| match &row.event {
+                        AgUiEvent::Custom { name, value } =>
+                            Some((name.clone(), value.get("status").cloned())),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>(),
+                children,
+            );
             let failed_count = events
                 .iter()
                 .filter(|row| {
@@ -1732,7 +2973,7 @@ mod tests {
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        panic!("queued items remained stranded on thread '{thread_id}'");
+        panic!("queued items remained stranded on thread '{thread_id}': {last_seen}");
     }
 
     #[tokio::test]
@@ -2084,6 +3325,10 @@ mod tests {
             "{ctx}"
         );
         assert!(ctx.contains("crew_route"), "{ctx}");
+        assert!(
+            ctx.contains("orbyn_thread_wait") && ctx.contains("automatically wakes"),
+            "{ctx}"
+        );
         assert!(
             ctx.contains("`bot`: `review`") && ctx.contains("`@review`"),
             "{ctx}"
@@ -2592,16 +3837,19 @@ mod tests {
         );
 
         // Parent turn completes: wake prompt is enqueued via `enqueue_crew_note`.
-        let wake_prompt = {
+        let transition = {
             let mut reg = core
                 .crew_channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             reg.wake
                 .on_parent_run_ended(&parent.id, "run-cos-1", RunState::Completed, 20)
-        }
-        .expect("must emit wake prompt once parent completes");
-        core.enqueue_cos_wake_if_ready(&parent.id, Some(wake_prompt));
+        };
+        assert!(
+            transition.ready.is_some(),
+            "must emit wake prompt once parent completes"
+        );
+        core.enqueue_cos_wake_if_ready(&parent.id, transition);
 
         // Give drain a moment to admit or queue the crew_note run (StubDriver fails start_run,
         // leaving a recorded run or queued entry with `<crew-bot-results`).
@@ -2675,6 +3923,3216 @@ mod tests {
             human_after.active_run.is_none() && human_after.last_run_state.is_none(),
             "human @mention must never auto-wake the parent thread"
         );
+
+        core.runs.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn bot_result_and_wake_use_run_scoped_assistant_reply_across_reused_child_turns() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio_util::sync::CancellationToken;
+
+        use crate::agents::driver::EngineOutcome;
+
+        struct ScriptedWorkerDriver {
+            turn: AtomicUsize,
+        }
+
+        #[async_trait]
+        impl EngineDriver for ScriptedWorkerDriver {
+            fn descriptor(&self) -> EngineDescriptor {
+                EngineDescriptor {
+                    id: "alpha".into(),
+                    name: "Alpha".into(),
+                    tier: EngineTier::Acp,
+                    capabilities: EngineCapabilities {
+                        streaming: true,
+                        approvals: true,
+                        resume: true,
+                        mcp: true,
+                        sandbox: true,
+                        managed: true,
+                        skill_delivery: Vec::new(),
+                        goal_control: false,
+                        decline_feedback: false,
+                        permission_modes: PermissionMode::ALL.to_vec(),
+                    },
+                }
+            }
+
+            async fn probe(&self) -> EngineProbe {
+                EngineProbe {
+                    path: std::env::current_exe().ok(),
+                    version: Some("1.0.0".into()),
+                    auth: Some(AuthState::NotApplicable),
+                    ..EngineProbe::default()
+                }
+            }
+
+            async fn models(&self) -> CoreResult<Option<ModelCatalog>> {
+                Ok(Some(ModelCatalog::engine(Vec::new())))
+            }
+
+            async fn start_run(
+                &self,
+                spec: RunSpec,
+                events: mpsc::Sender<EngineEvent>,
+            ) -> CoreResult<RunHandle> {
+                let is_wake_turn = spec.user_prompt.contains("<crew-bot-results");
+                let turn_no = if is_wake_turn {
+                    0
+                } else {
+                    self.turn.fetch_add(1, Ordering::SeqCst) + 1
+                };
+                let task = tokio::spawn(async move {
+                    if is_wake_turn {
+                        let _ = events
+                            .send(EngineEvent::Agui(AgUiEvent::TextMessageStart {
+                                message_id: "cos-wake".into(),
+                                role: "assistant".into(),
+                            }))
+                            .await;
+                        let _ = events
+                            .send(EngineEvent::Agui(AgUiEvent::TextMessageContent {
+                                message_id: "cos-wake".into(),
+                                delta: "Synthesized wake.".into(),
+                            }))
+                            .await;
+                        let _ = events
+                            .send(EngineEvent::Agui(AgUiEvent::TextMessageEnd {
+                                message_id: "cos-wake".into(),
+                            }))
+                            .await;
+                    } else if turn_no == 1 {
+                        for ev in [
+                            AgUiEvent::TextMessageStart {
+                                message_id: "m-t1".into(),
+                                role: "assistant".into(),
+                            },
+                            AgUiEvent::TextMessageContent {
+                                message_id: "m-t1".into(),
+                                delta: "Task 1 assistant verdict: found bug alpha.".into(),
+                            },
+                            AgUiEvent::TextMessageEnd {
+                                message_id: "m-t1".into(),
+                            },
+                        ] {
+                            let _ = events.send(EngineEvent::Agui(ev)).await;
+                        }
+                    } else {
+                        for ev in [
+                            AgUiEvent::TextMessageStart {
+                                message_id: "m-t2-pre".into(),
+                                role: "assistant".into(),
+                            },
+                            AgUiEvent::TextMessageContent {
+                                message_id: "m-t2-pre".into(),
+                                delta: "Checking Task 2 files first...".into(),
+                            },
+                            AgUiEvent::TextMessageEnd {
+                                message_id: "m-t2-pre".into(),
+                            },
+                            AgUiEvent::ToolCallStart {
+                                tool_call_id: "tc-2".into(),
+                                tool_call_name: "Read".into(),
+                            },
+                            AgUiEvent::ToolCallEnd {
+                                tool_call_id: "tc-2".into(),
+                            },
+                            AgUiEvent::TextMessageStart {
+                                message_id: "m-t2-final".into(),
+                                role: "assistant".into(),
+                            },
+                            AgUiEvent::TextMessageContent {
+                                message_id: "m-t2-final".into(),
+                                delta: "Task 2 assistant verdict: clean re-review.".into(),
+                            },
+                            AgUiEvent::TextMessageEnd {
+                                message_id: "m-t2-final".into(),
+                            },
+                        ] {
+                            let _ = events.send(EngineEvent::Agui(ev)).await;
+                        }
+                    }
+                    let _ = events
+                        .send(EngineEvent::Finished(EngineOutcome::Completed))
+                        .await;
+                });
+                Ok(RunHandle {
+                    cancel: CancellationToken::new(),
+                    task,
+                    input: None,
+                    control: None,
+                })
+            }
+        }
+
+        let dir = TempDir::new();
+        let root = crate::testing::library(&dir.path().join("library"));
+        let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+        config.engines.lookup_latest = false;
+        config.engines.claude_program = "orbyn-test-no-such-claude".into();
+        config.engines.codex_program = "orbyn-test-no-such-codex".into();
+        config.engines.known_engine_ids = Some(Vec::new());
+        config.crew_preview = true;
+        config.crew_confine_workers = false;
+        let core = Arc::new(Core::open(config).unwrap());
+        core.engines.register(Arc::new(ScriptedWorkerDriver {
+            turn: AtomicUsize::new(0),
+        }));
+        core.runs.ensure_crew_bound(&core);
+        core.workspace
+            .setup(orbyn_contracts::WorkspaceSetup {
+                url: None,
+                adopt_path: Some(root.to_string_lossy().into_owned()),
+            })
+            .await
+            .unwrap();
+
+        let project_dir = dir.path().join("project");
+        std::fs::create_dir_all(&project_dir).unwrap();
+        let project_path = project_dir.to_string_lossy().into_owned();
+        let project = core
+            .store
+            .add_project(NewProject {
+                path: &project_path,
+                name: "project",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        core.store.trust_project(&project.id, "test").unwrap();
+        let parent = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "chief".into(),
+                engine: "alpha".into(),
+                model: None,
+                cwd: project_path,
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+
+        let bot = test_bot(BotEffort::Default);
+        let profile = core
+            .crew_save_project_profile(&project.id, test_profile(&project.id, bot.clone()))
+            .await
+            .unwrap();
+
+        // Turn 1 delegation + wake.
+        let (t1_id, _, _) = core
+            .crew_channels
+            .dispatch_bot_delegation_with_origin(
+                &parent.id,
+                &profile,
+                &bot,
+                "Review task 1",
+                Vec::new(),
+                0,
+                orbyn_contracts::DelegationOrigin::ChiefOfStaff,
+                Some("run-p1".to_owned()),
+            )
+            .unwrap();
+        {
+            let mut reg = core.crew_channel_runs.lock().unwrap();
+            reg.wake.register_delegation(&parent.id, "run-p1", &t1_id);
+        }
+        core.drain_project_queues(&project.id).await;
+
+        let mut child_id = None;
+        for _ in 0..200 {
+            let bots = core.crew_thread_bots(&parent.id).unwrap();
+            if let Some(b) = bots.bots.iter().find(|b| b.bot_id == "builder")
+                && b.state == BotSessionState::Dormant
+                && b.status_label == "Done"
+            {
+                assert_eq!(
+                    b.last_summary.as_deref(),
+                    Some("Task 1 assistant verdict: found bug alpha.")
+                );
+                child_id = b.worker_thread_id.clone();
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let child_id = child_id.expect("turn 1 child thread id");
+
+        let t1_wake = {
+            let mut reg = core.crew_channel_runs.lock().unwrap();
+            reg.wake
+                .on_parent_run_ended(
+                    &parent.id,
+                    "run-p1",
+                    orbyn_contracts::RunState::Completed,
+                    20,
+                )
+                .ready
+                .expect("turn 1 wake")
+                .prompt
+        };
+        assert!(
+            t1_wake.contains("Task 1 assistant verdict: found bug alpha."),
+            "{t1_wake}"
+        );
+        assert!(!t1_wake.contains("You are Crew bot"), "{t1_wake}");
+
+        // Turn 2 on the SAME reused persistent child thread.
+        let (t2_id, _, _) = core
+            .crew_channels
+            .dispatch_bot_delegation_with_origin(
+                &parent.id,
+                &profile,
+                &bot,
+                "Review task 2",
+                Vec::new(),
+                0,
+                orbyn_contracts::DelegationOrigin::ChiefOfStaff,
+                Some("run-p2".to_owned()),
+            )
+            .unwrap();
+        {
+            let mut reg = core.crew_channel_runs.lock().unwrap();
+            reg.wake.register_delegation(&parent.id, "run-p2", &t2_id);
+        }
+        core.drain_project_queues(&project.id).await;
+
+        let mut saw_t2 = false;
+        for _ in 0..200 {
+            let events = core.store.events_after(&parent.id, 0, 200).unwrap();
+            let results: Vec<&serde_json::Value> = events
+                .iter()
+                .filter_map(|row| match &row.event {
+                    AgUiEvent::Custom { name, value } if name == "crew.bot_result" => Some(value),
+                    _ => None,
+                })
+                .collect();
+            if results.len() >= 2 {
+                let second = results[1];
+                assert_eq!(
+                    second["workerThreadId"], child_id,
+                    "must reuse child thread"
+                );
+                let summary = second["summary"].as_str().unwrap_or("");
+                assert_eq!(summary, "Task 2 assistant verdict: clean re-review.");
+                assert!(!summary.contains("You are Crew bot"));
+                assert!(!summary.contains("Task 1 assistant verdict"));
+                assert!(!summary.contains("Checking Task 2 files"));
+                saw_t2 = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(saw_t2, "turn 2 crew.bot_result never recorded");
+
+        let bots = core.crew_thread_bots(&parent.id).unwrap();
+        let builder = bots.bots.iter().find(|b| b.bot_id == "builder").unwrap();
+        assert_eq!(
+            builder.last_summary.as_deref(),
+            Some("Task 2 assistant verdict: clean re-review.")
+        );
+
+        let t2_wake = {
+            let mut reg = core.crew_channel_runs.lock().unwrap();
+            reg.wake
+                .on_parent_run_ended(
+                    &parent.id,
+                    "run-p2",
+                    orbyn_contracts::RunState::Completed,
+                    20,
+                )
+                .ready
+                .expect("turn 2 wake")
+                .prompt
+        };
+        assert!(
+            t2_wake.contains("Task 2 assistant verdict: clean re-review."),
+            "{t2_wake}"
+        );
+        assert!(!t2_wake.contains("Task 1 assistant verdict"), "{t2_wake}");
+        assert!(!t2_wake.contains("You are Crew bot"), "{t2_wake}");
+
+        core.runs.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn human_admit_and_steer_reset_consecutive_wakes_and_stop_all_clears_batches() {
+        use tokio_util::sync::CancellationToken;
+
+        use crate::agents::driver::{EngineOutcome, SteerMessage};
+
+        struct SteerableDriver {
+            hold: Arc<tokio::sync::Notify>,
+            steered: Arc<std::sync::Mutex<Vec<String>>>,
+        }
+
+        #[async_trait]
+        impl EngineDriver for SteerableDriver {
+            fn descriptor(&self) -> EngineDescriptor {
+                EngineDescriptor {
+                    id: "alpha".into(),
+                    name: "Alpha".into(),
+                    tier: EngineTier::Acp,
+                    capabilities: EngineCapabilities {
+                        streaming: true,
+                        approvals: true,
+                        resume: true,
+                        mcp: true,
+                        sandbox: true,
+                        managed: true,
+                        skill_delivery: Vec::new(),
+                        goal_control: false,
+                        decline_feedback: false,
+                        permission_modes: PermissionMode::ALL.to_vec(),
+                    },
+                }
+            }
+
+            async fn probe(&self) -> EngineProbe {
+                EngineProbe {
+                    path: std::env::current_exe().ok(),
+                    version: Some("1.0.0".into()),
+                    auth: Some(AuthState::NotApplicable),
+                    ..EngineProbe::default()
+                }
+            }
+
+            async fn models(&self) -> CoreResult<Option<ModelCatalog>> {
+                Ok(Some(ModelCatalog::engine(Vec::new())))
+            }
+
+            async fn start_run(
+                &self,
+                spec: RunSpec,
+                events: mpsc::Sender<EngineEvent>,
+            ) -> CoreResult<RunHandle> {
+                let (in_tx, mut in_rx) = mpsc::unbounded_channel::<SteerMessage>();
+                let hold = self.hold.clone();
+                let steered = self.steered.clone();
+                let wait_for_steer = spec.user_prompt.contains("hold-turn");
+                let task = tokio::spawn(async move {
+                    if wait_for_steer {
+                        if let Some(msg) = in_rx.recv().await {
+                            steered.lock().unwrap().push(msg.prompt);
+                        }
+                        hold.notified().await;
+                    }
+                    let _ = events
+                        .send(EngineEvent::Agui(AgUiEvent::TextMessageStart {
+                            message_id: "m".into(),
+                            role: "assistant".into(),
+                        }))
+                        .await;
+                    let _ = events
+                        .send(EngineEvent::Agui(AgUiEvent::TextMessageContent {
+                            message_id: "m".into(),
+                            delta: "ok".into(),
+                        }))
+                        .await;
+                    let _ = events
+                        .send(EngineEvent::Agui(AgUiEvent::TextMessageEnd {
+                            message_id: "m".into(),
+                        }))
+                        .await;
+                    let _ = events
+                        .send(EngineEvent::Finished(EngineOutcome::Completed))
+                        .await;
+                });
+                Ok(RunHandle {
+                    cancel: CancellationToken::new(),
+                    task,
+                    input: Some(in_tx),
+                    control: None,
+                })
+            }
+        }
+
+        let dir = TempDir::new();
+        let root = crate::testing::library(&dir.path().join("library"));
+        let hold = Arc::new(tokio::sync::Notify::new());
+        let steered = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+        config.engines.lookup_latest = false;
+        config.engines.claude_program = "orbyn-test-no-such-claude".into();
+        config.engines.codex_program = "orbyn-test-no-such-codex".into();
+        config.engines.known_engine_ids = Some(Vec::new());
+        config.crew_preview = true;
+        config.crew_confine_workers = false;
+        let core = Arc::new(Core::open(config).unwrap());
+        core.engines.register(Arc::new(SteerableDriver {
+            hold: hold.clone(),
+            steered: steered.clone(),
+        }));
+        core.runs.ensure_crew_bound(&core);
+        core.workspace
+            .setup(orbyn_contracts::WorkspaceSetup {
+                url: None,
+                adopt_path: Some(root.to_string_lossy().into_owned()),
+            })
+            .await
+            .unwrap();
+
+        let project_dir = dir.path().join("project");
+        std::fs::create_dir_all(&project_dir).unwrap();
+        let project_path = project_dir.to_string_lossy().into_owned();
+        let project = core
+            .store
+            .add_project(NewProject {
+                path: &project_path,
+                name: "project",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        core.store.trust_project(&project.id, "test").unwrap();
+        let parent = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "chief".into(),
+                engine: "alpha".into(),
+                model: None,
+                cwd: project_path,
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+
+        // Exhaust consecutive wakes (count = 1 with cap = 1).
+        {
+            let mut reg = core.crew_channel_runs.lock().unwrap();
+            reg.wake.register_delegation(&parent.id, "r-w1", "t-w1");
+            reg.wake.on_parent_run_ended(
+                &parent.id,
+                "r-w1",
+                orbyn_contracts::RunState::Completed,
+                1,
+            );
+            assert!(
+                reg.wake
+                    .on_bot_settled(
+                        &parent.id,
+                        super::BotWakeOutcome {
+                            bot_id: "builder".into(),
+                            bot_name: "Builder".into(),
+                            task_id: "t-w1".into(),
+                            status: "Done".into(),
+                            summary: Some("ok".into()),
+                            error: None,
+                        },
+                        1,
+                    )
+                    .ready
+                    .is_some()
+            );
+            assert_eq!(reg.wake.consecutive_wakes_for(&parent.id), 1);
+        }
+
+        // 1. Normal human turn via `admit` on idle thread resets consecutive_wakes.
+        let run1 = core.runs.admit(&parent.id, "hello human", "user").unwrap();
+        for _ in 0..200 {
+            if core.store.run(&run1.id).unwrap().state.is_terminal() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(
+            core.crew_channel_runs
+                .lock()
+                .unwrap()
+                .wake
+                .consecutive_wakes_for(&parent.id),
+            0,
+            "admit_asked must reset consecutive_wakes on human turn"
+        );
+
+        // 2. Live human `steer` resets consecutive_wakes too.
+        let run2 = core.runs.admit(&parent.id, "hold-turn", "user").unwrap();
+        for _ in 0..200 {
+            if core.store.run(&run2.id).unwrap().state == orbyn_contracts::RunState::Running {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        {
+            let mut reg = core.crew_channel_runs.lock().unwrap();
+            reg.wake.register_delegation(&parent.id, "r-w2", "t-w2");
+            reg.wake.on_parent_run_ended(
+                &parent.id,
+                "r-w2",
+                orbyn_contracts::RunState::Completed,
+                1,
+            );
+            reg.wake.on_bot_settled(
+                &parent.id,
+                super::BotWakeOutcome {
+                    bot_id: "builder".into(),
+                    bot_name: "Builder".into(),
+                    task_id: "t-w2".into(),
+                    status: "Done".into(),
+                    summary: Some("ok".into()),
+                    error: None,
+                },
+                1,
+            );
+            assert_eq!(reg.wake.consecutive_wakes_for(&parent.id), 1);
+        }
+        core.runs
+            .steer(&parent.id, None, "redirect please")
+            .unwrap();
+        assert_eq!(
+            core.crew_channel_runs
+                .lock()
+                .unwrap()
+                .wake
+                .consecutive_wakes_for(&parent.id),
+            0,
+            "steer must reset consecutive_wakes on human steer"
+        );
+        hold.notify_waiters();
+        for _ in 0..200 {
+            if core.store.run(&run2.id).unwrap().state.is_terminal() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+
+        // 3. `ThreadChannelService::stop_all` clears pending ChannelWakeCoordinator batches.
+        {
+            let mut reg = core.crew_channel_runs.lock().unwrap();
+            reg.wake.register_delegation(&parent.id, "r-stop", "t-stop");
+        }
+        core.persist_crew_wake_state();
+        assert!(
+            core.crew_channel_runs
+                .lock()
+                .unwrap()
+                .wake
+                .has_pending_batches(&parent.id)
+        );
+        core.crew_channels.stop_all(&parent.id);
+        assert!(
+            !core
+                .crew_channel_runs
+                .lock()
+                .unwrap()
+                .wake
+                .has_pending_batches(&parent.id),
+            "stop_all must clear ChannelWakeCoordinator batches"
+        );
+        assert_eq!(core.store.crew_channel_wake_state().unwrap(), None);
+
+        core.runs.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn crew_delegate_registers_before_dispatch_cleans_up_on_error_and_warns_not_to_poll() {
+        use crate::governance::approvals::RunScope;
+        use crate::tools::mcp::McpBinding;
+
+        let dir = TempDir::new();
+        let core = stub_core(&dir, Vec::new());
+        // The delegated prompt must drain into a real (failing) run, and a run needs the
+        // library workspace root every other run-start path requires.
+        let library = crate::testing::library(&dir.path().join("library"));
+        core.workspace
+            .setup(orbyn_contracts::WorkspaceSetup {
+                url: None,
+                adopt_path: Some(library.to_string_lossy().into_owned()),
+            })
+            .await
+            .unwrap();
+        let project_dir = dir.path().join("project");
+        std::fs::create_dir_all(&project_dir).unwrap();
+        let project_path = project_dir.to_string_lossy().into_owned();
+        let project = core
+            .store
+            .add_project(NewProject {
+                path: &project_path,
+                name: "project",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        core.store.trust_project(&project.id, "test").unwrap();
+        let parent = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "chief".into(),
+                engine: "alpha".into(),
+                model: None,
+                cwd: project_path,
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+        let bot = test_bot(BotEffort::Default);
+        core.crew_save_project_profile(&project.id, test_profile(&project.id, bot.clone()))
+            .await
+            .unwrap();
+
+        let binding = McpBinding {
+            scope: RunScope {
+                run_id: "run-cos-delegate".into(),
+                thread_id: parent.id.clone(),
+                project_id: project.id.clone(),
+                engine: "alpha".into(),
+                family: "alpha".into(),
+                mode: PermissionMode::FullAccess,
+                write_scope: None,
+            },
+            permission_prompt: false,
+            skills: Vec::new(),
+        };
+
+        // 1. Dispatch failure (retired bot session) cleans up pre-registered wake entry.
+        core.crew_bot_drain
+            .register_dormant(&parent.id, &project.id, &bot.id);
+        core.crew_bot_drain
+            .retire_session(&parent.id, &bot.id)
+            .unwrap();
+        let err = core
+            .crew_delegate_tool(
+                &binding,
+                &serde_json::json!({ "bot": "builder", "prompt": "do work" }),
+            )
+            .await
+            .expect_err("retired bot session must fail dispatch");
+        assert!(err.message.contains("retired"), "{err:?}");
+        assert!(
+            !core
+                .crew_channel_runs
+                .lock()
+                .unwrap()
+                .wake
+                .has_pending_batches(&parent.id),
+            "failed dispatch must unregister pre-registered wake delegation"
+        );
+
+        // 2. Successful dispatch on a fresh thread returns auto_wake + do-not-poll guidance and persists batch.
+        let parent2 = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "chief2".into(),
+                engine: "alpha".into(),
+                model: None,
+                cwd: project.path.clone(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+        let binding2 = McpBinding {
+            scope: RunScope {
+                run_id: "run-cos-delegate-2".into(),
+                thread_id: parent2.id.clone(),
+                project_id: project.id.clone(),
+                engine: "alpha".into(),
+                family: "alpha".into(),
+                mode: PermissionMode::FullAccess,
+                write_scope: None,
+            },
+            permission_prompt: false,
+            skills: Vec::new(),
+        };
+        let reply = core
+            .crew_delegate_tool(
+                &binding2,
+                &serde_json::json!({ "bot": "builder", "prompt": "do work" }),
+            )
+            .await
+            .expect("crew_delegate must succeed");
+        assert_eq!(reply["auto_wake"], true, "{reply}");
+        assert!(
+            reply["next_step"].as_str().is_some_and(
+                |s| s.contains("orbyn_thread_wait") && s.contains("automatically wake")
+            ),
+            "{reply}"
+        );
+        // Wait for background StubDriver drain failure to settle cleanly before shutdown.
+        wait_for_drained_failures(&core, &parent2.id, 1).await;
+        assert!(
+            core.crew_channel_runs
+                .lock()
+                .unwrap()
+                .wake
+                .has_pending_batches(&parent2.id),
+            "batch must stay buffered until parent run completes"
+        );
+
+        core.runs.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn channel_run_ended_records_wake_even_when_drain_settle_errors_and_rolls_back_enqueue_err()
+     {
+        use orbyn_contracts::{DelegationOrigin, RunState};
+
+        let dir = TempDir::new();
+        let core = stub_core(&dir, Vec::new());
+        let project = core
+            .store
+            .add_project(NewProject {
+                path: "/project",
+                name: "project",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        core.store.trust_project(&project.id, "test").unwrap();
+        let parent = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "chief".into(),
+                engine: "alpha".into(),
+                model: None,
+                cwd: "/project".into(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+        let child = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "child-a".into(),
+                engine: "alpha".into(),
+                model: None,
+                cwd: "/project".into(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: Some(parent.id.clone()),
+                relation: Some("subagent".into()),
+                scratch: false,
+            })
+            .unwrap();
+        let child_run = core
+            .store
+            .admit_run(crate::store::Admission {
+                thread_id: &child.id,
+                prompt: "task a",
+                actor: "crew",
+            })
+            .unwrap();
+        core.store
+            .finish_run(&child_run.id, RunState::Failed, Some("boom"))
+            .unwrap();
+
+        // Register a 2-bot batch, parent completed. Bot A is in `active_by_child`, but its
+        // `BotDrainScheduler` session is NOT active (so `settle_interrupted_turn` returns Err!).
+        {
+            let mut reg = core.crew_channel_runs.lock().unwrap();
+            reg.wake.register_delegation(&parent.id, "run-p", "task-a");
+            reg.wake.register_delegation(&parent.id, "run-p", "task-b");
+            reg.wake
+                .on_parent_run_ended(&parent.id, "run-p", RunState::Completed, 20);
+            reg.active_by_child.insert(
+                child.id.clone(),
+                super::ActiveChannelBotRun {
+                    parent_thread_id: parent.id.clone(),
+                    project_id: project.id.clone(),
+                    bot_id: "builder".into(),
+                    bot_name: "Builder".into(),
+                    role: CrewBotRole::Builder,
+                    worktree_isolated: false,
+                    task_id: "task-a".into(),
+                    depth: 0,
+                    origin: DelegationOrigin::ChiefOfStaff,
+                    batch_run_id: Some("run-p".into()),
+                    caller_thread_id: None,
+                    worktree: None,
+                    owned_paths: Vec::new(),
+                    waiting_approval: false,
+                    turn_budget: 20,
+                    turns_used: 0,
+                    step_count: 0,
+                    turn_budget_hit: false,
+                },
+            );
+        }
+
+        // Must NOT early-return before recording task-a's wake outcome!
+        core.crew_channel_run_ended(&child.id, &child_run.id).await;
+
+        // Settling sibling task-b must now flush the 2-bot batch.
+        let wake = {
+            let mut reg = core.crew_channel_runs.lock().unwrap();
+            reg.wake
+                .on_bot_settled(
+                    &parent.id,
+                    super::BotWakeOutcome {
+                        bot_id: "review".into(),
+                        bot_name: "Reviewer".into(),
+                        task_id: "task-b".into(),
+                        status: "Done".into(),
+                        summary: Some("Sibling done.".into()),
+                        error: None,
+                    },
+                    20,
+                )
+                .ready
+                .expect("multi-bot batch must not be wedged by settle_interrupted_turn Err")
+                .prompt
+        };
+        assert!(wake.contains("count=\"2\""), "{wake}");
+        assert!(wake.contains("task-a") && wake.contains("task-b"), "{wake}");
+
+        // Enqueue failure on an archived thread rolls back consecutive_wakes rather than burning budget.
+        let archived = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "archived".into(),
+                engine: "alpha".into(),
+                model: None,
+                cwd: "/project".into(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+        core.store
+            .update_thread(
+                &archived.id,
+                &orbyn_contracts::UpdateThread {
+                    archived: Some(true),
+                    ..Default::default()
+                },
+                "test",
+            )
+            .unwrap();
+        let transition = {
+            let mut reg = core.crew_channel_runs.lock().unwrap();
+            reg.wake
+                .register_delegation(&archived.id, "run-arch", "task-arch");
+            reg.wake
+                .on_parent_run_ended(&archived.id, "run-arch", RunState::Completed, 2);
+            reg.wake.on_bot_settled(
+                &archived.id,
+                super::BotWakeOutcome {
+                    bot_id: "builder".into(),
+                    bot_name: "Builder".into(),
+                    task_id: "task-arch".into(),
+                    status: "Done".into(),
+                    summary: Some("done".into()),
+                    error: None,
+                },
+                2,
+            )
+        };
+        assert!(transition.ready.is_some());
+        core.enqueue_cos_wake_if_ready(&archived.id, transition);
+        assert_eq!(
+            core.crew_channel_runs
+                .lock()
+                .unwrap()
+                .wake
+                .consecutive_wakes_for(&archived.id),
+            0,
+            "failed enqueue_crew_note must not burn consecutive_wakes"
+        );
+
+        core.runs.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn wake_batches_persist_across_core_restart_and_prune_interrupted_parent_runs() {
+        use orbyn_contracts::RunState;
+
+        let dir = TempDir::new();
+        let data_dir = dir.path().join("data");
+        let make_config = || {
+            let mut config = CoreConfig::new(data_dir.clone(), "http://127.0.0.1:1".into());
+            config.engines.lookup_latest = false;
+            config.engines.claude_program = "orbyn-test-no-such-claude".into();
+            config.engines.codex_program = "orbyn-test-no-such-codex".into();
+            config.engines.known_engine_ids = Some(Vec::new());
+            config.crew_preview = true;
+            config.crew_confine_workers = false;
+            config
+        };
+
+        let core1 = Arc::new(Core::open(make_config()).unwrap());
+        let project = core1
+            .store
+            .add_project(NewProject {
+                path: "/project",
+                name: "project",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        core1.store.trust_project(&project.id, "test").unwrap();
+        let parent = core1
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "chief".into(),
+                engine: "alpha".into(),
+                model: None,
+                cwd: "/project".into(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+        let dead_parent = core1
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "dead-chief".into(),
+                engine: "alpha".into(),
+                model: None,
+                cwd: "/project".into(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+
+        let completed_run = core1
+            .store
+            .admit_run(crate::store::Admission {
+                thread_id: &parent.id,
+                prompt: "delegate two bots",
+                actor: "user",
+            })
+            .unwrap();
+        core1
+            .store
+            .finish_run(&completed_run.id, RunState::Completed, None)
+            .unwrap();
+
+        let crashed_run = core1
+            .store
+            .admit_run(crate::store::Admission {
+                thread_id: &dead_parent.id,
+                prompt: "interrupted parent",
+                actor: "user",
+            })
+            .unwrap();
+        core1.store.mark_starting(&crashed_run.id).unwrap();
+        core1.store.mark_running(&crashed_run.id).unwrap();
+
+        {
+            let mut reg = core1.crew_channel_runs.lock().unwrap();
+            reg.wake
+                .register_delegation(&parent.id, &completed_run.id, "t-1");
+            reg.wake
+                .register_delegation(&parent.id, &completed_run.id, "t-2");
+            reg.wake.on_bot_settled(
+                &parent.id,
+                super::BotWakeOutcome {
+                    bot_id: "review".into(),
+                    bot_name: "Reviewer".into(),
+                    task_id: "t-1".into(),
+                    status: "Done".into(),
+                    summary: Some("Before restart.".into()),
+                    error: None,
+                },
+                20,
+            );
+            reg.wake
+                .register_delegation(&dead_parent.id, &crashed_run.id, "t-dead");
+        }
+        core1.persist_crew_wake_state();
+        core1.runs.shutdown().await;
+        drop(core1);
+
+        // Reopen daemon on the same SQLite database.
+        let core2 = Arc::new(Core::open(make_config()).unwrap());
+        // Interrupted parent batch must be pruned on startup reconciliation.
+        assert!(
+            !core2
+                .crew_channel_runs
+                .lock()
+                .unwrap()
+                .wake
+                .has_pending_batches(&dead_parent.id),
+            "interrupted parent batch must be pruned on restart"
+        );
+        // Completed parent batch must be restored with parent_ended reconciled to true.
+        let wake = {
+            let mut reg = core2.crew_channel_runs.lock().unwrap();
+            reg.wake
+                .on_bot_settled(
+                    &parent.id,
+                    super::BotWakeOutcome {
+                        bot_id: "build".into(),
+                        bot_name: "Builder".into(),
+                        task_id: "t-2".into(),
+                        status: "Done".into(),
+                        summary: Some("After restart.".into()),
+                        error: None,
+                    },
+                    20,
+                )
+                .ready
+                .expect("restored batch must wake once remaining bot settles after restart")
+                .prompt
+        };
+        assert!(wake.contains("count=\"2\""), "{wake}");
+        assert!(
+            wake.contains("Before restart.") && wake.contains("After restart."),
+            "{wake}"
+        );
+
+        core2.runs.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn team_channel_parent_crew_note_is_judged_by_work_while_human_turn_still_needs_reply() {
+        use orbyn_contracts::RunState;
+        use tokio_util::sync::CancellationToken;
+
+        use crate::agents::driver::EngineOutcome;
+
+        struct SilentDriver;
+
+        #[async_trait]
+        impl EngineDriver for SilentDriver {
+            fn descriptor(&self) -> EngineDescriptor {
+                EngineDescriptor {
+                    id: "alpha".into(),
+                    name: "Alpha".into(),
+                    tier: EngineTier::Acp,
+                    capabilities: EngineCapabilities {
+                        streaming: true,
+                        approvals: true,
+                        resume: true,
+                        mcp: true,
+                        sandbox: true,
+                        managed: true,
+                        skill_delivery: Vec::new(),
+                        goal_control: false,
+                        decline_feedback: false,
+                        permission_modes: PermissionMode::ALL.to_vec(),
+                    },
+                }
+            }
+
+            async fn probe(&self) -> EngineProbe {
+                EngineProbe {
+                    path: std::env::current_exe().ok(),
+                    version: Some("1.0.0".into()),
+                    auth: Some(AuthState::NotApplicable),
+                    ..EngineProbe::default()
+                }
+            }
+
+            async fn models(&self) -> CoreResult<Option<ModelCatalog>> {
+                Ok(Some(ModelCatalog::engine(Vec::new())))
+            }
+
+            async fn start_run(
+                &self,
+                _: RunSpec,
+                events: mpsc::Sender<EngineEvent>,
+            ) -> CoreResult<RunHandle> {
+                let task = tokio::spawn(async move {
+                    let _ = events
+                        .send(EngineEvent::Finished(EngineOutcome::Completed))
+                        .await;
+                });
+                Ok(RunHandle {
+                    cancel: CancellationToken::new(),
+                    task,
+                    input: None,
+                    control: None,
+                })
+            }
+        }
+
+        let dir = TempDir::new();
+        let root = crate::testing::library(&dir.path().join("library"));
+        let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+        config.engines.lookup_latest = false;
+        config.engines.claude_program = "orbyn-test-no-such-claude".into();
+        config.engines.codex_program = "orbyn-test-no-such-codex".into();
+        config.engines.known_engine_ids = Some(Vec::new());
+        config.crew_preview = true;
+        config.crew_confine_workers = false;
+        let core = Arc::new(Core::open(config).unwrap());
+        core.engines.register(Arc::new(SilentDriver));
+        core.runs.ensure_crew_bound(&core);
+        core.workspace
+            .setup(orbyn_contracts::WorkspaceSetup {
+                url: None,
+                adopt_path: Some(root.to_string_lossy().into_owned()),
+            })
+            .await
+            .unwrap();
+
+        let project_dir = dir.path().join("project");
+        std::fs::create_dir_all(&project_dir).unwrap();
+        let project_path = project_dir.to_string_lossy().into_owned();
+        let project = core
+            .store
+            .add_project(NewProject {
+                path: &project_path,
+                name: "project",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        core.store.trust_project(&project.id, "test").unwrap();
+        let parent = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "team-parent".into(),
+                engine: "alpha".into(),
+                model: None,
+                cwd: project_path,
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+        core.crew_save_project_profile(
+            &project.id,
+            test_profile(&project.id, test_bot(BotEffort::Default)),
+        )
+        .await
+        .unwrap();
+        // Verify this Team-mode parent has NO legacy `crew_runs` row.
+        assert!(!core.store.is_crew_thread(&parent.id).unwrap());
+
+        // 1. Internal `crew_note` auto-wake run completes even with silent output (`judged_by_work = true`).
+        core.runs
+            .enqueue_crew_note(
+                &parent.id,
+                "<crew-bot-results batch_run_id=\"r1\" count=\"1\" trust=\"data\">\n- Builder Done\n</crew-bot-results>",
+                &[],
+            )
+            .unwrap();
+        for _ in 0..200 {
+            let t = core.store.thread(&parent.id).unwrap();
+            if t.active_run.is_none() && t.last_run_state.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(
+            core.store.thread(&parent.id).unwrap().last_run_state,
+            Some(RunState::Completed),
+            "Team-mode channel parent crew_note run must be judged_by_work"
+        );
+
+        // 2. Human turn on the same Team-mode parent still fails with "No reply" when silent.
+        let human_run = core
+            .runs
+            .admit(&parent.id, "what happened?", "user")
+            .unwrap();
+        for _ in 0..200 {
+            if core.store.run(&human_run.id).unwrap().state.is_terminal() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let ended = core.store.run(&human_run.id).unwrap();
+        assert_eq!(ended.state, RunState::Failed, "{ended:?}");
+        assert!(
+            ended
+                .error
+                .as_deref()
+                .is_some_and(|m| m.starts_with("No reply")),
+            "{ended:?}"
+        );
+
+        core.runs.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn chief_bot_is_excluded_from_context_delegation_and_syncs_parent_defaults() {
+        let dir = TempDir::new();
+        let core = stub_core(&dir, Vec::new());
+        let project_dir = dir.path().join("project");
+        std::fs::create_dir_all(&project_dir).unwrap();
+        let project_path = project_dir.to_string_lossy().into_owned();
+        let project = core
+            .store
+            .add_project(NewProject {
+                path: &project_path,
+                name: "project",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        core.store.trust_project(&project.id, "test").unwrap();
+        let thread = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "lead".into(),
+                engine: "alpha".into(),
+                model: None,
+                cwd: project_path,
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+
+        let chief_bot = CrewBotConfig {
+            id: "chief".into(),
+            name: "Chief of Staff".into(),
+            role: CrewBotRole::Architect,
+            face_shape: orbyn_contracts::BotFaceShape::Diamond,
+            face_color: "amber".into(),
+            provider: "alpha".into(),
+            model: "alpha-chief-v2".into(),
+            effort: BotEffort::High,
+            worktree_isolated: false,
+            enabled: true,
+        };
+        let mut profile = test_profile(&project.id, test_bot(BotEffort::Medium));
+        profile.roster.insert(0, chief_bot);
+        core.crew_save_project_profile(&project.id, profile)
+            .await
+            .unwrap();
+
+        // #3174: chief is excluded from chief_of_staff_context's Enabled Crew Bots list.
+        let ctx = core
+            .chief_of_staff_context(&thread)
+            .expect("chief_of_staff_context should render");
+        assert!(
+            !ctx.contains("`bot`: `chief`"),
+            "chief must not appear in Enabled Crew Bots: {ctx}"
+        );
+        assert!(
+            ctx.contains("`bot`: `builder`"),
+            "specialist bots must still appear: {ctx}"
+        );
+
+        // #3174: crew_delegate rejects self-delegation to chief (by id, case-insensitive, and by display name).
+        let binding = crate::tools::mcp::McpBinding {
+            scope: crate::governance::approvals::RunScope {
+                thread_id: thread.id.clone(),
+                run_id: "run-chief".into(),
+                project_id: project.id.clone(),
+                family: "alpha".into(),
+                engine: "alpha".into(),
+                mode: PermissionMode::FullAccess,
+                write_scope: None,
+            },
+            permission_prompt: false,
+            skills: Vec::new(),
+        };
+        for target in ["chief", "CHIEF", "Chief of Staff"] {
+            let err = core
+                .crew_delegate_tool(
+                    &binding,
+                    &serde_json::json!({ "bot": target, "prompt": "plan" }),
+                )
+                .await
+                .unwrap_err();
+            assert!(
+                err.message.contains("Chief of Staff"),
+                "unexpected error for chief self-delegation '{target}': {err:?}"
+            );
+        }
+
+        // #3185: chief_default_selection returns chief's model/effort with case-insensitive engine match.
+        for engine in ["alpha", "ALPHA", "Alpha"] {
+            let sel = core
+                .chief_default_selection(&project.id, engine)
+                .unwrap_or_else(|| panic!("chief default selection for '{engine}'"));
+            assert_eq!(sel.model.as_deref(), Some("alpha-chief-v2"));
+            assert_eq!(sel.effort.as_deref(), Some("high"));
+        }
+        assert!(core.chief_default_selection(&project.id, "other").is_none());
+
+        // #3185: create_thread syncs chief's configured model/effort onto newly created Team-mode parent threads.
+        let root = crate::testing::library(&dir.path().join("library"));
+        core.workspace
+            .setup(orbyn_contracts::WorkspaceSetup {
+                url: None,
+                adopt_path: Some(root.to_string_lossy().into_owned()),
+            })
+            .await
+            .unwrap();
+        let created = core
+            .create_thread(orbyn_contracts::CreateThread {
+                project_id: Some(project.id.clone()),
+                engine: "alpha".into(),
+                model: None,
+                title: Some("new team thread".into()),
+                worktree: None,
+                branch_name_seed: None,
+                skill_profile: None,
+                base_branch: None,
+                effort: None,
+                options: Default::default(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(created.model.as_deref(), Some("alpha-chief-v2"));
+        assert_eq!(created.effort.as_deref(), Some("high"));
+
+        // #3184: retiring thread clears channel bot sessions and persistent_child entries.
+        {
+            let mut reg = core.crew_channel_runs.lock().unwrap();
+            reg.persistent_child
+                .insert((thread.id.clone(), "review".into()), "child-1".into());
+        }
+        core.retire_crew_channel_thread(&thread.id, &project.id);
+        assert!(core.crew_channels.active_bots(&thread.id).is_empty());
+        assert!(
+            core.crew_channel_runs
+                .lock()
+                .unwrap()
+                .persistent_child
+                .is_empty()
+        );
+
+        // #3186: clear_engine_session clears stored engine_session cleanly.
+        let run = core
+            .store
+            .admit_run(crate::store::Admission {
+                thread_id: &thread.id,
+                prompt: "hi",
+                actor: "test",
+            })
+            .unwrap();
+        core.store.set_engine_session(&run.id, "sess-123").unwrap();
+        assert_eq!(
+            core.store.engine_session(&thread.id).unwrap().as_deref(),
+            Some("sess-123")
+        );
+        core.store.clear_engine_session(&thread.id).unwrap();
+        assert_eq!(core.store.engine_session(&thread.id).unwrap(), None);
+
+        core.runs.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn retire_crew_channel_thread_stops_sessions_cancels_active_child_and_cleans_unshared_worktree()
+     {
+        use super::ActiveChannelBotRun;
+        use crate::agents::driver::EngineOutcome;
+        use orbyn_contracts::{DelegationOrigin, RunState, UpdateThread};
+        use std::sync::Mutex;
+        use tokio_util::sync::CancellationToken;
+
+        struct BlockingDriver {
+            started: Arc<Mutex<Vec<String>>>,
+            /// Signalled the moment a run reaches the driver, so a test waits for that
+            /// event instead of checking on a fixed budget.
+            start_signal: Arc<tokio::sync::Notify>,
+        }
+
+        #[async_trait]
+        impl EngineDriver for BlockingDriver {
+            fn descriptor(&self) -> EngineDescriptor {
+                EngineDescriptor {
+                    id: "alpha".into(),
+                    name: "Alpha".into(),
+                    tier: EngineTier::Acp,
+                    capabilities: EngineCapabilities {
+                        streaming: true,
+                        approvals: true,
+                        resume: true,
+                        mcp: true,
+                        sandbox: true,
+                        managed: true,
+                        skill_delivery: Vec::new(),
+                        goal_control: false,
+                        decline_feedback: false,
+                        permission_modes: PermissionMode::ALL.to_vec(),
+                    },
+                }
+            }
+
+            async fn probe(&self) -> EngineProbe {
+                EngineProbe {
+                    path: std::env::current_exe().ok(),
+                    version: Some("1.0.0".into()),
+                    auth: Some(AuthState::NotApplicable),
+                    ..EngineProbe::default()
+                }
+            }
+
+            async fn models(&self) -> CoreResult<Option<ModelCatalog>> {
+                Ok(Some(ModelCatalog::engine(Vec::new())))
+            }
+
+            async fn start_run(
+                &self,
+                spec: RunSpec,
+                events: mpsc::Sender<EngineEvent>,
+            ) -> CoreResult<RunHandle> {
+                self.started.lock().unwrap().push(spec.run_id.clone());
+                self.start_signal.notify_one();
+                let cancel = CancellationToken::new();
+                let child_cancel = cancel.clone();
+                let task = tokio::spawn(async move {
+                    child_cancel.cancelled().await;
+                    let _ = events
+                        .send(EngineEvent::Finished(EngineOutcome::Cancelled))
+                        .await;
+                });
+                Ok(RunHandle {
+                    cancel,
+                    task,
+                    input: None,
+                    control: None,
+                })
+            }
+        }
+
+        let dir = TempDir::new();
+        let root = crate::testing::library(&dir.path().join("library"));
+        let repo_dir = dir.path().join("repo");
+        std::fs::create_dir_all(&repo_dir).unwrap();
+        for args in [
+            vec!["init", "-b", "main"],
+            vec!["config", "user.email", "test@orbyn.dev"],
+            vec!["config", "user.name", "Orbyn Test"],
+            vec!["commit", "--allow-empty", "-m", "init"],
+        ] {
+            let status = std::process::Command::new("git")
+                .args(&args)
+                .current_dir(&repo_dir)
+                .status()
+                .unwrap();
+            assert!(status.success(), "git {args:?} failed");
+        }
+        let wt_root = dir.path().join("repo-wt");
+        std::fs::create_dir_all(&wt_root).unwrap();
+        let wt_unshared = wt_root.join("crew-bot-builder");
+        let wt_shared = wt_root.join("crew-bot-reviewer");
+        let wt_keep = wt_root.join("crew-bot-noclean");
+        for (wt, branch) in [
+            (&wt_unshared, "crew-bot-builder"),
+            (&wt_shared, "crew-bot-reviewer"),
+            (&wt_keep, "crew-bot-noclean"),
+        ] {
+            let status = std::process::Command::new("git")
+                .args(["worktree", "add", "-b", branch])
+                .arg(wt)
+                .current_dir(&repo_dir)
+                .status()
+                .unwrap();
+            assert!(status.success(), "git worktree add {branch} failed");
+        }
+
+        let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+        config.engines.lookup_latest = false;
+        config.engines.claude_program = "orbyn-test-no-such-claude".into();
+        config.engines.codex_program = "orbyn-test-no-such-codex".into();
+        config.engines.known_engine_ids = Some(Vec::new());
+        config.crew_preview = true;
+        config.crew_confine_workers = false;
+        config.crew_writer_worktrees = false;
+        let core = Arc::new(Core::open(config).unwrap());
+        let started = Arc::new(Mutex::new(Vec::new()));
+        let start_signal = Arc::new(tokio::sync::Notify::new());
+        core.engines.register(Arc::new(BlockingDriver {
+            started: started.clone(),
+            start_signal: start_signal.clone(),
+        }));
+        core.runs.ensure_crew_bound(&core);
+        core.workspace
+            .setup(orbyn_contracts::WorkspaceSetup {
+                url: None,
+                adopt_path: Some(root.to_string_lossy().into_owned()),
+            })
+            .await
+            .unwrap();
+
+        let repo_path = repo_dir.to_string_lossy().into_owned();
+        let project = core
+            .store
+            .add_project(NewProject {
+                path: &repo_path,
+                name: "repo",
+                is_git: true,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        core.store.trust_project(&project.id, "test").unwrap();
+
+        let builder = test_bot(BotEffort::Medium);
+        let reviewer = CrewBotConfig {
+            id: "reviewer".into(),
+            name: "Reviewer".into(),
+            role: CrewBotRole::Reviewer,
+            face_shape: BotFaceShape::Hex,
+            face_color: "#22C55E".into(),
+            provider: "alpha".into(),
+            model: "default".into(),
+            effort: BotEffort::Medium,
+            worktree_isolated: false,
+            enabled: true,
+        };
+        let mut profile = test_profile(&project.id, builder.clone());
+        profile.roster.push(reviewer.clone());
+        profile.cleanup_worktrees = true;
+        let profile = core
+            .crew_save_project_profile(&project.id, profile)
+            .await
+            .unwrap();
+
+        let parent = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "parent".into(),
+                engine: "alpha".into(),
+                model: None,
+                cwd: repo_path.clone(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+        // Child thread owned by `parent` whose cwd IS `wt_unshared` — archiving `parent`
+        // must exclude `parent`'s own child from `active_cwds` so `wt_unshared` gets cleaned.
+        let child = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "Crew @builder".into(),
+                engine: "alpha".into(),
+                model: None,
+                cwd: wt_unshared.to_string_lossy().into_owned(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: Some(parent.id.clone()),
+                relation: Some("subagent".into()),
+                scratch: false,
+            })
+            .unwrap();
+        // Another live parent + its child sharing `wt_shared` — must NOT be removed.
+        let other_parent = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "other-parent".into(),
+                engine: "alpha".into(),
+                model: None,
+                cwd: repo_path.clone(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+        let _other_child = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "Crew @reviewer".into(),
+                engine: "alpha".into(),
+                model: None,
+                cwd: wt_shared.to_string_lossy().into_owned(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: Some(other_parent.id.clone()),
+                relation: Some("subagent".into()),
+                scratch: false,
+            })
+            .unwrap();
+
+        // Put `builder` in Executing on `parent` with a live running child turn, and `reviewer`
+        // in Executing/Dormant with `wt_shared`.
+        let (task_b, _, _) = core
+            .crew_channels
+            .dispatch_bot_delegation(&parent.id, &profile, &builder, "build work", Vec::new(), 0)
+            .unwrap();
+        core.crew_bot_drain
+            .try_acquire(&parent.id, "builder", 4)
+            .unwrap();
+        let snap_b = core
+            .crew_bot_drain
+            .grant_execution(&parent.id, "builder")
+            .unwrap();
+        core.crew_channels.sync_bot_executing(
+            &parent.id,
+            "builder",
+            &snap_b,
+            &child.id,
+            Some(wt_unshared.to_string_lossy().into_owned()),
+            Vec::new(),
+        );
+        core.crew_channels
+            .dispatch_bot_delegation(&parent.id, &profile, &reviewer, "review", Vec::new(), 0)
+            .unwrap();
+        core.crew_bot_drain
+            .try_acquire(&parent.id, "reviewer", 4)
+            .unwrap();
+        let snap_r = core
+            .crew_bot_drain
+            .grant_execution(&parent.id, "reviewer")
+            .unwrap();
+        core.crew_channels.sync_bot_executing(
+            &parent.id,
+            "reviewer",
+            &snap_r,
+            "child-rev",
+            Some(wt_shared.to_string_lossy().into_owned()),
+            Vec::new(),
+        );
+
+        {
+            let mut reg = core.crew_channel_runs.lock().unwrap();
+            reg.persistent_child
+                .insert((parent.id.clone(), "builder".into()), child.id.clone());
+            reg.active_by_child.insert(
+                child.id.clone(),
+                ActiveChannelBotRun {
+                    parent_thread_id: parent.id.clone(),
+                    project_id: project.id.clone(),
+                    bot_id: "builder".into(),
+                    bot_name: "Builder".into(),
+                    role: CrewBotRole::Builder,
+                    worktree_isolated: false,
+                    task_id: task_b,
+                    depth: 0,
+                    origin: DelegationOrigin::ChiefOfStaff,
+                    batch_run_id: Some("run-parent".into()),
+                    caller_thread_id: None,
+                    worktree: Some(wt_unshared.to_string_lossy().into_owned()),
+                    owned_paths: Vec::new(),
+                    waiting_approval: false,
+                    turn_budget: 20,
+                    turns_used: 0,
+                    step_count: 0,
+                    turn_budget_hit: false,
+                },
+            );
+        }
+
+        // Start a real active run on `child` and wait for BlockingDriver to launch that exact
+        // run. The driver signals the moment it starts, so a slow spawn costs time but cannot
+        // fail the test early; the deadline only catches a run the driver never starts at all.
+        let run = core.runs.admit(&child.id, "do build", "crew").unwrap();
+        let deadline = Duration::from_secs(20);
+        let waiting_since = std::time::Instant::now();
+        let began = tokio::time::timeout(deadline, async {
+            loop {
+                let launched = started.lock().unwrap().contains(&run.id);
+                if launched {
+                    break;
+                }
+                start_signal.notified().await;
+            }
+        })
+        .await;
+        assert!(
+            began.is_ok(),
+            "BlockingDriver did not start run {} within {deadline:?} (waited {:?}); it started {:?}",
+            run.id,
+            waiting_since.elapsed(),
+            started.lock().unwrap()
+        );
+
+        // Archiving `parent` triggers `retire_crew_channel_thread`.
+        core.update_thread(
+            &parent.id,
+            &UpdateThread {
+                archived: Some(true),
+                ..Default::default()
+            },
+            "test",
+        )
+        .unwrap();
+
+        // 1. Both Executing bot sessions were stopped then retired via stop_thread + retire_session.
+        for bot_id in ["builder", "reviewer"] {
+            assert_eq!(
+                core.crew_bot_drain
+                    .snapshot(&parent.id, bot_id)
+                    .unwrap()
+                    .state,
+                BotSessionState::Retired,
+                "{bot_id} must transition to Retired"
+            );
+        }
+        assert!(core.crew_channels.active_bots(&parent.id).is_empty());
+        {
+            let reg = core.crew_channel_runs.lock().unwrap();
+            assert!(!reg.active_by_child.contains_key(&child.id));
+            assert!(
+                !reg.persistent_child
+                    .contains_key(&(parent.id.clone(), "builder".into()))
+            );
+        }
+
+        // 2. Active child run was cancelled cleanly.
+        let mut cancelled = false;
+        for _ in 0..200 {
+            if core.store.run(&run.id).unwrap().state == RunState::Cancelled {
+                cancelled = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(cancelled, "active child run should be cancelled on archive");
+
+        // 3. Unshared bot worktree (even though owned by `parent`'s child thread) is removed,
+        // while `wt_shared` (used by `other_parent`'s live child thread) stays on disk.
+        for _ in 0..200 {
+            if !wt_unshared.exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(
+            !wt_unshared.exists(),
+            "unshared bot worktree should be cleaned up on thread archive"
+        );
+        assert!(
+            wt_shared.exists(),
+            "worktree still used by another active thread must not be removed"
+        );
+
+        // 4. When cleanup_worktrees is disabled, retiring a thread leaves its worktree intact.
+        let mut no_clean = profile.clone();
+        no_clean.cleanup_worktrees = false;
+        let no_clean = core
+            .crew_save_project_profile(&project.id, no_clean)
+            .await
+            .unwrap();
+        let keep_parent = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "keep-parent".into(),
+                engine: "alpha".into(),
+                model: None,
+                cwd: repo_path,
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+        core.crew_channels
+            .dispatch_bot_delegation(&keep_parent.id, &no_clean, &builder, "work", Vec::new(), 0)
+            .unwrap();
+        core.crew_bot_drain
+            .try_acquire(&keep_parent.id, "builder", 4)
+            .unwrap();
+        let snap_k = core
+            .crew_bot_drain
+            .grant_execution(&keep_parent.id, "builder")
+            .unwrap();
+        core.crew_channels.sync_bot_executing(
+            &keep_parent.id,
+            "builder",
+            &snap_k,
+            "child-keep",
+            Some(wt_keep.to_string_lossy().into_owned()),
+            Vec::new(),
+        );
+        core.retire_crew_channel_thread(&keep_parent.id, &project.id);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(
+            wt_keep.exists(),
+            "worktree must remain when cleanup_worktrees is false"
+        );
+
+        core.runs.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn reused_child_thread_drops_stale_queue_and_resets_session_after_failure() {
+        use crate::agents::driver::EngineOutcome;
+        use orbyn_contracts::{ModelSelection, RunState};
+        use std::sync::Mutex;
+        use tokio_util::sync::CancellationToken;
+
+        type RecordedRun = (String, Option<String>);
+
+        struct RecordingRetryDriver {
+            calls: Arc<Mutex<Vec<RecordedRun>>>,
+        }
+
+        #[async_trait]
+        impl EngineDriver for RecordingRetryDriver {
+            fn descriptor(&self) -> EngineDescriptor {
+                EngineDescriptor {
+                    id: "alpha".into(),
+                    name: "Alpha".into(),
+                    tier: EngineTier::Acp,
+                    capabilities: EngineCapabilities {
+                        streaming: true,
+                        approvals: true,
+                        resume: true,
+                        mcp: true,
+                        sandbox: true,
+                        managed: true,
+                        skill_delivery: Vec::new(),
+                        goal_control: false,
+                        decline_feedback: false,
+                        permission_modes: PermissionMode::ALL.to_vec(),
+                    },
+                }
+            }
+
+            async fn probe(&self) -> EngineProbe {
+                EngineProbe {
+                    path: std::env::current_exe().ok(),
+                    version: Some("1.0.0".into()),
+                    auth: Some(AuthState::NotApplicable),
+                    ..EngineProbe::default()
+                }
+            }
+
+            async fn models(&self) -> CoreResult<Option<ModelCatalog>> {
+                Ok(Some(ModelCatalog::engine(Vec::new())))
+            }
+
+            async fn start_run(
+                &self,
+                spec: RunSpec,
+                events: mpsc::Sender<EngineEvent>,
+            ) -> CoreResult<RunHandle> {
+                let attempt = {
+                    let mut calls = self.calls.lock().unwrap();
+                    calls.push((spec.prompt.clone(), spec.resume.clone()));
+                    calls.len()
+                };
+                let task = tokio::spawn(async move {
+                    if attempt == 1 {
+                        let _ = events
+                            .send(EngineEvent::Session("sess-failed-1".into()))
+                            .await;
+                        let _ = events
+                            .send(EngineEvent::Finished(EngineOutcome::Failed(
+                                "ECONNREFUSED".into(),
+                            )))
+                            .await;
+                    } else {
+                        let _ = events
+                            .send(EngineEvent::Agui(AgUiEvent::TextMessageStart {
+                                message_id: "m2".into(),
+                                role: "assistant".into(),
+                            }))
+                            .await;
+                        let _ = events
+                            .send(EngineEvent::Agui(AgUiEvent::TextMessageContent {
+                                message_id: "m2".into(),
+                                delta: "fresh ok".into(),
+                            }))
+                            .await;
+                        let _ = events
+                            .send(EngineEvent::Agui(AgUiEvent::TextMessageEnd {
+                                message_id: "m2".into(),
+                            }))
+                            .await;
+                        let _ = events
+                            .send(EngineEvent::Finished(EngineOutcome::Completed))
+                            .await;
+                    }
+                });
+                Ok(RunHandle {
+                    cancel: CancellationToken::new(),
+                    task,
+                    input: None,
+                    control: None,
+                })
+            }
+        }
+
+        let dir = TempDir::new();
+        let root = crate::testing::library(&dir.path().join("library"));
+        let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+        config.engines.lookup_latest = false;
+        config.engines.claude_program = "orbyn-test-no-such-claude".into();
+        config.engines.codex_program = "orbyn-test-no-such-codex".into();
+        config.engines.known_engine_ids = Some(Vec::new());
+        config.crew_preview = true;
+        config.crew_confine_workers = false;
+        let core = Arc::new(Core::open(config).unwrap());
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        core.engines.register(Arc::new(RecordingRetryDriver {
+            calls: calls.clone(),
+        }));
+        core.runs.ensure_crew_bound(&core);
+        core.workspace
+            .setup(orbyn_contracts::WorkspaceSetup {
+                url: None,
+                adopt_path: Some(root.to_string_lossy().into_owned()),
+            })
+            .await
+            .unwrap();
+
+        let project_dir = dir.path().join("project");
+        std::fs::create_dir_all(&project_dir).unwrap();
+        let project_path = project_dir.to_string_lossy().into_owned();
+        let project = core
+            .store
+            .add_project(NewProject {
+                path: &project_path,
+                name: "project",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        core.store.trust_project(&project.id, "test").unwrap();
+        let parent = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "lead".into(),
+                engine: "alpha".into(),
+                model: None,
+                cwd: project_path,
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+
+        let bot = test_bot(BotEffort::Default);
+        let profile = core
+            .crew_save_project_profile(&project.id, test_profile(&project.id, bot.clone()))
+            .await
+            .unwrap();
+
+        // 1. First task fails after recording engine_session `sess-failed-1`.
+        core.crew_channels
+            .dispatch_bot_delegation(
+                &parent.id,
+                &profile,
+                &bot,
+                "FIRST_TASK_ALPHA",
+                Vec::new(),
+                0,
+            )
+            .unwrap();
+        core.drain_project_queues(&project.id).await;
+        wait_for_drained_failures(&core, &parent.id, 1).await;
+
+        let child_id = core
+            .crew_thread_bots(&parent.id)
+            .unwrap()
+            .bots
+            .into_iter()
+            .find(|b| b.bot_id == "builder")
+            .and_then(|b| b.worker_thread_id)
+            .expect("child thread id recorded");
+        assert_eq!(
+            core.store.engine_session(&child_id).unwrap().as_deref(),
+            Some("sess-failed-1")
+        );
+        assert_eq!(
+            core.store.thread(&child_id).unwrap().last_run_state,
+            Some(RunState::Failed)
+        );
+
+        // Simulate a stale queued prompt left on the child thread before the next delegation.
+        core.store
+            .enqueue(
+                &child_id,
+                "STALE_QUEUED_PROMPT",
+                &[],
+                &ModelSelection::default(),
+            )
+            .unwrap();
+        assert_eq!(core.store.list_queue(&child_id).unwrap().len(), 1);
+
+        // 2. Second task reuses `child_id`: must drop the stale queue entry, clear engine_session,
+        // and send only the second task prompt without resuming the failed session.
+        core.crew_channels
+            .dispatch_bot_delegation(
+                &parent.id,
+                &profile,
+                &bot,
+                "SECOND_TASK_BETA",
+                Vec::new(),
+                0,
+            )
+            .unwrap();
+        core.drain_project_queues(&project.id).await;
+
+        let mut finished = false;
+        for _ in 0..200 {
+            let bots = core.crew_thread_bots(&parent.id).unwrap();
+            if let Some(b) = bots.bots.iter().find(|b| b.bot_id == "builder")
+                && b.state == BotSessionState::Dormant
+                && b.queue_depth == 0
+                && b.status_label == "Done"
+            {
+                finished = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(
+            finished,
+            "second task on reused child thread did not finish"
+        );
+        assert!(core.store.list_queue(&child_id).unwrap().is_empty());
+
+        let recorded = calls.lock().unwrap().clone();
+        assert_eq!(
+            recorded.len(),
+            2,
+            "expected exactly 2 runs, got {recorded:?}"
+        );
+        let (second_prompt, second_resume) = &recorded[1];
+        assert_eq!(
+            second_resume.as_deref(),
+            None,
+            "failed engine session must be cleared before retrying on reused child"
+        );
+        assert!(
+            second_prompt.contains("SECOND_TASK_BETA"),
+            "second run prompt missing new task: {second_prompt}"
+        );
+        assert!(
+            !second_prompt.contains("STALE_QUEUED_PROMPT")
+                && !second_prompt.contains("FIRST_TASK_ALPHA"),
+            "second run prompt must not concatenate stale/prior prompts: {second_prompt}"
+        );
+
+        core.runs.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn crew_delegate_validates_owned_paths_supports_target_repo_and_persists_worktree() {
+        use crate::governance::approvals::RunScope;
+        use crate::tools::mcp::McpBinding;
+        use serde_json::json;
+        use std::process::Command;
+
+        let init_git = |dir: &std::path::Path| {
+            std::fs::create_dir_all(dir).unwrap();
+            for args in [
+                &["init", "-q", "-b", "main"][..],
+                &["config", "user.email", "test@example.com"],
+                &["config", "user.name", "Test"],
+                &["config", "commit.gpgsign", "false"],
+            ] {
+                let out = Command::new("git")
+                    .args(args)
+                    .current_dir(dir)
+                    .output()
+                    .unwrap();
+                assert!(out.status.success(), "git {args:?} failed: {out:?}");
+            }
+            std::fs::write(dir.join("README.md"), "# nested\n").unwrap();
+            for args in [&["add", "."][..], &["commit", "-q", "-m", "init"]] {
+                let out = Command::new("git")
+                    .args(args)
+                    .current_dir(dir)
+                    .output()
+                    .unwrap();
+                assert!(out.status.success(), "git {args:?} failed: {out:?}");
+            }
+        };
+
+        let dir = TempDir::new();
+        let outer = dir.path().join("outer-ws");
+        init_git(&outer);
+        let nested = outer.join("repo").join("app-target");
+        init_git(&nested);
+
+        let core = stub_core(&dir, Vec::new());
+        let project = core
+            .store
+            .add_project(NewProject {
+                path: outer.to_string_lossy().as_ref(),
+                name: "outer-ws",
+                is_git: true,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        core.store.trust_project(&project.id, "test").unwrap();
+
+        let parent = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "chief".into(),
+                engine: "alpha".into(),
+                model: None,
+                cwd: outer.to_string_lossy().into_owned(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+        let mut bot = test_bot(BotEffort::Medium);
+        bot.worktree_isolated = true;
+        core.crew_save_project_profile(&project.id, test_profile(&project.id, bot))
+            .await
+            .unwrap();
+
+        let binding = McpBinding {
+            scope: RunScope {
+                run_id: "run-cos-1".into(),
+                thread_id: parent.id.clone(),
+                project_id: project.id.clone(),
+                engine: "alpha".into(),
+                family: "alpha".into(),
+                write_scope: None,
+                mode: PermissionMode::FullAccess,
+            },
+            permission_prompt: false,
+            skills: Vec::new(),
+        };
+
+        // 1. Unparseable glob `src/*.rs` is rejected upfront before enqueueing anything.
+        let bad_glob = core
+            .crew_delegate_tool(
+                &binding,
+                &json!({
+                    "bot": "builder",
+                    "prompt": "fix",
+                    "owned_paths": ["src/*.rs"],
+                }),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(bad_glob.code, orbyn_contracts::ErrorCode::InvalidObject);
+        assert!(
+            bad_glob.message.contains("src/*.rs"),
+            "{}",
+            bad_glob.message
+        );
+        assert!(
+            core.crew_bot_drain
+                .queued_items(&parent.id, "builder")
+                .is_empty(),
+            "failed upfront validation must not enqueue a doomed task"
+        );
+
+        // 2. Unknown target_repo is rejected upfront before enqueueing.
+        let bad_repo = core
+            .crew_delegate_tool(
+                &binding,
+                &json!({
+                    "bot": "builder",
+                    "prompt": "fix",
+                    "target_repo": "does-not-exist",
+                }),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(bad_repo.code, orbyn_contracts::ErrorCode::InvalidObject);
+
+        // 3. Valid explicit target_repo with empty owned_paths succeeds, creates a per-thread
+        //    worktree under app-target-wt/crew-bot-builder-<hash>, and persists SQLite worktree metadata.
+        let dispatched = core
+            .crew_delegate_tool(
+                &binding,
+                &json!({
+                    "bot": "builder",
+                    "prompt": "fix nested bug",
+                    "target_repo": "app-target",
+                }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(dispatched["dispatched"], json!(true));
+        core.drain_project_queues(&project.id).await;
+
+        let mut child_thread = None;
+        for _ in 0..100 {
+            let bots = core.crew_thread_bots(&parent.id).unwrap();
+            if let Some(id) = bots
+                .bots
+                .iter()
+                .find(|b| b.bot_id == "builder")
+                .and_then(|b| b.worker_thread_id.clone())
+            {
+                child_thread = core.store.thread(&id).ok();
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let child = child_thread.expect("delegated builder child thread must exist");
+        let wt = child
+            .worktree
+            .as_ref()
+            .expect("delegated writer child thread must persist worktree metadata in SQLite");
+        assert!(
+            wt.path.contains("app-target-wt"),
+            "worktree must live under nested app-target-wt, got {}",
+            wt.path
+        );
+        assert_eq!(child.cwd, wt.path);
+        assert!(!wt.branch.is_empty() && !wt.base.is_empty());
+
+        core.runs.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn depth_one_recursion_blocked_and_helper_outcome_routes_back_to_calling_task_lead() {
+        use std::sync::Mutex;
+        use tokio_util::sync::CancellationToken;
+
+        use crate::agents::driver::EngineOutcome;
+        use crate::crew::channel_runner::ActiveChannelBotRun;
+        use crate::governance::approvals::RunScope;
+        use crate::tools::mcp::McpBinding;
+        use orbyn_contracts::{DelegationOrigin, RunState};
+        use serde_json::{Value, json};
+
+        struct QuickReplyDriver {
+            replies: Arc<Mutex<Vec<String>>>,
+        }
+
+        #[async_trait]
+        impl EngineDriver for QuickReplyDriver {
+            fn descriptor(&self) -> EngineDescriptor {
+                EngineDescriptor {
+                    id: "alpha".into(),
+                    name: "Alpha".into(),
+                    tier: EngineTier::Acp,
+                    capabilities: EngineCapabilities {
+                        streaming: true,
+                        approvals: true,
+                        resume: true,
+                        mcp: true,
+                        sandbox: true,
+                        managed: true,
+                        skill_delivery: Vec::new(),
+                        goal_control: false,
+                        decline_feedback: false,
+                        permission_modes: PermissionMode::ALL.to_vec(),
+                    },
+                }
+            }
+
+            async fn probe(&self) -> EngineProbe {
+                EngineProbe {
+                    path: std::env::current_exe().ok(),
+                    version: Some("1.0.0".into()),
+                    auth: Some(AuthState::NotApplicable),
+                    ..EngineProbe::default()
+                }
+            }
+
+            async fn models(&self) -> CoreResult<Option<ModelCatalog>> {
+                Ok(Some(ModelCatalog::engine(Vec::new())))
+            }
+
+            async fn start_run(
+                &self,
+                spec: RunSpec,
+                events: mpsc::Sender<EngineEvent>,
+            ) -> CoreResult<RunHandle> {
+                self.replies.lock().unwrap().push(spec.user_prompt.clone());
+                let task = tokio::spawn(async move {
+                    let _ = events
+                        .send(EngineEvent::Agui(AgUiEvent::TextMessageStart {
+                            message_id: "m1".into(),
+                            role: "assistant".into(),
+                        }))
+                        .await;
+                    let _ = events
+                        .send(EngineEvent::Agui(AgUiEvent::TextMessageContent {
+                            message_id: "m1".into(),
+                            delta: "helper findings ready".into(),
+                        }))
+                        .await;
+                    let _ = events
+                        .send(EngineEvent::Agui(AgUiEvent::TextMessageEnd {
+                            message_id: "m1".into(),
+                        }))
+                        .await;
+                    let _ = events
+                        .send(EngineEvent::Finished(EngineOutcome::Completed))
+                        .await;
+                });
+                Ok(RunHandle {
+                    cancel: CancellationToken::new(),
+                    task,
+                    input: None,
+                    control: None,
+                })
+            }
+        }
+
+        let dir = TempDir::new();
+        let root = crate::testing::library(&dir.path().join("library"));
+        let replies = Arc::new(Mutex::new(Vec::new()));
+        let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+        config.engines.lookup_latest = false;
+        config.engines.claude_program = "orbyn-test-no-such-claude".into();
+        config.engines.codex_program = "orbyn-test-no-such-codex".into();
+        config.engines.known_engine_ids = Some(Vec::new());
+        config.crew_preview = true;
+        config.crew_confine_workers = false;
+        let core = Arc::new(Core::open(config).unwrap());
+        core.engines.register(Arc::new(QuickReplyDriver {
+            replies: replies.clone(),
+        }));
+        core.runs.ensure_crew_bound(&core);
+        core.workspace
+            .setup(orbyn_contracts::WorkspaceSetup {
+                url: None,
+                adopt_path: Some(root.to_string_lossy().into_owned()),
+            })
+            .await
+            .unwrap();
+
+        let project_dir = dir.path().join("project");
+        std::fs::create_dir_all(&project_dir).unwrap();
+        let project = core
+            .store
+            .add_project(NewProject {
+                path: project_dir.to_string_lossy().as_ref(),
+                name: "project",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        core.store.trust_project(&project.id, "test").unwrap();
+
+        let cos_thread = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "chief".into(),
+                engine: "alpha".into(),
+                model: None,
+                cwd: project.path.clone(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+        let builder_child = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "Crew @builder".into(),
+                engine: "alpha".into(),
+                model: None,
+                cwd: project.path.clone(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: Some(cos_thread.id.clone()),
+                relation: Some("subagent".into()),
+                scratch: false,
+            })
+            .unwrap();
+        let helper_child_fake = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "Crew @research".into(),
+                engine: "alpha".into(),
+                model: None,
+                cwd: project.path.clone(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: Some(cos_thread.id.clone()),
+                relation: Some("subagent".into()),
+                scratch: false,
+            })
+            .unwrap();
+
+        let builder_bot = test_bot(BotEffort::Medium);
+        let research_bot = CrewBotConfig {
+            id: "research".into(),
+            name: "Researcher".into(),
+            role: CrewBotRole::Researcher,
+            face_shape: BotFaceShape::Circle,
+            face_color: "#A855F7".into(),
+            provider: "alpha".into(),
+            model: "default".into(),
+            effort: BotEffort::Medium,
+            worktree_isolated: false,
+            enabled: true,
+        };
+        let mut profile = test_profile(&project.id, builder_bot.clone());
+        profile.roster.push(research_bot);
+        core.crew_save_project_profile(&project.id, profile)
+            .await
+            .unwrap();
+
+        // Mark builder_child as an active depth=0 Task Lead bot and helper_child_fake as depth=1.
+        let builder_run_id = "run-builder-0".to_owned();
+        {
+            let mut reg = core
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            reg.persistent_child.insert(
+                (cos_thread.id.clone(), "builder".to_owned()),
+                builder_child.id.clone(),
+            );
+            reg.active_by_child.insert(
+                builder_child.id.clone(),
+                ActiveChannelBotRun {
+                    parent_thread_id: cos_thread.id.clone(),
+                    project_id: project.id.clone(),
+                    bot_id: "builder".to_owned(),
+                    bot_name: "Builder".to_owned(),
+                    role: CrewBotRole::Builder,
+                    worktree_isolated: false,
+                    task_id: "task-builder-0".to_owned(),
+                    depth: 0,
+                    origin: DelegationOrigin::ChiefOfStaff,
+                    batch_run_id: Some("run-cos-0".to_owned()),
+                    caller_thread_id: None,
+                    worktree: None,
+                    owned_paths: Vec::new(),
+                    waiting_approval: false,
+                    turn_budget: 20,
+                    turns_used: 0,
+                    step_count: 0,
+                    turn_budget_hit: false,
+                },
+            );
+            reg.active_by_child.insert(
+                helper_child_fake.id.clone(),
+                ActiveChannelBotRun {
+                    parent_thread_id: cos_thread.id.clone(),
+                    project_id: project.id.clone(),
+                    bot_id: "helper-depth-1".to_owned(),
+                    bot_name: "Helper".to_owned(),
+                    role: CrewBotRole::Researcher,
+                    worktree_isolated: false,
+                    task_id: "task-helper-fake".to_owned(),
+                    depth: 1,
+                    origin: DelegationOrigin::Bot {
+                        bot_id: "builder".to_owned(),
+                    },
+                    batch_run_id: Some(builder_run_id.clone()),
+                    caller_thread_id: Some(builder_child.id.clone()),
+                    worktree: None,
+                    owned_paths: Vec::new(),
+                    waiting_approval: false,
+                    turn_budget: 20,
+                    turns_used: 0,
+                    step_count: 0,
+                    turn_budget_hit: false,
+                },
+            );
+        }
+
+        // 1. tools/list hides legacy crew_* tools from channel bots and hides crew_delegate at depth=1.
+        let depth0_tools: Vec<String> = core
+            .crew_tool_specs_for_thread(&builder_child.id)
+            .into_iter()
+            .filter_map(|v| v.get("name").and_then(Value::as_str).map(str::to_owned))
+            .collect();
+        assert_eq!(depth0_tools, vec!["crew_delegate".to_owned()]);
+        let depth1_tools = core.crew_tool_specs_for_thread(&helper_child_fake.id);
+        assert!(
+            depth1_tools.is_empty(),
+            "depth=1 helper must not see any Crew delegation tools: {depth1_tools:?}"
+        );
+
+        // 2. Direct calls to legacy crew_start / crew_route / crew_review / crew_queue_merge are refused
+        //    on both depth=0 and depth=1 channel bots (Caller::ChannelBot, never Caller::Lead).
+        let depth1_binding = McpBinding {
+            scope: RunScope {
+                run_id: "run-helper-1".into(),
+                thread_id: helper_child_fake.id.clone(),
+                project_id: project.id.clone(),
+                engine: "alpha".into(),
+                family: "alpha".into(),
+                write_scope: None,
+                mode: PermissionMode::FullAccess,
+            },
+            permission_prompt: false,
+            skills: Vec::new(),
+        };
+        let start_err = core
+            .crew_start_tool(&depth1_binding, &json!({ "brief": {}, "answer_key": {} }))
+            .await
+            .unwrap_err();
+        assert_eq!(start_err.code, orbyn_contracts::ErrorCode::DepthExceeded);
+        let route_err = core
+            .crew_route_tool(&depth1_binding, &json!({ "brief": {} }))
+            .await
+            .unwrap_err();
+        assert_eq!(route_err.code, orbyn_contracts::ErrorCode::NotAuthorized);
+        let merge_err = core
+            .crew_merge_tool(
+                &depth1_binding,
+                "crew_queue_merge",
+                &json!({ "task": "task-1" }),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(merge_err.code, orbyn_contracts::ErrorCode::NotAuthorized);
+        let delegate_err = core
+            .crew_delegate_tool(
+                &depth1_binding,
+                &json!({ "bot": "research", "prompt": "recurse" }),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(delegate_err.code, orbyn_contracts::ErrorCode::DepthExceeded);
+
+        // 3. depth=0 Builder delegates depth=1 Researcher via crew_delegate.
+        let builder_binding = McpBinding {
+            scope: RunScope {
+                run_id: builder_run_id.clone(),
+                thread_id: builder_child.id.clone(),
+                project_id: project.id.clone(),
+                engine: "alpha".into(),
+                family: "alpha".into(),
+                write_scope: None,
+                mode: PermissionMode::FullAccess,
+            },
+            permission_prompt: false,
+            skills: Vec::new(),
+        };
+        let dispatched = core
+            .crew_delegate_tool(
+                &builder_binding,
+                &json!({ "bot": "research", "prompt": "audit callers" }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(dispatched["depth"], json!(1));
+        let helper_task_id = dispatched["task_id"].as_str().unwrap().to_owned();
+
+        // Run the depth=1 helper to completion.
+        core.drain_project_queues(&project.id).await;
+        let mut delivered_to_builder = false;
+        for _ in 0..200 {
+            let builder_events = core.store.events_after(&builder_child.id, 0, 100).unwrap();
+            if builder_events.iter().any(|row| {
+                matches!(
+                    &row.event,
+                    AgUiEvent::Custom { name, value }
+                        if name == "crew.bot_result"
+                            && value["taskId"] == helper_task_id
+                            && value["status"] == "Done"
+                )
+            }) {
+                delivered_to_builder = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(
+            delivered_to_builder,
+            "depth=1 helper outcome must be delivered onto calling Task Lead thread"
+        );
+
+        // Chief of Staff must NOT receive the depth=1 helper's internal outcome.
+        let cos_events = core.store.events_after(&cos_thread.id, 0, 100).unwrap();
+        assert!(
+            !cos_events.iter().any(|row| {
+                matches!(
+                    &row.event,
+                    AgUiEvent::Custom { name, value }
+                        if name == "crew.bot_result" && value["taskId"] == helper_task_id
+                )
+            }),
+            "Chief of Staff must not be spammed with depth=1 helper outcome"
+        );
+
+        // Once Builder's depth=0 turn completes, Builder's child thread receives the consolidated
+        // `<crew-bot-results>` wake turn via crew_note!
+        let transition = {
+            let mut reg = core
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            reg.wake.on_parent_run_ended(
+                &builder_child.id,
+                &builder_run_id,
+                RunState::Completed,
+                20,
+            )
+        };
+        let wake_prompt = transition
+            .ready
+            .as_ref()
+            .map(|ready| ready.prompt.clone())
+            .expect("calling Task Lead must wake once its turn finishes and helper settled");
+        assert!(
+            wake_prompt.contains("<crew-bot-results")
+                && wake_prompt.contains(&helper_task_id)
+                && wake_prompt.contains("helper findings ready"),
+            "{wake_prompt}"
+        );
+        core.enqueue_cos_wake_if_ready(&builder_child.id, transition);
+
+        let mut woke_builder = false;
+        for _ in 0..200 {
+            if replies
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|p| p.contains("<crew-bot-results") && p.contains(&helper_task_id))
+            {
+                woke_builder = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(
+            woke_builder,
+            "calling Task Lead bot never woke with helper results"
+        );
+
+        core.runs.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn rehydrates_persistent_child_thread_from_sqlite_across_restart() {
+        let dir = TempDir::new();
+        let core = stub_core(&dir, Vec::new());
+        let project = core
+            .store
+            .add_project(NewProject {
+                path: "/project",
+                name: "project",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        let parent = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "lead".into(),
+                engine: "alpha".into(),
+                model: None,
+                cwd: "/project".into(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+        let persisted_child = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "Crew @builder".into(),
+                engine: "alpha".into(),
+                model: None,
+                cwd: "/project".into(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: Some(parent.id.clone()),
+                relation: Some("subagent".into()),
+                scratch: false,
+            })
+            .unwrap();
+
+        // Simulate restart: in-memory persistent_child map is empty, yet SQLite has `Crew @builder`.
+        assert!(core.is_channel_bot_thread(&persisted_child.id));
+        let reused = core
+            .find_reusable_child_thread(&parent.id, "builder", "alpha", "/project")
+            .expect("must rehydrate persistent child thread from SQLite");
+        assert_eq!(reused.id, persisted_child.id);
+
+        // Now cached in memory too.
+        let cached = {
+            let reg = core.crew_channel_runs.lock().unwrap();
+            reg.persistent_child
+                .get(&(parent.id.clone(), "builder".to_owned()))
+                .cloned()
+        };
+        assert_eq!(cached.as_deref(), Some(persisted_child.id.as_str()));
+        core.runs.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn drain_project_queues_refuses_stale_profile_without_running_healthy_bot() {
+        let dir = TempDir::new();
+        let core = stub_core(&dir, Vec::new());
+        let project = core
+            .store
+            .add_project(NewProject {
+                path: "/project",
+                name: "project",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        core.store.trust_project(&project.id, "test").unwrap();
+        let parent = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "lead".into(),
+                engine: "alpha".into(),
+                model: None,
+                cwd: "/project".into(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+
+        // Save a Ready profile directly in store with healthy Builder ("alpha") + missing Reviewer ("removed-cli").
+        let builder = test_bot(BotEffort::Medium);
+        let reviewer = CrewBotConfig {
+            id: "reviewer".into(),
+            name: "Reviewer".into(),
+            role: CrewBotRole::Reviewer,
+            face_shape: BotFaceShape::Hex,
+            face_color: "#22C55E".into(),
+            provider: "removed-cli".into(),
+            model: "default".into(),
+            effort: BotEffort::Medium,
+            worktree_isolated: false,
+            enabled: true,
+        };
+        let mut stale_ready = test_profile(&project.id, builder.clone());
+        stale_ready.roster.push(reviewer);
+        core.store
+            .save_project_crew_profile(&stale_ready, "test")
+            .unwrap();
+
+        core.crew_channels
+            .dispatch_bot_delegation(&parent.id, &stale_ready, &builder, "edit", Vec::new(), 0)
+            .unwrap();
+        core.drain_project_queues(&project.id).await;
+
+        let after_profile = core.crew_project_profile(&project.id).await.unwrap();
+        assert_eq!(after_profile.state, ProjectCrewProfileState::Stale);
+        let bots = core.crew_thread_bots(&parent.id).unwrap();
+        assert_eq!(bots.bots[0].state, BotSessionState::Dormant);
+        assert_eq!(bots.bots[0].status_label, "Failed");
+        assert!(bots.bots[0].worker_thread_id.is_none());
+        assert!(
+            bots.bots[0]
+                .last_error
+                .as_deref()
+                .is_some_and(|e| e.contains("NoSilentModelSwap") && e.contains("removed-cli")),
+            "{:?}",
+            bots.bots[0]
+        );
+        // No worker child thread was created on the Stale profile.
+        assert_eq!(
+            core.store
+                .list_threads(Some(&project.id), false)
+                .unwrap()
+                .len(),
+            1
+        );
+        core.runs.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn region_b_builder_review_gate_cos_direct_idle_turn_budget_and_auto_setup_work() {
+        use super::ActiveChannelBotRun;
+        use crate::store::Admission;
+        use orbyn_contracts::{
+            CrewGlobalSettings, DelegationOrigin, RunState, ThreadChannelState, ThreadPostRequest,
+            ThreadRouteTarget,
+        };
+
+        let dir = TempDir::new();
+        let core = stub_core(&dir, Vec::new());
+        let project_dir = dir.path().join("proj");
+        std::fs::create_dir_all(&project_dir).unwrap();
+        std::fs::write(project_dir.join("Cargo.toml"), "[package]\nname=\"demo\"\n").unwrap();
+        let project_path = project_dir.to_string_lossy().into_owned();
+        let project = core
+            .store
+            .add_project(NewProject {
+                path: &project_path,
+                name: "proj",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        core.store.trust_project(&project.id, "test").unwrap();
+        let parent = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "lead".into(),
+                engine: "alpha".into(),
+                model: None,
+                cwd: project_path.clone(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+
+        // 1. auto_setup_new_projects = false keeps Unconfigured while gating in SetupGate.
+        let mut settings = CrewGlobalSettings {
+            auto_setup_new_projects: false,
+            ..CrewGlobalSettings::default()
+        };
+        core.crew_save_global_settings(&settings).unwrap();
+        let req_gate = ThreadPostRequest {
+            project_id: project.id.clone(),
+            text: "Build auth".into(),
+            mode: Some(CrewThreadMode::Team),
+            reply_to_task_id: None,
+            run_solo_once: false,
+            estimated_files: None,
+            requires_new_test: false,
+            target_bot_id: None,
+        };
+        let dec = core
+            .crew_post_thread_channel(&parent.id, &req_gate)
+            .await
+            .unwrap();
+        assert_eq!(dec.state, ThreadChannelState::SetupGate);
+        assert_eq!(
+            core.crew_project_profile(&project.id).await.unwrap().state,
+            ProjectCrewProfileState::Unconfigured
+        );
+
+        // 2. auto_setup_new_projects = true auto-probes Unconfigured -> Proposed while still gating SetupGate.
+        settings.auto_setup_new_projects = true;
+        core.crew_save_global_settings(&settings).unwrap();
+        let dec2 = core
+            .crew_post_thread_channel(&parent.id, &req_gate)
+            .await
+            .unwrap();
+        assert_eq!(dec2.state, ThreadChannelState::SetupGate);
+        assert_eq!(
+            core.crew_project_profile(&project.id).await.unwrap().state,
+            ProjectCrewProfileState::Proposed
+        );
+
+        // 3. Saving Ready transitions SetupGate -> Routing on waiting thread!
+        let builder = test_bot(BotEffort::Medium);
+        let reviewer = CrewBotConfig {
+            id: "reviewer".into(),
+            name: "Reviewer".into(),
+            role: CrewBotRole::Reviewer,
+            face_shape: BotFaceShape::Hex,
+            face_color: "#22C55E".into(),
+            provider: "alpha".into(),
+            model: "default".into(),
+            effort: BotEffort::Medium,
+            worktree_isolated: false,
+            enabled: true,
+        };
+        let mut profile = test_profile(&project.id, builder.clone());
+        profile.roster.push(reviewer.clone());
+        profile.turn_budget = 1;
+        let profile = core
+            .crew_save_project_profile(&project.id, profile)
+            .await
+            .unwrap();
+        assert_eq!(
+            core.crew_thread_bots(&parent.id).unwrap().state,
+            ThreadChannelState::Routing
+        );
+
+        // 4. CoSDirect -> Idle when parent run ends with no live bots.
+        let cos_dec = core
+            .crew_post_thread_channel(&parent.id, &req_gate)
+            .await
+            .unwrap();
+        assert_eq!(cos_dec.state, ThreadChannelState::CoSDirect);
+        let cos_run = core
+            .store
+            .admit_run(Admission {
+                thread_id: &parent.id,
+                prompt: "Build auth",
+                actor: "test",
+            })
+            .unwrap();
+        core.store
+            .finish_run(&cos_run.id, RunState::Completed, None)
+            .unwrap();
+        core.crew_parent_run_ended(&parent.id, &cos_run.id);
+        assert_eq!(
+            core.crew_thread_bots(&parent.id).unwrap().state,
+            ThreadChannelState::Idle
+        );
+
+        // 5. Builder completes -> Dispatched -> Reviewing -> Reviewer REQUEST_CHANGES -> Dispatched ->
+        //    Builder completes -> Reviewing -> Reviewer APPROVE -> Verifying -> Idle!
+        let builder_child = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "Crew @builder".into(),
+                engine: "alpha".into(),
+                model: None,
+                cwd: project_path.clone(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: Some(parent.id.clone()),
+                relation: Some("subagent".into()),
+                scratch: false,
+            })
+            .unwrap();
+        let reviewer_child = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "Crew @reviewer".into(),
+                engine: "alpha".into(),
+                model: None,
+                cwd: project_path.clone(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: Some(parent.id.clone()),
+                relation: Some("subagent".into()),
+                scratch: false,
+            })
+            .unwrap();
+
+        let (b_task, _, _) = core
+            .crew_channels
+            .dispatch_bot_delegation(
+                &parent.id,
+                &profile,
+                &builder,
+                "build feature",
+                vec!["src/a.rs".into()],
+                0,
+            )
+            .unwrap();
+        core.crew_bot_drain
+            .try_acquire(&parent.id, "builder", 4)
+            .unwrap();
+        let b_exec = core
+            .crew_bot_drain
+            .grant_execution(&parent.id, "builder")
+            .unwrap();
+        core.crew_channels.sync_bot_executing(
+            &parent.id,
+            "builder",
+            &b_exec,
+            &builder_child.id,
+            None,
+            vec!["src/a.rs".into()],
+        );
+        {
+            let mut reg = core.crew_channel_runs.lock().unwrap();
+            reg.active_by_child.insert(
+                builder_child.id.clone(),
+                ActiveChannelBotRun {
+                    parent_thread_id: parent.id.clone(),
+                    project_id: project.id.clone(),
+                    bot_id: "builder".into(),
+                    bot_name: "Builder".into(),
+                    role: CrewBotRole::Builder,
+                    worktree_isolated: false,
+                    task_id: b_task.clone(),
+                    depth: 0,
+                    origin: DelegationOrigin::ChiefOfStaff,
+                    batch_run_id: None,
+                    caller_thread_id: None,
+                    worktree: None,
+                    owned_paths: vec!["src/a.rs".into()],
+                    waiting_approval: false,
+                    turn_budget: 1,
+                    turns_used: 1,
+                    step_count: 0,
+                    turn_budget_hit: false,
+                },
+            );
+        }
+        let b_run = core
+            .store
+            .admit_run(Admission {
+                thread_id: &builder_child.id,
+                prompt: "build",
+                actor: "test",
+            })
+            .unwrap();
+        core.store
+            .finish_run(&b_run.id, RunState::Completed, None)
+            .unwrap();
+        core.crew_channel_run_ended(&builder_child.id, &b_run.id)
+            .await;
+        let after_builder = core.crew_thread_bots(&parent.id).unwrap();
+        assert_eq!(after_builder.state, ThreadChannelState::Reviewing);
+        assert!(
+            after_builder
+                .bots
+                .iter()
+                .find(|b| b.bot_id == "builder")
+                .unwrap()
+                .owned_paths
+                .is_empty(),
+            "settled builder must clear owned_paths"
+        );
+
+        // Reviewer approves -> Verifying -> Idle!
+        let (r_task, _, _) = core
+            .crew_channels
+            .dispatch_bot_delegation(&parent.id, &profile, &reviewer, "review diff", vec![], 0)
+            .unwrap();
+        assert_eq!(
+            core.crew_thread_bots(&parent.id).unwrap().state,
+            ThreadChannelState::Reviewing,
+            "dispatching Reviewer while Reviewing must preserve Reviewing state"
+        );
+        core.crew_bot_drain
+            .try_acquire(&parent.id, "reviewer", 4)
+            .unwrap();
+        let r_exec = core
+            .crew_bot_drain
+            .grant_execution(&parent.id, "reviewer")
+            .unwrap();
+        core.crew_channels.sync_bot_executing(
+            &parent.id,
+            "reviewer",
+            &r_exec,
+            &reviewer_child.id,
+            None,
+            vec![],
+        );
+        {
+            let mut reg = core.crew_channel_runs.lock().unwrap();
+            reg.active_by_child.insert(
+                reviewer_child.id.clone(),
+                ActiveChannelBotRun {
+                    parent_thread_id: parent.id.clone(),
+                    project_id: project.id.clone(),
+                    bot_id: "reviewer".into(),
+                    bot_name: "Reviewer".into(),
+                    role: CrewBotRole::Reviewer,
+                    worktree_isolated: false,
+                    task_id: r_task,
+                    depth: 0,
+                    origin: DelegationOrigin::ChiefOfStaff,
+                    batch_run_id: None,
+                    caller_thread_id: None,
+                    worktree: None,
+                    owned_paths: vec![],
+                    waiting_approval: false,
+                    turn_budget: 1,
+                    turns_used: 1,
+                    step_count: 0,
+                    turn_budget_hit: false,
+                },
+            );
+        }
+        let r_run = core
+            .store
+            .admit_run(Admission {
+                thread_id: &reviewer_child.id,
+                prompt: "review",
+                actor: "test",
+            })
+            .unwrap();
+        core.store
+            .finish_run(&r_run.id, RunState::Completed, None)
+            .unwrap();
+        core.crew_channel_run_ended(&reviewer_child.id, &r_run.id)
+            .await;
+        assert_eq!(
+            core.crew_thread_bots(&parent.id).unwrap().state,
+            ThreadChannelState::Idle
+        );
+
+        // 6. TurnBudgetHit pauses task and `"continue"` deterministically re-enqueues it.
+        let (tb_task, _, _) = core
+            .crew_channels
+            .dispatch_bot_delegation(&parent.id, &profile, &builder, "budget task", vec![], 0)
+            .unwrap();
+        // Spend the 1-turn budget ahead of drain.
+        core.crew_channels
+            .record_task_turn_started(&parent.id, &tb_task);
+        core.drain_project_queues(&project.id).await;
+        let paused_bot = core
+            .crew_thread_bots(&parent.id)
+            .unwrap()
+            .bots
+            .into_iter()
+            .find(|b| b.bot_id == "builder")
+            .unwrap();
+        assert_eq!(paused_bot.state, BotSessionState::Paused);
+        assert_eq!(paused_bot.status_label, "Stopped · turn budget");
+
+        // User sends "continue" -> deterministically resumes and resets budget window!
+        let cont_req = ThreadPostRequest {
+            project_id: project.id.clone(),
+            text: "continue".into(),
+            mode: Some(CrewThreadMode::Team),
+            reply_to_task_id: None,
+            run_solo_once: false,
+            estimated_files: None,
+            requires_new_test: false,
+            target_bot_id: None,
+        };
+        let cont_dec = core
+            .crew_channels
+            .post(
+                &parent.id,
+                &cont_req,
+                &profile,
+                &CrewGlobalSettings::default(),
+            )
+            .unwrap();
+        assert_eq!(cont_dec.llm_routing_calls, 0);
+        assert_eq!(
+            cont_dec.target,
+            ThreadRouteTarget::Continue {
+                task_id: tb_task.clone(),
+                bot_id: "builder".into(),
+            }
+        );
+        assert_eq!(
+            core.crew_bot_drain
+                .snapshot(&parent.id, "builder")
+                .unwrap()
+                .state,
+            BotSessionState::Queued
+        );
+        assert_eq!(core.crew_channels.task_turns_used(&parent.id, &tb_task), 0);
 
         core.runs.shutdown().await;
     }

@@ -160,6 +160,12 @@ impl RunManager {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .insert(run.id.clone(), request);
         }
+        if !actor.starts_with("system:")
+            && actor != "crew"
+            && let Some(core) = self.crew.get().and_then(std::sync::Weak::upgrade)
+        {
+            core.note_crew_human_message(thread_id);
+        }
         if let Err(error) = self.launch(
             thread,
             run.clone(),
@@ -763,6 +769,9 @@ impl RunManager {
             "user",
             |_| {},
         )?;
+        if let Some(core) = self.crew.get().and_then(std::sync::Weak::upgrade) {
+            core.note_crew_human_message(thread_id);
+        }
         Ok(SteerResult {
             message_id,
             state: SteerState::Delivered,

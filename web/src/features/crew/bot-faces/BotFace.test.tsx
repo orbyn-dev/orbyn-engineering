@@ -38,7 +38,7 @@ const cssText = readFileSync(join(process.cwd(), "src/features/crew/bot-faces/bo
 beforeEach(() => {
   localStorage.clear();
   window.location.hash = "";
-  useUi.setState({ botAnimations: true });
+  useUi.setState({ botAnimations: true, botAnimMode: "subtle" });
   useBotSessionFocus.getState().clear();
   useConnection.setState({ crewPreview: false });
 });
@@ -56,6 +56,7 @@ describe("BotFace", () => {
     expect(root).toHaveAttribute("data-size", "40");
     expect(root).toHaveAttribute("data-halo", "true");
     expect(root).toHaveAttribute("data-animated", "true");
+    expect(root).toHaveAttribute("data-anim-mode", "subtle");
     const svg = container.querySelector("svg");
     expect(svg).toHaveAttribute("viewBox", "0 0 64 64");
     expect(svg).toHaveAttribute("width", "40");
@@ -140,6 +141,32 @@ describe("BotFace", () => {
     expect(waitWidth).toBeGreaterThan(idleWidth);
   });
 
+  it("switches subtle, expressive and off motion and gives each seed its own phase", () => {
+    const { container, rerender } = render(
+      <BotFace role="builder" state="working" phaseSeed="alpha" />,
+    );
+    const root = container.querySelector(".bf-root");
+    expect(root).toHaveAttribute("data-anim-mode", "subtle");
+    const firstStyle = root?.getAttribute("style");
+
+    act(() => {
+      useUi.setState({ botAnimMode: "expressive" });
+    });
+    rerender(<BotFace role="builder" state="working" phaseSeed="alpha" />);
+    expect(root).toHaveAttribute("data-anim-mode", "expressive");
+
+    rerender(<BotFace role="builder" state="working" phaseSeed="alpha" animMode="subtle" />);
+    expect(root).toHaveAttribute("data-anim-mode", "subtle");
+
+    rerender(<BotFace role="builder" state="working" animated={false} />);
+    expect(root).toHaveAttribute("data-anim-mode", "off");
+    expect(root).toHaveAttribute("data-animated", "false");
+
+    rerender(<BotFace role="builder" state="working" phaseSeed="beta" />);
+    expect(root).toHaveAttribute("data-anim-mode", "expressive");
+    expect(root?.getAttribute("style")).not.toBe(firstStyle);
+  });
+
   it("follows useUi.botAnimations and honors explicit animated overrides", () => {
     useUi.setState({ botAnimations: false });
     const { container, rerender } = render(<BotFace role="researcher" state="working" />);
@@ -204,6 +231,7 @@ describe("BotStatusPill", () => {
     expect(pill).toHaveAttribute("data-compact", "true");
     expect(pill).toHaveAttribute("data-muted", "true");
     expect(pill).toHaveAttribute("data-animated", "false");
+    expect(pill).toHaveAttribute("data-anim-mode", "off");
     expect(pill?.textContent).toBe("Styling");
 
     act(() => {
@@ -211,13 +239,17 @@ describe("BotStatusPill", () => {
     });
     rerender(<BotStatusPill state="compacting" animated={false} />);
     expect(container.querySelector(".bf-pill")).toHaveAttribute("data-animated", "false");
+    expect(container.querySelector(".bf-pill")).toHaveAttribute("data-anim-mode", "off");
+
+    rerender(<BotStatusPill state="compacting" animMode="expressive" />);
+    expect(container.querySelector(".bf-pill")).toHaveAttribute("data-anim-mode", "expressive");
   });
 });
 
 describe("botFaces.css animation and token rules", () => {
   it("defines only GPU-composited transform and opacity inside @keyframes", () => {
     const keyframeBlocks = [...cssText.matchAll(/@keyframes\s+([a-z0-9-]+)\s*\{([\s\S]*?\})\s*\}/gi)];
-    expect(keyframeBlocks.length).toBe(9);
+    expect(keyframeBlocks.length).toBe(19);
     for (const [, name, body = ""] of keyframeBlocks) {
       const properties = [...body.matchAll(/([a-z-]+)\s*:/gi)].map((m) => m[1]!.toLowerCase());
       expect(properties.length, name).toBeGreaterThan(0);
@@ -232,6 +264,11 @@ describe("botFaces.css animation and token rules", () => {
     expect(cssText).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*animation:\s*none\s*!important/);
     expect(cssText).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*transition:\s*none\s*!important/);
     expect(cssText).toContain('[data-animated="false"]');
+    expect(cssText).toContain('[data-anim-mode="off"]');
+    expect(cssText).toContain('[data-anim-mode="expressive"]');
+    expect(cssText).toContain(".bf-shell");
+    expect(cssText).toContain(".bf-sheen");
+    expect(cssText).toContain(".bf-eye-l");
     expect(cssText).not.toMatch(/\[data-state="failed"\][^}]*animation:\s*bf-/);
     expect(cssText).not.toMatch(/#[0-9a-f]{3,8}\b/i);
     expect(cssText).not.toContain(faintToken);

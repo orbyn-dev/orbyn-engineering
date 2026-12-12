@@ -1,35 +1,33 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Thread } from "../../../api/types";
-import type { BotFaceShape } from "../../../generated/BotFaceShape";
-import type { BotSessionState } from "../../../generated/BotSessionState";
-import type { CrewBotRole } from "../../../generated/CrewBotRole";
-import type { DelegatedBotSummary as WireDelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import type { FlowCrewRow } from "../../../generated/FlowCrewRow";
 import type { ThreadBotsResponse } from "../../../generated/ThreadBotsResponse";
 import {
-  DEFAULT_BOT_STATUS_LABEL,
+  parseCrewSubagentMention,
   readCrewFlowCrewsSafe,
   readCrewThreadBotsSafe,
+  resolveCrewSubagentBot,
   useBotSessionFocus,
+  useCrewProfiles,
   type BotRole,
-  type BotShape,
   type BotState,
 } from "../../crew";
 import type { ThreadSections } from "./groups";
+import {
+  mapWireBotRole,
+  mapWireBotSessionState,
+  mapWireBotShape,
+  mapWireDelegatedBot,
+  type DelegatedBotSummary,
+} from "./wireBots";
 
-export interface DelegatedBotSummary {
-  id: string;
-  parentThreadId: string;
-  threadId?: string | null;
-  workerThreadId?: string | null;
-  role: BotRole;
-  name: string;
-  state: BotState;
-  statusLabel: string;
-  muted?: boolean;
-  shape?: BotShape;
-  color?: string;
-}
+export {
+  mapWireBotRole,
+  mapWireBotSessionState,
+  mapWireBotShape,
+  mapWireDelegatedBot,
+  type DelegatedBotSummary,
+};
 
 export interface ThreadBotsSnapshot {
   byThread: ReadonlyMap<string, readonly DelegatedBotSummary[]>;
@@ -126,6 +124,14 @@ export function isNestedSubagentThread(thread: Thread, threadIds: ReadonlySet<st
   );
 }
 
+export function isCrewSubagentThread(thread: Thread): boolean {
+  return (
+    thread.lifecycle?.relation === "subagent" &&
+    Boolean(thread.lifecycle?.parent_thread_id) &&
+    parseCrewSubagentMention(thread.title) !== null
+  );
+}
+
 export function visibleParentIdsOf(threads: readonly Thread[]): Set<string> {
   const ids = new Set<string>();
   for (const thread of threads) {
@@ -143,9 +149,21 @@ export function visibleParentIdsOf(threads: readonly Thread[]): Set<string> {
   return ids;
 }
 
+function attachableParentIdsOf(threads: readonly Thread[]): Set<string> {
+  const ids = new Set<string>();
+  for (const thread of threads) {
+    const life = thread.lifecycle;
+    if (!life?.archived_at && life?.relation !== "side" && life?.relation !== "subagent") {
+      ids.add(thread.id);
+    }
+  }
+  return ids;
+}
+
 export function excludeNestedSubagents(sections: ThreadSections, threads: readonly Thread[]): ThreadSections {
-  const parentIds = visibleParentIdsOf(threads);
-  const keep = (thread: Thread) => !isNestedSubagentThread(thread, parentIds);
+  const knownIds = new Set(threads.map((thread) => thread.id));
+  const keep = (thread: Thread) =>
+    !isNestedSubagentThread(thread, knownIds) && !isCrewSubagentThread(thread);
   return {
     pinned: sections.pinned.filter(keep),
     active: sections.active.filter(keep),
@@ -174,6 +192,10 @@ function statusFromThread(thread: Thread, role: BotRole, state: BotState): { lab
   if (state === "thinking") return { label: "Thinking", muted: false };
   if (state === "compacting") return { label: "Compacting", muted: false };
   if (state === "working") return { label: activeLabelForRole(role), muted: false };
+  if (thread.last_run_state === "completed") return { label: "Done", muted: true };
+  if (thread.last_run_state === "cancelled" || thread.last_run_state === "interrupted") {
+    return { label: "Stopped", muted: true };
+  }
   return { label: "Idle", muted: true };
 }
 
@@ -200,99 +222,68 @@ function mapTaskState(raw: string | undefined): { state: BotState; label: string
   return { state: "idle", label: "Idle", muted: true };
 }
 
+const crewMentionMeta = new WeakMap<DelegatedBotSummary, { token: string; explicitRole: BotRole | null }>();
+
+function isNewerSubagent(candidate: Thread, existing: Thread): boolean {
+  const aActive = candidate.active_run !== null ? 1 : 0;
+  const bActive = existing.active_run !== null ? 1 : 0;
+  if (aActive !== bActive) return aActive > bActive;
+  return candidate.updated_at > existing.updated_at;
+}
+
 function buildSubagentSnapshot(threads: readonly Thread[]): ThreadBotsSnapshot {
-  const parentIds = visibleParentIdsOf(threads);
+  const parentIds = attachableParentIdsOf(threads);
   const byThread = new Map<string, DelegatedBotSummary[]>();
+  const crewByKey = new Map<string, { thread: Thread; index: number }>();
+  const profiles = useCrewProfiles.getState();
   for (const thread of threads) {
     if (!isNestedSubagentThread(thread, parentIds)) continue;
     const parentId = thread.lifecycle!.parent_thread_id!;
-    const role = inferBotRole(thread.title || thread.skill_profile || "");
-    const name = thread.title || role;
-    if (isChiefOfStaffBot({ role, id: thread.id, name })) continue;
+    const roster = profiles.projects[thread.project_id]?.roles ?? profiles.global.roles;
+    const resolved = resolveCrewSubagentBot(thread.title, roster);
+    if (resolved?.isChief) continue;
+    const role = resolved ? resolved.role : inferBotRole(thread.title || thread.skill_profile || "");
+    const name = resolved ? resolved.botName : thread.title || role;
+    const id = resolved ? resolved.botId : thread.id;
+    if (isChiefOfStaffBot({ role, id, name })) continue;
     const state = mapThreadToBotState(thread);
     const status = statusFromThread(thread, role, state);
     const entry: DelegatedBotSummary = {
-      id: thread.id,
+      id,
       parentThreadId: parentId,
       threadId: thread.id,
+      workerThreadId: thread.id,
       role,
       name,
       state,
       statusLabel: status.label,
       muted: status.muted,
     };
+    if (resolved) {
+      crewMentionMeta.set(entry, {
+        token: resolved.rawToken.toLowerCase(),
+        explicitRole: resolved.recognized ? resolved.role : null,
+      });
+      const dedupeKey = `${parentId}\0${id.toLowerCase()}`;
+      const existing = crewByKey.get(dedupeKey);
+      if (existing) {
+        if (isNewerSubagent(thread, existing.thread)) {
+          byThread.get(parentId)![existing.index] = entry;
+          crewByKey.set(dedupeKey, { thread, index: existing.index });
+        }
+        continue;
+      }
+      const list = byThread.get(parentId) ?? [];
+      crewByKey.set(dedupeKey, { thread, index: list.length });
+      list.push(entry);
+      byThread.set(parentId, list);
+      continue;
+    }
     const list = byThread.get(parentId);
     if (list) list.push(entry);
     else byThread.set(parentId, [entry]);
   }
   return { byThread, unconfiguredProjects: EMPTY_SET };
-}
-
-const WIRE_ROLE_MAP: Record<CrewBotRole, BotRole> = {
-  builder: "builder",
-  reviewer: "reviewer",
-  designer: "designer",
-  tester: "qa",
-  researcher: "researcher",
-  architect: "custom",
-  custom: "custom",
-};
-
-export const mapWireBotRole = (role: CrewBotRole): BotRole => WIRE_ROLE_MAP[role] ?? "custom";
-
-const WIRE_SHAPE_MAP: Record<BotFaceShape, BotShape> = {
-  diamond: "diamond",
-  hex: "hex",
-  squircle: "squircle",
-  arch: "shield",
-  pill: "block",
-  circle: "cloud",
-};
-
-export const mapWireBotShape = (shape: BotFaceShape): BotShape => WIRE_SHAPE_MAP[shape] ?? "squircle";
-
-const WIRE_SESSION_STATE_MAP: Record<BotSessionState, { state: BotState; muted: boolean } | null> = {
-  executing: { state: "working", muted: false },
-  acquiring: { state: "thinking", muted: false },
-  compacting: { state: "compacting", muted: false },
-  paused: { state: "waiting", muted: false },
-  queued: { state: "idle", muted: true },
-  dormant: { state: "idle", muted: true },
-  retired: null,
-};
-
-export const mapWireBotSessionState = (state: BotSessionState): { state: BotState; muted: boolean } | null =>
-  WIRE_SESSION_STATE_MAP[state] ?? null;
-
-export function mapWireDelegatedBot(
-  parentThreadId: string,
-  wire: WireDelegatedBotSummary,
-): DelegatedBotSummary | null {
-  const mapped = mapWireBotSessionState(wire.state);
-  if (!mapped) return null;
-  const role = mapWireBotRole(wire.role);
-  const name = wire.bot_name.trim() || role;
-  const trimmedLabel = wire.status_label.trim();
-  const statusLabel =
-    trimmedLabel || (wire.state === "queued" ? "Queued" : DEFAULT_BOT_STATUS_LABEL[mapped.state]);
-  const failedDormant = mapped.state === "idle" && /^(?:failed|error)\b/i.test(trimmedLabel);
-  const workerThreadId = wire.worker_thread_id?.trim();
-  const summary: DelegatedBotSummary = {
-    id: wire.bot_id,
-    parentThreadId,
-    threadId: wire.thread_id || null,
-    role,
-    name,
-    state: failedDormant ? "failed" : mapped.state,
-    statusLabel,
-    muted: failedDormant ? false : mapped.muted,
-  };
-  if (workerThreadId) summary.workerThreadId = workerThreadId;
-  if (role === "custom") {
-    summary.shape = mapWireBotShape(wire.face_shape);
-    summary.color = wire.face_color.trim() || undefined;
-  }
-  return summary;
 }
 
 const MAX_LIVE_BOT_THREADS = 12;
@@ -319,31 +310,16 @@ async function readLiveThreadBots(
   const responses = new Map<string, ThreadBotsResponse>();
   if (candidates.length === 0 || signal.aborted) return responses;
 
-  const first = candidates[0]!;
-  const firstResult = await readCrewThreadBotsSafe(first.id, signal);
-  if (signal.aborted || firstResult.status === "not_found") return responses;
-  if (firstResult.status === "ok") {
-    responses.set(first.id, firstResult.data);
-  }
-  if (candidates.length === 1) return responses;
-
-  let cursor = 1;
-  let stopped = false;
-  const workerCount = Math.min(LIVE_BOT_READ_CONCURRENCY, candidates.length - 1);
+  let cursor = 0;
+  const workerCount = Math.min(LIVE_BOT_READ_CONCURRENCY, candidates.length);
   const workers = Array.from({ length: workerCount }, async () => {
-    while (!stopped && !signal.aborted) {
+    while (!signal.aborted) {
       const index = cursor++;
       if (index >= candidates.length) return;
       const candidate = candidates[index]!;
       const result = await readCrewThreadBotsSafe(candidate.id, signal);
       if (signal.aborted) return;
-      if (result.status === "not_found") {
-        stopped = true;
-        return;
-      }
-      if (result.status === "ok") {
-        responses.set(candidate.id, result.data);
-      }
+      if (result.status === "ok") responses.set(candidate.id, result.data);
     }
   });
   await Promise.all(workers);
@@ -443,29 +419,31 @@ function appendFlowCrewBots(
   }
 }
 
-const CREW_MENTION_RE = /^crew\s+@([\w-]+)$/i;
-
 function isCrewMentionRepresented(item: DelegatedBotSummary, liveItems: readonly DelegatedBotSummary[]): boolean {
-  if (item.threadId == null || item.threadId !== item.id) return false;
-  const match = CREW_MENTION_RE.exec(item.name.trim());
-  if (!match) return false;
-  const token = match[1]!.toLowerCase();
-  const explicitRole = explicitBotRole(token);
+  const meta = crewMentionMeta.get(item);
+  if (!meta) return false;
+  const normalizedName = item.name.trim().toLowerCase();
   return liveItems.some((live) => {
     if (live.id === item.parentThreadId && live.threadId === item.parentThreadId) return false;
     return (
-      live.name.trim().toLowerCase() === token ||
-      live.id.trim().toLowerCase() === token ||
-      (explicitRole !== null && live.role === explicitRole)
+      live.name.trim().toLowerCase() === meta.token ||
+      live.name.trim().toLowerCase() === normalizedName ||
+      live.id.trim().toLowerCase() === meta.token ||
+      (meta.explicitRole !== null && live.role === meta.explicitRole)
     );
   });
 }
 
-function mergeSnapshots(base: ThreadBotsSnapshot, overlay: ThreadBotsSnapshot): ThreadBotsSnapshot {
+function mergeSnapshots(
+  base: ThreadBotsSnapshot,
+  overlay: ThreadBotsSnapshot,
+  validParents: ReadonlySet<string>,
+): ThreadBotsSnapshot {
   if (overlay.byThread.size === 0 && overlay.unconfiguredProjects.size === 0) return base;
   const merged = new Map<string, DelegatedBotSummary[]>();
   const parentIds = new Set([...base.byThread.keys(), ...overlay.byThread.keys()]);
   for (const parentId of parentIds) {
+    if (!validParents.has(parentId)) continue;
     const overlayItems = overlay.byThread.get(parentId) ?? [];
     const baseItems = base.byThread.get(parentId) ?? [];
     const next: DelegatedBotSummary[] = [];
@@ -474,11 +452,11 @@ function mergeSnapshots(base: ThreadBotsSnapshot, overlay: ThreadBotsSnapshot): 
     for (const [isBase, items] of [[false, overlayItems], [true, baseItems]] as const) {
       const liveItems = isBase && next.length > 0 ? next.slice() : null;
       for (const item of items) {
-        if (isChiefOfStaffBot(item) || seenIds.has(item.id)) continue;
+        if (isChiefOfStaffBot(item) || seenIds.has(item.id.toLowerCase())) continue;
         if (liveItems && isCrewMentionRepresented(item, liveItems)) continue;
         const threads = entryThreadIds(item, parentId);
         if (threads.some((id) => seenThreads.has(id))) continue;
-        seenIds.add(item.id);
+        seenIds.add(item.id.toLowerCase());
         for (const id of threads) seenThreads.add(id);
         next.push(item);
       }
@@ -498,45 +476,31 @@ export function useSyncFocusedBot(threads: Record<string, Thread>, threadsLoaded
 }
 
 export function useThreadBots(threads: readonly Thread[], crewPreview: boolean): ThreadBotsSnapshot {
-  const revision = useSyncExternalStore(
-    subscribeAdapter,
-    () => adapterRevision,
-    () => adapterRevision,
-  );
+  const revision = useSyncExternalStore(subscribeAdapter, () => adapterRevision, () => adapterRevision);
   const adapter = getThreadBotsAdapter();
   const threadsRef = useRef(threads);
   threadsRef.current = threads;
   const syncSnapshot = useMemo(() => buildSubagentSnapshot(threads), [threads]);
-  const [overlayState, setOverlayState] = useState<{
-    key: string;
-    snapshot: ThreadBotsSnapshot;
-  } | null>(null);
+  const validParents = useMemo(() => attachableParentIdsOf(threads), [threads]);
+  const [overlayState, setOverlayState] = useState<{ scopeKey: string; snapshot: ThreadBotsSnapshot } | null>(null);
 
   const threadsKey = useMemo(() => {
     const parentIds = visibleParentIdsOf(threads);
-    const candidateIds = selectCandidateParentThreads(threads, parentIds)
-      .map((t) => t.id)
-      .join("\0");
+    const candidateIds = selectCandidateParentThreads(threads, parentIds).map((t) => t.id).join("\0");
     const rows = threads
       .map((t) =>
         [
-          t.id,
-          t.project_id,
-          t.title,
-          t.active_run?.state ?? "",
-          t.last_run_state ?? "",
-          t.lifecycle?.parent_thread_id ?? "",
-          t.lifecycle?.relation ?? "",
-          t.lifecycle?.archived_at ?? "",
-          t.lifecycle?.settled_at ?? "",
-          t.lifecycle?.snoozed_until ?? "",
+          t.id, t.project_id, t.title, t.active_run?.state ?? "", t.last_run_state ?? "",
+          t.lifecycle?.parent_thread_id ?? "", t.lifecycle?.relation ?? "",
+          t.lifecycle?.archived_at ?? "", t.lifecycle?.settled_at ?? "", t.lifecycle?.snoozed_until ?? "",
           t.lifecycle?.limit ? JSON.stringify(t.lifecycle.limit) : "",
         ].join("\0"),
       )
       .join("\n");
     return `${candidateIds}\n---\n${rows}`;
   }, [threads]);
-  const requestKey = `${revision}:${crewPreview ? 1 : 0}:${threadsKey}`;
+  const scopeKey = `${revision}:${crewPreview ? 1 : 0}`;
+  const requestKey = `${scopeKey}:${threadsKey}`;
 
   useEffect(() => {
     if (!adapter && !crewPreview) {
@@ -548,7 +512,7 @@ export function useThreadBots(threads: readonly Thread[], crewPreview: boolean):
     if (adapter) {
       Promise.resolve(adapter.read({ threads: currentThreads, crewPreview, signal: controller.signal })).then(
         (snapshot) => {
-          if (!controller.signal.aborted) setOverlayState({ key: requestKey, snapshot });
+          if (!controller.signal.aborted) setOverlayState({ scopeKey, snapshot });
         },
         () => undefined,
       );
@@ -577,16 +541,16 @@ export function useThreadBots(threads: readonly Thread[], crewPreview: boolean):
           }
         }
         appendFlowCrewBots(byThread, crews, byId, parentIds);
-        setOverlayState({ key: requestKey, snapshot: { byThread, unconfiguredProjects } });
+        setOverlayState({ scopeKey, snapshot: { byThread, unconfiguredProjects } });
       },
       () => undefined,
     );
     return () => controller.abort();
-  }, [requestKey, crewPreview, adapter]);
+  }, [requestKey, scopeKey, crewPreview, adapter]);
 
   return useMemo(() => {
     if (!adapter && !crewPreview) return syncSnapshot;
-    const overlay = overlayState?.key === requestKey ? overlayState.snapshot : EMPTY_SNAPSHOT;
-    return mergeSnapshots(syncSnapshot, overlay);
-  }, [adapter, crewPreview, overlayState, requestKey, syncSnapshot]);
+    const overlay = overlayState?.scopeKey === scopeKey ? overlayState.snapshot : EMPTY_SNAPSHOT;
+    return mergeSnapshots(syncSnapshot, overlay, validParents);
+  }, [adapter, crewPreview, overlayState, scopeKey, syncSnapshot, validParents]);
 }

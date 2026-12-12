@@ -1457,3 +1457,166 @@ test("acp: /compact avoids duplicate completed update and aborts commands wait o
   assert.equal(lost.error.cause.kind, "session_lost");
   assert.ok(Date.now() - startedAt < 1_000, "commands wait aborted early on process exit");
 });
+
+test("acp: steer awaits active prompt settlement before sending replacement session/prompt", async () => {
+  let activePromptId = null;
+  let overlappingReject = false;
+  const promptOrder = [];
+  const agent = scripted({
+    onRequest(frame, api) {
+      if (frame.method === "initialize") api.respond(frame.id, { protocolVersion: 1, agentCapabilities: {}, authMethods: [] });
+      if (frame.method === "session/new") api.respond(frame.id, { sessionId: "s-steer" });
+      if (frame.method === "session/prompt") {
+        if (activePromptId !== null) {
+          overlappingReject = true;
+          api.fail(frame.id, { code: -32603, message: "Internal error: Session already has an active ACP prompt: s-steer" });
+          return;
+        }
+        activePromptId = frame.id;
+        promptOrder.push(frame.params.prompt[0]?.text);
+        if (promptOrder.length === 2) {
+          api.notify("session/update", {
+            sessionId: "s-steer",
+            update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "steered reply" } },
+          });
+          activePromptId = null;
+          api.respond(frame.id, { stopReason: "end_turn" });
+        }
+      }
+      if (frame.method === "session/cancel" && activePromptId !== null) {
+        const toCancel = activePromptId;
+        // Simulate asynchronous OpenCode cancellation taking 40ms before settling the active prompt.
+        setTimeout(() => {
+          activePromptId = null;
+          api.respond(toCancel, { stopReason: "cancelled" });
+        }, 40);
+      }
+    },
+  });
+  const h = boot({ spawn: agent.spawn });
+  await handshake(h);
+  assert.equal((await open(h)).ok, true);
+  h.send({ id: 3, type: "send", sessionId: "s", message: "initial prompt" });
+  assert.equal((await h.next((f) => f.id === 3)).ok, true);
+
+  h.send({ id: 4, type: "steer", sendId: 3, messageId: "m-steer-1", text: "steered prompt" });
+  const steered = await h.next((f) => f.id === 4);
+  assert.deepEqual(steered.result, { outcome: "accepted", messageId: "m-steer-1" });
+
+  const done = await h.next((f) => f.type === "runDone" && f.sendId === 3);
+  assert.equal(done.ok, true);
+  assert.equal(done.result.reason, "completed");
+  assert.equal(overlappingReject, false, "replacement session/prompt must wait for prior prompt settlement");
+  assert.deepEqual(promptOrder, ["initial prompt", "steered prompt"]);
+  assert.equal(runs(h, 3).length, 1);
+});
+
+test("acp: steer rejects cleanly when active prompt fails to settle within timeout", async () => {
+  let activePromptId = null;
+  let promptCount = 0;
+  const agent = scripted({
+    onRequest(frame, api) {
+      if (frame.method === "initialize") api.respond(frame.id, { protocolVersion: 1, agentCapabilities: {}, authMethods: [] });
+      if (frame.method === "session/new") api.respond(frame.id, { sessionId: "s-timeout" });
+      if (frame.method === "session/prompt") {
+        promptCount += 1;
+        activePromptId = frame.id;
+      }
+    },
+  });
+  const h = boot({ spawn: agent.spawn, steerCancelTimeoutMs: 40 });
+  await handshake(h);
+  assert.equal((await open(h)).ok, true);
+  h.send({ id: 3, type: "send", sessionId: "s", message: "slow prompt" });
+  assert.equal((await h.next((f) => f.id === 3)).ok, true);
+
+  // Agent ignores session/cancel; steer must time out and reject without sending a second prompt.
+  h.send({ id: 4, type: "steer", sendId: 3, messageId: "m-timeout", text: "never overlaps" });
+  const steered = await h.next((f) => f.id === 4);
+  assert.deepEqual(steered.result, { outcome: "rejected", messageId: "m-timeout" });
+  assert.equal(promptCount, 1, "must not send overlapping session/prompt after cancel timeout");
+
+  // Restored generation lets the original prompt still finish the run cleanly.
+  agent.respond(activePromptId, { stopReason: "end_turn" });
+  const done = await h.next((f) => f.type === "runDone" && f.sendId === 3);
+  assert.equal(done.ok, true);
+  assert.equal(done.result.reason, "completed");
+});
+
+test("acp: refusal preserves provider detail from result or prior update and falls back to actionable message", async () => {
+  const scenarios = [
+    {
+      name: "result-error-detail",
+      onPrompt(frame, api) {
+        api.respond(frame.id, {
+          stopReason: "refusal",
+          error: { code: "content_filter", message: "Output blocked by safety policy" },
+        });
+      },
+      expectMatch: /Output blocked by safety policy.*content_filter/,
+    },
+    {
+      name: "prior-update-detail",
+      onPrompt(frame, api) {
+        api.notify("session/update", {
+          sessionId: "s-refusal",
+          update: { sessionUpdate: "error", error: { message: "Safety classifier tripped", code: "policy_refusal" } },
+        });
+        api.respond(frame.id, { stopReason: "refusal" });
+      },
+      expectMatch: /Safety classifier tripped.*policy_refusal/,
+    },
+    {
+      name: "actionable-fallback",
+      onPrompt(frame, api) {
+        api.respond(frame.id, { stopReason: "refusal" });
+      },
+      expectMatch: /content filter or policy refusal.*modifying your prompt or compacting/i,
+    },
+  ];
+
+  for (const scenario of scenarios) {
+    const agent = scripted({
+      onRequest(frame, api) {
+        if (frame.method === "initialize") api.respond(frame.id, { protocolVersion: 1, agentCapabilities: {}, authMethods: [] });
+        if (frame.method === "session/new") api.respond(frame.id, { sessionId: "s-refusal" });
+        if (frame.method === "session/prompt") scenario.onPrompt(frame, api);
+      },
+    });
+    const h = boot({ spawn: agent.spawn });
+    await handshake(h);
+    assert.equal((await open(h)).ok, true);
+    h.send({ id: 3, type: "send", sessionId: "s", message: scenario.name });
+    assert.equal((await h.next((f) => f.id === 3)).ok, true);
+    const done = await h.next((f) => f.type === "runDone" && f.sendId === 3);
+    assert.equal(done.ok, false, scenario.name);
+    assert.equal(done.result.reason, "refused", scenario.name);
+    assert.match(done.error.cause.message, scenario.expectMatch, scenario.name);
+  }
+});
+
+test("acp: classifies ENOTFOUND, ETIMEDOUT, ECONNREFUSED, and provider.transport as retryable network errors", async () => {
+  for (const msg of [
+    "Internal error: fetch failed: ECONNREFUSED 127.0.0.1:443",
+    "getaddrinfo ENOTFOUND api.openai.com",
+    "connect ETIMEDOUT 198.51.100.1:443",
+    "provider.transport: upstream socket closed",
+  ]) {
+    const agent = scripted({
+      onRequest(frame, api) {
+        if (frame.method === "initialize") api.respond(frame.id, { protocolVersion: 1, agentCapabilities: {}, authMethods: [] });
+        if (frame.method === "session/new") api.respond(frame.id, { sessionId: "s-net" });
+        if (frame.method === "session/prompt") api.fail(frame.id, { code: -32603, message: msg });
+      },
+    });
+    const h = boot({ spawn: agent.spawn });
+    await handshake(h);
+    assert.equal((await open(h)).ok, true);
+    h.send({ id: 3, type: "send", sessionId: "s", message: "hello" });
+    assert.equal((await h.next((f) => f.id === 3)).ok, true);
+    const done = await h.next((f) => f.type === "runDone" && f.sendId === 3);
+    assert.equal(done.ok, false, msg);
+    assert.equal(done.error.cause.kind, "network", msg);
+    assert.deepEqual(done.result.retry, { why: "network" }, msg);
+  }
+});

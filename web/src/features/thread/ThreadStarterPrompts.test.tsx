@@ -5,12 +5,14 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
 import type { EngineStatus, Project, Run, Thread } from "../../api/types";
+import { useConnection } from "../../product/state/connection";
 import { useThreadLogs } from "../../product/state/threadLogs";
 import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
 import { emptyLog } from "../../product/timeline/projection";
 import { installMockFetch } from "../../test-support";
 import { wire } from "../../wire.test-support";
+import * as crewFeature from "../crew";
 import { ThreadView } from "./ThreadView";
 
 const project: Project = {
@@ -226,5 +228,42 @@ describe("x-chat-suggest empty-thread starter prompts", () => {
 
     expect(starterCss).toMatch(/\.draft-suggestions\s*\{[^}]*flex-wrap:\s*wrap;[^}]*justify-content:\s*center;[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s);
     expect(composerCss).toMatch(/\.hero\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s);
+  });
+
+  it("exits DraftHero and shows ThreadDelegationCard and RunStatusLine when crewChannel has bots (direct @Bot from DraftView)", async () => {
+    useConnection.setState({ crewPreview: true });
+    vi.spyOn(crewFeature, "getThreadBots").mockResolvedValue({
+      thread_id: "t-direct-bot",
+      state: "dispatched",
+      bots: [
+        {
+          thread_id: "t-direct-bot",
+          bot_id: "build",
+          bot_name: "Builder",
+          role: "builder",
+          face_shape: "hex",
+          face_color: "blue",
+          state: "paused",
+          status_label: "Waiting on you",
+          active_task_id: "task-build-1",
+          queue_depth: 0,
+        },
+      ],
+    });
+    vi.spyOn(crewFeature, "subscribeThreadChannel").mockReturnValue(() => undefined);
+
+    setupThreadView(
+      makeThread({
+        id: "t-direct-bot",
+        title: "New thread",
+        active_run: null,
+        last_run_state: null,
+      }),
+    );
+
+    const card = await screen.findByRole("region", { name: "Delegated bots" });
+    expect(within(card).getByText("Builder")).toBeVisible();
+    expect(screen.queryByRole("group", { name: "Suggestions" })).toBeNull();
+    expect(screen.getByText("1 bot waiting")).toBeVisible();
   });
 });

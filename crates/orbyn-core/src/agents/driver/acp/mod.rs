@@ -57,6 +57,9 @@ const FX_NEEDS_SIGN_IN: &str = "fx needs access to Vercel AI Gateway.";
 /// How many models one probe tries, and how long it may take over them.
 const MAX_PROBED_MODELS: usize = 24;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
+const ONE_SHOT_TIMEOUT: Duration = Duration::from_secs(30);
+const ONE_SHOT_CLEANUP_TIMEOUT: Duration = Duration::from_secs(2);
+const ONE_SHOT_MAX_BYTES: usize = 64 * 1024;
 const PROMPT_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
 const COMPACT_COMMANDS_WAIT: Duration = Duration::from_millis(500);
 const CANCEL_GRACE: Duration = Duration::from_secs(5);
@@ -310,6 +313,189 @@ impl AcpDriver {
         })
     }
 
+    /// Runs a single bounded, tool-free ACP prompt inside a fresh empty temp folder and
+    /// deletes/closes the temporary session when done. Any permission request is denied
+    /// immediately so a one-shot call never reads, writes or executes tools.
+    async fn run_one_shot(&self, prompt: &str, model: Option<&str>) -> Result<String> {
+        let command = self.resolve()?;
+        let args = self.launch_args(orbyn_contracts::PermissionMode::Supervised, None);
+        let dir = ProbeDir::new()?;
+        let _process = spawn_engine_with(&command, &args, dir.path(), self.env)?;
+        let (rpc, mut inbound) = RpcClient::start(_process.stdin, _process.stdout, true);
+        let slot = self.sign_in_slot();
+        let family = self.family();
+        tokio::time::timeout(ONE_SHOT_TIMEOUT, async move {
+            let (session_id, session, init) = open_raw(&rpc, dir.path(), None, dir.path(), &slot)
+                .await
+                .map_err(|failure| *failure.error)?;
+            let result = async {
+                enforce_kiro_autopilot(&rpc, &session_id, &session, &family).await?;
+                if let Some(model) = crate::agents::selection::explicit_model(model) {
+                    let _ = select_model(&rpc, &session_id, &session, model).await?;
+                }
+                let async_turns = sessions::is_v2_wire(&init);
+                let prompt_call = rpc.call_detailed(
+                    "session/prompt",
+                    json!({
+                        "sessionId": session_id,
+                        "prompt": [{ "type": "text", "text": prompt }],
+                    }),
+                    ONE_SHOT_TIMEOUT,
+                );
+                tokio::pin!(prompt_call);
+                let mut mapper = UpdateMapper::default();
+                let mut assistant_ids: HashSet<String> = HashSet::new();
+                let mut reply_text = String::new();
+                let mut accepted = false;
+                let mut overflow = false;
+                let handle_message = |message: Inbound,
+                                      rpc: &RpcClient,
+                                      mapper: &mut UpdateMapper,
+                                      assistant_ids: &mut HashSet<String>,
+                                      reply_text: &mut String,
+                                      overflow: &mut bool|
+                 -> Option<Value> {
+                    match message {
+                        Inbound::Notification { method, params }
+                            if method == "session/update"
+                                && about_session(&params, &session_id) =>
+                        {
+                            let update = params.get("update").unwrap_or(&Value::Null);
+                            for event in mapper.on_update(update) {
+                                match event {
+                                    EngineEvent::Agui(AgUiEvent::TextMessageStart {
+                                        message_id,
+                                        role,
+                                    }) if role == "assistant" => {
+                                        assistant_ids.insert(message_id);
+                                    }
+                                    EngineEvent::Agui(AgUiEvent::TextMessageContent {
+                                        message_id,
+                                        delta,
+                                    }) if assistant_ids.contains(&message_id) => {
+                                        if reply_text.len().saturating_add(delta.len())
+                                            > ONE_SHOT_MAX_BYTES
+                                        {
+                                            *overflow = true;
+                                        } else {
+                                            reply_text.push_str(&delta);
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            if async_turns && sessions::is_idle_update(update) {
+                                return Some(update.clone());
+                            }
+                        }
+                        Inbound::Notification { .. } => {}
+                        Inbound::Request { id, method, params } => {
+                            let rpc = rpc.clone();
+                            tokio::spawn(async move {
+                                if method == "session/request_permission" {
+                                    let verdict = crate::governance::approvals::Verdict::Deny(
+                                        "One-shot requests cannot use tools.".to_owned(),
+                                    );
+                                    let outcome =
+                                        permissions::permission_outcome(&params, &verdict, false);
+                                    let _ = rpc.respond(id, json!({ "outcome": outcome })).await;
+                                } else {
+                                    let text = format!("Orbyn does not serve {method}.");
+                                    let _ = rpc.respond_error(id, METHOD_NOT_FOUND, &text).await;
+                                }
+                            });
+                        }
+                    }
+                    None
+                };
+
+                let mut idle: Option<Value> = None;
+                let final_reply: std::result::Result<Value, RpcCallError> = loop {
+                    if overflow {
+                        return Err(CoreError::EngineUnavailable(
+                            "The engine returned too much text.".into(),
+                        ));
+                    }
+                    if accepted && let Some(idle_update) = idle.take() {
+                        break Ok(idle_update);
+                    }
+                    tokio::select! {
+                        biased;
+                        message = inbound.recv() => match message {
+                            Some(message) => {
+                                if let Some(idle_update) = handle_message(
+                                    message,
+                                    &rpc,
+                                    &mut mapper,
+                                    &mut assistant_ids,
+                                    &mut reply_text,
+                                    &mut overflow,
+                                ) {
+                                    idle = Some(idle_update);
+                                }
+                            }
+                            None => {
+                                return Err(CoreError::EngineUnavailable(
+                                    "The engine closed before answering.".into(),
+                                ));
+                            }
+                        },
+                        result = &mut prompt_call, if !accepted => {
+                            while let Ok(message) = inbound.try_recv() {
+                                if let Some(idle_update) = handle_message(
+                                    message,
+                                    &rpc,
+                                    &mut mapper,
+                                    &mut assistant_ids,
+                                    &mut reply_text,
+                                    &mut overflow,
+                                ) {
+                                    idle = Some(idle_update);
+                                }
+                            }
+                            if overflow {
+                                return Err(CoreError::EngineUnavailable(
+                                    "The engine returned too much text.".into(),
+                                ));
+                            }
+                            if async_turns
+                                && result
+                                    .as_ref()
+                                    .is_ok_and(|reply| reply.get("stopReason").is_none())
+                            {
+                                accepted = true;
+                                continue;
+                            }
+                            break result;
+                        }
+                    }
+                };
+                match final_reply {
+                    Ok(reply) => match reply.get("stopReason").and_then(Value::as_str) {
+                        Some("end_turn") => Ok(reply_text),
+                        Some("max_tokens") if !reply_text.trim().is_empty() => Ok(reply_text),
+                        Some(other) => Err(CoreError::EngineUnavailable(format!(
+                            "The agent stopped before finishing ({other})."
+                        ))),
+                        None => Err(CoreError::EngineUnavailable(
+                            "The agent ended the turn without a stop reason.".into(),
+                        )),
+                    },
+                    Err(error) => Err(error.error),
+                }
+            }
+            .await;
+            let _ = tokio::time::timeout(
+                ONE_SHOT_CLEANUP_TIMEOUT,
+                delete_probe_session(&rpc, &init, &session_id),
+            )
+            .await;
+            result
+        })
+        .await
+        .map_err(|_| CoreError::EngineUnavailable("The engine did not answer in time.".into()))?
+    }
+
     /// The engine's own arguments, its permission-mode arguments, and its effort flag when it
     /// takes effort at launch and the level is one it knows.
     fn launch_args(
@@ -472,6 +658,19 @@ impl EngineDriver for AcpDriver {
             .map_or_else(|| self.engine.id.clone(), |known| known.id.to_owned())
     }
 
+    fn supports_one_shot(&self) -> bool {
+        self.asks && self.known.is_some()
+    }
+
+    async fn one_shot(&self, prompt: &str, model: Option<&str>) -> Result<String> {
+        if !self.supports_one_shot() {
+            return Err(CoreError::Unsupported(
+                "This engine cannot answer a one-off request.".into(),
+            ));
+        }
+        self.run_one_shot(prompt, model).await
+    }
+
     /// ACP has no listing call, so this opens a session in a temp folder, reads
     /// what the agent reports for it, and ends the process. No prompt is sent.
     async fn models(&self) -> Result<Option<ModelCatalog>> {
@@ -592,9 +791,7 @@ async fn run_protocol(
             } else if matches!(&*failure.error, CoreError::SessionLost) {
                 EngineOutcome::SessionLost
             } else {
-                EngineOutcome::Failed(crate::agents::driver::diagnostics::outward(
-                    &failure.error.to_string(),
-                ))
+                error_outcome(&failure.error)
             };
             let _ = events.send(EngineEvent::Finished(outcome)).await;
             return;
@@ -857,9 +1054,7 @@ async fn run_protocol(
                         mapper.note_result_usage(reply.get("usage"));
                         stop_outcome_for(&reply, sent, &agent_label, spec.kind.clone())
                     }
-                    Err(error) => EngineOutcome::Failed(
-                        crate::agents::driver::diagnostics::outward(&error.to_string()),
-                    ),
+                    Err(error) => error_outcome(&error),
                 };
             }
         }
@@ -869,6 +1064,23 @@ async fn run_protocol(
     }
     let outcome = resolve_denied_outcome(outcome, cancel.is_cancelled(), &last_denial);
     let _ = events.send(EngineEvent::Finished(outcome)).await;
+}
+
+pub(super) fn error_outcome(error: &CoreError) -> EngineOutcome {
+    let cleaned = crate::agents::driver::diagnostics::outward(&error.to_string());
+    if crate::agents::driver::diagnostics::is_network_failure(&cleaned) {
+        EngineOutcome::FailedWith(super::Failure {
+            message: crate::agents::driver::diagnostics::network_failure_message(&cleaned),
+            retry: Some(super::RetryInfo {
+                after_ms: None,
+                why: super::RetryWhy::Network,
+            }),
+            disposition: super::ThreadDisposition::Reusable,
+            code: None,
+        })
+    } else {
+        EngineOutcome::Failed(cleaned)
+    }
 }
 
 pub(super) fn resolve_denied_outcome(
@@ -1091,9 +1303,7 @@ async fn run_kiro_compact(
                         EngineOutcome::Completed
                     }
                     Ok(_) => EngineOutcome::Failed("Kiro could not compact the conversation.".into()),
-                    Err(error) => EngineOutcome::Failed(
-                        crate::agents::driver::diagnostics::outward(&error.to_string()),
-                    ),
+                    Err(error) => error_outcome(&error),
                 };
             }
         }

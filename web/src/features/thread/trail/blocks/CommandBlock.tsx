@@ -7,13 +7,22 @@ import { OutputBlock } from "./OutputBlock";
 import type { BlockContext } from "./types";
 
 /** A shell command: the command, its output, then exit code and time. */
-export function commandBlock({ item, running, cwd, duration, exit, failed, stopped }: BlockContext) {
+export function commandBlock({ item, body, running, cwd, duration, exit, failed, stopped }: BlockContext) {
   const command = traceTool(item).command;
+  const text = commandText(item);
+  const argCwd = typeof body.cwd === "string" && body.cwd.trim() ? body.cwd.trim() : null;
+  const effectiveCwd = cwd ?? argCwd;
   return (
     <div className="cb">
-      <BlockHead counted lead="$" tools={command ? <CopyButton value={command} label="Copy command" /> : null}>
-        {commandText(item)}
-      </BlockHead>
+      {text ? (
+        <BlockHead counted lead="$" tools={command ? <CopyButton value={command} label="Copy command" /> : null}>
+          {text}
+        </BlockHead>
+      ) : (
+        <BlockHead lead="$">
+          <span className="mute">Command</span>
+        </BlockHead>
+      )}
       <OutputBlock item={item} running={running} />
       <div className="cf">
         <FooterText>
@@ -32,10 +41,10 @@ export function commandBlock({ item, running, cwd, duration, exit, failed, stopp
               {duration}
             </>
           ) : null}
-          {cwd ? (
+          {effectiveCwd ? (
             <>
-              <Dot />
-              {cwd}
+              {running || stopped || exit !== null || duration ? <Dot /> : null}
+              {effectiveCwd}
             </>
           ) : null}
         </FooterText>

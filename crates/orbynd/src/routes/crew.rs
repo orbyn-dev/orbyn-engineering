@@ -454,6 +454,11 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
         "core crew_save_project_profile: Preview, person transport, known project, enforces Region A transitions, StrictDepthOne max_depth=1, and NoSilentModelSwap, audited in same transaction; local only",
     ),
     (
+        "DELETE",
+        "/api/crew/projects/{id}/profile",
+        "core crew_reset_project_profile: Preview, person transport, known project, deletes the saved profile so the project reads global defaults again, audited in the same transaction; local only",
+    ),
+    (
         "POST",
         "/api/crew/projects/{id}/profile/probe",
         "core crew_probe_project_profile: Preview, person transport, known project, probes installed/signed-in providers and repo stack into Proposed state, audited in same transaction; local only",
@@ -462,6 +467,16 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
         "POST",
         "/api/crew/threads/{id}/channel/post",
         "core crew_post_thread_channel: Preview, person transport, enforces SetupGate, NoSilentModelSwap, and DeterministicFirst routing; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/threads/{id}/bots/{bot_id}/stop",
+        "core crew_stop_thread_bot: Preview, person transport, stops only the targeted bot's worker run and pauses/settles its drain slot; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/threads/{id}/stop-all",
+        "core crew_stop_all_thread_bots: Preview, person transport, cancels all active bot runs on the thread, clears queued bot tasks and wakes, and resets ThreadChannelService::stop_all; local only",
     ),
 ];
 

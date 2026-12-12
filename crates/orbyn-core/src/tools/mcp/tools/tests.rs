@@ -514,6 +514,7 @@ struct FakeIssues {
     issues: Vec<IssueSummary>,
     bodies: HashMap<String, String>,
     lists: AtomicUsize,
+    lists_without_counts: AtomicUsize,
     /// Every detail read the tool asked for, so a refusal can prove nothing was read either.
     reads: AtomicUsize,
     /// Whether this tracker's edit is built. When it is, its issues offer the three state names
@@ -597,6 +598,7 @@ impl FakeIssues {
             ],
             bodies,
             lists: AtomicUsize::new(0),
+            lists_without_counts: AtomicUsize::new(0),
             reads: AtomicUsize::new(0),
             editable,
             scopes: Mutex::new(Vec::new()),
@@ -630,6 +632,15 @@ impl IssueSource for FakeIssues {
             counts: None,
             next: None,
         })
+    }
+
+    async fn list_without_counts(
+        &self,
+        scope: &str,
+        query: &IssueQuery,
+    ) -> crate::error::Result<ScopeList> {
+        self.lists_without_counts.fetch_add(1, Ordering::SeqCst);
+        self.list(scope, query).await
     }
 
     async fn get(&self, scope: &str, key: &str) -> crate::error::Result<IssueDetail> {
@@ -922,6 +933,7 @@ async fn issue_list_reads_the_projects_own_tracker_scope() {
         "https://gitlab.example.test/team/app/-/issues/1"
     );
     assert_eq!(w.reader.lists.load(Ordering::SeqCst), 1);
+    assert_eq!(w.reader.lists_without_counts.load(Ordering::SeqCst), 1);
     assert_eq!(
         w.reader.scopes.lock().unwrap().first().map(String::as_str),
         Some("team/app")
@@ -942,6 +954,153 @@ async fn issue_list_reads_the_projects_own_tracker_scope() {
     assert_eq!(query.labels, ["bug"]);
     assert_eq!(query.state, StateFilter::All);
     assert_eq!(query.text, "first");
+}
+
+#[tokio::test]
+async fn issue_list_resolves_nested_thread_cwd_and_nested_workspace_repo() {
+    let dir = TempDir::new();
+    let outer = dir.path().join("my-app");
+    let nested = outer.join("repo/my-app");
+    let wt = outer.join("repo/my-app-wt/fix-bug");
+    std::fs::create_dir_all(outer.join("skills")).unwrap();
+    std::fs::write(outer.join("skills/catalog.json"), "{}").unwrap();
+    std::fs::create_dir_all(&nested).unwrap();
+    std::fs::create_dir_all(&wt).unwrap();
+    run_git(&outer, &["init", "-q", "-b", "main"]);
+    run_git(
+        &outer,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://gitlab.example.test/outer/skills.git",
+        ],
+    );
+    run_git(&nested, &["init", "-q", "-b", "main"]);
+    run_git(
+        &nested,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://gitlab.example.test/team/nested-app.git",
+        ],
+    );
+    run_git(&wt, &["init", "-q", "-b", "main"]);
+    run_git(
+        &wt,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://gitlab.example.test/team/worktree-app.git",
+        ],
+    );
+
+    let reader = FakeIssues::new();
+    let mut config = crate::CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    config.issues = true;
+    config.engines.lookup_latest = false;
+    config.engines.claude_program = dir.path().join("no-claude").to_string_lossy().into_owned();
+    config.engines.codex_program = dir.path().join("no-codex").to_string_lossy().into_owned();
+    config.engines.known_engine_ids = Some(Vec::new());
+    let core = Arc::new(Core::open(config).unwrap());
+    core.mcp.bind_host(&core);
+    core.issues
+        .set_credentials(Credentials::new(Arc::new(MemoryBackend::default()), "test"));
+    core.issues.set_source(TrackerKind::Gitlab, reader.clone());
+    core.connect_issue_tracker(
+        TrackerKind::Gitlab,
+        ConnectTracker {
+            host: Some("https://gitlab.example.test".into()),
+            scope: Some("team/nested-app".into()),
+            token: Some("glpat-test-token".into()),
+        },
+    )
+    .await
+    .unwrap();
+
+    let project = core
+        .store
+        .add_project(NewProject {
+            path: outer.to_str().unwrap(),
+            name: "my-app",
+            is_git: true,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    core.store.trust_project(&project.id, "test").unwrap();
+
+    let call_for_cwd = |cwd: &std::path::Path, run_id: &str| {
+        let core = core.clone();
+        let project_id = project.id.clone();
+        let cwd = cwd.to_str().unwrap().to_owned();
+        let run_id = run_id.to_owned();
+        async move {
+            let thread = core
+                .store
+                .create_thread(NewThread {
+                    project_id: project_id.clone(),
+                    title: "nested".into(),
+                    engine: "alpha".into(),
+                    model: None,
+                    cwd,
+                    worktree: None,
+                    skill_profile: None,
+                    parent_thread_id: None,
+                    relation: None,
+                    scratch: false,
+                })
+                .unwrap();
+            let token = core
+                .mcp
+                .register(McpBinding {
+                    scope: RunScope {
+                        run_id,
+                        thread_id: thread.id.clone(),
+                        project_id,
+                        engine: "alpha".into(),
+                        family: "alpha".into(),
+                        write_scope: None,
+                        mode: PermissionMode::FullAccess,
+                    },
+                    permission_prompt: false,
+                    skills: Vec::new(),
+                })
+                .unwrap();
+            let message = json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": { "name": "orbyn_issue_list", "arguments": {} }
+            });
+            let reply = core
+                .mcp
+                .handle(&token, &message)
+                .await
+                .unwrap()
+                .expect("tools/call reply");
+            let result = &reply["result"];
+            let error = result["isError"].as_bool().unwrap_or(false);
+            assert!(!error, "{result}");
+        }
+    };
+
+    // Case 1: thread cwd points to a nested worktree checkout -> queries that checkout's origin.
+    call_for_cwd(&wt, "run-wt").await;
+    assert_eq!(
+        reader.scopes.lock().unwrap().last().map(String::as_str),
+        Some("team/worktree-app")
+    );
+
+    // Case 2: thread cwd is outer library workspace root -> resolves nested repo/<name>.
+    call_for_cwd(&outer, "run-outer").await;
+    assert_eq!(
+        reader.scopes.lock().unwrap().last().map(String::as_str),
+        Some("team/nested-app")
+    );
+    assert_eq!(reader.lists_without_counts.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test]

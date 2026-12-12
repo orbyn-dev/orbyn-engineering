@@ -165,7 +165,7 @@ export function arrangeTimeline(
       entries.push(...groupWork(turn));
     } else {
       const span = runs[current];
-      const live = current === activeRunId || (span !== undefined && span.endedAt === null);
+      const live = current === activeRunId;
       entries.push(...arrangeTurn(turn, current, span, live));
     }
     turn = [];

@@ -198,6 +198,7 @@ const piCatalog = {
 
 function acpPermission(sendId, text) {
   const own = text.includes("[acp-own]");
+  const cancelOnDeny = text.includes("[acp-perm-cancel]");
   const tool = own ? "mcp__orbyn_engineering__orbyn_thread_list" : "Edit";
   const options = [
     { optionId: "always", name: "Always", kind: "allow_always" },
@@ -216,7 +217,7 @@ function acpPermission(sendId, text) {
   const params = { sessionId: runs.get(sendId).session, toolCall, options };
   const requestId = `p-${sendId}`;
   write({ type: "permission", sendId, requestId, tool, input: params, options });
-  pending.set(requestId, { sendId, kind: "permission", options });
+  pending.set(requestId, { sendId, kind: "permission", options, cancelOnDeny });
 }
 
 function acpQuestion(sendId) {
@@ -516,7 +517,7 @@ function acpPlay(sendId, text) {
     for (const update of updates) write({ type: "delta", sendId, update });
     return done(sendId);
   }
-  if (text.includes("[acp-perm]") || text.includes("[acp-own]")) return acpPermission(sendId, text);
+  if (text.includes("[acp-perm]") || text.includes("[acp-perm-cancel]") || text.includes("[acp-own]")) return acpPermission(sendId, text);
   if (text.includes("[acp-question]")) return acpQuestion(sendId);
   write({ type: "delta", sendId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `echo: ${text}` } } });
   done(sendId);
@@ -620,6 +621,10 @@ const handlers = {
         selected = decision.behavior === "deny" ? "cancel" : "accept";
       }
       log({ type: "acp-select", requestId: r.requestId, selected });
+      if (held.cancelOnDeny && decision.behavior === "deny") {
+        done(held.sendId, { reason: "cancelled", threadDisposition: "reusable" });
+        return null;
+      }
       write({ type: "delta", sendId: held.sendId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `decision ${JSON.stringify(decision)}` } } });
       done(held.sendId);
       return null;

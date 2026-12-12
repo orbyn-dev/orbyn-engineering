@@ -3,6 +3,7 @@ import { compactedUsage, compactingActivity, compactionSettledNotice, isRunningC
 import { readMcpAppMarker } from "./mcpAppBridge";
 import { readPiNotify } from "./piNotify";
 import { approvalFromContent, diffFiles, outcomeType, planSteps } from "./snapshots";
+import { applySubagentActivity, settleSubagentForTool } from "./subagent";
 import type { RunSpan, SentAttachment, SubagentActivity, ThreadItem, ThreadLog, TimelineEntry, WorkflowState } from "./types";
 import type { AgUiEvent, JsonValue, WireThreadEvent } from "../../api/types";
 
@@ -24,6 +25,31 @@ export const emptyLog: ThreadLog = {
 function record(value: JsonValue | undefined): { [key in string]?: JsonValue } | null {
   if (value === undefined) return null;
   return typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;
+}
+
+/** True when `text` is a complete standalone JSON object (never a partial streaming chunk). */
+function isJsonObjectText(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return false;
+  try {
+    const value: unknown = JSON.parse(trimmed);
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Merges incoming `TOOL_CALL_ARGS` deltas. Streaming JSON chunks concatenate as usual, while a
+ * complete replacement JSON object (e.g. ACP `tool_call_update` populating a partial `rawInput`
+ * placeholder from `tool_call`) replaces the earlier complete object instead of producing invalid
+ * concatenated `{...}{...}` JSON.
+ */
+function mergeToolArgs(current: string, delta: string): string {
+  if (current === "") return delta;
+  if (delta === "") return current;
+  if (isJsonObjectText(current) && isJsonObjectText(delta)) return delta;
+  return current + delta;
 }
 
 /** The optional Snap Shot source on a sent attachment (docs/snapshots.md), read defensively. */
@@ -222,7 +248,7 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
     case "TOOL_CALL_ARGS":
       patch(fold, scoped("tool", event.toolCallId), "tool", (item) => ({
         ...item,
-        args: item.args + event.delta,
+        args: mergeToolArgs(item.args, event.delta),
       }));
       break;
     case "TOOL_CALL_END":
@@ -235,6 +261,7 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
         done: true,
         endedAt: item.endedAt ?? wire.ts,
       }));
+      fold.subagents = settleSubagentForTool(fold.subagents, event.toolCallId, "completed");
       break;
     case "ACTIVITY_SNAPSHOT": {
       const key = scoped("act", event.messageId);
@@ -345,11 +372,32 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
             output: item.output + delta,
           }));
         }
+      } else if (event.name === "permission.denied") {
+        const body = record(event.value);
+        const reason = typeof body?.reason === "string" ? body.reason.trim() : "";
+        const toolCallId = typeof body?.toolCallId === "string" ? body.toolCallId.trim() : "";
+        const text = reason
+          ? /^permission denied\b/i.test(reason) ? reason : `Permission denied: ${reason}`
+          : "Permission denied.";
+        put(fold, {
+          ...base,
+          key: `notice:${wire.seq}`,
+          kind: "notice",
+          tone: "neutral",
+          text,
+          code: "permission.denied",
+        });
+        log("Permission denied", reason || null, "attention", toolCallId ? scoped("tool", toolCallId) : undefined);
       } else if (event.name === "tool.outcome") {
         const body = record(event.value);
         const outcome = body?.outcome;
         if (typeof body?.toolCallId === "string" && (outcome === "success" || outcome === "failure")) {
           patch(fold, scoped("tool", body.toolCallId), "tool", (item) => ({ ...item, outcome }));
+          fold.subagents = settleSubagentForTool(
+            fold.subagents,
+            body.toolCallId,
+            outcome === "failure" ? "failed" : "completed",
+          );
         }
       } else if (event.name === "mcp_app.context") {
         const body = record(event.value);
@@ -388,16 +436,7 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
           patch(fold, scoped("tool", body.toolCallId), "tool", (item) => ({ ...item, exitCode: code }));
         }
       } else if (event.name === "subagent.activity") {
-        const body = record(event.value);
-        const text = (key: string) => {
-          const value = body?.[key];
-          return typeof value === "string" ? value : null;
-        };
-        const id = text("id");
-        if (id) {
-          const next = { id, tool: text("tool"), status: text("status"), agentPath: text("agentPath") };
-          fold.subagents = [...fold.subagents.filter((agent) => agent.id !== id), next];
-        }
+        fold.subagents = applySubagentActivity(fold.subagents, event.value);
       } else if (event.name === "context.compacting") {
         const { key, content } = compactingActivity(event.value, wire.run_id);
         put(fold, { ...base, key, kind: "activity", activityType: "context-compaction", content });
