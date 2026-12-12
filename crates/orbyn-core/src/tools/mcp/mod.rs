@@ -791,6 +791,7 @@ mod tests {
         config.engines.known_engine_ids = Some(Vec::new());
         config.crew_preview = true;
         let core = Arc::new(Core::open(config).unwrap());
+        core.mcp.bind_host(&core);
         let project = core
             .store
             .add_project(NewProject {
