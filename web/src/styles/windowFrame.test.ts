@@ -11,9 +11,9 @@ const rules = walk(join(process.cwd(), "src"))
 const WINDOWS = ':root[data-window-frame="windows"]';
 
 describe("the thread header on the Windows frame (issue 3263)", () => {
-  it("is 52 px tall on Windows so a crew face and its ring fit, and 44 px everywhere else", () => {
+  it("is 56 px tall on Windows so a crew face and its ring fit, and 44 px everywhere else", () => {
     const heights = rules.filter(({ body }) => /--topbar-h:\s*\d+px/.test(body));
-    expect(heights.find(({ selector }) => selector === WINDOWS)?.body).toMatch(/--topbar-h:\s*52px/);
+    expect(heights.find(({ selector }) => selector === WINDOWS)?.body).toMatch(/--topbar-h:\s*56px/);
     for (const rule of heights.filter(({ selector }) => !selector.includes("data-window-frame"))) {
       expect(rule.body, `${rule.file}: ${rule.selector}`).toMatch(/--topbar-h:\s*44px/);
     }
@@ -23,5 +23,20 @@ describe("the thread header on the Windows frame (issue 3263)", () => {
     const dividers = rules.filter(({ selector, body }) => selector.includes(".crew-strip") && /border-(right|inline-end):/.test(body));
     expect(dividers.length).toBeGreaterThan(0);
     for (const rule of dividers) expect(rule.selector, rule.file).toContain(`${WINDOWS} .thread-main > .topbar .crew-strip`);
+  });
+
+  it("gives the bar its own row only on wide windows, and hides the centred name where the bar shares the page header's row", () => {
+    const ownRow = rules.filter(({ selector, body }) => selector.startsWith(WINDOWS) && /padding-top:\s*var\(--titlebar-h\)/.test(body));
+    expect(ownRow.length).toBeGreaterThan(0);
+    for (const rule of ownRow) expect(rule.selector).toContain(':is([data-layout="wide"], [data-layout="xwide"])');
+    const brand = rules.find(({ selector }) => selector.startsWith(WINDOWS) && selector.endsWith(".titlebar-brand") && selector.includes(":not("));
+    expect(brand?.body).toMatch(/display:\s*none/);
+  });
+
+  it("draws a project with no threads larger on Windows", () => {
+    const sized = (part: string) => rules.find(({ selector }) => selector.startsWith(WINDOWS) && selector.endsWith(part))?.body ?? "";
+    expect(sized(".empty-project h1")).toMatch(/font-size:\s*22px/);
+    expect(sized(".empty-project p")).toMatch(/font-size:\s*15px/);
+    expect(sized(".empty-project-mark svg")).toMatch(/width:\s*56px/);
   });
 });

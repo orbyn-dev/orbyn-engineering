@@ -65,10 +65,10 @@ describe("what sits under the floating title bar", () => {
 });
 
 describe("the Windows bar", () => {
-  it("is a 40px row of its own, with the page and the sidebar below it", () => {
+  it("is a 44px row of its own on wide windows, with the page and the sidebar below it", () => {
     const css = readFileSync(join(process.cwd(), "src/styles/windowFrame.css"), "utf8");
-    expect(css).toMatch(/:root\[data-window-frame="windows"\]\s*\{[^}]*--titlebar-h:\s*40px;[^}]*--topbar-h:\s*52px;/);
-    expect(css).toMatch(/\.shell\[data-nav\]:not\(\[data-layout="phone"\]\)\s*\{[^}]*padding-top:\s*var\(--titlebar-h\);/);
+    expect(css).toMatch(/:root\[data-window-frame="windows"\]\s*\{[^}]*--titlebar-h:\s*var\(--topbar-h\);[^}]*--topbar-h:\s*56px;/);
+    expect(css).toMatch(/\.shell\[data-nav\]:is\(\[data-layout="wide"\], \[data-layout="xwide"\]\)\s*\{[^}]*--titlebar-h:\s*44px;[^}]*padding-top:\s*var\(--titlebar-h\);/);
     // The page starts below the bar, so it makes no room for it a second time.
     expect(css).toMatch(/> \.main\s*\{[^}]*--titlebar-h:\s*0px;[^}]*--bar-end-w:\s*0px;[^}]*--bar-lead:\s*0px;/);
     expect(css).toMatch(/\.window-control:focus-visible[^}]*outline-offset:\s*-2px/);

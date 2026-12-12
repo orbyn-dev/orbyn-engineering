@@ -1,11 +1,12 @@
 /* The Windows integrated toolbar (Engineer Designs: windows-integrated-toolbar-menu-window,
    windows-controls-states, windows-drag-regions and windows-high-contrast-dpi). The design's
    --t1..--t3, --sel and --line2 names map to the app tokens here, as in the other window styles. */
-/* The page header is 52 px here, not 44 px: the thread header's crew faces (28 px with padding, border and halo)
-   are clipped at 44 px. macOS, Linux and the browser keep 44 px (issue 3263). */
+/* The page header is 56 px here, not 44 px: the thread header's crew faces (28 px with padding, border and halo)
+   are clipped at 44 px. macOS, Linux and the browser keep 44 px (issue 3263). Below the wide layout the bar shares
+   the page header's row, so the two are one height and share one centre line. */
 :root[data-window-frame="windows"] {
-  --titlebar-h: 40px;
-  --topbar-h: 52px;
+  --titlebar-h: var(--topbar-h);
+  --topbar-h: 56px;
 }
 /* The crew strip ends in a divider, so the faces read apart from the Git, side panel and menu actions. */
 :root[data-window-frame="windows"] .thread-main > .topbar .crew-strip {
@@ -13,22 +14,29 @@
   padding-right: 10px;
   border-right: 1px solid var(--color-border);
 }
-/* The bar is a row of its own over the sidebar and the page, in the sidebar's color (the shell's background). The
-   phone layout already gives it a row. The page starts below it, so nothing inside the page makes room for it. */
-:root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) {
+/* Wide windows (1160 px and up): the bar is a 44 px row of its own over the sidebar and the page, in the sidebar's
+   color (the shell's background). The page starts below it, so nothing inside the page makes room for it. Narrower,
+   the bar floats in the page header's row as it does on macOS: the header's title starts after the sidebar buttons
+   and its actions, or a docked panel's strip, stop short of Menu and the window controls. The phone has a row. */
+:root[data-window-frame="windows"] .shell[data-nav]:is([data-layout="wide"], [data-layout="xwide"]) {
+  --titlebar-h: 44px;
   padding-top: var(--titlebar-h);
 }
-:root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) > .main {
+:root[data-window-frame="windows"] .shell[data-nav]:is([data-layout="wide"], [data-layout="xwide"]) > .main {
   --titlebar-h: 0px;
   --bar-end-w: 0px;
   --bar-lead: 0px;
   border-top: 1px solid var(--color-border);
 }
-:root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) .sidebar {
+:root[data-window-frame="windows"] .shell[data-nav]:is([data-layout="wide"], [data-layout="xwide"]) .sidebar {
   padding-top: 4px;
 }
-:root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) > .drawer-scrim {
+:root[data-window-frame="windows"] .shell[data-nav]:is([data-layout="wide"], [data-layout="xwide"]) > .drawer-scrim {
   top: var(--titlebar-h);
+}
+/* The name sits in the middle of the bar's own row only: in the shared row it would cover the page's title. */
+:root[data-window-frame="windows"] .shell:not([data-layout="wide"], [data-layout="xwide"]) > .titlebar > .titlebar-brand {
+  display: none;
 }
 /* The reading layout's drawer starts below the page header. */
 :root[data-window-frame="windows"][data-workspace="reading"] .shell:is([data-layout="wide"], [data-layout="xwide"]) .context:not([data-maximized]) {
