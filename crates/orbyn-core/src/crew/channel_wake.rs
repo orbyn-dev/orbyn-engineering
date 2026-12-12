@@ -120,6 +120,26 @@ impl ChannelWakeCoordinator {
         self.consecutive_wakes.remove(parent_thread_id);
     }
 
+    /// Removes a pre-registered task if dispatch fails before enqueueing.
+    pub fn unregister_task(&mut self, parent_thread_id: &str, task_id: &str) {
+        let Some(batch_run_id) = self
+            .task_to_batch
+            .remove(&(parent_thread_id.to_owned(), task_id.to_owned()))
+        else {
+            return;
+        };
+        let key = (parent_thread_id.to_owned(), batch_run_id);
+        let remove_batch = if let Some(batch) = self.batches.get_mut(&key) {
+            batch.pending_tasks.remove(task_id);
+            batch.pending_tasks.is_empty() && batch.outcomes.is_empty()
+        } else {
+            false
+        };
+        if remove_batch {
+            self.batches.remove(&key);
+        }
+    }
+
     /// Discards all pending batches for `parent_thread_id` (used on manual cancel / force-stop / stop_all).
     pub fn clear_thread(&mut self, parent_thread_id: &str) {
         self.batches

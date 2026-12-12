@@ -354,10 +354,21 @@ impl BotDrainScheduler {
         Ok(session.snapshot())
     }
 
+    /// Returns true when `owned_paths` grants unrestricted repo-wide write access (empty list,
+    /// `"**"`, `"."`, `"./"`, or any glob normalizing to `"."`).
+    fn is_unscoped_write_lease(owned_paths: &[String]) -> bool {
+        owned_paths.is_empty()
+            || owned_paths.iter().any(|p| {
+                let trimmed = p.trim();
+                matches!(trimmed, "" | "**" | "." | "./") || normalize_lease_path(trimmed) == "."
+            })
+    }
+
     /// Checks `SingleWriteLease` for a candidate writer item against all active/paused writer
     /// sessions in the same project (excluding `exclude_key`).
-    /// An unscoped writer (`owned_paths` empty and `worktree_path` None) holds a project-wide
-    /// write lease and conflicts with any other writer in the same project.
+    /// Any writer with empty `owned_paths` or a repo-wide glob (`"**"`, `"."`) holds a
+    /// project-wide write lease regardless of `worktree_path` and conflicts with any other
+    /// writer in the same project.
     fn check_write_lease(
         sessions: &HashMap<SessionKey, BotSession>,
         exclude_key: &SessionKey,
@@ -366,7 +377,7 @@ impl BotDrainScheduler {
         if !candidate.is_writer {
             return Ok(());
         }
-        let cand_unscoped = candidate.owned_paths.is_empty() && candidate.worktree_path.is_none();
+        let cand_unscoped = Self::is_unscoped_write_lease(&candidate.owned_paths);
         for (other_key, other) in sessions {
             if other_key == exclude_key
                 || other.project_id != candidate.project_id
@@ -377,8 +388,7 @@ impl BotDrainScheduler {
             let Some(other_item) = other.active_item.as_ref() else {
                 continue;
             };
-            let other_unscoped =
-                other_item.owned_paths.is_empty() && other_item.worktree_path.is_none();
+            let other_unscoped = Self::is_unscoped_write_lease(&other_item.owned_paths);
             if cand_unscoped || other_unscoped {
                 return Err(CoreError::Invalid(format!(
                     "SingleWriteLease: unscoped writer conflicts with active writer bot '{}' in project '{}'",
@@ -1323,5 +1333,94 @@ mod tests {
         sched.try_acquire("th-1", "b2", 2).unwrap();
         let snap2 = sched.grant_execution("th-1", "b2").unwrap();
         assert_eq!(snap2.state, BotSessionState::Executing);
+    }
+
+    #[test]
+    fn single_write_lease_blocks_unscoped_worktree_writers_and_whole_repo_globs() {
+        let sched = BotDrainScheduler::new();
+
+        // 1. Writer A with empty owned_paths and its own worktree still holds a whole-repo lease.
+        sched
+            .enqueue(item(
+                "t-1",
+                "th-1",
+                "proj-1",
+                "build",
+                true,
+                vec![],
+                Some("/repo-wt/crew-bot-build-t1"),
+            ))
+            .unwrap();
+        sched.try_acquire("th-1", "build", 4).unwrap();
+        sched.grant_execution("th-1", "build").unwrap();
+
+        // Writer B with empty owned_paths in a DIFFERENT worktree must be blocked.
+        sched
+            .enqueue(item(
+                "t-2",
+                "th-2",
+                "proj-1",
+                "build",
+                true,
+                vec![],
+                Some("/repo-wt/crew-bot-build-t2"),
+            ))
+            .unwrap();
+        sched.try_acquire("th-2", "build", 4).unwrap();
+        let err = sched.grant_execution("th-2", "build").unwrap_err();
+        assert!(err.to_string().contains("SingleWriteLease"), "{err}");
+
+        // Writer C with scoped owned_paths in a DIFFERENT worktree must also be blocked by A.
+        sched
+            .enqueue(item(
+                "t-3",
+                "th-3",
+                "proj-1",
+                "design",
+                true,
+                vec!["web/src/**"],
+                Some("/repo-wt/crew-bot-design-t3"),
+            ))
+            .unwrap();
+        sched.try_acquire("th-3", "design", 4).unwrap();
+        let err = sched.grant_execution("th-3", "design").unwrap_err();
+        assert!(err.to_string().contains("SingleWriteLease"), "{err}");
+
+        // Complete Writer A -> Writer C (scoped) can now run.
+        sched.complete_turn("th-1", "build").unwrap();
+        sched.try_acquire("th-3", "design", 4).unwrap();
+        sched.grant_execution("th-3", "design").unwrap();
+
+        // 2. Writer D with `"**"` in a DIFFERENT worktree must be blocked by active scoped Writer C.
+        sched
+            .enqueue(item(
+                "t-4",
+                "th-4",
+                "proj-1",
+                "build",
+                true,
+                vec!["**"],
+                Some("/repo-wt/crew-bot-build-t4"),
+            ))
+            .unwrap();
+        sched.try_acquire("th-4", "build", 4).unwrap();
+        let err = sched.grant_execution("th-4", "build").unwrap_err();
+        assert!(err.to_string().contains("SingleWriteLease"), "{err}");
+
+        // 3. Disjoint scoped Writer E in a DIFFERENT worktree IS allowed concurrently with C.
+        sched
+            .enqueue(item(
+                "t-5",
+                "th-5",
+                "proj-1",
+                "build",
+                true,
+                vec!["crates/orbyn-core/**"],
+                Some("/repo-wt/crew-bot-build-t5"),
+            ))
+            .unwrap();
+        sched.try_acquire("th-5", "build", 4).unwrap();
+        let snap = sched.grant_execution("th-5", "build").unwrap();
+        assert_eq!(snap.state, BotSessionState::Executing);
     }
 }

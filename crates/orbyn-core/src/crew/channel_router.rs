@@ -1031,6 +1031,33 @@ impl ThreadChannelService {
         origin: DelegationOrigin,
         batch_run_id: Option<String>,
     ) -> Result<(String, BotDrainSnapshot, Vec<DelegatedBotSummary>)> {
+        let task_id = format!("task-{}", new_id());
+        self.dispatch_bot_delegation_with_id(
+            task_id,
+            thread_id,
+            profile,
+            cfg,
+            prompt,
+            owned_paths,
+            depth,
+            origin,
+            batch_run_id,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn dispatch_bot_delegation_with_id(
+        &self,
+        task_id: String,
+        thread_id: &str,
+        profile: &ProjectCrewProfile,
+        cfg: &CrewBotConfig,
+        prompt: &str,
+        owned_paths: Vec<String>,
+        depth: u8,
+        origin: DelegationOrigin,
+        batch_run_id: Option<String>,
+    ) -> Result<(String, BotDrainSnapshot, Vec<DelegatedBotSummary>)> {
         if depth > CREW_MAX_DEPTH {
             return Err(CoreError::Invalid(format!(
                 "StrictDepthOne: cannot dispatch delegation at depth {depth} (max_depth = {CREW_MAX_DEPTH})"
@@ -1045,9 +1072,7 @@ impl ThreadChannelService {
             )));
         }
 
-        let task_id = format!("task-{}", new_id());
-        let is_writer =
-            cfg.worktree_isolated || (cfg.role == CrewBotRole::Builder && !owned_paths.is_empty());
+        let is_writer = cfg.worktree_isolated || !owned_paths.is_empty();
 
         let (snap, sorted_bots) = {
             let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
@@ -2060,6 +2085,71 @@ mod tests {
         let decoded: BotQueueItem = serde_json::from_value(legacy_json).unwrap();
         assert_eq!(decoded.origin, DelegationOrigin::Human);
         assert_eq!(decoded.batch_run_id, None);
+    }
+
+    #[test]
+    fn non_isolated_bots_with_owned_paths_are_marked_writers_for_single_write_lease() {
+        let sched = Arc::new(BotDrainScheduler::new());
+        let svc = ThreadChannelService::new(Arc::clone(&sched));
+        let mut profile = ready_profile();
+        let tester = CrewBotConfig {
+            id: "tester".to_owned(),
+            name: "Tester".to_owned(),
+            role: CrewBotRole::Tester,
+            face_shape: BotFaceShape::Diamond,
+            face_color: "#F59E0B".to_owned(),
+            provider: "claude".to_owned(),
+            model: "default".to_owned(),
+            effort: BotEffort::Medium,
+            worktree_isolated: false,
+            enabled: true,
+        };
+        let custom = CrewBotConfig {
+            id: "custom".to_owned(),
+            name: "Custom".to_owned(),
+            role: CrewBotRole::Custom,
+            face_shape: BotFaceShape::Pill,
+            face_color: "#EC4899".to_owned(),
+            provider: "claude".to_owned(),
+            model: "default".to_owned(),
+            effort: BotEffort::Medium,
+            worktree_isolated: false,
+            enabled: true,
+        };
+        profile.roster.push(tester.clone());
+        profile.roster.push(custom.clone());
+
+        svc.dispatch_bot_delegation(
+            "th-lease",
+            &profile,
+            &tester,
+            "add tests",
+            vec!["crates/orbyn-core/src/**".to_owned()],
+            0,
+        )
+        .unwrap();
+        let tester_items = sched.queued_items("th-lease", "tester");
+        assert!(tester_items[0].is_writer);
+
+        sched.try_acquire("th-lease", "tester", 4).unwrap();
+        sched.grant_execution("th-lease", "tester").unwrap();
+
+        // Non-isolated custom bot with overlapping owned_paths must also be marked is_writer = true
+        // and blocked by SingleWriteLease against the active tester bot.
+        svc.dispatch_bot_delegation(
+            "th-lease",
+            &profile,
+            &custom,
+            "refactor crew",
+            vec!["crates/orbyn-core/src/crew/**".to_owned()],
+            0,
+        )
+        .unwrap();
+        let custom_items = sched.queued_items("th-lease", "custom");
+        assert!(custom_items[0].is_writer);
+        sched.try_acquire("th-lease", "custom", 4).unwrap();
+        let err = sched.grant_execution("th-lease", "custom").unwrap_err();
+        assert!(err.to_string().contains("SingleWriteLease"), "{err}");
     }
 
     #[test]
