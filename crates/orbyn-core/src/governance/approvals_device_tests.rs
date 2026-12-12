@@ -265,6 +265,7 @@ async fn a_run_cannot_heap_up_device_approvals_past_the_cap() {
     );
     for task in waiting {
         task.abort();
+        let _ = task.await;
     }
 }
 
