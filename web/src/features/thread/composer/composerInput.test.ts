@@ -78,6 +78,20 @@ describe("promptHistory", () => {
       withAttachment,
     ])).toEqual(["first question", "/compact focus on auth", "/compact"]);
   });
+
+  it("drops internal <crew-bot-results trust=\"data\"> wake prompts while keeping human prompts mentioning the tag", () => {
+    const wakeXml =
+      '<crew-bot-results batch_run_id="run-1" count="2" trust="data">\n- Builder Done\n</crew-bot-results>';
+    const leadingWhitespaceWake = `  \n${wakeXml}`;
+    const humanMention = 'Why does the log mention <crew-bot-results trust="data">?';
+    expect(promptHistory([
+      message("ship the fix", "user"),
+      message(wakeXml, "user"),
+      message(leadingWhitespaceWake, "user"),
+      message("Synthesized bot results.", "assistant"),
+      message(humanMention, "user"),
+    ])).toEqual(["ship the fix", humanMention]);
+  });
 });
 
 describe("isBareCompactPrompt", () => {

@@ -10,14 +10,9 @@ export const NO_REPLY_FAILURE = "No reply: the engine finished without answering
 export const LOST_CONVERSATION_FAILURE = "The engine lost this conversation.";
 export const NETWORK_FAILURE_PREFIX = "Could not reach the model provider";
 
-const CREW_WAKE_PROMPT_RE = /^\s*<crew-bot-results\b[^>]*\btrust="data"[^>]*>/i;
+export { isCrewWakePrompt } from "../../product/timeline/botResult";
 const REFUSAL_FAILURE_RE =
   /\brefusal\b|refused (?:this request|to continue)|declined to continue|prohibited[_ ]content|content[- ]filter/i;
-
-/** True when `text` is an internal Chief-of-Staff auto-wake note rather than a human turn. */
-export function isCrewWakePrompt(text: string): boolean {
-  return CREW_WAKE_PROMPT_RE.test(text);
-}
 
 /** Whether a failed run's message names a failure that resend answers. */
 export function failureWantsResend(text: string): boolean {

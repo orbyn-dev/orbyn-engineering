@@ -60,7 +60,10 @@ pub(crate) fn delegate_tool_spec() -> Value {
             or legacy `crew_route`). `bot` is the bot id or name. `prompt` is the clear task brief. \
             `owned_paths` is an optional list of relative paths or `dir/**` prefixes (or `**` for whole \
             worktree) for parallel write-lease scoping. `target_repo` is an optional nested repository \
-            slug (or `repo/<slug>`) under `<project>/repo/` when targeting a nested Git repository.",
+            slug (or `repo/<slug>`) under `<project>/repo/` when targeting a nested Git repository. \
+            Returns immediately; Orbyn automatically wakes the caller in a follow-up turn with \
+            `<crew-bot-results>` once every bot delegated in the turn settles — end your turn cleanly \
+            instead of polling with `orbyn_thread_wait`.",
         "inputSchema": {
             "type": "object",
             "additionalProperties": false,
