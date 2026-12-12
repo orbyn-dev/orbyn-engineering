@@ -454,6 +454,11 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
         "core crew_save_project_profile: Preview, person transport, known project, enforces Region A transitions, StrictDepthOne max_depth=1, and NoSilentModelSwap, audited in same transaction; local only",
     ),
     (
+        "DELETE",
+        "/api/crew/projects/{id}/profile",
+        "core crew_reset_project_profile: Preview, person transport, known project, deletes the saved profile so the project reads global defaults again, audited in the same transaction; local only",
+    ),
+    (
         "POST",
         "/api/crew/projects/{id}/profile/probe",
         "core crew_probe_project_profile: Preview, person transport, known project, probes installed/signed-in providers and repo stack into Proposed state, audited in same transaction; local only",
