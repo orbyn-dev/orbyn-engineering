@@ -1,0 +1,67 @@
+/* A provider's models: a find field with the all-models box, the state line, and vendor groups. */
+.set-models-count {
+  color: var(--color-muted);
+  font-size: var(--text-label);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.set-models-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 4px 0;
+}
+.set-find.set-models-find {
+  flex: 1 1 200px;
+  min-width: 0;
+  margin: 0;
+}
+.set-models-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-textSoft);
+  font-size: var(--text-small);
+  white-space: nowrap;
+}
+/* A fixed height, so the list never moves under the pointer when Undo comes and goes. */
+.set-models-state {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 36px;
+  padding-bottom: 4px;
+}
+.set-models-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--color-muted);
+  font-size: var(--text-small);
+}
+.set-models-vendor {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: var(--color-sunken);
+  font-size: var(--text-small);
+}
+.set-models-vendor-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 500;
+}
+.set-models-group:first-child > .set-models-vendor {
+  margin-top: 0;
+}
+/* The next vendor's header already parts the groups. */
+.set-models-group:not(:last-child) > .setting-line:last-child {
+  border-bottom: 0;
+}
