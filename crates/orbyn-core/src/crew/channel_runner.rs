@@ -2035,16 +2035,23 @@ mod tests {
                                 t.active_run.as_ref().map(|r| r.state),
                             )
                         }),
-                        core.store.list_queue(id).map(|q| q.len()),
+                        core.store.list_queue(id).map(|q| {
+                            q.into_iter()
+                                .map(|m| {
+                                    (m.id, m.held, m.prompt.chars().take(40).collect::<String>())
+                                })
+                                .collect::<Vec<_>>()
+                        }),
                     )
                 })
                 .collect();
             last_seen = format!(
-                "bots={:?} active={:?} events={:?}",
+                "bots={:?} active={:?} events={:?} children={:?}",
                 bots.bots
                     .iter()
                     .map(|b| (&b.bot_id, b.state, b.queue_depth, &b.last_error))
                     .collect::<Vec<_>>(),
+                active,
                 events
                     .iter()
                     .filter_map(|row| match &row.event {
@@ -3642,6 +3649,15 @@ mod tests {
 
         let dir = TempDir::new();
         let core = stub_core(&dir, Vec::new());
+        // The delegated prompt must drain into a real (failing) run, and a run needs the
+        // workspace root every other run-start path requires.
+        core.workspace
+            .setup(orbyn_contracts::WorkspaceSetup {
+                url: None,
+                adopt_path: Some(dir.path().to_string_lossy().into_owned()),
+            })
+            .await
+            .unwrap();
         let project_dir = dir.path().join("project");
         std::fs::create_dir_all(&project_dir).unwrap();
         let project_path = project_dir.to_string_lossy().into_owned();
