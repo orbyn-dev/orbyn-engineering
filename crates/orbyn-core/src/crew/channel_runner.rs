@@ -1821,8 +1821,27 @@ mod tests {
         for _ in 0..3000 {
             let bots = core.crew_thread_bots(thread_id).unwrap();
             let events = core.store.events_after(thread_id, 0, 100).unwrap();
+            let active = {
+                let reg = core.crew_channel_runs.lock().unwrap();
+                reg.active_by_child.keys().cloned().collect::<Vec<_>>()
+            };
+            let children: Vec<_> = active
+                .iter()
+                .map(|id| {
+                    (
+                        id.clone(),
+                        core.store.thread(id).ok().map(|t| {
+                            (
+                                t.active_run.as_ref().map(|r| r.id.clone()),
+                                t.active_run.as_ref().map(|r| r.state),
+                            )
+                        }),
+                        core.store.list_queue(id).map(|q| q.len()),
+                    )
+                })
+                .collect();
             last_seen = format!(
-                "bots={:?} events={:?}",
+                "bots={:?} active={:?} events={:?}",
                 bots.bots
                     .iter()
                     .map(|b| (&b.bot_id, b.state, b.queue_depth, &b.last_error))
@@ -1834,7 +1853,8 @@ mod tests {
                             Some((name.clone(), value.get("status").cloned())),
                         _ => None,
                     })
-                    .collect::<Vec<_>>()
+                    .collect::<Vec<_>>(),
+                children,
             );
             let failed_count = events
                 .iter()
