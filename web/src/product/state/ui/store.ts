@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { useWorkspace } from "../workspace";
 import { readJson, writeJson } from "../../../lib/storage";
 import {
+  DEFAULT_SIDEBAR_WIDTH,
   DRAFT_LAYOUT,
   RIGHT_TAB_IDS,
   defaultOrder,
@@ -113,6 +114,7 @@ interface UiState extends Prefs {
   adoptDraftLayout(threadId: string): void;
   toggleSidebar(): void;
   setSidebarWidth(width: number): void;
+  resetSidebarWidth(): void;
   toggleGroup(group: string, fallback: boolean): void;
   setPrefs(
     prefs: Partial<Omit<Prefs, "layouts" | "layoutKey">>,
@@ -366,7 +368,11 @@ export const useUi = create<UiState>((set, get) => {
       savePrefs();
     },
     setSidebarWidth(width) {
-      set({ sidebarWidth: width });
+      set({ sidebarWidth: width, sidebarWidthCustom: true });
+      savePrefs();
+    },
+    resetSidebarWidth() {
+      set({ sidebarWidth: DEFAULT_SIDEBAR_WIDTH, sidebarWidthCustom: false });
       savePrefs();
     },
     toggleGroup(group, fallback) {

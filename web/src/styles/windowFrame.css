@@ -2,10 +2,51 @@
    windows-controls-states, windows-drag-regions and windows-high-contrast-dpi). The design's
    --t1..--t3, --sel and --line2 names map to the app tokens here, as in the other window styles. */
 :root[data-window-frame="windows"] {
-  --titlebar-h: 32px;
-  --topbar-h: 32px;
+  --titlebar-h: 40px;
+  --topbar-h: 44px;
 }
-/* The 28 px buttons leave 2 px above and below in the 32 px bar, so the focus ring is drawn inside them. */
+/* The bar is a row of its own over the sidebar and the page, in the sidebar's color (the shell's background). The
+   phone layout already gives it a row. The page starts below it, so nothing inside the page makes room for it. */
+:root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) {
+  padding-top: var(--titlebar-h);
+}
+:root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) > .main {
+  --titlebar-h: 0px;
+  --bar-end-w: 0px;
+  --bar-lead: 0px;
+  border-top: 1px solid var(--color-border);
+}
+:root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) .sidebar {
+  padding-top: 4px;
+}
+:root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) > .drawer-scrim {
+  top: var(--titlebar-h);
+}
+/* The reading layout's drawer starts below the page header. */
+:root[data-window-frame="windows"][data-workspace="reading"] .shell:is([data-layout="wide"], [data-layout="xwide"]) .context:not([data-maximized]) {
+  top: calc(var(--topbar-h) + 8px);
+}
+.titlebar > .titlebar-brand {
+  position: absolute;
+  left: 50%;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--color-text);
+  font-size: 14.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  translate: -50% 0;
+  /* Dragging the name drags the window. */
+  pointer-events: none;
+}
+/* Too narrow for the name to sit between the bar's two ends. */
+@media (max-width: 760px) {
+  .titlebar > .titlebar-brand {
+    display: none;
+  }
+}
+/* The focus ring is drawn inside the buttons, so the window's edge never cuts it. */
 .titlebar[data-frame="windows"] .tbi:focus-visible,
 .titlebar[data-frame="windows"] .window-menu-trigger:focus-visible,
 .titlebar[data-frame="windows"] .window-control:focus-visible {
@@ -36,7 +77,7 @@
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--t2);
-  font-size: var(--text-meta);
+  font-size: var(--text-small);
   white-space: nowrap;
   cursor: pointer;
 }
@@ -66,7 +107,7 @@
   place-items: center;
   flex: none;
   width: 46px;
-  height: 32px;
+  height: 100%;
   padding: 0;
   border: 0;
   border-radius: 0;

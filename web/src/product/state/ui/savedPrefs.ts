@@ -35,6 +35,7 @@ export const prefsOf = (state: Prefs & { desktopPanelOpen?: boolean | null }): P
   layoutKey: state.layoutKey,
   sidebarCollapsed: state.sidebarCollapsed,
   sidebarWidth: state.sidebarWidth,
+  sidebarWidthCustom: state.sidebarWidthCustom,
   groups: state.groups,
   leftBarView: state.leftBarView,
   explorerOpen: state.explorerOpen,
@@ -275,6 +276,7 @@ export function savedPrefs(): Partial<Prefs> {
     workspaceLayout,
     leftBarView,
     explorerOpen,
+    sidebarWidthCustom: saved.sidebarWidthCustom === true,
     crewNotificationTriggers: cleanCrewNotificationTriggers(saved.crewNotificationTriggers),
     botAnimations: saved.botAnimations !== false,
     botAnimMode:

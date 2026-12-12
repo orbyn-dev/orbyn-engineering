@@ -4,6 +4,7 @@ import type { CSSProperties } from "react";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { EngineStatus, Project, Thread } from "../../../api/types";
+import { WINDOWS_SIDEBAR_WIDTH } from "../../../product/shell/sidebarWidth";
 import { DEFAULT_SIDEBAR_WIDTH, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
@@ -33,9 +34,12 @@ beforeEach(() => {
     threads: Object.fromEntries(threads.map((entry) => [entry.id, entry])),
     approvals: { data: [], error: null, loading: false },
   });
-  useUi.setState({ workspaceLayout: "console", leftBarView: "threads", groups: {}, projectFilter: [], projectFolders: true, sidebarWidth: DEFAULT_SIDEBAR_WIDTH });
+  useUi.setState({ workspaceLayout: "console", leftBarView: "threads", groups: {}, projectFilter: [], projectFolders: true, sidebarWidth: DEFAULT_SIDEBAR_WIDTH, sidebarWidthCustom: false });
 });
-afterEach(cleanup);
+afterEach(() => {
+  delete document.documentElement.dataset.windowFrame;
+  cleanup();
+});
 
 it("shell-thread-row-actions: every thread row carries Snooze and Settle after its age, the open row too, and the title keeps its own span", async () => {
   render(<Sidebar route={{ name: "thread", id: "frame-sb-a" }} />);
@@ -118,6 +122,27 @@ it("shell-sidebar-dragging: drags the rail with live preview clamped to 180–42
   expect(shellCss).toMatch(/\.shell\s*\{[^}]*grid-template-columns:\s*var\(--sidebar-w\)\s+minmax\(0,\s*1fr\);/s);
   expect(shellCss).toMatch(/\.sidebar-rail::after\s*\{[^}]*opacity:\s*0;/s);
   expect(shellCss).toMatch(/\.sidebar-rail\[data-dragging\]::after\s*\{[^}]*opacity:\s*0\.6;/s);
+});
+
+it("keeps an explicit 224px sidebar width on Windows and resets to the Windows default on double-click", () => {
+  document.documentElement.dataset.windowFrame = "windows";
+  render(<SidebarRail />);
+  const rail = screen.getByRole("separator", { name: "Resize sidebar" });
+  expect(rail).toHaveAttribute("aria-valuenow", String(WINDOWS_SIDEBAR_WIDTH));
+
+  // Stepping down from 240px with ArrowLeft lands on 224px and stays there instead of snapping back to 252px.
+  act(() => useUi.getState().setSidebarWidth(240));
+  expect(rail).toHaveAttribute("aria-valuenow", "240");
+  fireEvent.keyDown(rail, { key: "ArrowLeft" });
+  expect(useUi.getState().sidebarWidth).toBe(DEFAULT_SIDEBAR_WIDTH);
+  expect(useUi.getState().sidebarWidthCustom).toBe(true);
+  expect(rail).toHaveAttribute("aria-valuenow", String(DEFAULT_SIDEBAR_WIDTH));
+
+  // Double-click resets back to the Windows frame default (252px) while keeping stored width at 224px.
+  fireEvent.dblClick(rail);
+  expect(useUi.getState().sidebarWidth).toBe(DEFAULT_SIDEBAR_WIDTH);
+  expect(useUi.getState().sidebarWidthCustom).toBe(false);
+  expect(rail).toHaveAttribute("aria-valuenow", String(WINDOWS_SIDEBAR_WIDTH));
 });
 
 it("keeps sidebar rows contained at narrow widths and prevents hidden folder-new buttons from capturing taps", () => {

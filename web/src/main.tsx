@@ -37,6 +37,7 @@ import "./styles/editor.css";
 import "./styles/pages.css";
 import "./styles/layouts.css";
 import "./styles/selection.css";
+import "./styles/windowsSize.css";
 
 captureToken();
 applyTheme(useUi.getState().theme);
