@@ -61,6 +61,19 @@ export function putProjectCrewProfile(
   );
 }
 
+/** Deletes a project's saved Crew profile (`DELETE /api/crew/projects/{id}/profile`). */
+export function deleteProjectCrewProfile(
+  projectId: string,
+  signal?: AbortSignal,
+): Promise<WireProjectCrewProfile> {
+  return request<WireProjectCrewProfile>(
+    "DELETE",
+    `/api/crew/projects/${q(projectId)}/profile`,
+    undefined,
+    signal,
+  );
+}
+
 /** Probes a project for stack/checks/providers (`POST /api/crew/projects/{id}/profile/probe`). */
 export function probeProjectCrewProfile(
   projectId: string,

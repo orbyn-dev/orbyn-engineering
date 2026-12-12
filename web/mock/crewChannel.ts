@@ -245,6 +245,10 @@ export function createCrewChannelMock() {
           profiles.set(projectId, structuredClone(next));
           return { status: 200, body: structuredClone(next) };
         }
+        if (!isProbe && method === "DELETE") {
+          profiles.delete(projectId);
+          return { status: 200, body: structuredClone(defaultProjectProfile(projectId, settings)) };
+        }
       }
 
       const botsMatch = /^\/api\/crew\/threads\/([^/]+)\/bots$/.exec(path);

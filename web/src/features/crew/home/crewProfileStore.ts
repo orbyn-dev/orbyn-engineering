@@ -1,10 +1,10 @@
 import { create } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
-import { ApiFailure } from "../../../api/client";
 import type { EngineModels } from "../../../api/types";
 import { useUi } from "../../../product/state/ui";
 import type { CustomBotRole } from "./botRole";
 import {
+  deleteProjectCrewProfile,
   getCrewSettings,
   getProjectCrewProfile,
   probeProjectCrewProfile,
@@ -213,6 +213,26 @@ function syncProject(
   return seq;
 }
 
+/** Deletes the server's stored profile so a reset survives a reload instead of saving defaults back. */
+function syncProjectDelete(
+  profile: ProjectCrewProfile,
+  global: CrewGlobalDefaults,
+  reconcile: (next: ProjectCrewProfile) => void,
+): void {
+  const seq = nextProjectSeq(profile.projectId);
+  enqueueProjectWrite(profile.projectId, async () => {
+    if (!isLatestProjectSeq(profile.projectId, seq)) return;
+    try {
+      const wire = await deleteProjectCrewProfile(profile.projectId);
+      if (isLatestProjectSeq(profile.projectId, seq)) {
+        reconcile(fromWireProjectProfile(wire, global, profile, true));
+      }
+    } catch {
+      // Offline or isolated test environment; keep the optimistic local reset.
+    }
+  });
+}
+
 function syncUiBotAnimations(mode: CrewGlobalDefaults["botAnimations"]): void {
   const on = mode !== "off";
   const ui = useUi.getState();
@@ -393,35 +413,13 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
         set((current) => ({
           projects: { ...current.projects, [projectId]: resetProfile },
         }));
-        syncProject(
+        syncProjectDelete(
           resetProfile,
           get().global,
           (reconciled) =>
             set((current) => ({
               projects: { ...current.projects, [projectId]: reconciled },
             })),
-          (error, seq) => {
-            if (
-              resetProfile.status === "ready"
-              && isLatestProjectSeq(projectId, seq)
-              && error instanceof ApiFailure
-              && error.status === 400
-            ) {
-              const staleFallback: ProjectCrewProfile = {
-                ...resetProfile,
-                status: "stale",
-                staleReasons: error.message ? [error.message] : [],
-              };
-              set((current) => ({
-                projects: { ...current.projects, [projectId]: staleFallback },
-              }));
-              syncProject(staleFallback, get().global, (reconciled) =>
-                set((current) => ({
-                  projects: { ...current.projects, [projectId]: reconciled },
-                })),
-              );
-            }
-          },
         );
       },
 
