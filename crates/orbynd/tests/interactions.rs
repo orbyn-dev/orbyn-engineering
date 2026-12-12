@@ -268,7 +268,7 @@ async fn codex_refuses_what_a_model_does_not_offer_and_keeps_nothing() {
 }
 
 #[tokio::test]
-async fn every_codex_turn_states_its_selection_and_a_new_model_keeps_the_thread() {
+async fn every_codex_turn_states_its_selection_and_a_new_model_rotates_the_session() {
     let dir = TempDir::new();
     let launch_file = dir.path().join("l");
     let (service, thread) = setup(&dir, engines(false, &launch_file), "codex").await;
@@ -318,14 +318,68 @@ async fn every_codex_turn_states_its_selection_and_a_new_model_keeps_the_thread(
         turns[1]
     );
     assert_eq!(turns[2]["model"], "fake-small");
-    assert_eq!(turns[2]["threadId"], turns[0]["threadId"]);
     assert!(turns[2].get("serviceTier").is_none(), "{}", turns[2]);
     let threads: Vec<Value> = launches(&launch_file, "codex-thread")
         .iter()
         .map(|start| serde_json::from_str(start).unwrap())
         .collect();
-    assert_eq!(threads[2]["threadId"], turns[0]["threadId"], "a resume");
+    // A changed model starts a fresh engine session: Codex will not decrypt the
+    // reasoning items a session carries for another model, which is the
+    // `invalid_encrypted_content` failure #3157 made recoverable. Rotating when the
+    // resolved model differs keeps that turn from failing first. The thread itself is
+    // kept: `recovery_handoff` hands the earlier conversation to the new session.
+    assert!(
+        threads[0].get("threadId").is_none(),
+        "the first turn starts the session: {}",
+        threads[0]
+    );
+    assert_eq!(
+        threads[1]["threadId"], turns[0]["threadId"],
+        "the same model keeps the thread"
+    );
+    assert!(
+        threads[2].get("threadId").is_none(),
+        "a new model starts a fresh session: {}",
+        threads[2]
+    );
     assert_eq!(threads[2]["model"], "fake-small");
+    let carries_the_thread = |start: &Value| {
+        start["developerInstructions"]
+            .as_str()
+            .is_some_and(|instructions| {
+                instructions.contains("Earlier conversation, carried over from another session:")
+            })
+    };
+    assert!(
+        carries_the_thread(&threads[2]),
+        "the rotated session carries the thread's history: {}",
+        threads[2]
+    );
+    assert!(
+        !carries_the_thread(&threads[1]),
+        "a resume needs no handoff: {}",
+        threads[1]
+    );
+    let finished = std::cell::Cell::new(0_u8);
+    let events = service
+        .events_until(&thread, None, |event| {
+            if matches!(
+                event["event"]["type"].as_str(),
+                Some("RUN_FINISHED" | "RUN_ERROR")
+            ) {
+                finished.set(finished.get() + 1);
+            }
+            finished.get() == 3
+        })
+        .await;
+    let shown = serde_json::to_string(&events).unwrap();
+    assert!(
+        shown.contains("engine.session_rotated")
+            && shown.contains(r#""reason":"model_changed""#)
+            && shown.contains(r#""from":"fake-big""#)
+            && shown.contains(r#""to":"fake-small""#),
+        "{shown}"
+    );
     service.stop().await;
 }
 

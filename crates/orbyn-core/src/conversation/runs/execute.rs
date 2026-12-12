@@ -413,7 +413,7 @@ mod coordinator_mode_tests {
     use async_trait::async_trait;
     use orbyn_contracts::{
         AuthState, BotEffort, BotFaceShape, CrewBotConfig, CrewBotRole, CrewThreadMode,
-        EngineCapabilities, EngineTier, PermissionMode, ProjectCrewProfile,
+        CrewWorkMode, EngineCapabilities, EngineTier, PermissionMode, ProjectCrewProfile,
         ProjectCrewProfileState,
     };
     use tokio::sync::mpsc;
@@ -568,6 +568,7 @@ mod coordinator_mode_tests {
             state: ProjectCrewProfileState::Ready,
             stale_reasons: Vec::new(),
             default_thread_mode: Some(CrewThreadMode::Team),
+            work_mode: CrewWorkMode::Isolated,
             max_parallel_bots: 2,
             turn_budget: 20,
             cleanup_worktrees: true,

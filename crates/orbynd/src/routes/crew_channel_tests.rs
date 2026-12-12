@@ -275,6 +275,7 @@ async fn profile_probe_save_and_thread_channel_routing() {
                 "project_id": project,
                 "state": "proposed",
                 "stale_reasons": [],
+                "work_mode": "parallel",
                 "roster": [],
                 "max_parallel_bots": 4,
                 "turn_budget": 20,
@@ -286,10 +287,12 @@ async fn profile_probe_save_and_thread_channel_routing() {
         .await;
     assert_eq!(status, 200, "{body:?}");
     assert_eq!(body["state"], "proposed");
+    assert_eq!(body["work_mode"], "parallel");
 
     let (status, body) = served.call("GET", &profile_url, None, false).await;
     assert_eq!(status, 200);
     assert_eq!(body["state"], "proposed");
+    assert_eq!(body["work_mode"], "parallel");
 
     let (status, body) = served.call("DELETE", &profile_url, None, true).await;
     assert_eq!(status, 200, "{body:?}");
@@ -425,8 +428,8 @@ async fn remote_caller_is_refused_on_all_crew_channel_writes() {
 #[tokio::test]
 async fn stop_bot_cancels_only_target_bot_and_stop_all_clears_channel_with_person_key() {
     use orbyn_contracts::{
-        BotEffort, BotFaceShape, CrewBotConfig, CrewBotRole, CrewThreadMode, ProjectCrewProfile,
-        ProjectCrewProfileState,
+        BotEffort, BotFaceShape, CrewBotConfig, CrewBotRole, CrewThreadMode, CrewWorkMode,
+        ProjectCrewProfile, ProjectCrewProfileState,
     };
 
     let served = serve(false).await;
@@ -488,6 +491,7 @@ async fn stop_bot_cancels_only_target_bot_and_stop_all_clears_channel_with_perso
         state: ProjectCrewProfileState::Ready,
         stale_reasons: Vec::new(),
         default_thread_mode: Some(CrewThreadMode::Team),
+        work_mode: CrewWorkMode::Isolated,
         roster: vec![builder.clone(), reviewer.clone()],
         max_parallel_bots: 4,
         turn_budget: 20,

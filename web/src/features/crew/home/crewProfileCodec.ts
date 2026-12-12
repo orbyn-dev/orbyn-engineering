@@ -261,6 +261,7 @@ export function toWireProjectProfile(
     state: profile.status,
     stale_reasons: [...(profile.staleReasons ?? [])],
     default_thread_mode: profile.defaultThreadMode ?? null,
+    work_mode: profile.workMode,
     roster: profile.roles.map(toWireBot),
     max_parallel_bots: profile.maxParallelBots,
     turn_budget: profile.turnLimit ?? global.turnLimit,
@@ -437,6 +438,8 @@ function wireMatchesDefaults(
   expectedTurnLimit: number,
   expectedCleanup: WorktreeCleanup,
 ): boolean {
+  // Work mode is a per-project choice with no global counterpart; it never
+  // decides whether the project follows global defaults.
   if (wire.default_thread_mode != null) return false;
   if (wire.max_parallel_bots !== Math.min(8, Math.max(1, expectedParallel))) return false;
   if (Math.max(1, Math.round(wire.turn_budget)) !== Math.max(1, Math.round(expectedTurnLimit))) {
@@ -498,7 +501,7 @@ export function fromWireProjectProfile(
     projectId: wire.project_id,
     status: wire.state,
     useGlobalDefaults,
-    workMode: existing?.workMode ?? "isolated",
+    workMode: wire.work_mode ?? "isolated",
     maxParallelBots: Math.min(8, Math.max(1, wire.max_parallel_bots)),
     checks: [...wire.checks],
     roles,
