@@ -422,10 +422,17 @@ impl Core {
         }
         // Pause creating any new worktree folder when free space falls below crew_min_free_gb.
         self.refuse_low_disk_at(&root, Some(repo)).await?;
-        // A folder git no longer lists is cleared only when Orbyn's own record says it made one here.
-        // Without that record the folder can hold a person's work, so it is kept and the start says
-        // what is in the way instead of deleting it.
-        if target.exists() && !listed(repo, &target).await.map_err(internal)? {
+        if target.exists() {
+            // A worker may have switched branches. The folder alone does not prove ownership.
+            if let Some(occupied) = checkout_at(repo, &target).await.map_err(internal)? {
+                let branch = occupied.branch.as_deref().unwrap_or("detached HEAD");
+                return Err(invalid(format!(
+                    "{} is another checkout on {branch}, not this member's worktree; \
+                     preserve its work and move or remove it yourself before retrying.",
+                    target.display()
+                )));
+            }
+            // Clear an unregistered folder only when Orbyn made it and it still belongs here.
             if !made_by_orbyn(&root, purpose) || !points_at_this_repository(repo, &target).await {
                 return Err(invalid(format!(
                     "The folder {} is in the way of the worker's worktree, and Orbyn did not make it \
@@ -463,14 +470,6 @@ impl Core {
                 },
                 created: true,
             });
-        }
-        // No branch of its own yet, so the folder must be free: one git still lists here is another
-        // checkout on another branch, and it is never taken for the worker's.
-        if target.exists() {
-            return Err(invalid(format!(
-                "{} is another checkout, not this member's worktree; move or remove it yourself.",
-                target.display()
-            )));
         }
         // A worker's branch is the crew's own: `crew-<member>`, never the person's
         // `branch_name_prefix`, and never the mode that reads a person's title.
@@ -674,14 +673,17 @@ async fn checkout_of(repo: &Path, branch: &str) -> Result<Option<git::Registered
         .find(|worktree| worktree.branch.as_deref() == Some(branch)))
 }
 
-/// Whether git still lists `path` as a worktree of `repo`. Git spells a path differently on Windows,
+/// The checkout git lists at `path`, if any. Git spells a path differently on Windows,
 /// so the canonicalized paths are compared too.
-async fn listed(repo: &Path, path: &Path) -> Result<bool> {
+async fn checkout_at(repo: &Path, path: &Path) -> Result<Option<git::RegisteredWorktree>> {
     let wanted = crate::util::canonicalize(path).ok();
-    Ok(git::linked_worktrees(repo).await?.iter().any(|worktree| {
-        worktree.path == path
-            || (wanted.is_some() && crate::util::canonicalize(&worktree.path).ok() == wanted)
-    }))
+    Ok(git::linked_worktrees(repo)
+        .await?
+        .into_iter()
+        .find(|worktree| {
+            worktree.path == path
+                || (wanted.is_some() && crate::util::canonicalize(&worktree.path).ok() == wanted)
+        }))
 }
 
 #[cfg(test)]

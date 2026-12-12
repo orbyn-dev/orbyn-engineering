@@ -518,6 +518,15 @@ async fn a_checkout_on_another_branch_is_never_taken_for_the_workers() {
 
 #[tokio::test]
 async fn a_checkout_at_the_workers_path_on_another_branch_refuses_the_start() {
+    assert_occupied_checkout_is_preserved(false).await;
+}
+
+#[tokio::test]
+async fn a_checkout_on_another_branch_with_purpose_branch_refuses_the_start() {
+    assert_occupied_checkout_is_preserved(true).await;
+}
+
+async fn assert_occupied_checkout_is_preserved(purpose_branch_exists: bool) {
     let world = setup().await;
     let lead = lead_of(&world);
     let repo = Path::new(&world.repo);
@@ -539,6 +548,10 @@ async fn a_checkout_at_the_workers_path_on_another_branch_refuses_the_start() {
     );
     let notes = path.join("notes.txt");
     std::fs::write(&notes, "in progress\n").unwrap();
+    // A prior worker run may have left its original branch after switching this checkout.
+    if purpose_branch_exists {
+        git_out(repo, &["branch", "crew-worker-a"]);
+    }
     let error = world
         .core
         .crew_writer_worktree(&lead, &writing(), &member("worker-a"), None)
@@ -546,6 +559,12 @@ async fn a_checkout_at_the_workers_path_on_another_branch_refuses_the_start() {
         .expect_err("a checkout on another branch is never taken for the worker's");
     assert!(
         error.message.contains("another checkout"),
+        "{}",
+        error.message
+    );
+    assert!(error.message.contains("feat/manual"), "{}", error.message);
+    assert!(
+        error.message.contains(&path.to_string_lossy().to_string()),
         "{}",
         error.message
     );
