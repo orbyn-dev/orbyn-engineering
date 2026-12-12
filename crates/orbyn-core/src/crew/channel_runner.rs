@@ -4155,6 +4155,7 @@ mod tests {
                     depth: 0,
                     origin: DelegationOrigin::ChiefOfStaff,
                     batch_run_id: Some("run-parent".into()),
+                    caller_thread_id: None,
                     worktree: Some(wt_unshared.to_string_lossy().into_owned()),
                     owned_paths: Vec::new(),
                     waiting_approval: false,
