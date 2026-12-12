@@ -13,7 +13,8 @@ use std::time::Duration;
 
 use orbyn_contracts::{
     BotEffort, BotFaceShape, BotSessionState, CreateThread, CrewBotConfig, CrewBotRole,
-    CrewThreadMode, PermissionMode, ProjectCrewProfile, ProjectCrewProfileState, WorkspaceSetup,
+    CrewThreadMode, CrewWorkMode, PermissionMode, ProjectCrewProfile, ProjectCrewProfileState,
+    WorkspaceSetup,
 };
 use orbyn_core::governance::approvals::RunScope;
 use orbyn_core::store::Store;
@@ -743,6 +744,7 @@ async fn crew_delegate_mcp_tool_dispatches_real_worker_and_enforces_depth_one() 
         state: ProjectCrewProfileState::Ready,
         stale_reasons: Vec::new(),
         default_thread_mode: Some(CrewThreadMode::Team),
+        work_mode: CrewWorkMode::Isolated,
         roster: vec![CrewBotConfig {
             id: "builder".into(),
             name: "Builder".into(),
@@ -1472,6 +1474,7 @@ async fn legacy_saved_profile_with_unrecognized_display_label_becomes_stale_and_
         state: ProjectCrewProfileState::Ready,
         stale_reasons: Vec::new(),
         default_thread_mode: Some(CrewThreadMode::Team),
+        work_mode: CrewWorkMode::Isolated,
         roster: vec![legacy_bot.clone()],
         max_parallel_bots: 4,
         turn_budget: 20,
@@ -1895,6 +1898,7 @@ async fn ready_team_thread_hides_legacy_crew_route_and_directs_crew_delegate() {
         state: ProjectCrewProfileState::Ready,
         stale_reasons: Vec::new(),
         default_thread_mode: Some(CrewThreadMode::Team),
+        work_mode: CrewWorkMode::Isolated,
         roster: vec![
             CrewBotConfig {
                 id: "review".into(),

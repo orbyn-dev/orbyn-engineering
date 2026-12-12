@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use orbyn_contracts::{
     BotEffort, BotFaceShape, CREW_MAX_DEPTH, CrewBotConfig, CrewBotRole, CrewGlobalSettings,
-    EngineModels, EngineStatus, ModelOption, ProjectCrewProfile, ProjectCrewProfileState,
-    SetupProbeProposal,
+    CrewWorkMode, EngineModels, EngineStatus, ModelOption, ProjectCrewProfile,
+    ProjectCrewProfileState, SetupProbeProposal,
 };
 use serde_json::Value;
 
@@ -618,6 +618,7 @@ impl SetupProber {
             state: ProjectCrewProfileState::Proposed,
             stale_reasons: Vec::new(),
             default_thread_mode: None,
+            work_mode: CrewWorkMode::Isolated,
             roster,
             max_parallel_bots: defaults.max_parallel_bots.max(1),
             turn_budget: defaults.turn_budget.max(1),
@@ -1537,6 +1538,7 @@ mod tests {
             state: ProjectCrewProfileState::Ready,
             stale_reasons: Vec::new(),
             default_thread_mode: None,
+            work_mode: CrewWorkMode::Isolated,
             roster: vec![
                 CrewBotConfig {
                     id: "builder".to_owned(),
@@ -1636,6 +1638,7 @@ mod tests {
             state: ProjectCrewProfileState::Ready,
             stale_reasons: Vec::new(),
             default_thread_mode: None,
+            work_mode: CrewWorkMode::Isolated,
             roster: vec![bot_with_model(model)],
             max_parallel_bots: 4,
             turn_budget: 20,
@@ -1964,6 +1967,7 @@ mod tests {
             state: ProjectCrewProfileState::Ready,
             stale_reasons: Vec::new(),
             default_thread_mode: Some(orbyn_contracts::CrewThreadMode::Team),
+            work_mode: CrewWorkMode::Isolated,
             roster: vec![CrewBotConfig {
                 id: "reviewer".to_owned(),
                 name: "Reviewer".to_owned(),

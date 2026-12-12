@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetStreamHub, withoutSharedStream } from "../../../api/streamHub";
 import type { EngineModels, ModelInfo } from "../../../api/types";
 import { createCrewChannelMock } from "../../../../mock/crewChannel";
+import type { ProjectCrewProfile as WireProjectCrewProfile } from "../../../generated/ProjectCrewProfile";
 import {
   subscribeThreadChannel,
   ThreadChannelSseParser,
@@ -148,6 +149,42 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
       expect(calls.some((c) => c.method === "PUT" && c.path === "/api/crew/projects/proj-save/profile")).toBe(true);
       expect(calls.some((c) => c.method === "POST" && c.path === "/api/crew/projects/proj-probe/profile/probe")).toBe(true);
     });
+  });
+
+  it("persists workMode through PUT, reconcile, and reload instead of keeping it device-local", async () => {
+    const calls: Array<{ method: string; path: string }> = [];
+    const mock = createCrewChannelMock();
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const method = init?.method ?? "GET";
+      const parsed = new URL(url, "http://localhost");
+      calls.push({ method, path: parsed.pathname });
+      const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+      const res = mock.handle(method, parsed.pathname, body);
+      return jsonResponse(res?.body ?? {}, res?.status ?? 404);
+    });
+
+    useCrewProfiles.getState().saveProjectProfile("proj-work-mode", {
+      status: "ready",
+      workMode: "parallel",
+    });
+
+    await vi.waitFor(() => {
+      expect(
+        calls.some((c) => c.method === "PUT" && c.path === "/api/crew/projects/proj-work-mode/profile"),
+      ).toBe(true);
+    });
+
+    // Simulate an old device-local value; the persisted server value wins on reload.
+    useCrewProfiles.setState((state) => ({
+      projects: {
+        ...state.projects,
+        "proj-work-mode": { ...state.projects["proj-work-mode"]!, workMode: "isolated" },
+      },
+    }));
+    const reloaded = await useCrewProfiles.getState().hydrateProject("proj-work-mode");
+    expect(reloaded.workMode).toBe("parallel");
+    expect(useCrewProfiles.getState().projects["proj-work-mode"]?.workMode).toBe("parallel");
   });
 
   it("gracefully falls back to local Zustand state when offline", async () => {
@@ -503,6 +540,7 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
         state: "ready",
         stale_reasons: [],
         default_thread_mode: "solo",
+        work_mode: "parallel",
         roster: [
           {
             id: "des-1",
@@ -555,13 +593,37 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
     expect(hydrated.checks).toEqual([]);
     expect(hydrated.turnLimit).toBe(25);
     expect(hydrated.worktreeCleanup).toBe("manual");
+    expect(hydrated.workMode).toBe("parallel");
     expect(hydrated.roles.map((r) => r.role)).toEqual(["design", "qa", "custom"]);
 
     const wireOut = toWireProjectProfile(hydrated, DEFAULT_CREW_GLOBAL);
     expect(wireOut.turn_budget).toBe(25);
     expect(wireOut.cleanup_worktrees).toBe(false);
+    expect(wireOut.work_mode).toBe("parallel");
     expect(wireOut.roster.map((b) => b.role)).toEqual(["designer", "tester", "custom"]);
     expect(wireOut.roster.map((b) => b.worktree_isolated)).toEqual([true, true, false]);
+
+    // A profile saved before work_mode existed still reads as isolated.
+    const legacyWire = { ...wireOut } as unknown as WireProjectCrewProfile;
+    delete (legacyWire as { work_mode?: WireProjectCrewProfile["work_mode"] }).work_mode;
+    expect(
+      fromWireProjectProfile(legacyWire, DEFAULT_CREW_GLOBAL, undefined, false).workMode,
+    ).toBe("isolated");
+
+    // work_mode is a per-project choice, not a global default: parallel alone must
+    // not flip useGlobalDefaults.
+    const defaultWire = toWireProjectProfile(
+      buildDefaultProjectProfile("proj-defaults", DEFAULT_CREW_GLOBAL, "proposed"),
+      DEFAULT_CREW_GLOBAL,
+    );
+    expect(
+      fromWireProjectProfile(
+        { ...defaultWire, work_mode: "parallel" },
+        DEFAULT_CREW_GLOBAL,
+        undefined,
+        false,
+      ).useGlobalDefaults,
+    ).toBe(true);
 
     // Project overrides omitted -> falls back to global turnLimit and worktreeCleanup on wire.
     const fallbackProfile = buildDefaultProjectProfile("proj-fallback", DEFAULT_CREW_GLOBAL, "ready");
@@ -588,7 +650,7 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
               projectId: "proj-rehydrate",
               status: "ready",
               useGlobalDefaults: false,
-              workMode: "isolated",
+              workMode: "parallel",
               maxParallelBots: 4,
               checks: ["npm test"],
               turnLimit: 0.1,
@@ -642,6 +704,7 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
     expect(project?.turnLimit).toBe(1);
     expect(project?.worktreeCleanup).toBe("on_complete");
     expect(project?.defaultThreadMode).toBe("solo");
+    expect(project?.workMode).toBe("parallel");
     expect(project?.roles.map((r) => [r.role, r.isolatedWorktree])).toEqual([
       ["design", true],
       ["qa", true],

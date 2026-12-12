@@ -84,6 +84,7 @@ function defaultProjectProfile(projectId: string, settings: CrewGlobalSettings):
     state: "unconfigured",
     stale_reasons: [],
     default_thread_mode: null,
+    work_mode: "isolated",
     roster: structuredClone(settings.default_roster),
     max_parallel_bots: settings.max_parallel_bots,
     turn_budget: settings.turn_budget,
