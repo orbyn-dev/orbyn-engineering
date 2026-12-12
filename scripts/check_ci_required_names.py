@@ -4,7 +4,7 @@
 Nothing requires these names on GitHub: the ruleset on main asks for one code-owner
 approval and no status checks. They are the names the aggregate jobs report, so each has
 to resolve to a real result on every event. `REQUIRED` is the light set (`Cheap checks`,
-`Rust (linux)` and `Web`); the AI usage section, commit trailers and CLA checks come from
+`Rust (linux)`, `Web` and `Engine host`); the AI usage section, commit trailers and CLA checks come from
 other workflows. The heavier aggregators (`KEPT` below) pass on a light pull request by
 design, because the scope skips their heavy jobs, and report for real on main, so they
 keep the same rules. A job that GitHub skips at the job level
@@ -36,6 +36,7 @@ REQUIRED = (
     "Cheap checks",
     "Rust (linux)",
     "Web",
+    "Engine host",
 )
 
 # Names that are the plain `name:` of an ordinary job rather than an always-running

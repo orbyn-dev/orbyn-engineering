@@ -1,16 +1,16 @@
 name: CI
 
 # Time budget: a pull request runs a light set and should turn green within about 8
-# minutes. Estimates until measured on a real run: Cheap checks about 1.4, Web about 3, Rust
-# build (nextest and doc tests) about 6.6 from the start of the run, Rust clippy about 2.5,
-# all in parallel. Measured before this change: 10.8 minute median over 30 pull request runs,
+# minutes. Estimates until measured on a real run: Cheap checks about 1.4, Web about 3,
+# Engine host about 1, Rust build (nextest and doc tests) about 6.6 from the start of the
+# run, Rust clippy about 2.5, all in parallel. Measured before this change: 10.8 minute median over 30 pull request runs,
 # with changes, Cheap checks and Rust in series (about 9.1 minutes on the critical path).
 # Expect about 8.3 minutes now (estimate). A run over the budget is a defect to fix at its
 # slowest step, not drift to accept. Each Rust shard also installs the E2E headless shell for
 # the browser tests (#1575), about a minute more per shard (estimate): `npm ci` in web is
 # cached and the shell download is the E2E one.
 #
-# On a pull request: Cheap checks, Web and Rust on Linux (clippy and tests as two parallel jobs), each scoped by
+# On a pull request: Cheap checks, Web, Engine host and Rust on Linux (clippy and tests as two parallel jobs), each scoped by
 # the changes job to what the diff can affect. Nothing else builds: no browser suite, no
 # Windows or macOS Rust, no desktop build, no packaged app.
 # On push to main, the nightly schedule and manual runs: the full suite on every OS, as
@@ -53,7 +53,7 @@ jobs:
   # scripts/check_ci_required_names.py keeps each of these names produced exactly once.
   # Pushes to main, nightly, manual runs, a pull request with the `full-ci` label and any
   # path this does not recognise run everything on every OS. Any other pull request runs the
-  # light set: only the Rust (Linux) and Web scopes below can be true.
+  # light set: only the Rust (Linux), Web and Engine host scopes below can be true.
   changes:
     name: Changes
     # Local runner only when the repository variable CI_RUNNER is 'local', the pull request is not from a fork and the actor is not Dependabot. A pull request can still edit this expression for its own run: the real controls are the runner group's repository access and the fork approval policy.
@@ -61,6 +61,7 @@ jobs:
     outputs:
       rust: ${{ steps.scope.outputs.rust }}
       web: ${{ steps.scope.outputs.web }}
+      engine_host: ${{ steps.scope.outputs.engine_host }}
       e2e: ${{ steps.scope.outputs.e2e }}
       desktop: ${{ steps.scope.outputs.desktop }}
       windows: ${{ steps.scope.outputs.windows }}
@@ -83,33 +84,34 @@ jobs:
         run: |
           mac='{"os":"macos-15","bundles":"app","codex":"codex"}'
           win='{"os":"windows-2022","bundles":"nsis","codex":"codex.cmd"}'
-          all() { for k in rust web e2e desktop windows windows_rust rust_macos full; do echo "$k=true" >> "$GITHUB_OUTPUT"; done; echo "desktop_matrix={\"include\":[$mac,$win]}" >> "$GITHUB_OUTPUT"; echo "desktop_lint=false" >> "$GITHUB_OUTPUT"; echo "Running every check: $1"; }
+          all() { for k in rust web engine_host e2e desktop windows windows_rust rust_macos full; do echo "$k=true" >> "$GITHUB_OUTPUT"; done; echo "desktop_matrix={\"include\":[$mac,$win]}" >> "$GITHUB_OUTPUT"; echo "desktop_lint=false" >> "$GITHUB_OUTPUT"; echo "Running every check: $1"; }
           if [ "$EVENT" != "pull_request" ]; then all "not a pull request"; exit 0; fi
           if [ "$FULL_LABEL" = true ]; then all "the full-ci label"; exit 0; fi
           if ! files=$(git diff --no-renames --name-only "$BASE"...HEAD); then all "could not compare with the base"; exit 0; fi
           docs='^(docs/|[^/]+\.md$|\.github/ISSUE_TEMPLATE/|\.github/pull_request_template\.md$|\.github/(CODEOWNERS|labeler\.yml|labels\.json|dependabot\.yml)$)'
-          rust='^(crates/|Cargo\.(toml|lock)$|desktop/src-tauri/|scripts/|web/src/generated/|\.github/workflows/|docs/crew/protocol/)'
+          rust='^(crates/|Cargo\.(toml|lock)$|desktop/src-tauri/|scripts/|web/src/generated/|\.github/workflows/|docs/crew/protocol/|engine-host/entitlements\.plist$)'
           # The Crew Protocol's schemas, examples and cases are documentation, but a Rust test
           # (crates/orbyn-contracts/tests/crew_protocol/main.rs) validates them, so they count as code.
           protocol='^docs/crew/protocol/'
           web='^(web/|\.github/workflows/)'
+          engine_host='^(engine-host/|\.github/workflows/)'
           desktop='^(desktop/|scripts/)'
           code=$(printf '%s\n' "$files" | grep -Ev "$docs" | grep -v '^$' || true)
           code=$(printf '%s\n%s\n' "$code" "$(printf '%s\n' "$files" | grep -E "$protocol" || true)" | grep -v '^$' || true)
-          unknown=$(printf '%s\n' "$code" | grep -Ev "$rust|$web|$desktop" | grep -v '^$' || true)
+          unknown=$(printf '%s\n' "$code" | grep -Ev "$rust|$web|$desktop|$engine_host" | grep -v '^$' || true)
           if [ -n "$unknown" ]; then all "unrecognised paths: $(echo $unknown)"; exit 0; fi
           has() { printf '%s\n' "$code" | grep -Eq "$1" && echo true || echo false; }
-          r=$(has "$rust"); w=$(has "$web")
+          r=$(has "$rust"); w=$(has "$web"); eh=$(has "$engine_host")
           # The shell crate is outside the Cargo workspace, so the Linux clippy job never sees it (#1966). A pull request that
           # changes it gets the macOS lint alone; the full runs lint it inside the desktop build.
           l=$(has '^desktop/src-tauri/')
-          # A pull request without the full-ci label runs the light set only: Cheap checks, Web
-          # and Rust on Linux. The browser suite, the desktop build, Windows and macOS Rust are
+          # A pull request without the full-ci label runs the light set only: Cheap checks, Web,
+          # Engine host and Rust on Linux. The browser suite, the desktop build, Windows and macOS Rust are
           # left to main, the nightly run, manual runs and the label. The matrix keeps its macOS
           # leg so it stays a valid matrix; its job is skipped.
           e=false; k=false; x=false; y=false; m="[$mac]"
-          printf 'rust=%s\nweb=%s\ne2e=%s\ndesktop=%s\nwindows=%s\nwindows_rust=%s\nrust_macos=false\nfull=false\ndesktop_matrix={"include":%s}\ndesktop_lint=%s\n' "$r" "$w" "$e" "$k" "$x" "$y" "$m" "$l" >> "$GITHUB_OUTPUT"
-          echo "light pull request: rust=$r web=$w (add the full-ci label for the full suite)"
+          printf 'rust=%s\nweb=%s\nengine_host=%s\ne2e=%s\ndesktop=%s\nwindows=%s\nwindows_rust=%s\nrust_macos=false\nfull=false\ndesktop_matrix={"include":%s}\ndesktop_lint=%s\n' "$r" "$w" "$eh" "$e" "$k" "$x" "$y" "$m" "$l" >> "$GITHUB_OUTPUT"
+          echo "light pull request: rust=$r web=$w engine_host=$eh (add the full-ci label for the full suite)"
           printf '%s\n' "$files"
 
   # Format, types and lint, in about a minute and a half. The Linux Rust and Web jobs no longer
@@ -482,6 +484,48 @@ jobs:
           # A job the scope skipped is fine; a job the scope asked for must have succeeded.
           need() { if [ "$2" = true ]; then [ "$1" = success ]; else [ "$1" = success ] || [ "$1" = skipped ]; fi; }
           [ "$CHANGES" = success ] && [ "$LINT" = success ] && need "$BUILD" "$SCOPE"
+
+  # Starts with Cheap checks (needs only changes); the "Engine host" aggregate below still
+  # needs lint and fails when it failed.
+  engine-host-test:
+    name: Engine host tests
+    needs: changes
+    if: needs.changes.outputs.engine_host == 'true'
+    # Local runner only when the repository variable CI_RUNNER is 'local', the pull request is not from a fork and the actor is not Dependabot. A pull request can still edit this expression for its own run: the real controls are the runner group's repository access and the fork approval policy.
+    runs-on: ${{ (vars.CI_RUNNER == 'local' && github.event.pull_request.head.repo.fork != true && github.actor != 'dependabot[bot]') && fromJSON('["self-hosted","orbyn-local"]') || 'ubuntu-24.04' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: engine-host/package-lock.json
+      - run: npm ci
+        working-directory: engine-host
+      - run: npm test
+        working-directory: engine-host
+
+  # The "Engine host" aggregate check; see the note on the web job.
+  engine-host:
+    name: Engine host
+    needs: [changes, lint, engine-host-test]
+    if: always()
+    # Local runner only when the repository variable CI_RUNNER is 'local', the pull request is not from a fork and the actor is not Dependabot. A pull request can still edit this expression for its own run: the real controls are the runner group's repository access and the fork approval policy.
+    runs-on: ${{ (vars.CI_RUNNER == 'local' && github.event.pull_request.head.repo.fork != true && github.actor != 'dependabot[bot]') && fromJSON('["self-hosted","orbyn-local"]') || 'ubuntu-24.04' }}
+    steps:
+      - shell: bash
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          LINT: ${{ needs.lint.result }}
+          SCOPE: ${{ needs.changes.outputs.engine_host }}
+          TESTS: ${{ needs.engine-host-test.result }}
+        run: |
+          echo "changes=$CHANGES lint=$LINT scope=$SCOPE tests=$TESTS"
+          # A job the scope skipped is fine; a job the scope asked for must have succeeded.
+          need() { if [ "$2" = true ]; then [ "$1" = success ]; else [ "$1" = success ] || [ "$1" = skipped ]; fi; }
+          [ "$CHANGES" = success ] && [ "$LINT" = success ] && need "$TESTS" "$SCOPE"
 
   # The browser suite's service and engine host, built once. Every shard downloads these
   # instead of compiling them again (about a minute each, six times over).
