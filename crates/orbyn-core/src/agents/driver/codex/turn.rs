@@ -335,6 +335,42 @@ fn sandbox_mode<'a>(spec: &RunSpec, sandbox: &'a str) -> &'a str {
     }
 }
 
+const RESUME_WRITER_RETRY_DELAYS: [Duration; 3] = [
+    Duration::from_millis(250),
+    Duration::from_millis(500),
+    Duration::from_secs(1),
+];
+
+/// Only retry an explicit rejection before turn/start. The outer select in
+/// run_protocol cancels both the RPC and the wait between attempts.
+async fn resume_with_writer_retry<F, Fut>(
+    session: &str,
+    delays: &[Duration],
+    mut resume: F,
+) -> Result<Value>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<Value>>,
+{
+    let conflict = format!("thread {session} already has an active writer");
+    let mut waits = delays.iter();
+    loop {
+        match resume().await {
+            Err(CoreError::EngineUnavailable(message))
+                if !session.is_empty() && message == conflict =>
+            {
+                let Some(delay) = waits.next() else {
+                    return Err(CoreError::EngineUnavailable(
+                        "This Codex session is still in use by another writer. Wait for it to finish, then retry your message.".into(),
+                    ));
+                };
+                tokio::time::sleep(*delay).await;
+            }
+            other => return other,
+        }
+    }
+}
+
 /// Runs the handshake and starts the turn. Returns the Codex thread id and the
 /// turn id when the response has already carried it.
 async fn open_turn(
@@ -367,7 +403,11 @@ async fn open_turn(
     let thread = match &spec.resume {
         Some(session) => {
             params["threadId"] = json!(session);
-            match rpc.call("thread/resume", params, CALL_TIMEOUT).await {
+            match resume_with_writer_retry(session, &RESUME_WRITER_RETRY_DELAYS, || {
+                rpc.call("thread/resume", params.clone(), CALL_TIMEOUT)
+            })
+            .await
+            {
                 Ok(thread) => thread,
                 Err(error)
                     if is_missing_thread(&error.to_string())
@@ -442,4 +482,86 @@ async fn open_turn(
         .and_then(Value::as_str)
         .map(str::to_owned);
     Ok((session, turn_id))
+}
+
+#[cfg(test)]
+mod writer_retry_tests {
+    use super::*;
+
+    const SESSION: &str = "12345678-1234-1234-1234-123456789abc";
+
+    fn busy() -> CoreError {
+        CoreError::EngineUnavailable(format!("thread {SESSION} already has an active writer"))
+    }
+
+    #[tokio::test]
+    async fn transient_writer_conflict_retries_and_returns_same_thread() {
+        let mut attempts = 0;
+        let value = resume_with_writer_retry(SESSION, &[Duration::ZERO; 2], || {
+            attempts += 1;
+            std::future::ready(if attempts < 3 {
+                Err(busy())
+            } else {
+                Ok(json!({ "thread": { "id": SESSION } }))
+            })
+        })
+        .await
+        .unwrap();
+        assert_eq!(attempts, 3);
+        assert_eq!(
+            value.pointer("/thread/id").and_then(Value::as_str),
+            Some(SESSION)
+        );
+    }
+
+    #[tokio::test]
+    async fn persistent_writer_conflict_is_bounded_and_actionable() {
+        let mut attempts = 0;
+        let error = resume_with_writer_retry(SESSION, &[Duration::ZERO; 3], || {
+            attempts += 1;
+            std::future::ready(Err(busy()))
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(attempts, 4);
+        let message = error.to_string();
+        assert!(message.contains("Wait"));
+        assert!(message.contains("retry"));
+    }
+
+    #[tokio::test]
+    async fn unrelated_errors_are_returned_without_retry() {
+        for message in [
+            "thread another-thread already has an active writer",
+            "connection closed",
+            "thread not found",
+            "invalid encrypted content",
+        ] {
+            let mut attempts = 0;
+            let error = resume_with_writer_retry(SESSION, &[Duration::ZERO], || {
+                attempts += 1;
+                std::future::ready(Err(CoreError::EngineUnavailable(message.into())))
+            })
+            .await
+            .unwrap_err();
+            assert_eq!(attempts, 1);
+            assert_eq!(error.to_string(), message);
+        }
+    }
+
+    #[tokio::test]
+    async fn cancellation_stops_a_pending_resume() {
+        let cancel = CancellationToken::new();
+        let mut attempts = 0;
+        tokio::select! {
+            biased;
+            () = cancel.cancelled() => {}
+            _ = resume_with_writer_retry(SESSION, &[Duration::from_secs(10)], || {
+                attempts += 1;
+                cancel.cancel();
+                std::future::ready(Err(busy()))
+            }) => panic!("resume should have been cancelled"),
+        }
+        assert_eq!(attempts, 1);
+    }
 }
