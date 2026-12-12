@@ -1087,8 +1087,7 @@ impl ThreadChannelService {
             )));
         }
 
-        let is_writer =
-            cfg.worktree_isolated || (cfg.role == CrewBotRole::Builder && !owned_paths.is_empty());
+        let is_writer = cfg.worktree_isolated || !owned_paths.is_empty();
 
         let (snap, sorted_bots) = {
             let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
