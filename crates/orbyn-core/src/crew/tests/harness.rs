@@ -22,6 +22,7 @@ use crate::agents::driver::{
 use crate::app::Core;
 use crate::error::Result;
 use crate::governance::approvals::RunScope;
+use crate::store::Store;
 use crate::testing::{TempDir, run_git};
 use crate::tools::mcp::McpBinding;
 use crate::{CoreConfig, store::CrewTask};
@@ -447,6 +448,109 @@ async fn send_tool(
     answers.lock().unwrap().push(format!("{sent:?}"));
 }
 
+/// A world's data folder, removed only after the last owner of its core and store is gone.
+///
+/// `TempDir` removes its folder as it drops, and `World` declares the folder last so the core it
+/// owns closes first. That is not enough for a `#[tokio::test]`: the async body ends before the
+/// runtime drops the tasks the body left behind, and a task that upgraded the core — the run
+/// manager spawns one on the way out, holding a strong `Arc<Core>` — keeps
+/// `data/orbyn.sqlite3` and `data/orbynd.lock` open. Windows refuses to remove a folder with an
+/// open file in it, which is the ~180 leftovers #3154 measured for this module. Stopping those
+/// tasks is one line in every test; waiting for the last owner here is one place, and it is the
+/// place the folder is created.
+///
+/// The removal runs on a helper thread because this guard drops inside the async body: the tasks
+/// that hold the core are only dropped when the runtime drops them, which happens after the body,
+/// so a wait on this thread would hold the runtime that has to release them. The helper waits,
+/// bounded by [`RELEASE_LIMIT`], for the last owner of the core and of its store, then removes
+/// the folder — the folder outlives its last owner, the invariant #3148 states for fixtures that
+/// keep a handle open.
+pub struct WorldDir {
+    dir: Option<TempDir>,
+    core: Weak<Core>,
+    store: Weak<Store>,
+}
+
+/// How long [`WorldDir`]'s removal waits for the last owner of the world's core and store.
+///
+/// A runtime drops the tasks a test left within a scheduling moment of the body returning, so
+/// this is far past the normal case and still short enough that a holder which never lets go is
+/// reported instead of stalling the run: a teardown that waits forever is worse than a leak.
+const RELEASE_LIMIT: Duration = Duration::from_secs(5);
+
+/// How often the removal checks whether the last owner has gone.
+const RELEASE_POLL: Duration = Duration::from_millis(5);
+
+impl WorldDir {
+    /// The folder `dir`, removed once `core` and its store have no other owner.
+    pub fn new(dir: TempDir, core: &Arc<Core>) -> Self {
+        Self {
+            dir: Some(dir),
+            core: Arc::downgrade(core),
+            store: Arc::downgrade(&core.store),
+        }
+    }
+
+    /// The same folder, now waiting on the owners of the core that replaced the old one.
+    pub fn rebind(&mut self, core: &Arc<Core>) {
+        self.core = Arc::downgrade(core);
+        self.store = Arc::downgrade(&core.store);
+    }
+
+    pub fn path(&self) -> &std::path::Path {
+        self.dir
+            .as_ref()
+            .expect("declared last, so the folder is held until this guard drops")
+            .path()
+    }
+}
+
+impl Drop for WorldDir {
+    fn drop(&mut self) {
+        let Some(dir) = self.dir.take() else { return };
+        // `World` declares its core before this field, so the world's own handle is gone by now:
+        // only owners the test body left behind can still hold the store.
+        let (core, store) = (self.core.clone(), self.store.clone());
+        if core.strong_count() == 0 && store.strong_count() == 0 {
+            // Nothing outlived the body, so the ordinary guard removes the folder now.
+            return;
+        }
+        // A thread that cannot start drops the closure, and with it the folder: the ordinary
+        // guard then tries the removal and reports it, exactly as it did before this guard.
+        let _ = std::thread::Builder::new()
+            .name("world-folder".into())
+            .spawn(move || release_folder(dir, core, store));
+    }
+}
+
+/// Waits, bounded, for the last owner of `core` and its store to be released, then removes `dir`.
+///
+/// Running out of the wait leaves the folder and names what still held it: a `TempDir left` line
+/// that counts as a leak, never a silent pass and never a wait with no end.
+fn release_folder(dir: TempDir, core: Weak<Core>, store: Weak<Store>) {
+    let until = std::time::Instant::now() + RELEASE_LIMIT;
+    while core.strong_count() > 0 || store.strong_count() > 0 {
+        if std::time::Instant::now() >= until {
+            use std::io::Write as _;
+            // Forgetting the guard keeps the folder: the ordinary guard would only retry a
+            // removal that cannot succeed and print a second, less specific line about it.
+            let _ = writeln!(
+                std::io::stderr(),
+                "TempDir left {} behind: a task still owned the world's core {RELEASE_LIMIT:?} \
+                 after the test ended (core owners: {}, store owners: {})",
+                dir.path().display(),
+                core.strong_count(),
+                store.strong_count(),
+            );
+            std::mem::forget(dir);
+            return;
+        }
+        std::thread::sleep(RELEASE_POLL);
+    }
+    // The last owner is gone and its files are closed: the ordinary guard removes the folder.
+    drop(dir);
+}
+
 pub struct World {
     pub approval_turns: ApprovalTurns,
     pub approval_specs: ApprovalSpecs,
@@ -469,8 +573,9 @@ pub struct World {
     pub handed: HandedTurns,
     /// The processes a worker's turn left behind, held so nothing but the turn's end ends them.
     pub leftovers: Arc<Mutex<Vec<crate::host::process::ManagedChild>>>,
-    /// Last, so the store's connections close before the folder is removed.
-    pub _dir: TempDir,
+    /// Last, so the store's connections close before the folder is removed, and held until the
+    /// tasks the test body left behind have released the store too ([`WorldDir`]).
+    pub _dir: WorldDir,
 }
 
 /// A core with the Crew Preview flag as asked, one git project with a first commit, a lead
@@ -838,6 +943,7 @@ async fn world_full(
         .await
         .unwrap();
     let lead_token = bind(&core, &lead.id, "run-lead");
+    let dir = WorldDir::new(dir, &core);
     World {
         approval_turns,
         approval_specs,
@@ -994,7 +1100,7 @@ impl World {
     /// are not registered again, since a stored record and its replay only need the core.
     pub async fn restart(self) -> World {
         let World {
-            _dir,
+            mut _dir,
             core,
             lead,
             repo,
@@ -1025,6 +1131,8 @@ impl World {
         drop(core);
         assert!(old.upgrade().is_none(), "the old core is gone");
         let core = Arc::new(Core::open(config).expect("the restarted core opens"));
+        // The same folder now has a new owner: wait on the new core, not the old one.
+        _dir.rebind(&core);
         let lead_token = bind(&core, &lead, "run-lead");
         World {
             approval_turns,
