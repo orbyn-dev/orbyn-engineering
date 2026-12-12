@@ -5351,6 +5351,9 @@ mod tests {
 
         struct BlockingDriver {
             started: Arc<Mutex<Vec<String>>>,
+            /// Signalled the moment a run reaches the driver, so a test waits for that
+            /// event instead of checking on a fixed budget.
+            start_signal: Arc<tokio::sync::Notify>,
         }
 
         #[async_trait]
@@ -5394,6 +5397,7 @@ mod tests {
                 events: mpsc::Sender<EngineEvent>,
             ) -> CoreResult<RunHandle> {
                 self.started.lock().unwrap().push(spec.run_id.clone());
+                self.start_signal.notify_one();
                 let cancel = CancellationToken::new();
                 let child_cancel = cancel.clone();
                 let task = tokio::spawn(async move {
@@ -5457,8 +5461,10 @@ mod tests {
         config.crew_writer_worktrees = false;
         let core = Arc::new(Core::open(config).unwrap());
         let started = Arc::new(Mutex::new(Vec::new()));
+        let start_signal = Arc::new(tokio::sync::Notify::new());
         core.engines.register(Arc::new(BlockingDriver {
             started: started.clone(),
+            start_signal: start_signal.clone(),
         }));
         core.runs.ensure_crew_bound(&core);
         core.workspace
@@ -5636,17 +5642,28 @@ mod tests {
             );
         }
 
-        // Start a real active run on `child` and wait for BlockingDriver to launch it.
+        // Start a real active run on `child` and wait for BlockingDriver to launch that exact
+        // run. The driver signals the moment it starts, so a slow spawn costs time but cannot
+        // fail the test early; the deadline only catches a run the driver never starts at all.
         let run = core.runs.admit(&child.id, "do build", "crew").unwrap();
-        for _ in 0..100 {
-            if !started.lock().unwrap().is_empty() {
-                break;
+        let deadline = Duration::from_secs(20);
+        let waiting_since = std::time::Instant::now();
+        let began = tokio::time::timeout(deadline, async {
+            loop {
+                let launched = started.lock().unwrap().contains(&run.id);
+                if launched {
+                    break;
+                }
+                start_signal.notified().await;
             }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        })
+        .await;
         assert!(
-            !started.lock().unwrap().is_empty(),
-            "blocking driver never started child run"
+            began.is_ok(),
+            "BlockingDriver did not start run {} within {deadline:?} (waited {:?}); it started {:?}",
+            run.id,
+            waiting_since.elapsed(),
+            started.lock().unwrap()
         );
 
         // Archiving `parent` triggers `retire_crew_channel_thread`.
