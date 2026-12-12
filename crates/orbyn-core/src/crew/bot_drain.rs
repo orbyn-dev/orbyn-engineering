@@ -1605,6 +1605,7 @@ mod tests {
         assert_eq!(snap2.state, BotSessionState::Executing);
     }
 
+    #[test]
     fn persisted_fifo_queue_survives_restart_and_clears_on_grant_or_stop() {
         let dir = crate::testing::TempDir::new();
         let store = Arc::new(Store::open(&dir.path().join("orbyn.sqlite3"), "e1").unwrap());
