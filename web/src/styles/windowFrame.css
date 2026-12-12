@@ -26,7 +26,19 @@
   --titlebar-h: 0px;
   --bar-end-w: 0px;
   --bar-lead: 0px;
-  border-top: 1px solid var(--color-border);
+}
+/* The bar takes the colors of what is under it: the sidebar's over the sidebar, with the page's left edge line,
+   and the page's over the page, so the page reads as one surface up to the window's top edge. */
+:root[data-window-frame="windows"] .shell[data-nav]:is([data-layout="wide"], [data-layout="xwide"]) > .titlebar {
+  background: var(--color-background);
+}
+:root[data-window-frame="windows"] .shell[data-nav="shown"]:is([data-layout="wide"], [data-layout="xwide"]) > .titlebar {
+  background: linear-gradient(
+    to right,
+    var(--color-sidebar) 0 var(--sidebar-w),
+    var(--color-border) var(--sidebar-w) calc(var(--sidebar-w) + 1px),
+    var(--color-background) calc(var(--sidebar-w) + 1px)
+  );
 }
 :root[data-window-frame="windows"] .shell[data-nav]:is([data-layout="wide"], [data-layout="xwide"]) .sidebar {
   padding-top: 4px;

@@ -39,4 +39,11 @@ describe("the thread header on the Windows frame (issue 3263)", () => {
     expect(sized(".empty-project p")).toMatch(/font-size:\s*15px/);
     expect(sized(".empty-project-mark svg")).toMatch(/width:\s*56px/);
   });
+
+  it("colors the wide bar like what is under it: the sidebar's over the sidebar, the page's over the page", () => {
+    const bar = (nav: string) => rules.find(({ selector }) => selector === `${WINDOWS} .shell${nav}:is([data-layout="wide"], [data-layout="xwide"]) > .titlebar`)?.body ?? "";
+    expect(bar("[data-nav]")).toMatch(/background:\s*var\(--color-background\)/);
+    expect(bar('[data-nav="shown"]')).toMatch(/var\(--color-sidebar\) 0 var\(--sidebar-w\)/);
+    expect(bar('[data-nav="shown"]')).toMatch(/var\(--color-background\) calc\(var\(--sidebar-w\) \+ 1px\)/);
+  });
 });

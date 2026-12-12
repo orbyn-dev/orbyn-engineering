@@ -37,9 +37,11 @@ for (const hash of ["#/issues", "#/pulls", "#/usage", "#/tasks", "#/skills", "#/
     const brand = await boxOf(page, ".titlebar-brand");
     expect(brand.x + brand.width / 2).toBeCloseTo(640, 0);
     await expect(page.locator(".titlebar-brand")).toHaveText("Orbyn Engineering");
-    // One color across the bar and the sidebar.
+    // The bar takes the sidebar's color over the sidebar and the page's color over the page.
     const color = (selector: string) => page.locator(selector).evaluate((node) => getComputedStyle(node).backgroundColor);
-    expect(await color(".shell")).toBe(await color(".sidebar"));
+    const image = await page.locator(".titlebar").evaluate((node) => getComputedStyle(node).backgroundImage);
+    expect(image).toContain(await color(".sidebar"));
+    expect(image).toContain(await color(".main"));
     // Nothing scrolls the window itself.
     expect(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight)).toBe(true);
   });
