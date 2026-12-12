@@ -50,12 +50,12 @@ pub(crate) struct ActiveChannelBotRun {
     pub role: CrewBotRole,
     pub task_id: String,
     pub depth: u8,
-    #[allow(dead_code)]
     pub origin: DelegationOrigin,
     #[allow(dead_code)]
     pub batch_run_id: Option<String>,
+    /// Calling `depth = 0` Task Lead bot's child thread ID when `origin` is `DelegationOrigin::Bot`.
+    pub caller_thread_id: Option<String>,
     pub worktree: Option<String>,
-    #[allow(dead_code)]
     pub owned_paths: Vec<String>,
     pub waiting_approval: bool,
 }
@@ -66,7 +66,26 @@ pub(crate) struct ActiveChannelBotRun {
 pub(crate) struct ChannelRunRegistry {
     pub active_by_child: HashMap<String, ActiveChannelBotRun>,
     pub persistent_child: HashMap<(String, String), String>,
+    /// Explicit optional `target_repo` slug per queued `task_id` supplied to `crew_delegate`.
+    pub task_target_repo: HashMap<String, String>,
+    /// Calling Task Lead bot's child thread ID per queued `depth = 1` helper `task_id`.
+    pub helper_caller_by_task: HashMap<String, String>,
+    /// Last effective `owned_paths` lease applied to a persistent child bot thread.
+    pub last_owned_paths_by_child: HashMap<String, Vec<String>>,
+    /// Distinct files provisionally/actually edited per Team-mode Chief-of-Staff `run_id`
+    /// (`normalized_path -> active_reservation_count`).
+    pub cos_edited_files: HashMap<String, HashMap<String, usize>>,
     pub wake: ChannelWakeCoordinator,
+}
+
+/// Returns true for strictly read-only Crew bot roles that must never modify repository files.
+pub(crate) fn is_read_only_bot_role(role: CrewBotRole) -> bool {
+    matches!(role, CrewBotRole::Reviewer | CrewBotRole::Researcher)
+}
+
+/// Returns true when a configured roster bot can take delegated code-writing work.
+pub(crate) fn is_writer_bot_config(bot: &CrewBotConfig) -> bool {
+    !is_read_only_bot_role(bot.role) && (bot.role == CrewBotRole::Builder || bot.worktree_isolated)
 }
 
 /// Computes the child bot thread's effective [`PermissionMode`] from its parent thread's
@@ -336,6 +355,58 @@ impl Core {
         };
         self.ready_team_profile_for_thread(&thread)
             .is_some_and(|p| p.roster.iter().any(|b| b.enabled && !is_chief_bot(b)))
+    }
+
+    /// Returns the enabled specialist writer bot IDs when `thread` is a Ready Team-mode
+    /// Chief-of-Staff parent thread with at least one enabled writer/builder Crew bot.
+    /// Returns `None` for Solo mode, non-Ready profiles, subagent/worker/channel-bot threads,
+    /// or rosters without an enabled writer bot (escape hatches so users are never deadlocked).
+    pub(crate) fn chief_of_staff_writer_bots(&self, thread: &Thread) -> Option<Vec<String>> {
+        if !self.crew_enabled() {
+            return None;
+        }
+        if thread
+            .lifecycle
+            .as_ref()
+            .is_some_and(|l| l.relation.as_deref() == Some("subagent"))
+            || self.is_crew_worker_thread(&thread.id)
+            || self.is_channel_bot_thread(&thread.id)
+        {
+            return None;
+        }
+        let profile = self.ready_team_profile_for_thread(thread)?;
+        let writers: Vec<String> = profile
+            .roster
+            .iter()
+            .filter(|b| b.enabled && is_writer_bot_config(b))
+            .map(|b| b.id.clone())
+            .collect();
+        (!writers.is_empty()).then_some(writers)
+    }
+
+    /// Returns the Crew MCP tool specs visible in `tools/list` for `thread_id`.
+    /// Channel-delegated bots never see legacy lead-only `crew_start` / `crew_route` /
+    /// `crew_review` / `crew_merge_*` tools; `depth = 0` Task Leads see only `crew_delegate`,
+    /// and `depth >= 1` helpers see no Crew delegation tools at all (`StrictDepthOne`).
+    pub(crate) fn crew_tool_specs_for_thread(&self, thread_id: &str) -> Vec<Value> {
+        if self.is_channel_bot_thread(thread_id) {
+            let can_delegate_helper = {
+                let reg = self
+                    .crew_channel_runs
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                reg.active_by_child
+                    .get(thread_id)
+                    .is_some_and(|run| run.depth < CREW_MAX_DEPTH)
+            };
+            return if can_delegate_helper {
+                vec![super::delegate_tool_spec()]
+            } else {
+                Vec::new()
+            };
+        }
+        let include_legacy_route = !self.should_hide_legacy_crew_route(thread_id);
+        super::tool_specs_for_thread(include_legacy_route)
     }
 
     /// Returns the `<chief_of_staff_coordinator>` context block for a Team-mode parent thread
@@ -787,11 +858,30 @@ impl Core {
                 }
             }
 
+            let (target_repo, caller_thread_id) = {
+                let reg = self
+                    .crew_channel_runs
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                (
+                    reg.task_target_repo.get(&item.task_id).cloned(),
+                    reg.helper_caller_by_task.get(&item.task_id).cloned(),
+                )
+            };
+
             let mut worktree_path = item.worktree_path.clone();
+            let mut bot_worktree: Option<orbyn_contracts::Worktree> = None;
+            let mut target_checkout: Option<String> = None;
             let mut effective_owned_paths = item.owned_paths.clone();
             if bot_cfg.worktree_isolated && self.config.crew_writer_worktrees {
                 match self
-                    .crew_bot_worktree(project_id, &bot_cfg.id, &item.owned_paths)
+                    .crew_bot_worktree(
+                        project_id,
+                        &thread_id,
+                        &bot_cfg.id,
+                        &item.owned_paths,
+                        target_repo.as_deref(),
+                    )
                     .await
                 {
                     Ok(Some((wt, scoped_paths))) => {
@@ -810,10 +900,36 @@ impl Core {
                             );
                             continue;
                         }
-                        worktree_path = Some(wt.path);
+                        worktree_path = Some(wt.path.clone());
+                        bot_worktree = Some(wt);
                         effective_owned_paths = scoped_paths;
                     }
                     Ok(None) => {}
+                    Err(msg) => {
+                        self.fail_acquiring(
+                            &thread_id,
+                            project_id,
+                            &bot_id,
+                            &item.task_id,
+                            Some(bot_cfg),
+                            &msg,
+                        );
+                        continue;
+                    }
+                }
+            } else if let Some(ref explicit_repo) = target_repo {
+                match self
+                    .resolve_verified_nested_target_repo(
+                        project_id,
+                        explicit_repo,
+                        &item.owned_paths,
+                    )
+                    .await
+                {
+                    Ok((nested, scoped_paths)) => {
+                        target_checkout = Some(nested.to_string_lossy().into_owned());
+                        effective_owned_paths = scoped_paths;
+                    }
                     Err(msg) => {
                         self.fail_acquiring(
                             &thread_id,
@@ -838,6 +954,14 @@ impl Core {
                     continue;
                 }
             };
+            {
+                let mut reg = self
+                    .crew_channel_runs
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                reg.task_target_repo.remove(&item.task_id);
+                reg.helper_caller_by_task.remove(&item.task_id);
+            }
 
             let wanted = ModelSelection {
                 model: resolved_model.clone(),
@@ -853,6 +977,7 @@ impl Core {
             );
             let expected_cwd = worktree_path
                 .as_deref()
+                .or(target_checkout.as_deref())
                 .unwrap_or(&parent_thread.cwd)
                 .to_owned();
 
@@ -866,6 +991,7 @@ impl Core {
                 depth: item.depth,
                 origin: item.origin.clone(),
                 batch_run_id: item.batch_run_id.clone(),
+                caller_thread_id,
                 worktree: worktree_path.clone(),
                 owned_paths: effective_owned_paths.clone(),
                 waiting_approval: false,
@@ -919,6 +1045,8 @@ impl Core {
                                 .unwrap_or_else(std::sync::PoisonError::into_inner);
                             reg.active_by_child
                                 .insert(child_id.clone(), active_entry.clone());
+                            reg.last_owned_paths_by_child
+                                .insert(child_id.clone(), effective_owned_paths.clone());
                         }
                         self.crew_channels.sync_bot_executing(
                             &thread_id,
@@ -979,6 +1107,8 @@ impl Core {
                             .unwrap_or_else(std::sync::PoisonError::into_inner);
                         reg.active_by_child
                             .insert(child.id.clone(), active_entry.clone());
+                        reg.last_owned_paths_by_child
+                            .insert(child.id.clone(), effective_owned_paths.clone());
                     }
                     self.crew_channels.sync_bot_executing(
                         &thread_id,
@@ -990,15 +1120,27 @@ impl Core {
                     );
                     Ok(())
                 };
-                let created = match worktree_path.as_deref() {
-                    Some(checkout) => self.delegate_then_in_checkout(
+                let created = match (
+                    bot_worktree.as_ref(),
+                    worktree_path.as_deref().or(target_checkout.as_deref()),
+                ) {
+                    (Some(wt), _) => self.delegate_then_in_worktree(
+                        &thread_id,
+                        &delegate_task,
+                        "crew",
+                        wt,
+                        before_start,
+                    ),
+                    (None, Some(checkout)) => self.delegate_then_in_checkout(
                         &thread_id,
                         &delegate_task,
                         "crew",
                         checkout,
                         before_start,
                     ),
-                    None => self.delegate_then(&thread_id, &delegate_task, "crew", before_start),
+                    (None, None) => {
+                        self.delegate_then(&thread_id, &delegate_task, "crew", before_start)
+                    }
                 };
                 match created {
                     Ok(child) => {
@@ -1042,8 +1184,13 @@ impl Core {
                         Some(scrubbed.clone()),
                     );
                 }
-                self.post_bot_outcome_to_parent(
+                let outcome_target = self.resolve_bot_outcome_target(
                     &thread_id,
+                    &item.origin,
+                    active_entry.caller_thread_id.as_deref(),
+                );
+                self.post_bot_outcome_to_parent(
+                    &outcome_target,
                     &bot_id,
                     &bot_cfg.name,
                     bot_cfg.role,
@@ -1055,7 +1202,7 @@ impl Core {
                     Some(&scrubbed),
                 );
                 self.record_cos_wake_outcome(
-                    &thread_id,
+                    &outcome_target,
                     project_id,
                     BotWakeOutcome {
                         bot_id: bot_id.clone(),
@@ -1142,6 +1289,35 @@ impl Core {
         }
     }
 
+    /// Resolves which thread receives a settled bot's outcome event/message and auto-wake note:
+    /// - For `DelegationOrigin::Bot { bot_id }` (`depth = 1` helper): the calling `depth = 0`
+    ///   Task Lead bot's child thread (preferring explicit `caller_thread_id`, falling back to
+    ///   `persistent_child[(parent_thread_id, bot_id)]`, then `parent_thread_id`).
+    /// - For `ChiefOfStaff` / `Human`: `parent_thread_id`.
+    fn resolve_bot_outcome_target(
+        &self,
+        parent_thread_id: &str,
+        origin: &DelegationOrigin,
+        caller_thread_id: Option<&str>,
+    ) -> String {
+        if let Some(caller) = caller_thread_id {
+            return caller.to_owned();
+        }
+        if let DelegationOrigin::Bot { bot_id } = origin {
+            let reg = self
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(child_id) = reg
+                .persistent_child
+                .get(&(parent_thread_id.to_owned(), bot_id.clone()))
+            {
+                return child_id.clone();
+            }
+        }
+        parent_thread_id.to_owned()
+    }
+
     fn fail_acquiring(
         self: &Arc<Self>,
         thread_id: &str,
@@ -1152,6 +1328,14 @@ impl Core {
         reason: &str,
     ) {
         let scrubbed = redact(reason);
+        let caller_thread_id = {
+            let mut reg = self
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            reg.task_target_repo.remove(task_id);
+            reg.helper_caller_by_task.remove(task_id)
+        };
         let mut should_rekick = false;
         if let Ok(snap) = self.crew_bot_drain.abort_acquiring(thread_id, bot_id) {
             should_rekick = snap.state == BotSessionState::Queued
@@ -1168,10 +1352,11 @@ impl Core {
                 Some(scrubbed.clone()),
             );
         }
+        let outcome_target = caller_thread_id.as_deref().unwrap_or(thread_id);
         let bot_name = bot_cfg.map_or(bot_id, |b| b.name.as_str());
         let role = bot_cfg.map_or(CrewBotRole::Custom, |b| b.role);
         self.post_bot_outcome_to_parent(
-            thread_id,
+            outcome_target,
             bot_id,
             bot_name,
             role,
@@ -1183,7 +1368,7 @@ impl Core {
             Some(&scrubbed),
         );
         self.record_cos_wake_outcome(
-            thread_id,
+            outcome_target,
             project_id,
             BotWakeOutcome {
                 bot_id: bot_id.to_owned(),
@@ -1452,8 +1637,13 @@ impl Core {
             summary.clone(),
             error.clone(),
         );
-        self.post_bot_outcome_to_parent(
+        let outcome_target = self.resolve_bot_outcome_target(
             &active.parent_thread_id,
+            &active.origin,
+            active.caller_thread_id.as_deref(),
+        );
+        self.post_bot_outcome_to_parent(
+            &outcome_target,
             &active.bot_id,
             &active.bot_name,
             active.role,
@@ -1465,7 +1655,7 @@ impl Core {
             error.as_deref(),
         );
         self.record_cos_wake_outcome(
-            &active.parent_thread_id,
+            &outcome_target,
             &active.project_id,
             BotWakeOutcome {
                 bot_id: active.bot_id.clone(),
@@ -1476,6 +1666,9 @@ impl Core {
                 error,
             },
         );
+        // If this finished Task Lead bot (`depth = 0`) delegated `depth = 1` helpers during
+        // `run_id`, mark its own wake batch ended so it wakes once its helpers settle.
+        self.crew_parent_run_ended(child_thread_id, run_id);
         self.kick_channel_drain(active.project_id);
     }
 
@@ -1523,6 +1716,13 @@ impl Core {
     }
 
     fn crew_parent_run_ended(self: &Arc<Self>, thread_id: &str, run_id: &str) {
+        {
+            let mut reg = self
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            reg.cos_edited_files.remove(run_id);
+        }
         let Ok(thread) = self.store.thread(thread_id) else {
             return;
         };
@@ -1538,13 +1738,23 @@ impl Core {
         self.enqueue_cos_wake_if_ready(thread_id, wake_prompt);
     }
 
-    /// Clears pending Chief-of-Staff auto-wake batches when the parent thread is stopped/cancelled.
+    /// Clears pending Chief-of-Staff (and nested Task Lead helper) auto-wake batches when the
+    /// parent thread is stopped/cancelled.
     pub(crate) fn clear_crew_channel_wakes(&self, thread_id: &str) {
         let mut reg = self
             .crew_channel_runs
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         reg.wake.clear_thread(thread_id);
+        let child_ids: Vec<String> = reg
+            .persistent_child
+            .iter()
+            .filter(|((parent, _), _)| parent == thread_id)
+            .map(|(_, child)| child.clone())
+            .collect();
+        for child_id in child_ids {
+            reg.wake.clear_thread(&child_id);
+        }
     }
 
     /// Resets the consecutive auto-wake counter when a human sends a new message on `thread_id`.
@@ -1576,7 +1786,7 @@ impl Core {
         };
         if let Some(extra) = fields
             .keys()
-            .find(|k| !["bot", "prompt", "owned_paths"].contains(&k.as_str()))
+            .find(|k| !["bot", "prompt", "owned_paths", "target_repo"].contains(&k.as_str()))
         {
             return Err(invalid(format!(
                 "{extra}: not an argument of crew_delegate"
@@ -1599,16 +1809,29 @@ impl Core {
             Some(Value::Array(items)) => items
                 .iter()
                 .map(|v| {
-                    v.as_str()
+                    let s = v
+                        .as_str()
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
-                        .map(str::to_owned)
                         .ok_or_else(|| {
                             invalid("owned_paths: every entry must be a non-empty string")
-                        })
+                        })?;
+                    super::autopilot::validate_channel_owned_path(s).map_err(invalid)?;
+                    Ok(s.to_owned())
                 })
                 .collect::<std::result::Result<Vec<String>, _>>()?,
             Some(_) => return Err(invalid("owned_paths: must be an array of strings")),
+        };
+        let target_repo: Option<String> = match fields.get("target_repo") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) => {
+                let trimmed = s.trim();
+                if trimmed.is_empty() {
+                    return Err(invalid("target_repo: must be a non-empty string"));
+                }
+                Some(trimmed.to_owned())
+            }
+            Some(_) => return Err(invalid("target_repo: must be a string")),
         };
 
         if let Ok(Some((task, _))) = self.store.crew_task_for_worker(&binding.scope.thread_id) {
@@ -1632,31 +1855,31 @@ impl Core {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             reg.active_by_child.get(&binding.scope.thread_id).cloned()
         };
-        let (target_parent_thread_id, caller_bot_id, next_depth) = if let Some(active) =
-            caller_active
-        {
-            if active.depth >= CREW_MAX_DEPTH {
+        let (target_parent_thread_id, caller_bot_id, caller_child_thread_id, next_depth) =
+            if let Some(active) = caller_active {
+                if active.depth >= CREW_MAX_DEPTH {
+                    return Err(orbyn_contracts::CrewError::new(
+                        orbyn_contracts::ErrorCode::DepthExceeded,
+                        format!(
+                            "StrictDepthOne: sub-worker at depth {} cannot delegate further (max_depth = {CREW_MAX_DEPTH})",
+                            active.depth
+                        ),
+                    ));
+                }
+                (
+                    active.parent_thread_id,
+                    Some(active.bot_id),
+                    Some(binding.scope.thread_id.clone()),
+                    active.depth + 1,
+                )
+            } else if self.is_channel_bot_thread(&binding.scope.thread_id) {
                 return Err(orbyn_contracts::CrewError::new(
                     orbyn_contracts::ErrorCode::DepthExceeded,
-                    format!(
-                        "StrictDepthOne: sub-worker at depth {} cannot delegate further (max_depth = {CREW_MAX_DEPTH})",
-                        active.depth
-                    ),
+                    "StrictDepthOne: channel bot thread has no active delegation context",
                 ));
-            }
-            (
-                active.parent_thread_id,
-                Some(active.bot_id),
-                active.depth + 1,
-            )
-        } else if self.is_channel_bot_thread(&binding.scope.thread_id) {
-            return Err(orbyn_contracts::CrewError::new(
-                orbyn_contracts::ErrorCode::DepthExceeded,
-                "StrictDepthOne: channel bot thread has no active delegation context",
-            ));
-        } else {
-            (binding.scope.thread_id.clone(), None, 0)
-        };
+            } else {
+                (binding.scope.thread_id.clone(), None, None, 0)
+            };
 
         let thread = self
             .store
@@ -1668,6 +1891,12 @@ impl Core {
             .map_err(|e| invalid(e.public_message()))?;
         if !project.trusted {
             return Err(invalid("project folder is not trusted"));
+        }
+
+        if let Some(ref tr) = target_repo {
+            self.resolve_verified_nested_target_repo(&thread.project_id, tr, &owned_paths)
+                .await
+                .map_err(invalid)?;
         }
 
         let statuses = self.engines.statuses(false).await.unwrap_or_default();
@@ -1740,42 +1969,67 @@ impl Core {
         self.check_bot_provider_available(&bot_cfg.name, &bot_cfg.provider, &statuses)
             .map_err(invalid)?;
 
-        let (origin, batch_run_id) = match caller_bot_id {
-            Some(bot_id) => (DelegationOrigin::Bot { bot_id }, None),
+        let (origin, batch_run_id, wake_thread_id) = match caller_bot_id {
+            Some(bot_id) => {
+                let caller_thread = caller_child_thread_id
+                    .clone()
+                    .unwrap_or_else(|| binding.scope.thread_id.clone());
+                (
+                    DelegationOrigin::Bot { bot_id },
+                    Some(binding.scope.run_id.clone()),
+                    caller_thread,
+                )
+            }
             None => (
                 DelegationOrigin::ChiefOfStaff,
                 Some(binding.scope.run_id.clone()),
+                target_parent_thread_id.clone(),
             ),
         };
 
-        let register_batch = if matches!(origin, DelegationOrigin::ChiefOfStaff) {
-            batch_run_id.clone()
-        } else {
-            None
-        };
-
-        self.runs.ensure_crew_bound(self);
-        let (task_id, snap, _) = self
-            .crew_channels
-            .dispatch_bot_delegation_with_origin(
-                &target_parent_thread_id,
-                &profile,
-                bot_cfg,
-                prompt,
-                owned_paths,
-                next_depth,
-                origin,
-                batch_run_id,
-            )
-            .map_err(|e| invalid(e.public_message()))?;
-        if let Some(batch_id) = register_batch {
+        let task_id = format!("task-{}", new_id());
+        {
             let mut reg = self
                 .crew_channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            reg.wake
-                .register_delegation(&target_parent_thread_id, &batch_id, &task_id);
+            if let Some(ref tr) = target_repo {
+                reg.task_target_repo.insert(task_id.clone(), tr.clone());
+            }
+            if let Some(ref caller_child) = caller_child_thread_id {
+                reg.helper_caller_by_task
+                    .insert(task_id.clone(), caller_child.clone());
+            }
+            if let Some(ref batch_id) = batch_run_id {
+                reg.wake
+                    .register_delegation(&wake_thread_id, batch_id, &task_id);
+            }
         }
+
+        self.runs.ensure_crew_bound(self);
+        let (task_id, snap, _) = match self.crew_channels.dispatch_bot_delegation_with_id(
+            task_id.clone(),
+            &target_parent_thread_id,
+            &profile,
+            bot_cfg,
+            prompt,
+            owned_paths,
+            next_depth,
+            origin,
+            batch_run_id,
+        ) {
+            Ok(dispatched) => dispatched,
+            Err(err) => {
+                let mut reg = self
+                    .crew_channel_runs
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                reg.task_target_repo.remove(&task_id);
+                reg.helper_caller_by_task.remove(&task_id);
+                reg.wake.unregister_task(&wake_thread_id, &task_id);
+                return Err(invalid(err.public_message()));
+            }
+        };
         self.kick_channel_drain(thread.project_id.clone());
 
         Ok(json!({
@@ -2881,6 +3135,580 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn crew_delegate_validates_owned_paths_supports_target_repo_and_persists_worktree() {
+        use crate::governance::approvals::RunScope;
+        use crate::tools::mcp::McpBinding;
+        use serde_json::json;
+        use std::process::Command;
+
+        let init_git = |dir: &std::path::Path| {
+            std::fs::create_dir_all(dir).unwrap();
+            for args in [
+                &["init", "-q", "-b", "main"][..],
+                &["config", "user.email", "test@example.com"],
+                &["config", "user.name", "Test"],
+                &["config", "commit.gpgsign", "false"],
+            ] {
+                let out = Command::new("git")
+                    .args(args)
+                    .current_dir(dir)
+                    .output()
+                    .unwrap();
+                assert!(out.status.success(), "git {args:?} failed: {out:?}");
+            }
+            std::fs::write(dir.join("README.md"), "# nested\n").unwrap();
+            for args in [&["add", "."][..], &["commit", "-q", "-m", "init"]] {
+                let out = Command::new("git")
+                    .args(args)
+                    .current_dir(dir)
+                    .output()
+                    .unwrap();
+                assert!(out.status.success(), "git {args:?} failed: {out:?}");
+            }
+        };
+
+        let dir = TempDir::new();
+        let outer = dir.path().join("outer-ws");
+        init_git(&outer);
+        let nested = outer.join("repo").join("app-target");
+        init_git(&nested);
+
+        let core = stub_core(&dir, Vec::new());
+        let project = core
+            .store
+            .add_project(NewProject {
+                path: outer.to_string_lossy().as_ref(),
+                name: "outer-ws",
+                is_git: true,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        core.store.trust_project(&project.id, "test").unwrap();
+
+        let parent = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "chief".into(),
+                engine: "alpha".into(),
+                model: None,
+                cwd: outer.to_string_lossy().into_owned(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+        let mut bot = test_bot(BotEffort::Medium);
+        bot.worktree_isolated = true;
+        core.crew_save_project_profile(&project.id, test_profile(&project.id, bot))
+            .await
+            .unwrap();
+
+        let binding = McpBinding {
+            scope: RunScope {
+                run_id: "run-cos-1".into(),
+                thread_id: parent.id.clone(),
+                project_id: project.id.clone(),
+                engine: "alpha".into(),
+                family: "alpha".into(),
+                write_scope: None,
+                mode: PermissionMode::FullAccess,
+            },
+            permission_prompt: false,
+            skills: Vec::new(),
+        };
+
+        // 1. Unparseable glob `src/*.rs` is rejected upfront before enqueueing anything.
+        let bad_glob = core
+            .crew_delegate_tool(
+                &binding,
+                &json!({
+                    "bot": "builder",
+                    "prompt": "fix",
+                    "owned_paths": ["src/*.rs"],
+                }),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(bad_glob.code, orbyn_contracts::ErrorCode::InvalidObject);
+        assert!(
+            bad_glob.message.contains("src/*.rs"),
+            "{}",
+            bad_glob.message
+        );
+        assert!(
+            core.crew_bot_drain
+                .queued_items(&parent.id, "builder")
+                .is_empty(),
+            "failed upfront validation must not enqueue a doomed task"
+        );
+
+        // 2. Unknown target_repo is rejected upfront before enqueueing.
+        let bad_repo = core
+            .crew_delegate_tool(
+                &binding,
+                &json!({
+                    "bot": "builder",
+                    "prompt": "fix",
+                    "target_repo": "does-not-exist",
+                }),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(bad_repo.code, orbyn_contracts::ErrorCode::InvalidObject);
+
+        // 3. Valid explicit target_repo with empty owned_paths succeeds, creates a per-thread
+        //    worktree under app-target-wt/crew-bot-builder-<hash>, and persists SQLite worktree metadata.
+        let dispatched = core
+            .crew_delegate_tool(
+                &binding,
+                &json!({
+                    "bot": "builder",
+                    "prompt": "fix nested bug",
+                    "target_repo": "app-target",
+                }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(dispatched["dispatched"], json!(true));
+        core.drain_project_queues(&project.id).await;
+
+        let mut child_thread = None;
+        for _ in 0..100 {
+            let bots = core.crew_thread_bots(&parent.id).unwrap();
+            if let Some(id) = bots
+                .bots
+                .iter()
+                .find(|b| b.bot_id == "builder")
+                .and_then(|b| b.worker_thread_id.clone())
+            {
+                child_thread = core.store.thread(&id).ok();
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let child = child_thread.expect("delegated builder child thread must exist");
+        let wt = child
+            .worktree
+            .as_ref()
+            .expect("delegated writer child thread must persist worktree metadata in SQLite");
+        assert!(
+            wt.path.contains("app-target-wt"),
+            "worktree must live under nested app-target-wt, got {}",
+            wt.path
+        );
+        assert_eq!(child.cwd, wt.path);
+        assert!(!wt.branch.is_empty() && !wt.base.is_empty());
+
+        core.runs.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn depth_one_recursion_blocked_and_helper_outcome_routes_back_to_calling_task_lead() {
+        use std::sync::Mutex;
+        use tokio_util::sync::CancellationToken;
+
+        use crate::agents::driver::EngineOutcome;
+        use crate::crew::channel_runner::ActiveChannelBotRun;
+        use crate::governance::approvals::RunScope;
+        use crate::tools::mcp::McpBinding;
+        use orbyn_contracts::{DelegationOrigin, RunState};
+        use serde_json::{Value, json};
+
+        struct QuickReplyDriver {
+            replies: Arc<Mutex<Vec<String>>>,
+        }
+
+        #[async_trait]
+        impl EngineDriver for QuickReplyDriver {
+            fn descriptor(&self) -> EngineDescriptor {
+                EngineDescriptor {
+                    id: "alpha".into(),
+                    name: "Alpha".into(),
+                    tier: EngineTier::Acp,
+                    capabilities: EngineCapabilities {
+                        streaming: true,
+                        approvals: true,
+                        resume: true,
+                        mcp: true,
+                        sandbox: true,
+                        managed: true,
+                        skill_delivery: Vec::new(),
+                        goal_control: false,
+                        decline_feedback: false,
+                        permission_modes: PermissionMode::ALL.to_vec(),
+                    },
+                }
+            }
+
+            async fn probe(&self) -> EngineProbe {
+                EngineProbe {
+                    path: std::env::current_exe().ok(),
+                    version: Some("1.0.0".into()),
+                    auth: Some(AuthState::NotApplicable),
+                    ..EngineProbe::default()
+                }
+            }
+
+            async fn models(&self) -> CoreResult<Option<ModelCatalog>> {
+                Ok(Some(ModelCatalog::engine(Vec::new())))
+            }
+
+            async fn start_run(
+                &self,
+                spec: RunSpec,
+                events: mpsc::Sender<EngineEvent>,
+            ) -> CoreResult<RunHandle> {
+                self.replies.lock().unwrap().push(spec.user_prompt.clone());
+                let task = tokio::spawn(async move {
+                    let _ = events
+                        .send(EngineEvent::Agui(AgUiEvent::TextMessageStart {
+                            message_id: "m1".into(),
+                            role: "assistant".into(),
+                        }))
+                        .await;
+                    let _ = events
+                        .send(EngineEvent::Agui(AgUiEvent::TextMessageContent {
+                            message_id: "m1".into(),
+                            delta: "helper findings ready".into(),
+                        }))
+                        .await;
+                    let _ = events
+                        .send(EngineEvent::Agui(AgUiEvent::TextMessageEnd {
+                            message_id: "m1".into(),
+                        }))
+                        .await;
+                    let _ = events
+                        .send(EngineEvent::Finished(EngineOutcome::Completed))
+                        .await;
+                });
+                Ok(RunHandle {
+                    cancel: CancellationToken::new(),
+                    task,
+                    input: None,
+                    control: None,
+                })
+            }
+        }
+
+        let dir = TempDir::new();
+        let root = crate::testing::library(&dir.path().join("library"));
+        let replies = Arc::new(Mutex::new(Vec::new()));
+        let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+        config.engines.lookup_latest = false;
+        config.engines.claude_program = "orbyn-test-no-such-claude".into();
+        config.engines.codex_program = "orbyn-test-no-such-codex".into();
+        config.engines.known_engine_ids = Some(Vec::new());
+        config.crew_preview = true;
+        config.crew_confine_workers = false;
+        let core = Arc::new(Core::open(config).unwrap());
+        core.engines.register(Arc::new(QuickReplyDriver {
+            replies: replies.clone(),
+        }));
+        core.runs.ensure_crew_bound(&core);
+        core.workspace
+            .setup(orbyn_contracts::WorkspaceSetup {
+                url: None,
+                adopt_path: Some(root.to_string_lossy().into_owned()),
+            })
+            .await
+            .unwrap();
+
+        let project_dir = dir.path().join("project");
+        std::fs::create_dir_all(&project_dir).unwrap();
+        let project = core
+            .store
+            .add_project(NewProject {
+                path: project_dir.to_string_lossy().as_ref(),
+                name: "project",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        core.store.trust_project(&project.id, "test").unwrap();
+
+        let cos_thread = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "chief".into(),
+                engine: "alpha".into(),
+                model: None,
+                cwd: project.path.clone(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+        let builder_child = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "Crew @builder".into(),
+                engine: "alpha".into(),
+                model: None,
+                cwd: project.path.clone(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: Some(cos_thread.id.clone()),
+                relation: Some("subagent".into()),
+                scratch: false,
+            })
+            .unwrap();
+        let helper_child_fake = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "Crew @research".into(),
+                engine: "alpha".into(),
+                model: None,
+                cwd: project.path.clone(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: Some(cos_thread.id.clone()),
+                relation: Some("subagent".into()),
+                scratch: false,
+            })
+            .unwrap();
+
+        let builder_bot = test_bot(BotEffort::Medium);
+        let research_bot = CrewBotConfig {
+            id: "research".into(),
+            name: "Researcher".into(),
+            role: CrewBotRole::Researcher,
+            face_shape: BotFaceShape::Circle,
+            face_color: "#A855F7".into(),
+            provider: "alpha".into(),
+            model: "default".into(),
+            effort: BotEffort::Medium,
+            worktree_isolated: false,
+            enabled: true,
+        };
+        let mut profile = test_profile(&project.id, builder_bot.clone());
+        profile.roster.push(research_bot);
+        core.crew_save_project_profile(&project.id, profile)
+            .await
+            .unwrap();
+
+        // Mark builder_child as an active depth=0 Task Lead bot and helper_child_fake as depth=1.
+        let builder_run_id = "run-builder-0".to_owned();
+        {
+            let mut reg = core
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            reg.persistent_child.insert(
+                (cos_thread.id.clone(), "builder".to_owned()),
+                builder_child.id.clone(),
+            );
+            reg.active_by_child.insert(
+                builder_child.id.clone(),
+                ActiveChannelBotRun {
+                    parent_thread_id: cos_thread.id.clone(),
+                    project_id: project.id.clone(),
+                    bot_id: "builder".to_owned(),
+                    bot_name: "Builder".to_owned(),
+                    role: CrewBotRole::Builder,
+                    task_id: "task-builder-0".to_owned(),
+                    depth: 0,
+                    origin: DelegationOrigin::ChiefOfStaff,
+                    batch_run_id: Some("run-cos-0".to_owned()),
+                    caller_thread_id: None,
+                    worktree: None,
+                    owned_paths: Vec::new(),
+                    waiting_approval: false,
+                },
+            );
+            reg.active_by_child.insert(
+                helper_child_fake.id.clone(),
+                ActiveChannelBotRun {
+                    parent_thread_id: cos_thread.id.clone(),
+                    project_id: project.id.clone(),
+                    bot_id: "helper-depth-1".to_owned(),
+                    bot_name: "Helper".to_owned(),
+                    role: CrewBotRole::Researcher,
+                    task_id: "task-helper-fake".to_owned(),
+                    depth: 1,
+                    origin: DelegationOrigin::Bot {
+                        bot_id: "builder".to_owned(),
+                    },
+                    batch_run_id: Some(builder_run_id.clone()),
+                    caller_thread_id: Some(builder_child.id.clone()),
+                    worktree: None,
+                    owned_paths: Vec::new(),
+                    waiting_approval: false,
+                },
+            );
+        }
+
+        // 1. tools/list hides legacy crew_* tools from channel bots and hides crew_delegate at depth=1.
+        let depth0_tools: Vec<String> = core
+            .crew_tool_specs_for_thread(&builder_child.id)
+            .into_iter()
+            .filter_map(|v| v.get("name").and_then(Value::as_str).map(str::to_owned))
+            .collect();
+        assert_eq!(depth0_tools, vec!["crew_delegate".to_owned()]);
+        let depth1_tools = core.crew_tool_specs_for_thread(&helper_child_fake.id);
+        assert!(
+            depth1_tools.is_empty(),
+            "depth=1 helper must not see any Crew delegation tools: {depth1_tools:?}"
+        );
+
+        // 2. Direct calls to legacy crew_start / crew_route / crew_review / crew_queue_merge are refused
+        //    on both depth=0 and depth=1 channel bots (Caller::ChannelBot, never Caller::Lead).
+        let depth1_binding = McpBinding {
+            scope: RunScope {
+                run_id: "run-helper-1".into(),
+                thread_id: helper_child_fake.id.clone(),
+                project_id: project.id.clone(),
+                engine: "alpha".into(),
+                family: "alpha".into(),
+                write_scope: None,
+                mode: PermissionMode::FullAccess,
+            },
+            permission_prompt: false,
+            skills: Vec::new(),
+        };
+        let start_err = core
+            .crew_start_tool(&depth1_binding, &json!({ "brief": {}, "answer_key": {} }))
+            .await
+            .unwrap_err();
+        assert_eq!(start_err.code, orbyn_contracts::ErrorCode::DepthExceeded);
+        let route_err = core
+            .crew_route_tool(&depth1_binding, &json!({ "brief": {} }))
+            .await
+            .unwrap_err();
+        assert_eq!(route_err.code, orbyn_contracts::ErrorCode::NotAuthorized);
+        let merge_err = core
+            .crew_merge_tool(
+                &depth1_binding,
+                "crew_queue_merge",
+                &json!({ "task": "task-1" }),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(merge_err.code, orbyn_contracts::ErrorCode::NotAuthorized);
+        let delegate_err = core
+            .crew_delegate_tool(
+                &depth1_binding,
+                &json!({ "bot": "research", "prompt": "recurse" }),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(delegate_err.code, orbyn_contracts::ErrorCode::DepthExceeded);
+
+        // 3. depth=0 Builder delegates depth=1 Researcher via crew_delegate.
+        let builder_binding = McpBinding {
+            scope: RunScope {
+                run_id: builder_run_id.clone(),
+                thread_id: builder_child.id.clone(),
+                project_id: project.id.clone(),
+                engine: "alpha".into(),
+                family: "alpha".into(),
+                write_scope: None,
+                mode: PermissionMode::FullAccess,
+            },
+            permission_prompt: false,
+            skills: Vec::new(),
+        };
+        let dispatched = core
+            .crew_delegate_tool(
+                &builder_binding,
+                &json!({ "bot": "research", "prompt": "audit callers" }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(dispatched["depth"], json!(1));
+        let helper_task_id = dispatched["task_id"].as_str().unwrap().to_owned();
+
+        // Run the depth=1 helper to completion.
+        core.drain_project_queues(&project.id).await;
+        let mut delivered_to_builder = false;
+        for _ in 0..200 {
+            let builder_events = core.store.events_after(&builder_child.id, 0, 100).unwrap();
+            if builder_events.iter().any(|row| {
+                matches!(
+                    &row.event,
+                    AgUiEvent::Custom { name, value }
+                        if name == "crew.bot_result"
+                            && value["taskId"] == helper_task_id
+                            && value["status"] == "Done"
+                )
+            }) {
+                delivered_to_builder = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(
+            delivered_to_builder,
+            "depth=1 helper outcome must be delivered onto calling Task Lead thread"
+        );
+
+        // Chief of Staff must NOT receive the depth=1 helper's internal outcome.
+        let cos_events = core.store.events_after(&cos_thread.id, 0, 100).unwrap();
+        assert!(
+            !cos_events.iter().any(|row| {
+                matches!(
+                    &row.event,
+                    AgUiEvent::Custom { name, value }
+                        if name == "crew.bot_result" && value["taskId"] == helper_task_id
+                )
+            }),
+            "Chief of Staff must not be spammed with depth=1 helper outcome"
+        );
+
+        // Once Builder's depth=0 turn completes, Builder's child thread receives the consolidated
+        // `<crew-bot-results>` wake turn via crew_note!
+        let wake_prompt = {
+            let mut reg = core
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            reg.wake.on_parent_run_ended(
+                &builder_child.id,
+                &builder_run_id,
+                RunState::Completed,
+                20,
+            )
+        }
+        .expect("calling Task Lead must wake once its turn finishes and helper settled");
+        assert!(
+            wake_prompt.contains("<crew-bot-results")
+                && wake_prompt.contains(&helper_task_id)
+                && wake_prompt.contains("helper findings ready"),
+            "{wake_prompt}"
+        );
+        core.enqueue_cos_wake_if_ready(&builder_child.id, Some(wake_prompt));
+
+        let mut woke_builder = false;
+        for _ in 0..200 {
+            if replies
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|p| p.contains("<crew-bot-results") && p.contains(&helper_task_id))
+            {
+                woke_builder = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(
+            woke_builder,
+            "calling Task Lead bot never woke with helper results"
+        );
+
+        core.runs.shutdown().await;
+    }
+
+    #[tokio::test]
     async fn chief_bot_is_excluded_from_context_delegation_and_syncs_parent_defaults() {
         let dir = TempDir::new();
         let core = stub_core(&dir, Vec::new());
@@ -3329,6 +4157,7 @@ mod tests {
                     depth: 0,
                     origin: DelegationOrigin::ChiefOfStaff,
                     batch_run_id: Some("run-parent".into()),
+                    caller_thread_id: None,
                     worktree: Some(wt_unshared.to_string_lossy().into_owned()),
                     owned_paths: Vec::new(),
                     waiting_approval: false,
