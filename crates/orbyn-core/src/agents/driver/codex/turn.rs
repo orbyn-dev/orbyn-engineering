@@ -556,7 +556,7 @@ mod writer_retry_tests {
         tokio::select! {
             biased;
             () = cancel.cancelled() => {}
-            _ = resume_with_writer_retry(SESSION, &[Duration::from_secs(10)], || {
+            _ = resume_with_writer_retry(SESSION, &RESUME_WRITER_RETRY_DELAYS, || {
                 attempts += 1;
                 cancel.cancel();
                 std::future::ready(Err(busy()))
