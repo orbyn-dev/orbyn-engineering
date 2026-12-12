@@ -165,8 +165,9 @@ point at each other.
 
 `.githooks/pre-push` runs the cheap checks of CI's "Cheap checks" job before a push, for the
 paths you changed: `cargo fmt --all --check`, `cargo test -p orbyn-contracts` (which
-regenerates the committed wire types), the script checks, and `npm run check` in `web`
-when `web/node_modules` exists (it prints a SKIPPED line otherwise). It also runs the five
+regenerates the committed wire types), the script checks, `npm run check` in `web`
+when `web/node_modules` exists (it prints a SKIPPED line otherwise), and `cd engine-host && npm test`
+when `engine-host/node_modules` exists (it prints a SKIPPED line otherwise). It also runs the five
 `scripts/` unit tests no workflow names — `test_ci_timing.py` and `test_main_red.py`, plus
 `host-plan`, `node-host-check` and `smoke-app-install` under `node --test` — because every
 pull-request workflow is disabled manually. It runs no other build or test.
@@ -217,7 +218,9 @@ a writer to the original. The per-worktree convention above works on both
 supported platforms without a cache-copy tool.
 
 One component with tests is outside both commands: `engine-host` is a separate npm
-package, and no CI job runs its suite either. For a host change, run
+package. Once check workflows are enabled again (#2186), `ci.yml` defines the `Engine host`
+check to run its suite on pull requests and full runs, and `.githooks/pre-push` runs
+`cd engine-host && npm test` when `engine-host/node_modules` exists. For a host change, run
 `cd engine-host && npm ci && npm test`.
 
 Run the affected checks locally before pushing:
@@ -243,7 +246,7 @@ while `ci.yml`, `pr-title.yml`, `pr-commit-trailers.yml`, `pr-ai-usage.yml`,
 `ci-retry.yml`, `ci-timing.yml`, `labeler.yml`, `main-red.yml`, `opengrep.yml`,
 `ui-preview-cleanup.yml`; twelve in all, #2186) remain disabled on GitHub. When they
 run, a pull request reports the light set, `Cheap checks`,
-`Rust (linux)` and `Web`, besides the AI usage section, the commit trailers and the CLA
+`Rust (linux)`, `Web` and `Engine host`, besides the AI usage section, the commit trailers and the CLA
 from their own workflows; the full suite (browser suite, Rust on macOS and Windows,
 the unsigned desktop builds, the packaged app) runs on every push to main, nightly and on
 manual runs once `ci.yml` is enabled again — while it is disabled none of those triggers
@@ -267,8 +270,8 @@ lint job, and the `Rust (windows-2022)` check is the job that passes only when a
 On the light set, a heavy job a change cannot affect is skipped at the job level, so a docs-only or web-only pull
 request never starts the Rust, Windows or desktop jobs, and a docs-only one starts no browser job either. Each aggregate check name
 belongs to a small job that always runs and passes when its heavy job succeeded or was skipped by that
-scope (`Rust (linux)`, `Rust (macos-15)`, `Web`, `E2E`, `Unsigned desktop build (macos-15)` and `(windows-2022)` follow
-`Rust (windows-2022)`); the heavy jobs have other names, such as `Rust build (ubuntu-24.04)`. `Cheap checks`, `Rust (linux)` and `Web` are the light set the workflow reports in full when it runs on a pull request; the others pass there by design and run for real on main after the merge. A skipped matrix
+scope (`Rust (linux)`, `Rust (macos-15)`, `Web`, `Engine host`, `E2E`, `Unsigned desktop build (macos-15)` and `(windows-2022)` follow
+`Rust (windows-2022)`); the heavy jobs have other names, such as `Rust build (ubuntu-24.04)`. `Cheap checks`, `Rust (linux)`, `Web` and `Engine host` are the light set the workflow reports in full when it runs on a pull request; the others pass there by design and run for real on main after the merge. A skipped matrix
 job reports an unexpanded name, so never give one of these names to a matrix job:
 `scripts/check_ci_required_names.py` fails the cheap checks when one of these names is missing, duplicated
 or produced by a job that can skip.
