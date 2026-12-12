@@ -1283,6 +1283,7 @@ mod tests {
         );
         for task in waiting {
             task.abort();
+            let _ = task.await;
         }
     }
 

@@ -1066,6 +1066,7 @@ async fn provider_checks_off_keeps_the_list_but_a_refresh_still_reads() {
     let asked = slow.engines.models("slow", true).await.unwrap();
     assert_eq!(slow.reads(), 2);
     assert_eq!(asked.models[0].label, "Slow Model 1");
+    drop(core);
 }
 
 /// An engine that counts how often it is asked for its latest version.
