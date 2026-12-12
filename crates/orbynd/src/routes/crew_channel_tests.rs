@@ -393,6 +393,7 @@ async fn stop_bot_cancels_only_target_bot_and_stop_all_clears_channel_with_perso
 
     let served = serve(false).await;
     let project = fixtures::add_project(&served.core, &served.dir.to_string_lossy());
+    served.core.store.trust_project(&project, "test").unwrap();
     let thread = served
         .core
         .store
