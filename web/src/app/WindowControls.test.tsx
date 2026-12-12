@@ -46,12 +46,14 @@ it("shows window controls only for the Windows desktop frame", async () => {
   expect(await screen.findByRole("button", { name: "Minimize" })).toBeInTheDocument();
   expect(windows.container.querySelector(".titlebar")).toHaveAttribute("data-frame", "windows");
   expect(windows.container.querySelector(".titlebar")).not.toHaveAttribute("data-lights");
+  expect(windows.container.querySelector(".titlebar-brand")).toHaveTextContent("Orbyn Engineer");
   windows.unmount();
 
   shell.attached = false;
   const browser = render(<TitleBar layout="wide" navShown />);
   expect(browser.container.querySelector(".titlebar")).not.toHaveAttribute("data-frame");
   expect(screen.queryByRole("button", { name: "Minimize" })).toBeNull();
+  expect(browser.container.querySelector(".titlebar-brand")).toBeNull();
   browser.unmount();
 
   shell.attached = true;

@@ -3,6 +3,7 @@ import { useLayoutWidth } from "../../../lib/useLayout";
 import { Brain, ChartColumn, Clock, GitPullRequest, Settings, SquarePen } from "lucide-react";
 import { Fragment, useRef, useState, type ReactNode } from "react";
 import { routeHref, type Route } from "../../../product/state/route";
+import { useSidebarWidth } from "../../../product/shell/sidebarWidth";
 import { DEFAULT_SIDEBAR_WIDTH, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { ProviderLogo, resolveProviderBrand, type ProviderBrand } from "../../../product/ui/ProviderLogo";
@@ -20,7 +21,7 @@ const clampWidth = (width: number) => Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Ma
 
 /** Resizes live through a CSS variable; the preference saves when the drag ends. */
 export function SidebarRail() {
-  const width = useUi((state) => state.sidebarWidth);
+  const width = useSidebarWidth();
   const setWidth = useUi((state) => state.setSidebarWidth);
   const [dragging, setDragging] = useState(false);
   const latest = useRef(width);

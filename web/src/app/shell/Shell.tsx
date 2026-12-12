@@ -15,6 +15,7 @@ import { useVisibleProjects, useWorkspace } from "../../product/state/workspace"
 import { TitleBar } from "../TitleBar";
 import { useReadingNav } from "../readingNav";
 import { useSidebarDrawer } from "../../product/shell/sidebarDrawer";
+import { useSidebarWidth } from "../../product/shell/sidebarWidth";
 import { tabbables } from "../../ui/focusReturn";
 import { Button } from "../../ui/controls";
 import { useEscapeClose } from "../../ui/useEscapeClose";
@@ -51,7 +52,7 @@ export function Shell() {
   const layout = useLayoutWidth();
   const projects = useVisibleProjects();
   const collapsed = useUi((state) => state.sidebarCollapsed);
-  const sidebarWidth = useUi((state) => state.sidebarWidth);
+  const sidebarWidth = useSidebarWidth();
   const behindSettings = useRef<PageRoute>({ name: "home" });
   const main = useRef<HTMLElement>(null);
   const routeKey = routeHref(route);

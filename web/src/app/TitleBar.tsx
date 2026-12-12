@@ -10,6 +10,7 @@ import { commandShortcut, formatShortcut, useCommand } from "../product/shell/sh
 import { togglePhoneSidebar, toggleSidebarDrawer } from "../product/shell/sidebarDrawer";
 import type { LayoutWidth } from "../lib/useLayout";
 import { useUi } from "../product/state/ui";
+import { Logo } from "../product/ui/Logo";
 import { useWaitingThreadIds } from "../product/state/waitingThreads";
 import { useWorkspace } from "../product/state/workspace";
 import { goBack, goForward, useNavHistory } from "./navHistory";
@@ -147,7 +148,7 @@ export function TitleBar({ layout, navShown, drawerNav }: { layout: LayoutWidth;
   useDragStrip(dragLayer);
   // The integrated bar drags the window where the system bar is gone: macOS traffic lights and Windows controls.
   useEffect(() => (frame && dragLayer.current ? attachBarDrag(dragLayer.current) : undefined), [frame]);
-  // Windows draws a 32 px bar (Engineer Designs v287): the root says so, and the bar and page header heights follow it.
+  // Windows draws a 40 px bar of its own above the sidebar and the page: the root says so, and styles/windowFrame.css follows it.
   useEffect(() => {
     if (!controls) return undefined;
     const root = document.documentElement;
@@ -210,6 +211,12 @@ export function TitleBar({ layout, navShown, drawerNav }: { layout: LayoutWidth;
       <button type="button" className="tbi" aria-label="Forward" title={forwardTitle} aria-disabled={!trail.forward} data-dim={!trail.forward || undefined} onClick={() => trail.forward && goForward()}>
         <ChevronRight size={16} aria-hidden />
       </button>
+      {controls ? (
+        <span className="titlebar-brand">
+          <Logo size={20} />
+          Orbyn Engineer
+        </span>
+      ) : null}
       <span ref={end} className="titlebar-end">
         {account && (small || phone) ? <SyncTitleButton view={account.view} reload={account.reload} /> : null}
         <EnvironmentIdentity />

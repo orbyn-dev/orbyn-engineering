@@ -52,9 +52,12 @@ describe("what sits under the floating title bar", () => {
 });
 
 describe("the Windows bar", () => {
-  it("is 32px, with the settings search and page headers following it", () => {
+  it("is a 40px row of its own, with the page and the sidebar below it", () => {
     const css = readFileSync(join(process.cwd(), "src/styles/windowFrame.css"), "utf8");
-    expect(css).toMatch(/:root\[data-window-frame="windows"\]\s*\{[^}]*--titlebar-h:\s*32px;[^}]*--topbar-h:\s*32px;/);
+    expect(css).toMatch(/:root\[data-window-frame="windows"\]\s*\{[^}]*--titlebar-h:\s*40px;[^}]*--topbar-h:\s*44px;/);
+    expect(css).toMatch(/\.shell\[data-nav\]:not\(\[data-layout="phone"\]\)\s*\{[^}]*padding-top:\s*var\(--titlebar-h\);/);
+    // The page starts below the bar, so it makes no room for it a second time.
+    expect(css).toMatch(/> \.main\s*\{[^}]*--titlebar-h:\s*0px;[^}]*--bar-end-w:\s*0px;[^}]*--bar-lead:\s*0px;/);
     expect(css).toMatch(/\.window-control:focus-visible[^}]*outline-offset:\s*-2px/);
   });
 });
@@ -98,7 +101,7 @@ describe("the right panel overlay, bounds, and reading drawer", () => {
     expect(panels).toMatch(/border-top-left-radius:\s*var\(--radius-lg\);[^}]*overflow:\s*clip;/);
   });
 
-  it("aligns the panel strip at 44px and Windows 32px, adds the end divider, and scopes titlebar clearances", () => {
+  it("aligns the panel strip at 44px, adds the end divider, and scopes titlebar clearances", () => {
     const stripCss = stripped(readFileSync(join(process.cwd(), "src/styles/panelStrip.css"), "utf8"));
     const panels = stripped(readFileSync(join(process.cwd(), "src/styles/thread-panels.css"), "utf8"));
     const strip = stripCss.match(/\.ctx-strip\s*\{([^}]*)\}/)?.[1] ?? "";
