@@ -96,27 +96,18 @@ export function CrewHome({
   const projectIdsKey = useMemo(() => projects.map((project) => project.id).join(","), [projects]);
 
   useEffect(() => {
-    const abort = new AbortController();
-    void hydrateGlobal(abort.signal);
-    return () => abort.abort();
-  }, [hydrateGlobal]);
-
-  useEffect(() => {
     const ids = projectIdsKey ? projectIdsKey.split(",") : [];
-    if (ids.length === 0) return;
     const abort = new AbortController();
-    for (const id of ids) {
-      void hydrateProject(id, abort.signal);
-    }
+    void (async () => {
+      // Every project profile derives its roles from the global defaults, so the global
+      // settings must settle first. One pass hydrates each project once, the selected one
+      // included; asking for it again raced the profile already stored for it.
+      await hydrateGlobal(abort.signal);
+      if (abort.signal.aborted) return;
+      await Promise.all(ids.map((id) => hydrateProject(id, abort.signal)));
+    })();
     return () => abort.abort();
-  }, [projectIdsKey, hydrateProject]);
-
-  useEffect(() => {
-    if (!selectedProjectId) return;
-    const abort = new AbortController();
-    void hydrateProject(selectedProjectId, abort.signal);
-    return () => abort.abort();
-  }, [selectedProjectId, hydrateProject]);
+  }, [projectIdsKey, hydrateGlobal, hydrateProject]);
 
   const flowCrews = useFlowCrews();
   const [bgData, setBgData] = useState<BackgroundRead | null>(null);

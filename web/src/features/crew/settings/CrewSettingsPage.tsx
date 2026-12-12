@@ -140,27 +140,17 @@ export function CrewSettingsPage() {
   const projectIdsKey = useMemo(() => projectsList.map((project) => project.id).join(","), [projectsList]);
 
   useEffect(() => {
-    const abort = new AbortController();
-    void hydrateGlobal(abort.signal);
-    return () => abort.abort();
-  }, [hydrateGlobal]);
-
-  useEffect(() => {
     const ids = projectIdsKey ? projectIdsKey.split(",") : [];
-    if (ids.length === 0) return;
     const abort = new AbortController();
-    for (const id of ids) {
-      void hydrateProject(id, abort.signal);
-    }
+    void (async () => {
+      // The global defaults are the fallback every project profile derives from; settling
+      // them first keeps a project from hydrating against stale roles.
+      await hydrateGlobal(abort.signal);
+      if (abort.signal.aborted) return;
+      await Promise.all(ids.map((id) => hydrateProject(id, abort.signal)));
+    })();
     return () => abort.abort();
-  }, [projectIdsKey, hydrateProject]);
-
-  useEffect(() => {
-    if (!selectedProjectId) return;
-    const abort = new AbortController();
-    void hydrateProject(selectedProjectId, abort.signal);
-    return () => abort.abort();
-  }, [selectedProjectId, hydrateProject]);
+  }, [projectIdsKey, hydrateGlobal, hydrateProject]);
 
   const providerChoices = useMemo(() => {
     const set = new Set<string>(CREW_PROVIDERS);
