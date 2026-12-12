@@ -76,11 +76,16 @@ impl RunManager {
         // refused — is judged by the lead's work; a turn the person started still fails as "No reply", because the person is
         // talking to it directly (docs/engine-run-contract.md rule 3).
         // A slash command expands into work of its own or answers locally.
+        let is_team_channel_parent = self
+            .crew
+            .get()
+            .and_then(std::sync::Weak::upgrade)
+            .is_some_and(|core| core.is_crew_channel_parent_thread(thread));
         let judged_by_work = thread
             .lifecycle
             .as_ref()
             .is_some_and(|l| l.relation.as_deref() == Some("subagent"))
-            || (self.store.is_crew_thread(&thread.id).unwrap_or(true)
+            || ((self.store.is_crew_thread(&thread.id).unwrap_or(true) || is_team_channel_parent)
                 && self.store.run_is_crew_note(&scope.run_id).unwrap_or(true));
         let expects_reply = RunKind::parse(&message.0) == RunKind::Turn
             && !message.0.trim_start().starts_with('/')
@@ -382,6 +387,7 @@ impl RunManager {
         }
         let is_compact = sent_kind == RunKind::Compact;
         let codex_resumed = driver.family() == "codex" && resume.is_some();
+        let driver_mode = self.coordinator_driver_mode(thread, driver.as_ref(), scope.mode);
         let spec = RunSpec {
             run_id: scope.run_id.clone(),
             thread_id: thread.id.clone(),
@@ -392,7 +398,7 @@ impl RunManager {
             prompt: format!("{context}\n\n{sent_prompt}"),
             context,
             kind: sent_kind,
-            mode: scope.mode,
+            mode: driver_mode,
             user_prompt: sent_prompt,
             model: chosen.model.clone(),
             effort: chosen.effort.clone(),

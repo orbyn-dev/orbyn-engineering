@@ -291,7 +291,10 @@ pub struct Core {
     /// Crew Preview: serialises draining queued channel bot sessions per project.
     pub(crate) crew_drain_lock: tokio::sync::Mutex<()>,
     /// Crew Preview: tracks active and reusable persistent child threads for channel bots.
-    pub(crate) crew_channel_runs: std::sync::Mutex<crate::crew::channel_runner::ChannelRunRegistry>,
+    pub(crate) crew_channel_runs:
+        Arc<std::sync::Mutex<crate::crew::channel_runner::ChannelRunRegistry>>,
+    /// Crew Preview: serialises persisting `ChannelWakeCoordinator` snapshots to SQLite.
+    pub(crate) crew_wake_persist_lock: Arc<std::sync::Mutex<()>>,
     /// Engine API keys, kept in the OS keychain only (`credentials`).
     pub(crate) credentials: crate::credentials::Credentials,
     /// Personal-library environment-set values, kept in the OS keychain only, in their own service (`credentials::env_sets`).
@@ -426,6 +429,35 @@ impl Core {
             crew_bot_drain.clone(),
         ));
         crew_channels.rehydrate_persisted_queues(&store);
+        let crew_channel_runs = Arc::new(std::sync::Mutex::new(
+            crate::crew::channel_runner::ChannelRunRegistry::load(&store),
+        ));
+        let crew_wake_persist_lock = Arc::new(std::sync::Mutex::new(()));
+        {
+            let stop_runs = Arc::clone(&crew_channel_runs);
+            let stop_persist = Arc::clone(&crew_wake_persist_lock);
+            let stop_store = Arc::clone(&store);
+            crew_channels.set_on_stop_all(Arc::new(move |thread_id| {
+                let changed = {
+                    let mut reg = stop_runs
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    reg.wake.clear_thread(thread_id)
+                };
+                if changed {
+                    let _persist = stop_persist
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let snapshot = {
+                        let reg = stop_runs
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        reg.wake.snapshot()
+                    };
+                    crate::crew::channel_wake::save_wake_snapshot(&stop_store, &snapshot);
+                }
+            }));
+        }
         let core = Self {
             config,
             timings,
@@ -508,7 +540,8 @@ impl Core {
             crew_bot_drain,
             crew_channels,
             crew_drain_lock: tokio::sync::Mutex::new(()),
-            crew_channel_runs: std::sync::Mutex::new(Default::default()),
+            crew_channel_runs,
+            crew_wake_persist_lock,
             credentials: Self::system_credentials(),
             env_sets: Self::issue_env_sets(),
             _lock: lock,

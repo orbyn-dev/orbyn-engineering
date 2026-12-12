@@ -12,7 +12,7 @@
 //!   surfaced only via per-thread `DelegatedBotSummary` records + SSE broadcasts.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use orbyn_contracts::{
     BotDrainSnapshot, BotQueueItem, BotSessionState, BotToolCallKind, BotToolCallSummary,
@@ -414,11 +414,14 @@ fn is_builder_writer(cfg: &CrewBotConfig) -> bool {
     cfg.role == CrewBotRole::Builder || cfg.worktree_isolated
 }
 
+type StopAllHook = Arc<dyn Fn(&str) + Send + Sync>;
+
 /// Owner of Region B (`ThreadChannelState`), deterministic-first routing, and `IndependentReviewGate`.
 pub struct ThreadChannelService {
     threads: Mutex<HashMap<String, ThreadChannelRecord>>,
     scheduler: Arc<BotDrainScheduler>,
     events: broadcast::Sender<ThreadChannelEvent>,
+    on_stop_all: OnceLock<StopAllHook>,
 }
 
 impl ThreadChannelService {
@@ -428,7 +431,14 @@ impl ThreadChannelService {
             threads: Mutex::new(HashMap::new()),
             scheduler,
             events,
+            on_stop_all: OnceLock::new(),
         }
+    }
+
+    /// Registers a callback fired whenever [`Self::stop_all`] stops a thread (used by `Core` to
+    /// clear pending Chief-of-Staff auto-wake batches for that thread).
+    pub(crate) fn set_on_stop_all(&self, hook: StopAllHook) {
+        let _ = self.on_stop_all.set(hook);
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<ThreadChannelEvent> {
@@ -1640,6 +1650,36 @@ impl ThreadChannelService {
         origin: DelegationOrigin,
         batch_run_id: Option<String>,
     ) -> Result<(String, BotDrainSnapshot, Vec<DelegatedBotSummary>)> {
+        let task_id = format!("task-{}", new_id());
+        self.dispatch_bot_delegation_with_id(
+            task_id,
+            thread_id,
+            profile,
+            cfg,
+            prompt,
+            owned_paths,
+            depth,
+            origin,
+            batch_run_id,
+        )
+    }
+
+    /// Enqueues a bot delegation using a caller-generated `task_id` so callers such as
+    /// `crew_delegate_tool` can register the task in `ChannelWakeCoordinator` before the task
+    /// becomes visible to `BotDrainScheduler`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn dispatch_bot_delegation_with_id(
+        &self,
+        task_id: String,
+        thread_id: &str,
+        profile: &ProjectCrewProfile,
+        cfg: &CrewBotConfig,
+        prompt: &str,
+        owned_paths: Vec<String>,
+        depth: u8,
+        origin: DelegationOrigin,
+        batch_run_id: Option<String>,
+    ) -> Result<(String, BotDrainSnapshot, Vec<DelegatedBotSummary>)> {
         if depth > CREW_MAX_DEPTH {
             return Err(CoreError::Invalid(format!(
                 "StrictDepthOne: cannot dispatch delegation at depth {depth} (max_depth = {CREW_MAX_DEPTH})"
@@ -1654,9 +1694,7 @@ impl ThreadChannelService {
             )));
         }
 
-        let task_id = format!("task-{}", new_id());
-        let is_writer =
-            cfg.worktree_isolated || (cfg.role == CrewBotRole::Builder && !owned_paths.is_empty());
+        let is_writer = cfg.worktree_isolated || !owned_paths.is_empty();
 
         let (state, snap, sorted_bots) = {
             let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
@@ -1936,6 +1974,9 @@ impl ThreadChannelService {
             rec.sorted_bots()
         };
         self.emit(thread_id, ThreadChannelState::Idle, bots);
+        if let Some(hook) = self.on_stop_all.get() {
+            hook(thread_id);
+        }
         ThreadChannelState::Idle
     }
 
@@ -2897,6 +2938,71 @@ mod tests {
             sched.snapshot("th-reply", "builder").unwrap().state,
             BotSessionState::Queued
         );
+    }
+
+    #[test]
+    fn non_isolated_bots_with_owned_paths_are_marked_writers_for_single_write_lease() {
+        let sched = Arc::new(BotDrainScheduler::new());
+        let svc = ThreadChannelService::new(Arc::clone(&sched));
+        let mut profile = ready_profile();
+        let tester = CrewBotConfig {
+            id: "tester".to_owned(),
+            name: "Tester".to_owned(),
+            role: CrewBotRole::Tester,
+            face_shape: BotFaceShape::Diamond,
+            face_color: "#F59E0B".to_owned(),
+            provider: "claude".to_owned(),
+            model: "default".to_owned(),
+            effort: BotEffort::Medium,
+            worktree_isolated: false,
+            enabled: true,
+        };
+        let custom = CrewBotConfig {
+            id: "custom".to_owned(),
+            name: "Custom".to_owned(),
+            role: CrewBotRole::Custom,
+            face_shape: BotFaceShape::Pill,
+            face_color: "#EC4899".to_owned(),
+            provider: "claude".to_owned(),
+            model: "default".to_owned(),
+            effort: BotEffort::Medium,
+            worktree_isolated: false,
+            enabled: true,
+        };
+        profile.roster.push(tester.clone());
+        profile.roster.push(custom.clone());
+
+        svc.dispatch_bot_delegation(
+            "th-lease",
+            &profile,
+            &tester,
+            "add tests",
+            vec!["crates/orbyn-core/src/**".to_owned()],
+            0,
+        )
+        .unwrap();
+        let tester_items = sched.queued_items("th-lease", "tester");
+        assert!(tester_items[0].is_writer);
+
+        sched.try_acquire("th-lease", "tester", 4).unwrap();
+        sched.grant_execution("th-lease", "tester").unwrap();
+
+        // Non-isolated custom bot with overlapping owned_paths must also be marked is_writer = true
+        // and blocked by SingleWriteLease against the active tester bot.
+        svc.dispatch_bot_delegation(
+            "th-lease",
+            &profile,
+            &custom,
+            "refactor crew",
+            vec!["crates/orbyn-core/src/crew/**".to_owned()],
+            0,
+        )
+        .unwrap();
+        let custom_items = sched.queued_items("th-lease", "custom");
+        assert!(custom_items[0].is_writer);
+        sched.try_acquire("th-lease", "custom", 4).unwrap();
+        let err = sched.grant_execution("th-lease", "custom").unwrap_err();
+        assert!(err.to_string().contains("SingleWriteLease"), "{err}");
     }
 
     #[test]

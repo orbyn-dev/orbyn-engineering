@@ -232,11 +232,11 @@ impl McpService {
             "tools/list" => {
                 let mut tools = tool_list(binding.permission_prompt, self.devices_available());
                 if self.crew_enabled() {
-                    let include_legacy_route =
-                        !self.host.get().and_then(Weak::upgrade).is_some_and(|core| {
-                            core.should_hide_legacy_crew_route(&binding.scope.thread_id)
-                        });
-                    tools.extend(crate::crew::tool_specs_for_thread(include_legacy_route));
+                    if let Some(core) = self.host.get().and_then(Weak::upgrade) {
+                        tools.extend(core.crew_tool_specs_for_thread(&binding.scope.thread_id));
+                    } else {
+                        tools.extend(crate::crew::tool_specs_for_thread(true));
+                    }
                 }
                 if self.code_mode_enabled(&binding.scope.engine) {
                     tools.extend(code::specs());
@@ -772,5 +772,135 @@ mod tests {
         assert_eq!(action.action, "desktop.click");
         assert_eq!(action.target, "@s1:e2");
         assert!(computer_action("computer_unknown", &json!({})).is_none());
+    }
+
+    #[tokio::test]
+    async fn mcp_tools_list_hides_legacy_crew_tools_on_channel_bots_and_hides_delegate_at_depth_one()
+     {
+        use crate::CoreConfig;
+        use crate::crew::channel_runner::ActiveChannelBotRun;
+        use crate::store::NewProject;
+        use crate::testing::TempDir;
+        use orbyn_contracts::{CrewBotRole, DelegationOrigin, PermissionMode};
+
+        let dir = TempDir::new();
+        let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+        config.engines.lookup_latest = false;
+        config.engines.claude_program = "orbyn-test-no-such-claude".into();
+        config.engines.codex_program = "orbyn-test-no-such-codex".into();
+        config.engines.known_engine_ids = Some(Vec::new());
+        config.crew_preview = true;
+        let core = Arc::new(Core::open(config).unwrap());
+        let project = core
+            .store
+            .add_project(NewProject {
+                path: "/project",
+                name: "project",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+
+        {
+            let mut reg = core
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            reg.active_by_child.insert(
+                "bot-depth-0".to_owned(),
+                ActiveChannelBotRun {
+                    parent_thread_id: "parent-1".to_owned(),
+                    project_id: project.id.clone(),
+                    bot_id: "build".to_owned(),
+                    bot_name: "Builder".to_owned(),
+                    role: CrewBotRole::Builder,
+                    worktree_isolated: false,
+                    task_id: "task-0".to_owned(),
+                    depth: 0,
+                    origin: DelegationOrigin::ChiefOfStaff,
+                    batch_run_id: Some("run-p".to_owned()),
+                    caller_thread_id: None,
+                    worktree: None,
+                    owned_paths: Vec::new(),
+                    waiting_approval: false,
+                    turn_budget: 20,
+                    turns_used: 0,
+                    step_count: 0,
+                    turn_budget_hit: false,
+                },
+            );
+            reg.active_by_child.insert(
+                "bot-depth-1".to_owned(),
+                ActiveChannelBotRun {
+                    parent_thread_id: "parent-1".to_owned(),
+                    project_id: project.id.clone(),
+                    bot_id: "research".to_owned(),
+                    bot_name: "Researcher".to_owned(),
+                    role: CrewBotRole::Researcher,
+                    worktree_isolated: false,
+                    task_id: "task-1".to_owned(),
+                    depth: 1,
+                    origin: DelegationOrigin::Bot {
+                        bot_id: "build".to_owned(),
+                    },
+                    batch_run_id: Some("run-b".to_owned()),
+                    caller_thread_id: Some("bot-depth-0".to_owned()),
+                    worktree: None,
+                    owned_paths: Vec::new(),
+                    waiting_approval: false,
+                    turn_budget: 20,
+                    turns_used: 0,
+                    step_count: 0,
+                    turn_budget_hit: false,
+                },
+            );
+        }
+
+        let list_crew_tools = |thread_id: &str| {
+            let core = Arc::clone(&core);
+            let project_id = project.id.clone();
+            let thread_id = thread_id.to_owned();
+            async move {
+                let token = core
+                    .mcp
+                    .register(McpBinding {
+                        scope: RunScope {
+                            run_id: "run-1".into(),
+                            thread_id,
+                            project_id,
+                            engine: "claude".into(),
+                            family: "claude".into(),
+                            write_scope: None,
+                            mode: PermissionMode::FullAccess,
+                        },
+                        permission_prompt: false,
+                        skills: Vec::new(),
+                    })
+                    .unwrap();
+                let resp = core
+                    .mcp
+                    .handle(
+                        &token,
+                        &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }),
+                    )
+                    .await
+                    .unwrap()
+                    .unwrap();
+                resp["result"]["tools"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter_map(|t| t["name"].as_str())
+                    .filter(|name| name.starts_with("crew_"))
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            }
+        };
+
+        assert_eq!(list_crew_tools("bot-depth-0").await, vec!["crew_delegate"]);
+        assert!(list_crew_tools("bot-depth-1").await.is_empty());
+
+        core.runs.shutdown().await;
     }
 }

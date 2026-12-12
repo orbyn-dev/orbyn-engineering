@@ -12,6 +12,7 @@ use crate::error::{CoreError, Result};
 
 const GLOBAL_SETTINGS_KEY: &str = "crew_global_settings";
 const PROJECT_PROFILE_KEY: &str = "crew_profile";
+const CHANNEL_WAKE_STATE_KEY: &str = "crew_channel_wake_state";
 
 fn audit_source_for(actor: &str) -> &'static str {
     if actor.starts_with("system:") {
@@ -290,5 +291,24 @@ impl Store {
         )?;
         let rows = stmt.query_map(params![parent_thread_id, expected_title], |row| row.get(0))?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Reads the persisted Chief-of-Staff channel wake coordinator JSON snapshot, if any.
+    pub fn crew_channel_wake_state(&self) -> Result<Option<String>> {
+        self.setting(CHANNEL_WAKE_STATE_KEY)
+    }
+
+    /// Persists or clears (`None`) the Chief-of-Staff channel wake coordinator JSON snapshot.
+    pub fn save_crew_channel_wake_state(&self, encoded: Option<&str>) -> Result<()> {
+        match encoded {
+            Some(value) => self.set_setting(CHANNEL_WAKE_STATE_KEY, value),
+            None => self.commit(|tx, _| {
+                tx.execute(
+                    "DELETE FROM settings WHERE key = ?1",
+                    [CHANNEL_WAKE_STATE_KEY],
+                )?;
+                Ok(())
+            }),
+        }
     }
 }

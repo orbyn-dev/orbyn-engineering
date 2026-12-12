@@ -224,6 +224,7 @@ impl RunManager {
             &descriptor.capabilities.permission_modes,
             saved,
         );
+        let driver_mode = self.coordinator_driver_mode(&thread, driver.as_ref(), mode);
         let scope = RunScope {
             run_id: format!("warm-{}", new_id()),
             thread_id: thread.id.clone(),
@@ -259,7 +260,7 @@ impl RunManager {
             user_prompt: String::new(),
             context: String::new(),
             kind: RunKind::Turn,
-            mode,
+            mode: driver_mode,
             model: chosen.model,
             effort: chosen.effort,
             options: chosen.options,
@@ -334,6 +335,48 @@ impl RunManager {
         Ok(())
     }
 
+    /// Resolves the [`PermissionMode`] sent to the engine driver for a turn.
+    ///
+    /// On a Ready Team-mode Chief-of-Staff parent thread with an enabled specialist writer bot,
+    /// drivers whose native `FullAccess` skips Orbyn's approval gate (`codex` -> `approvalPolicy: "never"`,
+    /// `fx` -> `--full-access`) are capped to `Auto` (or `Supervised` if `Auto` is not offered) so
+    /// file mutations and subagent calls still traverse `ApprovalGate`. Meanwhile `RunScope.mode`
+    /// stays at the thread's effective mode so allowed coordinator reads/commands and small edits
+    /// (`<= 2` files) continue without unnecessary prompts.
+    pub(super) fn coordinator_driver_mode(
+        &self,
+        thread: &Thread,
+        driver: &dyn EngineDriver,
+        scope_mode: PermissionMode,
+    ) -> PermissionMode {
+        if scope_mode != PermissionMode::FullAccess {
+            return scope_mode;
+        }
+        let descriptor = driver.descriptor();
+        let driver_bypasses_gate_in_full_access =
+            driver.family() == "codex" || descriptor.id == "fx";
+        if !driver_bypasses_gate_in_full_access {
+            return scope_mode;
+        }
+        let enforces_coordinator = self
+            .crew
+            .get()
+            .and_then(std::sync::Weak::upgrade)
+            .is_some_and(|core| core.chief_of_staff_writer_bots(thread).is_some());
+        if !enforces_coordinator {
+            return scope_mode;
+        }
+        if descriptor
+            .capabilities
+            .permission_modes
+            .contains(&PermissionMode::Auto)
+        {
+            PermissionMode::Auto
+        } else {
+            PermissionMode::Supervised
+        }
+    }
+
     /// A limit the engine signalled, or one its failure text names.
     fn limit_of(&self, run_id: &str, message: &str) -> Option<Option<i64>> {
         let signalled = self.limit_signals().remove(run_id);
@@ -360,5 +403,241 @@ impl RunManager {
         if let Err(error) = self.store.stop_on_limit(thread_id, &stop) {
             tracing::warn!(%error, "could not record a limit stop");
         }
+    }
+}
+
+#[cfg(test)]
+mod coordinator_mode_tests {
+    use std::sync::Arc;
+
+    use async_trait::async_trait;
+    use orbyn_contracts::{
+        AuthState, BotEffort, BotFaceShape, CrewBotConfig, CrewBotRole, CrewThreadMode,
+        EngineCapabilities, EngineTier, PermissionMode, ProjectCrewProfile,
+        ProjectCrewProfileState,
+    };
+    use tokio::sync::mpsc;
+
+    use crate::CoreConfig;
+    use crate::agents::driver::{
+        EngineDescriptor, EngineDriver, EngineEvent, EngineProbe, ModelCatalog, RunHandle, RunSpec,
+    };
+    use crate::app::Core;
+    use crate::error::{CoreError, Result as CoreResult};
+    use crate::store::{NewProject, NewThread};
+    use crate::testing::TempDir;
+
+    struct ModeStubDriver {
+        id: &'static str,
+        family: &'static str,
+        modes: Vec<PermissionMode>,
+    }
+
+    #[async_trait]
+    impl EngineDriver for ModeStubDriver {
+        fn descriptor(&self) -> EngineDescriptor {
+            EngineDescriptor {
+                id: self.id.into(),
+                name: self.id.into(),
+                tier: EngineTier::Native,
+                capabilities: EngineCapabilities {
+                    streaming: true,
+                    approvals: true,
+                    resume: true,
+                    mcp: true,
+                    sandbox: true,
+                    managed: true,
+                    skill_delivery: Vec::new(),
+                    goal_control: false,
+                    decline_feedback: false,
+                    permission_modes: self.modes.clone(),
+                },
+            }
+        }
+
+        fn family(&self) -> String {
+            self.family.to_owned()
+        }
+
+        async fn probe(&self) -> EngineProbe {
+            EngineProbe {
+                path: std::env::current_exe().ok(),
+                version: Some("1.0.0".into()),
+                auth: Some(AuthState::NotApplicable),
+                ..EngineProbe::default()
+            }
+        }
+
+        async fn models(&self) -> CoreResult<Option<ModelCatalog>> {
+            Ok(Some(ModelCatalog::engine(Vec::new())))
+        }
+
+        async fn start_run(
+            &self,
+            _: RunSpec,
+            _: mpsc::Sender<EngineEvent>,
+        ) -> CoreResult<RunHandle> {
+            Err(CoreError::Invalid("stub".into()))
+        }
+    }
+
+    #[tokio::test]
+    async fn coordinator_driver_mode_caps_codex_and_fx_only_in_ready_team_mode_with_writer_bot() {
+        let dir = TempDir::new();
+        let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+        config.engines.lookup_latest = false;
+        config.engines.claude_program = "orbyn-test-no-such-claude".into();
+        config.engines.codex_program = "orbyn-test-no-such-codex".into();
+        config.engines.known_engine_ids = Some(Vec::new());
+        config.crew_preview = true;
+        let core = Arc::new(Core::open(config).unwrap());
+        core.runs.ensure_crew_bound(&core);
+
+        let project = core
+            .store
+            .add_project(NewProject {
+                path: "/project",
+                name: "project",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        let parent = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "chief".into(),
+                engine: "codex".into(),
+                model: None,
+                cwd: "/project".into(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+        let child = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "Crew @build".into(),
+                engine: "codex".into(),
+                model: None,
+                cwd: "/project".into(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: Some(parent.id.clone()),
+                relation: Some("subagent".into()),
+                scratch: false,
+            })
+            .unwrap();
+
+        let codex = ModeStubDriver {
+            id: "codex",
+            family: "codex",
+            modes: PermissionMode::ALL.to_vec(),
+        };
+        let fx = ModeStubDriver {
+            id: "fx",
+            family: "acp",
+            modes: vec![
+                PermissionMode::Supervised,
+                PermissionMode::Auto,
+                PermissionMode::FullAccess,
+            ],
+        };
+        let claude = ModeStubDriver {
+            id: "claude",
+            family: "claude",
+            modes: PermissionMode::ALL.to_vec(),
+        };
+
+        // 1. Unconfigured profile keeps FullAccess for Codex.
+        assert_eq!(
+            core.runs
+                .coordinator_driver_mode(&parent, &codex, PermissionMode::FullAccess),
+            PermissionMode::FullAccess
+        );
+
+        // 2. Ready Team mode + enabled Builder caps Codex & fx to Auto so actions stay gated,
+        //    while leaving Claude and subagent child threads at FullAccess.
+        let mut profile = ProjectCrewProfile {
+            project_id: project.id.clone(),
+            state: ProjectCrewProfileState::Ready,
+            stale_reasons: Vec::new(),
+            default_thread_mode: Some(CrewThreadMode::Team),
+            max_parallel_bots: 2,
+            turn_budget: 20,
+            cleanup_worktrees: true,
+            max_depth: 1,
+            checks: Vec::new(),
+            detected_stack: Vec::new(),
+            roster: vec![CrewBotConfig {
+                id: "build".into(),
+                name: "Builder".into(),
+                role: CrewBotRole::Builder,
+                face_shape: BotFaceShape::Squircle,
+                face_color: "#4F8EF7".into(),
+                provider: "codex".into(),
+                model: "default".into(),
+                effort: BotEffort::High,
+                worktree_isolated: true,
+                enabled: true,
+            }],
+            updated_at: None,
+        };
+        core.store
+            .save_project_crew_profile(&profile, "test")
+            .unwrap();
+
+        assert_eq!(
+            core.runs
+                .coordinator_driver_mode(&parent, &codex, PermissionMode::FullAccess),
+            PermissionMode::Auto
+        );
+        assert_eq!(
+            core.runs
+                .coordinator_driver_mode(&parent, &fx, PermissionMode::FullAccess),
+            PermissionMode::Auto
+        );
+        assert_eq!(
+            core.runs
+                .coordinator_driver_mode(&parent, &claude, PermissionMode::FullAccess),
+            PermissionMode::FullAccess
+        );
+        assert_eq!(
+            core.runs
+                .coordinator_driver_mode(&child, &codex, PermissionMode::FullAccess),
+            PermissionMode::FullAccess
+        );
+
+        // 3. No-Builder fallback keeps FullAccess.
+        profile.roster[0].role = CrewBotRole::Reviewer;
+        profile.roster[0].worktree_isolated = false;
+        core.store
+            .save_project_crew_profile(&profile, "test")
+            .unwrap();
+        assert_eq!(
+            core.runs
+                .coordinator_driver_mode(&parent, &codex, PermissionMode::FullAccess),
+            PermissionMode::FullAccess
+        );
+
+        // 4. Solo mode keeps FullAccess even with Builder enabled.
+        profile.roster[0].role = CrewBotRole::Builder;
+        profile.roster[0].worktree_isolated = true;
+        profile.default_thread_mode = Some(CrewThreadMode::Solo);
+        core.store
+            .save_project_crew_profile(&profile, "test")
+            .unwrap();
+        assert_eq!(
+            core.runs
+                .coordinator_driver_mode(&parent, &codex, PermissionMode::FullAccess),
+            PermissionMode::FullAccess
+        );
+
+        core.runs.shutdown().await;
     }
 }
