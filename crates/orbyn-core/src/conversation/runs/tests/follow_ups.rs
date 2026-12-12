@@ -70,6 +70,7 @@ async fn a_follow_up_fires_once_for_each_run_that_ends_and_not_for_old_ones() {
     f.core.run_due_tasks().await;
     f.core.run_due_tasks().await;
     assert_eq!(threads(&f.core), 2, "once, however often the clock ticks");
+    f.core.runs.shutdown().await;
 }
 
 #[tokio::test]
