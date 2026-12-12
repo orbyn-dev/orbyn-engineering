@@ -385,6 +385,7 @@ async fn live_channel_bots_are_listed_and_cancelled_when_closing_a_lead() {
                 bot_id: "build".into(),
                 bot_name: "Builder".into(),
                 role: wire::CrewBotRole::Builder,
+                worktree_isolated: false,
                 task_id: "task-chan-1".into(),
                 depth: 0,
                 origin: wire::DelegationOrigin::ChiefOfStaff,
@@ -392,6 +393,10 @@ async fn live_channel_bots_are_listed_and_cancelled_when_closing_a_lead() {
                 worktree: None,
                 owned_paths: Vec::new(),
                 waiting_approval: false,
+                turn_budget: 20,
+                turns_used: 0,
+                step_count: 0,
+                turn_budget_hit: false,
             },
         );
         reg.wake
@@ -404,6 +409,7 @@ async fn live_channel_bots_are_listed_and_cancelled_when_closing_a_lead() {
                 bot_id: "review".into(),
                 bot_name: "Reviewer".into(),
                 role: wire::CrewBotRole::Reviewer,
+                worktree_isolated: false,
                 task_id: "task-other-1".into(),
                 depth: 0,
                 origin: wire::DelegationOrigin::ChiefOfStaff,
@@ -411,6 +417,10 @@ async fn live_channel_bots_are_listed_and_cancelled_when_closing_a_lead() {
                 worktree: None,
                 owned_paths: Vec::new(),
                 waiting_approval: false,
+                turn_budget: 20,
+                turns_used: 0,
+                step_count: 0,
+                turn_budget_hit: false,
             },
         );
     }
