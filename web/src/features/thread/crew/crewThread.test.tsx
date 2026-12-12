@@ -81,14 +81,16 @@ const SAMPLE_BOTS: DelegatedBotSummary[] = [
 
 describe("Chief-of-Staff thread Crew components", () => {
   afterEach(() => {
+    crewFeature.useBotSessionFocus.getState().clear();
+    useWorkspace.setState({ threads: {} });
     clearInitialThreadModes();
     vi.restoreAllMocks();
   });
-  it("ThreadBotStrip renders active bots, selected ring, and toggles drawer selection", async () => {
+  it("ThreadBotStrip filters out chief, renders active bots, selected ring, and toggles drawer selection", async () => {
     const user = userEvent.setup();
     const onSelectBot = vi.fn();
 
-    render(
+    const { rerender } = render(
       <ThreadBotStrip
         bots={SAMPLE_BOTS}
         selectedBotId="build"
@@ -97,6 +99,7 @@ describe("Chief-of-Staff thread Crew components", () => {
     );
 
     const group = screen.getByRole("group", { name: "Active bots" });
+    expect(within(group).queryByRole("button", { name: /Chief of Staff/ })).toBeNull();
     const builderBtn = within(group).getByRole("button", { name: /Builder · Building app/ });
     expect(builderBtn).toHaveAttribute("aria-pressed", "true");
     expect(builderBtn.className).toContain("is-selected");
@@ -107,6 +110,16 @@ describe("Chief-of-Staff thread Crew components", () => {
     const reviewerBtn = within(group).getByRole("button", { name: /Reviewer · Waiting on you/ });
     await user.click(reviewerBtn);
     expect(onSelectBot).toHaveBeenCalledWith("review");
+
+    // When only chief is present, ThreadBotStrip renders nothing.
+    rerender(
+      <ThreadBotStrip
+        bots={[SAMPLE_BOTS[0]!]}
+        selectedBotId={null}
+        onSelectBot={onSelectBot}
+      />,
+    );
+    expect(screen.queryByRole("group", { name: "Active bots" })).toBeNull();
   });
 
   it("ThreadDelegationCard shows delegated rows with worktree pill and opens drawer on click", async () => {
@@ -804,6 +817,99 @@ describe("Chief-of-Staff thread Crew components", () => {
     await user.click(within(doneCard).getByRole("button", { name: /Open session/ }));
     expect(useUi.getState().panelOpen).toBe(true);
     expect(useUi.getState().panelTab).toBe(botTabId("build"));
+    expect(crewFeature.useBotSessionFocus.getState().focused).toMatchObject({
+      id: "build",
+      label: "Builder",
+      workerThreadId: "child-1",
+    });
+  });
+
+  it("useThreadBotPanelTabs keeps last-known bot mounted during transient refreshes, matches worker_thread_id, and falls back to persisted subagents", () => {
+    useConnection.setState({ crewPreview: true });
+    useUi.getState().setLayoutKey(DRAFT_LAYOUT);
+    useUi.setState({
+      layouts: {},
+      panelOpen: true,
+      panelTab: botTabId("build"),
+      panelTabOrder: [...RIGHT_TAB_IDS, botTabId("build")],
+      panelTabsClosed: [...RIGHT_TAB_IDS],
+    });
+    const parentThread: Thread = {
+      id: "t-1",
+      project_id: "proj-1",
+      title: "Lead thread",
+      engine: "claude",
+      model: "sonnet-4-6",
+      cwd: "/repo",
+      worktree: null,
+      skill_profile: null,
+      scratch: false,
+      created_at: "2026-12-08T00:00:00Z",
+      updated_at: "2026-12-08T00:00:00Z",
+      active_run: null,
+      last_run_state: null,
+    };
+    const buildWithWorker: DelegatedBotSummary = {
+      ...SAMPLE_BOTS[1]!,
+      worker_thread_id: "worker-build-uuid",
+    };
+
+    const { result, rerender, unmount } = renderHook(
+      ({ threadId, bots }: { threadId: string; bots: readonly DelegatedBotSummary[] }) =>
+        useThreadBotPanelTabs({
+          threadId,
+          thread: { ...parentThread, id: threadId },
+          bots,
+          onRefreshThread: async () => undefined,
+        }),
+      { initialProps: { threadId: "t-1", bots: [buildWithWorker] as readonly DelegatedBotSummary[] } },
+    );
+
+    // Matches by worker_thread_id too (legacy/persisted UUID tab opens cleanly with real bot name).
+    expect(result.current.botTabMeta("worker-build-uuid")?.label).toBe("Builder");
+
+    // Transient empty `bots` refresh on the SAME thread keeps BotSessionPanel mounted (no skeleton flash!).
+    rerender({ threadId: "t-1", bots: [] });
+    const panelView = render(<>{result.current.renderBotTab("build")}</>);
+    expect(screen.getByRole("region", { name: "Builder bot session" })).toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "Loading bot session" })).toBeNull();
+    panelView.unmount();
+
+    // Switching to another thread clears cached snapshot so thread A's bot never leaks into thread B.
+    rerender({ threadId: "t-2", bots: [] });
+    const otherView = render(<>{result.current.renderBotTab("build")}</>);
+    expect(screen.getByRole("status", { name: "Loading bot session" })).toBeInTheDocument();
+    otherView.unmount();
+
+    // Persisted Crew @review subagent in workspace opens immediately even when `bots` is empty.
+    useWorkspace.setState({
+      threads: {
+        "worker-rev-1": {
+          ...parentThread,
+          id: "worker-rev-1",
+          title: "Crew @review",
+          last_run_state: "completed",
+          lifecycle: {
+            pinned_at: null,
+            archived_at: null,
+            settled_at: null,
+            snoozed_until: null,
+            unread: false,
+            auto_settle: null,
+            position: 0,
+            parent_thread_id: "t-2",
+            relation: "subagent",
+            permission_mode: "supervised",
+          },
+        },
+      },
+    });
+    rerender({ threadId: "t-2", bots: [] });
+    expect(result.current.botTabMeta("review")?.label).toBe("Reviewer");
+    const revView = render(<>{result.current.renderBotTab("review")}</>);
+    expect(screen.getByRole("region", { name: "Reviewer bot session" })).toBeInTheDocument();
+    revView.unmount();
+    unmount();
   });
 
   it("surfaces failed and approval-waiting bot states across mappers, ThreadBotStrip, ThreadDelegationCard, BotSessionPanel, and useThreadCrewChannel", async () => {

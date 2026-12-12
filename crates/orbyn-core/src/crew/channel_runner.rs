@@ -4484,6 +4484,7 @@ mod tests {
                     bot_id: "builder".into(),
                     bot_name: "Builder".into(),
                     role: CrewBotRole::Builder,
+                    worktree_isolated: true,
                     task_id: task_b,
                     depth: 0,
                     origin: DelegationOrigin::ChiefOfStaff,
@@ -4491,6 +4492,10 @@ mod tests {
                     worktree: Some(wt_unshared.to_string_lossy().into_owned()),
                     owned_paths: Vec::new(),
                     waiting_approval: false,
+                    turn_budget: 20,
+                    turns_used: 0,
+                    step_count: 0,
+                    turn_budget_hit: false,
                 },
             );
         }

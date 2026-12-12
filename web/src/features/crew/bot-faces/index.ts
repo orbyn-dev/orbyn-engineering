@@ -1,5 +1,13 @@
 export { BotFace } from "./BotFace";
 export { BotStatusPill } from "./BotStatusPill";
+export {
+  CREW_MENTION_RE,
+  canonicalBotIdMatches,
+  parseCrewSubagentMention,
+  resolveCrewSubagentBot,
+  type CrewRosterEntryLike,
+  type ResolvedCrewSubagentBot,
+} from "./crewSubagent";
 export { useBotSessionFocus } from "./focusStore";
 export {
   readCrewFlowCrewsSafe,

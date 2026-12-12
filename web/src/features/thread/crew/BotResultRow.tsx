@@ -1,10 +1,11 @@
 import { Check, ChevronRight, Reply } from "lucide-react";
+import { useContext } from "react";
 import type { CrewBotRole } from "../../../generated/CrewBotRole";
 import { botTabId, useUi } from "../../../product/state/ui";
 import type { BotResultItem } from "../../../product/timeline/types";
 import { Markdown } from "../../content";
-import { BotFace } from "../../crew";
-import { useThreadOfTimeline } from "../timelineThread";
+import { BotFace, useBotSessionFocus } from "../../crew";
+import { TimelineThread, useThreadOfTimeline } from "../timelineThread";
 import { botFaceRoleOf } from "./botMapping";
 import { useCrewReplyTargets } from "./useComposerCrew";
 import "./crewThread.css";
@@ -55,6 +56,7 @@ function splitLeadSummary(summary: string): { lead: string; isLong: boolean; lin
  * matching Pass 605 `#crew-thread-bot-results` and `#crew-thread-bot-results-narrow`.
  */
 export function BotResultRow({ item }: { item: BotResultItem }) {
+  const parentThreadId = useContext(TimelineThread);
   const openPanelTab = useUi((state) => state.openPanelTab);
   const threadId = useThreadOfTimeline();
   const setReplyTarget = useCrewReplyTargets((state) => state.setReplyTarget);
@@ -68,6 +70,23 @@ export function BotResultRow({ item }: { item: BotResultItem }) {
         : "crew-rcard";
 
   const summaryInfo = item.summary ? splitLeadSummary(item.summary) : null;
+
+  const openSession = () => {
+    if (item.workerThreadId) {
+      useBotSessionFocus.getState().focus({
+        id: item.botId,
+        role,
+        label: item.botName,
+        threadId: parentThreadId,
+        parentThreadId: parentThreadId ?? undefined,
+        workerThreadId: item.workerThreadId,
+        worktree: item.worktree,
+        statusLabel: item.status,
+        state: item.status === "Failed" ? "failed" : "idle",
+      });
+    }
+    openPanelTab(botTabId(item.botId));
+  };
 
   return (
     <article className={cardClass} aria-label={`${item.botName} result: ${item.status}`}>
@@ -121,7 +140,7 @@ export function BotResultRow({ item }: { item: BotResultItem }) {
           <button
             type="button"
             className="crew-ropen"
-            onClick={() => openPanelTab(botTabId(item.botId))}
+            onClick={openSession}
           >
             <span>Open session</span>
             <ChevronRight size={12} aria-hidden="true" />

@@ -386,44 +386,78 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
     expect(parentLink).toHaveAttribute("data-child-active", "true");
   });
 
-  it("keeps 2-level grandchildren and active subagents under settled/snoozed parents visible", () => {
+  it("keeps subagents under settled, snoozed, and archived parents excluded from flat top-level rows (NoSidebarSpam)", () => {
     const a = thread("a", "Top thread");
     const b = thread("b", "Child subagent", {}, { relation: "subagent", parent_thread_id: "a" });
     const c = thread("c", "Grandchild subagent", {}, { relation: "subagent", parent_thread_id: "b" });
     const settledParent = thread("settled-p", "Settled parent", {}, { settled_at: iso(-1000) });
     const settledSub = thread(
       "settled-sub",
-      "Active under settled",
+      "Crew @build",
       {},
       { relation: "subagent", parent_thread_id: "settled-p" },
     );
     const snoozedParent = thread("snoozed-p", "Snoozed parent", {}, { snoozed_until: iso(600_000) });
     const snoozedSub = thread(
       "snoozed-sub",
-      "Active under snoozed",
+      "Crew @review",
       {},
       { relation: "subagent", parent_thread_id: "snoozed-p" },
     );
+    const archivedParent = thread("archived-p", "Archived parent", {}, { archived_at: iso(-5000) });
+    const archivedSub = thread(
+      "archived-sub",
+      "Crew @research",
+      {},
+      { relation: "subagent", parent_thread_id: "archived-p" },
+    );
+    // Even after the archived parent is no longer in the non-archived list, Crew @bot children stay suppressed.
+    const orphanedCrewSub = thread(
+      "orphan-crew-sub",
+      "Crew @build",
+      {},
+      { relation: "subagent", parent_thread_id: "archived-gone" },
+    );
 
-    const all = [a, b, c, settledParent, settledSub, snoozedParent, snoozedSub];
+    const all = [
+      a,
+      b,
+      c,
+      settledParent,
+      settledSub,
+      snoozedParent,
+      snoozedSub,
+      archivedParent,
+      archivedSub,
+      orphanedCrewSub,
+    ];
     const parentIds = visibleParentIdsOf(all);
     expect(parentIds.has("a")).toBe(true);
     expect(parentIds.has("b")).toBe(false);
     expect(parentIds.has("settled-p")).toBe(false);
     expect(parentIds.has("snoozed-p")).toBe(false);
+    expect(parentIds.has("archived-p")).toBe(false);
 
     const filtered = excludeNestedSubagents(
-      { pinned: [], active: [a, b, c, settledSub, snoozedSub], working: [], snoozed: [snoozedParent], settled: [settledParent] },
+      {
+        pinned: [],
+        active: [a, b, c, settledSub, snoozedSub, archivedSub, orphanedCrewSub],
+        working: [],
+        snoozed: [snoozedParent],
+        settled: [settledParent],
+      },
       all,
     );
-    expect(filtered.active.map((t) => t.id)).toEqual(["a", "c", "settled-sub", "snoozed-sub"]);
+    expect(filtered.active.map((t) => t.id)).toEqual(["a"]);
 
     load(all);
     render(<Sidebar route={{ name: "home" }} />);
-    expect(screen.getByRole("link", { name: /^Grandchild subagent/ })).toBeVisible();
-    expect(screen.getByRole("link", { name: /^Active under settled/ })).toBeVisible();
-    expect(screen.getByRole("link", { name: /^Active under snoozed/ })).toBeVisible();
     expect(document.querySelector('li[data-thread-item="b"]')).toBeNull();
+    expect(document.querySelector('li[data-thread-item="c"]')).toBeNull();
+    expect(document.querySelector('li[data-thread-item="settled-sub"]')).toBeNull();
+    expect(document.querySelector('li[data-thread-item="snoozed-sub"]')).toBeNull();
+    expect(document.querySelector('li[data-thread-item="archived-sub"]')).toBeNull();
+    expect(document.querySelector('li[data-thread-item="orphan-crew-sub"]')).toBeNull();
   });
 
   it("handles Arrow keys while focused on button.sb-thread-chv", () => {
@@ -1092,7 +1126,7 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
     expect(within(nestedGroup).getByRole("link", { name: /Crew @secops/ })).toBeVisible();
   });
 
-  it("keeps Crew @research subagent visible when live delegated bots endpoint returns empty", async () => {
+  it("normalizes Crew @research subagent to Researcher when live delegated bots endpoint returns empty", async () => {
     let botsCalled = 0;
     const baseFetch = globalThis.fetch;
     vi.stubGlobal(
@@ -1132,10 +1166,22 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
     });
     const nestedGroup = await screen.findByRole("group", { name: "Delegated bots for Crew run" });
     expect(within(nestedGroup).getAllByRole("link")).toHaveLength(1);
-    expect(within(nestedGroup).getByRole("link", { name: /Crew @research/ })).toBeVisible();
+    const link = within(nestedGroup).getByRole("link", { name: /Researcher/ });
+    expect(link).toBeVisible();
+    expect(link).toHaveTextContent("Failed");
+    expect(within(nestedGroup).queryByRole("link", { name: /Crew @research/ })).toBeNull();
+
+    // Clicking the fallback row focuses canonical bot id AND workerThreadId so the panel tab always opens.
+    fireEvent.click(link);
+    expect(useBotSessionFocus.getState().focused).toMatchObject({
+      id: "research",
+      label: "Researcher",
+      threadId: "parent",
+      workerThreadId: "t-child",
+    });
   });
 
-  it("does not let sibling subagents or numeric FlowCrewRow placeholders suppress Crew @mention subagents", async () => {
+  it("does not let sibling subagents or numeric FlowCrewRow placeholders suppress normalized Crew @mention subagents", async () => {
     const baseFetch = globalThis.fetch;
     vi.stubGlobal(
       "fetch",
@@ -1192,8 +1238,8 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
     load([
       thread("p1", "Thread One"),
       thread("sub1", "Research auth", {}, { relation: "subagent", parent_thread_id: "p1" }),
-      thread("sub2", "Crew @research", {}, { relation: "subagent", parent_thread_id: "p1" }),
-      thread("sub3", "Crew @build", {}, { relation: "subagent", parent_thread_id: "p1" }),
+      thread("sub2", "Crew @research", { last_run_state: "completed" }, { relation: "subagent", parent_thread_id: "p1" }),
+      thread("sub3", "Crew @build", { last_run_state: "completed" }, { relation: "subagent", parent_thread_id: "p1" }),
       thread("p2", "Thread Two"),
     ]);
 
@@ -1205,17 +1251,48 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
     });
     const p1Group = screen.getByRole("group", { name: "Delegated bots for Thread One" });
     expect(within(p1Group).getByRole("link", { name: /Research auth/ })).toBeVisible();
-    expect(within(p1Group).getByRole("link", { name: /Crew @research/ })).toBeVisible();
-    expect(within(p1Group).getByRole("link", { name: /Crew @build/ })).toBeVisible();
+    expect(within(p1Group).getByRole("link", { name: /^Researcher.*Done/ })).toBeVisible();
+    expect(within(p1Group).getByRole("link", { name: /^Builder.*Done/ })).toBeVisible();
   });
 
-  it("stops probing /api/crew/threads/*/bots on 404 after 1 request and falls back to subagent/Flow bots", async () => {
+  it("does not abort remaining /api/crew/threads/*/bots reads on a per-thread 404 and falls back cleanly", async () => {
     const botCalls: string[] = [];
     const baseFetch = globalThis.fetch;
     vi.stubGlobal(
       "fetch",
       vi.fn((input: string, init?: RequestInit) => {
-        if (/^\/api\/crew\/threads\/[^/]+\/bots$/.test(input)) {
+        if (input === "/api/crew/threads/t1/bots") {
+          botCalls.push(input);
+          return Promise.resolve(new Response(JSON.stringify({ code: "not_found", message: "Not found" }), { status: 404 }));
+        }
+        if (input === "/api/crew/threads/t2/bots") {
+          botCalls.push(input);
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                thread_id: "t2",
+                state: "idle",
+                bots: [
+                  {
+                    thread_id: "t2",
+                    bot_id: "review",
+                    bot_name: "Reviewer",
+                    role: "reviewer",
+                    face_shape: "hex",
+                    face_color: "#22C55E",
+                    state: "dormant",
+                    status_label: "Done",
+                    active_task_id: null,
+                    queue_depth: 0,
+                    worker_thread_id: "w-t2-rev",
+                  },
+                ],
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            ),
+          );
+        }
+        if (input === "/api/crew/threads/t3/bots") {
           botCalls.push(input);
           return Promise.resolve(new Response(JSON.stringify({ code: "not_found", message: "Not found" }), { status: 404 }));
         }
@@ -1246,9 +1323,10 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
 
     await waitFor(() => {
       expect(result.current.byThread.get("t1")?.map((b) => b.name)).toEqual(["Flow Reviewer"]);
+      expect(result.current.byThread.get("t2")?.map((b) => b.name)).toEqual(["Reviewer"]);
     });
     expect(result.current.byThread.get("t3")?.map((b) => b.name)).toEqual(["Sub Builder"]);
-    expect(botCalls).toHaveLength(1);
+    expect(botCalls).toHaveLength(3);
   });
 
   it("caps live bot requests at 12 and prioritizes active_run threads", async () => {
@@ -1570,5 +1648,151 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
     const liveGroup = await screen.findByRole("group", { name: "Delegated bots for Fix login redirect" });
     expect(within(liveGroup).queryByRole("link", { name: /Chief/ })).toBeNull();
     expect(within(liveGroup).getByRole("link", { name: /Builder/ })).toBeVisible();
+  });
+
+  it("keeps stale-while-revalidating live overlay bots without flashing back to fallback rows during refetch", async () => {
+    let resolveSecond!: (value: Response) => void;
+    let botCalls = 0;
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string, init?: RequestInit) => {
+        if (input === "/api/crew/threads/parent/bots") {
+          botCalls += 1;
+          if (botCalls === 1) {
+            return Promise.resolve(
+              new Response(
+                JSON.stringify({
+                  thread_id: "parent",
+                  state: "dispatched",
+                  bots: [
+                    {
+                      thread_id: "parent",
+                      bot_id: "review",
+                      bot_name: "Reviewer",
+                      role: "reviewer",
+                      face_shape: "hex",
+                      face_color: "#22C55E",
+                      state: "executing",
+                      status_label: "Working · git diff",
+                      active_task_id: "task-1",
+                      queue_depth: 0,
+                      worker_thread_id: "w-rev",
+                    },
+                  ],
+                }),
+                { status: 200, headers: { "content-type": "application/json" } },
+              ),
+            );
+          }
+          return new Promise<Response>((resolve) => {
+            resolveSecond = resolve;
+          });
+        }
+        if (input.startsWith("/api/crew/flow/crews")) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ crews: [], next_offset: null }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+          );
+        }
+        return baseFetch(input, init);
+      }),
+    );
+
+    const parent = thread("parent", "Audit sidebar");
+    const worker = thread(
+      "w-rev",
+      "Crew @review",
+      { last_run_state: null },
+      { relation: "subagent", parent_thread_id: "parent" },
+    );
+    useConnection.setState({ crewPreview: true });
+
+    const { result, rerender } = renderHook(
+      ({ items }: { items: Thread[] }) => useThreadBots(items, true),
+      { initialProps: { items: [parent, worker] } },
+    );
+
+    await waitFor(() => {
+      expect(result.current.byThread.get("parent")?.[0]?.statusLabel).toBe("Working · git diff");
+    });
+
+    // Trigger a thread state change that starts a background /bots refetch: must keep live status with zero flash!
+    rerender({ items: [{ ...parent, title: "Audit sidebar (updated)" }, worker] });
+    expect(result.current.byThread.get("parent")?.[0]).toMatchObject({
+      id: "review",
+      name: "Reviewer",
+      statusLabel: "Working · git diff",
+    });
+
+    await waitFor(() => expect(botCalls).toBe(2));
+    resolveSecond(
+      new Response(
+        JSON.stringify({
+          thread_id: "parent",
+          state: "idle",
+          bots: [
+            {
+              thread_id: "parent",
+              bot_id: "review",
+              bot_name: "Reviewer",
+              role: "reviewer",
+              face_shape: "hex",
+              face_color: "#22C55E",
+              state: "dormant",
+              status_label: "Done",
+              active_task_id: null,
+              queue_depth: 0,
+              worker_thread_id: "w-rev",
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    await waitFor(() => {
+      expect(result.current.byThread.get("parent")?.[0]?.statusLabel).toBe("Done");
+    });
+  });
+
+  it("shows truthful count and section notice on project folders when threads are lifted into Working", () => {
+    useUi.setState({ projectFolders: true });
+    const run = {
+      id: "r1",
+      thread_id: "t-work",
+      state: "running" as const,
+      error: null,
+      started_at: iso(-5000),
+      ended_at: null,
+    };
+    load(
+      [
+        thread("t-work", "Running task", { project_id: "p1", active_run: run }),
+        thread("t-settled", "Older settled", { project_id: "p3" }, { settled_at: iso(-10_000) }),
+      ],
+      [project("p1", "orbyn-engineering"), project("p2", "empty-repo"), project("p3", "settled-repo")],
+    );
+
+    render(<Sidebar route={{ name: "home" }} />);
+
+    // p1's thread is in Working: folder count must be 1 (not 0), and expanding must not say "No threads".
+    const engToggle = screen.getByRole("button", { name: /orbyn-engineering/ });
+    expect(engToggle.querySelector(".group-count")).toHaveTextContent("1");
+    fireEvent.click(engToggle);
+    expect(screen.getByText("1 in Working")).toBeVisible();
+
+    // p3's thread is in Settled: folder count must be 1 (not 0) and expanding shows "1 settled".
+    const settledToggle = screen.getByRole("button", { name: /settled-repo/ });
+    expect(settledToggle.querySelector(".group-count")).toHaveTextContent("1");
+    fireEvent.click(settledToggle);
+    expect(screen.getByText("1 settled")).toBeVisible();
+
+    // Genuinely empty p2 still shows 0 and "No threads".
+    const emptyToggle = screen.getByRole("button", { name: /empty-repo/ });
+    expect(emptyToggle.querySelector(".group-count")).toHaveTextContent("0");
+    fireEvent.click(emptyToggle);
+    expect(screen.getByText("No threads")).toBeVisible();
   });
 });

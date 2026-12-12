@@ -14,11 +14,12 @@ export function ThreadBotStrip({
   onSelectBot: (botId: string | null) => void;
 }) {
   const animated = useCrewProfiles((state) => state.global.botAnimations !== "off");
-  if (bots.length === 0) return null;
+  const delegated = bots.filter((bot) => bot.bot_id.trim().toLowerCase() !== "chief");
+  if (delegated.length === 0) return null;
 
   return (
     <div className="crew-strip" role="group" aria-label="Active bots">
-      {bots.map((bot) => {
+      {delegated.map((bot) => {
         const role = botFaceRoleOf(bot.role, bot.bot_id);
         const state = botFaceStateOf(bot);
         const statusLabel = botStatusLabelOf(bot);

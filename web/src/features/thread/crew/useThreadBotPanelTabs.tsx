@@ -1,17 +1,193 @@
-import { useCallback, useEffect, useRef, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
 import type { Thread } from "../../../api/types";
+import type { BotFaceShape } from "../../../generated/BotFaceShape";
+import type { BotSessionState } from "../../../generated/BotSessionState";
+import type { CrewBotRole } from "../../../generated/CrewBotRole";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import { botTabId, parseBotTab, useUi } from "../../../product/state/ui";
+import { useWorkspace } from "../../../product/state/workspace";
 import {
   BotFace,
+  canonicalBotIdMatches,
+  resolveCrewSubagentBot,
   stopThreadBot,
   useBotSessionFocus,
   useCrewFlag,
   useCrewProfiles,
+  type BotRole,
+  type BotState,
+  type CrewRosterEntryLike,
+  type FocusedBotSession,
 } from "../../crew";
 import { botFaceRoleOf, botFaceStateOf } from "./botMapping";
 import { BotSessionPanel } from "./BotSessionPanel";
 import { isBotActiveState } from "./botSessionTypes";
+
+const FACE_TO_WIRE_ROLE: Record<BotRole, CrewBotRole> = {
+  builder: "builder",
+  reviewer: "reviewer",
+  designer: "designer",
+  qa: "tester",
+  researcher: "researcher",
+  chief_of_staff: "architect",
+  custom: "custom",
+};
+
+const ROLE_DEFAULT_SHAPE: Record<CrewBotRole, BotFaceShape> = {
+  builder: "squircle",
+  reviewer: "hex",
+  researcher: "circle",
+  designer: "circle",
+  tester: "hex",
+  architect: "arch",
+  custom: "circle",
+};
+
+const ROLE_DEFAULT_COLOR: Record<CrewBotRole, string> = {
+  builder: "#4F8EF7",
+  reviewer: "#22C55E",
+  researcher: "#0EA5E9",
+  designer: "#A855F7",
+  tester: "#F59E0B",
+  architect: "#8B5CF6",
+  custom: "#64748B",
+};
+
+function findBotInList(
+  bots: readonly DelegatedBotSummary[],
+  botId: string,
+): DelegatedBotSummary | undefined {
+  const exact = bots.find(
+    (entry) => entry.bot_id === botId || entry.worker_thread_id === botId,
+  );
+  if (exact) return exact;
+  const lower = botId.trim().toLowerCase();
+  return bots.find((entry) => entry.bot_id.toLowerCase() === lower);
+}
+
+function sessionStateFromThread(thread: Thread): { state: BotSessionState; statusLabel: string } {
+  const active = thread.active_run;
+  if (active) {
+    if (active.state === "awaiting_approval") {
+      return { state: "paused", statusLabel: "Waiting on approval" };
+    }
+    if (active.state === "admitted") return { state: "queued", statusLabel: "Queued" };
+    if (active.state === "starting") return { state: "acquiring", statusLabel: "Starting" };
+    return { state: "executing", statusLabel: "Working" };
+  }
+  if (thread.last_run_state === "completed") return { state: "dormant", statusLabel: "Done" };
+  if (thread.last_run_state === "failed") return { state: "dormant", statusLabel: "Failed" };
+  if (thread.last_run_state === "cancelled" || thread.last_run_state === "interrupted") {
+    return { state: "dormant", statusLabel: "Stopped" };
+  }
+  return { state: "dormant", statusLabel: "Idle" };
+}
+
+function sessionStateFromFocus(state: BotState | undefined, statusLabel?: string): {
+  state: BotSessionState;
+  statusLabel: string;
+} {
+  if (state === "working") return { state: "executing", statusLabel: statusLabel || "Working" };
+  if (state === "thinking") return { state: "acquiring", statusLabel: statusLabel || "Starting" };
+  if (state === "compacting") return { state: "compacting", statusLabel: statusLabel || "Compacting" };
+  if (state === "waiting") return { state: "paused", statusLabel: statusLabel || "Waiting on you" };
+  if (state === "failed") return { state: "dormant", statusLabel: statusLabel || "Failed" };
+  return { state: "dormant", statusLabel: statusLabel || "Done" };
+}
+
+function synthesizeFromWorkspaceThread(
+  parentThreadId: string,
+  botId: string,
+  workspaceThreads: Readonly<Record<string, Thread>>,
+  focusedBot: FocusedBotSession | null,
+  roster: readonly CrewRosterEntryLike[],
+): DelegatedBotSummary | null {
+  const focusedWorkerId =
+    focusedBot &&
+    (focusedBot.id === botId || focusedBot.workerThreadId === botId) &&
+    focusedBot.workerThreadId
+      ? focusedBot.workerThreadId
+      : null;
+
+  let best: { thread: Thread; botId: string; botName: string; role: CrewBotRole } | null = null;
+  for (const candidate of Object.values(workspaceThreads)) {
+    if (
+      candidate.lifecycle?.relation !== "subagent" ||
+      candidate.lifecycle?.parent_thread_id !== parentThreadId ||
+      candidate.lifecycle?.archived_at
+    ) {
+      continue;
+    }
+    const resolved = resolveCrewSubagentBot(candidate.title, roster);
+    if (resolved?.isChief) continue;
+
+    const directMatch =
+      candidate.id === botId || (focusedWorkerId !== null && candidate.id === focusedWorkerId);
+    const mentionMatch =
+      resolved !== null &&
+      (resolved.botId.toLowerCase() === botId.toLowerCase() ||
+        canonicalBotIdMatches(resolved.botId, botId));
+
+    if (!directMatch && !mentionMatch) continue;
+
+    const replace =
+      !best ||
+      (candidate.active_run !== null && best.thread.active_run === null) ||
+      (Boolean(candidate.active_run) === Boolean(best.thread.active_run) &&
+        candidate.updated_at > best.thread.updated_at);
+    if (replace) {
+      best = {
+        thread: candidate,
+        botId: resolved ? resolved.botId : botId,
+        botName: resolved ? resolved.botName : candidate.title || botId,
+        role: resolved ? resolved.wireRole : "custom",
+      };
+    }
+  }
+
+  if (best) {
+    const { state, statusLabel } = sessionStateFromThread(best.thread);
+    return {
+      thread_id: parentThreadId,
+      bot_id: best.botId,
+      bot_name: best.botName,
+      role: best.role,
+      face_shape: ROLE_DEFAULT_SHAPE[best.role],
+      face_color: ROLE_DEFAULT_COLOR[best.role],
+      state,
+      status_label: statusLabel,
+      active_task_id: null,
+      queue_depth: 0,
+      worker_thread_id: best.thread.id,
+      worktree: best.thread.worktree?.branch ?? null,
+    };
+  }
+
+  if (
+    focusedWorkerId &&
+    focusedBot &&
+    (!focusedBot.threadId || focusedBot.threadId === parentThreadId)
+  ) {
+    const wireRole = FACE_TO_WIRE_ROLE[focusedBot.role] ?? "custom";
+    const { state, statusLabel } = sessionStateFromFocus(focusedBot.state, focusedBot.statusLabel);
+    return {
+      thread_id: parentThreadId,
+      bot_id: focusedBot.id,
+      bot_name: focusedBot.label ?? focusedBot.name ?? focusedBot.id,
+      role: wireRole,
+      face_shape: ROLE_DEFAULT_SHAPE[wireRole],
+      face_color: ROLE_DEFAULT_COLOR[wireRole],
+      state,
+      status_label: statusLabel,
+      active_task_id: null,
+      queue_depth: 0,
+      worker_thread_id: focusedWorkerId,
+      worktree: focusedBot.worktree ?? null,
+    };
+  }
+
+  return null;
+}
 
 /**
  * Connects Crew bot sessions on a thread to native `bot:<botId>` tabs in `PanelHost`,
@@ -38,14 +214,54 @@ export function useThreadBotPanelTabs({
   const openPanelTab = useUi((state) => state.openPanelTab);
   const togglePanel = useUi((state) => state.togglePanel);
   const focusedBot = useBotSessionFocus((state) => state.focused);
+  const workspaceThreads = useWorkspace((state) => state.threads);
   const crewEnabled = useCrewFlag();
   const animated = useCrewProfiles((state) => state.global.botAnimations !== "off");
+  const projectRoles = useCrewProfiles((state) =>
+    thread?.project_id ? state.projects[thread.project_id]?.roles : undefined,
+  );
+  const globalRoles = useCrewProfiles((state) => state.global.roles);
+  const roster = useMemo(() => projectRoles ?? globalRoles, [projectRoles, globalRoles]);
   const consumedFocusRef = useRef<typeof focusedBot>(null);
   const lastRefreshKeyRef = useRef<string | null>(null);
+  const lastKnownBotsRef = useRef<{
+    threadId: string;
+    byKey: Map<string, DelegatedBotSummary>;
+  }>({ threadId, byKey: new Map() });
+
+  useEffect(() => {
+    if (lastKnownBotsRef.current.threadId !== threadId) {
+      lastKnownBotsRef.current = { threadId, byKey: new Map() };
+    }
+    const cache = lastKnownBotsRef.current.byKey;
+    for (const entry of bots) {
+      cache.set(entry.bot_id, entry);
+      cache.set(entry.bot_id.toLowerCase(), entry);
+      if (entry.worker_thread_id) cache.set(entry.worker_thread_id, entry);
+    }
+  }, [threadId, bots]);
 
   const activeBotId = panelOpen && panelTab ? parseBotTab(panelTab) : null;
-  const activeBot = activeBotId ? bots.find((entry) => entry.bot_id === activeBotId) : undefined;
-  const hasFocusedBot = focusedBot ? bots.some((entry) => entry.bot_id === focusedBot.id) : false;
+  const activeBot = activeBotId ? findBotInList(bots, activeBotId) : undefined;
+  const hasFocusedBot = focusedBot ? Boolean(findBotInList(bots, focusedBot.id)) : false;
+
+  const resolveBotForTab = useCallback(
+    (botId: string): DelegatedBotSummary | undefined => {
+      const live = findBotInList(bots, botId);
+      if (live) return live;
+      if (lastKnownBotsRef.current.threadId === threadId) {
+        const cached =
+          lastKnownBotsRef.current.byKey.get(botId) ??
+          lastKnownBotsRef.current.byKey.get(botId.toLowerCase());
+        if (cached) return cached;
+      }
+      return (
+        synthesizeFromWorkspaceThread(threadId, botId, workspaceThreads, focusedBot, roster) ??
+        undefined
+      );
+    },
+    [bots, threadId, workspaceThreads, focusedBot, roster],
+  );
 
   useEffect(() => {
     if (!activeBotId || !onRefreshBots) {
@@ -108,7 +324,7 @@ export function useThreadBotPanelTabs({
 
   const botTabMeta = useCallback(
     (botId: string): { label: string; icon: ReactNode } | null => {
-      const bot = bots.find((entry) => entry.bot_id === botId);
+      const bot = resolveBotForTab(botId);
       if (bot) {
         const role = botFaceRoleOf(bot.role, bot.bot_id);
         const state = botFaceStateOf(bot);
@@ -117,7 +333,7 @@ export function useThreadBotPanelTabs({
           icon: <BotFace role={role} state={state} size={16} animated={animated} />,
         };
       }
-      if (focusedBot && focusedBot.id === botId) {
+      if (focusedBot && (focusedBot.id === botId || focusedBot.workerThreadId === botId)) {
         return {
           label: focusedBot.label ?? focusedBot.name ?? botId,
           icon: (
@@ -132,13 +348,13 @@ export function useThreadBotPanelTabs({
       }
       return null;
     },
-    [bots, focusedBot, animated],
+    [resolveBotForTab, focusedBot, animated],
   );
 
   const renderBotTab = useCallback(
     (botId: string): ReactNode => {
       if (!thread) return null;
-      const bot = bots.find((entry) => entry.bot_id === botId);
+      const bot = resolveBotForTab(botId);
       if (!bot) {
         return (
           <div className="crew-bpanel" role="region" aria-label="Bot session">
@@ -173,7 +389,7 @@ export function useThreadBotPanelTabs({
         />
       );
     },
-    [bots, thread, onStopBot, onRefreshBots, onRefreshThread, openPanelTab],
+    [resolveBotForTab, thread, onStopBot, onRefreshBots, onRefreshThread, openPanelTab],
   );
 
   return {
