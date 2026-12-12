@@ -36,7 +36,7 @@ for (const hash of ["#/issues", "#/pulls", "#/usage", "#/tasks", "#/skills", "#/
     expect((await boxOf(page, ".main h1")).y).toBeGreaterThanOrEqual(40);
     const brand = await boxOf(page, ".titlebar-brand");
     expect(brand.x + brand.width / 2).toBeCloseTo(640, 0);
-    await expect(page.locator(".titlebar-brand")).toHaveText("Orbyn Engineer");
+    await expect(page.locator(".titlebar-brand")).toHaveText("Orbyn Engineering");
     // One color across the bar and the sidebar.
     const color = (selector: string) => page.locator(selector).evaluate((node) => getComputedStyle(node).backgroundColor);
     expect(await color(".shell")).toBe(await color(".sidebar"));

@@ -46,7 +46,7 @@ it("shows window controls only for the Windows desktop frame", async () => {
   expect(await screen.findByRole("button", { name: "Minimize" })).toBeInTheDocument();
   expect(windows.container.querySelector(".titlebar")).toHaveAttribute("data-frame", "windows");
   expect(windows.container.querySelector(".titlebar")).not.toHaveAttribute("data-lights");
-  expect(windows.container.querySelector(".titlebar-brand")).toHaveTextContent("Orbyn Engineer");
+  expect(windows.container.querySelector(".titlebar-brand")).toHaveTextContent("Orbyn Engineering");
   windows.unmount();
 
   shell.attached = false;

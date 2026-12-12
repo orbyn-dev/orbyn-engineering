@@ -15,6 +15,7 @@ function subscribe(changed: () => void) {
 /** The width the sidebar is drawn at: the person's own, or the default for this window's frame. */
 export function useSidebarWidth(): number {
   const saved = useUi((state) => state.sidebarWidth);
+  const custom = useUi((state) => state.sidebarWidthCustom);
   const windows = useSyncExternalStore(subscribe, onWindows);
-  return windows && saved === DEFAULT_SIDEBAR_WIDTH ? WINDOWS_SIDEBAR_WIDTH : saved;
+  return windows && !custom && saved === DEFAULT_SIDEBAR_WIDTH ? WINDOWS_SIDEBAR_WIDTH : saved;
 }

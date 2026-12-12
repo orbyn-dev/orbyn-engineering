@@ -119,6 +119,8 @@ export interface Prefs {
   layoutKey: string;
   sidebarCollapsed: boolean;
   sidebarWidth: number;
+  /** True once the person has chosen a sidebar width of their own, even if it matches the default. */
+  sidebarWidthCustom: boolean;
   /** Sidebar groups the viewer has opened or closed. */
   groups: Record<string, boolean>;
   /** The left bar's view: the thread list or the file explorer. Remembered for each person. */

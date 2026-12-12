@@ -4,7 +4,7 @@ import { Brain, ChartColumn, Clock, GitPullRequest, Settings, SquarePen } from "
 import { Fragment, useRef, useState, type ReactNode } from "react";
 import { routeHref, type Route } from "../../../product/state/route";
 import { useSidebarWidth } from "../../../product/shell/sidebarWidth";
-import { DEFAULT_SIDEBAR_WIDTH, useUi } from "../../../product/state/ui";
+import { useUi } from "../../../product/state/ui";
 import { UpdatePill } from "../app-chrome/Updates";
 import { CrewNavRow } from "../../crew";
 import { IssuesNav } from "../../issues";
@@ -20,6 +20,7 @@ const clampWidth = (width: number) => Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Ma
 export function SidebarRail() {
   const width = useSidebarWidth();
   const setWidth = useUi((state) => state.setSidebarWidth);
+  const resetWidth = useUi((state) => state.resetSidebarWidth);
   const [dragging, setDragging] = useState(false);
   const latest = useRef(width);
   const preview = (next: number) =>
@@ -56,7 +57,7 @@ export function SidebarRail() {
         event.preventDefault();
         setWidth(clampWidth(width + (event.key === "ArrowRight" ? 16 : -16)));
       }}
-      onDoubleClick={() => setWidth(DEFAULT_SIDEBAR_WIDTH)}
+      onDoubleClick={resetWidth}
     />
   );
 }

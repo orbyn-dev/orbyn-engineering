@@ -20,6 +20,7 @@ export const defaults: Prefs = {
   layoutKey: DRAFT_LAYOUT,
   sidebarCollapsed: false,
   sidebarWidth: DEFAULT_SIDEBAR_WIDTH,
+  sidebarWidthCustom: false,
   groups: {},
   leftBarView: "threads",
   explorerOpen: {},

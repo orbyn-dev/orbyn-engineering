@@ -214,7 +214,7 @@ export function TitleBar({ layout, navShown, drawerNav }: { layout: LayoutWidth;
       {controls ? (
         <span className="titlebar-brand">
           <Logo size={20} />
-          Orbyn Engineer
+          Orbyn Engineering
         </span>
       ) : null}
       <span ref={end} className="titlebar-end">
