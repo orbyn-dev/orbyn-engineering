@@ -457,6 +457,7 @@ export function Composer({
       ) : null}
       {isClaudeEngine(thread.engine, engine?.instance_of) ? <ClaudePathLine engineId={thread.engine} instanceOf={engine?.instance_of} /> : null}
       {crew.setupBanner}
+      {crew.replyBanner}
       <div className="composer-box" {...boxProps}>
         <SuggestionPopover
           listboxId={suggestId}

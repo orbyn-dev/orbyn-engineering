@@ -257,6 +257,57 @@ export function createCrewChannelMock() {
         return { status: 200, body: structuredClone(getThread(threadId)) };
       }
 
+      const stopBotMatch = /^\/api\/crew\/threads\/([^/]+)\/bots\/([^/]+)\/stop$/.exec(path);
+      if (stopBotMatch && method === "POST") {
+        const threadId = decodeURIComponent(stopBotMatch[1] ?? "");
+        const botId = decodeURIComponent(stopBotMatch[2] ?? "");
+        const current = getThread(threadId);
+        const nextBots = current.bots.map((bot) =>
+          bot.bot_id.toLowerCase() === botId.toLowerCase()
+            ? {
+                ...bot,
+                state: bot.state === "executing" || bot.state === "acquiring" || bot.state === "compacting"
+                  ? ("paused" as const)
+                  : ("dormant" as const),
+                status_label: "Stopped",
+                queue_depth: bot.state === "queued" ? 0 : bot.queue_depth,
+                active_tool_calls: [],
+              }
+            : bot,
+        );
+        const updated: ThreadBotsResponse = {
+          thread_id: threadId,
+          state: current.state,
+          bots: nextBots,
+        };
+        threads.set(threadId, updated);
+        emit(threadId, updated.state, updated.bots);
+        return { status: 200, body: structuredClone(updated) };
+      }
+
+      const stopAllMatch = /^\/api\/crew\/threads\/([^/]+)\/stop-all$/.exec(path);
+      if (stopAllMatch && method === "POST") {
+        const threadId = decodeURIComponent(stopAllMatch[1] ?? "");
+        const current = getThread(threadId);
+        const nextBots = current.bots.map((bot) => ({
+          ...bot,
+          state: "dormant" as const,
+          status_label: "Idle",
+          active_task_id: null,
+          queue_depth: 0,
+          owned_paths: [],
+          active_tool_calls: [],
+        }));
+        const updated: ThreadBotsResponse = {
+          thread_id: threadId,
+          state: "idle",
+          bots: nextBots,
+        };
+        threads.set(threadId, updated);
+        emit(threadId, updated.state, updated.bots);
+        return { status: 200, body: structuredClone(updated) };
+      }
+
       const postMatch = /^\/api\/crew\/threads\/([^/]+)\/channel\/post$/.exec(path);
       if (postMatch && method === "POST" && body && typeof body === "object") {
         const threadId = decodeURIComponent(postMatch[1] ?? "");

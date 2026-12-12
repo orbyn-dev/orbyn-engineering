@@ -10,6 +10,7 @@ import {
   BotFace,
   canonicalBotIdMatches,
   resolveCrewSubagentBot,
+  stopThreadBot,
   useBotSessionFocus,
   useCrewFlag,
   useCrewProfiles,
@@ -18,7 +19,6 @@ import {
   type CrewRosterEntryLike,
   type FocusedBotSession,
 } from "../../crew";
-import { api } from "../api";
 import { botFaceRoleOf, botFaceStateOf } from "./botMapping";
 import { BotSessionPanel } from "./BotSessionPanel";
 import { isBotActiveState } from "./botSessionTypes";
@@ -200,12 +200,14 @@ export function useThreadBotPanelTabs({
   bots,
   onRefreshThread,
   onRefreshBots,
+  onStopBot,
 }: {
   threadId: string;
   thread: Thread | undefined;
   bots: readonly DelegatedBotSummary[];
   onRefreshThread: (id: string) => Promise<void>;
   onRefreshBots?: () => void;
+  onStopBot?: (botId: string) => Promise<unknown> | void;
 }) {
   const panelOpen = useUi((state) => state.panelOpen);
   const panelTab = useUi((state) => state.panelTab);
@@ -372,24 +374,22 @@ export function useThreadBotPanelTabs({
           threadId={thread.id}
           projectId={thread.project_id}
           worktree={bot.worktree ?? thread.worktree?.branch ?? null}
-          onStop={
-            thread.active_run
-              ? () => {
-                  const runId = thread.active_run?.id;
-                  if (runId) {
-                    void api
-                      .cancelRun(runId)
-                      .then(() => onRefreshThread(thread.id))
-                      .catch(() => undefined);
-                  }
-                }
-              : undefined
-          }
+          onStop={(targetBotId) => {
+            const stop = onStopBot
+              ? Promise.resolve(onStopBot(targetBotId))
+              : stopThreadBot(thread.id, targetBotId);
+            void stop
+              .then(() => {
+                onRefreshBots?.();
+                return onRefreshThread(thread.id);
+              })
+              .catch(() => undefined);
+          }}
           onViewDiff={() => openPanelTab("diff")}
         />
       );
     },
-    [resolveBotForTab, thread, onRefreshThread, openPanelTab],
+    [resolveBotForTab, thread, onStopBot, onRefreshBots, onRefreshThread, openPanelTab],
   );
 
   return {

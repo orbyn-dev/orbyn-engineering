@@ -422,10 +422,13 @@ impl Core {
             keybinding_writer.clone(),
         ));
         account.set_host_id(usage.host_id());
-        let crew_bot_drain = Arc::new(crate::crew::bot_drain::BotDrainScheduler::new());
+        let crew_bot_drain = Arc::new(crate::crew::bot_drain::BotDrainScheduler::with_store(
+            store.clone(),
+        )?);
         let crew_channels = Arc::new(crate::crew::channel_router::ThreadChannelService::new(
             crew_bot_drain.clone(),
         ));
+        crew_channels.rehydrate_persisted_queues(&store);
         let crew_channel_runs = Arc::new(std::sync::Mutex::new(
             crate::crew::channel_runner::ChannelRunRegistry::load(&store),
         ));

@@ -2333,6 +2333,7 @@ mod tests {
                     bot_id: "build".to_owned(),
                     bot_name: "Builder".to_owned(),
                     role: CrewBotRole::Builder,
+                    worktree_isolated: true,
                     task_id: "task-lease-1".to_owned(),
                     depth: 0,
                     origin: DelegationOrigin::ChiefOfStaff,
@@ -2341,6 +2342,10 @@ mod tests {
                     worktree: Some(worktree.to_string_lossy().into_owned()),
                     owned_paths: vec!["src/**".to_owned()],
                     waiting_approval: false,
+                    turn_budget: 20,
+                    turns_used: 1,
+                    step_count: 0,
+                    turn_budget_hit: false,
                 },
             );
         }
@@ -2589,6 +2594,7 @@ mod tests {
                     bot_id: "build".to_owned(),
                     bot_name: "Builder".to_owned(),
                     role: CrewBotRole::Builder,
+                    worktree_isolated: false,
                     task_id: "task-b".to_owned(),
                     depth: 0,
                     origin: DelegationOrigin::ChiefOfStaff,
@@ -2597,6 +2603,10 @@ mod tests {
                     worktree: Some(worktree.to_string_lossy().into_owned()),
                     owned_paths: vec!["**".to_owned()],
                     waiting_approval: false,
+                    turn_budget: 20,
+                    turns_used: 0,
+                    step_count: 0,
+                    turn_budget_hit: false,
                 },
             );
             reg.active_by_child.insert(
@@ -2607,6 +2617,7 @@ mod tests {
                     bot_id: "review".to_owned(),
                     bot_name: "Reviewer".to_owned(),
                     role: CrewBotRole::Reviewer,
+                    worktree_isolated: false,
                     task_id: "task-r".to_owned(),
                     depth: 1,
                     origin: DelegationOrigin::Bot {
@@ -2617,6 +2628,10 @@ mod tests {
                     worktree: None,
                     owned_paths: Vec::new(),
                     waiting_approval: false,
+                    turn_budget: 20,
+                    turns_used: 0,
+                    step_count: 0,
+                    turn_budget_hit: false,
                 },
             );
             // Persistent-only Researcher (not currently in active_by_child) still resolves its role.
@@ -3086,6 +3101,7 @@ mod tests {
                     bot_id: "build".into(),
                     bot_name: "Builder".into(),
                     role: CrewBotRole::Builder,
+                    worktree_isolated: false,
                     task_id: "task-gate-1".into(),
                     depth: 0,
                     origin: DelegationOrigin::ChiefOfStaff,
@@ -3094,6 +3110,10 @@ mod tests {
                     worktree: Some(worktree.to_string_lossy().into_owned()),
                     owned_paths: vec!["**".to_owned()],
                     waiting_approval: false,
+                    turn_budget: 20,
+                    turns_used: 0,
+                    step_count: 0,
+                    turn_budget_hit: false,
                 },
             );
         }

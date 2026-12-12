@@ -2,6 +2,7 @@ import { act, render, renderHook, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiFailure } from "../../../api/client";
+import { api } from "../api";
 import { resetStreamHub, withoutSharedStream } from "../../../api/streamHub";
 import type { Thread } from "../../../api/types";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
@@ -12,6 +13,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import * as crewFeature from "../../crew";
 import { MentionMenu } from "../composer/MentionMenu";
 import { crewBotSuggestions } from "../composer/suggestions";
+import { TimelineThread } from "../timelineThread";
 import { BotResultRow } from "./BotResultRow";
 import {
   botBadgeClassOf,
@@ -29,8 +31,10 @@ import { isCrewWakePrompt, withLocalPrompts } from "../Transcript";
 import {
   clearInitialThreadModes,
   getRememberedThreadMode,
+  hasBotMentionInText,
   rememberInitialThreadMode,
   useComposerCrew,
+  useCrewReplyTargets,
   type ChannelRouteOutcome,
 } from "./useComposerCrew";
 import { useThreadBotPanelTabs } from "./useThreadBotPanelTabs";
@@ -1263,4 +1267,246 @@ describe("Chief-of-Staff thread Crew components", () => {
     render(<>{result.current.renderBotTab("build")}</>);
     expect(screen.getByText("wt/parent-branch")).toBeVisible();
   });
+  it("useThreadBotPanelTabs Stop button stops ONLY the bot via stopThreadBot (never api.cancelRun on parent CoS)", async () => {
+    const user = userEvent.setup();
+    const cancelRunSpy = vi.spyOn(api, "cancelRun").mockResolvedValue(undefined);
+    const stopBotSpy = vi.spyOn(crewFeature, "stopThreadBot").mockResolvedValue({
+      thread_id: "t-stop",
+      state: "dispatched",
+      bots: SAMPLE_BOTS.map((b) =>
+        b.bot_id === "build" ? { ...b, state: "paused", status_label: "Stopped" } : b,
+      ),
+    });
+    const refreshThread = vi.fn().mockResolvedValue(undefined);
+    const refreshBots = vi.fn();
+
+    // Case 1: Parent CoS is IDLE (active_run === null) while Builder is executing -> Stop button still appears & stops Builder!
+    const idleParent: Thread = {
+      id: "t-stop",
+      project_id: "proj-1",
+      title: "CoS",
+      engine: "claude",
+      model: null,
+      cwd: "/repo",
+      worktree: null,
+      skill_profile: null,
+      scratch: false,
+      created_at: "2026-12-11T00:00:00Z",
+      updated_at: "2026-12-11T00:00:00Z",
+      active_run: null,
+      last_run_state: "completed",
+    };
+    const { result, rerender } = renderHook(
+      ({ thread }) =>
+        useThreadBotPanelTabs({
+          threadId: thread.id,
+          thread,
+          bots: SAMPLE_BOTS,
+          onRefreshThread: refreshThread,
+          onRefreshBots: refreshBots,
+        }),
+      { initialProps: { thread: idleParent } },
+    );
+
+    const { unmount } = render(<>{result.current.renderBotTab("build")}</>);
+    const stopBtn = screen.getByRole("button", { name: "Stop bot" });
+    await user.click(stopBtn);
+    expect(stopBotSpy).toHaveBeenCalledWith("t-stop", "build");
+    expect(cancelRunSpy).not.toHaveBeenCalled();
+    unmount();
+
+    // Case 2: Parent CoS is ACTIVE (active_run !== null) -> Stop button STILL stops ONLY Builder, never parent CoS run!
+    const activeParent: Thread = {
+      ...idleParent,
+      active_run: {
+        id: "parent-run-99",
+        thread_id: "t-stop",
+        state: "running",
+        started_at: "2026-12-11T00:00:00Z",
+        ended_at: null,
+        error: null,
+      },
+    };
+    rerender({ thread: activeParent });
+    render(<>{result.current.renderBotTab("build")}</>);
+    await user.click(screen.getByRole("button", { name: "Stop bot" }));
+    expect(stopBotSpy).toHaveBeenCalledTimes(2);
+    expect(cancelRunSpy).not.toHaveBeenCalled();
+  });
+
+  it("ThreadDelegationCard renders Stop all when bots are live and useThreadCrewChannel wires stopBot / stopAll", async () => {
+    const user = userEvent.setup();
+    const onStopAll = vi.fn().mockResolvedValue(undefined);
+    const { rerender } = render(
+      <ThreadDelegationCard bots={SAMPLE_BOTS} onSelectBot={vi.fn()} onStopAll={onStopAll} />,
+    );
+    const stopAllBtn = screen.getByRole("button", { name: "Stop all" });
+    await user.click(stopAllBtn);
+    expect(onStopAll).toHaveBeenCalledTimes(1);
+
+    // Dormant bots hide Stop all control.
+    const dormant = SAMPLE_BOTS.map((b) => ({ ...b, state: "dormant" as const, status_label: "Done" }));
+    rerender(<ThreadDelegationCard bots={dormant} onSelectBot={vi.fn()} onStopAll={onStopAll} />);
+    expect(screen.queryByRole("button", { name: "Stop all" })).toBeNull();
+
+    // useThreadCrewChannel stopBot / stopAll call new endpoints and reconcile immediately.
+    vi.spyOn(crewFeature, "getThreadBots").mockResolvedValue({
+      thread_id: "t-chan-stop",
+      state: "dispatched",
+      bots: SAMPLE_BOTS,
+    });
+    vi.spyOn(crewFeature, "subscribeThreadChannel").mockReturnValue(() => undefined);
+    const stopBotSpy = vi.spyOn(crewFeature, "stopThreadBot").mockResolvedValue({
+      thread_id: "t-chan-stop",
+      state: "dispatched",
+      bots: SAMPLE_BOTS.map((b) =>
+        b.bot_id === "build" ? { ...b, state: "paused", status_label: "Stopped" } : b,
+      ),
+    });
+    const stopAllSpy = vi.spyOn(crewFeature, "stopAllThreadBots").mockResolvedValue({
+      thread_id: "t-chan-stop",
+      state: "idle",
+      bots: dormant,
+    });
+
+    const { result } = renderHook(() => useThreadCrewChannel("t-chan-stop", true));
+    await vi.waitFor(() => expect(result.current.bots.length).toBe(SAMPLE_BOTS.length));
+
+    await act(async () => {
+      await result.current.stopBot("build");
+    });
+    expect(stopBotSpy).toHaveBeenCalledWith("t-chan-stop", "build");
+    expect(result.current.bots.find((b) => b.bot_id === "build")?.state).toBe("paused");
+
+    await act(async () => {
+      await result.current.stopAll();
+    });
+    expect(stopAllSpy).toHaveBeenCalledWith("t-chan-stop");
+    expect(result.current.channelState).toBe("idle");
+    expect(result.current.bots.every((b) => b.state === "dormant")).toBe(true);
+  });
+
+  it("useComposerCrew gates proposed/probing profiles, supports multi-word @Name, and sends reply_to_task_id from BotResultRow Reply", async () => {
+    const user = userEvent.setup();
+    useConnection.setState({ crewPreview: true });
+    useCrewReplyTargets.setState({ byThread: {} });
+
+    // Multi-word mentions align with backend: @QA, @QALead, @"QA Lead"
+    const bots = [{ id: "qa-lead", name: "QA Lead" }];
+    expect(hasBotMentionInText("@QA check", bots)).toBe(true);
+    expect(hasBotMentionInText("@QALead check", bots)).toBe(true);
+    expect(hasBotMentionInText('@"QA Lead" check', bots)).toBe(true);
+    expect(hasBotMentionInText("check @README.md", bots)).toBe(false);
+
+    // Proposed profile stays gated by SetupGate and preserves "proposed" status!
+    crewFeature.useCrewProfiles.setState((state) => ({
+      projects: {
+        ...state.projects,
+        "proj-prop": {
+          ...state.getProjectProfile("proj-prop"),
+          status: "proposed",
+        },
+      },
+    }));
+    const threadProp: Thread = {
+      id: "t-prop",
+      project_id: "proj-prop",
+      title: "Proposed project",
+      engine: "claude",
+      model: null,
+      cwd: "/repo",
+      worktree: null,
+      skill_profile: null,
+      scratch: false,
+      created_at: "2026-12-11T00:00:00Z",
+      updated_at: "2026-12-11T00:00:00Z",
+      active_run: null,
+      last_run_state: null,
+    };
+    const setError = vi.fn();
+    vi.spyOn(crewFeature, "postThreadChannel").mockResolvedValueOnce({
+      thread_id: threadProp.id,
+      state: "setup_gate",
+      target: { kind: "setup_gate" },
+      llm_routing_calls: 0,
+      stale_reasons: [],
+      delegated_bots: [],
+    });
+    const { result: propHook } = renderHook(() => useComposerCrew(threadProp, false, false, setError));
+    expect(propHook.current.setupBanner).not.toBeNull();
+    let propOutcome: ChannelRouteOutcome = "admit";
+    await act(async () => {
+      propOutcome = await propHook.current.routeChannelPost("Fix auth");
+    });
+    expect(propOutcome).toBe("blocked");
+    expect(crewFeature.useCrewProfiles.getState().projects["proj-prop"]?.status).toBe("proposed");
+
+    // BotResultRow Reply button -> useComposerCrew sends reply_to_task_id & clears after dispatch.
+    crewFeature.useCrewProfiles.setState((state) => ({
+      projects: {
+        ...state.projects,
+        "proj-ready-reply": {
+          ...state.getProjectProfile("proj-ready-reply"),
+          status: "ready",
+          defaultThreadMode: "team",
+        },
+      },
+    }));
+    const threadReady: Thread = {
+      ...threadProp,
+      id: "t-reply-ui",
+      project_id: "proj-ready-reply",
+    };
+    render(
+      <TimelineThread.Provider value={threadReady.id}>
+        <BotResultRow
+          item={{
+            kind: "bot_result",
+            key: "bot_result:t-r:1",
+            seq: 1,
+            ts: "2026-12-11T00:00:00Z",
+            runId: null,
+            botId: "build",
+            botName: "Builder",
+            role: "builder",
+            taskId: "task-reply-42",
+            workerThreadId: "child-1",
+            worktree: null,
+            status: "Done",
+            summary: "Implemented fix.",
+            error: null,
+            fallbackMessageId: "crew-bot-1",
+          }}
+        />
+      </TimelineThread.Provider>,
+    );
+    await user.click(screen.getByRole("button", { name: "Reply to Builder task task-reply-42" }));
+
+    const postSpy = vi.spyOn(crewFeature, "postThreadChannel").mockResolvedValueOnce({
+      thread_id: threadReady.id,
+      state: "dispatched",
+      target: { kind: "reply_to_task", task_id: "task-reply-42", bot_id: "build" },
+      llm_routing_calls: 0,
+      stale_reasons: [],
+      delegated_bots: [],
+    });
+    const { result: replyHook } = renderHook(() =>
+      useComposerCrew(threadReady, false, false, vi.fn()),
+    );
+    expect(replyHook.current.replyBanner).not.toBeNull();
+    let replyOutcome: ChannelRouteOutcome = "admit";
+    await act(async () => {
+      replyOutcome = await replyHook.current.routeChannelPost("Also update the docs");
+    });
+    expect(replyOutcome).toBe("dispatched");
+    expect(postSpy).toHaveBeenCalledWith(
+      threadReady.id,
+      expect.objectContaining({
+        reply_to_task_id: "task-reply-42",
+        text: "Also update the docs",
+      }),
+    );
+    expect(useCrewReplyTargets.getState().byThread[threadReady.id]).toBeUndefined();
+  });
+
 });

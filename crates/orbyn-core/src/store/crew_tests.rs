@@ -417,6 +417,7 @@ fn a_database_without_crew_tables_gets_them_in_30_to_39() {
             "crew_backtest_lanes",
             "crew_backtest_results",
             "crew_backtest_runs",
+            "crew_bot_queue",
             "crew_briefs",
             "crew_bus_events",
             "crew_capacity_settings",
