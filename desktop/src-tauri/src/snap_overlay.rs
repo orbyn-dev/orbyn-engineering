@@ -714,6 +714,77 @@ mod win {
         // SAFETY: `GetModuleHandleW(null)` asks for this process's own module.
         unsafe { GetModuleHandleW(std::ptr::null()) }
     }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::sync::Mutex;
+        use std::sync::mpsc::channel;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{DestroyWindow, HWND_MESSAGE};
+
+        /// A window of this module's own class, with the box that `install` gives it.
+        ///
+        /// The parent is `HWND_MESSAGE`: the window takes the module's messages and draws nothing,
+        /// so this needs no desktop and no visible frame. `WM_CREATE` is the one the system sends,
+        /// and it stores the box on the window exactly as it does for the overlay.
+        fn message_only_window() -> HWND {
+            register_class();
+            let (states, scripts) = channel();
+            // No script thread: nothing reports the pointer to a page here.
+            drop(scripts);
+            let context = Box::into_raw(Box::new(Context {
+                states,
+                pointer: Mutex::new(PointerState::default()),
+                reported: Mutex::new(None),
+            }));
+            // SAFETY: the class is registered just above, its procedure reads `lpparam` as the box
+            // this call passes, and the handle it answers is a message-only window with no owner.
+            let overlay = unsafe {
+                CreateWindowExW(
+                    0,
+                    CLASS_NAME,
+                    WINDOW_NAME,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    HWND_MESSAGE,
+                    std::ptr::null_mut(),
+                    instance(),
+                    context as *const std::ffi::c_void,
+                )
+            };
+            if overlay.is_null() {
+                // SAFETY: no window was made, so nothing but this call owns the box.
+                unsafe { drop(Box::from_raw(context)) };
+            }
+            overlay
+        }
+
+        #[test]
+        fn the_teardown_forgets_the_box_before_anything_can_reach_it() {
+            let overlay = message_only_window();
+            assert!(!overlay.is_null(), "this module's class makes a window");
+            // SAFETY: `overlay` is a window of this module, made just above and destroyed below.
+            unsafe {
+                assert!(
+                    !window_context(overlay).is_null(),
+                    "WM_CREATE keeps the box on the window"
+                );
+                // The message `DestroyWindow` sends last, sent while the window still exists so
+                // that the user data can be read once the procedure has handled it. A message that
+                // arrives during the teardown reaches `window_context` the same way.
+                SendMessageW(overlay, WM_NCDESTROY, 0, 0);
+                assert_eq!(
+                    GetWindowLongPtrW(overlay, GWLP_USERDATA),
+                    0,
+                    "the window keeps no pointer to the box it just freed"
+                );
+                DestroyWindow(overlay);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1016,5 +1087,71 @@ mod tests {
         // Nothing reported, or nothing placed: there is no rectangle to keep, and nothing to let go.
         assert_eq!(size_action(None, (1280, 820), false), SizeAction::Hide);
         assert_eq!(size_action(None, (1280, 820), true), SizeAction::Hide);
+    }
+
+    /// The dispatch itself cannot be watched here: a test makes no `WebviewWindow`, and
+    /// `run_on_main_thread` answers through the running app's event loop. What a test can pin is
+    /// the shape the fix gave the entry point, so the window work cannot come back to the thread
+    /// that reports the rectangle: `clear` is reached from `navigate`, which `launch_core` runs on
+    /// a thread of its own.
+    #[test]
+    fn set_bounds_hands_the_window_work_to_the_ui_thread() {
+        let source =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/snap_overlay.rs"))
+                .unwrap()
+                .replace("\r\n", "\n");
+        let entry = body_of(&source, "\n    pub fn set_bounds(")
+            .expect("set_bounds is the entry point the shell calls");
+        // The rectangle crosses to the window's own thread, and nothing on this one reads or
+        // moves the window.
+        assert!(
+            entry.contains("run_on_main_thread("),
+            "set_bounds must dispatch onto the window's thread"
+        );
+        for call in [
+            "SetWindowPos",
+            "ShowWindow",
+            "GetClientRect",
+            "FindWindowExW",
+            "GetWindowLongPtrW",
+            ".hwnd()",
+        ] {
+            assert!(
+                !entry.contains(call),
+                "set_bounds must not reach {call} on the caller's thread"
+            );
+        }
+        let dispatched = body_of(&source, "\n    fn set_bounds_on_main_thread(")
+            .expect("the dispatched work is a function of its own");
+        assert!(
+            dispatched.contains("client_size(") && dispatched.contains("overlay_of("),
+            "the window work runs in the dispatched function"
+        );
+        // Written in two pieces, because the file this test reads holds this test too.
+        let helper = ["pub fn set_bounds", "_on_main_thread("].concat();
+        assert!(
+            !source.contains(&helper),
+            "nothing can reach the window work without the dispatch"
+        );
+    }
+
+    /// The body of the first `signature` in `source`, from its opening brace to the matching one.
+    fn body_of<'a>(source: &'a str, signature: &str) -> Option<&'a str> {
+        let after = &source[source.find(signature)? + signature.len()..];
+        let start = after.find('{')? + 1;
+        let mut depth = 1usize;
+        for (at, character) in after[start..].char_indices() {
+            match character {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(&after[start..start + at]);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
     }
 }
