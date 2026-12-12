@@ -658,6 +658,64 @@ describe("the tool-call frames", () => {
     expect(within(block).getByRole("button", { name: "Raw result" })).toBeInTheDocument();
   });
 
+  it("tc-subagent: classifies native harness subagent tool names and shows model, effort, tool count, and nested activity", async () => {
+    const explored = call(
+      "spawn_agent",
+      { agent: "Explore", description: "Audit SSE mux", model: "Haiku 4.5" },
+      41_000,
+      { callId: "sub-call-1", result: "4 files, 2 need changes" },
+    );
+    const kiro = call("invoke_subagent", { agent_name: "Reviewer", task: "Check tests" }, 2_000, { callId: "sub-call-2" });
+    const acp = call("delegate_task", { name: "Scout" }, 1_000, { callId: "sub-call-3" });
+    const copilot = call("runSubagent", { name: "Verifier" }, 1_000, { callId: "sub-call-4" });
+    useThreadLogs.setState({
+      logs: {
+        t1: {
+          ...emptyLog,
+          subagents: [
+            {
+              id: "sub-call-1",
+              parentToolCallId: "sub-call-1",
+              tool: "Grep",
+              status: "completed",
+              agentPath: "Explore",
+              model: "Haiku 4.5",
+              effort: "high",
+              toolCount: 9,
+              recentTools: ["Read", "Grep"],
+              recentText: "Checked stream_mux.rs",
+              transcriptPath: "/tmp/subagents/explore.jsonl",
+            },
+          ],
+        },
+      },
+    });
+    render(<Trail items={[explored, kiro, acp, copilot]} />);
+    expect(names()).toEqual([
+      "Subagent Explore 41s",
+      "Subagent Reviewer 2.0s",
+      "Subagent Scout 1.0s",
+      "Subagent Verifier 1.0s",
+    ]);
+    await act(async () => visible()[0]!.click());
+    const block = blockOf(visible()[0]!);
+    expect(block.querySelector(".cm .cx")).toHaveTextContent("Explore · Haiku 4.5 · high");
+    expect([...block.querySelector(".kvs")!.children].map((cell) => cell.textContent)).toEqual([
+      "Task",
+      "Audit SSE mux",
+      "Result",
+      "4 files, 2 need changes",
+      "Used",
+      "9 tool calls · 41s",
+      "Tools",
+      "Read, Grep",
+      "Activity",
+      "Checked stream_mux.rs",
+      "Transcript",
+      "/tmp/subagents/explore.jsonl",
+    ]);
+  });
+
   it("tc-plan: a plan update is a row that starts closed, and opens to its steps: finished ones muted, the current one with a spinner, the rest waiting, and the step count", async () => {
     const plan: PlanItem = {
       kind: "plan",

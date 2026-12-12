@@ -1,7 +1,9 @@
 import { FileDiff, Info, Square } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useModelStore } from "../../../product/state/modelStore";
+import { ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { IconButton } from "../../../ui/controls";
-import { BotFace, useCrewProfiles } from "../../crew";
+import { BotFace, formatCrewModelLabel, toWireProvider, useCrewProfiles } from "../../crew";
 import {
   botDotClassOf,
   botFaceRoleOf,
@@ -73,8 +75,15 @@ export function BotSessionPanel({
         : tone === "idle"
           ? "crew-fpill crew-fpill-idle"
           : "crew-fpill";
+  const roleWireProvider = roleConfig ? toWireProvider(roleConfig.provider) : null;
+  const liveModels = useModelStore((state) =>
+    roleWireProvider ? state.byEngine[roleWireProvider]?.models : undefined,
+  );
+  const formattedModel = roleConfig
+    ? formatCrewModelLabel(roleConfig.model, liveModels)
+    : null;
   const modelLabel = roleConfig
-    ? `${roleConfig.provider} · ${roleConfig.model}`
+    ? `${roleConfig.provider} · ${formattedModel}`
     : "Configured by profile";
   const resolvedWorktree = worktree ?? bot.worktree ?? transcript.threadMeta?.worktree?.branch ?? null;
   const resolvedOwnedPaths =
@@ -137,7 +146,16 @@ export function BotSessionPanel({
       </div>
 
       <div className="crew-dstrip" aria-label="Session summary">
-        <span className="crew-dstrip-chip">{modelLabel}</span>
+        <span className="crew-dstrip-chip">
+          {roleConfig ? (
+            <span className="crew-dstrip-model">
+              <ProviderLogo provider={roleConfig.provider} size={14} decorative />
+              <span>{formattedModel}</span>
+            </span>
+          ) : (
+            modelLabel
+          )}
+        </span>
         <span className="crew-dstrip-sep" aria-hidden="true">·</span>
         <span className="crew-dstrip-chip">{scopeLabel}</span>
         {stripContextChip ? (
@@ -153,7 +171,16 @@ export function BotSessionPanel({
           <div className="crew-dmeta">
             <div className="crew-drow">
               <span>Model</span>
-              <span className="crew-drow-val">{modelLabel}</span>
+              <span className="crew-drow-val">
+                {roleConfig ? (
+                  <span className="crew-dmeta-model">
+                    <ProviderLogo provider={roleConfig.provider} size={14} decorative />
+                    <span>{`${formattedModel} · ${roleConfig.provider}`}</span>
+                  </span>
+                ) : (
+                  modelLabel
+                )}
+              </span>
             </div>
             <div className="crew-drow">
               <span>{resolvedOwnedPaths ? "Owned paths" : "Worktree"}</span>

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, ApiFailure } from "../../../api/client";
 import * as sse from "../../../api/sse";
 import type { Thread, WireThreadEvent } from "../../../api/types";
+import { useModelStore } from "../../../product/state/modelStore";
 import { useWorkspace } from "../../../product/state/workspace";
 import * as crewFeature from "../../crew";
 import { BotSessionPanel } from "./BotSessionPanel";
@@ -818,5 +819,302 @@ describe("Interactive BotSessionPanel", () => {
 
     rerender(<BotSessionPanel bot={reviewBot} threadId="thread-2" projectId="proj-1" />);
     expect(screen.getByPlaceholderText("Message Reviewer…")).toHaveValue("");
+  });
+  it("does not flash blank on SSE onResync and atomically replaces the transcript when replay arrives", () => {
+    let capturedHandlers!: sse.StreamHandlers;
+    vi.spyOn(sse, "followThread").mockImplementation((_id, handlers) => {
+      capturedHandlers = handlers;
+      handlers.onStatus("live");
+      return () => undefined;
+    });
+    vi.spyOn(api, "thread").mockResolvedValue({
+      id: "worker-resync",
+      project_id: "proj-1",
+      title: "Crew @build",
+      engine: "claude",
+      model: "sonnet-4-6",
+      cwd: "/repo",
+      worktree: null,
+      skill_profile: null,
+      scratch: false,
+      created_at: "2026-12-08T00:00:00Z",
+      updated_at: "2026-12-08T00:00:00Z",
+      active_run: null,
+      last_run_state: null,
+    });
+
+    render(
+      <BotSessionPanel
+        bot={{ ...ACTIVE_BOT, worker_thread_id: "worker-resync" }}
+        threadId="thread-main"
+        projectId="proj-1"
+      />,
+    );
+
+    act(() => {
+      capturedHandlers?.onEvents([
+        wire(1, { type: "TEXT_MESSAGE_START", messageId: "a1", role: "assistant" }),
+        wire(2, { type: "TEXT_MESSAGE_CONTENT", messageId: "a1", delta: "First turn output." }),
+        wire(3, { type: "TEXT_MESSAGE_END", messageId: "a1" }),
+      ]);
+    });
+
+    const log = screen.getByRole("log", { name: "Builder session transcript" });
+    expect(within(log).getByText("First turn output.")).toBeInTheDocument();
+
+    // Resync must keep showing existing content without flashing blank or "No messages yet".
+    act(() => {
+      capturedHandlers?.onResync?.();
+    });
+    expect(capturedHandlers?.lastSeq()).toBe(0);
+    expect(within(log).getByText("First turn output.")).toBeInTheDocument();
+    expect(within(log).queryByText(/No messages yet/)).toBeNull();
+
+    // Replay batch atomically replaces the transcript from seq 1.
+    act(() => {
+      capturedHandlers?.onEvents([
+        wire(1, { type: "TEXT_MESSAGE_START", messageId: "a2", role: "assistant" }),
+        wire(2, { type: "TEXT_MESSAGE_CONTENT", messageId: "a2", delta: "Resynced fresh output." }),
+        wire(3, { type: "TEXT_MESSAGE_END", messageId: "a2" }),
+      ]);
+    });
+    expect(within(log).queryByText("First turn output.")).toBeNull();
+    expect(within(log).getByText("Resynced fresh output.")).toBeInTheDocument();
+  });
+
+  it("shows active working state instead of No messages yet when live with no events, renders live footer on multi-turn runs, and refreshes threadMeta on turn 2", async () => {
+    let capturedHandlers: sse.StreamHandlers | null = null;
+    vi.spyOn(sse, "followThread").mockImplementation((_id, handlers) => {
+      capturedHandlers = handlers;
+      handlers.onStatus("live");
+      return () => undefined;
+    });
+    const baseThread: Thread = {
+      id: "worker-turn2",
+      project_id: "proj-1",
+      title: "Crew @build",
+      engine: "claude",
+      model: "sonnet-4-6",
+      cwd: "/repo",
+      worktree: null,
+      skill_profile: null,
+      scratch: false,
+      created_at: "2026-12-08T00:00:00Z",
+      updated_at: "2026-12-08T00:00:00Z",
+      active_run: null,
+      last_run_state: "completed",
+    };
+    const threadSpy = vi
+      .spyOn(api, "thread")
+      .mockResolvedValueOnce(baseThread)
+      .mockResolvedValueOnce({
+        ...baseThread,
+        active_run: {
+          id: "run-2",
+          thread_id: "worker-turn2",
+          state: "running",
+          error: null,
+          started_at: "2026-12-08T10:05:00Z",
+          ended_at: null,
+        },
+      });
+
+    // Active bot with no worker_thread_id yet must show Starting <Bot>… (never "No messages yet").
+    const { rerender } = render(
+      <BotSessionPanel
+        bot={{ ...ACTIVE_BOT, state: "acquiring", worker_thread_id: null }}
+        threadId="thread-main"
+        projectId="proj-1"
+      />,
+    );
+    const log = screen.getByRole("log", { name: "Builder session transcript" });
+    expect(within(log).getByText("Starting Builder…")).toBeInTheDocument();
+    expect(within(log).queryByText(/No messages yet/)).toBeNull();
+
+    // Settled persistent bot thread on mount: fetches api.thread once, shows turn 1 transcript, no live footer.
+    rerender(
+      <BotSessionPanel
+        bot={{ ...DORMANT_BOT, worker_thread_id: "worker-turn2" }}
+        threadId="thread-main"
+        projectId="proj-1"
+      />,
+    );
+    await waitFor(() => expect(threadSpy).toHaveBeenCalledTimes(1));
+    act(() => {
+      capturedHandlers?.onEvents([
+        wire(1, { type: "TEXT_MESSAGE_START", messageId: "a1", role: "assistant" }),
+        wire(2, { type: "TEXT_MESSAGE_CONTENT", messageId: "a1", delta: "Turn 1 complete." }),
+        wire(3, { type: "TEXT_MESSAGE_END", messageId: "a1" }),
+      ]);
+    });
+    expect(within(log).getByText("Turn 1 complete.")).toBeInTheDocument();
+    expect(within(log).queryByText("Working…")).toBeNull();
+
+    // Turn 2 starts on the SAME persistent worker_thread_id: refreshes api.thread and shows live footer.
+    rerender(
+      <BotSessionPanel
+        bot={{
+          ...ACTIVE_BOT,
+          state: "executing",
+          active_task_id: "task-turn-2",
+          worker_thread_id: "worker-turn2",
+        }}
+        threadId="thread-main"
+        projectId="proj-1"
+      />,
+    );
+    await waitFor(() => expect(threadSpy).toHaveBeenCalledTimes(2));
+    expect(within(log).getByText("Turn 1 complete.")).toBeInTheDocument();
+    expect(within(log).getByText("Working…")).toBeInTheDocument();
+  });
+
+  it("renders 14px ProviderLogo in .crew-dstrip and expanded .crew-ddetails when roleConfig is present", async () => {
+    const user = userEvent.setup();
+    const prevProjects = crewFeature.useCrewProfiles.getState().projects;
+    crewFeature.useCrewProfiles.setState((state) => ({
+      projects: {
+        ...state.projects,
+        "proj-logo": {
+          ...state.getProjectProfile("proj-logo"),
+          roles: [
+            {
+              id: "builder",
+              name: "Builder",
+              role: "build",
+              responsibility: "Implements assigned changes",
+              provider: "Codex",
+              model: "gpt-5.2-codex",
+              effort: "High",
+              isolatedWorktree: true,
+              enabled: true,
+            },
+          ],
+        },
+      },
+    }));
+    try {
+      const { container } = render(
+        <BotSessionPanel
+          bot={ACTIVE_BOT}
+          threadId="thread-main"
+          projectId="proj-logo"
+        />,
+      );
+
+      const stripLogo = container.querySelector(".crew-dstrip .crew-dstrip-model svg.provider-logo");
+      expect(stripLogo).toHaveAttribute("data-provider", "codex");
+      expect(stripLogo).toHaveAttribute("width", "14");
+      expect(stripLogo).toHaveAttribute("height", "14");
+      expect(container.querySelector(".crew-dstrip-model")).toHaveTextContent("gpt-5.2-codex");
+
+      const panel = screen.getByRole("region", { name: "Builder bot session" });
+      await user.click(within(panel).getByRole("button", { name: "Toggle session details" }));
+
+      const detailLogo = container.querySelector(".crew-ddetails .crew-dmeta-model svg.provider-logo");
+      expect(detailLogo).toHaveAttribute("data-provider", "codex");
+      expect(detailLogo).toHaveAttribute("width", "14");
+      expect(detailLogo).toHaveAttribute("height", "14");
+      expect(container.querySelector(".crew-dmeta-model")).toHaveTextContent("gpt-5.2-codex · Codex");
+    } finally {
+      crewFeature.useCrewProfiles.setState({ projects: prevProjects });
+    }
+  });
+
+  it("formats DEFAULT_CREW_MODEL cleanly instead of raw lowercase 'default' and resolves live model labels", async () => {
+    const user = userEvent.setup();
+    const prevProjects = crewFeature.useCrewProfiles.getState().projects;
+    const prevByEngine = useModelStore.getState().byEngine;
+    crewFeature.useCrewProfiles.setState((state) => ({
+      projects: {
+        ...state.projects,
+        "proj-default-model": {
+          ...state.getProjectProfile("proj-default-model"),
+          roles: [
+            {
+              id: "builder",
+              name: "Builder",
+              role: "build",
+              responsibility: "Implements assigned changes",
+              provider: "Claude SDK",
+              model: crewFeature.DEFAULT_CREW_MODEL,
+              effort: "High",
+              isolatedWorktree: true,
+              enabled: true,
+            },
+          ],
+        },
+        "proj-live-model": {
+          ...state.getProjectProfile("proj-live-model"),
+          roles: [
+            {
+              id: "builder",
+              name: "Builder",
+              role: "build",
+              responsibility: "Implements assigned changes",
+              provider: "Codex",
+              model: "gpt-5.2-codex",
+              effort: "High",
+              isolatedWorktree: true,
+              enabled: true,
+            },
+          ],
+        },
+      },
+    }));
+    useModelStore.setState({
+      byEngine: {
+        ...prevByEngine,
+        codex: {
+          engine: "codex",
+          models: [
+            {
+              id: "gpt-5.2-codex",
+              label: "GPT-5.2 Codex",
+              description: "",
+              is_default: true,
+              custom: false,
+              options: [],
+            },
+          ],
+          error: null,
+          checked_at: "2026-12-08T10:00:00Z",
+          source: "live",
+        },
+      },
+    });
+    try {
+      const { container, rerender } = render(
+        <BotSessionPanel
+          bot={ACTIVE_BOT}
+          threadId="thread-main"
+          projectId="proj-default-model"
+        />,
+      );
+
+      const stripModel = container.querySelector(".crew-dstrip-model");
+      expect(stripModel?.textContent).toBe("Default");
+      expect(stripModel?.textContent).not.toBe("default");
+
+      const panel = screen.getByRole("region", { name: "Builder bot session" });
+      await user.click(within(panel).getByRole("button", { name: "Toggle session details" }));
+
+      const metaModel = container.querySelector(".crew-dmeta-model");
+      expect(metaModel?.textContent).toBe("Default · Claude SDK");
+      expect(metaModel?.textContent).not.toContain("default ·");
+
+      rerender(
+        <BotSessionPanel
+          bot={ACTIVE_BOT}
+          threadId="thread-main"
+          projectId="proj-live-model"
+        />,
+      );
+
+      expect(container.querySelector(".crew-dstrip-model")?.textContent).toBe("GPT-5.2 Codex");
+      expect(container.querySelector(".crew-dmeta-model")?.textContent).toBe("GPT-5.2 Codex · Codex");
+    } finally {
+      crewFeature.useCrewProfiles.setState({ projects: prevProjects });
+      useModelStore.setState({ byEngine: prevByEngine });
+    }
   });
 });

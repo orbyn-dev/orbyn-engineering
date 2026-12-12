@@ -5,6 +5,7 @@ import type { EngineStatus } from "../../../api/types";
 import type { EngineUpdateOutcome } from "../../../generated/EngineUpdateOutcome";
 import { toFailure } from "../../../lib/useAsync";
 import { useWorkspace } from "../../../product/state/workspace";
+import { ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { Button } from "../../../ui/controls";
 import { SettingsBanner } from "../rows/SettingsBanner";
 import { useEngineUpdates } from "./engineUpdates";
@@ -38,7 +39,7 @@ function Row({ engine, result, line, running, final, retry }: { engine: EngineSt
   const done = result !== undefined && !failed;
   return (
     <div className="set-tr set-update-row" role="listitem">
-      <span className="set-mark">{engine.name.charAt(0).toUpperCase()}</span>
+      <span className="set-mark set-mark-logo" title={engine.name}><ProviderLogo engine={engine} size={16} decorative /></span>
       <span>
         <span className="name">{engine.name}</span>
         <br />

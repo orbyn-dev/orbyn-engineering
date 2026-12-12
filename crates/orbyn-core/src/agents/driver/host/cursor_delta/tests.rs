@@ -1190,6 +1190,56 @@ fn subagent_activity_carries_id_path_and_bounded_nested_text() {
 }
 
 #[test]
+fn subagent_activity_forwards_model_and_transcript_path() {
+    let mut mapper = CursorMapper::default();
+    mapper.map(&json!({
+        "type": "tool-call-started", "callId": "call-task-2",
+        "toolCall": {"type": "task", "args": {
+            "description": "Audit routes",
+            "agentId": "agent-2",
+            "model": "claude-4.5-haiku",
+            "transcriptPath": "/tmp/cursor-subagents/agent-2.jsonl"
+        }}
+    }));
+    let events = mapper.map(&json!({
+        "type": "tool-call-delta", "callId": "call-task-2", "modelCallId": "m",
+        "taskUpdate": {"type": "tool-call-started", "callId": "nested-2", "modelCallId": "n",
+            "toolCall": {"type": "grep", "args": {"pattern": "stream"}}}
+    }));
+    let activities = custom_events(&events, "subagent.activity");
+    assert_eq!(activities.len(), 1);
+    assert_eq!(activities[0]["id"], "agent-2");
+    assert_eq!(activities[0]["model"], "claude-4.5-haiku");
+    assert_eq!(
+        activities[0]["transcriptPath"],
+        "/tmp/cursor-subagents/agent-2.jsonl"
+    );
+
+    // Updating from tool completion carries result model and transcriptPath for subsequent activity.
+    mapper.map(&json!({
+        "type": "tool-call-completed", "callId": "call-task-2",
+        "toolCall": {"type": "task", "result": {"value": {
+            "agentId": "agent-2-final",
+            "model": "claude-4.5-sonnet",
+            "transcriptPath": "/tmp/cursor-subagents/final.jsonl",
+            "result": "done"
+        }}}
+    }));
+    let late = mapper.map(&json!({
+        "type": "tool-call-delta", "callId": "call-task-2", "modelCallId": "m",
+        "taskUpdate": {"type": "text-delta", "text": "finished"}
+    }));
+    let late_activities = custom_events(&late, "subagent.activity");
+    assert_eq!(late_activities.len(), 1);
+    assert_eq!(late_activities[0]["id"], "agent-2-final");
+    assert_eq!(late_activities[0]["model"], "claude-4.5-sonnet");
+    assert_eq!(
+        late_activities[0]["transcriptPath"],
+        "/tmp/cursor-subagents/final.jsonl"
+    );
+}
+
+#[test]
 fn model_call_usage_is_the_fallback_and_turn_usage_wins() {
     let mut mapper = CursorMapper::default();
     mapper.map(

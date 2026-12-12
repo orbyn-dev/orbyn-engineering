@@ -1115,6 +1115,71 @@ fn sub_agent_activity_started_and_completed_move_the_agent() {
 }
 
 #[test]
+fn codex_subagent_activity_forwards_model_and_reasoning_effort() {
+    let mut mapper = TurnMapper::new("thread".into());
+    let started = mapper.on_notification(
+        "item/started",
+        &json!({
+            "threadId": "thread",
+            "item": {
+                "type": "collabAgentToolCall",
+                "id": "call-sub-1",
+                "tool": "spawn_agent",
+                "status": "inProgress",
+                "agentPath": "root/reviewer",
+                "model": "gpt-5.4-mini",
+                "reasoningEffort": "high"
+            }
+        }),
+    );
+    let custom = started
+        .events
+        .iter()
+        .find_map(|event| match event {
+            EngineEvent::Agui(AgUiEvent::Custom { name, value }) if name == "subagent.activity" => {
+                Some(value)
+            }
+            _ => None,
+        })
+        .expect("subagent.activity emitted on item/started");
+    assert_eq!(custom["id"], "call-sub-1");
+    assert_eq!(custom["tool"], "spawn_agent");
+    assert_eq!(custom["status"], "inProgress");
+    assert_eq!(custom["agentPath"], "root/reviewer");
+    assert_eq!(custom["model"], "gpt-5.4-mini");
+    assert_eq!(custom["effort"], "high");
+
+    let completed = mapper.on_notification(
+        "item/completed",
+        &json!({
+            "threadId": "thread",
+            "item": {
+                "type": "subAgentActivity",
+                "id": "sub-2",
+                "kind": "completed",
+                "agentPath": "root/explorer",
+                "model": "gpt-5.4",
+                "effort": "medium"
+            }
+        }),
+    );
+    let done = completed
+        .events
+        .iter()
+        .find_map(|event| match event {
+            EngineEvent::Agui(AgUiEvent::Custom { name, value }) if name == "subagent.activity" => {
+                Some(value)
+            }
+            _ => None,
+        })
+        .expect("subagent.activity emitted on item/completed");
+    assert_eq!(done["id"], "sub-2");
+    assert_eq!(done["status"], "completed");
+    assert_eq!(done["model"], "gpt-5.4");
+    assert_eq!(done["effort"], "medium");
+}
+
+#[test]
 fn a_follow_up_turn_is_one_that_is_not_the_prompts() {
     let mut background = Background::new("thread");
     let turn = |thread: &str, id: &str| json!({ "threadId": thread, "turn": { "id": id } });

@@ -129,7 +129,7 @@ export function TopBar({
         <ReposChip thread={thread} />
         <IssueChip thread={thread} />
         <PullChip thread={thread} />
-        <FamilyChip thread={thread} />
+        <FamilyChip thread={thread} bots={bots} />
       </div>
       {bots && bots.length > 0 && onSelectBot ? (
         <ThreadBotStrip bots={bots} selectedBotId={selectedBotId ?? null} onSelectBot={onSelectBot} />
@@ -352,7 +352,7 @@ export function ThreadView({ id }: { id: string }) {
     (state) => (state.logs[id]?.items.length ?? 0) > 0 || (state.prompts[id]?.length ?? 0) > 0,
   );
   const motion = usePanelMotion();
-  useThreadStream(id);
+  useThreadStream(id, thread ? (thread.active_run?.id ?? null) : undefined);
   // The thread's own stream is the app's live signal for the service: it only fails to connect when
   // the service, or the network under it, does not answer.
   useEffect(() => {
