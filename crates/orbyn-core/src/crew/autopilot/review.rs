@@ -231,7 +231,7 @@ impl Core {
         let enabled: Vec<&str> = profile
             .roster
             .iter()
-            .filter(|b| b.enabled)
+            .filter(|b| b.enabled && !b.id.eq_ignore_ascii_case("chief"))
             .map(|b| b.id.as_str())
             .collect();
         if enabled.is_empty() {
@@ -1568,6 +1568,18 @@ mod tests {
             detected_stack: Vec::new(),
             roster: vec![
                 CrewBotConfig {
+                    id: "chief".into(),
+                    name: "Chief of Staff".into(),
+                    role: CrewBotRole::Architect,
+                    face_shape: BotFaceShape::Diamond,
+                    face_color: "#F59E0B".into(),
+                    provider: "opencode".into(),
+                    model: "default".into(),
+                    effort: BotEffort::High,
+                    worktree_isolated: false,
+                    enabled: true,
+                },
+                CrewBotConfig {
                     id: "build".into(),
                     name: "Builder".into(),
                     role: CrewBotRole::Builder,
@@ -1622,8 +1634,9 @@ mod tests {
                     assert!(
                         reason.contains("crew_delegate")
                             && reason.contains("build")
-                            && reason.contains("review"),
-                        "denial for {tool} must point to crew_delegate and list enabled bots: {reason}"
+                            && reason.contains("review")
+                            && !reason.contains("chief"),
+                        "denial for {tool} must point to crew_delegate and list specialist bots without chief: {reason}"
                     );
                 }
                 other => panic!("expected Deny for {tool} in Team mode, got {other:?}"),
@@ -1803,6 +1816,17 @@ mod tests {
 
         // 6. Solo mode passes internal subagent tools.
         profile.default_thread_mode = Some(CrewThreadMode::Solo);
+        core.store
+            .save_project_crew_profile(&profile, "test")
+            .unwrap();
+        assert_eq!(
+            core.crew_review_action(&parent_full, &subagent_ask).await,
+            Review::Pass
+        );
+
+        // 7. Team mode with only `chief` enabled (no specialist bots) passes internal subagent tools.
+        profile.default_thread_mode = Some(CrewThreadMode::Team);
+        profile.roster.retain(|b| b.id == "chief");
         core.store
             .save_project_crew_profile(&profile, "test")
             .unwrap();

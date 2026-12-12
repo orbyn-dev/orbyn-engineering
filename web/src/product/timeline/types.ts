@@ -150,9 +150,18 @@ export interface RunSpan {
 /** A delegated agent the engine reported on this thread's stream. */
 export interface SubagentActivity {
   id: string;
+  /** Parent tool call id linking this activity to a tool row, when reported. */
+  parentToolCallId?: string | null;
   tool: string | null;
   status: string | null;
   agentPath: string | null;
+  model?: string | null;
+  effort?: string | null;
+  toolCount?: number;
+  /** Most recent nested tool names reported by the subagent (bounded). */
+  recentTools?: readonly string[];
+  transcriptPath?: string | null;
+  recentText?: string | null;
 }
 
 export interface ThreadLog {

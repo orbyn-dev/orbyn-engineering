@@ -122,6 +122,9 @@ export interface FocusedBotSession {
   role: BotRole;
   parentThreadId?: string;
   threadId?: string | null;
+  workerThreadId?: string | null;
+  worktree?: string | null;
+  statusLabel?: string;
   name?: string;
   label?: string;
   state?: BotState;

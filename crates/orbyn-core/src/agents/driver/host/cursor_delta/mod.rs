@@ -45,6 +45,8 @@ struct OpenTool {
 struct Subagent {
     id: String,
     path: Option<String>,
+    model: Option<String>,
+    transcript_path: Option<String>,
 }
 
 /// Maps the Cursor SDK's updates. Text and reasoning are one message per streamed segment;
@@ -461,42 +463,49 @@ impl CursorMapper {
     }
 
     fn remember_subagent(&mut self, call_id: &str, call: &Value) {
-        let id = call
-            .pointer("/args/agentId")
-            .and_then(Value::as_str)
-            .filter(|id| !id.is_empty())
-            .unwrap_or(call_id)
-            .to_owned();
-        let path = call
-            .pointer("/args/description")
-            .and_then(Value::as_str)
-            .filter(|text| !text.is_empty())
-            .or_else(|| {
-                call.pointer("/result/value/transcriptPath")
-                    .and_then(Value::as_str)
-            })
-            .map(str::to_owned);
-        self.subagents
-            .insert(call_id.to_owned(), Subagent { id, path });
+        let non_empty = |pointer: &str| {
+            call.pointer(pointer)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+        };
+        let id = non_empty("/args/agentId").unwrap_or_else(|| call_id.to_owned());
+        let transcript_path =
+            non_empty("/result/value/transcriptPath").or_else(|| non_empty("/args/transcriptPath"));
+        let path = non_empty("/args/description").or_else(|| transcript_path.clone());
+        let model = non_empty("/args/model").or_else(|| non_empty("/result/value/model"));
+        self.subagents.insert(
+            call_id.to_owned(),
+            Subagent {
+                id,
+                path,
+                model,
+                transcript_path,
+            },
+        );
     }
 
     fn update_subagent(&mut self, call_id: &str, call: &Value) {
         let Some(info) = self.subagents.get_mut(call_id) else {
             return;
         };
-        if let Some(id) = call
-            .pointer("/result/value/agentId")
-            .and_then(Value::as_str)
-            .filter(|id| !id.is_empty())
-        {
-            info.id = id.to_owned();
+        let non_empty = |pointer: &str| {
+            call.pointer(pointer)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+        };
+        if let Some(id) = non_empty("/result/value/agentId") {
+            info.id = id;
         }
-        if let Some(path) = call
-            .pointer("/result/value/transcriptPath")
-            .and_then(Value::as_str)
-            .filter(|path| !path.is_empty())
-        {
-            info.path = Some(path.to_owned());
+        if let Some(path) = non_empty("/result/value/transcriptPath") {
+            info.transcript_path = Some(path.clone());
+            info.path = Some(path);
+        }
+        if let Some(model) = non_empty("/result/value/model").or_else(|| non_empty("/args/model")) {
+            info.model = Some(model);
         }
     }
 
@@ -510,9 +519,25 @@ impl CursorMapper {
         let info = self.subagents.get(&parent).cloned().unwrap_or(Subagent {
             id: parent.clone(),
             path: None,
+            model: None,
+            transcript_path: None,
         });
         let id = info.id;
         let agent_path = info.path;
+        let model = nested
+            .get("model")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+            .or(info.model);
+        let transcript_path = nested
+            .get("transcriptPath")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+            .or(info.transcript_path);
         let kind = field(nested, "type");
         let nested_call = field(nested, "callId").unwrap_or_else(|| parent.clone());
         match kind.as_deref() {
@@ -528,19 +553,28 @@ impl CursorMapper {
                 } else {
                     "text"
                 };
+                let mut payload = json!({
+                    "id": id,
+                    "agentPath": agent_path,
+                    "parentToolCallId": parent,
+                    "toolCallId": nested_call,
+                    "kind": kind,
+                    "tool": tool,
+                    "status": "running",
+                    "text": capped(raw, MAX_SUBAGENT_CHARS),
+                });
+                if let Some(map) = payload.as_object_mut() {
+                    if let Some(model) = model {
+                        map.insert("model".into(), json!(model));
+                    }
+                    if let Some(transcript_path) = transcript_path {
+                        map.insert("transcriptPath".into(), json!(transcript_path));
+                    }
+                }
                 events.push(
                     AgUiEvent::Custom {
                         name: "subagent.activity".into(),
-                        value: json!({
-                            "id": id,
-                            "agentPath": agent_path,
-                            "parentToolCallId": parent,
-                            "toolCallId": nested_call,
-                            "kind": kind,
-                            "tool": tool,
-                            "status": "running",
-                            "text": capped(raw, MAX_SUBAGENT_CHARS),
-                        }),
+                        value: payload,
                     }
                     .into(),
                 );
@@ -550,22 +584,31 @@ impl CursorMapper {
                     .pointer("/toolCall/type")
                     .and_then(Value::as_str)
                     .unwrap_or("tool");
+                let mut payload = json!({
+                    "id": id,
+                    "agentPath": agent_path,
+                    "parentToolCallId": parent,
+                    "toolCallId": nested_call,
+                    "kind": kind,
+                    "tool": tool,
+                    "status": if kind.as_deref() == Some("tool-call-completed") {
+                        "completed"
+                    } else {
+                        "running"
+                    },
+                });
+                if let Some(map) = payload.as_object_mut() {
+                    if let Some(model) = model {
+                        map.insert("model".into(), json!(model));
+                    }
+                    if let Some(transcript_path) = transcript_path {
+                        map.insert("transcriptPath".into(), json!(transcript_path));
+                    }
+                }
                 events.push(
                     AgUiEvent::Custom {
                         name: "subagent.activity".into(),
-                        value: json!({
-                            "id": id,
-                            "agentPath": agent_path,
-                            "parentToolCallId": parent,
-                            "toolCallId": nested_call,
-                            "kind": kind,
-                            "tool": tool,
-                            "status": if kind.as_deref() == Some("tool-call-completed") {
-                                "completed"
-                            } else {
-                                "running"
-                            },
-                        }),
+                        value: payload,
                     }
                     .into(),
                 );

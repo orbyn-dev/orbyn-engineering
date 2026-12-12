@@ -286,6 +286,57 @@ export function foldersOf(
   );
 }
 
+export interface FolderSummary {
+  count: number;
+  emptyLabel: string;
+  working: number;
+  pinned: number;
+  snoozed: number;
+  settled: number;
+  total: number;
+  needs: number;
+}
+
+/**
+ * Computes a project folder's displayed count, attention count, and empty-body label across
+ * all sidebar sections so projects whose threads were lifted into `Working`/`Pinned`/`Snoozed`/`Settled`
+ * never falsely display `0` / `"No threads"`.
+ */
+export function summarizeFolder(
+  folder: ProjectFolder,
+  sections: ThreadSections,
+  waiting: ReadonlySet<string>,
+): FolderSummary {
+  const projectIds = new Set(folder.projects.map((project) => project.id));
+  const workingRows = sections.working.filter((thread) => projectIds.has(thread.project_id));
+  const pinnedRows = sections.pinned.filter((thread) => projectIds.has(thread.project_id));
+  const snoozed = sections.snoozed.filter((thread) => projectIds.has(thread.project_id)).length;
+  const settled = sections.settled.filter((thread) => projectIds.has(thread.project_id)).length;
+  const active = folder.threads.length;
+  const working = workingRows.length;
+  const pinned = pinnedRows.length;
+  const open = active + working + pinned;
+  const total = open + snoozed + settled;
+  const needs = [...folder.threads, ...workingRows, ...pinnedRows].filter(
+    (thread) => attentionRank(thread, waiting.has(thread.id)) === 0,
+  ).length;
+  const parts: string[] = [];
+  if (working > 0) parts.push(`${working} in Working`);
+  if (pinned > 0) parts.push(`${pinned} pinned`);
+  if (snoozed > 0) parts.push(`${snoozed} snoozed`);
+  if (settled > 0) parts.push(`${settled} settled`);
+  return {
+    count: open > 0 ? open : total,
+    emptyLabel: parts.length > 0 ? parts.join(" · ") : "No threads",
+    working,
+    pinned,
+    snoozed,
+    settled,
+    total,
+    needs,
+  };
+}
+
 /**
  * The threads in the order the sidebar draws them: what keyboard jumps, Shift-click ranges
  * and sweeps must follow. `folders` is null outside the folder view; a collapsed folder or

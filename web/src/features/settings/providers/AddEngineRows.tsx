@@ -1,3 +1,4 @@
+import { ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { Button } from "../../../ui/controls";
 import { LABEL_TEXT } from "./providerLabels";
 
@@ -63,7 +64,9 @@ export function MissingProviderRow({
   return (
     <div role="row" className="set-tr">
       <span role="cell">
-        <span className="set-mark">{name.charAt(0).toUpperCase()}</span>
+        <span className="set-mark set-mark-logo" title={name}>
+          <ProviderLogo provider={id} size={16} decorative />
+        </span>
       </span>
       <span role="cell">
         <span className="name">{name}</span>
