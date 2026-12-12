@@ -50,12 +50,12 @@ struct Rig {
 }
 
 fn git_out(repo: &std::path::Path, args: &[&str]) -> String {
-    let output = std::process::Command::new("git")
+    let mut command = std::process::Command::new("git");
+    command
         .current_dir(repo)
         .args(["-c", "user.name=t", "-c", "user.email=t@example.test"])
-        .args(args)
-        .output()
-        .unwrap();
+        .args(args);
+    let output = crate::testing::git_output(command);
     assert!(output.status.success(), "git {args:?}");
     String::from_utf8_lossy(&output.stdout).trim().to_owned()
 }

@@ -54,7 +54,7 @@ impl Repo {
     }
 
     fn git(&self, args: &[&str]) {
-        let status = self.command(args).output().unwrap();
+        let status = crate::testing::git_output(self.command(args));
         assert!(
             status.status.success(),
             "git {args:?}: {}",
@@ -63,7 +63,7 @@ impl Repo {
     }
 
     fn out(&self, args: &[&str]) -> String {
-        let output = self.command(args).output().unwrap();
+        let output = crate::testing::git_output(self.command(args));
         assert!(output.status.success(), "git {args:?}");
         String::from_utf8_lossy(&output.stdout).trim().to_owned()
     }
