@@ -315,38 +315,89 @@ fn set_supervised(f: &Fixture) {
         .unwrap();
 }
 
-async fn until_state(core: &Core, run: &str, wanted: RunState) {
-    for _ in 0..2000 {
-        if core.store.run(run).unwrap().state == wanted {
-            return;
+/// The longest a test waits for an event before it calls the test hung. This is a hang guard,
+/// not a latency budget: the scripted driver and the store always reach the state a test waits
+/// for, so a busy machine only makes the wait longer. A fixed budget therefore fails correct
+/// code (a 5 s budget for the auto-approve did, under load), and a wait that expires here names
+/// what never arrived and how long it actually waited.
+const HANG_GUARD: Duration = Duration::from_secs(120);
+/// How often a wait that can only ask for its state looks again.
+const WAIT_POLL: Duration = Duration::from_millis(2);
+
+/// Awaits a `Notify` that a script raises once its step has happened.
+async fn await_signal(what: &str, signal: &tokio::sync::Notify) {
+    let waiting_since = std::time::Instant::now();
+    assert!(
+        tokio::time::timeout(HANG_GUARD, signal.notified())
+            .await
+            .is_ok(),
+        "{what} did not arrive within {HANG_GUARD:?} (waited {:?}); this wait has no shorter \
+         budget because it waits on an event, not on a latency limit",
+        waiting_since.elapsed()
+    );
+}
+
+/// Polls `ready` until it yields the value a test waits for, for state that has no event of its
+/// own.
+async fn wait_for<T>(mut ready: impl FnMut() -> Option<T>) -> Option<T> {
+    let waiting_since = std::time::Instant::now();
+    loop {
+        if let Some(value) = ready() {
+            return Some(value);
         }
-        tokio::time::sleep(Duration::from_millis(2)).await;
+        if waiting_since.elapsed() >= HANG_GUARD {
+            return None;
+        }
+        tokio::time::sleep(WAIT_POLL).await;
     }
-    panic!(
-        "run stayed {:?}, wanted {wanted:?}",
-        core.store.run(run).unwrap().state
+}
+
+/// Polls `ready` until it holds, or the hang guard expires.
+async fn wait_until(mut ready: impl FnMut() -> bool) -> bool {
+    wait_for(|| ready().then_some(())).await.is_some()
+}
+
+async fn until_state(core: &Core, run: &str, wanted: RunState) {
+    let waiting_since = std::time::Instant::now();
+    assert!(
+        wait_until(|| core.store.run(run).unwrap().state == wanted).await,
+        "run stayed {:?}, wanted {wanted:?} after {:?}",
+        core.store.run(run).unwrap().state,
+        waiting_since.elapsed()
     );
 }
 
 async fn until_terminal(core: &Core, run: &str) -> RunState {
-    for _ in 0..4000 {
-        let state = core.store.run(run).unwrap().state;
-        if state.is_terminal() {
-            return state;
-        }
-        tokio::time::sleep(Duration::from_millis(2)).await;
-    }
-    panic!("run never ended");
+    let waiting_since = std::time::Instant::now();
+    assert!(
+        wait_until(|| core.store.run(run).unwrap().state.is_terminal()).await,
+        "run never ended: still {:?} after {:?}",
+        core.store.run(run).unwrap().state,
+        waiting_since.elapsed()
+    );
+    core.store.run(run).unwrap().state
 }
 
 async fn until_pending(core: &Core, thread: &str) -> orbyn_contracts::Approval {
-    for _ in 0..2000 {
-        if let Some(found) = core.store.pending_for_thread(thread).unwrap().pop() {
-            return found;
-        }
-        tokio::time::sleep(Duration::from_millis(2)).await;
-    }
-    panic!("no approval appeared");
+    let waiting_since = std::time::Instant::now();
+    let approval = wait_for(|| core.store.pending_for_thread(thread).unwrap().pop()).await;
+    assert!(
+        approval.is_some(),
+        "no approval appeared for thread {thread} within {HANG_GUARD:?} (waited {:?})",
+        waiting_since.elapsed()
+    );
+    approval.unwrap()
+}
+
+/// Waits until no run is active, for the teardown a test asserts next.
+async fn wait_idle(core: &Core) {
+    let waiting_since = std::time::Instant::now();
+    assert!(
+        wait_until(|| core.runs.active_count() == 0).await,
+        "runs stayed active: {} still counted after {:?}",
+        core.runs.active_count(),
+        waiting_since.elapsed()
+    );
 }
 
 fn text(delta: &str) -> EngineEvent {
@@ -430,13 +481,7 @@ async fn completed_run_logs_in_order_and_leaves_no_residue() {
         events.last().unwrap().event,
         AgUiEvent::RunFinished { .. }
     ));
-    for _ in 0..500 {
-        if f.core.runs.active_count() == 0 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(2)).await;
-    }
-    assert_eq!(f.core.runs.active_count(), 0);
+    wait_idle(&f.core).await;
     assert!(!f.core.config.data_dir.join("runs").join(&run.id).exists());
 }
 
@@ -574,9 +619,7 @@ async fn accepted_cancel_before_driver_start_finishes_wins_over_its_failure() {
         )
         .unwrap();
     let run = f.core.runs.admit(&f.thread, "go", "tester").unwrap();
-    tokio::time::timeout(Duration::from_secs(5), entered.notified())
-        .await
-        .unwrap();
+    await_signal("the driver's start_run to be entered", &entered).await;
     assert_eq!(f.core.store.run(&run.id).unwrap().state, RunState::Starting);
     f.core.runs.cancel(&run.id).unwrap();
     release.notify_one();
@@ -587,13 +630,7 @@ async fn accepted_cancel_before_driver_start_finishes_wins_over_its_failure() {
         f.core.store.run(&run.id).unwrap()
     );
     assert!(f.core.store.run(&run.id).unwrap().error.is_none());
-    for _ in 0..500 {
-        if f.core.runs.active_count() == 0 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(2)).await;
-    }
-    assert_eq!(f.core.runs.active_count(), 0);
+    wait_idle(&f.core).await;
     assert!(
         f.core
             .store
@@ -646,13 +683,7 @@ async fn late_rejected_steer_after_cancel_remains_held_without_starting_work() {
         queued[0].held,
         "a rejected steer after cancelled commit must not start a new run"
     );
-    for _ in 0..500 {
-        if f.core.runs.active_count() == 0 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(2)).await;
-    }
-    assert_eq!(f.core.runs.active_count(), 0);
+    wait_idle(&f.core).await;
     assert!(f.core.store.thread(&f.thread).unwrap().active_run.is_none());
     assert_eq!(f.core.store.list_queue(&f.thread).unwrap().len(), 1);
 }
@@ -1136,12 +1167,7 @@ async fn resume_passes_the_stored_session() {
     for _ in 0..2 {
         let run = f.core.runs.admit(&f.thread, "go", "t").unwrap();
         until_terminal(&f.core, &run.id).await;
-        for _ in 0..2500 {
-            if f.core.runs.active_count() == 0 {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(2)).await;
-        }
+        wait_idle(&f.core).await;
     }
     assert_eq!(
         *resumes.lock().unwrap(),
@@ -1272,12 +1298,13 @@ async fn a_queued_follow_up_reaches_the_engine_masked_and_stays_queued_as_typed(
         until_terminal(&f.core, &first.id).await,
         RunState::Completed
     );
-    for _ in 0..2000 {
-        if seen.lock().unwrap().len() == 2 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(2)).await;
-    }
+    let waiting_since = std::time::Instant::now();
+    assert!(
+        wait_until(|| seen.lock().unwrap().len() == 2).await,
+        "the queued follow-up never reached the engine: {:?} specs after {:?}",
+        seen.lock().unwrap().len(),
+        waiting_since.elapsed()
+    );
     release.notify_one();
     let specs = seen.lock().unwrap().clone();
     assert_eq!(specs.len(), 2);
@@ -1322,12 +1349,12 @@ async fn a_steer_reaches_the_engine_masked_and_the_timeline_keeps_it_as_typed() 
         .runs
         .steer(&f.thread, Some("s1"), &format!("also {secret}"))
         .unwrap();
-    for _ in 0..2000 {
-        if !log.lock().unwrap().is_empty() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(2)).await;
-    }
+    let waiting_since = std::time::Instant::now();
+    assert!(
+        wait_until(|| !log.lock().unwrap().is_empty()).await,
+        "the steer never reached the engine after {:?}",
+        waiting_since.elapsed()
+    );
     let got = log.lock().unwrap().clone();
     assert_eq!(got.len(), 1);
     assert_eq!(got[0].prompt, "also [hidden: GitHub token]");
@@ -1473,15 +1500,6 @@ async fn attach_and_run(
 }
 
 const RAW_INVALID_ENCRYPTED_CONTENT: &str = r#"{ "error": { "code": "invalid_encrypted_content", "message": "The encrypted content for item rs_UM5PJ25DMCQIPOEQGNG4XB7BEK could not be verified. Reason: Encrypted content could not be decrypted or parsed.", "param": null, "type": "invalid_request_error" } }"#;
-
-async fn wait_idle(core: &Core) {
-    for _ in 0..2500 {
-        if core.runs.active_count() == 0 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(2)).await;
-    }
-}
 
 #[tokio::test]
 async fn codex_invalid_encrypted_content_recovers_session_and_retries_once() {
@@ -2050,9 +2068,11 @@ async fn channel_bot_auto_approved_permissions_never_enter_waiting_approval() {
         let mut channel_rx = core.crew_channels.subscribe();
 
         let run = core.runs.admit(&bot_thread.id, "inspect", "t").unwrap();
-        tokio::time::timeout(Duration::from_secs(5), allowed_gate.notified())
-            .await
-            .unwrap_or_else(|_| panic!("{label}: permission should auto-approve quickly"));
+        await_signal(
+            &format!("{label}: the gate's auto-approve verdict"),
+            &allowed_gate,
+        )
+        .await;
 
         let drain_snap = core.crew_bot_drain.snapshot(&parent_id, &bot_id).unwrap();
         assert_eq!(
@@ -2280,24 +2300,34 @@ async fn channel_bot_held_human_approval_and_question_enter_and_exit_waiting_app
     let run = core.runs.admit(&bot_thread.id, "run work", "t").unwrap();
 
     // 1. Wait until the human approval row exists and observe WaitingApproval.
-    let approval_id = loop {
-        if let Some(pending) = core.store.pending_for_thread(&bot_thread.id).unwrap().pop() {
-            break pending.id;
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    };
-    for _ in 0..100 {
-        if core
-            .crew_bot_drain
+    let waiting_since = std::time::Instant::now();
+    let approval_id = wait_for(|| {
+        core.store
+            .pending_for_thread(&bot_thread.id)
+            .unwrap()
+            .pop()
+            .map(|pending| pending.id)
+    })
+    .await;
+    assert!(
+        approval_id.is_some(),
+        "no approval row appeared for the bot thread within {HANG_GUARD:?} (waited {:?})",
+        waiting_since.elapsed()
+    );
+    let approval_id = approval_id.unwrap();
+    let waiting_since = std::time::Instant::now();
+    let entered_waiting_approval = || {
+        core.crew_bot_drain
             .snapshot(&parent_id, &bot_id)
             .unwrap()
             .active_task_state
             == Some(DelegatedTaskState::WaitingApproval)
-        {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    };
+    assert!(
+        wait_until(entered_waiting_approval).await,
+        "the bot never entered WaitingApproval after {:?}",
+        waiting_since.elapsed()
+    );
     assert_eq!(
         core.crew_bot_drain
             .snapshot(&parent_id, &bot_id)
@@ -2310,9 +2340,11 @@ async fn channel_bot_held_human_approval_and_question_enter_and_exit_waiting_app
     core.gate
         .decide(&approval_id, true, false, "person")
         .unwrap();
-    tokio::time::timeout(Duration::from_secs(5), approval_resolved.notified())
-        .await
-        .unwrap();
+    await_signal(
+        "the approval verdict reaching the script",
+        &approval_resolved,
+    )
+    .await;
     assert_eq!(
         core.crew_bot_drain
             .snapshot(&parent_id, &bot_id)
@@ -2330,32 +2362,37 @@ async fn channel_bot_held_human_approval_and_question_enter_and_exit_waiting_app
 
     // 2. Release script to ask a human question -> enters WaitingApproval, then exits on answer.
     hold_after_approval.notify_one();
-    let question_id = loop {
-        if let Some(pending) = core
-            .store
+    let waiting_since = std::time::Instant::now();
+    let question_id = wait_for(|| {
+        core.store
             .list_questions(
                 Some(&bot_thread.id),
                 Some(orbyn_contracts::QuestionState::Pending),
             )
             .unwrap()
             .pop()
-        {
-            break pending.id;
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    };
-    for _ in 0..100 {
-        if core
-            .crew_bot_drain
+            .map(|pending| pending.id)
+    })
+    .await;
+    assert!(
+        question_id.is_some(),
+        "no question appeared for the bot thread within {HANG_GUARD:?} (waited {:?})",
+        waiting_since.elapsed()
+    );
+    let question_id = question_id.unwrap();
+    let waiting_since = std::time::Instant::now();
+    let entered_waiting_approval = || {
+        core.crew_bot_drain
             .snapshot(&parent_id, &bot_id)
             .unwrap()
             .active_task_state
             == Some(DelegatedTaskState::WaitingApproval)
-        {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    };
+    assert!(
+        wait_until(entered_waiting_approval).await,
+        "the bot never entered WaitingApproval after {:?}",
+        waiting_since.elapsed()
+    );
     assert_eq!(
         core.crew_bot_drain
             .snapshot(&parent_id, &bot_id)
@@ -2369,9 +2406,7 @@ async fn channel_bot_held_human_approval_and_question_enter_and_exit_waiting_app
     core.questions
         .answer(&question_id, answers, BTreeMap::new(), "person")
         .unwrap();
-    tokio::time::timeout(Duration::from_secs(5), question_resolved.notified())
-        .await
-        .unwrap();
+    await_signal("the answer reaching the script", &question_resolved).await;
     assert_eq!(
         core.crew_bot_drain
             .snapshot(&parent_id, &bot_id)
