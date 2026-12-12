@@ -261,6 +261,8 @@ fn unavailable_reason(reason: &Unavailable) -> String {
         Unavailable::SignedOut => "signed out".to_owned(),
         Unavailable::SignInUnconfirmed => "sign-in unconfirmed".to_owned(),
         Unavailable::Broken(note) => format!("incompatible version: {note}"),
+        Unavailable::StartFailed(note) => format!("launch failed: {note}"),
+        Unavailable::Problem(note) => format!("provider problem: {note}"),
     }
 }
 
@@ -1951,5 +1953,93 @@ mod tests {
             &defaults,
         );
         assert_eq!(custom_proposal.profile.roster[0].effort, BotEffort::Default);
+    }
+
+    #[test]
+    fn runtime_start_issue_and_problem_transition_ready_profile_to_stale_without_swapping() {
+        use orbyn_contracts::{EngineStartIssue, EngineStartIssueKind};
+
+        let make_ready = || ProjectCrewProfile {
+            project_id: "proj-runtime".to_owned(),
+            state: ProjectCrewProfileState::Ready,
+            stale_reasons: Vec::new(),
+            default_thread_mode: Some(orbyn_contracts::CrewThreadMode::Team),
+            roster: vec![CrewBotConfig {
+                id: "reviewer".to_owned(),
+                name: "Reviewer".to_owned(),
+                role: CrewBotRole::Reviewer,
+                face_shape: BotFaceShape::Hex,
+                face_color: "#22C55E".to_owned(),
+                provider: "claude".to_owned(),
+                model: "claude-opus".to_owned(),
+                effort: BotEffort::High,
+                worktree_isolated: false,
+                enabled: true,
+            }],
+            max_parallel_bots: 4,
+            turn_budget: 20,
+            cleanup_worktrees: true,
+            max_depth: CREW_MAX_DEPTH,
+            checks: Vec::new(),
+            detected_stack: Vec::new(),
+            updated_at: None,
+        };
+
+        // 1. Runtime SignedOut start_issue (even when cached auth still says LoggedIn).
+        let mut signed_out = fake_engine("claude", true, AuthState::LoggedIn, true);
+        signed_out.start_issue = Some(EngineStartIssue {
+            kind: EngineStartIssueKind::SignedOut,
+            message: "Sign in to Claude again.".to_owned(),
+            at: "2026-12-11T00:00:00Z".to_owned(),
+        });
+        let mut p1 = make_ready();
+        let reasons1 = SetupProber::evaluate_staleness(&mut p1, std::slice::from_ref(&signed_out));
+        assert_eq!(p1.state, ProjectCrewProfileState::Stale);
+        assert_eq!(p1.roster[0].provider, "claude");
+        assert_eq!(p1.roster[0].model, "claude-opus");
+        assert!(
+            reasons1.iter().any(|r| r.contains("signed out")),
+            "{reasons1:?}"
+        );
+        assert!(matches!(
+            resolve_reviewer_bot(&p1, std::slice::from_ref(&signed_out)),
+            Err(ReviewerSetupError::Stale { .. })
+        ));
+
+        // 2. Runtime Failed start_issue.
+        let mut failed_start = fake_engine("claude", true, AuthState::LoggedIn, true);
+        failed_start.start_issue = Some(EngineStartIssue {
+            kind: EngineStartIssueKind::Failed,
+            message: "Claude binary exited immediately.".to_owned(),
+            at: "2026-12-11T00:00:00Z".to_owned(),
+        });
+        let mut p2 = make_ready();
+        let reasons2 =
+            SetupProber::evaluate_staleness(&mut p2, std::slice::from_ref(&failed_start));
+        assert_eq!(p2.state, ProjectCrewProfileState::Stale);
+        assert!(
+            reasons2
+                .iter()
+                .any(|r| r.contains("launch failed") && r.contains("exited immediately")),
+            "{reasons2:?}"
+        );
+        assert!(matches!(
+            resolve_reviewer_bot(&make_ready(), std::slice::from_ref(&failed_start)),
+            Err(ReviewerSetupError::Stale { .. })
+        ));
+
+        // 3. Runtime status.problem without compatibility broken flag.
+        let mut with_problem = fake_engine("claude", true, AuthState::LoggedIn, true);
+        with_problem.problem = Some("The engine host stopped responding.".to_owned());
+        let mut p3 = make_ready();
+        let reasons3 =
+            SetupProber::evaluate_staleness(&mut p3, std::slice::from_ref(&with_problem));
+        assert_eq!(p3.state, ProjectCrewProfileState::Stale);
+        assert!(
+            reasons3
+                .iter()
+                .any(|r| r.contains("provider problem") && r.contains("stopped responding")),
+            "{reasons3:?}"
+        );
     }
 }

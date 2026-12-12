@@ -131,6 +131,45 @@ describe("DraftCrewControls", () => {
     expect(setError).not.toHaveBeenCalled();
   });
 
+  it("gates proposed and probing profiles in SetupGate without overwriting proposed to unconfigured", async () => {
+    useCrewProfiles.getState().saveProjectProfile("proj-proposed", { status: "proposed" });
+    vi.restoreAllMocks();
+    vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/channel/post")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              thread_id: "th-prop",
+              state: "setup_gate",
+              target: { kind: "setup_gate" },
+              llm_routing_calls: 0,
+              stale_reasons: [],
+              delegated_bots: [],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+        );
+      }
+      return Promise.reject(new Error("offline"));
+    });
+    const ref: { current: ReturnType<typeof useDraftCrewControls> | null } = { current: null };
+    function Probe() {
+      ref.current = useDraftCrewControls("proj-proposed", false);
+      return <div>{ref.current.setupBanner}</div>;
+    }
+    render(<Probe />);
+    expect(ref.current!.setupBlocked).toBe(true);
+    expect(ref.current!.isBlockedFor("plain prompt")).toBe(true);
+    expect(screen.getByRole("status", { name: "Set up team" })).toBeInTheDocument();
+
+    const setError = vi.fn();
+    const outcome = await ref.current!.routeChannelPost("th-prop", "plain prompt", false, setError);
+    expect(outcome).toBe("blocked");
+    expect(setError).toHaveBeenCalled();
+    expect(useCrewProfiles.getState().projects["proj-proposed"]?.status).toBe("proposed");
+  });
+
   it("sends mode=solo with run_solo_once=false to backend when user explicitly toggles Solo", async () => {
     useCrewProfiles.getState().saveProjectProfile("proj-ready", { status: "ready" });
     vi.restoreAllMocks();

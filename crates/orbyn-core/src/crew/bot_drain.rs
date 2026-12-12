@@ -9,16 +9,17 @@
 //! - `StrictDepthOne`: Task Lead bots (`depth = 0`) may spawn bounded helpers at `depth = 1`
 //!   (`remaining_depth = 0`); sub-workers at `depth >= 1` can never recurse further.
 
-use std::collections::{HashMap, VecDeque};
-use std::sync::Mutex;
+use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::sync::{Arc, Mutex};
 
 use orbyn_contracts::{
     BotDrainSnapshot, BotEffort, BotQueueItem, BotSessionState, CREW_MAX_DEPTH, CrewBotConfig,
     DelegatedTaskState,
 };
 
-/// Optional explicit override when a Crew Bot (Task Lead) spawns a bounded sub-worker (`depth = 1`).
-/// Any `None` field inherits from the parent Crew Bot (never Chief of Staff).
+/// Optional explicit override when a Crew Bot (Task Lead) spawns a bounded sub-worker (`depth = 1`)
+/// or when Chief of Staff retries/escalates a failed delegated task.
+/// Any `None` field inherits from the parent/existing task config (never Chief of Staff).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HelperModelOverride {
     pub provider: Option<String>,
@@ -27,6 +28,7 @@ pub struct HelperModelOverride {
 }
 
 use crate::error::{CoreError, Result};
+use crate::store::Store;
 
 type SessionKey = (String, String); // (thread_id, bot_id)
 
@@ -38,6 +40,7 @@ struct BotSession {
     state: BotSessionState,
     active_item: Option<BotQueueItem>,
     active_task_state: Option<DelegatedTaskState>,
+    last_failed_item: Option<BotQueueItem>,
     queue: VecDeque<BotQueueItem>,
 }
 
@@ -50,6 +53,7 @@ impl BotSession {
             state: BotSessionState::Dormant,
             active_item: None,
             active_task_state: None,
+            last_failed_item: None,
             queue: VecDeque::new(),
         }
     }
@@ -179,6 +183,7 @@ pub fn validate_task_transition(from: DelegatedTaskState, to: DelegatedTaskState
         (Open, Running)
             | (Running, WaitingApproval)
             | (WaitingApproval, Running)
+            | (WaitingApproval, Stopped)
             | (Running, Stopped)
             | (Stopped, Running)
             | (Running, Failed)
@@ -209,11 +214,35 @@ pub fn validate_helper_spawn_depth(parent_depth: u8) -> Result<u8> {
 #[derive(Default)]
 pub struct BotDrainScheduler {
     sessions: Mutex<HashMap<SessionKey, BotSession>>,
+    store: Option<Arc<Store>>,
 }
 
 impl BotDrainScheduler {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Opens a scheduler backed by SQLite persistence, rehydrating all pending FIFO queue items
+    /// saved before the previous shutdown/restart in insertion order.
+    pub fn with_store(store: Arc<Store>) -> Result<Self> {
+        let persisted = store.list_crew_bot_queue_items()?;
+        let mut sessions: HashMap<SessionKey, BotSession> = HashMap::new();
+        for item in persisted {
+            let key = (item.thread_id.clone(), item.bot_id.clone());
+            let session = sessions.entry(key).or_insert_with(|| {
+                BotSession::new(
+                    item.thread_id.clone(),
+                    item.project_id.clone(),
+                    item.bot_id.clone(),
+                )
+            });
+            session.queue.push_back(item);
+            session.state = BotSessionState::Queued;
+        }
+        Ok(Self {
+            sessions: Mutex::new(sessions),
+            store: Some(store),
+        })
     }
 
     /// Registers a bot in `Dormant` state if not already tracked.
@@ -245,26 +274,33 @@ impl BotDrainScheduler {
                 item.task_id, item.depth
             )));
         }
-        let mut sessions = self.sessions.lock().expect("bot_drain mutex poisoned");
-        let key = (item.thread_id.clone(), item.bot_id.clone());
-        let session = sessions.entry(key).or_insert_with(|| {
-            BotSession::new(
-                item.thread_id.clone(),
-                item.project_id.clone(),
-                item.bot_id.clone(),
-            )
-        });
-        if session.state == BotSessionState::Retired {
-            return Err(CoreError::Invalid(format!(
-                "bot session ({}, {}) is retired and cannot accept new tasks",
-                session.thread_id, session.bot_id
-            )));
+        let item_for_store = self.store.as_ref().map(|_| item.clone());
+        let snapshot = {
+            let mut sessions = self.sessions.lock().expect("bot_drain mutex poisoned");
+            let key = (item.thread_id.clone(), item.bot_id.clone());
+            let session = sessions.entry(key).or_insert_with(|| {
+                BotSession::new(
+                    item.thread_id.clone(),
+                    item.project_id.clone(),
+                    item.bot_id.clone(),
+                )
+            });
+            if session.state == BotSessionState::Retired {
+                return Err(CoreError::Invalid(format!(
+                    "bot session ({}, {}) is retired and cannot accept new tasks",
+                    session.thread_id, session.bot_id
+                )));
+            }
+            session.queue.push_back(item);
+            if session.state == BotSessionState::Dormant {
+                session.state = BotSessionState::Queued;
+            }
+            session.snapshot()
+        };
+        if let (Some(store), Some(persisted)) = (&self.store, item_for_store.as_ref()) {
+            store.enqueue_crew_bot_queue_item(persisted)?;
         }
-        session.queue.push_back(item);
-        if session.state == BotSessionState::Dormant {
-            session.state = BotSessionState::Queued;
-        }
-        Ok(session.snapshot())
+        Ok(snapshot)
     }
 
     /// Spawns a bounded helper from a parent task at `parent_depth`, enforcing `StrictDepthOne`.
@@ -423,43 +459,48 @@ impl BotDrainScheduler {
     /// On lease conflict, rolls back `Acquiring -> Queued` (re-queuing the item at the front of
     /// the FIFO queue and releasing the acquiring slot) so the session is never stranded.
     pub fn grant_execution(&self, thread_id: &str, bot_id: &str) -> Result<BotDrainSnapshot> {
-        let mut sessions = self.sessions.lock().expect("bot_drain mutex poisoned");
-        let key = (thread_id.to_owned(), bot_id.to_owned());
-        let candidate = {
-            let session = sessions.get(&key).ok_or_else(|| {
-                CoreError::NotFound(format!("bot session ({thread_id}, {bot_id})"))
-            })?;
-            if session.state != BotSessionState::Acquiring {
-                return Err(CoreError::Invalid(format!(
-                    "cannot grant execution from state {:?}",
-                    session.state
-                )));
-            }
-            session
-                .active_item
-                .clone()
-                .ok_or_else(|| CoreError::Invalid("acquiring session has no active item".into()))?
-        };
-
-        if let Err(err) = Self::check_write_lease(&sessions, &key, &candidate) {
-            if let Some(session) = sessions.get_mut(&key) {
-                if let Some(item) = session.active_item.take() {
-                    session.queue.push_front(item);
+        let (snapshot, granted_task_id) = {
+            let mut sessions = self.sessions.lock().expect("bot_drain mutex poisoned");
+            let key = (thread_id.to_owned(), bot_id.to_owned());
+            let candidate = {
+                let session = sessions.get(&key).ok_or_else(|| {
+                    CoreError::NotFound(format!("bot session ({thread_id}, {bot_id})"))
+                })?;
+                if session.state != BotSessionState::Acquiring {
+                    return Err(CoreError::Invalid(format!(
+                        "cannot grant execution from state {:?}",
+                        session.state
+                    )));
                 }
-                session.active_task_state = None;
-                session.state = BotSessionState::Queued;
-            }
-            return Err(err);
-        }
+                session.active_item.clone().ok_or_else(|| {
+                    CoreError::Invalid("acquiring session has no active item".into())
+                })?
+            };
 
-        let session = sessions.get_mut(&key).expect("checked above");
-        let task_from = session
-            .active_task_state
-            .unwrap_or(DelegatedTaskState::Open);
-        validate_task_transition(task_from, DelegatedTaskState::Running)?;
-        session.active_task_state = Some(DelegatedTaskState::Running);
-        session.state = BotSessionState::Executing;
-        Ok(session.snapshot())
+            if let Err(err) = Self::check_write_lease(&sessions, &key, &candidate) {
+                if let Some(session) = sessions.get_mut(&key) {
+                    if let Some(item) = session.active_item.take() {
+                        session.queue.push_front(item);
+                    }
+                    session.active_task_state = None;
+                    session.state = BotSessionState::Queued;
+                }
+                return Err(err);
+            }
+
+            let session = sessions.get_mut(&key).expect("checked above");
+            let task_from = session
+                .active_task_state
+                .unwrap_or(DelegatedTaskState::Open);
+            validate_task_transition(task_from, DelegatedTaskState::Running)?;
+            session.active_task_state = Some(DelegatedTaskState::Running);
+            session.state = BotSessionState::Executing;
+            (session.snapshot(), candidate.task_id)
+        };
+        if let Some(store) = &self.store {
+            let _ = store.remove_crew_bot_queue_item(&granted_task_id);
+        }
+        Ok(snapshot)
     }
 
     /// Transitions `Executing -> Compacting`.
@@ -494,24 +535,119 @@ impl BotDrainScheduler {
         Ok(session.snapshot())
     }
 
-    /// Transitions `Executing -> Paused` (and task `Running -> Stopped`).
+    /// Transitions `Executing | Compacting | Acquiring -> Paused` (and task `Running | WaitingApproval -> Stopped`).
     pub fn pause(&self, thread_id: &str, bot_id: &str) -> Result<BotDrainSnapshot> {
         let mut sessions = self.sessions.lock().expect("bot_drain mutex poisoned");
         let session = sessions
             .get_mut(&(thread_id.to_owned(), bot_id.to_owned()))
             .ok_or_else(|| CoreError::NotFound(format!("bot session ({thread_id}, {bot_id})")))?;
-        if session.state != BotSessionState::Executing {
+        if !matches!(
+            session.state,
+            BotSessionState::Executing | BotSessionState::Compacting | BotSessionState::Acquiring
+        ) {
             return Err(CoreError::Invalid(format!(
                 "cannot pause from state {:?}",
                 session.state
             )));
         }
         if let Some(task_state) = session.active_task_state {
-            validate_task_transition(task_state, DelegatedTaskState::Stopped)?;
-            session.active_task_state = Some(DelegatedTaskState::Stopped);
+            if task_state == DelegatedTaskState::Open {
+                session.active_task_state = Some(DelegatedTaskState::Stopped);
+            } else {
+                validate_task_transition(task_state, DelegatedTaskState::Stopped)?;
+                session.active_task_state = Some(DelegatedTaskState::Stopped);
+            }
         }
         session.state = BotSessionState::Paused;
         Ok(session.snapshot())
+    }
+
+    /// Re-enqueues a `Paused` session's stopped `active_item` onto the front of its FIFO queue
+    /// (`Paused -> Queued`, validating `Stopped -> Running`) so `drain_project_queues` acquires a
+    /// slot, checks write leases, and launches a real engine run without wedging in `Executing`.
+    pub fn requeue_paused(
+        &self,
+        thread_id: &str,
+        bot_id: &str,
+        resume_prompt: Option<String>,
+    ) -> Result<BotDrainSnapshot> {
+        let (snapshot, item_for_store) = {
+            let mut sessions = self.sessions.lock().expect("bot_drain mutex poisoned");
+            let key = (thread_id.to_owned(), bot_id.to_owned());
+            let session = sessions.get_mut(&key).ok_or_else(|| {
+                CoreError::NotFound(format!("bot session ({thread_id}, {bot_id})"))
+            })?;
+            if session.state != BotSessionState::Paused {
+                return Err(CoreError::Invalid(format!(
+                    "cannot requeue paused session from state {:?}",
+                    session.state
+                )));
+            }
+            if let Some(task_state) = session.active_task_state {
+                validate_task_transition(task_state, DelegatedTaskState::Running)?;
+            }
+            let mut item = session
+                .active_item
+                .take()
+                .ok_or_else(|| CoreError::Invalid("paused session has no active item".into()))?;
+            if let Some(prompt) = resume_prompt {
+                item.prompt = prompt;
+            }
+            let for_store = self.store.as_ref().map(|_| item.clone());
+            session.queue.push_front(item);
+            session.active_task_state = None;
+            session.state = BotSessionState::Queued;
+            (session.snapshot(), for_store)
+        };
+        if let (Some(store), Some(item)) = (&self.store, item_for_store.as_ref()) {
+            store.enqueue_crew_bot_queue_item(item)?;
+        }
+        Ok(snapshot)
+    }
+
+    /// Stops one bot session cleanly:
+    /// - `Executing | Compacting | Acquiring`: transitions to `Paused` (`Stopped`) preserving
+    ///   `active_item` so deterministic `"continue"` can resume it, while releasing the slot.
+    /// - `Queued`: drops queued items and returns to `Dormant`.
+    /// - `Paused | Dormant | Retired`: returns current snapshot without error.
+    pub fn stop_bot(&self, thread_id: &str, bot_id: &str) -> Result<BotDrainSnapshot> {
+        let (snapshot, clear_bot_queue) = {
+            let mut sessions = self.sessions.lock().expect("bot_drain mutex poisoned");
+            let session = sessions
+                .get_mut(&(thread_id.to_owned(), bot_id.to_owned()))
+                .ok_or_else(|| {
+                    CoreError::NotFound(format!("bot session ({thread_id}, {bot_id})"))
+                })?;
+            match session.state {
+                BotSessionState::Executing
+                | BotSessionState::Compacting
+                | BotSessionState::Acquiring => {
+                    if let Some(task_state) = session.active_task_state {
+                        if task_state != DelegatedTaskState::Open {
+                            let _ =
+                                validate_task_transition(task_state, DelegatedTaskState::Stopped);
+                        }
+                        session.active_task_state = Some(DelegatedTaskState::Stopped);
+                    }
+                    session.state = BotSessionState::Paused;
+                    (session.snapshot(), false)
+                }
+                BotSessionState::Queued => {
+                    session.active_item = None;
+                    session.active_task_state = Some(DelegatedTaskState::Stopped);
+                    session.queue.clear();
+                    session.state = BotSessionState::Dormant;
+                    (session.snapshot(), true)
+                }
+                BotSessionState::Paused | BotSessionState::Dormant | BotSessionState::Retired => {
+                    (session.snapshot(), false)
+                }
+            }
+        };
+        if clear_bot_queue && let Some(store) = &self.store {
+            let _ = store.clear_crew_bot_queue_for_bot(thread_id, bot_id);
+        }
+        Ok(snapshot)
     }
 
     /// Transitions `Paused -> Executing` (and task `Stopped -> Running`), enforcing
@@ -568,14 +704,20 @@ impl BotDrainScheduler {
     /// Stops all non-retired sessions for `thread_id`, clearing active items/queues and releasing
     /// write leases back to `Dormant`.
     pub fn stop_thread(&self, thread_id: &str) {
-        let mut sessions = self.sessions.lock().expect("bot_drain mutex poisoned");
-        for session in sessions.values_mut().filter(|s| s.thread_id == thread_id) {
-            if session.state != BotSessionState::Retired {
-                session.active_item = None;
-                session.active_task_state = None;
-                session.queue.clear();
-                session.state = BotSessionState::Dormant;
+        {
+            let mut sessions = self.sessions.lock().expect("bot_drain mutex poisoned");
+            for session in sessions.values_mut().filter(|s| s.thread_id == thread_id) {
+                if session.state != BotSessionState::Retired {
+                    session.active_item = None;
+                    session.active_task_state = None;
+                    session.last_failed_item = None;
+                    session.queue.clear();
+                    session.state = BotSessionState::Dormant;
+                }
             }
+        }
+        if let Some(store) = &self.store {
+            let _ = store.clear_crew_bot_queue_for_thread(thread_id);
         }
     }
 
@@ -625,6 +767,7 @@ impl BotDrainScheduler {
         }
         session.active_item = None;
         session.active_task_state = None;
+        session.last_failed_item = None;
         session.state = if session.queue.is_empty() {
             BotSessionState::Dormant
         } else {
@@ -633,7 +776,8 @@ impl BotDrainScheduler {
         Ok(session.snapshot())
     }
 
-    /// Marks the active task `Failed` and drains (`Queued` if queue non-empty, else `Dormant`).
+    /// Marks the active task `Failed` and drains (`Queued` if queue non-empty, else `Dormant`),
+    /// preserving the failed item so Region C `Failed -> Running` retry/escalation/reassign works.
     pub fn fail_turn(&self, thread_id: &str, bot_id: &str) -> Result<BotDrainSnapshot> {
         let mut sessions = self.sessions.lock().expect("bot_drain mutex poisoned");
         let session = sessions
@@ -648,7 +792,7 @@ impl BotDrainScheduler {
         if let Some(task_state) = session.active_task_state {
             validate_task_transition(task_state, DelegatedTaskState::Failed)?;
         }
-        session.active_item = None;
+        session.last_failed_item = session.active_item.take();
         session.active_task_state = Some(DelegatedTaskState::Failed);
         session.state = if session.queue.is_empty() {
             BotSessionState::Dormant
@@ -656,6 +800,80 @@ impl BotDrainScheduler {
             BotSessionState::Queued
         };
         Ok(session.snapshot())
+    }
+
+    /// Implements Region C `Failed -> Running : CoS.RetryOrEscalateModel / Reassign`:
+    /// re-enqueues the most recently failed task onto either the same bot (with optional
+    /// provider/model/effort escalation) or a reassigned `target_bot_id`.
+    pub fn retry_failed_task(
+        &self,
+        thread_id: &str,
+        failed_bot_id: &str,
+        target_bot_id: Option<&str>,
+        override_cfg: Option<HelperModelOverride>,
+    ) -> Result<(String, BotDrainSnapshot)> {
+        let (task_id, snapshot, item_for_store) = {
+            let mut sessions = self.sessions.lock().expect("bot_drain mutex poisoned");
+            let source_key = (thread_id.to_owned(), failed_bot_id.to_owned());
+            let mut item = {
+                let source = sessions.get_mut(&source_key).ok_or_else(|| {
+                    CoreError::NotFound(format!("bot session ({thread_id}, {failed_bot_id})"))
+                })?;
+                if source.active_task_state != Some(DelegatedTaskState::Failed) {
+                    return Err(CoreError::Invalid(format!(
+                        "bot session ({thread_id}, {failed_bot_id}) has no failed task to retry (state={:?})",
+                        source.active_task_state
+                    )));
+                }
+                validate_task_transition(DelegatedTaskState::Failed, DelegatedTaskState::Running)?;
+                let item = source.last_failed_item.take().ok_or_else(|| {
+                    CoreError::Invalid("failed session has no recorded task item".into())
+                })?;
+                source.active_task_state = None;
+                item
+            };
+
+            if let Some(ov) = override_cfg {
+                if let Some(provider) = ov.provider {
+                    item.provider = Some(provider);
+                }
+                if let Some(model) = ov.model {
+                    item.model = Some(model);
+                }
+                if let Some(effort) = ov.effort {
+                    item.effort = Some(effort);
+                }
+            }
+
+            let dest_bot_id = target_bot_id
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(failed_bot_id)
+                .to_owned();
+            item.bot_id = dest_bot_id.clone();
+            let task_id = item.task_id.clone();
+            let dest_key = (thread_id.to_owned(), dest_bot_id.clone());
+            let project_id = item.project_id.clone();
+            let dest = sessions
+                .entry(dest_key)
+                .or_insert_with(|| BotSession::new(thread_id.to_owned(), project_id, dest_bot_id));
+            if dest.state == BotSessionState::Retired {
+                return Err(CoreError::Invalid(format!(
+                    "bot session ({}, {}) is retired and cannot accept retried tasks",
+                    dest.thread_id, dest.bot_id
+                )));
+            }
+            let for_store = self.store.as_ref().map(|_| item.clone());
+            dest.queue.push_front(item);
+            if dest.state == BotSessionState::Dormant {
+                dest.state = BotSessionState::Queued;
+            }
+            (task_id, dest.snapshot(), for_store)
+        };
+        if let (Some(store), Some(item)) = (&self.store, item_for_store.as_ref()) {
+            store.enqueue_crew_bot_queue_item(item)?;
+        }
+        Ok((task_id, snapshot))
     }
 
     /// Transitions `Dormant -> Retired` when a thread is archived or deleted.
@@ -721,6 +939,36 @@ impl BotDrainScheduler {
             .collect()
     }
 
+    /// Returns distinct project IDs that currently have queued non-empty bot sessions.
+    pub fn queued_projects(&self) -> Vec<String> {
+        let sessions = self.sessions.lock().expect("bot_drain mutex poisoned");
+        sessions
+            .values()
+            .filter(|s| s.state == BotSessionState::Queued && !s.queue.is_empty())
+            .map(|s| s.project_id.clone())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+
+    /// Returns all currently queued `BotQueueItem`s across sessions (used to rehydrate channel state on startup).
+    pub fn all_queued_items(&self) -> Vec<BotQueueItem> {
+        let sessions = self.sessions.lock().expect("bot_drain mutex poisoned");
+        let mut items: Vec<BotQueueItem> = sessions
+            .values()
+            .flat_map(|s| s.queue.iter().cloned())
+            .collect();
+        items.sort_by(|a, b| {
+            (&a.enqueued_at, &a.thread_id, &a.bot_id, &a.task_id).cmp(&(
+                &b.enqueued_at,
+                &b.thread_id,
+                &b.bot_id,
+                &b.task_id,
+            ))
+        });
+        items
+    }
+
     /// Clones the currently active queue item for `(thread_id, bot_id)`, if any.
     pub fn peek_active_item(&self, thread_id: &str, bot_id: &str) -> Option<BotQueueItem> {
         let sessions = self.sessions.lock().expect("bot_drain mutex poisoned");
@@ -757,24 +1005,34 @@ impl BotDrainScheduler {
     /// Aborts a session in `Acquiring` state, clearing `active_item`, marking the active task
     /// `Failed`, and transitioning to `Queued` (if items remain) or `Dormant`.
     pub fn abort_acquiring(&self, thread_id: &str, bot_id: &str) -> Result<BotDrainSnapshot> {
-        let mut sessions = self.sessions.lock().expect("bot_drain mutex poisoned");
-        let session = sessions
-            .get_mut(&(thread_id.to_owned(), bot_id.to_owned()))
-            .ok_or_else(|| CoreError::NotFound(format!("bot session ({thread_id}, {bot_id})")))?;
-        if session.state != BotSessionState::Acquiring {
-            return Err(CoreError::Invalid(format!(
-                "cannot abort acquiring from state {:?}",
-                session.state
-            )));
-        }
-        session.active_item = None;
-        session.active_task_state = Some(DelegatedTaskState::Failed);
-        session.state = if session.queue.is_empty() {
-            BotSessionState::Dormant
-        } else {
-            BotSessionState::Queued
+        let (snapshot, aborted_task_id) = {
+            let mut sessions = self.sessions.lock().expect("bot_drain mutex poisoned");
+            let session = sessions
+                .get_mut(&(thread_id.to_owned(), bot_id.to_owned()))
+                .ok_or_else(|| {
+                    CoreError::NotFound(format!("bot session ({thread_id}, {bot_id})"))
+                })?;
+            if session.state != BotSessionState::Acquiring {
+                return Err(CoreError::Invalid(format!(
+                    "cannot abort acquiring from state {:?}",
+                    session.state
+                )));
+            }
+            let aborted = session.active_item.take();
+            let task_id = aborted.as_ref().map(|i| i.task_id.clone());
+            session.last_failed_item = aborted;
+            session.active_task_state = Some(DelegatedTaskState::Failed);
+            session.state = if session.queue.is_empty() {
+                BotSessionState::Dormant
+            } else {
+                BotSessionState::Queued
+            };
+            (session.snapshot(), task_id)
         };
-        Ok(session.snapshot())
+        if let (Some(store), Some(task_id)) = (&self.store, aborted_task_id.as_deref()) {
+            let _ = store.remove_crew_bot_queue_item(task_id);
+        }
+        Ok(snapshot)
     }
 
     /// Settles an interrupted turn from `Acquiring`, `Executing`, `Compacting`, or `Paused`,
@@ -786,34 +1044,46 @@ impl BotDrainScheduler {
         bot_id: &str,
         failed: bool,
     ) -> Result<BotDrainSnapshot> {
-        let mut sessions = self.sessions.lock().expect("bot_drain mutex poisoned");
-        let session = sessions
-            .get_mut(&(thread_id.to_owned(), bot_id.to_owned()))
-            .ok_or_else(|| CoreError::NotFound(format!("bot session ({thread_id}, {bot_id})")))?;
-        if !matches!(
-            session.state,
-            BotSessionState::Acquiring
-                | BotSessionState::Executing
-                | BotSessionState::Compacting
-                | BotSessionState::Paused
-        ) {
-            return Err(CoreError::Invalid(format!(
-                "cannot settle interrupted turn from state {:?}",
-                session.state
-            )));
-        }
-        session.active_item = None;
-        session.active_task_state = Some(if failed {
-            DelegatedTaskState::Failed
-        } else {
-            DelegatedTaskState::Stopped
-        });
-        session.state = if session.queue.is_empty() {
-            BotSessionState::Dormant
-        } else {
-            BotSessionState::Queued
+        let (snapshot, settled_task_id) = {
+            let mut sessions = self.sessions.lock().expect("bot_drain mutex poisoned");
+            let session = sessions
+                .get_mut(&(thread_id.to_owned(), bot_id.to_owned()))
+                .ok_or_else(|| {
+                    CoreError::NotFound(format!("bot session ({thread_id}, {bot_id})"))
+                })?;
+            if !matches!(
+                session.state,
+                BotSessionState::Acquiring
+                    | BotSessionState::Executing
+                    | BotSessionState::Compacting
+                    | BotSessionState::Paused
+            ) {
+                return Err(CoreError::Invalid(format!(
+                    "cannot settle interrupted turn from state {:?}",
+                    session.state
+                )));
+            }
+            let removed = session.active_item.take();
+            let task_id = removed.as_ref().map(|i| i.task_id.clone());
+            if failed {
+                session.last_failed_item = removed;
+            }
+            session.active_task_state = Some(if failed {
+                DelegatedTaskState::Failed
+            } else {
+                DelegatedTaskState::Stopped
+            });
+            session.state = if session.queue.is_empty() {
+                BotSessionState::Dormant
+            } else {
+                BotSessionState::Queued
+            };
+            (session.snapshot(), task_id)
         };
-        Ok(session.snapshot())
+        if let (Some(store), Some(task_id)) = (&self.store, settled_task_id.as_deref()) {
+            let _ = store.remove_crew_bot_queue_item(task_id);
+        }
+        Ok(snapshot)
     }
 }
 
@@ -1333,6 +1603,155 @@ mod tests {
         sched.try_acquire("th-1", "b2", 2).unwrap();
         let snap2 = sched.grant_execution("th-1", "b2").unwrap();
         assert_eq!(snap2.state, BotSessionState::Executing);
+    }
+
+    #[test]
+    fn persisted_fifo_queue_survives_restart_and_clears_on_grant_or_stop() {
+        let dir = crate::testing::TempDir::new();
+        let store = Arc::new(Store::open(&dir.path().join("orbyn.sqlite3"), "e1").unwrap());
+        {
+            let sched = BotDrainScheduler::with_store(store.clone()).unwrap();
+            sched
+                .enqueue(item(
+                    "t-1",
+                    "th-1",
+                    "proj-1",
+                    "builder",
+                    true,
+                    vec!["src/a.rs"],
+                    None,
+                ))
+                .unwrap();
+            sched
+                .enqueue(item(
+                    "t-2",
+                    "th-1",
+                    "proj-1",
+                    "builder",
+                    true,
+                    vec!["src/b.rs"],
+                    None,
+                ))
+                .unwrap();
+            sched
+                .enqueue(item(
+                    "t-3",
+                    "th-1",
+                    "proj-1",
+                    "reviewer",
+                    false,
+                    vec![],
+                    None,
+                ))
+                .unwrap();
+        }
+
+        // Simulate daemon restart: fresh BotDrainScheduler backed by the same SQLite store.
+        let restored = BotDrainScheduler::with_store(store.clone()).unwrap();
+        assert_eq!(restored.queued_projects(), vec!["proj-1".to_owned()]);
+        let b_snap = restored.snapshot("th-1", "builder").unwrap();
+        assert_eq!(b_snap.state, BotSessionState::Queued);
+        assert_eq!(b_snap.queued_task_ids, vec!["t-1", "t-2"]);
+        let r_snap = restored.snapshot("th-1", "reviewer").unwrap();
+        assert_eq!(r_snap.state, BotSessionState::Queued);
+        assert_eq!(r_snap.queued_task_ids, vec!["t-3"]);
+
+        // Granting t-1 removes t-1 from SQLite while leaving t-2 and t-3 persisted.
+        restored.try_acquire("th-1", "builder", 4).unwrap();
+        restored.grant_execution("th-1", "builder").unwrap();
+        let remaining: Vec<String> = store
+            .list_crew_bot_queue_items()
+            .unwrap()
+            .into_iter()
+            .map(|i| i.task_id)
+            .collect();
+        assert_eq!(remaining, vec!["t-2", "t-3"]);
+
+        // Stopping reviewer drops its queued item from SQLite; stop_thread clears the rest.
+        let stopped_r = restored.stop_bot("th-1", "reviewer").unwrap();
+        assert_eq!(stopped_r.state, BotSessionState::Dormant);
+        let remaining2: Vec<String> = store
+            .list_crew_bot_queue_items()
+            .unwrap()
+            .into_iter()
+            .map(|i| i.task_id)
+            .collect();
+        assert_eq!(remaining2, vec!["t-2"]);
+
+        restored.stop_thread("th-1");
+        assert!(store.list_crew_bot_queue_items().unwrap().is_empty());
+    }
+
+    #[test]
+    fn requeue_paused_and_retry_failed_task_cover_region_c_and_d_transitions() {
+        let sched = BotDrainScheduler::new();
+        sched
+            .enqueue(item(
+                "t-1",
+                "th-1",
+                "proj-1",
+                "builder",
+                true,
+                vec!["src/a.rs"],
+                None,
+            ))
+            .unwrap();
+        sched.try_acquire("th-1", "builder", 2).unwrap();
+        sched.grant_execution("th-1", "builder").unwrap();
+
+        // WaitingApproval -> Stopped via stop_bot -> Paused
+        sched.mark_waiting_approval("th-1", "builder").unwrap();
+        let paused = sched.stop_bot("th-1", "builder").unwrap();
+        assert_eq!(paused.state, BotSessionState::Paused);
+        assert_eq!(paused.active_task_state, Some(DelegatedTaskState::Stopped));
+
+        // Paused -> Queued via requeue_paused (front of FIFO so drain launches a real run)
+        let requeued = sched
+            .requeue_paused("th-1", "builder", Some("Continue t-1".to_owned()))
+            .unwrap();
+        assert_eq!(requeued.state, BotSessionState::Queued);
+        assert_eq!(requeued.queued_task_ids, vec!["t-1"]);
+        assert_eq!(
+            sched.queued_sessions_for_project("proj-1"),
+            vec![("th-1".to_owned(), "builder".to_owned())]
+        );
+
+        // Execute -> Fail -> Retry with model escalation on same bot
+        sched.try_acquire("th-1", "builder", 2).unwrap();
+        sched.grant_execution("th-1", "builder").unwrap();
+        let failed = sched.fail_turn("th-1", "builder").unwrap();
+        assert_eq!(failed.state, BotSessionState::Dormant);
+        assert_eq!(failed.active_task_state, Some(DelegatedTaskState::Failed));
+
+        let (retried_id, retried_snap) = sched
+            .retry_failed_task(
+                "th-1",
+                "builder",
+                None,
+                Some(HelperModelOverride {
+                    provider: Some("claude".to_owned()),
+                    model: Some("opus".to_owned()),
+                    effort: Some(BotEffort::Max),
+                }),
+            )
+            .unwrap();
+        assert_eq!(retried_id, "t-1");
+        assert_eq!(retried_snap.state, BotSessionState::Queued);
+        let escalated = sched.queued_items("th-1", "builder");
+        assert_eq!(escalated[0].provider.as_deref(), Some("claude"));
+        assert_eq!(escalated[0].model.as_deref(), Some("opus"));
+
+        // Execute -> Fail -> Reassign to another bot ("designer")
+        sched.try_acquire("th-1", "builder", 2).unwrap();
+        sched.grant_execution("th-1", "builder").unwrap();
+        sched.fail_turn("th-1", "builder").unwrap();
+        let (reassigned_id, reassigned_snap) = sched
+            .retry_failed_task("th-1", "builder", Some("designer"), None)
+            .unwrap();
+        assert_eq!(reassigned_id, "t-1");
+        assert_eq!(reassigned_snap.bot_id, "designer");
+        assert_eq!(reassigned_snap.state, BotSessionState::Queued);
+        assert_eq!(reassigned_snap.queued_task_ids, vec!["t-1"]);
     }
 
     #[test]

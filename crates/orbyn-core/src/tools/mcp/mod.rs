@@ -815,6 +815,7 @@ mod tests {
                     bot_id: "build".to_owned(),
                     bot_name: "Builder".to_owned(),
                     role: CrewBotRole::Builder,
+                    worktree_isolated: false,
                     task_id: "task-0".to_owned(),
                     depth: 0,
                     origin: DelegationOrigin::ChiefOfStaff,
@@ -823,6 +824,10 @@ mod tests {
                     worktree: None,
                     owned_paths: Vec::new(),
                     waiting_approval: false,
+                    turn_budget: 20,
+                    turns_used: 0,
+                    step_count: 0,
+                    turn_budget_hit: false,
                 },
             );
             reg.active_by_child.insert(
@@ -833,6 +838,7 @@ mod tests {
                     bot_id: "research".to_owned(),
                     bot_name: "Researcher".to_owned(),
                     role: CrewBotRole::Researcher,
+                    worktree_isolated: false,
                     task_id: "task-1".to_owned(),
                     depth: 1,
                     origin: DelegationOrigin::Bot {
@@ -843,6 +849,10 @@ mod tests {
                     worktree: None,
                     owned_paths: Vec::new(),
                     waiting_approval: false,
+                    turn_budget: 20,
+                    turns_used: 0,
+                    step_count: 0,
+                    turn_budget_hit: false,
                 },
             );
         }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
+import type { ThreadBotsResponse } from "../../../generated/ThreadBotsResponse";
 import type { ThreadChannelState } from "../../../generated/ThreadChannelState";
 import type { ThreadPostDecision } from "../../../generated/ThreadPostDecision";
 import type { ThreadPostRequest } from "../../../generated/ThreadPostRequest";
@@ -9,6 +10,8 @@ import {
   isBotWaitingApproval,
   postThreadChannel,
   refreshNeedsYou,
+  stopAllThreadBots,
+  stopThreadBot,
   subscribeThreadChannel,
   useCrewFlag,
 } from "../../crew";
@@ -19,6 +22,8 @@ export interface ThreadCrewChannel {
   selectedBotId: string | null;
   setSelectedBotId: (botId: string | null) => void;
   postToChannel: (body: ThreadPostRequest) => Promise<ThreadPostDecision>;
+  stopBot: (botId: string) => Promise<ThreadBotsResponse>;
+  stopAll: () => Promise<ThreadBotsResponse>;
   refresh: () => void;
   waitingCount: number;
 }
@@ -111,6 +116,21 @@ export function useThreadCrewChannel(
     [threadId, applyBots],
   );
 
+  const stopBot = useCallback(
+    async (botId: string): Promise<ThreadBotsResponse> => {
+      const res = await stopThreadBot(threadId, botId);
+      applyBots(res.bots, res.state);
+      return res;
+    },
+    [threadId, applyBots],
+  );
+
+  const stopAll = useCallback(async (): Promise<ThreadBotsResponse> => {
+    const res = await stopAllThreadBots(threadId);
+    applyBots(res.bots, res.state);
+    return res;
+  }, [threadId, applyBots]);
+
   const waitingCount = useMemo(
     () => bots.filter((bot) => isBotWaitingApproval(bot)).length,
     [bots],
@@ -122,6 +142,8 @@ export function useThreadCrewChannel(
     selectedBotId,
     setSelectedBotId,
     postToChannel,
+    stopBot,
+    stopAll,
     refresh,
     waitingCount,
   };

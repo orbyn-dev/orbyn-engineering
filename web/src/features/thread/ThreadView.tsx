@@ -372,6 +372,7 @@ export function ThreadView({ id }: { id: string }) {
     bots: crewChannel.bots,
     onRefreshThread: refreshThread,
     onRefreshBots: crewChannel.refresh,
+    onStopBot: crewChannel.stopBot,
   });
   useProactivePanels(id, thread?.active_run?.id ?? null);
   const lastVisit = useVisit(id, thread?.lifecycle?.visited_at ?? null, thread?.updated_at);
@@ -515,6 +516,7 @@ export function ThreadView({ id }: { id: string }) {
                   <ThreadDelegationCard
                     bots={crewChannel.bots}
                     onSelectBot={botPanelTabs.openBotTab}
+                    onStopAll={crewChannel.stopAll}
                   />
                   <GoalLine thread={thread} canPause={engine?.capabilities.goal_control === true} />
                   <RunStatusLine

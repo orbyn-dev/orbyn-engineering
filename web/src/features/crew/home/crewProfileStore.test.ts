@@ -832,4 +832,19 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
     );
     expect(proposed.roles.find((r) => r.id === "research")?.effort).toBe("Default");
   });
+
+  it("applySetupGate preserves proposed and probing states when stale_reasons is empty", () => {
+    useCrewProfiles.getState().saveProjectProfile("proj-prop", { status: "proposed" });
+    useCrewProfiles.getState().applySetupGate("proj-prop", []);
+    expect(useCrewProfiles.getState().projects["proj-prop"]?.status).toBe("proposed");
+
+    useCrewProfiles.getState().saveProjectProfile("proj-probe", { status: "probing" });
+    useCrewProfiles.getState().applySetupGate("proj-probe", []);
+    expect(useCrewProfiles.getState().projects["proj-probe"]?.status).toBe("probing");
+
+    // Non-empty stale reasons always transition to stale.
+    useCrewProfiles.getState().applySetupGate("proj-prop", ["Codex signed out"]);
+    expect(useCrewProfiles.getState().projects["proj-prop"]?.status).toBe("stale");
+    expect(useCrewProfiles.getState().projects["proj-prop"]?.staleReasons).toEqual(["Codex signed out"]);
+  });
 });

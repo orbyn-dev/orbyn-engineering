@@ -2903,6 +2903,26 @@ for outer repos), scopes the active bot's `owned_paths` relative to that worktre
 and persists `worktree_path`, `worktree_branch`, and `worktree_base` on the delegated
 child thread row in SQLite.
 
+Per-bot cancellation (`POST /api/crew/threads/{id}/bots/{bot_id}/stop`, `Person`)
+cancels only that bot's active worker run (never the parent Chief of Staff run),
+releases its `max_parallel_bots` slot, pauses its task (`Paused` / `Stopped`) so
+deterministic `"continue"` or `"resume"` re-enqueues a real worker run on its
+rehydrated `Crew @<bot_id>` child thread, and clears stale tool calls.
+`POST /api/crew/threads/{id}/stop-all` (`Person`) cancels all active bot worker runs
+on the thread, clears queued bot tasks and pending Chief of Staff wake batches,
+clears `owned_paths`, `active_tool_calls`, and `active_task_id`, and returns the
+thread channel to `Idle`. Channel bot FIFO queues persist in SQLite
+(`crew_bot_queue`) and persistent `Crew @<bot_id>` child threads rehydrate from
+SQLite across daemon restarts; `ProviderFacts` and `SetupProber` treat runtime
+`start_issue` (`SignedOut` / `Failed`) and `problem` reports as unavailable so
+`Ready` profiles transition `Ready -> Stale` and `drain_project_queues` never runs
+queued bots on a non-`Ready` profile. Substantial Builder completions transition
+`Dispatched -> Reviewing` under `IndependentReviewGate` (`resolve_reviewer_bot`),
+advancing `Reviewing -> Verifying -> Idle` once an independent Reviewer approves
+and verification passes; `CoSDirect` settles to `Idle` when the parent run finishes
+with no live bots, and saving a `Ready` profile transitions waiting `SetupGate`
+threads out to `Routing`.
+
 A run writes only inside its selected checkout. The gate denies a file change
 outside it before policy runs, comparing canonical absolute paths after resolving
 `..` and symlinks, so no rule or person can widen it. A relative path is resolved
