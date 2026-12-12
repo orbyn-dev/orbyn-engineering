@@ -857,7 +857,7 @@ impl ProjectCrewStore {
                     ProjectCrewProfileState::Probing,
                     ProjectCrewProfileState::Proposed,
                 )?;
-                let proposal = SetupProber::probe_with_models(
+                let mut proposal = SetupProber::probe_with_models(
                     project_id,
                     repo_root,
                     statuses,
@@ -865,6 +865,8 @@ impl ProjectCrewStore {
                     custom_models_by_engine,
                     &defaults,
                 );
+                // A probe refreshes roster/stack/checks; it must not reset the person's work mode.
+                proposal.profile.work_mode = current.work_mode;
                 let next = proposal.profile.clone();
                 proposal_out = Some(proposal);
                 Ok((next, true))
@@ -1208,6 +1210,58 @@ mod tests {
             .unwrap();
         assert_eq!(stale.state, ProjectCrewProfileState::Stale);
         assert!(!stale.stale_reasons.is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reprobe_keeps_saved_work_mode() {
+        let dir =
+            std::env::temp_dir().join(format!("orbyn-profile-work-mode-{}", crate::util::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Arc::new(Store::open(&dir.join("state.db"), "test-epoch").unwrap());
+        let project = store
+            .add_project(crate::store::NewProject {
+                path: &dir.to_string_lossy(),
+                name: "Demo",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+
+        let crew_store = ProjectCrewStore::new(store.clone());
+        let statuses = vec![fake_engine("codex", true, AuthState::LoggedIn, true)];
+
+        let proposal = crew_store
+            .probe_and_propose(&project.id, Some(&dir), &statuses, "person")
+            .unwrap();
+        let mut confirmed = proposal.profile;
+        confirmed.state = ProjectCrewProfileState::Ready;
+        confirmed.work_mode = CrewWorkMode::Parallel;
+        let saved = crew_store
+            .save_profile(&project.id, confirmed, Some(&statuses), "person")
+            .unwrap();
+        assert_eq!(saved.work_mode, CrewWorkMode::Parallel);
+
+        // Re-probing a Ready project must not reset the person's saved work mode.
+        let reproposed = crew_store
+            .probe_and_propose(&project.id, Some(&dir), &statuses, "person")
+            .unwrap();
+        assert_eq!(reproposed.profile.state, ProjectCrewProfileState::Proposed);
+        assert_eq!(reproposed.profile.work_mode, CrewWorkMode::Parallel);
+
+        let stored = crew_store.profile(&project.id).unwrap();
+        assert_eq!(stored.state, ProjectCrewProfileState::Proposed);
+        assert_eq!(stored.work_mode, CrewWorkMode::Parallel);
+
+        // The next Save keeps the work mode too.
+        let mut confirmed_again = reproposed.profile;
+        confirmed_again.state = ProjectCrewProfileState::Ready;
+        let saved_again = crew_store
+            .save_profile(&project.id, confirmed_again, Some(&statuses), "person")
+            .unwrap();
+        assert_eq!(saved_again.work_mode, CrewWorkMode::Parallel);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

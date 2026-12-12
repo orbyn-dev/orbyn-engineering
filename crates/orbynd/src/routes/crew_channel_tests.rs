@@ -275,6 +275,7 @@ async fn profile_probe_save_and_thread_channel_routing() {
                 "project_id": project,
                 "state": "proposed",
                 "stale_reasons": [],
+                "work_mode": "parallel",
                 "roster": [],
                 "max_parallel_bots": 4,
                 "turn_budget": 20,
@@ -286,10 +287,12 @@ async fn profile_probe_save_and_thread_channel_routing() {
         .await;
     assert_eq!(status, 200, "{body:?}");
     assert_eq!(body["state"], "proposed");
+    assert_eq!(body["work_mode"], "parallel");
 
     let (status, body) = served.call("GET", &profile_url, None, false).await;
     assert_eq!(status, 200);
     assert_eq!(body["state"], "proposed");
+    assert_eq!(body["work_mode"], "parallel");
 
     let (status, body) = served.call("DELETE", &profile_url, None, true).await;
     assert_eq!(status, 200, "{body:?}");

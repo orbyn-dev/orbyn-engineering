@@ -187,6 +187,38 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
     expect(useCrewProfiles.getState().projects["proj-work-mode"]?.workMode).toBe("parallel");
   });
 
+  it("keeps the project workMode when the probe response carries parallel", async () => {
+    const calls: Array<{ method: string; path: string }> = [];
+    const mock = createCrewChannelMock();
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const method = init?.method ?? "GET";
+      const parsed = new URL(url, "http://localhost");
+      calls.push({ method, path: parsed.pathname });
+      const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+      const res = mock.handle(method, parsed.pathname, body);
+      return jsonResponse(res?.body ?? {}, res?.status ?? 404);
+    });
+
+    useCrewProfiles.getState().saveProjectProfile("proj-probe-work-mode", {
+      status: "proposed",
+      workMode: "parallel",
+    });
+    await vi.waitFor(() => {
+      expect(
+        calls.some(
+          (c) =>
+            c.method === "PUT" && c.path === "/api/crew/projects/proj-probe-work-mode/profile",
+        ),
+      ).toBe(true);
+    });
+
+    const probed = await useCrewProfiles.getState().probeProject("proj-probe-work-mode");
+    expect(probed.status).toBe("proposed");
+    expect(probed.workMode).toBe("parallel");
+    expect(useCrewProfiles.getState().projects["proj-probe-work-mode"]?.workMode).toBe("parallel");
+  });
+
   it("gracefully falls back to local Zustand state when offline", async () => {
     vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Network unreachable"));
 
