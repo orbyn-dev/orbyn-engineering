@@ -3,7 +3,7 @@
 //! Every write records an audit row in the same SQLite transaction (`self.commit`).
 //! Malformed stored JSON fails closed with `CoreError::StoredDataDamaged`.
 
-use orbyn_contracts::{BotQueueItem, CrewGlobalSettings, ProjectCrewProfile};
+use orbyn_contracts::{BotQueueItem, CrewGlobalSettings, CrewThreadMode, ProjectCrewProfile};
 use rusqlite::{OptionalExtension, params};
 use serde_json::json;
 
@@ -12,6 +12,7 @@ use crate::error::{CoreError, Result};
 
 const GLOBAL_SETTINGS_KEY: &str = "crew_global_settings";
 const PROJECT_PROFILE_KEY: &str = "crew_profile";
+const THREAD_MODE_PREFIX: &str = "crew_thread_mode:";
 const CHANNEL_WAKE_STATE_KEY: &str = "crew_channel_wake_state";
 
 fn audit_source_for(actor: &str) -> &'static str {
@@ -99,6 +100,54 @@ impl Store {
         raw.as_deref()
             .map(|text| parse_project_profile(project_id, text))
             .transpose()
+    }
+
+    /// Reads the last Crew thread mode persisted for `thread_id`, if any.
+    pub fn crew_thread_mode(&self, thread_id: &str) -> Result<Option<CrewThreadMode>> {
+        let key = format!("{THREAD_MODE_PREFIX}{thread_id}");
+        let Some(raw) = self.setting(&key)? else {
+            return Ok(None);
+        };
+        serde_json::from_str(&raw).map(Some).map_err(|err| {
+            CoreError::StoredDataDamaged(format!(
+                "corrupted crew thread mode JSON for '{thread_id}': {err}"
+            ))
+        })
+    }
+
+    /// Persists the last Crew thread mode for `thread_id` so an explicit Solo choice
+    /// still holds after a restart.
+    pub fn set_crew_thread_mode(&self, thread_id: &str, mode: CrewThreadMode) -> Result<()> {
+        let key = format!("{THREAD_MODE_PREFIX}{thread_id}");
+        self.set_setting(&key, &serde_json::to_string(&mode)?)
+    }
+
+    /// Removes a project's saved Crew profile so it falls back to the global defaults.
+    /// Returns whether a stored profile existed. The delete is audited in the same transaction.
+    pub fn delete_project_crew_profile(&self, project_id: &str, actor: &str) -> Result<bool> {
+        let source = audit_source_for(actor);
+        self.commit(|tx, _| {
+            let removed = tx.execute(
+                "DELETE FROM project_preferences WHERE project_id = ?1 AND key = ?2",
+                params![project_id, PROJECT_PROFILE_KEY],
+            )?;
+            if removed > 0 {
+                insert_audit(
+                    tx,
+                    &AuditRecord {
+                        actor: actor.to_owned(),
+                        action: "crew.project_profile.delete".to_owned(),
+                        target: project_id.to_owned(),
+                        decision: None,
+                        source: source.to_owned(),
+                        thread_id: None,
+                        run_id: None,
+                        detail: json!({ "deleted": removed }),
+                    },
+                )?;
+            }
+            Ok(removed > 0)
+        })
     }
 
     /// Saves a project's Crew profile in `project_preferences` with an audit row in the same transaction.

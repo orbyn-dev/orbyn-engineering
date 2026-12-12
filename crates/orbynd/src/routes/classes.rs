@@ -123,6 +123,7 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/crew/projects/{id}/worker-provider/set"),
     ("PUT", "/api/crew/settings"),
     ("PUT", "/api/crew/projects/{id}/profile"),
+    ("DELETE", "/api/crew/projects/{id}/profile"),
     ("POST", "/api/crew/projects/{id}/profile/probe"),
     ("POST", "/api/crew/threads/{id}/channel/post"),
     ("POST", "/api/crew/threads/{id}/bots/{bot_id}/stop"),
@@ -812,6 +813,11 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "PUT",
         "/api/crew/projects/{id}/profile",
         "Crew write behind local_only: the person confirms or updates a project's Crew profile and bot roster",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/profile",
+        "Crew write behind local_only: the person resets a project's Crew profile to the global defaults",
     ),
     (
         "POST",

@@ -344,6 +344,17 @@ impl Core {
         Ok(Some(proposal))
     }
 
+    /// Deletes a project's saved Crew profile so it uses the global defaults again.
+    /// Returns the unconfigured profile the project now reads through the same path as `GET`.
+    pub async fn crew_reset_project_profile(&self, project_id: &str) -> Result<ProjectCrewProfile> {
+        self.crew_preview_only()?;
+        require_non_empty_id("project_id", project_id)?;
+        self.store.project(project_id)?;
+        self.store
+            .delete_project_crew_profile(project_id, "person")?;
+        self.crew_project_profile(project_id).await
+    }
+
     pub async fn crew_probe_project_profile(&self, project_id: &str) -> Result<SetupProbeProposal> {
         self.crew_preview_only()?;
         require_non_empty_id("project_id", project_id)?;
@@ -677,6 +688,14 @@ impl Core {
         let decision = self
             .crew_channels
             .post(thread_id, request, &profile, &global)?;
+        let recorded_mode = if request.run_solo_once {
+            CrewThreadMode::Solo
+        } else {
+            effective_mode
+        };
+        if let Err(error) = self.store.set_crew_thread_mode(thread_id, recorded_mode) {
+            tracing::warn!(%error, "could not persist the Crew thread mode");
+        }
         if matches!(
             decision.state,
             ThreadChannelState::Dispatched

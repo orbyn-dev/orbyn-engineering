@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type JSX } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from "react";
 import { useModelStore } from "../../../product/state/modelStore";
 import { navigate, routeHref, useRoute } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
@@ -115,6 +115,29 @@ function CrewProjectSetupForm({
   globalRef.current = global;
 
   const [probing, setProbing] = useState(false);
+  const probeSeqRef = useRef(0);
+  const rescanAbortRef = useRef<AbortController | null>(null);
+  const runProbe = useCallback(async (): Promise<ProjectCrewProfile | null> => {
+    // One probe at a time: a newer scan aborts the one in flight, and only the newest
+    // result may replace the draft or clear the scanning state.
+    const seq = ++probeSeqRef.current;
+    rescanAbortRef.current?.abort();
+    const abort = new AbortController();
+    rescanAbortRef.current = abort;
+    setProbing(true);
+    try {
+      const probed = await probeProject(
+        effectiveProjectId,
+        enginesRef.current ?? undefined,
+        byEngineRef.current,
+        abort.signal,
+      );
+      if (abort.signal.aborted || seq !== probeSeqRef.current) return null;
+      return probed;
+    } finally {
+      if (seq === probeSeqRef.current) setProbing(false);
+    }
+  }, [effectiveProjectId, probeProject]);
   const [draft, setDraft] = useState<ProjectCrewProfile>(() => {
     if (storedProject && storedProject.status === "ready") {
       return cloneDraft(storedProject);
@@ -137,26 +160,19 @@ function CrewProjectSetupForm({
       const hydrated = await hydrateProject(effectiveProjectId, abort.signal);
       if (abort.signal.aborted || userEditedRef.current) return;
       if (hydrated.status === "unconfigured" || hydrated.status === "stale") {
-        setProbing(true);
-        try {
-          const probed = await probeProject(
-            effectiveProjectId,
-            enginesRef.current ?? undefined,
-            byEngineRef.current,
-            abort.signal,
-          );
-          if (!abort.signal.aborted && !userEditedRef.current) {
-            setDraft(cloneDraft(probed));
-          }
-        } finally {
-          if (!abort.signal.aborted) setProbing(false);
+        const probed = await runProbe();
+        if (!abort.signal.aborted && probed && !userEditedRef.current) {
+          setDraft(cloneDraft(probed));
         }
         return;
       }
       setDraft(cloneDraft(hydrated));
     })();
-    return () => abort.abort();
-  }, [effectiveProjectId, hydrateGlobal, hydrateProject, probeProject]);
+    return () => {
+      abort.abort();
+      rescanAbortRef.current?.abort();
+    };
+  }, [effectiveProjectId, hydrateGlobal, hydrateProject, runProbe]);
 
   // Keep an unedited non-ready draft reconciled when engine statuses / live model catalogs load.
   useEffect(() => {
@@ -273,28 +289,12 @@ function CrewProjectSetupForm({
     }));
   };
 
-  const rescanAbortRef = useRef<AbortController | null>(null);
   useEffect(() => () => rescanAbortRef.current?.abort(), []);
 
   const handleRescan = async () => {
-    rescanAbortRef.current?.abort();
-    const abort = new AbortController();
-    rescanAbortRef.current = abort;
     userEditedRef.current = false;
-    setProbing(true);
-    try {
-      const probed = await probeProject(
-        effectiveProjectId,
-        engines ?? undefined,
-        byEngine,
-        abort.signal,
-      );
-      if (!abort.signal.aborted) {
-        setDraft(cloneDraft(probed));
-      }
-    } finally {
-      if (!abort.signal.aborted) setProbing(false);
-    }
+    const probed = await runProbe();
+    if (probed) setDraft(cloneDraft(probed));
   };
 
   const handleSave = () => {
@@ -367,7 +367,7 @@ function CrewProjectSetupForm({
             >
               {probing ? "Scanning…" : "Re-scan"}
             </Button>
-            <Button tone="primary" small onClick={handleSave}>
+            <Button tone="primary" small disabled={probing} onClick={handleSave}>
               Save team setup
             </Button>
           </div>

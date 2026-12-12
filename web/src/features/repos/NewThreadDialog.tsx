@@ -169,16 +169,22 @@ export function NewThreadDialog({ projectId, projectName, start, engineControl, 
           });
         if (routeViaCrew && crew) {
           let routeError: string | null = null;
-          const outcome = await crew.routeChannelPost(thread.id, message, false, (msg) => {
-            routeError = msg;
-          });
-          if (outcome === "blocked") {
+          try {
+            const outcome = await crew.routeChannelPost(thread.id, message, false, (msg) => {
+              routeError = msg;
+            });
+            if (outcome === "blocked") {
+              throw new ApiFailure("setup_gate", routeError ?? crew.blockedMessage, 409);
+            }
+            if (outcome === "admit") {
+              const run = await api.startRun(thread.id, message, []);
+              useThreadLogs.getState().addPrompt(thread.id, { runId: run.id, text: message });
+            }
+          } catch (failure) {
+            // The thread and its worktrees belong to a start that never happened: remove them
+            // before the dialog shows why, so a retry does not pile up orphaned checkouts.
             await api.deleteThread(thread.id).catch(() => undefined);
-            throw new ApiFailure("setup_gate", routeError ?? crew.blockedMessage, 409);
-          }
-          if (outcome === "admit") {
-            const run = await api.startRun(thread.id, message, []);
-            useThreadLogs.getState().addPrompt(thread.id, { runId: run.id, text: message });
+            throw failure;
           }
         }
         putThread(thread);

@@ -2,7 +2,7 @@
 //! migration that creates them.
 
 use crate::crew::lifecycle::Next;
-use orbyn_contracts::{AnswerKey, Brief, CrewObject};
+use orbyn_contracts::{AnswerKey, Brief, CrewObject, CrewThreadMode};
 use serde_json::Value;
 
 use super::*;
@@ -1148,4 +1148,49 @@ fn a_pass_needs_the_attempts_own_evidence() {
     assert_eq!(store.crew_task(&id).unwrap().unwrap().state, "verifying");
     let ids = [evidence.id().as_str().to_owned()];
     assert_eq!(store.pass_crew_task(&id, &ids).unwrap().state, "passed");
+}
+
+/// An explicit Solo turn survives a restart and is forgotten with its thread.
+#[test]
+fn a_crew_thread_mode_survives_a_restart_and_is_deleted_with_its_thread() {
+    let dir = TempDir::new();
+    let path = dir.path().join("orbyn.sqlite3");
+    let store = Store::open(&path, "epoch-a").unwrap();
+    let project = store
+        .add_project(NewProject {
+            path: dir.path().to_str().unwrap(),
+            name: "Project",
+            is_git: false,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    let thread = store
+        .create_thread(NewThread {
+            project_id: project.id.clone(),
+            title: "Solo thread".into(),
+            engine: "alpha".into(),
+            model: None,
+            cwd: dir.path().to_string_lossy().into_owned(),
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: None,
+            relation: None,
+            scratch: false,
+        })
+        .unwrap();
+
+    assert_eq!(store.crew_thread_mode(&thread.id).unwrap(), None);
+    store
+        .set_crew_thread_mode(&thread.id, CrewThreadMode::Solo)
+        .unwrap();
+    drop(store);
+
+    let store = Store::open(&path, "epoch-b").unwrap();
+    assert_eq!(
+        store.crew_thread_mode(&thread.id).unwrap(),
+        Some(CrewThreadMode::Solo)
+    );
+    store.delete_thread(&thread.id, "test").unwrap();
+    assert_eq!(store.crew_thread_mode(&thread.id).unwrap(), None);
 }

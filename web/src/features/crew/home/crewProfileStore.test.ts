@@ -162,7 +162,7 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
     expect(local.status).toBe("unconfigured");
   });
 
-  it("translates UI provider labels to lowercase Rust engine IDs and back, and persists project reset via PUT", async () => {
+  it("translates UI provider labels to lowercase Rust engine IDs and back, and resets a project via DELETE", async () => {
     expect(toWireProvider("Claude SDK")).toBe("claude");
     expect(toWireProvider("Codex")).toBe("codex");
     expect(toWireProvider("OpenCode")).toBe("opencode");
@@ -208,13 +208,9 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
     await vi.waitFor(() => {
       expect(bodies.length).toBeGreaterThan(countBeforeReset);
     });
-    const resetPut = bodies.at(-1);
-    expect(resetPut?.method).toBe("PUT");
-    expect(resetPut?.path).toBe("/api/crew/projects/proj-codec/profile");
-    expect((resetPut?.body as { max_parallel_bots: number; state: string })).toMatchObject({
-      state: "ready",
-      max_parallel_bots: DEFAULT_CREW_GLOBAL.maxParallelBots,
-    });
+    const resetDelete = bodies.slice(countBeforeReset).find((entry) => entry.method === "DELETE");
+    expect(resetDelete?.path).toBe("/api/crew/projects/proj-codec/profile");
+    expect(resetDelete?.body).toBeUndefined();
 
     // Re-hydrating from backend does not resurrect the old custom override.
     const rehydrated = await useCrewProfiles.getState().hydrateProject("proj-codec");

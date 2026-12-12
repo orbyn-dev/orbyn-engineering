@@ -1,8 +1,8 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { createReposMock, repoFixtures } from "../../../mock/repos";
-import { ApiFailure } from "../../api/client";
+import { api, ApiFailure } from "../../api/client";
 import { NewThreadDialog } from "./NewThreadDialog";
 import { setReposApi } from "./api";
 
@@ -363,4 +363,42 @@ it("keeps non-branch 400 errors in the dialog error slot rather than on the Bran
   const branchInput = within(dialog).getByRole("textbox", { name: "Branch name (optional)" });
   expect(branchInput).not.toHaveAttribute("aria-invalid");
   expect(within(branchInput.closest(".field") as HTMLElement).queryByRole("alert")).toBeNull();
+});
+
+it("deletes the half-started thread when routing the first message admits it but the run refuses", async () => {
+  const mock = createReposMock();
+  setReposApi(mock);
+  const started = vi.spyOn(mock, "startThread");
+  const deleted = vi.spyOn(api, "deleteThread").mockResolvedValue(undefined);
+  const startRun = vi.spyOn(api, "startRun").mockRejectedValue(new ApiFailure("invalid", "The engine is not ready.", 409));
+  try {
+    render(<NewThreadDialog projectId="p1" projectName="orbyn" start={{ engine: "claude", model: "opus", permission_mode: "auto_edits" }}
+      engineControl={<button type="button">Claude Code · Opus</button>} permissionControl={<button type="button">Auto-accept edits</button>}
+      crew={{
+        crewEnabled: true,
+        blockedMessage: "",
+        modeToggle: null,
+        setupBanner: null,
+        isBlockedFor: () => false,
+        preflightCheck: async () => null,
+        rememberForThread: () => {},
+        routeChannelPost: async () => "admit",
+      }}
+      onClose={() => {}} />);
+    const dialog = await screen.findByRole("dialog", { name: /New thread in orbyn/ });
+    await within(dialog).findAllByRole("checkbox");
+    await userEvent.type(within(dialog).getByRole("textbox", { name: "First message" }), "Build the settings page");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Start in 2 repositories" }));
+
+    await waitFor(() => expect(deleted).toHaveBeenCalledTimes(1));
+    const thread = await started.mock.results[0]!.value;
+    expect(deleted).toHaveBeenCalledWith(thread.id);
+    expect(startRun).toHaveBeenCalledWith(thread.id, "Build the settings page", []);
+    expect(await within(dialog).findByText("The engine is not ready.")).toBeVisible();
+    expect(screen.getByRole("dialog", { name: /New thread in orbyn/ })).toBeVisible();
+  } finally {
+    startRun.mockRestore();
+    deleted.mockRestore();
+    started.mockRestore();
+  }
 });
