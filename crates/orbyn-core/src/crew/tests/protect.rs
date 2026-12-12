@@ -6,7 +6,7 @@ use std::path::Path;
 use orbyn_contracts::CrewPathPattern;
 
 use crate::crew::protect::{Snapshot, protected_changes, snapshot};
-use crate::testing::{TempDir, run_git};
+use crate::testing::{TempDir, git, run_git};
 
 const ID: [&str; 4] = ["-c", "user.name=t", "-c", "user.email=t@example.test"];
 
@@ -18,11 +18,7 @@ fn commit_all(root: &Path) {
 }
 
 fn git_out(root: &Path, args: &[&str]) -> String {
-    let out = std::process::Command::new("git")
-        .args(args)
-        .current_dir(root)
-        .output()
-        .unwrap();
+    let out = git(root, args);
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
 
@@ -109,7 +105,12 @@ fn an_edit_git_has_been_told_to_ignore_is_still_a_change() {
     );
     std::fs::write(root.join("scripts/check.sh"), "exit 1\n").unwrap();
     run_git(root, &["config", "core.fsmonitor", "true"]);
-    assert!(!git_out(root, &["status", "--porcelain"]).contains("tests/a.txt"));
+    // On git 2.43 the built-in fsmonitor daemon this starts is what can wedge the `status` below;
+    // the call is bounded, and the daemon is stopped so a passing run does not leave one holding
+    // the fixture folder open.
+    let listed = git_out(root, &["status", "--porcelain"]);
+    let _ = git_out(root, &["fsmonitor--daemon", "stop"]);
+    assert!(!listed.contains("tests/a.txt"));
     assert_eq!(changes(&dir, &before), ["scripts/check.sh", "tests/a.txt"]);
 }
 
