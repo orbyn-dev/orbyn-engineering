@@ -11,8 +11,10 @@ mod short_sessions;
 mod tools;
 mod turn;
 
+use std::collections::HashMap;
 use std::ffi::OsString;
-use std::sync::Arc;
+use std::future::Future;
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -27,8 +29,8 @@ use tokio_util::sync::CancellationToken;
 use super::pipes::{one_shot_cli, resolve_engine, spawn_engine_confined, track_worker_tree};
 use super::worker_identity::{with_identity, worker_env};
 use super::{
-    EngineDescriptor, EngineDriver, EngineEvent, EngineProbe, ModelCatalog, RunHandle, RunSpec,
-    UpdatePlan,
+    EngineDescriptor, EngineDriver, EngineEvent, EngineOutcome, EngineProbe, ModelCatalog,
+    RunHandle, RunSpec, UpdatePlan,
 };
 use crate::agents::console::{ConsoleCommand, ConsoleSpec};
 use crate::agents::engines::maintenance;
@@ -40,6 +42,42 @@ pub(crate) use protocol::is_invalid_encrypted_content;
 use protocol::{feedback_params, feedback_receipt, is_missing_thread};
 pub use sandbox::console_args;
 use turn::run_protocol;
+
+// A saved provider session is shared even when two Orbyn threads have different
+// worktrees. Weak entries let idle session locks disappear instead of accumulating.
+static SESSION_WRITERS: OnceLock<Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>> =
+    OnceLock::new();
+
+async fn with_session_writer<F: Future>(
+    session: Option<&str>,
+    cancel: &CancellationToken,
+    run: F,
+) -> Option<F::Output> {
+    let Some(session) = session.filter(|id| !id.is_empty()) else {
+        return Some(run.await);
+    };
+    let lock = {
+        let mut writers = SESSION_WRITERS
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        writers.retain(|_, writer| writer.strong_count() > 0);
+        match writers.get(session).and_then(Weak::upgrade) {
+            Some(writer) => writer,
+            None => {
+                let writer = Arc::new(tokio::sync::Mutex::new(()));
+                writers.insert(session.to_owned(), Arc::downgrade(&writer));
+                writer
+            }
+        }
+    };
+    let _guard = tokio::select! {
+        biased;
+        () = cancel.cancelled() => return None,
+        guard = lock.lock() => guard,
+    };
+    Some(run.await)
+}
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 /// The whole status check: starting an app-server and reading three lists, some with
@@ -444,14 +482,28 @@ impl CodexDriver {
         track_worker_tree(&spec, &process);
         let cancel = CancellationToken::new();
         let (input, steering) = mpsc::unbounded_channel();
-        let task = tokio::spawn(run_protocol(
-            process,
-            spec,
-            self.sandbox.clone(),
-            events,
-            steering,
-            cancel.clone(),
-        ));
+        let session = spec.resume.clone();
+        let sandbox = self.sandbox.clone();
+        let run_cancel = cancel.clone();
+        let task = tokio::spawn(async move {
+            let run_events = events.clone();
+            let run = run_protocol(
+                process,
+                spec,
+                sandbox,
+                run_events,
+                steering,
+                run_cancel.clone(),
+            );
+            if with_session_writer(session.as_deref(), &run_cancel, run)
+                .await
+                .is_none()
+            {
+                let _ = events
+                    .send(EngineEvent::Finished(EngineOutcome::Cancelled))
+                    .await;
+            }
+        });
         Ok(RunHandle {
             cancel,
             task,
@@ -492,6 +544,66 @@ fn parse_login(status: i32, stdout: &str) -> AuthState {
 
 fn text(value: &Value, key: &str) -> Option<String> {
     value.get(key).and_then(Value::as_str).map(str::to_owned)
+}
+
+#[cfg(test)]
+mod session_writer_tests {
+    use super::*;
+    use tokio::sync::oneshot;
+
+    #[tokio::test]
+    async fn same_session_waits_and_unrelated_session_proceeds() {
+        let cancel = CancellationToken::new();
+        let (started_tx, started_rx) = oneshot::channel();
+        let (finish_tx, finish_rx) = oneshot::channel::<()>();
+        let first_cancel = cancel.clone();
+        let first = tokio::spawn(async move {
+            with_session_writer(Some("serialize-a"), &first_cancel, async {
+                let _ = started_tx.send(());
+                let _ = finish_rx.await;
+            })
+            .await
+        });
+        started_rx.await.unwrap();
+        let second = with_session_writer(Some("serialize-a"), &cancel, async { 2 });
+        tokio::pin!(second);
+        tokio::select! {
+            biased;
+            _ = &mut second => panic!("second run entered while the first owned the session"),
+            () = tokio::task::yield_now() => {}
+        }
+        assert!(with_session_writer(Some("serialize-b"), &cancel, async { 7 }).await == Some(7));
+        finish_tx.send(()).unwrap();
+        first.await.unwrap();
+        assert_eq!(second.await, Some(2));
+    }
+
+    #[tokio::test]
+    async fn cancellation_while_waiting_never_runs_and_aborted_owner_releases_lock() {
+        let owner_cancel = CancellationToken::new();
+        let (started_tx, started_rx) = oneshot::channel();
+        let owner = tokio::spawn(async move {
+            with_session_writer(Some("cancel-a"), &owner_cancel, async {
+                let _ = started_tx.send(());
+                std::future::pending::<()>().await;
+            })
+            .await
+        });
+        started_rx.await.unwrap();
+        let cancelled = CancellationToken::new();
+        cancelled.cancel();
+        let result = with_session_writer(Some("cancel-a"), &cancelled, async {
+            panic!("cancelled work ran")
+        })
+        .await;
+        assert!(result.is_none());
+        owner.abort();
+        let _ = owner.await;
+        assert_eq!(
+            with_session_writer(Some("cancel-a"), &CancellationToken::new(), async { 1 }).await,
+            Some(1)
+        );
+    }
 }
 
 #[cfg(test)]
