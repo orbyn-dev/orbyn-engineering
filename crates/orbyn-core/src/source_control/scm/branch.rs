@@ -160,18 +160,15 @@ impl Core {
                 "" => spelled(branch),
                 title => title.to_owned(),
             };
+            let body = if self.orbyn_coauthor_attribution_enabled(Some(project_id)) {
+                crate::source_control::attribution::append_body_attribution(&draft.body)
+            } else {
+                draft.body.clone()
+            };
             let outcome = async {
                 let forge = forge_of(cwd).await?;
                 self.ensure_host_enabled(forge)?;
-                create_pull(
-                    forge,
-                    cwd,
-                    branch,
-                    &title,
-                    &draft.body,
-                    draft.base.as_deref(),
-                )
-                .await
+                create_pull(forge, cwd, branch, &title, &body, draft.base.as_deref()).await
             }
             .await
             .map(Some);
