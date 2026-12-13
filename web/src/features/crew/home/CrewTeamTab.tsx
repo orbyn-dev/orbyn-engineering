@@ -5,8 +5,9 @@ import { useUi } from "../../../product/state/ui";
 import { ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { Button } from "../../../ui/controls";
 import { BotFace, BotStatusPill, type BotState } from "../bot-faces";
-import { toCanonicalBotRole } from "./botRole";
-import { friendlyTaskTitle } from "./crewFormat";
+import { BOT_ROLE_LABELS, toCanonicalBotRole } from "./botRole";
+import type { NeedsState } from "../needsyou/useNeedsYou";
+import { TeamRequests, TeamResults, TeamWork } from "./TeamOverview";
 import { toWireProvider } from "./crewProfileCodec";
 import {
   formatCrewModelLabel,
@@ -19,14 +20,15 @@ import {
   presenceTaskLine,
   type LiveTeamSession,
   type TeamPresenceByRole,
+  type TeamSnapshot,
 } from "./useCrewTeamPresence";
 
 export interface CrewTeamTabProps {
   projectId: string | null;
   projects: readonly Project[];
-  activeCrewsCount: number;
-  activeLabel?: string;
-  presence: TeamPresenceByRole;
+  team: TeamSnapshot;
+  needs: NeedsState | undefined;
+  onReviewRequest(id?: string): void;
   onOpenSession(role: CrewRoleConfig, threadId?: string): void;
   onEditRole(projectId: string | null): void;
   onSetupProject(projectId: string): void;
@@ -42,8 +44,6 @@ interface CardPresence {
 function cardPresence(
   role: CrewRoleConfig,
   presence: TeamPresenceByRole,
-  activeCrewsCount: number,
-  activeLabel?: string,
 ): CardPresence {
   const canonical = toCanonicalBotRole(role.role);
   const live = presence[canonical];
@@ -56,31 +56,6 @@ function cardPresence(
     };
   }
 
-  const safeLabel = activeLabel
-    ? friendlyTaskTitle(activeLabel, "Active team run")
-    : undefined;
-  if (activeCrewsCount > 0) {
-    if (role.role === "chief") {
-      return {
-        state: "thinking",
-        pillLabel: "Planning",
-        taskLine: safeLabel
-          ? `Coordinating ${safeLabel}`
-          : role.responsibility,
-        sessions: [],
-      };
-    }
-    if (role.role === "build") {
-      return {
-        state: "working",
-        pillLabel: "Building app",
-        taskLine: safeLabel
-          ? `${safeLabel}${role.isolatedWorktree ? " · isolated worktree" : ""}`
-          : role.responsibility,
-        sessions: [],
-      };
-    }
-  }
   return {
     state: "idle",
     pillLabel: "Idle",
@@ -92,9 +67,9 @@ function cardPresence(
 export function CrewTeamTab({
   projectId,
   projects,
-  activeCrewsCount,
-  activeLabel,
-  presence,
+  team,
+  needs,
+  onReviewRequest,
   onOpenSession,
   onEditRole,
   onSetupProject,
@@ -110,7 +85,7 @@ export function CrewTeamTab({
       : global.roles;
   const roles = resolvedRoles.filter((role) => role.enabled);
   const uiAnimations = useUi((state) => state.botAnimations);
-  const animated = uiAnimations && global.botAnimations !== "off";
+  const animated = !team.connection && uiAnimations && global.botAnimations !== "off";
 
   const statusOf = (id: string): ProjectSetupStatus =>
     storedProjects[id]?.status ?? "unconfigured";
@@ -129,61 +104,68 @@ export function CrewTeamTab({
 
   return (
     <div className="ch-body">
-      <div className="ch-team-grid" role="list" aria-label="Crew team">
-        {roles.map((role) => {
-          const card = cardPresence(role, presence, activeCrewsCount, activeLabel);
-          return (
-            <article
-              key={role.id}
-              className="ch-bot-card"
-              role="listitem"
-              aria-label={role.name}
-              data-presence={card.state}
-            >
-              <div className="ch-bot-avatar">
-                <BotStatusPill
-                  className="ch-bot-floating-pill"
-                  role={toCanonicalBotRole(role.role)}
-                  state={card.state}
-                  label={card.pillLabel}
-                  animated={animated}
-                  phaseSeed={role.id}
-                />
-                <BotFace
-                  role={toCanonicalBotRole(role.role)}
-                  state={card.state}
-                  size={56}
-                  halo
-                  animated={animated}
-                  phaseSeed={role.id}
-                />
-              </div>
-              <h2 className="ch-card-title">{role.name}</h2>
-              <span className="ch-model-pill">
-                <ProviderLogo provider={role.provider} size={14} decorative />
-                <span className="ch-model-pill-text">
-                  {role.provider} · {formatCrewModelLabel(role.model, byEngine[toWireProvider(role.provider)]?.models)}
-                </span>
-              </span>
-              <p className="ch-card-task">{card.taskLine}</p>
-              <div className="ch-card-actions">
-                <CrewTeamSessionPicker
-                  roleName={role.name}
-                  sessions={card.sessions}
-                  onOpenSession={(threadId) => onOpenSession(role, threadId)}
-                />
-                <Button
-                  tone="quiet"
-                  small
-                  onClick={() => onEditRole(projectId)}
-                >
-                  Edit
-                </Button>
-              </div>
-            </article>
-          );
-        })}
-      </div>
+      <TeamRequests needs={needs} onReview={onReviewRequest} />
+      <TeamWork team={team} />
+      <section className="ch-overview">
+        <h2>Your crew</h2>
+        <div className="ch-team-grid" role="list" aria-label="Crew team">
+          {roles.map((role) => {
+            const card = cardPresence(role, team.presence);
+            const state = team.connection ? "idle" : card.state;
+            const canonical = toCanonicalBotRole(role.role);
+            return (
+              <article
+                key={role.id}
+                className="ch-bot-card"
+                role="listitem"
+                aria-label={role.name}
+                data-presence={state}
+              >
+                <div className="ch-bot-avatar">
+                  <BotStatusPill
+                    className="ch-bot-floating-pill"
+                    role={canonical}
+                    state={state}
+                    label={team.connection ? "Disconnected" : card.pillLabel}
+                    animated={animated}
+                    phaseSeed={role.id}
+                  />
+                  <BotFace
+                    role={canonical}
+                    state={state}
+                    size={48}
+                    reaction={team.reactions[canonical]}
+                    halo
+                    animated={animated}
+                    phaseSeed={role.id}
+                  />
+                </div>
+                <h3 className="ch-card-title">{role.name}</h3>
+                <p className="ch-card-task">{BOT_ROLE_LABELS[role.role]}</p>
+                <div className="ch-card-actions">
+                  <CrewTeamSessionPicker
+                    roleName={role.name}
+                    sessions={card.sessions}
+                    onOpenSession={(threadId) => onOpenSession(role, threadId)}
+                  />
+                </div>
+                <details className="ch-role-details">
+                  <summary>Bot details</summary>
+                  <span className="ch-model-pill">
+                    <ProviderLogo provider={role.provider} size={14} decorative />
+                    <span className="ch-model-pill-text">
+                      {role.provider} · {formatCrewModelLabel(role.model, byEngine[toWireProvider(role.provider)]?.models)}
+                    </span>
+                  </span>
+                  <p className="ch-card-task">{team.connection ? role.responsibility : card.taskLine}</p>
+                  <Button tone="quiet" small onClick={() => onEditRole(projectId)}>Edit</Button>
+                </details>
+              </article>
+            );
+          })}
+        </div>
+      </section>
+      <TeamResults team={team} />
 
       {bannerProject ? (
         <section className="ch-setup-banner" aria-label="Project team setup">

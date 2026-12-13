@@ -9,6 +9,8 @@ import {
   buildTeamPresence,
   mapWireBotRole,
   presenceTaskLine,
+  recentTeamResults,
+  teamReactions,
 } from "./useCrewTeamPresence";
 
 function thread(id: string, title: string, updatedAt = "2026-12-11T00:00:00Z"): Thread {
@@ -181,5 +183,34 @@ describe("presence helpers", () => {
     expect(actionLabelForRole("designer", "thinking")).toBe("Designing UI");
     expect(actionLabelForRole("reviewer", "idle")).toBe("Idle");
     expect(actionLabelForRole("chief_of_staff", "waiting")).toBe("Waiting on you");
+  });
+});
+
+describe("Team overview evidence", () => {
+  const running = bot("one", "build", "builder", "executing", { active_task_id: "task-1" });
+  const waiting = { ...running, state: "paused" as const };
+  const done = bot("one", "build", "builder", "dormant", { status_label: "Done" });
+
+  it("compares connected samples of the same worker without replaying settled history", () => {
+    expect(teamReactions({}, { one: [done] })).toEqual({});
+    expect(teamReactions({ one: [done] }, { one: [done] })).toEqual({});
+    expect(teamReactions({ one: [running] }, { one: [waiting] }).builder?.kind).toBe("look-up");
+    expect(teamReactions({ one: [waiting] }, { one: [running] }).builder?.kind).toBe("focus");
+    expect(teamReactions({ one: [running] }, { one: [done] }).builder?.kind).toBe("success");
+    for (const other of [{ status_label: "Stopped" }, { status_label: "" }, { last_error: "Failed" }, { worker_thread_id: "another" }]) {
+      expect(teamReactions({ one: [running] }, { one: [{ ...done, ...other }] })).toEqual({});
+    }
+  });
+
+  it("requires a terminal label and separates completion, failure and stopping from verification", () => {
+    const results = recentTeamResults([thread("one", "Restore project preferences")], { one: [
+      done,
+      bot("one", "review", "reviewer", "dormant", { status_label: "Failed", last_error: "A check failed." }),
+      bot("one", "qa", "tester", "retired", { status_label: "Stopped" }),
+      bot("one", "quiet", "tester", "dormant"),
+      bot("one", "other", "tester", "executing", { status_label: "Done" }),
+    ] });
+    expect(results.map((result) => result.label)).toEqual(["Done", "Failed", "Stopped"]);
+    expect(results[1]?.reason).toBe("A check failed.");
   });
 });
