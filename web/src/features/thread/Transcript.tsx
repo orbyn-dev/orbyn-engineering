@@ -264,7 +264,7 @@ export function Transcript({
   const wasAtEnd = useRef(restore === null);
   const onScroll = () => {
     const element = scroller.current;
-    if (!element) return;
+    if (!element || !element.clientHeight) return;
     const atEnd = element.scrollHeight - element.scrollTop - element.clientHeight < NEAR_BOTTOM;
     const shrunk = lastHeight.current - element.scrollHeight;
     const clamped = wasAtEnd.current && shrunk > 1 && lastTop.current - element.scrollTop <= shrunk + 1;
