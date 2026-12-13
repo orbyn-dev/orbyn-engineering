@@ -12,7 +12,7 @@ use crate::crew::channel_router::ReviewVerdict;
 use crate::crew::channel_runner::{ActiveChannelBotRun, parse_review_verdict};
 use crate::crew::tool::invalid;
 use crate::error::{CoreError, Result};
-use crate::source_control::git::{git_hardened, text};
+use crate::source_control::git::{git_hardened, git_hardened_capped, text};
 
 #[cfg(test)]
 mod tests;
@@ -30,6 +30,7 @@ struct ObservedCall {
 pub(in crate::crew::channel_runner) struct GoalProof {
     kind: String,
     head: Option<String>,
+    writer_base: Option<String>,
     checks: Vec<String>,
     cwd: String,
     baseline: String,
@@ -266,9 +267,18 @@ fn matches_check(args: &str, check: &str, cwd: &str) -> bool {
 
 pub(super) async fn clean_head(cwd: &str) -> std::result::Result<String, &'static str> {
     let path = Path::new(cwd);
-    let status = git_hardened(path, &["status", "--porcelain"])
-        .await
-        .map_err(|_| "Cannot read the goal's Git checkout.")?;
+    let status = git_hardened_capped(
+        path,
+        &[
+            "status",
+            "--porcelain",
+            "--untracked-files=normal",
+            "--ignore-submodules=none",
+        ],
+        1024 * 1024,
+    )
+    .await
+    .map_err(|_| "Cannot read the goal's Git checkout.")?;
     if !status.is_empty() {
         return Err(
             "Integrate the work into a clean local commit before verification. Preserve unrelated changes.",
@@ -280,15 +290,205 @@ pub(super) async fn clean_head(cwd: &str) -> std::result::Result<String, &'stati
         .ok_or("Cannot identify the goal's current commit.")
 }
 
-async fn verify_checkout(parent: &str, worker: &str) -> Result<String> {
+fn writer_heads(goal: &CrewGoal) -> impl Iterator<Item = &str> {
+    goal.attempts
+        .iter()
+        .filter(|a| a.state == "succeeded" && a.superseded_at.is_none())
+        .filter_map(|a| a.writer_head.as_deref())
+}
+
+async fn ancestor(cwd: &str, base: &str, head: &str) -> bool {
+    use crate::source_control::forge::crew::is_commit;
+    is_commit(base)
+        && is_commit(head)
+        && git_hardened(Path::new(cwd), &["merge-base", "--is-ancestor", base, head])
+            .await
+            .is_ok()
+}
+
+/// A persisted writer branch can lag behind a later goal after the lead merged
+/// it. Update only this bot's unique linked checkout, never the lead or primary
+/// checkout. The hardened command disables hooks, filters and external helpers.
+async fn advance_writer(
+    parent: &str,
+    worker: &str,
+    branch: &str,
+    base: &str,
+    baseline: &str,
+) -> Result<()> {
+    use crate::source_control::git::{checkout_root, worktree_records_hardened};
+    let lead = checkout_root(Path::new(parent)).await?;
+    let root = crate::util::canonicalize(Path::new(worker))?;
+    let records = worktree_records_hardened(Path::new(parent)).await?;
+    let mut holders = records
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| entry.branch.as_deref() == Some(branch));
+    let dedicated = holders.next().is_some_and(|(index, entry)| {
+        index != 0
+            && root != lead
+            && !entry.locked
+            && !entry.prunable
+            && !entry.bare
+            && !entry.detached
+            && entry.revision == base
+            && crate::util::canonicalize(&entry.path).is_ok_and(|path| path == root)
+    }) && holders.next().is_none();
+    if !dedicated || clean_head(worker).await.as_deref() != Ok(base) {
+        return Err(CoreError::Invalid(
+            "Cannot confirm the clean, dedicated writer checkout. Preserve it and inspect the branch before retrying.".into()
+        ));
+    }
+    git_hardened(&root, &[
+        "-c", &format!("branch.{branch}.mergeOptions=--ff-only"),
+        "-c", "submodule.recurse=false",
+        "-c", "maintenance.auto=false",
+        "merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", baseline,
+    ]).await.map_err(|_| CoreError::Invalid(
+        "The writer checkout could not advance safely to this goal. Inspect it before retrying.".into()
+    ))?;
+    if clean_head(worker).await.as_deref() != Ok(baseline) {
+        return Err(CoreError::Invalid(
+            "The writer checkout changed while advancing to the goal commit.".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// A rejected commit stays in its checkout for inspection. It must not become
+/// an implicit baseline just because the next attempt reused the same worker.
+async fn writer_start(parent: &str, worker: &str, goal: &CrewGoal, branch: &str) -> Result<String> {
+    same_repository(parent, worker).await?;
+    let base = clean_head(worker)
+        .await
+        .map_err(|s| CoreError::Invalid(s.into()))?;
+    let parent_head = crate::crew::verify::head(Path::new(parent))
+        .await
+        .ok_or_else(|| CoreError::Invalid("Cannot identify the lead checkout.".into()))?;
+    if base != goal.baseline_head
+        && ancestor(worker, &base, &goal.baseline_head).await
+        && ancestor(parent, &goal.baseline_head, parent_head.as_str()).await
+    {
+        advance_writer(parent, worker, branch, &base, &goal.baseline_head).await?;
+        return Ok(goal.baseline_head.clone());
+    }
+    if !ancestor(worker, &goal.baseline_head, &base).await
+        || !(writer_heads(goal).any(|tip| tip == base)
+            || ancestor(parent, &base, parent_head.as_str()).await)
+    {
+        return Err(CoreError::Invalid(
+            "The writer checkout contains unaccepted history. Preserve it for inspection and retry from the goal checkout or an accepted writer commit.".into()
+        ));
+    }
+    Ok(base)
+}
+
+/// A candidate must contain every current scoped writer contribution. Only
+/// service-recorded tips count, even if a summary contains a plausible Git ID.
+pub(super) async fn require_writer_history(cwd: &str, goal: &CrewGoal, head: &str) -> Result<()> {
+    for tip in writer_heads(goal) {
+        if !ancestor(cwd, tip, head).await {
+            return Err(CoreError::Invalid(format!(
+                "The candidate is missing writer commit {tip}. Merge the accepted commits with their history before verification."
+            )));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug)]
+struct WriterEvidence {
+    tip: Option<String>,
+    report: String,
+}
+
+/// A scoped writer must leave a clean, descendant commit. Read both sides of a
+/// rename as deletion and addition, without relying on the worker’s summary or
+/// resolving deleted files against the current filesystem.
+async fn writer_evidence(
+    cwd: &str,
+    base: &str,
+    owned: &[String],
+    summary: &str,
+) -> Result<WriterEvidence> {
+    let tip = clean_head(cwd)
+        .await
+        .map_err(|s| CoreError::Invalid(s.into()))?;
+    if tip == base {
+        // Keep successful no-op work valid without letting a worker fabricate a
+        // receipt that looks like a service-observed commit.
+        return Ok(WriterEvidence {
+            tip: None,
+            report: if summary.trim_start().starts_with("Commit ") {
+                format!("No new commit at {base}\n{summary}")
+            } else {
+                summary.to_owned()
+            },
+        });
+    }
+    let root = Path::new(cwd);
+    git_hardened(root, &["merge-base", "--is-ancestor", base, &tip])
+        .await
+        .map_err(|_| {
+            CoreError::Invalid(
+                "The worker commit no longer descends from its starting checkout.".into(),
+            )
+        })?;
+    let grants = owned
+        .iter()
+        .map(|raw| {
+            crate::crew::autopilot::validate_channel_owned_path(raw).map_err(CoreError::Invalid)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let names = git_hardened_capped(
+        root,
+        &[
+            "diff",
+            "--name-only",
+            "-z",
+            "--no-renames",
+            "--no-ext-diff",
+            "--ignore-submodules=none",
+            base,
+            &tip,
+            "--",
+        ],
+        1024 * 1024,
+    )
+    .await?;
+    for bytes in names.split(|b| *b == 0).filter(|name| !name.is_empty()) {
+        let path = std::str::from_utf8(bytes).map_err(|_| CoreError::Invalid(
+            "The worker commit contains a file name that cannot be checked against owned_paths.".into()
+        ))?;
+        if !grants.iter().any(|grant| grant.covers_git_path(path)) {
+            return Err(CoreError::Invalid(
+                "The worker commit changed files outside its assigned owned_paths. Inspect the commit before integration.".into()
+            ));
+        }
+    }
+    let report = summary
+        .strip_prefix(&format!("Commit {tip}\n"))
+        .unwrap_or(summary);
+    Ok(WriterEvidence {
+        report: format!("Commit {tip}\nBase {base}\n{report}"),
+        tip: Some(tip),
+    })
+}
+
+async fn same_repository(parent: &str, worker: &str) -> Result<()> {
     let args = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
     let repo = text(&git_hardened(Path::new(parent), &args).await?);
     let worker_repo = text(&git_hardened(Path::new(worker), &args).await?);
     if repo.is_empty() || worker_repo != repo {
         return Err(CoreError::Invalid(
-            "The verification worker is in another repository.".into(),
+            "The goal worker is in another repository.".into(),
         ));
     }
+    Ok(())
+}
+
+async fn verify_checkout(parent: &str, worker: &str) -> Result<String> {
+    same_repository(parent, worker).await?;
     let head = clean_head(parent)
         .await
         .map_err(|msg| CoreError::Invalid(msg.into()))?;
@@ -376,6 +576,18 @@ impl Core {
             None
         };
         self.validate_goal_checks(parent, &goal)?;
+        let writer_base = if step.kind == "work"
+            && active.worktree_isolated
+            && active.worktree.is_some()
+            && !active.owned_paths.is_empty()
+            && !crate::crew::channel_runner::is_read_only_bot_role(active.role)
+        {
+            let branch = crate::crew::worktree::bot_worktree_purpose(&parent.id, &active.bot_id)
+                .map_err(CoreError::Invalid)?;
+            Some(writer_start(&parent.cwd, cwd, &goal, &branch).await?)
+        } else {
+            None
+        };
         if let Some(revision) = &head {
             if selection.0 != "codex" || revision == &goal.baseline_head {
                 return Err(CoreError::Invalid(
@@ -392,6 +604,7 @@ impl Core {
                     "The integrated revision must descend from the original goal commit.".into(),
                 )
             })?;
+            require_writer_history(cwd, &goal, revision).await?;
             if git_hardened(
                 Path::new(cwd),
                 &[
@@ -422,13 +635,14 @@ impl Core {
         self.store.start_crew_goal_bot(
             &parent.id,
             &active.task_id,
-            head.as_deref(),
+            head.as_deref().or(writer_base.as_deref()),
             selection.0,
             selection.1,
         )?;
         let proof = GoalProof {
             kind: step.kind.clone(),
             head,
+            writer_base,
             checks: profile.checks.clone(),
             cwd: cwd.to_owned(),
             baseline: goal.baseline_head.clone(),
@@ -467,7 +681,21 @@ impl Core {
                     "The revision changed during verification. Verify again.".into(),
                 ));
             }
+            require_writer_history(&parent.cwd, &goal, head).await?;
             format!("Verified HEAD {head}\n{summary}")
+        } else if let Some(base) = &proof.writer_base {
+            let receipt = writer_evidence(&proof.cwd, base, &active.owned_paths, summary).await?;
+            if let Some(tip) = receipt.tip {
+                self.store.finish_crew_goal_writer(
+                    &active.parent_thread_id,
+                    &active.task_id,
+                    &tip,
+                    &receipt.report,
+                )?;
+                self.crew_channels.notify_goal(&active.parent_thread_id);
+                return Ok(());
+            }
+            receipt.report
         } else {
             summary.to_owned()
         };

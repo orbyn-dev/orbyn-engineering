@@ -1,7 +1,9 @@
 //! Test-only script for the live service goal test. Workers perform real Git operations on
 //! the fixture checkout. The lead sees only MCP responses, never the database or test state.
 
-use std::io::Read;
+mod builders;
+
+use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -13,16 +15,19 @@ use crate::shared::{command, mcp_call, record_launch};
 
 pub(super) fn scripted_turn(state: &CodexState) -> Option<String> {
     let log = PathBuf::from(std::env::var_os("ORBYN_FAKE_LAUNCH_FILE")?);
+    if let Ok(script) = std::fs::read_to_string(log.with_file_name("crew-builders-scripted")) {
+        return builders::turn(state, &script);
+    }
     let port = std::fs::read_to_string(log.with_file_name("crew-goal-scripted")).ok()?;
     let prompt = &state.prompt;
     let checkout = log.with_file_name("project");
     if prompt.contains("executing delegated task") {
         let answer = if prompt.contains("[goal-build]") {
-            join_workers(&port);
+            join_workers(&port, None);
             commit(&checkout, "pending");
             "Added the invoice fixture.\nRESULT: DONE"
         } else if prompt.contains("[goal-research]") {
-            join_workers(&port);
+            join_workers(&port, None);
             "The invoice must be approved.\nRESULT: DONE"
         } else if prompt.contains("[goal-fix]") {
             commit(&checkout, "approved");
@@ -129,12 +134,15 @@ fn dispatch(url: &str, goal: &Value) {
 }
 
 /// Neither worker can finish until the test has seen both start.
-fn join_workers(port: &str) {
+fn join_workers(port: &str, label: Option<u8>) {
     let mut barrier =
         TcpStream::connect((Ipv4Addr::LOCALHOST, port.parse::<u16>().unwrap())).unwrap();
     barrier
         .set_read_timeout(Some(Duration::from_secs(60)))
         .unwrap();
+    if let Some(label) = label {
+        barrier.write_all(&[label]).unwrap();
+    }
     let mut release = [0];
     barrier
         .read_exact(&mut release)
