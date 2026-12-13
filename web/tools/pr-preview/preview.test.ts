@@ -97,6 +97,10 @@ describe("the catalog", () => {
     });
     expect(catalog["eng2-activity-failure"]?.steps?.slice(0, -1)).toEqual(catalog["eng2-activity"]?.steps);
     expect(catalog["eng2-activity-failure"]?.steps?.at(-1)).toMatchObject({ role: "radio", name: "Failures" });
+    expect(catalog["eng2-quick-jump"]).toMatchObject({
+      route: "#/threads/t-tools", scenario: "invoice-jump",
+      steps: [{ role: "button", name: "Quick jump" }, { do: "fill", label: "Search", value: "invoice" }],
+    });
     expect(catalog["eng2-project-overview"]?.steps?.at(-1)).toMatchObject({ role: "menuitem", name: "Project overview" });
     expect(catalog["eng2-crew-activity"]).toMatchObject({ route: "#/crew/activity?project=p-app", scenario: "crew-invoice" });
     expect(catalog["eng2-run-diagram"]?.steps?.[0]).toMatchObject({ role: "button", name: "Diagram this run" });

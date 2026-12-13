@@ -243,6 +243,10 @@ export const FRAMES = {
   "eng2-plan-revise": sessionFrame([click("button", "Revise plan", { exact: true })]),
   "eng2-plan-detach": sessionFrame([click("button", "Detach plan", { exact: true })]),
   "eng2-plan-compare": sessionFrame([click("button", "Compare revisions", { exact: true })]),
+  "eng2-quick-jump": { route: "#/threads/t-tools", scenario: "invoice-jump", steps: [
+    click("button", "Quick jump", { prefix: true }),
+    { do: "fill", label: "Search", value: "invoice", exact: true },
+  ] },
   "eng2-project-overview": { route: "#/threads/t-done", scenario: "invoice-plan", steps: [
     { do: "contextmenu", selector: ".folder-toggle", text: "orbyn-engineering-app" },
     click("menuitem", "Project overview", { exact: true }),

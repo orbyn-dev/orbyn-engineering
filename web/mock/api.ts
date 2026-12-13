@@ -139,6 +139,7 @@ export type Scenario =
   | "issue-triage"
   | "invoice-session"
   | "invoice-plan"
+  | "invoice-jump"
   | "pulls-unreachable"
   /** The Usage page's Limits tab: Claude Code reads Not reported, Codex reports its windows, and the other providers have no route. */
   | "limits"
@@ -430,6 +431,17 @@ export function createMockApi(options: MockOptions = {}) {
         ]
       : [];
     logs = blank ? {} : fixtures.logs();
+    if (next === "invoice-jump") {
+      seedInvoicePlan(sessionPlans);
+      threads = threads.map((thread) => {
+        if (thread.id !== "t-done" && thread.id !== "t-empty") return thread;
+        const branch = thread.id === "t-done" ? "fix/dates" : "fix/receipts";
+        const path = `${thread.cwd}/.worktrees/${thread.id}`;
+        return { ...thread, title: "Check invoice dates", cwd: path, worktree: { path, branch, base: "main" },
+          updated_at: fixtures.iso(thread.id === "t-done" ? -90 : -1680) };
+      });
+      logs["t-done"] = fixtures.invoiceLog();
+    }
     if (next === "invoice-session" || next === "invoice-plan" || next === "crew-invoice") {
       logs["t-done"] = fixtures.invoiceLog();
       threads = threads.map((thread) => thread.id === "t-done"
