@@ -449,6 +449,9 @@ async fn provider_cannot_attest_a_skill_load() {
                     .into(),
                 )
                 .await;
+            // An empty response independently fails the run. Supply a real reply
+            // so this test isolates rejection of the provider's skill claim.
+            let _ = events.send(text("done")).await;
             let _ = events
                 .send(EngineEvent::Finished(EngineOutcome::Completed))
                 .await;

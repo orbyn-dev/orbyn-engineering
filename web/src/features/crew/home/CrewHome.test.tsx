@@ -1248,7 +1248,8 @@ describe("CrewHome", () => {
         project={project("p-app", "orbyn-engineering", true)}
         bgRead={null}
         bgError={null}
-        activityData={{ items: [], flowTasksError: null, reload: () => {} }}
+        activityData={{ items: [], flowTasksError: null, unavailable: 0, loading: false,
+          hasMore: false, truncated: false, loadOlder: () => {}, reload: () => {} }}
       />,
     );
 
@@ -1260,7 +1261,8 @@ describe("CrewHome", () => {
         project={project("p-notes", "local-notes", false)}
         bgRead={null}
         bgError={null}
-        activityData={{ items: [], flowTasksError: null, reload: () => {} }}
+        activityData={{ items: [], flowTasksError: null, unavailable: 0, loading: false,
+          hasMore: false, truncated: false, loadOlder: () => {}, reload: () => {} }}
       />,
     );
 
