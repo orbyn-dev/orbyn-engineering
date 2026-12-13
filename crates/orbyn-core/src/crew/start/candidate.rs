@@ -1,5 +1,6 @@
 //! Formal merge verification. The lead supplies identity, never policy or executable checks.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use orbyn_contracts::{CrewError, CrewGoal, Thread};
@@ -8,6 +9,7 @@ use serde_json::{Value, json};
 
 use super::{Core, Launch, Links, McpBinding, Stamper, internal, invalid, refuse_secret};
 use crate::source_control::forge::crew::is_commit;
+use crate::source_control::git::git_hardened;
 use crate::store::CrewReview;
 
 #[derive(Deserialize)]
@@ -23,12 +25,41 @@ pub(super) struct Candidate<'a> {
     binding: &'a McpBinding,
 }
 
-fn drafts(head: &str, checks: &[String]) -> (Value, Value) {
+// Name both sides of renames for routing. No wildcard grant or fallback to an empty scope.
+async fn candidate_files(thread: &Thread, base: &str, head: &str) -> Result<Vec<Value>, CrewError> {
+    let diff = git_hardened(
+        Path::new(&thread.cwd),
+        &[
+            "diff-tree",
+            "-r",
+            "--name-only",
+            "--no-renames",
+            "--no-ext-diff",
+            "-z",
+            base,
+            head,
+        ],
+    )
+    .await
+    .map_err(internal)?;
+    let paths =
+        std::str::from_utf8(&diff).map_err(|_| invalid("The formal task needs UTF-8 paths."))?;
+    let files: Vec<_> = paths
+        .split_terminator('\0')
+        .map(|path| json!({"path":path,"mode":"read"}))
+        .collect();
+    if files.is_empty() {
+        return Err(invalid("Formal verification needs a non-empty change."));
+    }
+    Ok(files)
+}
+
+fn drafts(head: &str, checks: &[String], files: Vec<Value>) -> (Value, Value) {
     let brief = json!({
         "kind":"test",
         "outcome":format!("Verify the integrated commit {head} without editing or publishing anything."),
         "inputs":[],
-        "files":[{"path":"**","mode":"read"}],
+        "files":files,
         "allowed_effects":["read_repo"],
         "stop_when":[format!("Confirm the clean checkout is at {head}. Use crew_report with that commit and your findings. Do not change the checkout.")],
         "budget":{"turns":4,"minutes":30}
@@ -76,7 +107,9 @@ impl Core {
         };
         self.validate_goal_candidate_start(thread, &candidate)
             .await?;
-        let (draft, answer) = drafts(candidate.head, &candidate.goal.checks);
+        let files = candidate_files(thread, &candidate.goal.baseline_head, candidate.head).await?;
+        let (draft, answer) = drafts(candidate.head, &candidate.goal.checks, files);
+        refuse_secret(&draft)?;
         refuse_secret(&answer)?;
         let (brief, key) = self.crew_drafts(stamper, &draft, &answer)?;
         self.launch_bound_task(

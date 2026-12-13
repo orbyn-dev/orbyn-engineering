@@ -154,15 +154,10 @@ async fn formal_goal_uses_the_original_policy_and_reviews_the_integrated_commit(
             .as_deref(),
         Some(task)
     );
-    assert_eq!(
-        store
-            .crew_brief(task)
-            .unwrap()
-            .unwrap()
-            .write_paths()
-            .count(),
-        0
-    );
+    let brief = store.crew_brief(task).unwrap().unwrap();
+    assert_eq!(brief.write_paths().count(), 0);
+    let paths: Vec<_> = brief.files.iter().map(|file| file.path.as_str()).collect();
+    assert_eq!(paths, [".orbyn/crew.json", "src/export.txt"]);
     let key = store.crew_answer_key(task).unwrap().unwrap();
     assert!(
         key.checks
