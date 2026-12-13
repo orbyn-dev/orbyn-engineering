@@ -13,6 +13,14 @@ use support::{Options, Service, TempDir};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
+// Template previews stay untouched. Created issues get exactly one attribution paragraph
+// after the selected body, including when the caller overrides the template.
+fn attributed(body: &str) -> String {
+    format!(
+        "{body}\n\nCo-authored with [Orbyn Engineering](https://orbyn.dev/) (@OrbynEngineering)"
+    )
+}
+
 #[cfg(unix)]
 const FOLDER: &str = "repos/acme/app/contents/.github/ISSUE_TEMPLATE";
 
@@ -294,7 +302,11 @@ async fn github_create_with_template_fills_omitted_body_keeps_caller_body_and_re
         )
         .await;
     assert_eq!(status, 200, "{created}");
-    assert_eq!(created["body"], "\n**What happened?**\n", "{created}");
+    assert_eq!(
+        created["body"],
+        attributed("\n**What happened?**"),
+        "{created}"
+    );
     assert_eq!(
         calls(&dir),
         vec![
@@ -306,7 +318,7 @@ async fn github_create_with_template_fills_omitted_body_keeps_caller_body_and_re
     let sent = gh_creates(&dir);
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0]["title"], "Crash on launch");
-    assert_eq!(sent[0]["body"], "\n**What happened?**\n");
+    assert_eq!(sent[0]["body"], attributed("\n**What happened?**"));
     assert_eq!(sent[0]["labels"], json!([]));
 
     // 2. Caller-provided body wins over the template's body.
@@ -323,10 +335,14 @@ async fn github_create_with_template_fills_omitted_body_keeps_caller_body_and_re
         )
         .await;
     assert_eq!(status, 200, "{created}");
-    assert_eq!(created["body"], "Caller body wins.", "{created}");
+    assert_eq!(
+        created["body"],
+        attributed("Caller body wins."),
+        "{created}"
+    );
     let sent = gh_creates(&dir);
     assert_eq!(sent.len(), 2);
-    assert_eq!(sent[1]["body"], "Caller body wins.");
+    assert_eq!(sent[1]["body"], attributed("Caller body wins."));
 
     // 3. Unknown template id refuses 400 invalid_input before calling create.
     let calls_before = calls(&dir).len();
@@ -936,7 +952,7 @@ async fn gitlab_create_with_template_fills_missing_body_prefers_caller_body_and_
         )
         .await;
     assert_eq!(status, 200, "{created}");
-    assert_eq!(created["body"], "**Steps:**\n", "{created}");
+    assert_eq!(created["body"], attributed("**Steps:**"), "{created}");
     let seen = gitlab.seen();
     assert_eq!(seen.len(), 2);
     assert_eq!(
@@ -947,7 +963,10 @@ async fn gitlab_create_with_template_fills_missing_body_prefers_caller_body_and_
         (seen[1].method.as_str(), seen[1].path()),
         ("POST", "/api/v4/projects/grp%2Fproj/issues")
     );
-    assert_eq!(seen[1].json().unwrap()["description"], "**Steps:**\n");
+    assert_eq!(
+        seen[1].json().unwrap()["description"],
+        attributed("**Steps:**")
+    );
 
     // 2. Null body is also treated as missing and filled from the template.
     let (status, created) = service
@@ -963,7 +982,16 @@ async fn gitlab_create_with_template_fills_missing_body_prefers_caller_body_and_
         )
         .await;
     assert_eq!(status, 200, "{created}");
-    assert_eq!(created["body"], "**Steps:**\n", "{created}");
+    assert_eq!(created["body"], attributed("**Steps:**"), "{created}");
+
+    let null_post = gitlab
+        .seen()
+        .into_iter()
+        .rfind(|req| req.method == "POST")
+        .unwrap();
+    let null_payload = null_post.json().unwrap();
+    assert_eq!(null_payload["title"], "GL null body");
+    assert_eq!(null_payload["description"], attributed("**Steps:**"));
 
     // 3. Caller-provided body wins over the template body.
     let (status, created) = service
@@ -979,7 +1007,11 @@ async fn gitlab_create_with_template_fills_missing_body_prefers_caller_body_and_
         )
         .await;
     assert_eq!(status, 200, "{created}");
-    assert_eq!(created["body"], "Caller body wins.", "{created}");
+    assert_eq!(
+        created["body"],
+        attributed("Caller body wins."),
+        "{created}"
+    );
     let last_post = gitlab
         .seen()
         .into_iter()
@@ -987,7 +1019,7 @@ async fn gitlab_create_with_template_fills_missing_body_prefers_caller_body_and_
         .unwrap();
     assert_eq!(
         last_post.json().unwrap()["description"],
-        "Caller body wins."
+        attributed("Caller body wins.")
     );
 
     // 4. Unknown template id returns 400 invalid_input without calling create.
@@ -1052,14 +1084,14 @@ async fn linear_create_with_template_fills_missing_body_prefers_caller_body_and_
         )
         .await;
     assert_eq!(status, 200, "{created}");
-    assert_eq!(created["body"], "**What broke?**\n", "{created}");
+    assert_eq!(created["body"], attributed("**What broke?**"), "{created}");
     let create_req = linear
         .seen()
         .into_iter()
         .find(|req| req.body.contains("OrbynIssueCreate"))
         .expect("issueCreate mutation was sent");
     let create_vars = &create_req.json().unwrap()["variables"]["input"];
-    assert_eq!(create_vars["description"], "**What broke?**\n");
+    assert_eq!(create_vars["description"], attributed("**What broke?**"));
     assert_eq!(create_vars["labelIds"], json!([]));
 
     // 2. Caller-provided body wins over the template body.
@@ -1076,7 +1108,11 @@ async fn linear_create_with_template_fills_missing_body_prefers_caller_body_and_
         )
         .await;
     assert_eq!(status, 200, "{created}");
-    assert_eq!(created["body"], "Caller body wins.", "{created}");
+    assert_eq!(
+        created["body"],
+        attributed("Caller body wins."),
+        "{created}"
+    );
     let last_create = linear
         .seen()
         .into_iter()
@@ -1084,7 +1120,7 @@ async fn linear_create_with_template_fills_missing_body_prefers_caller_body_and_
         .unwrap();
     assert_eq!(
         last_create.json().unwrap()["variables"]["input"]["description"],
-        "Caller body wins."
+        attributed("Caller body wins.")
     );
 
     // 3. Unknown template id returns 400 invalid_input before calling teamId or issueCreate.
@@ -1145,7 +1181,11 @@ async fn forgejo_create_with_template_fills_missing_body_prefers_caller_body_and
         )
         .await;
     assert_eq!(status, 200, "{created}");
-    assert_eq!(created["body"], "\n**What happened?**\n", "{created}");
+    assert_eq!(
+        created["body"],
+        attributed("\n**What happened?**"),
+        "{created}"
+    );
     let seen = forgejo.seen();
     assert_eq!(seen.len(), 2);
     assert_eq!(
@@ -1160,7 +1200,7 @@ async fn forgejo_create_with_template_fills_missing_body_prefers_caller_body_and
         ("POST", "/api/v1/repos/acme/app/issues")
     );
     let sent = seen[1].json().unwrap();
-    assert_eq!(sent["body"], "\n**What happened?**\n");
+    assert_eq!(sent["body"], attributed("\n**What happened?**"));
     assert_eq!(sent["labels"], json!([]));
 
     // 2. Caller-provided body wins over the template body.
@@ -1177,13 +1217,20 @@ async fn forgejo_create_with_template_fills_missing_body_prefers_caller_body_and
         )
         .await;
     assert_eq!(status, 200, "{created}");
-    assert_eq!(created["body"], "Caller body wins.", "{created}");
+    assert_eq!(
+        created["body"],
+        attributed("Caller body wins."),
+        "{created}"
+    );
     let last_post = forgejo
         .seen()
         .into_iter()
         .rfind(|req| req.method == "POST")
         .unwrap();
-    assert_eq!(last_post.json().unwrap()["body"], "Caller body wins.");
+    assert_eq!(
+        last_post.json().unwrap()["body"],
+        attributed("Caller body wins.")
+    );
 
     // 3. Unknown template id returns 400 invalid_input without calling create (and non-markdown id sends nothing).
     let posts_before = forgejo
