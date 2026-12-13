@@ -483,10 +483,10 @@ describe("one pull request as a page", () => {
 
   it("filters the changed files, and says what the pull request does change when none match", async () => {
     vi.spyOn(pullsApi, "revisions").mockResolvedValue([]);
-    await show(detail());
+    await show({ ...detail(), changed_files: 1 });
     fireEvent.click(screen.getByRole("tab", { name: /^Files changed/ }));
     await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
-    expect(screen.getByRole("status", { name: "" })).toHaveTextContent("Viewed 0 of 1");
+    expect(screen.getByRole("status", { name: "" })).toHaveTextContent("0 of 1 files viewed");
     fireEvent.change(screen.getByRole("textbox", { name: "Filter files" }), { target: { value: "migrations" } });
     expect(screen.getByText("No files match \u201cmigrations\u201d")).toBeInTheDocument();
     expect(screen.getByText("This pull request changes auth/redirect.ts.")).toBeInTheDocument();
@@ -503,7 +503,7 @@ describe("one pull request as a page", () => {
     await show(detail());
     fireEvent.click(screen.getByRole("tab", { name: /^Files changed/ }));
     await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
-    expect(screen.getByRole("status", { name: "" })).toHaveTextContent("Viewed 1 of 2");
+    expect(screen.getByRole("status", { name: "" })).toHaveTextContent("1 of 2 files viewed");
     expect(screen.getByRole("checkbox", { name: "Viewed auth/login.ts" })).toBeChecked();
     fireEvent.click(screen.getByRole("checkbox", { name: "Viewed auth/redirect.ts" }));
     expect(setViewed).toHaveBeenCalledWith("p", 142, ["auth/redirect.ts"], true);
@@ -517,7 +517,7 @@ describe("one pull request as a page", () => {
       new ApiFailure("viewed_unsynced", "GitHub did not save the viewed mark for auth/redirect.ts. It is kept in Orbyn. HTTP 403: Resource not accessible by integration", 502),
     );
     useUi.setState({ toasts: [] });
-    await show(detail());
+    await show({ ...detail(), changed_files: 1 });
     fireEvent.click(screen.getByRole("tab", { name: /^Files changed/ }));
     await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
     fireEvent.click(screen.getByRole("checkbox", { name: "Viewed auth/redirect.ts" }));
@@ -527,7 +527,7 @@ describe("one pull request as a page", () => {
     ]);
     expect(pullsApi.files).toHaveBeenCalledTimes(2);
     expect(screen.getByRole("checkbox", { name: "Viewed auth/redirect.ts" })).toBeChecked();
-    expect(screen.getByRole("status", { name: "" })).toHaveTextContent("Viewed 1 of 1");
+    expect(screen.getByRole("status", { name: "" })).toHaveTextContent("1 of 1 files viewed");
   });
 
   it("says how many checks failed above the Checks tab, in place of the state banner", async () => {

@@ -1,0 +1,178 @@
+/* Orbyn Designs panel-workflow v1, panel-workflow-{320,380,520,720,more,add}. */
+.context .ctx-tab {
+  container: panel-tab / inline-size;
+  padding-inline: 7px 4px;
+  gap: 2px;
+}
+@container panel-tab (width < 94px) {
+  .ctx-tab-btn > svg {
+    display: none;
+  }
+}
+.context .ctx-tab::after,
+.context .term-head .ptab::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  pointer-events: none;
+  background: var(--color-primary);
+  opacity: 0;
+  transition: opacity var(--m-fast) var(--m-out);
+}
+.context .ctx-tab[data-selected]::after,
+.context .term-head .ptab[data-selected]::after {
+  opacity: 1;
+}
+.context .ctx-more {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  width: 44px;
+  gap: 2px;
+  font-size: var(--text-meta);
+  font-variant-numeric: tabular-nums;
+}
+.context .ctx-more[data-attention]::before {
+  content: "";
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-warn);
+}
+.panel-menu-row {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.panel-menu-row > :first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.panel-menu-row > svg,
+.panel-menu-status {
+  flex: none;
+}
+.panel-menu-status {
+  font-size: var(--text-label);
+  color: var(--color-muted);
+}
+.panel-menu-status[data-attention] {
+  color: var(--color-warnText);
+}
+@media (prefers-reduced-motion: reduce) {
+  .context .ctx-tab::after,
+  .context .term-head .ptab::after {
+    transition: none;
+  }
+}
+
+/* panel-workflow-changes. Leave the complete path in reading order and give the basename priority. */
+.context .fli .change-path {
+  display: flex;
+  align-items: baseline;
+}
+.context .change-path > span,
+.context .change-path > strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.context .change-path > span {
+  flex: 0 1 auto;
+  color: var(--color-muted);
+}
+.context .change-path > strong {
+  flex: none;
+  max-width: 100%;
+  font-weight: 500;
+}
+.context .fli.on:not(:focus-visible) {
+  box-shadow: inset 2px 0 var(--color-primary);
+}
+.context .fli .num,
+.context .fh2 .num {
+  font-variant-numeric: tabular-nums;
+}
+.context .fli .change-add,
+.context .fli .change-del {
+  display: inline-block;
+  min-width: 3ch;
+  text-align: right;
+}
+.context .fli .change-add {
+  color: var(--color-green);
+}
+.context .fli .change-del {
+  color: var(--color-danger);
+}
+
+/* panel-workflow-browser. Keep history controls together before the address, even in a split preview. */
+.context .browser-view {
+  container: preview-panel / inline-size;
+}
+.context .browser-bar > .icon-btn:nth-child(-n+3) {
+  margin-inline-end: -2px;
+}
+.context .browser-bar [data-preview-address]:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
+}
+@container preview-panel (width < 380px) {
+  .context .browser-bar [data-preview-address] {
+    flex-basis: calc(100% - 110px);
+  }
+}
+
+/* panel-workflow-review and panel-workflow-activity. Retain the row's status text alongside the rule. */
+.context .review-item[data-state="open"] {
+  border-inline-start: 2px solid var(--color-primary);
+  padding-inline-start: 8px;
+}
+.context .timeline li[data-tone="error"] {
+  border-inline-start: 2px solid var(--color-danger);
+  padding-inline-start: 8px;
+}
+
+/* panel-workflow-memory and panel-workflow-details. Long paths and tokens can break within the value column. */
+.context .mem-panel .mem-row-top {
+  flex-wrap: wrap;
+}
+.context .mem-panel .mem-row-lesson {
+  width: 100%;
+  padding-block-start: 4px;
+  border-block-start: 1px solid var(--color-divider);
+}
+.context .details-panel .drow + .drow {
+  border-block-start: 1px solid var(--color-divider);
+}
+.context .details-panel .drow .dv .mono,
+.context .details-panel .drow .dv small:not(.wrap),
+.context .details-panel .drow .dv .row1 > * {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Limit scroll preparation to the mounted patch viewport, even for thousands of lines. */
+.context .x2main {
+  will-change: scroll-position;
+}
+
+/* panel-workflow-file-menu. Opening a file should not require scrolling back to the first hunk. */
+.context .x2main .fh2 {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--color-background);
+}
+.context .x2main [data-row],
+.context .x2main .gut {
+  scroll-margin-block-start: var(--patch-header-height, 0px);
+}

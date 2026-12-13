@@ -270,9 +270,6 @@ export function Composer({
           setError(
             "Message routed to a Crew bot without forwarding attachments. Your attachments were kept so you can send them to Chief of Staff.",
           );
-        } else {
-          setAttachments([]);
-          transcripts.consume();
         }
         consumeChips(thread.id, chips);
         setRecall(null);
@@ -299,8 +296,12 @@ export function Composer({
         const steered = await steerWithMark(thread.id, prompt.trim());
         if (steered.state === "queued") useUi.getState().pushToast("This engine reads it on its next turn");
       } else if (busy) await api.enqueue(thread.id, prompt.trim(), ids);
-      setAttachments([]);
-      transcripts.consume();
+      // Steering carries text only. A late acknowledgement must not consume the next draft.
+      if (!steering) {
+        const sentKeys = new Set(attachments.map((file) => file.key));
+        setAttachments((current) => current.filter((file) => !sentKeys.has(file.key)));
+        transcripts.consume();
+      }
       consumeChips(thread.id, chips);
       setRecall(null);
       // Text typed after pressing Send stays; only what was sent is removed.

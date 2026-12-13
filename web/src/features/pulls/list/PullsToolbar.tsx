@@ -5,7 +5,7 @@ import { ToolbarPopover } from "./ToolbarPopover";
 import "../pullsToolbar.css";
 import { activeChips, clearedFilters, pullData, takeLabels, sortName, type PullSort } from "../model/pullModel";
 import type { ToolbarProps } from "./toolbarTypes";
-import { Matched, SearchBox, type Kind } from "./toolbarParts";
+import { Matched, SearchBox, toggle, type Kind } from "./toolbarParts";
 import { FilterFields } from "./FilterFields";
 
 export function PullsToolbar(props: ToolbarProps) {
@@ -169,6 +169,21 @@ export function PullsToolbar(props: ToolbarProps) {
             </button>
           </div>
         </div>
+      </div>
+      <div className="pull-personal" role="group" aria-label="Personal filters">
+        <span>Open includes drafts</span>
+        {has.reviewRequests && has.viewerLogin ? (
+          <button type="button" className="pulls-pill" aria-pressed={filters.review.includes("review_required")}
+            onClick={() => onFilters({ ...filters, review: toggle(filters.review, "review_required") })}>
+            Review requested
+          </button>
+        ) : null}
+        {has.viewerLogin ? (
+          <button type="button" className="pulls-pill" aria-pressed={filters.me}
+            onClick={() => onFilters({ ...filters, me: !filters.me, author: null })}>
+            Authored by me
+          </button>
+        ) : null}
       </div>
       {chips.length > 0 ? (
         <div className="pulls-chiprow" role="group" aria-label="Active filters">

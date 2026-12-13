@@ -14,6 +14,407 @@ enum StartResult {
     Cancelled,
 }
 
+/// One tool call currently executing inside a run, tracked from `ToolCallStart`
+/// until its `ToolCallResult` arrives.
+struct InFlightTool {
+    name: String,
+    started_at: tokio::time::Instant,
+}
+
+/// Tracks tool calls that have started and not yet returned a `ToolCallResult`.
+/// `ToolCallEnd` is intentionally not treated as completion because Claude emits
+/// it as soon as tool arguments finish streaming, before execution begins.
+#[derive(Default)]
+struct InFlightTools {
+    tools: HashMap<String, InFlightTool>,
+}
+
+impl InFlightTools {
+    fn is_empty(&self) -> bool {
+        self.tools.is_empty()
+    }
+
+    fn observe(&mut self, event: &AgUiEvent, own_turn: bool, now: tokio::time::Instant) {
+        match event {
+            AgUiEvent::ToolCallStart {
+                tool_call_id,
+                tool_call_name,
+            } if own_turn => {
+                self.tools
+                    .entry(tool_call_id.clone())
+                    .or_insert_with(|| InFlightTool {
+                        name: tool_call_name.clone(),
+                        started_at: now,
+                    });
+            }
+            AgUiEvent::ToolCallResult { tool_call_id, .. } => {
+                self.tools.remove(tool_call_id);
+            }
+            _ => {}
+        }
+    }
+
+    fn oldest(&self) -> Option<(&str, &InFlightTool)> {
+        self.tools
+            .iter()
+            .min_by(|(id_a, tool_a), (id_b, tool_b)| {
+                tool_a
+                    .started_at
+                    .cmp(&tool_b.started_at)
+                    .then_with(|| id_a.cmp(id_b))
+            })
+            .map(|(id, tool)| (id.as_str(), tool))
+    }
+
+    fn oldest_started_at(&self) -> Option<tokio::time::Instant> {
+        self.oldest().map(|(_, tool)| tool.started_at)
+    }
+
+    fn heartbeat_event(&self, now: tokio::time::Instant) -> AgUiEvent {
+        let mut entries: Vec<(&str, &InFlightTool)> = self
+            .tools
+            .iter()
+            .map(|(id, tool)| (id.as_str(), tool))
+            .collect();
+        entries.sort_by(|(id_a, tool_a), (id_b, tool_b)| {
+            tool_a
+                .started_at
+                .cmp(&tool_b.started_at)
+                .then_with(|| id_a.cmp(id_b))
+        });
+        let elapsed_secs = entries.first().map_or(0, |(_, tool)| {
+            now.saturating_duration_since(tool.started_at).as_secs()
+        });
+        let tools: Vec<&str> = entries.iter().map(|(_, tool)| tool.name.as_str()).collect();
+        AgUiEvent::Custom {
+            name: "tool.heartbeat".into(),
+            value: json!({
+                "in_flight": entries.len(),
+                "elapsed_secs": elapsed_secs,
+                "tools": tools,
+            }),
+        }
+    }
+
+    fn stalled_message(&self) -> String {
+        match self
+            .oldest()
+            .map(|(_, tool)| tool.name.trim())
+            .filter(|name| !name.is_empty())
+        {
+            Some(name) => format!(
+                "This delegated run stopped responding while running `{name}`, so it was ended."
+            ),
+            None => "This delegated run stopped responding, so it was ended.".into(),
+        }
+    }
+}
+
+const LAST_STEP_ARGS_MAX_CHARS: usize = 240;
+const LAST_STEP_ARGS_BUFFER_CHARS: usize = 1024;
+const LAST_OUTPUT_TAIL_MAX_CHARS: usize = 300;
+const STALL_DIRTY_FILES_MAX: usize = 15;
+const STALL_GIT_STATUS_TIMEOUT: Duration = Duration::from_secs(5);
+const STALL_GIT_CHECKPOINT_TIMEOUT: Duration = Duration::from_secs(10);
+
+struct TrackedToolCall {
+    name: String,
+    args: String,
+    args_chars: usize,
+}
+
+/// Tracks the most recent tool call and bounded output tail for a run so stall
+/// termination can report where the run stopped without leaking secrets.
+#[derive(Default)]
+struct LastStepTracker {
+    calls: HashMap<String, TrackedToolCall>,
+    last_tool_id: Option<String>,
+    last_tool_name: Option<String>,
+    last_args_summary: Option<String>,
+    last_output_tail: Option<String>,
+}
+
+impl LastStepTracker {
+    fn observe(&mut self, event: &AgUiEvent, own_turn: bool) {
+        if !own_turn {
+            return;
+        }
+        match event {
+            AgUiEvent::ToolCallStart {
+                tool_call_id,
+                tool_call_name,
+            } => {
+                self.calls.insert(
+                    tool_call_id.clone(),
+                    TrackedToolCall {
+                        name: tool_call_name.clone(),
+                        args: String::new(),
+                        args_chars: 0,
+                    },
+                );
+                self.last_tool_id = Some(tool_call_id.clone());
+                self.last_tool_name = Some(tool_call_name.clone());
+                self.last_args_summary = None;
+                self.last_output_tail = None;
+            }
+            AgUiEvent::ToolCallArgs {
+                tool_call_id,
+                delta,
+            } => {
+                if let Some(call) = self.calls.get_mut(tool_call_id) {
+                    if call.args_chars < LAST_STEP_ARGS_BUFFER_CHARS {
+                        let remaining = LAST_STEP_ARGS_BUFFER_CHARS - call.args_chars;
+                        for ch in delta.chars().take(remaining) {
+                            call.args.push(ch);
+                            call.args_chars += 1;
+                        }
+                    }
+                    if self.last_tool_id.as_deref() == Some(tool_call_id.as_str()) {
+                        self.last_args_summary = Some(call.args.clone());
+                    }
+                }
+            }
+            AgUiEvent::ToolCallResult {
+                tool_call_id,
+                content,
+                ..
+            } => {
+                if let Some(call) = self.calls.remove(tool_call_id) {
+                    self.last_tool_id = Some(tool_call_id.clone());
+                    self.last_tool_name = Some(call.name);
+                    self.last_args_summary = (!call.args.is_empty()).then_some(call.args);
+                }
+                self.last_output_tail = capture_output_tail(content);
+            }
+            _ => {}
+        }
+    }
+
+    fn last_step_summary(&self) -> Option<String> {
+        let raw_name = self.last_tool_name.as_deref()?;
+        let name = sanitize_single_line(&crate::redaction::Redactor::locked().labelled(raw_name));
+        if name.is_empty() {
+            return None;
+        }
+        let args = self
+            .last_args_summary
+            .as_deref()
+            .map(|raw| {
+                let redacted = crate::redaction::Redactor::locked().labelled(raw);
+                let sanitized = sanitize_single_line(&redacted);
+                crate::redaction::cut_safely(&sanitized, LAST_STEP_ARGS_MAX_CHARS)
+            })
+            .filter(|s| !s.is_empty());
+        Some(match args {
+            Some(args) => format!("{name} ({args})"),
+            None => name,
+        })
+    }
+
+    fn last_output_tail(&self) -> Option<&str> {
+        self.last_output_tail
+            .as_deref()
+            .filter(|tail| !tail.is_empty())
+    }
+}
+
+fn sanitize_single_line(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut prev_space = false;
+    for ch in text.chars() {
+        if ch.is_control() || ch.is_whitespace() {
+            if !prev_space && !out.is_empty() {
+                out.push(' ');
+                prev_space = true;
+            }
+        } else {
+            out.push(ch);
+            prev_space = false;
+        }
+    }
+    while out.ends_with(' ') {
+        out.pop();
+    }
+    out
+}
+
+fn tail_chars_safely(text: &str, max_chars: usize) -> String {
+    let total_chars = text.chars().count();
+    if total_chars <= max_chars {
+        return text.to_owned();
+    }
+    let skip = total_chars - max_chars;
+    let mut start = text
+        .char_indices()
+        .nth(skip)
+        .map_or(text.len(), |(idx, _)| idx);
+    if let Some(open) = text[..start].rfind('[')
+        && text[open..].starts_with("[hidden: ")
+        && !text[open..start].contains(']')
+    {
+        start = open;
+    }
+    text[start..].trim_start().to_owned()
+}
+
+fn capture_output_tail(content: &str) -> Option<String> {
+    const SCAN_BYTES: usize = 16 * 1024;
+    let slice = if content.len() > SCAN_BYTES {
+        let mut start = content.len() - SCAN_BYTES;
+        while !content.is_char_boundary(start) {
+            start += 1;
+        }
+        &content[start..]
+    } else {
+        content
+    };
+    let redacted = crate::redaction::Redactor::locked().labelled(slice);
+    let sanitized = sanitize_single_line(&redacted);
+    if sanitized.is_empty() {
+        return None;
+    }
+    Some(tail_chars_safely(&sanitized, LAST_OUTPUT_TAIL_MAX_CHARS))
+}
+
+fn linked_worktree_git_dir(cwd: &Path) -> Option<PathBuf> {
+    let dot_git = cwd.join(".git");
+    if !dot_git.is_file() {
+        return None;
+    }
+    let content = std::fs::read_to_string(&dot_git).ok()?;
+    let raw = content
+        .lines()
+        .next()?
+        .trim()
+        .strip_prefix("gitdir:")?
+        .trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let path = PathBuf::from(raw);
+    let resolved = if path.is_absolute() {
+        path
+    } else {
+        cwd.join(path)
+    };
+    resolved.is_dir().then_some(resolved)
+}
+
+fn git_operation_in_progress(git_dir: &Path) -> bool {
+    [
+        "MERGE_HEAD",
+        "REBASE_HEAD",
+        "CHERRY_PICK_HEAD",
+        "REVERT_HEAD",
+        "BISECT_LOG",
+        "rebase-merge",
+        "rebase-apply",
+        "sequencer",
+    ]
+    .iter()
+    .any(|marker| git_dir.join(marker).exists())
+}
+
+async fn checkpoint_stalled_worktree(cwd: &Path) -> Option<String> {
+    let work = async {
+        crate::source_control::git::git(cwd, &["add", "-A"]).await?;
+        crate::source_control::git::git(
+            cwd,
+            &[
+                "-c",
+                "user.name=Orbyn",
+                "-c",
+                "user.email=orbyn@localhost",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "--quiet",
+                "--no-verify",
+                "-m",
+                "wip: checkpoint before stalled run ended",
+            ],
+        )
+        .await?;
+        let rev = crate::source_control::git::git(cwd, &["rev-parse", "--short", "HEAD"]).await?;
+        Ok::<String, CoreError>(String::from_utf8_lossy(&rev).trim().to_owned())
+    };
+    match tokio::time::timeout(STALL_GIT_CHECKPOINT_TIMEOUT, work).await {
+        Ok(Ok(sha)) if !sha.is_empty() => Some(sha),
+        Ok(Ok(_)) => None,
+        Ok(Err(error)) => {
+            tracing::debug!(%error, cwd = %cwd.display(), "could not create wip checkpoint for stalled worktree");
+            None
+        }
+        Err(_) => {
+            tracing::debug!(cwd = %cwd.display(), "timed out creating wip checkpoint for stalled worktree");
+            None
+        }
+    }
+}
+
+async fn stall_failure_message(
+    base: String,
+    thread: &Thread,
+    last_step: &LastStepTracker,
+) -> String {
+    let mut lines = vec![base];
+    let cwd = Path::new(&thread.cwd);
+    if cwd.is_dir() {
+        let status = tokio::time::timeout(
+            STALL_GIT_STATUS_TIMEOUT,
+            crate::source_control::git::git(cwd, &["status", "--short"]),
+        )
+        .await;
+        match status {
+            Ok(Ok(stdout)) => {
+                let text = String::from_utf8_lossy(&stdout);
+                let dirty_lines: Vec<&str> = text
+                    .trim_end()
+                    .lines()
+                    .filter(|line| !line.trim().is_empty())
+                    .collect();
+                if dirty_lines.is_empty() {
+                    lines.push(format!("Worktree: {} (clean)", cwd.display()));
+                } else {
+                    lines.push(format!("Worktree: {}", cwd.display()));
+                    lines.push("Dirty files:".into());
+                    for entry in dirty_lines.iter().take(STALL_DIRTY_FILES_MAX) {
+                        lines.push(format!("  {entry}"));
+                    }
+                    if dirty_lines.len() > STALL_DIRTY_FILES_MAX {
+                        lines.push(format!(
+                            "  (+{} more)",
+                            dirty_lines.len() - STALL_DIRTY_FILES_MAX
+                        ));
+                    }
+                    if thread.worktree.is_some()
+                        && let Some(git_dir) = linked_worktree_git_dir(cwd)
+                        && !git_operation_in_progress(&git_dir)
+                        && let Some(sha) = checkpoint_stalled_worktree(cwd).await
+                    {
+                        lines.push(format!("Checkpoint: {sha} (wip commit)"));
+                    }
+                }
+            }
+            Ok(Err(error)) => {
+                tracing::debug!(%error, cwd = %cwd.display(), "could not inspect git status on stalled run");
+                lines.push(format!("Worktree: {}", cwd.display()));
+            }
+            Err(_) => {
+                tracing::debug!(cwd = %cwd.display(), "timed out inspecting git status on stalled run");
+                lines.push(format!("Worktree: {}", cwd.display()));
+            }
+        }
+    }
+    if let Some(step) = last_step.last_step_summary() {
+        lines.push(format!("Last step: {step}"));
+    }
+    if let Some(tail) = last_step.last_output_tail() {
+        lines.push(format!("Last output: {tail}"));
+    }
+    lines.join("\n")
+}
+
 /// Tracks genuinely held human approvals and questions for one run, so a channel
 /// bot enters `WaitingApproval` only while at least one human decision is pending
 /// and exits as soon as the last one resolves.
@@ -636,6 +1037,13 @@ impl RunManager {
             .is_some_and(|l| l.relation.as_deref() == Some("subagent"));
         let silence = tokio::time::sleep(SILENCE_LIMIT);
         tokio::pin!(silence);
+        let tool_deadline = tokio::time::sleep(Duration::MAX / 4);
+        tokio::pin!(tool_deadline);
+        let tool_heartbeat = tokio::time::sleep(Duration::MAX / 4);
+        tokio::pin!(tool_heartbeat);
+        let mut in_flight_tools = InFlightTools::default();
+        let mut last_step = LastStepTracker::default();
+        let mut stalled_base: Option<String> = None;
         let outcome = if let Some(early) = early_outcome {
             early
         } else {
@@ -662,7 +1070,7 @@ impl RunManager {
                         handle.cancel.cancel();
                     }
                     () = &mut stop_deadline, if cancelling => break EngineOutcome::Cancelled,
-                    () = &mut silence, if delegated && !cancelling => {
+                    () = &mut silence, if delegated && !cancelling && in_flight_tools.is_empty() => {
                         // Waiting on a person is not silence.
                         // A turn held open for a quiet workflow is waiting, not stuck.
                         let waiting = self.store.run(&scope.run_id).is_ok_and(|run| {
@@ -670,9 +1078,34 @@ impl RunManager {
                         }) || self.workflow_running(&thread.id, &scope.run_id);
                         silence.as_mut().reset(tokio::time::Instant::now() + SILENCE_LIMIT);
                         if !waiting {
-                            break EngineOutcome::Failed(
-                                "This delegated run stopped responding, so it was ended.".into(),
-                            );
+                            let base: String =
+                                "This delegated run stopped responding, so it was ended.".into();
+                            stalled_base = Some(base.clone());
+                            break EngineOutcome::Failed(base);
+                        }
+                    }
+                    () = &mut tool_deadline, if delegated && !cancelling && !in_flight_tools.is_empty() => {
+                        let waiting = self.store.run(&scope.run_id).is_ok_and(|run| {
+                            run.state == RunState::AwaitingApproval
+                        }) || self.workflow_running(&thread.id, &scope.run_id);
+                        if waiting {
+                            tool_deadline
+                                .as_mut()
+                                .reset(tokio::time::Instant::now() + TOOL_SILENCE_LIMIT);
+                        } else {
+                            let base = in_flight_tools.stalled_message();
+                            stalled_base = Some(base.clone());
+                            break EngineOutcome::Failed(base);
+                        }
+                    }
+                    () = &mut tool_heartbeat, if delegated && !cancelling && !in_flight_tools.is_empty() => {
+                        let now = tokio::time::Instant::now();
+                        tool_heartbeat
+                            .as_mut()
+                            .reset(now + TOOL_HEARTBEAT_INTERVAL);
+                        let heartbeat = in_flight_tools.heartbeat_event(now);
+                        if let Some(outcome) = self.write_events(scope, vec![heartbeat]) {
+                            break outcome;
                         }
                     }
                     () = sleep_until_due(text_due), if text_due.is_some() => {
@@ -700,6 +1133,28 @@ impl RunManager {
                         replied |= shows_work(&event, &mut user_messages) && own_turn;
                         match event {
                             EngineEvent::Agui(event) => {
+                                let now = tokio::time::Instant::now();
+                                let was_empty = in_flight_tools.is_empty();
+                                let prev_oldest = in_flight_tools.oldest_started_at();
+                                in_flight_tools.observe(&event, own_turn, now);
+                                last_step.observe(&event, own_turn);
+                                let next_oldest = in_flight_tools.oldest_started_at();
+                                if was_empty && !in_flight_tools.is_empty() {
+                                    tool_heartbeat
+                                        .as_mut()
+                                        .reset(now + TOOL_HEARTBEAT_INTERVAL);
+                                }
+                                if next_oldest != prev_oldest
+                                    && let Some(oldest) = next_oldest
+                                {
+                                    let target = oldest + TOOL_SILENCE_LIMIT;
+                                    let next_deadline = if prev_oldest.is_some() {
+                                        target.max(tool_deadline.deadline())
+                                    } else {
+                                        target
+                                    };
+                                    tool_deadline.as_mut().reset(next_deadline);
+                                }
                                 if own_turn && request.is_some() {
                                     answer.observe(&event);
                                 }
@@ -1063,7 +1518,11 @@ impl RunManager {
             task.abort();
             let _ = task.await;
         }
-        outcome
+        if let Some(base) = stalled_base {
+            EngineOutcome::Failed(stall_failure_message(base, thread, &last_step).await)
+        } else {
+            outcome
+        }
     }
 
     /// Writes events in order. Returns how the run ends if it can no longer write.
@@ -1244,5 +1703,16 @@ mod reply_tests {
         ))));
         assert!(injects_crew_coordinator(&RunKind::Goal(GoalAction::Clear)));
         assert!(!injects_crew_coordinator(&RunKind::Compact));
+    }
+
+    #[test]
+    fn tail_chars_safely_keeps_hidden_marker_intact_when_cut_lands_in_prefix() {
+        let text = "prefix [hidden: api key] suffix";
+        // Cut lands inside "[hidden: " (right after "[hid").
+        assert_eq!(tail_chars_safely(text, 20), "[hidden: api key] suffix");
+        // Cut lands inside the label ("api key").
+        assert_eq!(tail_chars_safely(text, 12), "[hidden: api key] suffix");
+        // Cut lands after the closing ']'.
+        assert_eq!(tail_chars_safely(text, 6), "suffix");
     }
 }

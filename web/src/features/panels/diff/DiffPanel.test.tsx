@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "../../../api/client";
@@ -8,6 +8,7 @@ import type { FileDiff } from "../../../api/types";
 import { useComposerChips } from "../../../product/state/composerChipStore";
 import { fileTabId, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
+import type { DiffBookmark } from "./diffBookmark";
 import { DiffPanel } from "./DiffPanel";
 
 const GIT_HEADER = "diff --git a/auth/redirect.ts b/auth/redirect.ts\nindex 1111111..2222222 100644\n--- a/auth/redirect.ts\n+++ b/auth/redirect.ts\n";
@@ -81,6 +82,28 @@ it("picking a file in the list shows that file, and the list filter narrows the 
   expect(screen.getByRole("group", { name: "Patch" })).toHaveTextContent("new test");
   await user.type(screen.getByRole("searchbox", { name: "Filter files" }), "REDIRECT.TS");
   expect(rowsOf()).toHaveLength(1);
+});
+
+it("panel-workflow-changes: restores the selected file and scroll position after leaving the tab", async () => {
+  setup();
+  const bookmark: { current: DiffBookmark | null } = { current: null };
+  const view = render(<DiffPanel threadId="t" bookmark={bookmark} />);
+  await userEvent.setup().click(await screen.findByRole("button", { name: /^Modified auth\/redirect\.test\.ts/ }));
+  const patch = screen.getByRole("group", { name: "Patch" }).closest<HTMLElement>(".x2main")!;
+  patch.scrollTop = 275;
+  fireEvent.scroll(patch);
+  expect(bookmark.current?.top).toBe(275);
+  // Switch before the browser dispatches the next frame's scroll events.
+  patch.scrollTop = 515;
+  const list = view.container.querySelector<HTMLElement>(".fl2")!;
+  list.scrollTop = 38;
+  view.unmount();
+
+  render(<DiffPanel threadId="t" bookmark={bookmark} />);
+  const restored = await screen.findByRole("group", { name: "Patch" });
+  expect(restored).toHaveTextContent("new test");
+  expect(restored.closest(".x2main")?.scrollTop).toBe(515);
+  expect(document.querySelector(".fl2")?.scrollTop).toBe(38);
 });
 
 it("the arrow keys move between rows of the file list", async () => {
@@ -621,7 +644,7 @@ it("revealing a file opens it in the view", async () => {
 
 // rulings: row actions, paging, empty scopes, lock files, sent comments
 // changes-file-menu
-it("changes-file-menu: the ⋯ on a file's header holds Open in editor then Copy path, with no keys, and the list rows have none", async () => {
+it("changes-file-menu: the ⋯ on a file's header offers an internal tab, external editor and Copy path, with no keys, and the list rows have none", async () => {
   const user = userEvent.setup();
   setup();
   await open();
@@ -632,7 +655,7 @@ it("changes-file-menu: the ⋯ on a file's header holds Open in editor then Copy
   await user.click(more);
   const menu = await screen.findByRole("menu", { name: "Actions for auth/redirect.ts" });
   expect(more).toHaveAttribute("aria-expanded", "true");
-  expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Open in editor", "Copy path"]);
+  expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Open in tab", "Open in editor", "Copy path"]);
   expect(menu.querySelector(".menu-shortcut")).toBeNull();
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("menu", { name: "Actions for auth/redirect.ts" })).toBeNull());
@@ -658,6 +681,47 @@ it("a file's ⋯ menu copies the path and opens the file in the editor", async (
 // changes-more-files
 const MANY = (count: number): FileDiff[] =>
   Array.from({ length: count }, (_, at) => ({ path: `src/f-${String(at).padStart(3, "0")}.ts`, status: "modified", additions: 1, deletions: 0, patch: `@@ -1 +1 @@\n-a\n+b${at}\n` }));
+
+it("keeps a manually opened file when returning with Collapse all files on", async () => {
+  setup();
+  useUi.getState().setPrefs({ diffFilesCollapsed: true });
+  const bookmark: { current: DiffBookmark | null } = { current: null };
+  const view = render(<DiffPanel threadId="t" bookmark={bookmark} />);
+  await userEvent.setup().click(await screen.findByRole("button", { name: /^Modified auth\/redirect\.test\.ts/ }));
+  view.unmount();
+  render(<DiffPanel threadId="t" bookmark={bookmark} />);
+  expect(await screen.findByRole("group", { name: "Patch" })).toHaveTextContent("new test");
+  act(() => useUi.getState().setPrefs({ diffFilesCollapsed: false }));
+  act(() => useUi.getState().setPrefs({ diffFilesCollapsed: true }));
+  expect(screen.queryByRole("group", { name: "Patch" })).toBeNull();
+});
+
+it("restores expanded, filtered lists within a thread and keeps a visible keyboard target", async () => {
+  setup([...MANY(62), REDIRECT]);
+  const user = userEvent.setup();
+  const bookmark: { current: DiffBookmark | null } = { current: null };
+  const first = render(<DiffPanel threadId="t" bookmark={bookmark} />);
+  await user.type(await screen.findByRole("searchbox", { name: "Filter files" }), "src/");
+  await user.click(screen.getByRole("button", { name: "Show 12 more files" }));
+  await user.click(rowsOf()[55]!);
+  first.unmount();
+  const second = render(<DiffPanel threadId="t" bookmark={bookmark} />);
+  expect(await screen.findByRole("searchbox", { name: "Filter files" })).toHaveValue("src/");
+  expect(rowsOf()).toHaveLength(62);
+  expect(rowsOf()[55]).toHaveAttribute("aria-current", "true");
+  expect(rowsOf()[55]).toHaveAttribute("tabindex", "0");
+  await user.clear(screen.getByRole("searchbox", { name: "Filter files" }));
+  expect(rowsOf()).toHaveLength(56);
+  await user.type(screen.getByRole("searchbox", { name: "Filter files" }), "auth/");
+  expect(rowsOf()).toHaveLength(1);
+  expect(rowsOf()[0]).toHaveAttribute("tabindex", "0");
+  expect(rowsOf()[0]).not.toHaveAttribute("aria-current");
+  second.unmount();
+  render(<DiffPanel threadId="other" bookmark={bookmark} />);
+  expect(await screen.findByRole("searchbox", { name: "Filter files" })).toHaveValue("");
+  expect(rowsOf()).toHaveLength(50);
+  expect(rowsOf()[0]).toHaveAttribute("aria-current", "true");
+});
 
 it("changes-more-files: a long list shows 50 files, says how many are not shown and a button adds all of them", async () => {
   const user = userEvent.setup();

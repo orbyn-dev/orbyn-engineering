@@ -865,8 +865,10 @@ impl ProjectCrewStore {
                     custom_models_by_engine,
                     &defaults,
                 );
-                // A probe refreshes roster/stack/checks; it must not reset the person's work mode.
+                // Scanning refreshes the roster, stack and checks. Keep both mode choices,
+                // including an explicit thread mode that happens to match today's default.
                 proposal.profile.work_mode = current.work_mode;
+                proposal.profile.default_thread_mode = current.default_thread_mode;
                 let next = proposal.profile.clone();
                 proposal_out = Some(proposal);
                 Ok((next, true))
@@ -1215,7 +1217,9 @@ mod tests {
     }
 
     #[test]
-    fn reprobe_keeps_saved_work_mode() {
+    fn reprobe_keeps_saved_work_mode_and_explicit_thread_mode() {
+        use orbyn_contracts::CrewThreadMode;
+
         let dir =
             std::env::temp_dir().join(format!("orbyn-profile-work-mode-{}", crate::util::new_id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -1236,24 +1240,37 @@ mod tests {
         let proposal = crew_store
             .probe_and_propose(&project.id, Some(&dir), &statuses, "person")
             .unwrap();
+        assert_eq!(proposal.profile.default_thread_mode, None);
+        let mut defaults = crew_store.global_settings().unwrap();
+        assert_eq!(defaults.default_thread_mode, CrewThreadMode::Team);
         let mut confirmed = proposal.profile;
         confirmed.state = ProjectCrewProfileState::Ready;
         confirmed.work_mode = CrewWorkMode::Parallel;
+        confirmed.default_thread_mode = Some(CrewThreadMode::Team);
         let saved = crew_store
             .save_profile(&project.id, confirmed, Some(&statuses), "person")
             .unwrap();
         assert_eq!(saved.work_mode, CrewWorkMode::Parallel);
 
-        // Re-probing a Ready project must not reset the person's saved work mode.
+        defaults.default_thread_mode = CrewThreadMode::Solo;
+        crew_store
+            .save_global_settings(&defaults, "person")
+            .unwrap();
+
+        // The project still starts in Team after the global default changes.
         let reproposed = crew_store
             .probe_and_propose(&project.id, Some(&dir), &statuses, "person")
             .unwrap();
         assert_eq!(reproposed.profile.state, ProjectCrewProfileState::Proposed);
         assert_eq!(reproposed.profile.work_mode, CrewWorkMode::Parallel);
-
+        assert_eq!(
+            reproposed.profile.default_thread_mode,
+            Some(CrewThreadMode::Team)
+        );
         let stored = crew_store.profile(&project.id).unwrap();
         assert_eq!(stored.state, ProjectCrewProfileState::Proposed);
         assert_eq!(stored.work_mode, CrewWorkMode::Parallel);
+        assert_eq!(stored.default_thread_mode, Some(CrewThreadMode::Team));
 
         // The next Save keeps the work mode too.
         let mut confirmed_again = reproposed.profile;
@@ -1262,6 +1279,7 @@ mod tests {
             .save_profile(&project.id, confirmed_again, Some(&statuses), "person")
             .unwrap();
         assert_eq!(saved_again.work_mode, CrewWorkMode::Parallel);
+        assert_eq!(saved_again.default_thread_mode, Some(CrewThreadMode::Team));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

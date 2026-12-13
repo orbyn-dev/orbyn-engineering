@@ -4,7 +4,7 @@ use orbyn_contracts::PermissionMode;
 use serde_json::{Value, json};
 
 use super::has_effect;
-use super::tests::issue_world;
+use super::tests::forge_support::issue_world;
 use crate::governance::approvals::RunScope;
 use crate::tools::mcp::McpBinding;
 

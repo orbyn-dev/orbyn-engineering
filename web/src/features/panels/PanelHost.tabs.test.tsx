@@ -434,6 +434,8 @@ describe("surface tabs", () => {
     const user = userEvent.setup();
     panel();
     await user.click(screen.getByRole("button", { name: "Open a tab" }));
+    expect(screen.getByRole("menuitem", { name: "Changes" })).toHaveAttribute("aria-current", "true");
+    expect(screen.getByRole("menuitem", { name: "Browser" })).toHaveAccessibleDescription("Open");
     // Primary tabs + Open file… appear first, followed by secondary tabs (with Devices disabled on 404, and Crew views omitted while Crew Preview is off).
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
       "ChangesCtrl+D",
@@ -441,10 +443,10 @@ describe("surface tabs", () => {
       "Memory",
       "Details",
       "TerminalCtrl+J",
-      "BrowserCtrl+Shift+J",
+      "BrowserOpenCtrl+Shift+J",
       "Review",
-      "Activity",
-      "Side chat",
+      "ActivityOpen",
+      "Side chatOpen",
       "Tools",
       "Linked threads",
       "Devices BetaDevices are not available on this service.",
@@ -857,6 +859,50 @@ describe("tabs that do not fit", () => {
   const ids = () => stripTabs().map((tab) => tab.closest<HTMLElement>("[data-tab]")?.dataset.tab);
   let restore = () => {};
   afterEach(() => restore());
+
+  it("panel-workflow-more: carries an unsaved edit through overflow and keeps the close guard", async () => {
+    const user = userEvent.setup();
+    restore = narrow(320);
+    const session: EditorSession = {
+      key: "k-thread-1", threadId: "thread-1", cwd: "", path: "notes.md", tabs: [FILE], text: "edited", saved: "was", line: null, eol: "LF", mixed: false, revision: "r", saving: false, trouble: null,
+    };
+    useEditorSessions.setState({ sessions: { [session.key]: session } });
+    try {
+      panel();
+      const more = screen.getByRole("button", { name: "More tabs" });
+      expect(more).toHaveAccessibleDescription("4 hidden, attention needed");
+      await user.click(more);
+      const file = screen.getByRole("menuitem", { name: "notes.md, unsaved changes" });
+      expect(file).toHaveTextContent("Unsaved");
+      await user.click(file);
+      const tab = screen.getByRole("tab", { name: "notes.md, unsaved changes" });
+      await waitFor(() => expect(tab).toHaveFocus());
+      await user.keyboard("{Delete}");
+      expect(screen.getByRole("dialog", { name: "Save changes to notes.md?" })).toBeVisible();
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(tab).toHaveAttribute("aria-selected", "true");
+    } finally {
+      useEditorSessions.setState({ sessions: {} });
+    }
+  });
+
+  it("distinguishes two open files with the same basename by folder", () => {
+    const files = ["src/app/ui/index.ts", "src/app/api/index.ts"].map((path) => fileTabId({ kind: "thread", path }));
+    useUi.setState({ panelTabOrder: ["diff", ...files] });
+    panel();
+    expect(screen.getByRole("tab", { name: "ui · index.ts" })).toHaveAttribute("title", "src/app/ui/index.ts");
+    expect(screen.getByRole("tab", { name: "api · index.ts" })).toHaveAttribute("title", "src/app/api/index.ts");
+  });
+
+  it("retains the shortest distinguishing folders and paths when both files are in More tabs", async () => {
+    restore = narrow(320);
+    const files = ["src/app/ui/index.ts", "tests/app/ui/index.ts"].map((path) => fileTabId({ kind: "thread", path }));
+    useUi.setState({ panelTabOrder: ["diff", ...files] });
+    panel();
+    await userEvent.setup().click(screen.getByRole("button", { name: "More tabs" }));
+    expect(screen.getByRole("menuitem", { name: "src/app/ui · index.ts" })).toHaveAttribute("title", "src/app/ui/index.ts");
+    expect(screen.getByRole("menuitem", { name: "tests/app/ui · index.ts" })).toHaveAttribute("title", "tests/app/ui/index.ts");
+  });
 
   it("panel-tabs-overflow: folds the last tabs into a ... menu that names them, and keeps the open tab visible", async () => {
     const user = userEvent.setup();

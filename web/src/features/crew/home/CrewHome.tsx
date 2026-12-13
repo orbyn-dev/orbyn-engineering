@@ -8,8 +8,7 @@ import type { BackgroundRead } from "../autopilot/approvals/backgroundModel";
 import { useBotSessionFocus } from "../bot-faces";
 import { useFlowCrews } from "../flow/live/useFlow";
 import { NeedsYouInbox } from "../needsyou/NeedsYouInbox";
-import { useSharedNeeds } from "../needsyou/NeedsYouShared";
-import { useNeedsYou } from "../needsyou/useNeedsYou";
+import { NeedsYouShared, useSharedNeeds } from "../needsyou/NeedsYouShared";
 import {
   BackgroundActivityReader,
   CrewActivityTab,
@@ -17,7 +16,6 @@ import {
 } from "./CrewActivityTab";
 import { CrewTeamTab } from "./CrewTeamTab";
 import { toCanonicalBotRole } from "./botRole";
-import { friendlyTaskTitle } from "./crewFormat";
 import { useCrewProfiles, type CrewRoleConfig } from "./crewProfileStore";
 import { useCrewActivityData } from "./useCrewActivityData";
 import { useCrewTeamPresence } from "./useCrewTeamPresence";
@@ -38,22 +36,14 @@ const HOME_TABS: readonly { id: CrewHomeTab; label: string }[] = [
   { id: "inbox", label: "Inbox" },
 ];
 
-function AloneNeedsCount({
-  projectId,
-  onCount,
-}: {
-  projectId: string | null;
-  onCount(count: number): void;
-}): null {
-  const state = useNeedsYou(projectId);
-  const count = state.status === "ready" ? state.items.length : 0;
-  useEffect(() => {
-    onCount(count);
-  }, [count, onCount]);
-  return null;
+/** Previews mount outside the shell. Share a single read across Team, Inbox and the badge there too. */
+export function CrewHome(props: CrewHomeProps): JSX.Element {
+  const shared = useSharedNeeds();
+  const home = <CrewHomeContent {...props} />;
+  return shared ? home : <NeedsYouShared>{home}</NeedsYouShared>;
 }
 
-export function CrewHome({
+function CrewHomeContent({
   initialTab = "team",
   initialFilter,
   initialTaskId,
@@ -123,26 +113,15 @@ export function CrewHome({
 
   const activityData = useCrewActivityData(selectedProject, flowCrews, effectiveBgData);
   const activityItems = activityData.items;
-  const activeCrews = useMemo(
-    () => (flowCrews.data ?? []).filter((crew) => crew.tasks > crew.finished),
-    [flowCrews.data],
-  );
-  const activeLabel = activeCrews[0]
-    ? friendlyTaskTitle(activeCrews[0].label, "Active team run")
-    : undefined;
-  const teamPresence = useCrewTeamPresence(tab === "team" ? selectedProjectId : null);
-
-  const sharedNeeds = useSharedNeeds();
-  const [aloneNeedsCount, setAloneNeedsCount] = useState(0);
-  const inboxCount = sharedNeeds
-    ? sharedNeeds.state.status === "ready"
-      ? sharedNeeds.state.items.length
-      : 0
-    : aloneNeedsCount;
+  const team = useCrewTeamPresence(tab === "team" ? selectedProjectId : null);
+  const needs = useSharedNeeds()?.state;
+  const inboxCount = needs?.status === "ready" ? needs.items.length : 0;
+  const [requestId, setRequestId] = useState<string>();
 
   const baseId = useId();
 
-  const selectTab = (next: CrewHomeTab) => {
+  const selectTab = (next: CrewHomeTab, request?: string) => {
+    setRequestId(request);
     setTab(next);
     window.history.replaceState(
       window.history.state,
@@ -209,12 +188,6 @@ export function CrewHome({
 
   return (
     <div className="ch-root">
-      {!sharedNeeds ? (
-        <AloneNeedsCount
-          projectId={selectedProjectId}
-          onCount={setAloneNeedsCount}
-        />
-      ) : null}
       {selectedProject?.is_git ? (
         <BackgroundActivityReader
           projectId={selectedProject.id}
@@ -299,9 +272,9 @@ export function CrewHome({
           <CrewTeamTab
             projectId={selectedProjectId}
             projects={projects}
-            activeCrewsCount={activeCrews.length}
-            activeLabel={activeLabel}
-            presence={teamPresence}
+            team={team}
+            needs={needs}
+            onReviewRequest={(id) => selectTab("inbox", id)}
             onOpenSession={handleOpenSession}
             onEditRole={(id) =>
               navigate({
@@ -323,7 +296,7 @@ export function CrewHome({
             initialTaskId={initialTaskId}
           />
         ) : (
-          <NeedsYouInbox />
+          <NeedsYouInbox requestId={requestId} />
         )}
       </div>
     </div>

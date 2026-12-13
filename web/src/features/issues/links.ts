@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { create } from "zustand";
 import type { IssueRef } from "./contract";
 import { issuesApi, useApiVersion } from "./api";
@@ -63,4 +63,23 @@ export function useIssueThreads(ref: Pick<IssueRef, "tracker" | "scope" | "key">
   const loaded = useLinks((state) => state.readFrom !== null);
   const wanted = refKey(ref);
   return { threadIds: Object.keys(byThread).filter((id) => byThread[id]!.some((issue) => refKey(issue) === wanted)), loaded, failed, retry: () => reloadIssueLinks(version) };
+}
+
+/** Build one reverse index for the visible queue. Never offer a shortcut from a stale client or failed read. */
+export function useIssueLinkIndex() {
+  const version = useEnsureLinks();
+  const links = useLinks();
+  return useMemo(() => {
+    const index = new Map<string, string[]>();
+    if (links.readFrom !== version || links.failed) return null;
+    for (const [id, refs] of Object.entries(links.byThread)) {
+      for (const ref of refs) {
+        const key = refKey(ref);
+        const ids = index.get(key) ?? [];
+        if (!ids.includes(id)) ids.push(id);
+        index.set(key, ids);
+      }
+    }
+    return index;
+  }, [links, version]);
 }

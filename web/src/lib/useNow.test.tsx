@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { useNow } from "./useNow";
+import { subscribeInterval, useNow } from "./useNow";
 
 describe("useNow", () => {
   afterEach(() => {
@@ -18,6 +18,19 @@ describe("useNow", () => {
     act(() => vi.advanceTimersByTime(1_000));
     expect(a.result.current).toBe(2_000);
     expect(b.result.current).toBe(2_000);
+  });
+
+  it("leaves a clock ticking after its preview subscriber leaves", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    const clock = renderHook(() => useNow(true));
+    const refresh = vi.fn();
+    const leave = subscribeInterval(1000, refresh);
+    act(() => vi.advanceTimersByTime(1000));
+    leave();
+    act(() => vi.advanceTimersByTime(1000));
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(clock.result.current).toBe(2000);
   });
 
   it("gives another cadence its own timer", () => {

@@ -12,26 +12,21 @@ permissions:
   contents: read
 
 jobs:
-  package:
-    name: Bundle (${{ matrix.os }}, ${{ matrix.target }})
-    runs-on: ${{ matrix.os }}
+  # macOS packaging is split from Tauri's DMG/updater bundler (#2418): Tauri builds
+  # the .app only (createUpdaterArtifacts: false), then scripts/sign-macos-release.sh
+  # signs per binary (engine-host entitlements only), then notarization, DMG assembly
+  # (scripts/pack-macos-dmg.sh), and updater tar.gz + version-bound .sig run from the
+  # signed .app without recreating or re-signing it.
+  package-macos:
+    name: Bundle (macos-15, ${{ matrix.target }})
+    runs-on: macos-15
     environment: release
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
-            target: aarch64-apple-darwin
-            bundles: app,dmg
-          - os: macos-15
-            target: x86_64-apple-darwin
-            bundles: app,dmg
-          - os: windows-2022
-            target: x86_64-pc-windows-msvc
-            bundles: nsis
-          - os: windows-2022
-            target: aarch64-pc-windows-msvc
-            bundles: nsis
+          - target: aarch64-apple-darwin
+          - target: x86_64-apple-darwin
     env:
       ORBYN_TARGET: ${{ matrix.target }}
       ORBYN_UPDATE_PUBKEY: ${{ vars.ORBYN_UPDATE_PUBKEY }}
@@ -48,20 +43,24 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # A Developer ID build is refused until the packaging split in #2418 lands (#877). The per-binary
-      # signer (scripts/sign-macos-release.sh) cannot be wired here: with the pinned Tauri CLI the dmg and
-      # the updater archive are made by a bundler that deletes and re-signs the .app, so a signing step is
-      # silently undone (docs/releasing.md). Without it, Tauri signs every binary from
-      # bundle.macOS.entitlements, which tauri.conf.json no longer sets since #877, so the engine host would
-      # have no entitlements: it crashes at launch and the notarization check still passes, because the seal
-      # and the ticket are both valid. Failing here costs seconds; shipping that build looks green and is
-      # broken. Delete this step when the split lands.
-      - name: Refuse a Developer ID build
-        if: runner.os == 'macOS' && (env.APPLE_SIGNING_IDENTITY != '' || env.APPLE_CERTIFICATE != '')
+      # Fail fast before building if Apple signing secrets are partially configured.
+      # When all six Apple secrets are absent, the run builds an ad-hoc bundle as before.
+      - name: Verify Apple signing secrets
         shell: bash
         run: |
-          echo "::error::Apple signing secrets are set, but no step here signs the engine host with its own entitlements: Tauri alone gives it none, so it crashes at launch (#877). Split the packaging first (#2418) and then remove this step, or unset the Apple secrets to build an ad-hoc bundle as before."
-          exit 1
+          present=0
+          missing=()
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            if [ -n "${!name:-}" ]; then
+              present=$((present + 1))
+            else
+              missing+=("$name")
+            fi
+          done
+          if [ "$present" -gt 0 ] && [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Developer ID signing is partially configured ($present/6 set); missing: ${missing[*]}. Set all six Apple secrets or unset all of them for an ad-hoc build."
+            exit 1
+          fi
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           targets: ${{ matrix.target }}
@@ -74,37 +73,126 @@ jobs:
         working-directory: desktop
       - run: npm run prepare-bundle
         working-directory: desktop
-      - name: Build the bundles
+      - name: Build the macOS app bundle
         working-directory: desktop
         shell: bash
         run: |
-          # Apple: with secrets, Tauri signs with them (unchanged). Without them, sign the whole
-          # bundle ad-hoc ("-") during the build so the .app, the dmg and the updater archive
-          # all carry a valid seal. Empty secret variables are cleared first.
+          # Build the .app only, with updater artifacts off, so Tauri never recreates or
+          # re-signs the .app without per-binary engine-host entitlements (#2418).
+          # Clear APPLE_* so Tauri does not invoke its own bundle-wide signer.
           mac=''
-          if [ "$RUNNER_OS" = macOS ] && [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
-            unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+          if [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
             mac=',"macOS":{"signingIdentity":"-","hardenedRuntime":false}'
-            echo "No Apple signing identity: ad-hoc signing the macOS bundle."
+            echo "No Apple signing identity: ad-hoc signing the macOS app bundle."
           fi
-          # Updater files need both the update public key and the signing private key.
-          upd=false
+          unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
           plugins=''
           if [ -n "${ORBYN_UPDATE_PUBKEY:-}" ] && [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
-            upd=true
             plugins=',"plugins":{"updater":{"pubkey":"'"$ORBYN_UPDATE_PUBKEY"'"}}'
           else
             echo "No updater key pair: building without updater files."
           fi
-          npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} \
-            --config '{"bundle":{"createUpdaterArtifacts":'"$upd$mac"'}'"$plugins"'}'
+          npx tauri build --target ${{ matrix.target }} --bundles app \
+            --config '{"bundle":{"createUpdaterArtifacts":false'"$mac"'}'"$plugins"'}'
+      - name: Import Developer ID certificate
+        if: env.APPLE_SIGNING_IDENTITY != ''
+        id: keychain
+        shell: bash
+        run: |
+          keychain_path="$RUNNER_TEMP/orbyn-release-signing.keychain-db"
+          keychain_pass="$(openssl rand -base64 32)"
+          cert_path="$RUNNER_TEMP/orbyn-release-cert.p12"
+          echo "::add-mask::$keychain_pass"
+          trap 'rm -f "$cert_path"' EXIT
+          echo "path=$keychain_path" >> "$GITHUB_OUTPUT"
+          printf '%s' "$APPLE_CERTIFICATE" | base64 --decode > "$cert_path"
+          security create-keychain -p "$keychain_pass" "$keychain_path"
+          security set-keychain-settings -lut 21600 "$keychain_path"
+          security unlock-keychain -p "$keychain_pass" "$keychain_path"
+          security import "$cert_path" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$keychain_path"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -k "$keychain_pass" "$keychain_path"
+          security list-keychains -d user -s "$keychain_path" login.keychain-db
+      - name: Sign macOS app per binary
+        if: env.APPLE_SIGNING_IDENTITY != ''
+        shell: bash
+        run: |
+          bundle="desktop/src-tauri/target/${{ matrix.target }}/release/bundle"
+          for app in "$bundle"/macos/*.app; do
+            scripts/sign-macos-release.sh --identity "$APPLE_SIGNING_IDENTITY" "$app"
+          done
+      - name: Notarize and staple macOS app
+        if: env.APPLE_SIGNING_IDENTITY != ''
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          bundle="desktop/src-tauri/target/${{ matrix.target }}/release/bundle"
+          for app in "$bundle"/macos/*.app; do
+            zip_path="$RUNNER_TEMP/$(basename "$app").zip"
+            rm -f "$zip_path"
+            ditto -c -k --keepParent "$app" "$zip_path"
+            xcrun notarytool submit "$zip_path" \
+              --apple-id "$APPLE_ID" \
+              --password "$APPLE_PASSWORD" \
+              --team-id "$APPLE_TEAM_ID" \
+              --wait
+            rm -f "$zip_path"
+            xcrun stapler staple "$app"
+            xcrun stapler validate "$app"
+          done
+      - name: Pack macOS DMG from the signed app
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          bundle="desktop/src-tauri/target/${{ matrix.target }}/release/bundle"
+          version="$(node -p "require('./desktop/src-tauri/tauri.conf.json').version")"
+          arch="${{ matrix.target }}"
+          case "$arch" in
+            aarch64-apple-darwin) arch_label="aarch64" ;;
+            x86_64-apple-darwin) arch_label="x64" ;;
+            *) arch_label="$arch" ;;
+          esac
+          mkdir -p "$bundle/dmg"
+          for app in "$bundle"/macos/*.app; do
+            product="$(basename "$app" .app)"
+            dmg="$bundle/dmg/${product}_${version}_${arch_label}.dmg"
+            scripts/pack-macos-dmg.sh "$app" "$dmg"
+            if [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
+              codesign --force --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$dmg"
+              xcrun notarytool submit "$dmg" \
+                --apple-id "$APPLE_ID" \
+                --password "$APPLE_PASSWORD" \
+                --team-id "$APPLE_TEAM_ID" \
+                --wait
+            fi
+          done
+      - name: Pack and sign macOS updater archive
+        if: env.ORBYN_UPDATE_PUBKEY != '' && env.TAURI_SIGNING_PRIVATE_KEY != ''
+        shell: bash
+        run: |
+          bundle="desktop/src-tauri/target/${{ matrix.target }}/release/bundle"
+          version="$(node -p "require('./desktop/src-tauri/tauri.conf.json').version")"
+          for app in "$bundle"/macos/*.app; do
+            archive="${app}.tar.gz"
+            tar -czf "$archive" -C "$(dirname "$app")" "$(basename "$app")"
+            (cd desktop && npx tauri signer sign --app-version "$version" "../$archive")
+          done
+      - name: Clean up temporary signing keychain
+        if: always() && (steps.keychain.outputs.path != '' || env.APPLE_SIGNING_IDENTITY != '')
+        shell: bash
+        run: |
+          keychain_path="${{ steps.keychain.outputs.path }}"
+          if [ -z "$keychain_path" ]; then
+            keychain_path="$RUNNER_TEMP/orbyn-release-signing.keychain-db"
+          fi
+          if [ -f "$keychain_path" ]; then
+            security delete-keychain "$keychain_path" || true
+          fi
+          rm -f "$RUNNER_TEMP/orbyn-release-cert.p12"
       - name: Verify the macOS bundle seal
-        if: runner.os == 'macOS'
         timeout-minutes: 10
         shell: bash
         # Fails the job when the .app, or the .app inside the dmg, does not verify, so a
-        # bundle that macOS would call damaged is never uploaded. The dmg may carry a licence
-        # agreement (bundle.licenseFile), so attach answers it from stdin.
+        # bundle that macOS would call damaged is never uploaded.
         run: |
           bundle="desktop/src-tauri/target/${{ matrix.target }}/release/bundle"
           for app in "$bundle"/macos/*.app; do
@@ -129,13 +217,91 @@ jobs:
             [ "$status" = 0 ] || exit 1
           done
       - name: Check notarization
-        if: runner.os == 'macOS'
         shell: bash
         run: |
           bundle="desktop/src-tauri/target/${{ matrix.target }}/release/bundle"
           scripts/verify-macos-release.sh "$bundle"/macos/*.app "$bundle"/dmg/*.dmg
+      - name: Pack the command for install.sh and install.ps1
+        shell: bash
+        run: node scripts/pack-cli.mjs ${{ matrix.target }} "desktop/src-tauri/target/${{ matrix.target }}/release/bundle"
+      - name: Write checksums and inventory
+        shell: bash
+        run: |
+          bundle="desktop/src-tauri/target/${{ matrix.target }}/release/bundle"
+          find "$bundle" -maxdepth 2 -type f \( -name '*.dmg' -o -name '*-setup.exe' -o -name '*.tar.gz' -o -name '*.sig' -o -name 'orbyn-cli-*.sha256' \) -print0 > assets
+          xargs -0 node scripts/release-evidence.mjs release-evidence < assets
+          xargs -0 -I{} cp {} release-evidence/ < assets
+      - name: Install the pinned scanner
+        uses: anchore/sbom-action/download-syft@cbc38865ddc58538a945a03d89c790e960422bf2 # v0.24.4
+        with:
+          syft-version: v1.57.2
+      - name: Scan the installer contents
+        shell: bash
+        # syft cannot read a .dmg (it lists nothing), so the macOS app is scanned through
+        # its updater .tar.gz. A file that lists nothing is recorded as incomplete, never clean.
+        run: |
+          bundle="desktop/src-tauri/target/${{ matrix.target }}/release/bundle"
+          find "$bundle" -maxdepth 2 -type f \( -name '*.tar.gz' -o -name '*-setup.exe' \) -print0 > scan-assets
+          if [ -s scan-assets ]; then
+            xargs -0 node scripts/installer-scan.mjs release-evidence < scan-assets
+          else
+            echo "::warning::No installer was found to scan."
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bundle-${{ matrix.target }}
+          path: release-evidence
+          if-no-files-found: error
+          retention-days: 14
+
+  package-windows:
+    name: Bundle (windows-2022, ${{ matrix.target }})
+    runs-on: windows-2022
+    environment: release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-pc-windows-msvc
+          - target: aarch64-pc-windows-msvc
+    env:
+      ORBYN_TARGET: ${{ matrix.target }}
+      ORBYN_UPDATE_PUBKEY: ${{ vars.ORBYN_UPDATE_PUBKEY }}
+      ORBYN_UPDATE_ENDPOINT: ${{ vars.ORBYN_UPDATE_ENDPOINT }}
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: web
+      - run: npm ci
+        working-directory: desktop
+      - run: npm run prepare-bundle
+        working-directory: desktop
+      - name: Build the Windows bundles
+        working-directory: desktop
+        shell: bash
+        run: |
+          # Updater files need both the update public key and the signing private key.
+          upd=false
+          plugins=''
+          if [ -n "${ORBYN_UPDATE_PUBKEY:-}" ] && [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            upd=true
+            plugins=',"plugins":{"updater":{"pubkey":"'"$ORBYN_UPDATE_PUBKEY"'"}}'
+          else
+            echo "No updater key pair: building without updater files."
+          fi
+          npx tauri build --target ${{ matrix.target }} --bundles nsis \
+            --config '{"bundle":{"createUpdaterArtifacts":'"$upd"'}'"$plugins"'}'
       - name: Report Windows signing state
-        if: runner.os == 'Windows'
         shell: bash
         # This step signs nothing. There is no Authenticode signing step yet, so the
         # NSIS installer is unsigned whether or not the Azure variables are set.
@@ -163,8 +329,6 @@ jobs:
           syft-version: v1.57.2
       - name: Scan the installer contents
         shell: bash
-        # syft cannot read a .dmg (it lists nothing), so the macOS app is scanned through
-        # its updater .tar.gz. A file that lists nothing is recorded as incomplete, never clean.
         run: |
           bundle="desktop/src-tauri/target/${{ matrix.target }}/release/bundle"
           find "$bundle" -maxdepth 2 -type f \( -name '*.tar.gz' -o -name '*-setup.exe' \) -print0 > scan-assets

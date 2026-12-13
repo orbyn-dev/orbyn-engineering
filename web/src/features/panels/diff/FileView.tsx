@@ -1,5 +1,5 @@
 import { MoreHorizontal, SquarePen } from "lucide-react";
-import type { ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import type { FileDiff } from "../../../api/types";
 import { useAsync } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
@@ -82,6 +82,21 @@ export function FileView({ file, lines, threadId, origin, needle, current, full,
   narrow?: boolean;
 }) {
   const cwd = useWorkspace((state) => state.threads[threadId]?.cwd ?? "");
+  const header = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const heading = header.current;
+    const scroller = heading?.closest<HTMLElement>(".x2main");
+    if (!heading || !scroller) return;
+    // The toolbar wraps at narrow widths. A previous Find match and a focused gutter must clear every row.
+    const measure = () => { scroller.style.setProperty("--patch-header-height", `${heading.offsetHeight}px`); };
+    measure();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    observer?.observe(heading);
+    return () => {
+      observer?.disconnect();
+      scroller.style.removeProperty("--patch-header-height");
+    };
+  }, []);
   const renderedPref = useUi((state) => state.diffMarkdownRendered);
   const binary = isBinaryPatch(file.patch);
   const markdown = previewKind(file.path) === "markdown" && canRender && file.status !== "deleted" && !binary;
@@ -109,7 +124,7 @@ export function FileView({ file, lines, threadId, origin, needle, current, full,
       : undefined;
   return (
     <div className="x2file" data-diff-file={file.path}>
-      <div className="fh2">
+      <div className="fh2" ref={header}>
         <ChangeLetter change={changeOf(file)} />
         {repoName ? <span className="repo-pill" title={repoName}>{repoName}</span> : null}
         <span className="nm" title={fileName(file)}>{file.path}</span>
@@ -128,6 +143,7 @@ export function FileView({ file, lines, threadId, origin, needle, current, full,
           menuLabel={`Actions for ${file.path}`}
           align="end"
           items={[
+            ...(file.status === "deleted" ? [] : [{ label: "Open in tab", onSelect: () => void open("tab") }]),
             { label: "Open in editor", onSelect: () => void open("editor") },
             { label: "Copy path", onSelect: () => void navigator.clipboard?.writeText(file.path).then(() => useUi.getState().pushToast("Path copied")) },
           ]}

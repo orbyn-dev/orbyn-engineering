@@ -5,14 +5,10 @@ import { ChecksCell, ChecksResult, CommentsCell, ReviewersCell, YourReviewCell, 
 import { changesNeedYou, checksView, yourReview, type PullDetails, type PullRowEntry } from "../model/pullModel";
 import { useLayoutWidth } from "../../../lib/useLayout";
 import { detailsKey, type DetailsByKey } from "../model/pullModel";
+import { FailedChecks } from "./FailedChecks";
 import { RunMark } from "./RunMark";
 
-/**
- * The one word after the title. A known conflict is the state label, so it wins over Ready to merge.
- * The list carries mergeability from its details read; a forge that does not say, or details that have
- * not arrived, leave the word as it was rather than hiding a row's merge. While the details are still on their way
- * (`waiting`) no "Ready to merge" is drawn at all, so a row never says it can merge and then turns into Conflicts.
- */
+/** A passing summary is insufficient until the forge confirms the current head merges cleanly. */
 export const stateWord = (pull: PullRowEntry["pull"], mergeable?: string | null, waiting = false) =>
   pull.state === "merged"
     ? "Merged"
@@ -22,8 +18,8 @@ export const stateWord = (pull: PullRowEntry["pull"], mergeable?: string | null,
         ? "Draft"
         : mergeable === "conflicting"
           ? "Conflicts"
-          : pull.review_state === "approved" && pull.checks_state === "pass"
-            ? waiting ? null : "Ready to merge"
+          : pull.review_state === "approved" && pull.checks_state === "pass" && !pull.checks?.failing && !pull.checks?.running
+            ? waiting ? "Checking merge status" : mergeable === "mergeable" ? "Ready to merge" : "Status unavailable"
             : null;
 const STATE_ICON = { merged: GitMerge, closed: GitPullRequestClosed, draft: GitPullRequestDraft, open: GitPullRequest } as const;
 
@@ -71,7 +67,7 @@ export function PullsSkeleton() {
 
 /**
  * The checks line of a phone row, and what takes the place of the columns that width hides: Changes requested, as a
- * neutral label (amber only on the person's own pull request), and the small amber Review asked marker when a review
+ * neutral label (amber only on the person's own pull request), and the small amber Review requested marker when a review
  * is asked of the person. Only CSS shows it, under 600 px; the hidden cells it replaces are not read out then.
  */
 function PhoneLine({ entry, details, env }: { entry: PullRowEntry; details: PullDetails | undefined; env: CellEnv }) {
@@ -88,7 +84,7 @@ function PhoneLine({ entry, details, env }: { entry: PullRowEntry; details: Pull
           Changes requested
         </span>
       ) : null}
-      {asked ? <span className="pull-phone-asked">Review asked</span> : null}
+      {asked ? <span className="pull-phone-asked">Review requested</span> : null}
     </span>
   );
 }
@@ -132,7 +128,6 @@ export function PullRows(props: PullRowsProps) {
         const row = details.get(rowKey);
         const placeName = props.rowLabel ? props.rowLabel(entry) : props.projectName(project);
         // Whether it merges cleanly comes with the row's details, so the word waits for them.
-        // Details still on their way: mergeability is unknown, so the row claims no merge yet. A failed read keeps the old word.
         const word = stateWord(pull, row?.mergeable, row === undefined && env.status !== "failed" && env.status !== "ready");
         return (
           <li
@@ -157,7 +152,7 @@ export function PullRows(props: PullRowsProps) {
             {/* The title opens the pull request; the metadata line sits beside it, so the marker on it is a control of
                 its own rather than a button inside the row's button. */}
             <span className="pull-titleline">
-              <button type="button" className="pull-open" onClick={() => props.onOpen(entry)}>
+              <button type="button" className="pull-open" data-queue-key={rowKey} onClick={() => props.onOpen(entry)}>
                 <span className="pull-row-title">
                   <span className="pull-row-name" data-quiet={pull.draft || pull.state !== "open" || undefined}>
                     {pull.title}
@@ -167,8 +162,10 @@ export function PullRows(props: PullRowsProps) {
               </button>
               <small className="pull-row-meta">
                 {runs.has(rowKey) ? <RunMark first pull={pull.number} onOpen={() => props.onOpenRun(entry)} /> : null}
-                {[`#${pull.number}`, pull.head, placeName, pull.author].filter(Boolean).join(" · ")}
+                <strong>#{pull.number}</strong>{[pull.head, placeName, pull.author].filter(Boolean).map((part, index) => <span key={index}> · {part}</span>)}
               </small>
+              {row?.approval_count != null && row.approval_count > 0 ? <small className="pull-approvals">{row.approval_count} {row.approval_count === 1 ? "approval" : "approvals"}</small> : null}
+              {(pull.checks?.failing ?? 0) > 0 || pull.checks_state === "fail" ? <FailedChecks entry={entry} /> : null}
             </span>
             {phone ? <PhoneLine entry={entry} details={row} env={env} /> : null}
             <ChecksCell entry={entry} env={env} />

@@ -206,12 +206,38 @@
 .item {
   min-width: 0;
 }
-.jump {
+.transcript-wrap .jump {
   position: absolute;
   left: 50%;
   bottom: 12px;
-  transform: translateX(-50%);
+  translate: -50% 0;
+  min-height: 32px;
+  padding-inline: 12px;
+  border-radius: var(--radius-pill);
+  background: var(--color-raised);
   box-shadow: 0 4px 16px var(--color-shadow);
+}
+.transcript-wrap .jump:hover:not(:disabled) {
+  background: var(--color-raised);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .transcript-wrap .jump {
+    animation: jump-appear calc(120ms * var(--motion-k)) ease-out;
+  }
+}
+@keyframes jump-appear {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@media (hover: none) {
+  .transcript .msg-actions {
+    opacity: 1;
+    height: 36px;
+  }
+  .transcript .msg-actions .icon-btn {
+    width: 36px;
+    height: 36px;
+  }
 }
 .msg-user {
   display: flex;
