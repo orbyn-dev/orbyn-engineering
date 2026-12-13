@@ -199,7 +199,9 @@ export function PullsPage() {
   const loading = repoPulls.active ? repoPulls.loading : list.status === "loading";
   const partialLoading = repoPulls.active && repoPulls.anyReady && repoPulls.loadingRepos > 0;
   const refreshing = repoPulls.active ? repoPulls.refreshing : list.status === "ready" && list.refreshing;
-  const rememberRow = useQueueReturn(".pull-rows .pull-open", !open && !loading && !refreshing && !filterWaiting && !partialLoading, place.row);
+  // Until repository discovery settles, the general list can show the same number in a different repository.
+  const scopeReady = !filters.project || (projectReposRead.status === "ready" && !projectReposRead.refreshing);
+  const rememberRow = useQueueReturn(".pull-rows .pull-open", scopeReady && !open && !loading && !refreshing && !filterWaiting && !partialLoading, place.row);
   const openRow = (entry: PullRowEntry, run = false) => {
     place.query = { text, tokens, submitted, sort, filters, repoByProject };
     rememberRow(detailsKey(entry.project_id, entry.pull.number, entry.repo_id));
