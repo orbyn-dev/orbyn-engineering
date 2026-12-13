@@ -65,6 +65,11 @@
   height: 72px;
 }
 
+.bf-root[data-size="48"] { width: 48px; height: 48px; }
+.bf-root[data-size="48"][data-halo="true"] { width: 64px; height: 64px; }
+.bf-root[data-size="32"] { width: 32px; height: 32px; }
+.bf-root[data-size="32"][data-halo="true"] { width: 42px; height: 42px; }
+
 .bf-root[data-size="40"] {
   width: 40px;
   height: 40px;
@@ -354,17 +359,6 @@
   }
 }
 
-@keyframes bf-halo-wait {
-  0%, 100% {
-    transform: scale(1);
-    opacity: 0.78;
-  }
-  50% {
-    transform: scale(1.08);
-    opacity: 1;
-  }
-}
-
 @keyframes bf-breathe {
   0%, 100% {
     transform: scale(1);
@@ -459,15 +453,6 @@
   }
 }
 
-@keyframes bf-wait-eye {
-  0%, 100% {
-    transform: scaleX(1);
-  }
-  50% {
-    transform: scaleX(1.12);
-  }
-}
-
 /* Subtle: one calm loop per state. */
 .bf-root[data-animated="true"]:is([data-anim-mode="subtle"], [data-anim-mode="expressive"])[data-state="idle"] .bf-eyes {
   animation: bf-blink 4.5s ease-in-out infinite;
@@ -496,11 +481,6 @@
 
 .bf-root[data-animated="true"]:is([data-anim-mode="subtle"], [data-anim-mode="expressive"])[data-state="compacting"] .bf-head {
   animation: bf-compact 1.8s ease-in-out infinite;
-  animation-delay: calc(var(--bf-phase, 0) * -1s);
-}
-
-.bf-root[data-animated="true"]:is([data-anim-mode="subtle"], [data-anim-mode="expressive"])[data-state="waiting"] .bf-halo {
-  animation: bf-halo-wait 2.6s ease-in-out infinite;
   animation-delay: calc(var(--bf-phase, 0) * -1s);
 }
 
@@ -606,27 +586,6 @@
   animation-delay: calc(var(--bf-phase, 0) * -1s);
 }
 
-.bf-root[data-animated="true"][data-anim-mode="expressive"][data-state="waiting"] .bf-halo {
-  animation: bf-halo-wait 1.8s ease-in-out infinite;
-  animation-delay: calc(var(--bf-phase, 0) * -1s);
-}
-
-.bf-root[data-animated="true"][data-anim-mode="expressive"][data-state="waiting"] .bf-head {
-  animation: bf-tilt 3.2s ease-in-out infinite;
-  animation-delay: calc(var(--bf-phase, 0) * -1s);
-}
-
-.bf-root[data-animated="true"][data-anim-mode="expressive"][data-state="waiting"] .bf-eye-l,
-.bf-root[data-animated="true"][data-anim-mode="expressive"][data-state="waiting"] .bf-eye-r {
-  animation: bf-wait-eye 2.4s ease-in-out infinite;
-  animation-delay: calc(var(--bf-phase, 0) * -1s);
-}
-
-.bf-root[data-animated="true"][data-anim-mode="expressive"][data-state="waiting"] .bf-accent {
-  animation: bf-accent 2s ease-in-out infinite;
-  animation-delay: calc(var(--bf-phase, 0) * -1s);
-}
-
 /* Pills move with the same mode and phase. */
 .bf-pill[data-animated="true"]:is([data-anim-mode="subtle"], [data-anim-mode="expressive"])[data-state="working"] .bf-pill-dot {
   animation: bf-dot-pulse 1.6s ease-in-out infinite;
@@ -635,11 +594,6 @@
 
 .bf-pill[data-animated="true"]:is([data-anim-mode="subtle"], [data-anim-mode="expressive"])[data-state="thinking"] .bf-pill-dot {
   animation: bf-dot-pulse 2.4s ease-in-out infinite;
-  animation-delay: calc(var(--bf-phase, 0) * -1s);
-}
-
-.bf-pill[data-animated="true"]:is([data-anim-mode="subtle"], [data-anim-mode="expressive"])[data-state="waiting"] .bf-pill-dot {
-  animation: bf-dot-pulse 2.6s ease-in-out infinite;
   animation-delay: calc(var(--bf-phase, 0) * -1s);
 }
 
@@ -655,12 +609,38 @@
   animation-duration: 1.8s;
 }
 
-.bf-pill[data-animated="true"][data-anim-mode="expressive"][data-state="waiting"] .bf-pill-dot {
-  animation-duration: 1.7s;
-}
-
 .bf-pill[data-animated="true"][data-anim-mode="expressive"][data-state="compacting"] .bf-pill-spin {
   animation-duration: 0.65s;
+}
+
+/* One-shot reactions are separate from the six durable states. */
+.bf-root[data-state="waiting"] .bf-eyes { transform: translateY(-2px); }
+.bf-smile { opacity: 0; }
+.bf-root:is([data-size="16"], [data-size="24"]) * { animation: none !important; }
+.bf-root[data-offscreen] *, .bf-pill[data-offscreen] * { animation-play-state: paused !important; }
+
+@keyframes bf-attend {
+  from { transform: translateY(0); }
+  60% { transform: translateY(-3px); }
+  to { transform: translateY(-2px); }
+}
+@keyframes bf-focus { 50% { transform: scaleY(.65) translateY(1px); } }
+@keyframes bf-nod { 45% { transform: translateY(3px) rotate(3deg); } }
+@keyframes bf-smile { 25%, 75% { opacity: 1; } }
+@keyframes bf-send { 35%, 70% { transform: translateX(2px); } }
+@keyframes bf-glance { 90%, 95% { transform: translateX(-1px); } }
+
+@media (prefers-reduced-motion: no-preference) {
+  .bf-root[data-animated="true"][data-anim-mode="subtle"][data-state="idle"] .bf-svg {
+    animation: bf-glance 9s ease-in-out infinite;
+    animation-delay: calc(var(--bf-phase, 0) * -2s);
+  }
+  .bf-root[data-reaction="look-up"] .bf-eyes { animation: bf-attend .42s ease-out; }
+  .bf-root[data-reaction="focus"] .bf-eyes { animation: bf-focus .32s ease-in-out !important; }
+  .bf-root[data-reaction="success"] .bf-svg { animation: bf-nod .56s ease-in-out !important; }
+  .bf-root[data-reaction="success"] .bf-smile { animation: bf-smile .56s ease-in-out; }
+  .bf-root[data-reaction="send"] .bf-eyes { animation: bf-send .36s ease-in-out !important; }
+  .bf-root[data-reaction="receive"] .bf-svg { animation: bf-nod .36s .28s ease-in-out !important; }
 }
 
 /* Off and failed are still. */

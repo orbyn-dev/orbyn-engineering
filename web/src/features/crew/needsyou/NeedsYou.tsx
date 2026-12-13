@@ -1,4 +1,4 @@
-import { useCallback, useState, type MouseEvent, type ReactNode, type RefCallback } from "react";
+import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefCallback } from "react";
 import { useUi } from "../../../product/state/ui";
 import { Button } from "../../../ui/controls";
 import { UNAVAILABLE_REASON, unavailable } from "../autopilot/review/Parts";
@@ -18,15 +18,15 @@ const UNDO_WORD = { easy: "Easy to undo", hard: "Hard to undo" } as const;
 const FAILED_KINDS: ReadonlySet<NeedsKind> = new Set(["could_not_start", "could_not_stop", "stopped", "main", "denied"]);
 const RAW_BOT_SEGMENT = /^(?:worker|builder|reviewer|designer|researcher|qa|chief(?:_of_staff)?)-[0-9a-f]{4,}$/i;
 
-function statusKeyOf(kind: NeedsKind): PlainStatusKey {
+export function statusKeyOf(kind: NeedsKind): PlainStatusKey {
   return FAILED_KINDS.has(kind) ? "failed" : "waiting";
 }
 
-function botRoleOf(item: NeedsItem): BotRole {
+export function botRoleOf(item: NeedsItem): BotRole {
   return inferCanonicalBotRole(item.workerRole ?? item.from ?? item.engine ?? item.kind, "builder");
 }
 
-function scrubFrom(raw: string, fallbackRole: BotRole): string {
+export function scrubFrom(raw: string, fallbackRole: BotRole): string {
   return raw
     .split(" · ")
     .map((part) => {
@@ -123,7 +123,7 @@ export function NeedsRow({ item, handlers }: { item: NeedsItem; rank?: number; h
   const botRole = botRoleOf(item);
   const fromText = scrubFrom(item.from, botRole);
   return (
-    <li className="ny-item" data-kind={item.kind} data-tone={item.lowDisk ? "amber" : undefined} data-low-disk={item.lowDisk ? "true" : undefined}>
+    <li className="ny-item" data-request-id={item.id} tabIndex={-1} data-kind={item.kind} data-tone={item.lowDisk ? "amber" : undefined} data-low-disk={item.lowDisk ? "true" : undefined}>
       <BotFace role={botRole} state={botStateForPlainStatus(statusKey)} size={24} halo animated={animated} />
       <div className="ny-tt">
         <b>{item.kind === "could_not_start" ? KIND_ONE[item.kind] : item.kind === "could_not_stop" ? `${KIND_ONE[item.kind]}: ${item.title}` : item.title}</b>
@@ -156,7 +156,7 @@ export function NeedsCard({ item, handlers }: { item: NeedsItem; handlers: Needs
   const chips = item.kind === "review";
   const kind = [KIND_ONE[item.kind], chips && item.risk ? RISK_WORD[item.risk] : null, chips && item.undo === "hard" ? "hard to undo" : null].filter(Boolean).join(" · ");
   return (
-    <li className="ny-card" data-kind={item.kind} data-tone={item.lowDisk ? "amber" : undefined} data-low-disk={item.lowDisk ? "true" : undefined}>
+    <li className="ny-card" data-request-id={item.id} tabIndex={-1} data-kind={item.kind} data-tone={item.lowDisk ? "amber" : undefined} data-low-disk={item.lowDisk ? "true" : undefined}>
       <div className="ny-card-head">
         <span className="ny-k">{kind}</span>
         <span className="ny-status-pill" data-tone={statusKey}>{PLAIN_STATUS[statusKey].label}</span>
@@ -223,14 +223,34 @@ export function kindChips(view: NeedsView, total: number): Chip<NeedsKind | "all
 }
 
 /** The inbox's list, as rows or, in a narrow panel, as cards. */
-export function NeedsList({ items, narrow, handlers, label = "Needs you", errors = [], onRetry }: { items: NeedsItem[]; narrow?: boolean; handlers: NeedsActions; label?: string; errors?: string[]; onRetry?(): void }) {
+export function NeedsList({ items, requestId, narrow, handlers, label = "Needs you", errors = [], onRetry }: {
+  items: NeedsItem[];
+  requestId?: string;
+  narrow?: boolean;
+  handlers: NeedsActions;
+  label?: string;
+  errors?: string[];
+  onRetry?(): void;
+}) {
+  const list = useRef<HTMLOListElement>(null);
+  const focused = useRef<string | null>(null);
+  useEffect(() => {
+    if (!requestId || !list.current || focused.current === requestId) return;
+    // Focusing the original row leaves every approval and input untouched.
+    const row = Array.from(list.current.querySelectorAll<HTMLElement>("[data-request-id]"))
+      .find((node) => node.dataset.requestId === requestId);
+    if (row) {
+      row.focus();
+      focused.current = requestId;
+    }
+  }, [items, requestId, narrow]);
   return narrow ? (
-    <ol className="ny-cards" aria-label={label}>
+    <ol ref={list} className="ny-cards" aria-label={label}>
       {errors.map((source) => <SourceErrorRow key={source} source={source} onRetry={onRetry} />)}
       {items.map((item) => <NeedsCard key={item.id} item={item} handlers={handlers} />)}
     </ol>
   ) : (
-    <ol className="ny-list" aria-label={label}>
+    <ol ref={list} className="ny-list" aria-label={label}>
       {errors.map((source) => <SourceErrorRow key={source} source={source} onRetry={onRetry} />)}
       {items.map((item, index) => <NeedsRow key={item.id} item={item} rank={index + 1} handlers={handlers} />)}
     </ol>

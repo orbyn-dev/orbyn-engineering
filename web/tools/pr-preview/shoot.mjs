@@ -110,6 +110,28 @@ async function run(page, step) {
     case "route":
       await route(page, step);
       return;
+    case "resizePanel": {
+      if (![320, 380, 520, 720].includes(step.width)) throw new Error("Unsupported panel width");
+      const panel = page.getByRole("complementary", { name: "Thread context" });
+      const handle = panel.getByRole("separator", { name: "Resize panel" });
+      await handle.waitFor({ state: "visible" });
+      const edge = await handle.boundingBox();
+      const bounds = await panel.boundingBox();
+      if (!edge || !bounds) throw new Error("Panel resize handle is unavailable");
+      const y = edge.y + edge.height / 2;
+      await page.mouse.move(edge.x + edge.width / 2, y);
+      await page.mouse.down();
+      try {
+        await page.mouse.move(bounds.x + bounds.width - step.width, y, { steps: 4 });
+      } finally {
+        await page.mouse.up();
+      }
+      await page.waitForFunction(
+        (width) => Math.round(document.querySelector('aside[aria-label="Thread context"]')?.getBoundingClientRect().width ?? 0) === width,
+        step.width,
+      );
+      return;
+    }
     case "offline":
       await page.context().setOffline(true);
       await page.waitForTimeout(300);

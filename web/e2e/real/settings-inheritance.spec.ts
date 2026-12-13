@@ -102,9 +102,9 @@ test("project settings explain inheritance and reset only their own override", a
     const submodules = dialog.locator(".setting-line").filter({ has: page.getByText("Submodules", { exact: true }) });
     await expect(submodules.getByRole("combobox")).toHaveValue("none");
     await submodules.getByRole("combobox").selectOption("top-level");
-    await expect(submodules.getByRole("button", { name: "Reset Submodules to default", exact: true })).toBeEnabled();
+    await expect(submodules.getByRole("button", { name: "Use inherited value for Submodules", exact: true })).toBeEnabled();
     expect((await api<Pref[]>("GET", `/api/preferences?project_id=${a.id}`)).find((entry) => entry.key === "worktree_submodules")?.value).toBe("top-level");
-    await submodules.getByRole("button", { name: "Reset Submodules to default", exact: true }).click();
+    await submodules.getByRole("button", { name: "Use inherited value for Submodules", exact: true }).click();
     await expect(submodules.getByRole("combobox")).toHaveValue("none");
     await page.goto(settingsUrl("source-control"));
     const title = "Automatically pull";
@@ -140,7 +140,7 @@ test("project settings explain inheritance and reset only their own override", a
     await page.keyboard.press("Tab");
     await expect(popup).toBeHidden();
     expect(await dialog.evaluate((element) => element.contains(document.activeElement))).toBe(true);
-    const reset = row.getByRole("button", { name: `Reset ${title} to default`, exact: true });
+    const reset = row.getByRole("button", { name: `Use inherited value for ${title}`, exact: true });
     const projectPreferences = "**/api/settings/preferences";
     // Only this failure response is injected; persistence checks use the real service.
     await page.route(projectPreferences, async (route) => {
@@ -169,7 +169,7 @@ test("project settings explain inheritance and reset only their own override", a
     await api("PUT", "/api/preferences", { values: { auto_pull: false } });
     await page.goto(settingsUrl("source-control"));
     await expect(row.getByRole("switch")).not.toBeChecked();
-    await expect(row.getByRole("button", { name: `Reset ${title} to default`, exact: true })).toHaveCount(0);
+    await expect(row.getByRole("button", { name: `Use inherited value for ${title}`, exact: true })).toHaveCount(0);
     await page.goto(`http://localhost:${port}/#/new/${a.id}`);
     await expect(page.getByRole("button", { name: "New worktree", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "New worktree", exact: true }).click();

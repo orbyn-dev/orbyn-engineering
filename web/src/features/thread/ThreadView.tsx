@@ -413,13 +413,17 @@ export function ThreadView({ id }: { id: string }) {
   useEffect(() => {
     if (panelOpen && layout === "small") useSidebarDrawer.getState().close();
   }, [panelOpen, layout]);
-  // The phone's sheet hides the thread and its header; Back to thread and Close side panel return focus to the header button.
+  // Escape can close the overlay through the shell before its own listener runs. Return focus after
+  // the header is visible, without taking it from a control the person chose outside the panel.
   const focusToggleOnClose = useRef(false);
   useEffect(() => {
-    if (panelOpen || !focusToggleOnClose.current) return;
+    if (panelOpen) { focusToggleOnClose.current = overlays; return; }
+    if (!focusToggleOnClose.current) return;
     focusToggleOnClose.current = false;
+    const active = document.activeElement;
+    if (!phone && active && active !== document.body && !active.closest(".context, .context-scrim")) return;
     document.querySelector<HTMLElement>("[data-panel-toggle]")?.focus();
-  }, [panelOpen]);
+  }, [panelOpen, phone, overlays]);
   const panelPresent = useLingering(panelOpen, motion.exitMs);
   // A panel that is already open when the thread appears stays still; later opens and closes slide.
   const panelMoves = useSettledAfter(thread ? id : null);
@@ -582,7 +586,7 @@ export function ThreadView({ id }: { id: string }) {
           renderBotTab={botPanelTabs.renderBotTab}
           onToggleMaximize={() => setMaximized(!maximized)}
           onReturn={() => {
-            focusToggleOnClose.current = phone;
+            focusToggleOnClose.current = phone || overlays || maximized;
             setMaximized(false);
             closePanel();
           }}

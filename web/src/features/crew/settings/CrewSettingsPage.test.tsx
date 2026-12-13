@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
@@ -7,7 +7,7 @@ import { useModelStore } from "../../../product/state/modelStore";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { toWireGlobalSettings, toWireProjectProfile } from "../home/crewProfileCodec";
-import { buildDefaultProjectProfile, DEFAULT_CREW_GLOBAL, useCrewProfiles } from "../home/crewProfileStore";
+import { buildDefaultProjectProfile, DEFAULT_CREW_GLOBAL, useCrewProfiles, useCrewProfileWrites } from "../home/crewProfileStore";
 import { auditA11y } from "../shared/a11yAudit.test-support";
 import { CrewSettingsPage } from "./CrewSettingsPage";
 
@@ -27,6 +27,7 @@ let mock: MockApi;
 beforeEach(() => {
   mock = installMockFetch();
   mock.reset("crew");
+  useCrewProfileWrites.setState(new Map(), true);
   useModelStore.setState({ byEngine: {}, loading: {}, errors: {} });
   useCrewProfiles.setState({
     global: {
@@ -95,6 +96,57 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     });
   });
 
+  it("keeps a failed global edit visible and retries only when asked", async () => {
+    const user = userEvent.setup();
+    render(<CrewSettingsPage />);
+    await waitFor(() => expect(useCrewProfiles.getState().projects["p-app"]).toBeDefined());
+    mock.fail("/api/crew/settings", 1, 503, "unavailable", "Service unavailable.", "PUT");
+    const mode = within(screen.getByRole("tablist", { name: "Default mode for new threads" }));
+    await user.click(mode.getByRole("tab", { name: "Solo" }));
+    const scope = within(screen.getByRole("region", { name: "Settings scope" }));
+    expect(await scope.findByRole("alert")).toHaveTextContent("Couldn’t save changes for All projects.");
+    expect(mode.getByRole("tab", { name: "Solo" })).toHaveAttribute("aria-selected", "true");
+    expect(scope.queryByText(/Saved/)).toBeNull();
+    await user.click(scope.getByRole("button", { name: "Retry" }));
+    expect(await scope.findByText("All projects · Saved")).toBeVisible();
+    expect(mock.crewChannel.handle("GET", "/api/crew/settings")?.body).toMatchObject({ default_thread_mode: "solo" });
+  });
+
+  it("keeps an explicit mode equal to the default across a rescan and removes only that override", async () => {
+    const user = userEvent.setup();
+    const profile = buildDefaultProjectProfile("p-app", DEFAULT_CREW_GLOBAL, "ready");
+    profile.maxParallelBots = 7;
+    mock.crewChannel.handle("PUT", "/api/crew/projects/p-app/profile", toWireProjectProfile(profile, DEFAULT_CREW_GLOBAL));
+    const view = render(<CrewSettingsPage />);
+    const picker = () => screen.getByRole("combobox", { name: "Applying settings for" });
+    const mode = () => within(screen.getByRole("tablist", { name: "Default mode for new threads" }));
+    await waitFor(() => expect(useCrewProfiles.getState().projects["p-app"]?.maxParallelBots).toBe(7));
+    await user.selectOptions(picker(), "p-app");
+    expect(screen.getByText("orbyn-app · Team · Inherited")).toBeVisible();
+    await user.click(mode().getByRole("tab", { name: "Chief of Staff (Team)" }));
+    expect(screen.getByText("orbyn-app · Team · Project override")).toBeVisible();
+    await user.selectOptions(picker(), "");
+    await user.click(mode().getByRole("tab", { name: "Solo" }));
+    await act(async () => {
+      await useCrewProfiles.getState().hydrateGlobal();
+      await useCrewProfiles.getState().hydrateProject("p-app");
+      await useCrewProfiles.getState().probeProject("p-app");
+    });
+    view.unmount();
+    useCrewProfiles.setState({ projects: {} });
+    render(<CrewSettingsPage />);
+    await user.selectOptions(picker(), "p-app");
+    expect(await screen.findByText("orbyn-app · Team · Project override")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Use inherited value" }));
+    expect(screen.getByText("orbyn-app · Solo · Inherited")).toBeVisible();
+    await act(async () => {
+      const saved = await useCrewProfiles.getState().hydrateProject("p-app");
+      expect(saved.defaultThreadMode).toBeNull();
+      expect(saved.maxParallelBots).toBe(7);
+    });
+    expect(screen.queryByRole("button", { name: "Use inherited value" })).toBeNull();
+  });
+
   it("hydrates global settings and project profiles from backend on mount instead of stale local defaults", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     mock.crewChannel.handle("PUT", "/api/crew/settings", {
@@ -119,7 +171,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
 
     render(<CrewSettingsPage />);
 
-    const threadTabs = screen.getByRole("tablist", { name: "Default new thread mode" });
+    const threadTabs = screen.getByRole("tablist", { name: "Default mode for new threads" });
     await waitFor(() => {
       expect(within(threadTabs).getByRole("tab", { name: "Solo" })).toHaveAttribute(
         "aria-selected",
@@ -138,7 +190,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     const user = userEvent.setup();
     render(<CrewSettingsPage />);
 
-    const threadTabs = screen.getByRole("tablist", { name: "Default new thread mode" });
+    const threadTabs = screen.getByRole("tablist", { name: "Default mode for new threads" });
     const teamTab = within(threadTabs).getByRole("tab", { name: "Chief of Staff (Team)" });
     const soloTab = within(threadTabs).getByRole("tab", { name: "Solo" });
     expect(teamTab).toHaveAttribute("aria-selected", "true");
@@ -248,6 +300,27 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
 
     expect(screen.getByText("1 level (Chief of Staff only)")).toBeVisible();
     expect(document.getElementById("crew-advanced")).not.toBeNull();
+  });
+
+  it("shows only the 4 active Advanced controls and does not mount retired legacy doors", async () => {
+    const user = userEvent.setup();
+    render(<CrewSettingsPage />);
+
+    await user.click(screen.getByRole("button", { name: "Advanced" }));
+
+    expect(screen.getByRole("group", { name: "Max parallel bots" })).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "Turn limit per task" })).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "Clean up bot worktrees" })).toBeVisible();
+    expect(screen.getByText("1 level (Chief of Staff only)")).toBeVisible();
+
+    expect(screen.queryByRole("region", { name: "Review capacity" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Escapes" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Independent oracle" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Reviewer backtest" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Free disk space Crew needs" })).toBeNull();
+    expect(screen.queryByText(/Review capacity|Independent oracle|Reviewer backtest|Free disk space Crew needs/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Open Review capacity|Open Escapes|Open Independent oracle|Open Reviewer backtest/ })).toBeNull();
+    expect(document.getElementById("crew-free-disk-space")).toBeNull();
   });
 
   it("renders Provider default, live engine model IDs, unrecognized options, and selects live default on provider change", async () => {
@@ -521,9 +594,9 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     const scopeBar = screen.getByRole("region", { name: "Settings scope" });
     const scopeSelect = within(scopeBar).getByRole("combobox", { name: "Applying settings for" });
 
-    // Select p-app and toggle Default new thread mode -> must keep displayed global turnLimit/worktreeCleanup/maxParallelBots/roles.
+    // Select p-app and toggle Default mode for new threads -> must keep displayed global turnLimit/worktreeCleanup/maxParallelBots/roles.
     await user.selectOptions(scopeSelect, "p-app");
-    const threadTabs = screen.getByRole("tablist", { name: "Default new thread mode" });
+    const threadTabs = screen.getByRole("tablist", { name: "Default mode for new threads" });
     await user.click(within(threadTabs).getByRole("tab", { name: "Solo" }));
 
     const appProfile = useCrewProfiles.getState().projects["p-app"];

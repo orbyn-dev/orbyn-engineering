@@ -746,3 +746,18 @@
 .pulls-fchip[data-wait="paused"] {
   color: var(--color-muted);
 }
+
+/* eng2-pr-list */
+.pull-personal { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 0 28px 8px; color: var(--color-muted); font-size: var(--text-meta); }
+.pull-row-meta strong { font-weight: 600; color: var(--color-text); }
+.pull-approvals { font-size: var(--text-meta); color: var(--color-muted); }
+.pull-failed, .pull-failed-results { display: grid; gap: 4px; max-width: 100%; font-size: var(--text-meta); overflow-wrap: anywhere; }
+.pull-failed > button { justify-self: start; border: 0; padding: 2px 0; background: transparent; font: inherit; color: var(--color-danger); cursor: pointer; }
+.pull-failed > button:hover { text-decoration: underline; }
+@container pulls (max-width: 709px) {
+  .pull-row-title { flex-wrap: wrap; }
+  .pull-state-word { white-space: normal; }
+}
+@media (max-width: 599px) {
+  .pull-personal { padding-inline: 16px; }
+}

@@ -79,8 +79,8 @@ export function useTranscripts(thread: { id: string }) {
     entries,
     take,
     remove,
-    /** A send leaves the transcripts that were sent and keeps a refused one, which was not. */
-    consume: () => setEntries((current) => current.filter((entry) => entry.state !== "ready")),
+    /** Only consume the ready entries captured by this send. */
+    consume: () => setEntries((current) => current.filter((entry) => entry.state !== "ready" || !entries.includes(entry))),
     reading: entries.some((entry) => entry.state === "reading"),
     ids: entries.flatMap((entry) => (entry.state === "ready" ? [entry.id] : [])),
   };

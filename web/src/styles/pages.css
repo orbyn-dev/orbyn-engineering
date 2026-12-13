@@ -13,7 +13,7 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  /* The title bar floats over the top 44px of the page: "Find a setting" starts 12px below it, nothing in its row. */
+  /* The title bar floats over the top 44px of the page: "Search settings" starts 12px below it, nothing in its row. */
   padding: calc(var(--titlebar-h) + 12px) 10px 12px;
   overflow-y: auto;
   background: var(--color-sidebar);
@@ -36,12 +36,32 @@
   color: var(--color-faint);
 }
 .settings-search input {
+  flex: 1;
+  min-width: 0;
   min-height: 0;
   height: 28px;
   padding: 0;
   border: 0;
   background: transparent;
   font-size: var(--text-nav);
+}
+.settings-search input::-webkit-search-cancel-button {
+  display: none;
+}
+.settings-clear-search {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--hit);
+  height: var(--hit);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-muted);
+}
+.settings-clear-search:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
 }
 .settings-search input:focus-visible {
   outline: none;
@@ -58,47 +78,14 @@
   font-weight: 400;
 }
 .settings-nav {
+  overflow-y: auto;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 .settings-group-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.settings-group-toggle {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  width: 100%;
-  margin: 0;
-  padding: 12px 8px 4px;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--color-muted);
-  font: inherit;
-  font-size: var(--text-label);
-  font-weight: 400;
-  text-align: left;
-  cursor: pointer;
-}
-.settings-group-toggle:hover {
-  color: var(--color-textSoft);
-}
-.settings-group-toggle:focus-visible {
-  outline: 2px solid var(--color-focus);
-  outline-offset: 1px;
-}
-.settings-group-chevron {
-  flex-shrink: 0;
-  transition: transform var(--m-fast) var(--m-io);
-}
-.settings-group-chevron[data-open="true"] {
-  transform: rotate(90deg);
-}
-.settings-group-items {
+  flex: none;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -821,20 +808,6 @@ button.folder-row:hover {
   .settings-group-list {
     flex: none;
     flex-direction: row;
-  }
-  .settings-group-toggle {
-    flex: none;
-    width: auto;
-    height: 28px;
-    padding: 0 8px;
-    font-size: var(--text-nav);
-    color: var(--color-textSoft);
-    white-space: nowrap;
-  }
-  .settings-group-items {
-    flex: none;
-    flex-direction: row;
-    gap: 2px;
   }
   .settings-nav[data-searching="true"] {
     flex-direction: column;

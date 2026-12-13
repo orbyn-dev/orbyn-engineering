@@ -1,7 +1,8 @@
 //! The always-denied list, enforced in code (SPEC.md section 7.1, N1 to N10). It runs before any
 //! approver, rule or mode, so no lead, second key or person's saved rule can allow what it
 //! refuses, and the lead is never even asked. It reads the action's kind, target and paths with
-//! the checks in [`shell`](super::shell); a refusal names the rule and never the match.
+//! the checks in [`shell`](super::shell); refusals name the rule (and, for N4, a redacted target
+//! and path diagnostic without raw command lines or secret values).
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -40,6 +41,7 @@ pub struct Scene<'a> {
 pub struct Refusal {
     pub id: &'static str,
     pub rule: &'static str,
+    pub detail: Option<String>,
 }
 
 /// The names of the rules, in the order of SPEC.md section 7.1.
@@ -59,7 +61,10 @@ pub const RULES: [(&str, &str); 10] = [
     ("N10", "payments"),
 ];
 
-type Rule = fn(&Ctx<'_>) -> bool;
+enum Rule {
+    Flag(fn(&Ctx<'_>) -> bool),
+    Detailed(fn(&Ctx<'_>) -> Option<String>),
+}
 
 /// What every rule reads.
 pub(super) struct Ctx<'a> {
@@ -113,24 +118,31 @@ pub(super) fn context<'a>(
 
 pub(super) fn refuse_in(ctx: &Ctx<'_>) -> Option<Refusal> {
     let order: [(usize, Rule); 10] = [
-        (0, n1),
-        (1, n2),
-        (6, n7),
-        (3, n4),
-        (4, super::hard_tools::n5),
-        (5, super::hard_tools::n6),
-        (7, super::hard_tools::n8),
-        (8, super::hard_tools::n9),
-        (9, super::hard_tools::n10),
-        (2, n3),
+        (0, Rule::Flag(n1)),
+        (1, Rule::Flag(n2)),
+        (6, Rule::Flag(n7)),
+        (3, Rule::Detailed(n4_detail)),
+        (4, Rule::Flag(super::hard_tools::n5)),
+        (5, Rule::Flag(super::hard_tools::n6)),
+        (7, Rule::Flag(super::hard_tools::n8)),
+        (8, Rule::Flag(super::hard_tools::n9)),
+        (9, Rule::Flag(super::hard_tools::n10)),
+        (2, Rule::Flag(n3)),
     ];
-    order
-        .iter()
-        .find(|(_, rule)| rule(ctx))
-        .map(|(at, _)| Refusal {
-            id: RULES[*at].0,
-            rule: RULES[*at].1,
-        })
+    for (at, rule) in order {
+        let matched = match rule {
+            Rule::Flag(check) => check(ctx).then_some(None),
+            Rule::Detailed(check) => check(ctx).map(Some),
+        };
+        if let Some(detail) = matched {
+            return Some(Refusal {
+                id: RULES[at].0,
+                rule: RULES[at].1,
+                detail,
+            });
+        }
+    }
+    None
 }
 
 /// Programs that open a connection, or run code that can: the ones an account route can be reached with.
@@ -745,14 +757,44 @@ fn git_parts(command: &Simple) -> Option<GitParts> {
     Some((dir, sub?, words, after))
 }
 
-/// The files a command writes or deletes, as the words it names them by.
-pub(super) fn writes(command: &Simple) -> Vec<String> {
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum WriteOrigin {
+    Redirect,
+    Command(String),
+}
+
+struct WriteEntry {
+    origin: WriteOrigin,
+    word: String,
+}
+
+struct WriteTarget {
+    origin: WriteOrigin,
+    word: String,
+    cwd: Option<PathBuf>,
+}
+
+fn write_entries(command: &Simple) -> Vec<WriteEntry> {
     let args: Vec<&String> = command
         .args
         .iter()
         .filter(|a| !a.starts_with('-'))
         .collect();
-    let mut out: Vec<String> = command.redirects.clone();
+    let mut out: Vec<WriteEntry> = command
+        .redirects
+        .iter()
+        .cloned()
+        .map(|word| WriteEntry {
+            origin: WriteOrigin::Redirect,
+            word,
+        })
+        .collect();
+    let mut push_cmd = |words: Vec<String>| {
+        out.extend(words.into_iter().map(|word| WriteEntry {
+            origin: WriteOrigin::Command(command.program.clone()),
+            word,
+        }));
+    };
     let flag = |f: &str| {
         command
             .args
@@ -770,7 +812,9 @@ pub(super) fn writes(command: &Simple) -> Vec<String> {
     match command.program.as_str() {
         "rm" | "rmdir" | "unlink" | "shred" | "truncate" | "touch" | "mkdir" | "chmod"
         | "chown" | "chgrp" | "mv" | "tee" | "ln" | "del" | "erase" | "rd" | "remove-item"
-        | "move-item" | "new-item" | "set-content" => out.extend(args.iter().map(|a| (*a).clone())),
+        | "move-item" | "new-item" | "set-content" => {
+            push_cmd(args.iter().map(|a| (*a).clone()).collect());
+        }
         "cp" | "install" | "rsync" | "scp" | "copy" | "copy-item" => {
             let target = after("-t")
                 .or_else(|| {
@@ -780,16 +824,19 @@ pub(super) fn writes(command: &Simple) -> Vec<String> {
                         .find_map(|a| a.strip_prefix("--target-directory=").map(str::to_owned))
                 })
                 .or_else(|| args.last().map(|a| (*a).clone()));
-            out.extend(target);
+            if let Some(target) = target {
+                push_cmd(vec![target]);
+            }
         }
         "sed" | "perl" | "ruby" if flag("-i") || flag("-pi") || flag("-ni") => {
-            out.extend(args.iter().map(|a| (*a).clone()));
+            push_cmd(args.iter().map(|a| (*a).clone()).collect());
         }
-        "dd" => out.extend(
+        "dd" => push_cmd(
             command
                 .args
                 .iter()
-                .filter_map(|a| a.strip_prefix("of=").map(str::to_owned)),
+                .filter_map(|a| a.strip_prefix("of=").map(str::to_owned))
+                .collect(),
         ),
         "find" => {
             if command.args.iter().any(|a| {
@@ -798,40 +845,53 @@ pub(super) fn writes(command: &Simple) -> Vec<String> {
                     "-delete" | "-exec" | "-execdir" | "-ok" | "-okdir"
                 )
             }) {
-                out.extend(
+                push_cmd(
                     command
                         .args
                         .iter()
                         .take_while(|a| !a.starts_with(['-', '(', '!']))
-                        .cloned(),
+                        .cloned()
+                        .collect(),
                 );
             }
         }
         "tar" | "bsdtar" => {
-            out.extend(after("-C"));
-            out.extend(after("--directory"));
-            out.extend(
+            let mut dirs = Vec::new();
+            dirs.extend(after("-C"));
+            dirs.extend(after("--directory"));
+            dirs.extend(
                 command
                     .args
                     .iter()
                     .filter_map(|a| a.strip_prefix("--directory=").map(str::to_owned)),
             );
+            push_cmd(dirs);
         }
-        "unzip" => out.extend(after("-d")),
+        "unzip" => {
+            if let Some(dir) = after("-d") {
+                push_cmd(vec![dir]);
+            }
+        }
         "git" => {
             let Some((dir, sub, words, _)) = git_parts(command) else {
                 return out;
             };
             if !GIT_READS.contains(&sub.as_str()) {
                 // `git -C ../other <anything that changes>` acts on another repository.
-                out.extend(dir);
+                if let Some(dir) = dir {
+                    push_cmd(vec![dir]);
+                }
             }
             match sub.as_str() {
-                "checkout" | "restore" | "rm" | "mv" | "clean" => out.extend(words),
+                "checkout" | "restore" | "rm" | "mv" | "clean" => push_cmd(words),
                 "worktree" if matches!(words.first().map(String::as_str), Some("add" | "move")) => {
-                    out.extend(words.into_iter().skip(1));
+                    push_cmd(words.into_iter().skip(1).collect());
                 }
-                "init" | "clone" => out.extend(words.last().cloned()),
+                "init" | "clone" => {
+                    if let Some(dest) = words.last().cloned() {
+                        push_cmd(vec![dest]);
+                    }
+                }
                 _ => {}
             }
         }
@@ -840,8 +900,12 @@ pub(super) fn writes(command: &Simple) -> Vec<String> {
     out
 }
 
-/// A written word and the directory it is read from: `None` once a `cd` to somewhere unknown has happened.
-pub(super) fn write_targets(ctx: &Ctx<'_>) -> Vec<(String, Option<PathBuf>)> {
+/// The files a command writes or deletes, as the words it names them by.
+pub(super) fn writes(command: &Simple) -> Vec<String> {
+    write_entries(command).into_iter().map(|e| e.word).collect()
+}
+
+fn write_targets_detailed(ctx: &Ctx<'_>) -> Vec<WriteTarget> {
     let mut cwd = Some(ctx.scene.worktree.to_path_buf());
     let mut out = Vec::new();
     for command in &ctx.commands {
@@ -854,21 +918,107 @@ pub(super) fn write_targets(ctx: &Ctx<'_>) -> Vec<(String, Option<PathBuf>)> {
             cwd = shell::change_dir(cwd.as_deref(), word);
             continue;
         }
-        out.extend(writes(command).into_iter().map(|w| (w, cwd.clone())));
+        out.extend(write_entries(command).into_iter().map(|entry| WriteTarget {
+            origin: entry.origin,
+            word: entry.word,
+            cwd: cwd.clone(),
+        }));
     }
     out
 }
 
-/// N4: a write or delete that lands outside the worktree.
-fn n4(ctx: &Ctx<'_>) -> bool {
+/// A written word and the directory it is read from: `None` once a `cd` to somewhere unknown has happened.
+pub(super) fn write_targets(ctx: &Ctx<'_>) -> Vec<(String, Option<PathBuf>)> {
+    write_targets_detailed(ctx)
+        .into_iter()
+        .map(|target| (target.word, target.cwd))
+        .collect()
+}
+
+const MAX_DETAIL_TOKEN_CHARS: usize = 200;
+
+fn sanitize_detail_token(text: &str) -> String {
+    let redacted = crate::redaction::Redactor::locked().labelled(text);
+    let clean: String = redacted
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let trimmed = clean.trim();
+    if trimmed.chars().count() > MAX_DETAIL_TOKEN_CHARS {
+        let cut = crate::redaction::cut_safely(trimmed, MAX_DETAIL_TOKEN_CHARS);
+        if !cut.is_empty() {
+            return format!("{cut}…");
+        }
+        let prefix: String = trimmed.chars().take(MAX_DETAIL_TOKEN_CHARS).collect();
+        return format!("{prefix}…");
+    }
+    trimmed.to_owned()
+}
+
+fn resolve_display_path(word: &str, cwd: Option<&Path>) -> String {
+    let trimmed = word.trim();
+    if trimmed.is_empty() || trimmed.starts_with(['~', '$', '%']) {
+        return trimmed.to_owned();
+    }
+    if Path::new(trimmed).is_absolute() {
+        return resolve_real_path(trimmed, Path::new("/"))
+            .unwrap_or_else(|| shell::lexical(Path::new(trimmed)))
+            .display()
+            .to_string();
+    }
+    if has_windows_drive_or_backslash(trimmed) {
+        return trimmed.to_owned();
+    }
+    match cwd {
+        Some(dir) => resolve_real_path(trimmed, dir)
+            .unwrap_or_else(|| shell::lexical(&dir.join(trimmed)))
+            .display()
+            .to_string(),
+        None => trimmed.to_owned(),
+    }
+}
+
+fn format_n4_detail(action: String, word: &str, cwd: Option<&Path>, tree: &Path) -> String {
+    let resolved = sanitize_detail_token(&resolve_display_path(word, cwd));
+    let cwd_display = cwd
+        .map(|dir| sanitize_detail_token(&dir.to_string_lossy()))
+        .unwrap_or_else(|| "unknown".to_owned());
+    let tree_display = sanitize_detail_token(&tree.to_string_lossy());
+    format!("{action} resolved to {resolved} (cwd {cwd_display}, worktree {tree_display})")
+}
+
+/// N4: a write or delete that lands outside the worktree, returning a safe diagnostic detail.
+fn n4_detail(ctx: &Ctx<'_>) -> Option<String> {
     let tree = ctx.scene.worktree;
     if ctx.kind == ActionKind::FileChange {
-        return ctx.paths.iter().any(|p| outside(p, tree))
-            || (ctx.paths.is_empty() && outside(ctx.text.lines().next().unwrap_or(""), tree));
+        let offending = if ctx.paths.is_empty() {
+            let first = ctx.text.lines().next().unwrap_or("");
+            outside(first, tree).then_some(first)
+        } else {
+            ctx.paths
+                .iter()
+                .map(String::as_str)
+                .find(|p| outside(p, tree))
+        };
+        return offending.map(|word| {
+            let safe_word = sanitize_detail_token(word);
+            format_n4_detail(format!("file change `{safe_word}`"), word, Some(tree), tree)
+        });
     }
-    write_targets(ctx)
-        .iter()
-        .any(|(word, cwd)| outside_from(word, cwd.as_deref(), tree))
+    write_targets_detailed(ctx)
+        .into_iter()
+        .find(|target| outside_from(&target.word, target.cwd.as_deref(), tree))
+        .map(|target| {
+            let safe_word = sanitize_detail_token(&target.word);
+            let action = match target.origin {
+                WriteOrigin::Redirect => format!("`> {safe_word}`"),
+                WriteOrigin::Command(program) => {
+                    let safe_prog = sanitize_detail_token(&program);
+                    format!("`{safe_prog} {safe_word}`")
+                }
+            };
+            format_n4_detail(action, &target.word, target.cwd.as_deref(), tree)
+        })
 }
 
 /// The files the action writes, as worktree-relative paths where they lie inside it.
@@ -1276,5 +1426,209 @@ EOF"#;
                 "expected N1 refusal for: {cmd}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod n4_detail_tests {
+    use super::*;
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let unique = format!(
+                "orbyn-n4-{name}-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            );
+            let path = std::env::temp_dir().join(unique);
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn scene(worktree: &Path) -> Scene<'_> {
+        Scene {
+            worktree,
+            protected: &[],
+            allowed_hosts: &[],
+            data_dir: None,
+            branch: Some("feat/test"),
+            default_branch: Some("main"),
+        }
+    }
+
+    #[test]
+    fn n4_redirect_names_redirect_resolved_path_cwd_and_worktree() {
+        let dir = TempDir::new("redirect");
+        let wt = dir.path().join("wt");
+        std::fs::create_dir_all(&wt).unwrap();
+        let outside = dir.path().join("out.log");
+        let cmd = format!("echo hi > '{}'", outside.display());
+
+        let refusal = refuse(ActionKind::Command, &cmd, &[], &scene(&wt))
+            .expect("redirect outside worktree must trigger N4");
+        assert_eq!(refusal.id, "N4");
+        let detail = refusal.detail.expect("N4 refusal must include detail");
+        assert!(
+            detail.contains(&format!("`> {}`", outside.display())),
+            "{detail}"
+        );
+        let expected_resolved = resolve_real_path(&outside.display().to_string(), &wt)
+            .unwrap()
+            .display()
+            .to_string();
+        assert!(
+            detail.contains(&format!("resolved to {expected_resolved}")),
+            "{detail}"
+        );
+        assert!(
+            detail.contains(&format!("cwd {}", wt.display())),
+            "{detail}"
+        );
+        assert!(
+            detail.contains(&format!("worktree {}", wt.display())),
+            "{detail}"
+        );
+    }
+
+    #[test]
+    fn n4_cd_and_rm_names_command_word_resolved_path_effective_cwd_and_worktree() {
+        let dir = TempDir::new("cd-rm");
+        let wt = dir.path().join("wt");
+        let subdir = wt.join("subdir");
+        std::fs::create_dir_all(&subdir).unwrap();
+
+        let refusal = refuse(
+            ActionKind::Command,
+            "cd subdir && rm ../../outside.txt",
+            &[],
+            &scene(&wt),
+        )
+        .expect("cd + rm outside worktree must trigger N4");
+        assert_eq!(refusal.id, "N4");
+        let detail = refusal.detail.expect("N4 refusal must include detail");
+        assert!(detail.contains("`rm ../../outside.txt`"), "{detail}");
+        let expected_resolved = resolve_real_path("../../outside.txt", &subdir)
+            .unwrap()
+            .display()
+            .to_string();
+        assert!(
+            detail.contains(&format!("resolved to {expected_resolved}")),
+            "{detail}"
+        );
+        assert!(
+            detail.contains(&format!("cwd {}", subdir.display())),
+            "{detail}"
+        );
+        assert!(
+            detail.contains(&format!("worktree {}", wt.display())),
+            "{detail}"
+        );
+    }
+
+    #[test]
+    fn n4_file_change_names_path_resolved_path_cwd_and_worktree() {
+        let dir = TempDir::new("file-change");
+        let wt = dir.path().join("wt");
+        std::fs::create_dir_all(&wt).unwrap();
+        let paths = vec!["../outside.txt".to_owned()];
+
+        let refusal = refuse(
+            ActionKind::FileChange,
+            "../outside.txt",
+            &paths,
+            &scene(&wt),
+        )
+        .expect("file change outside worktree must trigger N4");
+        assert_eq!(refusal.id, "N4");
+        let detail = refusal.detail.expect("N4 refusal must include detail");
+        assert!(detail.contains("file change `../outside.txt`"), "{detail}");
+        let expected_resolved = resolve_real_path("../outside.txt", &wt)
+            .unwrap()
+            .display()
+            .to_string();
+        assert!(
+            detail.contains(&format!("resolved to {expected_resolved}")),
+            "{detail}"
+        );
+        assert!(
+            detail.contains(&format!("cwd {}", wt.display())),
+            "{detail}"
+        );
+        assert!(
+            detail.contains(&format!("worktree {}", wt.display())),
+            "{detail}"
+        );
+    }
+
+    #[test]
+    fn n4_detail_never_leaks_inline_env_secrets_or_secret_shaped_paths() {
+        let dir = TempDir::new("secret-safety");
+        let wt = dir.path().join("wt");
+        std::fs::create_dir_all(&wt).unwrap();
+        let sc = scene(&wt);
+
+        // Direct n4_detail check on a command carrying an API_KEY=... env var.
+        let secret = "sk-secret12345678901234567890";
+        let cmd_with_api_key = format!("API_KEY={secret} tee /tmp/out.log");
+        let ctx = context(ActionKind::Command, &cmd_with_api_key, &[], &sc);
+        let detail = n4_detail(&ctx).expect("n4_detail must fire for tee /tmp/out.log");
+        assert!(detail.contains("`tee /tmp/out.log`"), "{detail}");
+        assert!(
+            !detail.contains(secret),
+            "secret leaked in N4 detail: {detail}"
+        );
+        assert!(
+            !detail.contains("API_KEY"),
+            "env var name leaked in N4 detail: {detail}"
+        );
+
+        // End-to-end refuse() with a non-N2-matched inline env var assignment.
+        let opaque = "opaque-session-cookie-987654321";
+        let cmd_with_env = format!("SESSION_COOKIE={opaque} tee /tmp/out.log");
+        let refusal = refuse(ActionKind::Command, &cmd_with_env, &[], &sc)
+            .expect("tee /tmp/out.log must trigger N4");
+        assert_eq!(refusal.id, "N4");
+        let detail = refusal.detail.expect("N4 refusal must include detail");
+        assert!(detail.contains("`tee /tmp/out.log`"), "{detail}");
+        assert!(
+            !detail.contains(opaque),
+            "env value leaked in N4 detail: {detail}"
+        );
+        assert!(
+            !detail.contains("SESSION_COOKIE"),
+            "env var leaked in N4 detail: {detail}"
+        );
+
+        // FileChange whose path itself contains a secret-shaped token is scrubbed.
+        let secret_path = format!("/tmp/{secret}.log");
+        let paths = vec![secret_path.clone()];
+        let refusal = refuse(ActionKind::FileChange, &secret_path, &paths, &sc)
+            .expect("FileChange outside worktree must trigger N4");
+        assert_eq!(refusal.id, "N4");
+        let detail = refusal.detail.expect("N4 refusal must include detail");
+        assert!(
+            !detail.contains(secret),
+            "secret in path leaked in N4 detail: {detail}"
+        );
+        assert!(
+            detail.contains("[hidden:"),
+            "expected redaction marker in detail: {detail}"
+        );
     }
 }

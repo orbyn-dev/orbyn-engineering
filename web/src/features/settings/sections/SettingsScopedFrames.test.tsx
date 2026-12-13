@@ -183,9 +183,10 @@ it("s-projects-all: All projects renders a clickable list of workspace projects 
   const projectsGroup = await screen.findByRole("heading", { level: 2, name: "Projects" });
   expect(projectsGroup).toBeVisible();
   const manageButtons = await screen.findAllByRole("button", { name: /^Manage / });
-  const defaultModelRow = screen.getByText("Default model").closest(".setting-line") as HTMLElement;
+  // Project management and model defaults load independently.
+  const defaultModelRow = (await screen.findByText("Default model")).closest(".setting-line") as HTMLElement;
   expect(defaultModelRow.querySelectorAll(".setting-inheritance-actions .icon-btn")).toHaveLength(1);
-  const effortRow = screen.getByText("Effort and options").closest(".setting-line") as HTMLElement;
+  const effortRow = (await screen.findByText("Effort and options")).closest(".setting-line") as HTMLElement;
   expect(effortRow.querySelectorAll(".setting-inheritance-actions .icon-btn")).toHaveLength(1);
   await user.click(manageButtons[0]!);
   expect(await screen.findByText("Project icon")).toBeVisible();

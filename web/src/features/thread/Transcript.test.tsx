@@ -181,7 +181,7 @@ describe("Transcript windowing", () => {
     expect(mountedRows()).toBeLessThan(40);
   });
 
-  it("follows a growing last row while pinned, and lets go once you scroll up", () => {
+  it("pauses streaming follow while reading and resumes it with one jump", async () => {
     load("t-stream", turns(100));
     const { rerender } = render(<Transcript threadId="t-stream" active />);
     const end = () => scroller().scrollHeight - VIEW;
@@ -196,6 +196,12 @@ describe("Transcript windowing", () => {
     resize();
     rerender(<Transcript threadId="t-stream" active />);
     expect(scroller().scrollTop).toBe(reading);
+    await userEvent.click(screen.getByRole("button", { name: "Jump to latest" }));
+    expect(scroller().scrollTop).toBe(end());
+    heights.set("msg:a99", 1200);
+    resize();
+    expect(scroller().scrollTop).toBe(end());
+    expect(screen.queryByRole("button", { name: "Jump to latest" })).not.toBeInTheDocument();
   });
 
   it("lets go of the end for a jump to the top even when no earlier scroll event was seen", () => {

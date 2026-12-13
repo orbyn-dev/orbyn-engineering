@@ -63,6 +63,19 @@ const show = async (terminals: TerminalInfo[]) => {
 };
 
 describe("terminal drawer", () => {
+  it("panel-workflow-terminal: returns to the selected session without opening a new shell or stealing focus", async () => {
+    serve([terminal({})]);
+    const selection = { current: null };
+    const body = <TerminalDrawerBody threadId="th" embedded selection={selection} onClose={() => undefined} />;
+    const first = render(body);
+    await userEvent.setup().click(await screen.findByRole("tab", { name: /npm test/ }));
+    first.unmount();
+    render(body);
+    expect(await screen.findByRole("tab", { name: /npm test/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("Output of t2")).toHaveAttribute("data-autofocus", "no");
+    expect(opened()).toEqual([]);
+  });
+
   it("puts an amber dot on the tab of a terminal that waits for the person, and takes it away when it is answered or dismissed", async () => {
     await show([terminal({ id: "t2", group: "g2" }), terminal({ id: "t3", group: "g3", title: "build" })]);
     const at = (seq: number, value: unknown) => ({ seq, ts: "2026-11-22T14:12:03Z", thread_id: "th", event: { type: "CUSTOM", name: "orbyn.terminal_attention", value } });

@@ -897,6 +897,14 @@ with `viewed_synced` false, so it is never lost and never mistaken for GitHub's.
 state cannot be read, the service's kept marks stand in as before, and a forge with no viewed
 files of its own keeps them, with `viewed_synced` false.
 
+The web queue never reads files per row. It expands failed checks on demand, and only
+shows Ready to merge when checks pass, approval is present and the forge reports
+`mergeable`. A missing answer is not a successful check. Opening Files changed uses
+the detail page's read, scoped to the current head. When the reported file count
+disagrees with the list, the page offers Retry and withholds completion. Continuing
+a review opens and focuses the first unviewed file in the filtered order. Focus
+never writes a viewed mark or approves the pull request.
+
 A review guide is an agent's stop-by-stop reading order for one pull request, also
 this service's own. Orbyn does not generate it itself: writing a guide starts an
 ordinary thread in the project root, linked to the pull request, whose first message
@@ -1188,6 +1196,11 @@ older binary against schema 19.
 Moving or deleting a thread clears its setup and closes its old terminals/previews.
 
 ## Settings and maintenance
+
+Rescanning a Crew project refreshes its proposed roster, stack and checks while
+preserving its work mode and nullable default thread mode. An absent thread mode
+follows the global setting. An explicit Team or Solo choice survives a change to
+that setting, even when the two values matched at the time of the choice.
 
 Animated disclosures clip their content without owning an internal scroll offset.
 The settings pane owns scrolling; focus and scroll-into-view during the 200 ms

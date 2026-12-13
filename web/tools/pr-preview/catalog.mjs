@@ -10,6 +10,7 @@
 //               { do: "fill", label, value, exact? }          a field by its label (exact when another label contains it)
 //               { do: "press", key }
 //               { do: "route", route, delay | status }        network behaviour from here on
+//               { do: "resizePanel", width }                 drag the panel separator to a supported design width
 //               { do: "offline" }                             the device loses its network
 //               { do: "wait", ms }                            let time pass here, for a state that arrives after a step
 //   width     the window width in px when the screen is drawn narrow (default 1400)
@@ -42,6 +43,24 @@ const openTabs = (names) => [
   click("button", "Show side panel"),
   ...names.flatMap((name) => [click("button", "Open a tab"), click("menuitem", name, { prefix: true })]),
 ];
+
+/** Thread with a real mock patch. Start every width with the same unsaved file and open tools. */
+const workflow = (steps) => ({ route: "#/threads/t-approval", width: 1600, steps });
+const resizePanel = (width) => ({ do: "resizePanel", width });
+const patchMenu = [...openTabs(["Changes"]), click("button", "Actions for crates/orbyn-core/src/approvals.rs", { exact: true })];
+const editPatch = [
+  ...patchMenu,
+  click("menuitem", "Open in tab"),
+  { do: "fill", label: "Edit crates/orbyn-core/src/approvals.rs", value: "// Review the expiry path before saving.", exact: true },
+];
+const workflowStrip = (width, menu) => workflow([
+  ...editPatch,
+  ...["Browser", "Review", "Activity", "Tools", "Terminal", "Changes"].flatMap((name) => [
+    click("button", "Open a tab"), click("menuitem", name, { prefix: true }),
+  ]),
+  resizePanel(width),
+  ...(menu ? [click("button", menu, { exact: true })] : []),
+]);
 
 /** Create account, driven as far as `step` ("details" is the email step, "password", "code"). */
 const signUpTo = (step, email = "sam@example.com") => {
@@ -95,6 +114,17 @@ const engineThread = { title: TRANSCRIPT_TITLE, engine: "codex", model: "opus", 
 const TOO_LARGE = "x".repeat(Math.ceil(3.4 * 1024 * 1024));
 
 export const FRAMES = {
+  // Representative offline case from the cross-surface recovery matrix.
+  "eng2-states": { route: "#/pulls", scenario: "pulls", steps: [{ do: "offline" }] },
+  "eng2-pr-list": { route: "#/pulls", scenario: "pulls-resume", steps: [click("button", "View failed check", { exact: true })] },
+  "eng2-pr-detail": { route: pull(202), scenario: "pulls-resume", steps: [click("tab", "Files changed", { prefix: true })] },
+  "eng2-issues": { route: "#/issues", scenario: "issue-triage" },
+  "eng2-investigation": { route: "#/issues/github/orbyn-dev%2Forbyn-engineering/412", scenario: "issue-triage",
+    steps: [click("button", "Start a thread", { exact: true }), click("checkbox", "Investigation brief")] },
+  "eng2-settings": { route: "#/settings/diffs" },
+  "eng2-settings-search": { route: "#/settings/diffs", steps: [{ do: "fill", label: "Search settings", value: "PR" }] },
+  "eng2-crew": { route: "#/crew", scenario: "crew" },
+  "eng2-bot-motion": { route: "#/preview/crew/crew-bot-faces", scenario: "crew" },
   // The shell.
   "shell-home": { route: "#/" },
   "update-sources": { route: "#/", scenario: "updates-unconfigured" },
@@ -351,6 +381,19 @@ export const FRAMES = {
   "panel-browser": { route: "#/threads/t-done", steps: openTabs(["Changes", "Browser"]) },
   "panel-activity": { route: "#/threads/t-done", steps: openTabs(["Changes", "Browser", "Activity"]) },
   "panel-side": { route: "#/threads/t-done", steps: openTabs(["Changes", "Browser", "Activity", "Side chat"]) },
+
+  "panel-workflow-320": workflowStrip(320),
+  "panel-workflow-380": workflowStrip(380),
+  "panel-workflow-520": workflowStrip(520),
+  "panel-workflow-720": workflowStrip(720),
+  "panel-workflow-more": workflowStrip(380, "More tabs"),
+  "panel-workflow-add": workflowStrip(380, "Open a tab"),
+  "panel-workflow-changes": workflow(openTabs(["Changes"])),
+  "panel-workflow-changes-wide": workflow([...openTabs(["Changes"]), resizePanel(720)]),
+  "panel-workflow-file-menu": workflow(patchMenu),
+  "panel-workflow-editor": workflow(editPatch),
+  "panel-workflow-browser": workflow([...openTabs(["Browser"]), resizePanel(320), click("combobox", "Search or enter URL")]),
+  "panel-workflow-details": workflow([...openTabs(["Details"]), resizePanel(320)]),
 
   // Changes (mock threads: t-approval has three changed files, t-done none). The conflict, binary, rename, huge, staged, Markdown, more-files,
   // turn-picker, commit-picker and comment-pending frames need data the mock does not carry; they are drawn from fixtures in the unit tests.

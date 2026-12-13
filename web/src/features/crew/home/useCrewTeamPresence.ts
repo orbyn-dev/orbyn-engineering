@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Thread } from "../../../api/types";
 import type { CrewBotRole } from "../../../generated/CrewBotRole";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
-import { useConnection } from "../../../product/state/connection";
+import { useConnection, useConnectionKind } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
 import {
   readCrewThreadBotsSafe,
@@ -10,13 +10,14 @@ import {
   type BotRole,
   type BotState,
 } from "../bot-faces";
-import { friendlyTaskTitle } from "./crewFormat";
+import { formatScrubbedError, friendlyBotName, friendlyTaskTitle } from "./crewFormat";
 
 /** One live bot session in one thread, as the Team tab needs it. */
 export interface LiveTeamSession {
   threadId: string;
   threadTitle: string;
   botId: string;
+  workerThreadId?: string | null;
   botName: string;
   role: BotRole;
   state: BotState;
@@ -98,6 +99,7 @@ function botSessionOf(thread: Thread, bot: DelegatedBotSummary): LiveTeamSession
     threadId: thread.id,
     threadTitle: thread.title,
     botId: bot.bot_id,
+    workerThreadId: bot.worker_thread_id,
     botName: bot.bot_name.trim() || role,
     role,
     state,
@@ -181,50 +183,111 @@ function candidateThreads(threadsMap: Readonly<Record<string, Thread>>, projectI
     .slice(0, MAX_PRESENCE_THREADS);
 }
 
-async function readPresenceBots(
-  threads: readonly Thread[],
-  signal: AbortSignal,
-): Promise<Record<string, DelegatedBotSummary[]>> {
-  const shown: Record<string, DelegatedBotSummary[]> = {};
-  if (threads.length === 0 || signal.aborted) return shown;
-
-  const first = threads[0]!;
-  const firstResult = await readCrewThreadBotsSafe(first.id, signal);
-  if (signal.aborted || firstResult.status === "not_found") return shown;
-  if (firstResult.status === "ok") shown[first.id] = firstResult.data.bots;
-  if (threads.length === 1) return shown;
-
-  let cursor = 1;
+/** A missing channel belongs to that thread. Keep reading the other candidates. */
+async function readPresenceBots(threads: readonly Thread[], signal: AbortSignal) {
+  const bots: BotRead = {};
+  const unavailable = new Set<string>();
+  let cursor = 0;
   const worker = async () => {
-    while (!signal.aborted) {
-      const index = cursor;
-      cursor += 1;
-      if (index >= threads.length) return;
-      const thread = threads[index]!;
+    while (!signal.aborted && cursor < threads.length) {
+      const thread = threads[cursor++]!;
       const result = await readCrewThreadBotsSafe(thread.id, signal);
       if (signal.aborted) return;
-      // A stale thread reads as 404; keep reading the rest.
-      if (result.status === "ok") shown[thread.id] = result.data.bots;
+      if (result.status === "ok") bots[thread.id] = result.data.bots;
+      else if (result.status === "unavailable") unavailable.add(thread.id);
     }
   };
-  const workers = Array.from(
-    { length: Math.min(PRESENCE_READ_CONCURRENCY, threads.length - 1) },
-    () => worker(),
-  );
-  await Promise.all(workers);
-  return shown;
+  await Promise.all(Array.from({ length: Math.min(PRESENCE_READ_CONCURRENCY, threads.length) }, worker));
+  return { bots, unavailable };
 }
+
+type BotRead = Record<string, DelegatedBotSummary[]>;
+type TeamReactions = Partial<Record<BotRole, { kind: "look-up" | "focus" | "success"; id: string }>>;
+
+/** Only transitions observed across consecutive, connected reads can trigger an expression. */
+export function teamReactions(previous: BotRead, next: BotRead): TeamReactions {
+  const reactions: TeamReactions = {};
+  for (const [thread, bots] of Object.entries(next)) {
+    for (const bot of bots) {
+      const before = previous[thread]?.find((entry) => entry.bot_id === bot.bot_id);
+      if (!before || before.worker_thread_id !== bot.worker_thread_id) continue;
+      const role = mapWireBotRole(bot.role, bot.bot_id);
+      const task = bot.active_task_id ?? before.active_task_id;
+      if (!task) continue;
+      const id = JSON.stringify([thread, bot.bot_id, task]);
+      const state = resolveBotFaceState(bot);
+      if (state === "waiting" && resolveBotFaceState(before) !== "waiting") {
+        reactions[role] = { kind: "look-up", id };
+      } else if (state === "working" && (before.state !== "executing" || before.active_task_id !== task)) {
+        reactions[role] = { kind: "focus", id };
+      } else if (bot.state === "dormant" && bot.status_label === "Done" && !bot.last_error
+        && !bot.active_task_id && before.active_task_id && ["executing", "compacting"].includes(before.state)) {
+        reactions[role] = { kind: "success", id };
+      }
+    }
+  }
+  return reactions;
+}
+
+/** A result needs a terminal label. An idle or retired session alone proves nothing. */
+export function recentTeamResults(threads: readonly Thread[], bots: BotRead) {
+  return threads.flatMap((thread) => (bots[thread.id] ?? []).flatMap((bot) => {
+    if (bot.state !== "dormant" && bot.state !== "retired") return [];
+    const label = bot.status_label.trim();
+    if (!["Done", "Stopped", "Failed"].includes(label)) return [];
+    const role = mapWireBotRole(bot.role, bot.bot_id);
+    return [{
+      threadId: thread.id, botId: bot.bot_id, role, workerThreadId: bot.worker_thread_id, name: friendlyBotName(bot.bot_name, role),
+      title: friendlyTaskTitle(thread.title, "Untitled thread"), label, updatedAt: thread.updated_at,
+      reason: label === "Failed" ? formatScrubbedError(bot.last_error) : null,
+    }];
+  })).sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)).slice(0, 5);
+}
+
+/** Preserve every bot assignment. The roster intentionally aggregates by role and thread. */
+export function workingSessions(threads: readonly Thread[], bots: BotRead) {
+  return threads.flatMap((thread) => (bots[thread.id] ?? []).flatMap((bot) => {
+    const session = botSessionOf(thread, bot);
+    return session && (session.state === "working" || session.state === "thinking" || session.state === "compacting")
+      ? [session] : [];
+  })).sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+}
+
+interface PresenceSnapshot {
+  project: string | null;
+  bots: BotRead;
+  reactions: TeamReactions;
+  /** Store the parent timestamp with its read, so a newer parent edit cannot date a stale task. */
+  threads: readonly Thread[];
+  unavailable: Set<string>;
+  reconnecting: boolean;
+}
+
+const emptySnapshot: PresenceSnapshot = {
+  project: null, bots: {}, reactions: {}, threads: [], unavailable: new Set(), reconnecting: false,
+};
+
+export type TeamSnapshot = ReturnType<typeof useCrewTeamPresence>;
 
 /**
  * Reads live delegated-bot state for the selected project and refreshes it while the
  * Team tab is mounted. Falls back silently when Crew preview is off or the backend
  * has no Crew channel for a thread.
  */
-export function useCrewTeamPresence(projectId: string | null): TeamPresenceByRole {
+export function useCrewTeamPresence(projectId: string | null) {
   const threadsMap = useWorkspace((state) => state.threads);
   const crewPreview = useConnection((state) => state.crewPreview);
   const threads = useMemo(() => candidateThreads(threadsMap, projectId), [threadsMap, projectId]);
-  const [botsByThread, setBotsByThread] = useState<Record<string, DelegatedBotSummary[]>>({});
+  const connection = useConnectionKind();
+  const [snapshot, setSnapshot] = useState<PresenceSnapshot>(emptySnapshot);
+  const [refresh, setRefresh] = useState(0);
+  const previous = useRef<BotRead>({});
+  useEffect(() => {
+    previous.current = {};
+    const clear = () => { previous.current = {}; };
+    document.addEventListener("visibilitychange", clear);
+    return () => document.removeEventListener("visibilitychange", clear);
+  }, [projectId, connection, crewPreview]);
 
   const threadsKey = useMemo(
     () =>
@@ -239,27 +302,64 @@ export function useCrewTeamPresence(projectId: string | null): TeamPresenceByRol
 
   useEffect(() => {
     if (!crewPreview || !projectId || threads.length === 0) {
-      setBotsByThread((current) => (Object.keys(current).length === 0 ? current : {}));
+      previous.current = {};
+      setSnapshot(emptySnapshot);
+      return;
+    }
+    if (connection) {
+      setSnapshot((last) => ({ ...last, reconnecting: true, reactions: {} }));
       return;
     }
     const controller = new AbortController();
-    let cancelled = false;
+    let loading = false;
     const load = async () => {
-      const next = await readPresenceBots(threads, controller.signal);
-      if (!cancelled && !controller.signal.aborted) setBotsByThread(next);
+      if (loading) return;
+      loading = true;
+      const { bots: next, unavailable } = await readPresenceBots(threads, controller.signal);
+      loading = false;
+      if (controller.signal.aborted || document.visibilityState === "hidden") return;
+      const reactions = teamReactions(previous.current, next);
+      previous.current = next;
+      setSnapshot((last) => {
+        const bots = { ...next };
+        const sampled = threads.map((thread) => {
+          if (last.project !== projectId || !unavailable.has(thread.id)) return thread;
+          const prior = last.bots[thread.id];
+          if (prior) bots[thread.id] = prior;
+          return last.threads.find((entry) => entry.id === thread.id) ?? thread;
+        });
+        return { project: projectId, bots, reactions, threads: sampled, unavailable, reconnecting: false };
+      });
     };
     void load();
     const timer = window.setInterval(() => {
       if (document.visibilityState !== "hidden") void load();
     }, PRESENCE_POLL_MS);
     return () => {
-      cancelled = true;
       controller.abort();
       window.clearInterval(timer);
     };
     // threads are captured through threadsKey; identity changes every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [crewPreview, projectId, threadsKey]);
+  }, [crewPreview, projectId, threadsKey, connection, refresh]);
 
-  return useMemo(() => buildTeamPresence(threads, botsByThread), [threads, botsByThread]);
+  return useMemo(() => {
+    const current = snapshot.project === projectId ? snapshot : emptySnapshot;
+    const blocked = connection ?? (current.reconnecting ? "refreshing" : null);
+    const visible = current.threads.filter((thread) => threads.some((candidate) => candidate.id === thread.id));
+    const live = visible.filter((thread) => !blocked && !current.unavailable.has(thread.id));
+    const stale = visible.filter((thread) => blocked || current.unavailable.has(thread.id));
+    const pending = crewPreview && threads.length > 0 && current.project === null;
+    return {
+      presence: buildTeamPresence(live, current.bots),
+      sessions: workingSessions(live, current.bots),
+      lastActivity: workingSessions(stale, current.bots),
+      results: recentTeamResults(visible, current.bots),
+      reactions: blocked ? {} as TeamReactions : current.reactions,
+      connection: blocked,
+      pending,
+      unavailable: current.unavailable.size > 0,
+      retry: () => setRefresh((n) => n + 1),
+    };
+  }, [threads, snapshot, projectId, connection, crewPreview]);
 }

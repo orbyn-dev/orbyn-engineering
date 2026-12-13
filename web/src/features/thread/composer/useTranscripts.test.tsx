@@ -79,6 +79,9 @@ it("removes a chip on its own, and drops the ones that were sent", async () => {
   await waitFor(() => expect(result.current.ids).toHaveLength(2));
   act(() => result.current.remove(result.current.entries[0]!.key));
   expect(result.current.ids).toEqual(["id:b.orbyn.json"]);
-  act(() => result.current.consume());
-  expect(result.current.entries).toEqual([]);
+  const consumeSent = result.current.consume;
+  act(() => { result.current.take([file("next.orbyn.json")]); });
+  await waitFor(() => expect(result.current.ids).toHaveLength(2));
+  act(consumeSent);
+  expect(result.current.ids).toEqual(["id:next.orbyn.json"]);
 });

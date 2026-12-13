@@ -1,7 +1,16 @@
+import { useState, type ReactNode } from "react";
+import { LinkedThreadsChip } from "./LinkedThreadsChip";
+import { useIssueLinkIndex } from "./links";
 import type { IssueSummary } from "./contract";
+import { safeHref } from "../../lib/links";
+import { useAsync } from "../../lib/useAsync";
+import { useUi } from "../../product/state/ui";
+import { Button } from "../../ui/controls";
+import { issuesApi, useApiVersion } from "./api";
+import { StartThreadDialog } from "./StartThreadDialog";
 import { compactAge } from "../../lib/format";
 import { IssueGlyph } from "./IssueGlyph";
-import { closedWords, ownStateName, stateWord, trackerName } from "./model";
+import { closedWords, ownStateName, refKey, stateWord, trackerName } from "./model";
 
 export function IssuesHead() {
   return (
@@ -17,20 +26,87 @@ export function IssuesHead() {
 
 const initials = (login: string) => login.slice(0, 2).toUpperCase();
 
-/** One quiet line of detail under the title; state as a word and a shape. Everything from the tracker is text. */
+function Overflow({ kind, items }: { kind: "labels" | "assignees"; items: ReactNode[] }) {
+  const [expanded, setExpanded] = useState(false);
+  const extra = items.length - 3;
+  const noun = extra === 1 ? kind.slice(0, -1) : kind;
+  return (
+    <>
+      {expanded ? items : items.slice(0, 3)}
+      {extra > 0 ? (
+        <button type="button" className="iss-clear" aria-expanded={expanded}
+          aria-label={expanded ? `Show fewer ${kind}` : `Show ${extra} more ${noun}`} onClick={() => setExpanded(!expanded)}>
+          {expanded ? "Show less" : `+${extra}`}
+        </button>
+      ) : null}
+    </>
+  );
+}
+
+/** Check the latest links on demand before opening a draft, including work attached since the list loaded. */
+function QuickStart({ issue, close }: { issue: IssueSummary; close(): void }) {
+  const version = useApiVersion();
+  const read = useAsync(`issues:quick-start:${version}:${refKey(issue)}`, (signal) => issuesApi().get(issue, signal));
+  if (read.status === "ready") return <StartThreadDialog issue={read.data} onClose={close} />;
+  return (
+    <span className="iss-work">
+      {read.status === "loading" ? <span role="status">Reading the issue…</span> : (
+        <><span role="alert">Couldn’t read the issue. {read.error.message}</span><Button small onClick={() => void read.reload()}>Retry</Button></>
+      )}
+      <Button small onClick={close}>Cancel</Button>
+    </span>
+  );
+}
+
+function IssueWork({ issue, ids }: { issue: IssueSummary; ids: string[] | undefined }) {
+  const [starting, setStarting] = useState(false);
+  const pushToast = useUi((state) => state.pushToast);
+  const href = safeHref(issue.url);
+  const copy = async () => {
+    if (!href) return;
+    try {
+      await navigator.clipboard.writeText(href);
+      pushToast("Copied");
+    } catch {
+      pushToast("Couldn’t copy the issue link.");
+    }
+  };
+  return (
+    <span className="iss-work" onClick={(event) => event.stopPropagation()}>
+      {ids?.length ? <LinkedThreadsChip action issue={{ linked_threads: ids }} /> : (
+        <button className="iss-clear" type="button" onClick={() => setStarting(true)}>Start a thread</button>
+      )}
+      {href ? <button className="iss-clear" type="button" onClick={() => void copy()}>Copy link</button> : null}
+      {starting ? <QuickStart issue={issue} close={() => setStarting(false)} /> : null}
+    </span>
+  );
+}
+
 export function IssueRows({ issues, onOpen }: { issues: IssueSummary[]; onOpen(issue: IssueSummary): void }) {
+  const links = useIssueLinkIndex();
   return (
     <ul className="iss-rows">
       {issues.map((issue) => (
-        <li key={`${issue.tracker}:${issue.scope}:${issue.key}`} onClick={() => onOpen(issue)}>
+        <li key={refKey(issue)} onClick={(event) => {
+          if (!(event.target as HTMLElement).closest("button, a, [role=dialog]")) onOpen(issue);
+        }}>
           <span className="iss-cell-title">
-            <button type="button" className="iss-open">{issue.title}</button>
+            <button type="button" className="iss-open" data-queue-key={refKey(issue)} onClick={() => onOpen(issue)}>{issue.title}</button>
             <span className="iss-sub">{issue.display_key} · {trackerName(issue.tracker)}{issue.author ? ` · opened by ${issue.author.login}` : ""}{closedWords(issue) ? ` · ${closedWords(issue)}` : ""}</span>
+            {links ? <IssueWork issue={issue} ids={links.get(refKey(issue))} /> : null}
           </span>
-          <span className="iss-labels">{issue.labels.slice(0, 3).map((label, at) => <span key={`${at}:${label.name}`} className="iss-label">{label.name}</span>)}</span>
+          <span className="iss-labels">
+            <Overflow kind="labels" items={issue.labels.map((label, at) => <span key={`${at}:${label.name}`} className="iss-label">{label.name}</span>)} />
+          </span>
           <span className="iss-state"><IssueGlyph state={issue.state} />{stateWord(issue.state)}{ownStateName(issue.state) ? <span className="iss-state-name"> · {ownStateName(issue.state)}</span> : null}</span>
           <span className="iss-people">
-            {issue.assignees.length === 0 ? <span className="iss-quiet">None</span> : issue.assignees.slice(0, 3).map((who) => <span key={who.login} className="iss-avatar" title={who.login}>{initials(who.login)}</span>)}
+            {issue.assignees.length === 0 ? <span className="iss-quiet">None</span> : (
+              <Overflow kind="assignees" items={issue.assignees.map((who) => (
+                <span key={who.login} className="iss-avatar" title={who.login}>
+                  <span aria-hidden>{initials(who.login)}</span><span className="sr-only">{who.login}</span>
+                </span>
+              ))} />
+            )}
           </span>
           <time className="iss-age" dateTime={issue.updated_at}>{compactAge(issue.updated_at)}</time>
         </li>

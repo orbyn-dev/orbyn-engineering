@@ -40,7 +40,7 @@ it("s-x-diffs-more: the pull request link choice, credit stripping and the revie
   expect(screen.getByText("In the Pull requests page, or on the host")).toBeVisible();
   expect(await screen.findByText("Remove agent credits on merge")).toBeVisible();
   expect(screen.getByText("Strips agent credit lines from the merged commit message")).toBeVisible();
-  expect(screen.getByText("Review guides")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Review guides" })).toBeVisible();
   expect(screen.getByText("An agent writes a walkthrough for each pull request")).toBeVisible();
   await user.click(screen.getByRole("switch", { name: "Review guides" }));
   expect(await screen.findByText("Guide instructions")).toBeVisible();
@@ -157,6 +157,7 @@ it("s-x-general-lists: Project grouping, Project order, Thread order, Working se
   }
   expect(screen.getByRole("switch", { name: "Working section" })).toBeVisible();
   expect(screen.getByText("Group active threads at the top of the sidebar.")).toBeVisible();
+  expect(screen.getByText("Details tab rows")).toBeVisible();
   expect(screen.getByText("Pick which details show in the Details tab.")).toBeVisible();
   expect(screen.getByRole("button", { name: /\d+ of \d+ on$/ })).toBeVisible();
   expect(await screen.findByText("How often the app refreshes data in the background.")).toBeVisible();

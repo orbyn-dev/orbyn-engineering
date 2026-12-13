@@ -3,13 +3,12 @@
   "max_lines": 1500,
   "long_files": {
     "crates/orbyn-core/src/crew/tests/issues.rs": 3069,
-    "crates/orbyn-core/src/issues/github.rs": 1661,
-    "crates/orbyn-core/src/issues/gitlab_tests.rs": 2505,
-    "crates/orbyn-core/src/issues/linear_tests.rs": 2039,
-    "crates/orbyn-core/src/issues/mod.rs": 1828,
-    "crates/orbyn-core/src/repos/tests.rs": 2050,
-    "crates/orbyn-core/src/source_control/git.rs": 2196,
-    "crates/orbyn-core/src/tools/mcp/tools/tests.rs": 4170
+    "crates/orbyn-core/src/issues/gitlab_tests.rs": 2419,
+    "crates/orbyn-core/src/issues/linear_tests.rs": 1980,
+    "crates/orbyn-core/src/issues/mod.rs": 1750,
+    "crates/orbyn-core/src/repos/tests.rs": 1997,
+    "crates/orbyn-core/src/source_control/git.rs": 1636,
+    "crates/orbyn-core/src/tools/mcp/tools/tests.rs": 3713
   },
   "orbynd_git_spawns": {},
   "orbynd_store_refs": {

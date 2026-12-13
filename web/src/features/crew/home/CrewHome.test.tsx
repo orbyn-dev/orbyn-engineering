@@ -142,6 +142,11 @@ describe("CrewHome", () => {
       "Reviewer",
       "Researcher",
     ]);
+    expect(screen.getByRole("heading", { name: "Your crew" })).toBeVisible();
+    for (const card of cards) {
+      expect(card.querySelector("details")).not.toHaveAttribute("open");
+      await userEvent.click(within(card).getByText("Bot details"));
+    }
     expect(within(cards[0]!).getByText("Claude SDK · Default")).toBeVisible();
     expect(within(cards[1]!).getByText("Codex · Default")).toBeVisible();
     expect(within(cards[2]!).getByText("Claude SDK · Default")).toBeVisible();
@@ -152,9 +157,9 @@ describe("CrewHome", () => {
       ),
     ).toEqual(["claude", "codex", "claude", "opencode"]);
 
-    expect(await screen.findByText("Planning")).toBeVisible();
-    expect(screen.getByText("Building app")).toBeVisible();
-    expect(team).toHaveTextContent("Coordinating Active team run");
+    // Global flow counts have no project or assignment identity.
+    expect(within(team).getAllByText("Idle")).toHaveLength(4);
+    expect(screen.queryByRole("region", { name: "Working now" })).toBeNull();
     expect(team).not.toHaveTextContent("crew-redirec");
   });
 
@@ -218,6 +223,9 @@ describe("CrewHome", () => {
     const builderCard = screen.getByRole("listitem", { name: "Builder" });
     const openBuilder = await within(builderCard).findByRole("button", { name: "Open in thread" });
     expect(builderCard).toHaveTextContent("Building app · Redirect allow-list");
+    const work = screen.getByRole("region", { name: "Working now" });
+    expect(work).toHaveTextContent("Redirect allow-list");
+    expect(within(work).getAllByRole("button", { name: "Open session" }).length).toBeGreaterThan(0);
     await user.click(openBuilder);
 
     expect(window.location.hash).toBe("#/threads/t-parent");
@@ -342,6 +350,7 @@ describe("CrewHome", () => {
     const initialCount = useCrewProfiles.getState().global.roles.length;
 
     const firstCard = screen.getByRole("listitem", { name: "Chief of Staff" });
+    await user.click(within(firstCard).getByText("Bot details"));
     await user.click(within(firstCard).getByRole("button", { name: "Edit" }));
     expect(window.location.hash).toBe("#/crew/setup?project=p-app");
 
@@ -349,6 +358,30 @@ describe("CrewHome", () => {
     await user.click(screen.getByRole("button", { name: "+ Add bot" }));
     expect(window.location.hash).toBe("#/crew/setup?project=p-app");
     expect(useCrewProfiles.getState().global.roles).toHaveLength(initialCount);
+  });
+
+  it("shows the actual pending question and its source without playing history", async () => {
+    mock.reset("crew-inbox-question");
+    render(<CrewHome />);
+    const question = await screen.findByText("Which target wins when both next and returnTo are set?");
+    const row = question.closest(".ch-summary-row") as HTMLElement;
+    expect(row).toHaveTextContent("Pick the redirect target");
+    expect(within(row).getByRole("button", { name: "Open thread" })).toBeVisible();
+    expect(row.querySelector("[data-reaction]")).toBeNull();
+    expect(await screen.findByText("Is <b>x</b> shown as text?")).toBeVisible();
+  });
+
+  it("takes a specific pending decision to its original inbox row without acting on it", async () => {
+    const user = userEvent.setup();
+    mock.reset("crew-manual-check");
+    render(<CrewHome />);
+    const title = "Check the redirect on a real phone";
+    const request = (await screen.findByText(title)).closest(".ch-summary-row") as HTMLElement;
+    const review = within(request).getByRole("button", { name: "Review request" });
+    await user.click(review);
+    expect(window.location.hash).toBe("#/crew/inbox");
+    await waitFor(() => expect(document.activeElement).toHaveAttribute("data-request-id"));
+    expect(document.activeElement).toHaveTextContent(title);
   });
 
   it("switches to Activity and Inbox tabs, displays plain status pills without raw IDs, and stops real tasks", async () => {

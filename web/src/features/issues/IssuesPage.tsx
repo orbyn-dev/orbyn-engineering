@@ -2,6 +2,7 @@ import { RefreshCw } from "lucide-react";
 import "./issues.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { relativeTime } from "../../lib/format";
+import { useQueuePlace, useQueueReturn, type QueueBookmark } from "../../lib/useQueueReturn";
 import { useWaited } from "../../lib/motion";
 import { useAsync } from "../../lib/useAsync";
 import { useLayoutWidth } from "../../lib/useLayout";
@@ -16,7 +17,7 @@ import { IssueDetail } from "./IssueDetail";
 import { IssueRows, IssuesHead, IssuesSkeleton, LoadMoreRow } from "./IssueRows";
 import { FailedStrips, FailedTrackers, NoIssues, NoScopeStrips, NoMatch, NotConnected, NotReported, Unreachable } from "./IssueStates";
 import { IssuesToolbar } from "./IssuesToolbar";
-import { isTracker, labelCounts, noQuery, reasonOf, trackerName } from "./model";
+import { isTracker, labelCounts, noQuery, reasonOf, refKey, trackerName } from "./model";
 
 const KEY = "orbyn.issues.tracker";
 /** The page remembers the last tracker. Storage can be blocked or empty; the page then starts on every tracker. */
@@ -46,9 +47,16 @@ function noMatchWords(query: IssueQuery): string {
   return `Nothing in ${where} matches ${sentence(parts)}.`;
 }
 
-function IssuesList({ trackers }: { trackers: TrackerRow[] }) {
+interface QueuePlace {
+  query?: IssueQuery;
+  row: { current: QueueBookmark | null };
+  pages: number;
+}
+
+function IssuesList({ trackers, place }: { trackers: TrackerRow[]; place: QueuePlace }) {
   const connected = trackers.filter((row) => row.connected);
   const [query, setQuery] = useState<IssueQuery>(() => {
+    if (place.query) return place.query;
     const last = remembered();
     return { ...noQuery, tracker: last && trackers.some((row) => row.tracker === last) ? last : null };
   });
@@ -74,6 +82,7 @@ function IssuesList({ trackers }: { trackers: TrackerRow[] }) {
   // A page the service answered with a tracker in `failed`: the rows that came stay, the strip says why, and Load more is the retry.
   const [pageFailed, setPageFailed] = useState<IssueList["failed"]>([]);
   const pagingNow = useRef(false);
+  const pages = useRef(0);
   const pageRequest = useRef<AbortController | null>(null);
   const more = later && later.of === read.data ? later : null;
   const issues = useMemo(() => {
@@ -86,6 +95,7 @@ function IssuesList({ trackers }: { trackers: TrackerRow[] }) {
     pageRequest.current?.abort();
     pageRequest.current = null;
     pagingNow.current = false;
+    pages.current = 0;
     setPaging(false);
     setPageFailure(null);
     setPageFailed([]);
@@ -121,7 +131,7 @@ function IssuesList({ trackers }: { trackers: TrackerRow[] }) {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
-      if (target && (target.isContentEditable || /^(input|textarea|select)$/i.test(target.tagName))) return;
+      if (target?.closest("input, textarea, select, [contenteditable='true'], [role='dialog']")) return;
       event.preventDefault();
       document.querySelector<HTMLInputElement>(".iss-search input")?.focus();
     };
@@ -147,6 +157,7 @@ function IssuesList({ trackers }: { trackers: TrackerRow[] }) {
       const fresh = page.issues.filter((issue) => !have.has(`${issue.tracker}:${issue.scope}:${issue.key}`));
       // A tracker that failed this page answers no cursor: keep the one it had, so Load more can ask it again.
       const kept = Object.fromEntries(Object.entries(nextCursors).filter(([key]) => !(key in page.next_cursors) && page.failed.some((one) => key.startsWith(`${one.tracker} `))));
+      pages.current += 1;
       setLater({ of: first, issues: [...(more?.issues ?? []), ...fresh], next: { ...page.next_cursors, ...kept } });
       setPageFailed(page.failed);
     } catch (failure) {
@@ -161,6 +172,20 @@ function IssuesList({ trackers }: { trackers: TrackerRow[] }) {
         setPaging(false);
       }
     }
+  };
+
+  // Restore the same number of pages at most, stopping on any failed read or when the selected issue appears.
+  const restoring = read.status === "ready" && place.row.current !== null && !pageFailure && !pageFailed.length &&
+    pages.current < place.pages && Object.keys(nextCursors).length > 0 && !issues.some((issue) => refKey(issue) === place.row.current?.key);
+  useEffect(() => {
+    if (restoring && !paging) void loadMore();
+  });
+  const rememberRow = useQueueReturn(".iss-rows .iss-open", !loading && !restoring && !paging, place.row);
+  const openIssue = (issue: IssueSummary) => {
+    rememberRow(refKey(issue));
+    place.query = query;
+    place.pages = pages.current;
+    navigate({ name: "issues", tracker: issue.tracker, scope: issue.scope, key: issue.key });
   };
 
   const refresh = (
@@ -193,7 +218,7 @@ function IssuesList({ trackers }: { trackers: TrackerRow[] }) {
         phone={phone}
         loading={loading}
       />
-      <div className="iss-table" aria-busy={loading || undefined}>
+      <div data-queue className="iss-table" aria-busy={loading || undefined}>
         {picked && !picked.connected ? (
           <NotConnected rows={trackers} />
         ) : loading ? (
@@ -222,13 +247,13 @@ function IssuesList({ trackers }: { trackers: TrackerRow[] }) {
             {failed.length > 0 ? <FailedStrips failed={failed} onRetry={() => void read.reload()} /> : null}
             {noScope.length > 0 ? <NoScopeStrips trackers={noScope} /> : null}
             {issues.length === 0 && filtered ? (
-              <NoMatch words={noMatchWords(query)} onClear={() => change({ ...noQuery, tracker: query.tracker, state: query.state, sort: query.sort })} />
+              <NoMatch words={noMatchWords(query)} />
             ) : issues.length === 0 ? (
               <NoIssues where={where} state={query.state} />
             ) : (
               <>
                 <IssuesHead />
-                <IssueRows issues={issues} onOpen={(issue: IssueSummary) => navigate({ name: "issues", tracker: issue.tracker, scope: issue.scope, key: issue.key })} />
+                <IssueRows issues={issues} onOpen={openIssue} />
                 {pageFailed.length > 0 ? <FailedStrips failed={pageFailed} onRetry={() => void loadMore()} /> : null}
                 {Object.keys(nextCursors).length > 0 ? <LoadMoreRow busy={paging} failure={pageFailure} onLoad={() => void loadMore()} /> : null}
               </>
@@ -240,8 +265,11 @@ function IssuesList({ trackers }: { trackers: TrackerRow[] }) {
   );
 }
 
+const createIssuePlace = (): QueuePlace => ({ row: { current: null }, pages: 0 });
+
 export function IssuesPage() {
   const route = useRoute();
+  const place = useQueuePlace(createIssuePlace);
   const { rows, settled } = useTrackers();
   const detail = route.name === "issues" && route.tracker !== undefined && route.scope !== undefined && route.key !== undefined ? { tracker: route.tracker, scope: route.scope, key: route.key } : null;
   // The Facts show the host the service reports for this issue's tracker, from the rows this page already reads.
@@ -259,7 +287,7 @@ export function IssuesPage() {
   ) : detail ? (
     <IssueDetail key={`${detail.tracker}:${detail.scope}:${detail.key}`} tracker={detail.tracker} scope={detail.scope} issueKey={detail.key} host={host} />
   ) : (
-    <IssuesList trackers={rows} />
+    <IssuesList trackers={rows} place={place} />
   );
   return <div className="iss-page">{body}</div>;
 }

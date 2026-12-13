@@ -75,7 +75,7 @@ export function LiveCoverage({
   return (
     <Frame live>
       <div className="cx-cwpg">
-        <div className="cx-t14pg">
+        <div className="cx-t14pg cx-coverage-page">
           {selectedArea ? (
             <AreaCoverageView project={project} projectName={name} area={selectedArea} from={from} onBack={closeArea} />
           ) : (
