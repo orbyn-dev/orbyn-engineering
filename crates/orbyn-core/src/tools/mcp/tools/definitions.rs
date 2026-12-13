@@ -701,4 +701,36 @@ pub(super) const TOOLS: &[Tool] = &[
         &[("device_id", "string")],
         &["device_id"],
     ),
+    read(
+        "sem_find",
+        "Look up code symbols (`exact`, `callers`, `refs`, `context` modes) locally in the \
+         thread's checkout using `sem` (falls back gracefully when `sem` is unavailable).",
+        &[("query", "string"), ("mode", "string"), ("file", "string")],
+        &["query"],
+    ),
+    read(
+        "sem_diff",
+        "Entity-level semantic git diff locally in the thread's checkout (`sem diff --json`).",
+        &[("range", "string"), ("staged", "boolean")],
+        &[],
+    ),
+    read(
+        "sem_impact",
+        "Blast radius, affected callers, and affected tests locally in the thread's checkout \
+         (`sem impact --json`).",
+        &[
+            ("target", "string"),
+            ("diff", "string"),
+            ("file", "string"),
+            ("tests", "boolean"),
+        ],
+        &[],
+    ),
+    read(
+        "sem_certify",
+        "Structured local review certificate (`sem certify --json`, defaults to `HEAD~1..HEAD`) \
+         listing changed entities, untouched static callers, and affected tests.",
+        &[("range", "string")],
+        &[],
+    ),
 ];
