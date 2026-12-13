@@ -128,6 +128,7 @@ export function FileView({ file, lines, threadId, origin, needle, current, full,
           menuLabel={`Actions for ${file.path}`}
           align="end"
           items={[
+            ...(file.status === "deleted" ? [] : [{ label: "Open in tab", onSelect: () => void open("tab") }]),
             { label: "Open in editor", onSelect: () => void open("editor") },
             { label: "Copy path", onSelect: () => void navigator.clipboard?.writeText(file.path).then(() => useUi.getState().pushToast("Path copied")) },
           ]}

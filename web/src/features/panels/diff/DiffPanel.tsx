@@ -1,5 +1,5 @@
 import { CircleAlert, FileDiff as DiffIcon, GitPullRequest, Undo2 } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { api } from "../api";
 import type { FileDiff } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
@@ -73,7 +73,22 @@ const linesOf = (file: FileDiff, ignoreSpace: boolean): DiffLine[] => {
   return ignoreSpace ? withoutWhitespaceChanges(lines) : lines;
 };
 
-export function DiffPanel({ threadId }: { threadId: string }) {
+/** The panel owns one reading position. Keep no patch content or background readers alive behind other tabs. */
+export interface DiffBookmark {
+  threadId: string;
+  source: DiffSource;
+  pickedRun: string | null;
+  picked: string | null;
+  pickedBase: string | null;
+  path: string;
+  scope: string | null;
+  top: number;
+  listTop: number;
+  full: boolean;
+}
+
+export function DiffPanel({ threadId, bookmark }: { threadId: string; bookmark?: RefObject<DiffBookmark | null> }) {
+  const [resume] = useState(() => bookmark?.current?.threadId === threadId ? bookmark.current : null);
   const version = useThreadLogs((state) => state.diffVersion[threadId] ?? 0);
   // A thread in several repositories groups its files; any other thread gets nothing here and keeps one flat list.
   const threadRepos = useThreadRepos(threadId, version);
@@ -81,12 +96,12 @@ export function DiffPanel({ threadId }: { threadId: string }) {
   const choice = usePickedRepo(threadId, threadRepos.repos, threadRepos.reload);
   const repoId = choice.repoId;
   const repoSuffix = repoId === undefined ? "" : `:${repoId}`;
-  const [source, setSource] = useState<DiffSource>("worktree");
+  const [source, setSource] = useState<DiffSource>(resume?.source ?? "worktree");
   const checkpoints = useAsync(`checkpoints:${threadId}:${source === "turn" ? version : "off"}`, (signal) =>
     source === "turn" ? api.checkpoints(threadId, signal) : Promise.resolve([]),
   );
   const turns = checkpoints.data ?? [];
-  const [pickedRun, setPickedRun] = useState<string | null>(null);
+  const [pickedRun, setPickedRun] = useState<string | null>(resume?.pickedRun ?? null);
   const latestRun = (pickedRun && turns.some((turn) => turn.run_id === pickedRun) ? pickedRun : turns.at(-1)?.run_id) ?? null;
   // What each turn changed, for the turn picker's rows. A turn whose diff can't be read shows no totals. A thread in several
   // repositories sums the turn's diff of each trusted repository (the service answers one repository per read); an untrusted
@@ -134,7 +149,7 @@ export function DiffPanel({ threadId }: { threadId: string }) {
   const commits = useAsync(`commits:${threadId}:${source}${repoSuffix}`, (signal) =>
     source === "commit" ? (repoId === undefined ? api.commits(threadId, signal) : api.commits(threadId, signal, repoId)) : Promise.resolve([]),
   );
-  const [picked, setPicked] = useState<string | null>(null);
+  const [picked, setPicked] = useState<string | null>(resume?.picked ?? null);
   const commitReveal = useUi((state) => state.commitReveal);
   useEffect(() => {
     if (!commitReveal) return;
@@ -144,7 +159,7 @@ export function DiffPanel({ threadId }: { threadId: string }) {
     chooseRepo(threadId, null);
   }, [commitReveal, threadId]);
   const sha = picked ?? commits.data?.[0]?.sha ?? null;
-  const [pickedBase, setPickedBase] = useState<string | null>(null);
+  const [pickedBase, setPickedBase] = useState<string | null>(resume?.pickedBase ?? null);
   // A base or commit belongs to the repository it was picked in.
   const seenRepo = useRef(repoId);
   useEffect(() => {
@@ -217,9 +232,9 @@ export function DiffPanel({ threadId }: { threadId: string }) {
   const resolved = useResolvedThreadPath(threadId, reveal ? { ...reveal, basis: "repository" } : null);
   const consume = useUi((state) => state.consumeDiffReveal);
   // The file on show is named by `fileKey` (repository and path), so two README.md files in different repositories are two files.
-  const [pickedPath, setPickedPath] = useState<string | null>(null);
+  const [pickedPath, setPickedPath] = useState<string | null>(resume?.path ?? null);
   const [filter, setFilter] = useState("");
-  const [shownFully, setShownFully] = useState<ReadonlySet<string>>(new Set());
+  const [shownFully, setShownFully] = useState<ReadonlySet<string>>(() => new Set(resume?.full ? [resume.path] : []));
   const [allFiles, setAllFiles] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
   const [needle, setNeedle] = useState("");
@@ -347,6 +362,33 @@ export function DiffPanel({ threadId }: { threadId: string }) {
   const loading = diff.status === "loading";
   const failed = diff.status === "error";
   const untrusted = failed && toFailure(diff.error).code === "folder_untrusted";
+  useLayoutEffect(() => {
+    if (!bookmark || !selectedPath || loading || failed) return;
+    const patch = root.current?.querySelector<HTMLElement>(".x2main");
+    const list = root.current?.querySelector<HTMLElement>(".fl2");
+    if (!patch || !list) return;
+    const previous = bookmark.current;
+    if (previous?.threadId === threadId && previous.scope === scope && previous.path === selectedPath) {
+      patch.scrollTop = previous.top;
+      list.scrollTop = previous.listTop;
+    } else {
+      patch.scrollTop = 0;
+    }
+    // Scroll events only update the bookmark, never React state. A layout switch replaces both nodes.
+    const remember = () => {
+      bookmark.current = {
+        threadId, source, pickedRun, picked, pickedBase, path: selectedPath, scope,
+        top: patch.scrollTop, listTop: list.scrollTop, full: shownFully.has(selectedPath),
+      };
+    };
+    remember();
+    patch.addEventListener("scroll", remember);
+    list.addEventListener("scroll", remember);
+    return () => {
+      patch.removeEventListener("scroll", remember);
+      list.removeEventListener("scroll", remember);
+    };
+  }, [bookmark, threadId, scope, source, pickedRun, picked, pickedBase, selectedPath, loading, failed, wide, shownFully]);
   const added = files.reduce((sum, file) => sum + file.additions, 0);
   const removed = files.reduce((sum, file) => sum + file.deletions, 0);
   // Nothing changed means nothing to open a pull request for. In the working-tree, turn and thread scopes the list holds
