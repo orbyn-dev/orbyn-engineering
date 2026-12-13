@@ -1,6 +1,6 @@
 import { useCommand } from "../../../product/shell/shortcuts";
 import { Check, ChevronDown, Columns2, Eye, Maximize2, Minimize2, MessageSquare, Play, Plus, RotateCw, Rows2, SlidersHorizontal, Square, SquareTerminal, X } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type RefObject } from "react";
 import { closeTerminal, listTerminals, listThreadScripts, startConsole, startTerminal } from "../api";
 import type { TerminalInfo } from "../../../api/types";
 import { elapsed } from "../../../lib/format";
@@ -50,12 +50,15 @@ export function TerminalDrawerBody({
   threadId,
   maximized = false,
   embedded = false,
+  selection,
   onToggleMaximize = () => undefined,
   onClose,
 }: {
   threadId: string;
   maximized?: boolean;
   embedded?: boolean;
+  /** The side panel keeps the group when the person checks another tool. */
+  selection?: RefObject<{ threadId: string; group: string } | null>;
   onToggleMaximize?(): void;
   /** Hides the drawer; what runs keeps running. */
   onClose(): void;
@@ -66,7 +69,7 @@ export function TerminalDrawerBody({
   const scripts = useAsync(`scripts:${threadId}`, (signal) =>
     listThreadScripts(threadId, signal),
   );
-  const [active, setActive] = useState(MAIN);
+  const [active, setActive] = useState(() => selection?.current?.threadId === threadId ? selection.current.group : MAIN);
   // A terminal opened here takes focus when it loads; one that was already there does not.
   const [focusId, setFocusId] = useState<string | null>(null);
   const [mainHidden, setMainHidden] = useState(false);
@@ -89,6 +92,9 @@ export function TerminalDrawerBody({
   const tabs = groups.filter((group) => group[0]?.group !== MAIN);
   // With the main shell's tab closed, the first other tab is the one showing.
   const current = mainHidden && active === MAIN ? (tabs[0]?.[0]?.group ?? null) : active;
+  useLayoutEffect(() => {
+    if (selection) selection.current = current === null ? null : { threadId, group: current };
+  }, [selection, threadId, current]);
   const empty = current === null;
   const shown = groups.find((group) => group[0]?.group === current);
   const fail = useCallback(

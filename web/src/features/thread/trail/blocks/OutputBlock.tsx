@@ -79,7 +79,7 @@ export function OutputBlock({ item, running }: { item: ToolItem; running: boolea
     <>
       <div
         ref={scroller}
-        tabIndex={mode.includes("scr") ? 0 : undefined}
+        tabIndex={mode.includes("scr") || (!wrap && wide) ? 0 : undefined}
         className={`co ${mode} ${wrap ? "" : "nowrap"}`}
         onScroll={(event) => {
           const element = event.currentTarget;
@@ -107,7 +107,7 @@ export function OutputBlock({ item, running }: { item: ToolItem; running: boolea
           <MoreBar
             icon={<ScrollText size={14} aria-hidden />}
             label="Open full log"
-            note={`${lines - LINES_SHOWN} more lines`}
+            note={all ? `${lines} lines` : `${lines - LINES_SHOWN} more lines`}
             onClick={() => setLog(true)}
           />
         </>

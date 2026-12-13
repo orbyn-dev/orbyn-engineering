@@ -21,8 +21,8 @@ export type PreviewSize = { width: number; height: number };
 export type PreviewView = { zoom?: number; appearance?: string; mobile?: boolean };
 export type PreviewInput = { kind: string; x?: number; y?: number; delta_y?: number; text?: string };
 
-export function listPreviewTabs(threadId: string, signal?: AbortSignal) {
-  return request<PreviewTab[]>("GET", previews(threadId), undefined, signal);
+export function listPreviewTabs(threadId: string, signal?: AbortSignal, fresh = false) {
+  return request<PreviewTab[]>("GET", previews(threadId), undefined, signal, { share: true, fresh });
 }
 
 export function openPreview(threadId: string, body: { url: string; width: number; height: number; private?: boolean; profile?: string }) {
