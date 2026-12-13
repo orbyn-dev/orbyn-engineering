@@ -3,8 +3,9 @@
 
 use super::Forge;
 use super::parse::person;
-use super::process::{call_json, spawn};
+use super::process::{call_json, gt_version_supported, spawn, use_gt};
 use crate::host::process::resolve;
+use serde_json::Value;
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
@@ -51,10 +52,8 @@ impl crate::app::Core {
     }
 }
 
-/// What the CLI says about itself, without touching a token.
-pub async fn forge_status(forge: Forge) -> orbyn_contracts::ForgeStatus {
-    let cwd = std::env::temp_dir();
-    let mut status = orbyn_contracts::ForgeStatus {
+fn initial_status(forge: Forge) -> orbyn_contracts::ForgeStatus {
+    orbyn_contracts::ForgeStatus {
         id: forge.id().to_owned(),
         name: forge.name().to_owned(),
         program: forge.program().map(str::to_owned),
@@ -65,33 +64,42 @@ pub async fn forge_status(forge: Forge) -> orbyn_contracts::ForgeStatus {
         accounts: Vec::new(),
         viewer: None,
         problem: None,
-    };
+    }
+}
+
+/// What the CLI says about itself, without touching a token.
+pub async fn forge_status(forge: Forge) -> orbyn_contracts::ForgeStatus {
+    let cwd = std::env::temp_dir();
+    let mut status = initial_status(forge);
     let Some(program) = forge.program() else {
         status.problem =
             Some("Bitbucket has no command line tool, and Orbyn holds no forge tokens.".into());
         return status;
     };
     if resolve(program).is_none() {
-        status.problem = Some(format!("Install {program} and sign in to it to use this."));
+        status.problem = Some(if forge == Forge::Forgejo {
+            "Install gt 2 or later and sign in with gt auth login. For basic use, install tea."
+                .into()
+        } else {
+            format!("Install {program} and sign in to it to use this.")
+        });
         return status;
     }
     status.installed = true;
-    let version_flag: &[&str] = if forge == Forge::Azure {
-        &["version", "--output", "json"]
-    } else {
-        &["--version"]
-    };
-    if let Ok(output) = spawn(forge, &cwd, version_flag, None).await {
+    if forge == Forge::Azure {
+        azure_status(&cwd, &mut status).await;
+        return status;
+    }
+    if let Ok(output) = spawn(forge, &cwd, &["--version"], None).await
+        && output.success
+    {
         status.version = output.stdout.lines().next().map(str::to_owned);
     }
-    let auth: &[&str] = match forge {
-        Forge::GitHub => &["auth", "status"],
-        Forge::GitLab => &["auth", "status"],
-        Forge::Azure => &["account", "show", "--output", "json"],
-        Forge::Forgejo => &["login", "list", "--output", "json"],
-        Forge::Bitbucket => return status,
-    };
-    if let Ok(output) = spawn(forge, &cwd, auth, None).await {
+    if forge == Forge::Forgejo {
+        forgejo_status(&cwd, &mut status).await;
+        return status;
+    }
+    if let Ok(output) = spawn(forge, &cwd, &["auth", "status"], None).await {
         status.signed_in = output.success;
         status.accounts = auth_accounts(&format!("{}\n{}", output.stdout, output.stderr));
         if output.success {
@@ -101,10 +109,114 @@ pub async fn forge_status(forge: Forge) -> orbyn_contracts::ForgeStatus {
     status
 }
 
+/// Global readiness describes the CLI only. The per-repository viewer is
+/// resolved separately, since an organization can use a different identity.
+async fn azure_status(cwd: &Path, status: &mut orbyn_contracts::ForgeStatus) {
+    let Ok(version) = call_json(Forge::Azure, cwd, &["version", "--output", "json"]).await else {
+        status.problem = Some("Check the Azure CLI installation with az version.".into());
+        return;
+    };
+    status.version = version["azure-cli"].as_str().map(str::to_owned);
+    if version["extensions"]["azure-devops"]
+        .as_str()
+        .is_none_or(str::is_empty)
+    {
+        status.problem = Some(
+            "Install the Azure DevOps extension with az extension add --name azure-devops.".into(),
+        );
+        return;
+    }
+    let account = call_json(
+        Forge::Azure,
+        cwd,
+        &[
+            "account",
+            "show",
+            "--query",
+            "user.name",
+            "--output",
+            "json",
+        ],
+    )
+    .await
+    .ok();
+    if let Some(name) = account
+        .as_ref()
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
+        status.accounts.push(name.to_owned());
+        status.signed_in = true;
+    } else {
+        status.problem = Some("No active Azure CLI account. Sign in with az login or check your organization’s az devops login.".into());
+    }
+}
+
+async fn forgejo_status(cwd: &Path, status: &mut orbyn_contracts::ForgeStatus) {
+    let gt = status.program.as_deref() == Some("gt");
+    if gt && !status.version.as_deref().is_some_and(gt_version_supported) {
+        status.problem = Some("Install Gitea CLI (gt 2 or later) for Forgejo API access.".into());
+        return;
+    }
+    let args: &[&str] = if gt {
+        &[
+            "auth",
+            "status",
+            "--json",
+            "host,user,active,credential_available",
+        ]
+    } else {
+        &["login", "list", "--output", "json"]
+    };
+    let rows = call_json(Forge::Forgejo, cwd, args).await.ok();
+    status.accounts = rows
+        .as_ref()
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|row| {
+            if gt {
+                if row["active"] != true || row["credential_available"] != true {
+                    return None;
+                }
+                let user = row["user"].as_str().filter(|name| !name.is_empty())?;
+                let host = reqwest::Url::parse(row["host"].as_str()?).ok()?;
+                if host.scheme() != "https"
+                    || host.password().is_some()
+                    || !host.username().is_empty()
+                {
+                    return None;
+                }
+                Some(format!(
+                    "{user} @ {}{}",
+                    host.origin().ascii_serialization(),
+                    host.path().trim_end_matches('/')
+                ))
+            } else {
+                row["name"]
+                    .as_str()
+                    .or_else(|| row["Name"].as_str())
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_owned)
+            }
+        })
+        .collect();
+    status.signed_in = !status.accounts.is_empty();
+    if !status.signed_in {
+        status.problem = Some(if gt {
+            "Sign in to the Forgejo instance with gt auth login.".into()
+        } else {
+            "Sign in using tea login or install gt 2 for code review.".into()
+        });
+    }
+}
+
 /// Who the CLI is signed in as, so a watch can skip your own comments.
 pub async fn viewer(forge: Forge, cwd: &Path) -> Option<String> {
     let args: &[&str] = match forge {
         Forge::GitHub | Forge::GitLab => &["api", "user"],
+        Forge::Azure => return super::azure::viewer(cwd).await,
+        Forge::Forgejo if use_gt() => return super::forgejo::viewer(cwd).await,
         _ => return None,
     };
     person(&call_json(forge, cwd, args).await.ok()?)
@@ -244,5 +356,96 @@ mod starred_tests {
         assert!(row.private && !row.archived);
         assert!(row.description.is_none() && row.language.is_none());
         assert_eq!(row.default_branch.as_deref(), Some("main"));
+    }
+}
+
+#[cfg(test)]
+mod readiness_tests {
+    use super::*;
+    use crate::source_control::forge::with_crew_fixture;
+    use std::sync::Arc;
+
+    #[tokio::test]
+    async fn azure_cli_without_the_extension_is_not_ready() {
+        let mut status = initial_status(Forge::Azure);
+        with_crew_fixture(
+            Arc::new(|forge, _, args| {
+                assert_eq!(forge, Forge::Azure);
+                assert_eq!(args, ["version", "--output", "json"]);
+                Ok(r#"{"azure-cli":"2.1","extensions":{}}"#.into())
+            }),
+            azure_status(Path::new("."), &mut status),
+        )
+        .await;
+        assert_eq!(status.version.as_deref(), Some("2.1"));
+        assert!(!status.signed_in);
+        assert!(status.problem.unwrap().contains("azure-devops"));
+    }
+
+    #[tokio::test]
+    async fn azure_reports_the_selected_account_without_assuming_repository_identity() {
+        let mut status = initial_status(Forge::Azure);
+        with_crew_fixture(
+            Arc::new(|_, _, args| match args {
+                ["version", ..] => {
+                    Ok(r#"{"azure-cli":"2.1","extensions":{"azure-devops":"1.0"}}"#.into())
+                }
+                [
+                    "account",
+                    "show",
+                    "--query",
+                    "user.name",
+                    "--output",
+                    "json",
+                ] => Ok(r#""ada""#.into()),
+                _ => panic!("unexpected command {args:?}"),
+            }),
+            azure_status(Path::new("."), &mut status),
+        )
+        .await;
+        assert!(status.signed_in);
+        assert_eq!(status.accounts, ["ada"]);
+        assert_eq!(status.viewer, None);
+    }
+
+    #[tokio::test]
+    async fn a_successful_gt_exit_is_insufficient_without_an_active_credential() {
+        let mut status = initial_status(Forge::Forgejo);
+        status.program = Some("gt".into());
+        status.version = Some("gt version 2.1.0".into());
+        for (reply, available) in [
+            ("[]", false),
+            (
+                r#"[{"host":"https://codeberg.org","user":"ada","active":true,"credential_available":false}]"#,
+                false,
+            ),
+            (
+                r#"[{"host":"https://codeberg.org","user":"ada","active":false,"credential_available":true}]"#,
+                false,
+            ),
+            (
+                r#"[{"host":"https://codeberg.org","user":"ada","active":true,"credential_available":true}]"#,
+                true,
+            ),
+        ] {
+            with_crew_fixture(
+                Arc::new(move |_, _, args| {
+                    assert_eq!(
+                        args,
+                        [
+                            "auth",
+                            "status",
+                            "--json",
+                            "host,user,active,credential_available"
+                        ]
+                    );
+                    Ok(reply.to_owned())
+                }),
+                forgejo_status(Path::new("."), &mut status),
+            )
+            .await;
+            assert_eq!(status.signed_in, available);
+            assert_eq!(status.accounts.len(), usize::from(available));
+        }
     }
 }

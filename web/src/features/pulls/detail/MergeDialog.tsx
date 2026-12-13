@@ -1,3 +1,5 @@
+import { ProviderNotice } from "./ProviderNotice";
+import { allows, PullHost } from "./pullHost";
 import { RefreshCw, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { pullsApi, pullsIn } from "../api";
@@ -35,7 +37,10 @@ export function MergeDialog({
   const repoId = usePullRepo(), api = pullsIn(repoId);
   const [method, setMethod] = useState(initialMethod);
   // The merge menu offers the same two options: they are one state, for this pull request.
-  const { auto, setAuto, deleteBranch, setDeleteBranch } = useMergeOptions(projectId, number);
+  const { auto: savedAuto, setAuto, deleteBranch: savedDelete, setDeleteBranch } = useMergeOptions(projectId, number);
+  const auto = allows(detail, "auto_merge") && savedAuto;
+  const deleteBranch = allows(detail, "delete_after_merge") && savedDelete;
+  const canMerge = allows(detail, "merge");
   // The switch starts from the account setting (unknown shows as off) and, once the person sets it, that choice wins for this merge.
   const credits = useAsync(`pull-credits:${projectId}`, (signal) => pullsApi.creditsSetting(projectId, signal));
   const [chosen, setChosen] = useState<boolean | null>(null);
@@ -72,6 +77,15 @@ export function MergeDialog({
       setBusy(false);
     }
   };
+  if (!canMerge) {
+    return (
+      <Dialog title="Merge pull request" onClose={onClose} footer={<Button onClick={onClose}>Cancel</Button>}>
+        <PullHost.Provider value={detail}>
+          <ProviderNotice message="Open the pull request to merge on the host." />
+        </PullHost.Provider>
+      </Dialog>
+    );
+  }
   if (stale) {
     return (
       // A key, so the dialog opens afresh and focus lands on Reload.
@@ -142,14 +156,14 @@ export function MergeDialog({
           {(props) => <textarea {...props} rows={4} value={body} onChange={(event) => setBody(event.target.value)} />}
         </Field>
       )}
-      <label className="check">
+      {allows(detail, "auto_merge") ? <label className="check">
         <input type="checkbox" checked={auto} onChange={(event) => setAuto(event.target.checked)} />
         <span>Merge when checks pass</span>
-      </label>
-      <label className="check">
+      </label> : null}
+      {allows(detail, "delete_after_merge") ? <label className="check">
         <input type="checkbox" checked={deleteBranch} onChange={(event) => setDeleteBranch(event.target.checked)} />
         <span>Delete the branch</span>
-      </label>
+      </label> : null}
       <label className="check">
         <input type="checkbox" role="switch" aria-describedby="merge-strip-hint" checked={stripping} onChange={(event) => setChosen(event.target.checked)} />
         <span>Remove agent credits</span>

@@ -181,6 +181,8 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["PUT", "/api/settings/secrets/surfaces"],
   // Projects, approvals and questions.
   ["POST", "/api/approvals/{id}/decide"],
+  ["GET", "/api/projects/{id}/forge-access"],
+  ["PUT", "/api/projects/{id}/forge-access"],
   ["POST", "/api/projects/{id}/git/init"],
   ["POST", "/api/projects/{id}/issue-tracker"],
   ["POST", "/api/projects/{id}/publish"],

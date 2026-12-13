@@ -219,7 +219,7 @@ const readingLayout = (width) => ({
   ],
 });
 
-// Pass 612. These are real routes, ordinary Watch stays separate from the observation controls.
+// Pass 613. These are real routes, ordinary Watch stays separate from the observation controls.
 const stepWatchFrame = (state, route = "#/threads/t-done", steps = []) => ({
   route, scenario: `crew-step-watch-${state}`,
   steps: [...(route.startsWith("#/threads/") ? [click("button", "Pull requests", { exact: true })] : []), ...steps],

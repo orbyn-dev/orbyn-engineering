@@ -11,3 +11,4 @@ export { chooseRepo, RepoChooser, repoLabel, usePickedRepo, useRepoChoice, type 
 export { TrustRepo } from "./TrustRepo";
 export { TrustOffer } from "./TrustOffer";
 export { canPickFolder, pickFolder } from "./folder";
+export { usePublishDestination } from "./PublishDestination";

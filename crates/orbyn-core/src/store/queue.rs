@@ -693,8 +693,8 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Viewed-file paths kept for one repository's pull request. `repo_id` is the project's own id
-    /// for its primary repository.
+    /// Viewed-file paths for a pull request. The repository key is the local repository ID
+    /// or a versioned digest binding that ID to a verified provider account and comparison.
     pub fn viewed_files(
         &self,
         project_id: &str,

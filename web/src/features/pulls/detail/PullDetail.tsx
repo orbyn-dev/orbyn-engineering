@@ -1,3 +1,6 @@
+import { usePullChecks, withCurrentChecks } from "./usePullChecks";
+import { allows, hostLink, hostName, PullHost, reviewHead, scopedHost } from "./pullHost";
+import { ProviderNotice } from "./ProviderNotice";
 import { Ellipsis, EllipsisVertical, ExternalLink, GitMerge, MessageSquare, Pencil, X } from "lucide-react";
 import "../pulls.css";
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
@@ -20,10 +23,10 @@ import { usePullReview } from "./usePullReview";
 import { PullCode } from "./PullCode";
 import { PullConversation } from "./PullConversation";
 import { PullGuide } from "./PullGuide";
-import { repoPart, useFileReader, usePullRepo, usePullRepoName, withRepoMergeHint } from "./pullRepo";
+import { repoPart, useFileList, useFileReader, usePullRepo, usePullRepoName, withRepoMergeHint } from "./pullRepo";
 import { pullsApi, pullsIn } from "../api";
 import { checkConnectionNow, useConnectionKind } from "../../../product/state/connection";
-import { forgeName, numberLabel } from "../../../product/pulls/labels";
+import { numberLabel } from "../../../product/pulls/labels";
 import { useVisibleProjects } from "../../../product/state/workspace";
 import { PullsBanner } from "../list/PullStates";
 import { Loading } from "../../../product/ui/states";
@@ -36,7 +39,7 @@ import { ChangeBreakdownCard, LinkedThreadsCard } from "./PullLinkedCards";
 import { fixCheckInThread } from "./fixCheckThread";
 import { ChecksCard, FilesCard, MergeRow, OfflineLine, PullStateBanner, Row } from "./PullDetailBlocks";
 import { approvalWords, baseChangeAllowed, bodyOpensWith, changesNeedYou, conflictWords, mergeGate, ownPull, pageState, requestedByMeHint, reviewAskedOf, reviewWords } from "../model/pullModel";
-import { Checks, Description, People } from "./PullSummaryCards";
+import { Checks, Description, PullPeople } from "./PullSummaryCards";
 import { Timeline, TimelineList, type TimelineRead, useTimelineEvents } from "./PullTimeline";
 import { Stack } from "./PullStack";
 import { BaseBranch, PAGE_LABELS, pullDetailError, pullDetailLoading, PullPageHead, TAB_LABELS, TitleForm, pullMenuItems, type Tab } from "./PullDetailParts";
@@ -68,8 +71,9 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
   const detail = useAsync(`pull:${projectId}${repoPart(repoId)}:${number}`, (signal, how) => api.detail(projectId, number, signal, how.background ? undefined : { priority: "foreground" }, how.force), { keep: true, refreshOn: changed });
   const page = layout === "page";
   const head = detail.data?.head_sha ?? detail.data?.pull.updated_at ?? "";
-  const fileList = useAsync(`pull-files:${projectId}${repoPart(repoId)}:${number}:${page}:${head}`, useFileReader(projectId, number, head), { enabled: page && !!detail.data, fresh: true, refreshOn: changed });
-  const checkList = useAsync(`pull-checklist:${projectId}${repoPart(repoId)}:${number}:${page}`, (signal) => (page ? api.checks(projectId, number, signal) : Promise.resolve([])), { refreshOn: changed });
+  const fileList = useFileList(`pull-files:${projectId}${repoPart(repoId)}:${number}:${page}:${head}`, useFileReader(projectId, number, head, reviewHead(detail.data)), { enabled: page && !!detail.data, fresh: true, refreshOn: changed });
+  const scoped = scopedHost(detail.data);
+  const checkList = usePullChecks(projectId, number, !!detail.data && (page || scoped), detail.reloadNow, scoped ? detail.data?.head_sha ?? "" : undefined);
   const revision = detail.data?.pull.updated_at ?? null;
   const extras = useAsync(`pull-extras:${projectId}${repoPart(repoId)}:${number}:${page}:${detail.data ? "loaded" : "pending"}:${revision}`, (signal, how) =>
     page && detail.data ? api.details({ pulls: [{ project_id: projectId, number, updated_at: revision }], fresh: how.force }, signal) : Promise.resolve({ details: [], paused: [] }),
@@ -81,7 +85,7 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
   const projects = useVisibleProjects();
   const [confirm, setConfirm] = useState<"close" | "delete_branch" | null>(null);
   // The merge menu and the merge dialog offer the same two options: one state, for this pull request.
-  const { auto, setAuto, deleteBranch: deleteAfter, setDeleteBranch: setDeleteAfter } = useMergeOptions(projectId, number);
+  const { auto: savedAuto, setAuto, deleteBranch: deleteAfter, setDeleteBranch: setDeleteAfter } = useMergeOptions(projectId, number);
   const [mergeMenu, setMergeMenu] = useState<{ x: number; y: number } | null>(null);
   const loadedAt = useMemo(() => (detail.data ? Date.now() : null), [detail.data]);
   // The pull request's Crew run: the Run tab and the header's marker are the run link read's one answer.
@@ -111,7 +115,7 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
   }, [tab]);
   const activity = useTimelineEvents(projectId, number, activityWanted);
   const { review, reviewNotice, reviewing, setReviewing, requested, card } = usePullReview(
-    detail.data, detail.reloadNow, page ? [checkList.reloadNow, fileList.reloadNow] : [],
+    detail.data, detail.reloadNow, page ? [checkList.reload, fileList.reloadNow] : [],
     () => { void detail.reload(); void extras.reloadNow(); },
     () => activityWanted ? void activity.reloadNow() : setActivityWanted(true),
   );
@@ -123,7 +127,7 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
     return () => setPageLabel(null);
   }, [layout, shownTitle, setPageLabel]);
 
-  const forge = forgeName(detail.data?.pull.url);
+  const forge = hostName(detail.data);
   const projectName = projects?.find((project) => project.id === projectId)?.name ?? "";
   const subTitle = repoName ?? projectName;
   const signedOut = forges.status === "ready" && forges.data.some((one) => one.installed) && !forges.data.some((one) => one.signed_in);
@@ -137,7 +141,16 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
     void extras.reloadNow();
   } });
   const current = detail.data as PullRequestDetail;
-  const { pull, mergeable, additions, deletions, changed_files: files } = current;
+  const { mergeable, additions, deletions, changed_files: files } = current;
+  const pull = scoped ? withCurrentChecks(current.pull, checkList.data) : current.pull;
+  const link = hostLink(current);
+  const auto = allows(current, "auto_merge") && savedAuto;
+  const canMerge = allows(current, "merge");
+  const waitingForChecks = scoped && checkList.status !== "ready";
+  const failedCheck = checkList.data?.find((check) => check.state === "fail" && check.blocking !== false);
+  const offline = connection === "offline";
+  const gate = waitingForChecks ? { enabled: false, hint: checkList.error ? "Check the pull request before merging." : "Loading checks…" }
+    : mergeGate(pull, mergeable, { offline, auto, forge: forgeLabel });
   const open = pull.state === "open";
   const run = async (work: Promise<unknown>, done: string, onFailure?: (failure: unknown) => boolean) => {
     try {
@@ -220,24 +233,7 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
       {TAB_LABELS[entry]}
     </button>
   ));
-  const reviewers = (
-    <People
-      title="Reviewers"
-      chosen={current.reviewers}
-      refreshTopic={`pull-people:${projectId}`}
-      load={(signal) => api.reviewerCandidates(projectId, signal)}
-      save={(add, remove) => api.setReviewers(projectId, number, add, remove).then(detail.reload)}
-    />
-  );
-  const labels = (
-    <People
-      title="Labels"
-      chosen={pull.labels}
-      refreshTopic={`pull-people:${projectId}`}
-      load={(signal) => api.labelCandidates(projectId, signal)}
-      save={(add, remove) => api.setLabels(projectId, number, add, remove).then(detail.reload)}
-    />
-  );
+  const people = <PullPeople projectId={projectId} current={current} reload={detail.reload} />;
   const description = <Description detail={current} projectId={projectId} onSave={(body) => update({ body }, "Description saved")} />;
   const other =
     tab === "guide" ? (
@@ -245,7 +241,7 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
     ) : tab === "timeline" ? (
       <Timeline projectId={projectId} number={number} />
     ) : (
-      <PullCode review={review} projectId={projectId} number={number} headBranch={pull.head} head={head} expected={files} onReviewed={detail.reload} />
+      <PullCode review={review} projectId={projectId} number={number} headBranch={pull.head} head={head} expected={files} onReviewed={detail.reload} onStale={detail.reloadNow} />
     );
   const dialogs = (
     <>
@@ -290,7 +286,7 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
 
   if (!page) {
     return (
-      <article className="pull-detail" aria-label={pull.title}>
+      <PullHost.Provider value={current}><article className="pull-detail" aria-label={pull.title}>
         <header className="pull-detail-head">
           <div>
             {editing !== null ? (
@@ -314,9 +310,9 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
           </div>
           <span className="pull-detail-actions">
             {moreActions}
-            <a className="icon-btn" href={pull.url} target="_blank" rel="noreferrer" aria-label="Open on the forge">
+            {link ? <a className="icon-btn" href={link} target="_blank" rel="noreferrer" aria-label="Open on the forge">
               <ExternalLink size={14} aria-hidden />
-            </a>
+            </a> : null}
             {onClose ? (
               <IconButton label="Close pull request" onClick={onClose}>
                 <X size={14} aria-hidden />
@@ -333,9 +329,8 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
           {tab === "summary" ? (
             <>
               {description}
-              {reviewers}
-              {labels}
-              <Checks projectId={projectId} number={number} pull={pull} />
+              {people}
+              <Checks shared={scoped ? checkList : undefined} projectId={projectId} number={number} pull={pull} />
               <PullConversation review={review} projectId={projectId} number={number} />
             </>
           ) : (
@@ -355,7 +350,7 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
                 small
                 tone="primary"
                 icon={<GitMerge size={14} aria-hidden />}
-                disabled={mergeable === "conflicting"}
+                disabled={!canMerge || (scoped ? !gate.enabled : mergeable === "conflicting")}
                 onClick={openMerge}
               >
                 Merge
@@ -368,18 +363,15 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
           ) : null}
         </footer>
         {dialogs}
-      </article>
+      </article></PullHost.Provider>
     );
   }
 
-  const offline = connection === "offline";
   const viewers = (forges.data ?? []).flatMap((one) => (one.signed_in && one.viewer ? [one.viewer] : []));
   const mine = extras.data?.details.find((row) => row.project_id === projectId && row.number === number && (row.repo_id ?? undefined) === (repoId && repoId !== projectId ? repoId : undefined));
   const reviewAsked = reviewAskedOf(mine, viewers);
   const own = ownPull(pull, viewers);
   const state = pageState(pull, mergeable, reviewAsked);
-  const failedCheck = (checkList.data ?? []).find((check) => check.state === "fail");
-  const gate = mergeGate(pull, mergeable, { offline, auto, forge: forgeLabel });
   // A known zero cannot sit beside an approved state, so it reads as unknown.
   const approvals = mine?.approval_count ? mine.approval_count : undefined;
   const mergeHint = state === "approved" && approvals !== undefined && gate.hint === "No conflicts"
@@ -389,10 +381,12 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
   const mineAsked = requested !== null || mine?.viewer_review_state === "changes_requested";
   const askedHint = requestedByMeHint(gate.hint, mineAsked) ?? mergeHint;
   const submitReview = () => {
-    if (review.head) void run(api.review(projectId, number, "approve", "", [], undefined, review.head), "Approved", review.reject);
+    const expectedHead = review.head ?? reviewHead(current);
+    if (!expectedHead) return;
+    void run(pullsIn(repoId, expectedHead).review(projectId, number, "approve", "", [], undefined, expectedHead), "Approved", review.reject);
   };
-  const forgeLink = (
-    <a className="btn btn-secondary btn-small pull-forge" href={pull.url} target="_blank" rel="noreferrer" aria-disabled={offline || undefined} tabIndex={offline ? -1 : undefined} onClick={(event) => offline && event.preventDefault()}>
+  const forgeLink = link && (
+    <a className="btn btn-secondary btn-small pull-forge" href={link} target="_blank" rel="noreferrer" aria-disabled={offline || undefined} tabIndex={offline ? -1 : undefined} onClick={(event) => offline && event.preventDefault()}>
       Open on {forge === "The host" ? "the forge" : forge}
     </a>
   );
@@ -401,7 +395,7 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
     // What the tab lists: comments, reviews and commits alike. Until it has loaded, the comments alone.
     timeline: activity.data ? activity.data.length : mine?.comment_count,
     code: files === null ? undefined : Number(files),
-    checks: pull.checks?.total,
+    checks: scoped ? checkList.data?.length : pull.checks?.total,
   };
   const pageTabs = pageOrder.map((entry) => (
     <button
@@ -449,6 +443,7 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
           </>
         }
       />
+      <PullHost.Provider value={current}>
       {offline ? (
         <OfflineLine
           ago={agoWords(loadedAt ?? Date.now(), Date.now())}
@@ -492,7 +487,7 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
               {tab === "guide" ? (
                 <PullGuide projectId={projectId} number={number} headSha={current.head_sha} />
               ) : tab === "code" ? (
-                <PullCode review={review} projectId={projectId} number={number} headBranch={pull.head} head={head} expected={files} shared={fileList} onReviewed={detail.reload} />
+                <PullCode review={review} projectId={projectId} number={number} headBranch={pull.head} head={head} expected={files} shared={fileList} onReviewed={detail.reload} onStale={detail.reloadNow} />
               ) : tab === "timeline" ? (
                 <>
                   <PullConversation review={review} projectId={projectId} number={number} />
@@ -503,7 +498,7 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
               ) : tab === "run" ? (
                 <Loading label="Opening the run page" />
               ) : (
-                <Checks projectId={projectId} number={number} pull={pull} />
+                <Checks shared={scoped ? checkList : undefined} projectId={projectId} number={number} pull={pull} />
               )}
             </div>
             <div className="pull-side">{sideColumn()}</div>
@@ -518,13 +513,14 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
               {page && !repoId ? <ProofFromCrewCard taskId={runTask} runResolved={runResolved} currentHead={current.head_sha} onOpenRun={() => setTab("run")} /> : null}
               {requested !== null ? <RequestedChangesEntry note={requested} /> : null}
               <ChangeBreakdownCard projectId={projectId} number={number} />
-              <FilesCard files={fileList.data ?? []} additions={additions === null ? null : Number(additions)} deletions={deletions === null ? null : Number(deletions)} />
+              {scoped && fileList.error ? <ProviderNotice section="Files" error={fileList.error} retry={fileList.error.code === "pull_head_changed" ? detail.reloadNow : fileList.reloadNow} /> : <FilesCard files={fileList.data ?? []} additions={additions === null ? null : Number(additions)} deletions={deletions === null ? null : Number(deletions)} />}
             </div>
             <div className="pull-side">{sideColumn()}</div>
           </div>
         )}
       </div>
       {dialogs}
+      </PullHost.Provider>
     </article>
   );
 
@@ -547,7 +543,12 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
           <Row name="Conflicts">{conflictWords(mergeable)}</Row>
         </div>
         <LinkedThreadsCard projectId={projectId} number={number} />
-        <ChecksCard pull={pull} checks={checkList.data} collapsed={reviewing} />
+        {scoped && checkList.error ? (
+          tab === "checks" ? null : <ProviderNotice section="Checks" error={checkList.error} retry={checkList.reload} />
+        ) : scoped && !checkList.data?.length ? (
+          <div className="pull-card"><Row name="Checks">{waitingForChecks ? "Loading…" : "No checks"}</Row></div>
+        ) : <ChecksCard pull={pull} checks={checkList.data} collapsed={reviewing} />}
+        {!canMerge && open ? <ProviderNotice message="Open the pull request to merge on the host." /> : null}
         <MergeRow
           method={method}
           onMethod={setMergeMethod}
@@ -565,7 +566,7 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
           menu={mergeMenu}
           onMenu={setMergeMenu}
           onMerge={openMerge}
-          hidden={pull.state === "merged"}
+          hidden={!canMerge || pull.state === "merged"}
           dim={reviewing}
         />
         {reviewing ? (
@@ -579,8 +580,7 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
             {...card}
           />
         ) : null}
-        {reviewers}
-        {labels}
+        {people}
       </>
     );
   }

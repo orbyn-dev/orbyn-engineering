@@ -89,6 +89,7 @@ export const SETTINGS: readonly SettingSearchItem[] = [
   {"id": "worktrees-branch-name-instructions", "title": "Branch name instructions", "section": "worktrees"},
   {"id": "source-control-coauthor-attribution", "title": "Co-authored attribution", "section": "source-control", "keywords": "co-author co-authored-by attribution trailer credits commit pull request issue"},
   {"id": "source-control-automatic-pull", "title": "Automatically pull", "section": "source-control"},
+  {"id": "source-control-repository-access", "title": "Repository access", "section": "source-control", "keywords": "check host Azure DevOps Forgejo automatic detection"},
   {"id": "source-control-writing-style", "title": "Writing style", "section": "source-control"},
   {"id": "labs-multiline-rows", "title": "Multiline rows", "section": "labs"},
   {"id": "labs-context-window-indicator", "title": "Context window indicator", "section": "labs"},

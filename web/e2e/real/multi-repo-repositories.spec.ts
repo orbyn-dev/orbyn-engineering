@@ -240,7 +240,7 @@ test("Set up Git runs git init on a trusted folder that has none", async ({ page
   expect(existsSync(join(plainFolder, "notes.md"))).toBe(true);
 });
 
-test("Publish answers 422 unsupported: the page shows Planned, not success and not an error", async ({ page }) => {
+test("Publish requires an explicit Azure or Forgejo destination and cannot fall back to a primary host", async ({ page }) => {
   // A trusted repository with no remote is what offers Publish; created here so the test does not depend on the first one.
   const published = await service.api<RepoRow>("POST", `/api/projects/${projectId}/repos/create`, { name: "publish-me" });
   expect([published.trusted, published.has_remote]).toEqual([true, false]);
@@ -250,31 +250,34 @@ test("Publish answers 422 unsupported: the page shows Planned, not success and n
   const target = row(page, "publish-me");
   await expect(target).toBeVisible();
 
-  // Step 1 is the page's own provider choice; only GitHub is ready.
+  // A linked folder must not default to GitHub or send a request without an explicit host.
   await target.getByRole("button", { name: "Actions for publish-me" }).click();
-  await page.getByRole("menuitem", { name: "Publish to GitHub…" }).click();
+  await page.getByRole("menuitem", { name: "Publish repository…" }).click();
   const dialog = page.getByRole("dialog", { name: "Publish repository" });
   await expect(dialog).toContainText("Step 1 of 3 · Provider");
-  await dialog.getByRole("radio", { name: /GitHub/ }).click();
+  for (const name of [/GitHub/, /GitLab/]) await expect(dialog.getByRole("radio", { name })).toBeDisabled();
+  await expect(dialog.getByRole("button", { name: "Next" })).toBeDisabled();
+  await dialog.getByRole("radio", { name: /Azure DevOps/ }).click();
   await dialog.getByRole("button", { name: "Next" }).click();
   await expect(dialog).toContainText("Step 2 of 3 · Repository");
-  await expect(dialog.getByRole("textbox", { name: "Repository" })).toHaveValue("orbyn-dev/publish-me");
-  await dialog.getByRole("button", { name: "Publish", exact: true }).click();
-
-  // The service's 422 unsupported is shown as the Planned state with its own words: no step 3, no success, no alert.
-  await expect(dialog.getByText("Planned", { exact: true })).toBeVisible();
-  await expect(dialog.getByText("Publishing a repository arrives in a later update.")).toBeVisible();
-  await expect(dialog.getByText("Step 2 of 3 · Repository")).toBeVisible();
-  await expect(dialog.getByText("Repository published")).toHaveCount(0);
-  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await expect(dialog.getByLabel("Organization URL")).toHaveValue("");
+  await expect(dialog.getByLabel("Repository name")).toHaveValue("publish-me");
+  await expect(dialog.getByRole("checkbox", { name: "Allow publishing to a public project" })).not.toBeChecked();
   await expect(dialog.getByRole("button", { name: "Publish", exact: true })).toBeDisabled();
+  await dialog.getByRole("button", { name: "Back" }).click();
+  await dialog.getByRole("radio", { name: /Forgejo/ }).click();
+  await dialog.getByRole("button", { name: "Next" }).click();
+  await expect(dialog.getByLabel("Host URL")).toHaveValue("");
+  await expect(dialog.getByRole("checkbox", { name: "Private" })).toBeChecked();
+  await expect(dialog.getByRole("button", { name: "Publish", exact: true })).toBeDisabled();
+  await expect(dialog.getByText("Repository published")).toHaveCount(0);
 
-  // The service state: the route itself refuses as unsupported and says the same words.
   const refused = await service
-    .api("POST", `/api/projects/${projectId}/repos/${published.id}/publish`, { name: "orbyn-dev/publish-me", visibility: "private" })
+    .api("POST", `/api/projects/${projectId}/repos/${published.id}/publish`, { name: "publish-me", private: true, expected_branch: published.branch })
     .catch((error: unknown) => String(error));
   expect(refused).toContain("422");
-  expect(refused).toContain("Publishing a repository arrives in a later update.");
+  expect(refused).toContain("Choose Azure DevOps or Forgejo");
+  expect((await rowNamed("publish-me"))?.has_remote).toBe(false);
   expect((await rowNamed("publish-me"))?.trusted).toBe(true);
 });
 

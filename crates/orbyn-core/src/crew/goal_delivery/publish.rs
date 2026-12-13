@@ -6,7 +6,7 @@ use super::{
 use crate::crew::{MergeOutcome, MergeTarget};
 use crate::source_control::forge::{
     self,
-    crew::{CrewRepository, crew_find_pull, crew_pull},
+    crew::{CrewRepository, crew_pull, goals},
 };
 use crate::store::ForgePhase;
 use crate::util::unix_now;
@@ -24,11 +24,11 @@ impl Destination {
         if source == self.target {
             return Err(invalid("A draft must not target its own branch."));
         }
-        let pull = match crew_find_pull(&self.repo, &self.root, &source, &self.target).await? {
+        let pull = match goals::find(&self.repo, &self.root, &source, &self.target).await? {
             Some(number) => number,
             None => {
                 let remote = text(&git(&self.root, &["remote", "get-url", "origin"]).await?);
-                if CrewRepository::from_remote(&remote)? != self.repo {
+                if goals::repository(self.repo.forge, &self.root, &remote).await? != self.repo {
                     return Err(invalid("The publication origin changed."));
                 }
                 let reference = format!("refs/heads/{source}");
@@ -45,6 +45,7 @@ impl Destination {
                         "The goal branch already exists. Reconcile its PR before retrying.",
                     ));
                 }
+                forge::publish::check_destination(&self.root, &remote).await?;
                 grant.check().await?;
                 git(
                     &self.root,
@@ -76,7 +77,7 @@ impl Destination {
                     .ok_or_else(|| invalid("Reconcile the draft on the forge before continuing."))?
             }
         };
-        let receipt = crew_pull(&self.repo, &self.root, pull).await?;
+        let receipt = goals::receipt(&self.repo, &self.root, pull).await?;
         if receipt.source != source {
             return Err(invalid("The forge returned a different source branch."));
         }
@@ -215,7 +216,7 @@ impl Core {
             ));
         }
         let dest = Destination {
-            repo: CrewRepository::from_remote(&intent.remote)?,
+            repo: CrewRepository::for_checkout(&target.repo, &intent.remote).await?,
             root: target.repo.clone(),
             target: target.branch.clone(),
         };

@@ -123,7 +123,7 @@ export type Scenario =
   | "codemode"
   /** Crew inbox questions: "crew-inbox-question" is the Inbox's two question rows, one with its lead thread and one without; every other source is empty. */
   | "crew-inbox-question"
-  /** Pass 612 · read-only check evidence.
+  /** Pass 613 · read-only check evidence.
    * "crew-step-watch-setup", "crew-step-watch-checks-only", "crew-step-watch-conflict", "crew-step-watch-error"
    * "crew-step-watch-waiting", "crew-step-watch-pending", "crew-step-watch-paused", "crew-step-watch-failed"
    * "crew-step-watch-blocked", "crew-step-watch-assigned"

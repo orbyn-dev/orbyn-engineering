@@ -193,6 +193,14 @@ pub struct PullDetailsResponse {
 
 wire! {
 pub struct PullRequestDetail {
+    /// Source control host. Omitted for clients using the original provider defaults.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub forge: Option<String>,
+    /// Adapter actions for this connection. The host still enforces permissions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub capabilities: Option<Vec<String>>,
     pub pull: PullRequest,
     pub body: String,
     /// The forge's own records, which differ by forge.
@@ -222,6 +230,20 @@ pub struct PullRequestDetail {
 
 wire! {
 pub struct PullCheck {
+    /// False only for explicitly advisory evidence, including optional Azure policies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub blocking: Option<bool>,
+    /// Opaque identity for a verified CI action. Display the original check name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub action_selector: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub can_view_log: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub can_rerun: Option<bool>,
     pub name: String,
     /// `pass`, `fail`, `pending`, `skipped` or `neutral`.
     pub state: String,
@@ -272,12 +294,16 @@ pub struct PullFile {
     pub patch: Option<String>,
     /// Marked viewed. On a GitHub pull request this is GitHub's own `viewerViewedState` for the
     /// file; on a forge without viewed files, or while GitHub cannot be asked, it is this
-    /// service's mark, kept per project.
+    /// service's mark. Azure and gt Forgejo marks belong to a verified viewer and revision.
     pub viewed: bool,
     /// The mark is GitHub's own. False when this service keeps the mark itself: on a forge with no
     /// viewed files, while GitHub's state cannot be read, or when GitHub did not save a mark the
     /// person made here (the mark is then still shown, never dropped).
     pub viewed_synced: bool,
+    /// Opaque viewer and revision identity. Echo it unchanged when marking this file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub viewed_scope: Option<String>,
 }
 }
 
@@ -327,6 +353,10 @@ pub struct PullCandidate {
 
 wire! {
 pub struct AddPullComment {
+    /// Displayed PR head. Required for Azure and Forgejo reviews and inline comments.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub expected_head: Option<String>,
     pub body: String,
     /// With `line`, a comment on that line of the new file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -374,7 +404,7 @@ pub struct ReviewLineComment {
 
 wire! {
 pub struct SubmitReview {
-    /// Head commit the person reviewed. Omitted only by legacy callers.
+    /// Displayed PR head. Required for Azure and Forgejo reviews and inline comments.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub expected_head: Option<String>,
@@ -445,6 +475,14 @@ wire! {
 pub struct SetFilesViewed {
     pub paths: Vec<String>,
     pub viewed: bool,
+    /// Displayed PR head. Required for Azure and gt Forgejo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub expected_head: Option<String>,
+    /// Echo the scope returned by the files read for Azure and gt Forgejo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub viewed_scope: Option<String>,
 }
 }
 
@@ -610,6 +648,35 @@ pub struct AskedAboutStop {
 }
 
 wire! {
+/// An explicit repository check. Read access never implies write permission.
+pub struct RepositoryForgeAccess {
+    pub forge: String,
+    /// HTTPS instance or organization URL, without Git credentials.
+    pub host: String,
+    pub repository: String,
+    /// The verified repository viewer, when available.
+    pub account: Option<String>,
+    pub readable: bool,
+    pub problem: Option<String>,
+    /// `auto` or `forgejo`.
+    pub mapping: String,
+    pub can_map: bool,
+    /// Opaque identity of the checked origin. Send back unchanged when mapping.
+    pub origin_id: String,
+}
+}
+
+wire! {
+#[serde(deny_unknown_fields)]
+pub struct SetRepositoryForge {
+    /// `auto` removes the local override. `forgejo` pins this origin to Forgejo.
+    /// A matching gt account is required to access this origin. The mapping can be saved before sign-in.
+    pub mapping: String,
+    pub origin_id: String,
+}
+}
+
+wire! {
 pub struct ForgeStatus {
     /// `github`, `gitlab`, `azure`, `forgejo` or `bitbucket`.
     pub id: String,
@@ -653,9 +720,8 @@ pub struct MergePull {
     #[ts(optional)]
     pub remove_agent_credits: Option<bool>,
     /// The head commit the person saw. The forge refuses the merge if the branch has moved on.
-    /// Only GitHub and GitLab (not a rebase) are fully guarded: the forge itself refuses a moved head.
-    /// For Azure, Forgejo, Bitbucket and a GitLab rebase the service reads the head just before the
-    /// merge and refuses a mismatch, which leaves a small window between that read and the merge.
+    /// Azure and Forgejo via gt send this commit to the host. A GitLab rebase
+    /// relies on a preflight read, leaving a race before the operation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub expected_head: Option<String>,

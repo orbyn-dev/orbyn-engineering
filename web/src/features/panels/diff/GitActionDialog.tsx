@@ -4,7 +4,6 @@ import { api } from "../api";
 import type { GitActionResult, GitPhase, Thread } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useThreadLogs } from "../../../product/state/threadLogs";
-import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Button, Field } from "../../../ui/controls";
 import { Dialog } from "../../../ui/Dialog";
@@ -136,53 +135,4 @@ export function GitActionDialog({ thread, plan, repo, initialTitle = "", onClose
   );
 }
 
-export function PublishDialog({ thread, onClose }: { thread: Thread; onClose(): void }) {
-  const project = useWorkspace((state) => state.projects.data?.find((entry) => entry.id === thread.project_id));
-  const [name, setName] = useState(project?.name ?? "");
-  const [isPrivate, setPrivate] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const pushToast = useUi((state) => state.pushToast);
-  const publish = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      await api.publishProject(thread.project_id, { name, private: isPrivate });
-      pushToast("Published");
-      onClose();
-    } catch (failure) {
-      setError(toFailure(failure).message);
-      setBusy(false);
-    }
-  };
-  return (
-    <Dialog
-      title="Publish repository"
-      onClose={onClose}
-      busy={busy}
-      footer={
-        <>
-          <Button onClick={onClose} disabled={busy}>
-            Cancel
-          </Button>
-          <Button tone="primary" busy={busy} disabled={!name.trim()} onClick={() => void publish()}>
-            Publish
-          </Button>
-        </>
-      }
-    >
-      <Field label="Repository name">
-        {(props) => <input {...props} value={name} onChange={(event) => setName(event.target.value)} />}
-      </Field>
-      <label className="check">
-        <input type="checkbox" checked={isPrivate} onChange={(event) => setPrivate(event.target.checked)} />
-        <span>Private</span>
-      </label>
-      {error ? (
-        <p className="field-error" role="alert">
-          {error}
-        </p>
-      ) : null}
-    </Dialog>
-  );
-}
+export { PublishDialog } from "./PublishDialog";
