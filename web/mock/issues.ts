@@ -14,7 +14,7 @@ import type { Thread } from "../src/api/types.ts";
 import type { IssueActivity } from "../src/generated/IssueActivity.ts";
 import {
   TRACKER_KINDS, TRACKER_NAMES,
-  type CreateIssueInput, type IssueCandidates, type IssueComment, type IssueDetail, type IssueList, type IssueListFailure, type IssueReaction, type IssueReactionCount, type IssueTemplate, type IssueUpdateInput, type IssueState, type IssueQuery, type IssueRef, type IssueSummary, type IssuesApi, type LinkedPullRequest, type IssueTarget, type StartThreadInput, type TrackerKind, type TrackerRow,
+  type CreateIssueInput, type IssueCandidates, type IssueComment, type IssueDetail, type IssueList, type IssueListFailure, type IssueReaction, type IssueReactionCount, type IssueTemplate, type IssueUpdateInput, type IssueState, type IssueQuery, type IssueRef, type IssueSummary, type IssueWatch, type IssuesApi, type LinkedPullRequest, type IssueTarget, type StartThreadInput, type TrackerKind, type TrackerRow,
 } from "../src/features/issues/contract.ts";
 import { applyQuery } from "../src/features/issues/model.ts";
 import { commentProblem, createProblem, updateProblem } from "../src/features/issues/edit.ts";
@@ -95,7 +95,7 @@ export interface IssuesMock extends IssuesApi {
 }
 
 export function createIssuesMock(init: {
-  trackers?: TrackerRow[] | null; issues?: IssueSummary[]; links?: Record<string, IssueRef[]>; delayMs?: number; viewer?: string;
+  trackers?: TrackerRow[] | null; issues?: IssueSummary[]; links?: Record<string, IssueRef[]>; watches?: Record<string, IssueWatch[]>; delayMs?: number; viewer?: string;
   /** Trackers whose issues cannot change state from here: their detail carries `states: []`. */
   fixedState?: TrackerKind[];
   /** A service that has no Issue writes, candidates or sort: those routes answer the 404 a missing route gives. Default: it has them. */
@@ -142,6 +142,7 @@ export function createIssuesMock(init: {
   let trackers = init.trackers === undefined ? trackerFixtures() : init.trackers;
   const issues = init.issues ?? issueFixtures();
   let links: Record<string, IssueRef[]> = init.links ?? (issues[0] ? { "thread-1": [refOf(issues[0])] } : {});
+  let watches: Record<string, IssueWatch[]> = init.watches ?? {};
   const writes: string[] = [];
   const messages: string[] = [];
   const creates: CreateIssueInput[] = [];
@@ -259,6 +260,41 @@ export function createIssuesMock(init: {
       writes.push(`unlink:${threadId}:${ref.key}`);
       await wait();
       links = { ...links, [threadId]: (links[threadId] ?? []).filter((entry) => !same(entry, ref)) };
+      watches = { ...watches, [threadId]: (watches[threadId] ?? []).filter((entry) => !same(entry, ref)) };
+    },
+    listIssueWatches: async (threadId) => {
+      await wait();
+      return [...(watches[threadId] ?? [])];
+    },
+    watchIssue: async (threadId, ref) => {
+      writes.push(`watch:${threadId}:${ref.key}`);
+      await wait();
+      const held = watches[threadId] ?? [];
+      if (!held.some((entry) => same(entry, ref))) {
+        watches = {
+          ...watches,
+          [threadId]: [
+            ...held,
+            {
+              thread_id: threadId,
+              tracker: ref.tracker,
+              scope: ref.scope,
+              key: ref.key,
+              last_state: null,
+              last_comment_count: 0,
+              last_checked_at: null,
+              failures: 0,
+              comment_wakes: 0,
+              created_at: new Date().toISOString(),
+            },
+          ],
+        };
+      }
+    },
+    unwatchIssue: async (threadId, ref) => {
+      writes.push(`unwatch:${threadId}:${ref.key}`);
+      await wait();
+      watches = { ...watches, [threadId]: (watches[threadId] ?? []).filter((entry) => !same(entry, ref)) };
     },
     offers: async () => { await wait(); return edits; },
     candidates: async (ref) => {

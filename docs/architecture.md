@@ -2959,7 +2959,7 @@ no approval. An unverified result conveys no merge authority.
 project into Futures. The service owns the opt-in, previews, runs, cancellation,
 decisions and deletion under `/api/crew/projects/{id}/futures`. Reads are local
 and writes require a person. The project starts disabled. Disabling cancels
-proposed and running work while preserving the local history. Migration 118
+proposed and running work while preserving the local history. Migration 119
 adds a settings row and at most 100 experiment records per project. A person
 can delete a stopped record. Restart marks interrupted runs inconclusive.
 

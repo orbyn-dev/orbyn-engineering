@@ -125,6 +125,7 @@ pub use device_grants::{DeviceGrant, DeviceGrantFacts};
 mod gate_history;
 mod hub;
 mod installs;
+mod issue_watches;
 mod issues;
 pub(crate) mod project_issue_trackers;
 pub(crate) mod project_repos;
@@ -132,6 +133,7 @@ mod thread_import;
 pub(crate) mod thread_repos;
 #[cfg(test)]
 mod thread_repos_tests;
+pub use issue_watches::{IssueWatchRow, IssueWatchUpdate};
 pub use issues::TrackerConnection;
 pub(crate) use issues::{tracker_of, tracker_text as tracker_name};
 mod migrations;
@@ -1165,7 +1167,8 @@ fn with_run_state(conn: &Connection, mut thread: Thread) -> Result<Thread> {
     }
     if let Some(lifecycle) = thread.lifecycle.as_mut() {
         lifecycle.watching = conn.query_row(
-            "SELECT EXISTS (SELECT 1 FROM pull_watches WHERE thread_id = ?1)",
+            "SELECT EXISTS (SELECT 1 FROM pull_watches WHERE thread_id = ?1)
+                OR EXISTS (SELECT 1 FROM issue_watches WHERE thread_id = ?1)",
             [&thread.id],
             |row| row.get(0),
         )?;
@@ -1409,6 +1412,7 @@ fn tombstone_project(
     }
     for thread in &ids {
         tx.execute("DELETE FROM pull_watches WHERE thread_id = ?1", [thread])?;
+        tx.execute("DELETE FROM issue_watches WHERE thread_id = ?1", [thread])?;
         device_grants::delete_thread_grants(tx, thread)?;
         threads::clear_limit(tx, thread)?;
         tx.execute(

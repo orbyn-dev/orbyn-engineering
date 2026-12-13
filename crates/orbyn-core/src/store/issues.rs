@@ -109,9 +109,14 @@ impl Store {
 
     pub fn delete_issue_link(&self, thread_id: &str, issue: &IssueKey) -> Result<()> {
         self.commit(|tx, _| {
+            let tracker = tracker_text(issue.tracker);
             tx.execute(
                 "DELETE FROM issue_links WHERE thread_id = ?1 AND tracker = ?2 AND scope = ?3 AND key = ?4",
-                params![thread_id, tracker_text(issue.tracker), issue.scope, issue.key],
+                params![thread_id, tracker, issue.scope, issue.key],
+            )?;
+            tx.execute(
+                "DELETE FROM issue_watches WHERE thread_id = ?1 AND tracker = ?2 AND scope = ?3 AND issue_key = ?4",
+                params![thread_id, tracker, issue.scope, issue.key],
             )?;
             Ok(())
         })

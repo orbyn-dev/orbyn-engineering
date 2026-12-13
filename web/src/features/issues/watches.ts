@@ -1,0 +1,119 @@
+import { useCallback, useEffect } from "react";
+import { create } from "zustand";
+import { issuesApi, useApiVersion } from "./api";
+import type { IssueTarget, IssueWatch } from "./contract";
+import { refKey } from "./model";
+
+interface Entry {
+  watches: IssueWatch[];
+  readFrom: number;
+}
+
+interface WatchesStore {
+  byThread: Record<string, Entry>;
+}
+
+const EMPTY: IssueWatch[] = [];
+const useWatches = create<WatchesStore>(() => ({ byThread: {} }));
+const inflight = new Map<string, Promise<void>>();
+const reads = new Map<string, number>();
+
+export function resetIssueWatches(): void {
+  inflight.clear();
+  reads.clear();
+  useWatches.setState({ byThread: {} });
+}
+
+export function loadIssueWatches(threadId: string, version: number, force = false): Promise<void> {
+  const key = `${version}:${threadId}`;
+  if (!force) {
+    const existing = inflight.get(key);
+    if (existing) return existing;
+  }
+  const id = (reads.get(key) ?? 0) + 1;
+  reads.set(key, id);
+  const done = issuesApi().listIssueWatches(threadId).then(
+    (watches) => {
+      if (reads.get(key) !== id) return;
+      useWatches.setState((state) => ({
+        byThread: { ...state.byThread, [threadId]: { watches, readFrom: version } },
+      }));
+    },
+    () => {
+      if (reads.get(key) !== id) return;
+      useWatches.setState((state) => ({
+        byThread: { ...state.byThread, [threadId]: state.byThread[threadId] ?? { watches: [], readFrom: version } },
+      }));
+    },
+  ).finally(() => {
+    if (inflight.get(key) === done) inflight.delete(key);
+  });
+  inflight.set(key, done);
+  return done;
+}
+
+/** A thread's active issue watches, with optimistic watch/unwatch toggle. */
+export function useThreadIssueWatches(threadId: string): {
+  watches: IssueWatch[];
+  isWatching(issue: IssueTarget): boolean;
+  setWatching(issue: IssueTarget, next: boolean): Promise<void>;
+  reload(): Promise<void>;
+} {
+  const version = useApiVersion();
+  const entry = useWatches((state) => state.byThread[threadId]);
+  useEffect(() => {
+    if (!entry || entry.readFrom !== version) void loadIssueWatches(threadId, version);
+  }, [threadId, version, entry]);
+
+  const watches = entry?.readFrom === version ? entry.watches : EMPTY;
+  const isWatching = useCallback(
+    (issue: IssueTarget) => {
+      const target = refKey(issue);
+      return watches.some((watch) => refKey(watch) === target);
+    },
+    [watches],
+  );
+
+  const setWatching = useCallback(
+    async (issue: IssueTarget, next: boolean) => {
+      const prev = useWatches.getState().byThread[threadId];
+      const current = prev?.readFrom === version ? prev.watches : [];
+      const target = refKey(issue);
+      const updated = next
+        ? current.some((watch) => refKey(watch) === target)
+          ? current
+          : [
+              ...current,
+              {
+                thread_id: threadId,
+                tracker: issue.tracker,
+                scope: issue.scope,
+                key: issue.key,
+                last_state: null,
+                last_comment_count: 0,
+                last_checked_at: null,
+                failures: 0,
+                comment_wakes: 0,
+                created_at: new Date().toISOString(),
+              },
+            ]
+        : current.filter((watch) => refKey(watch) !== target);
+      useWatches.setState((state) => ({
+        byThread: { ...state.byThread, [threadId]: { watches: updated, readFrom: version } },
+      }));
+      try {
+        if (next) await issuesApi().watchIssue(threadId, issue);
+        else await issuesApi().unwatchIssue(threadId, issue);
+      } catch (failure) {
+        useWatches.setState((state) => ({
+          byThread: { ...state.byThread, [threadId]: { watches: current, readFrom: version } },
+        }));
+        throw failure;
+      }
+    },
+    [threadId, version],
+  );
+
+  const reload = useCallback(() => loadIssueWatches(threadId, version, true), [threadId, version]);
+  return { watches, isWatching, setWatching, reload };
+}
