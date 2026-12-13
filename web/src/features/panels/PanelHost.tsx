@@ -2,7 +2,7 @@ import { Check, CloudOff, FolderOpen, Maximize2, Minimize2, MoreHorizontal, Refr
 import type { KeyboardEvent, ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { captureFocusReturn } from "../../ui/focusReturn";
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Thread } from "../../api/types";
 import { isBotTab, isDynamicTab, isFileTab, parseBotTab, parseFileTab, useUi, type BuiltinTab, type RightTab } from "../../product/state/ui";
 import { Button, IconButton } from "../../ui/controls";
@@ -24,7 +24,7 @@ import { PanelTabBar } from "./strip/PanelTabBar";
 import { crewViewsItem, deviceLauncherItem } from "./strip/launcher";
 import { moveIndex, useTabDrag } from "./strip/tabDrag";
 import { repoLabel, useThreadRepos } from "../repos";
-import { FLUSH_TABS, LAUNCHER_COMMANDS, NEEDS_NETWORK, PRIMARY_TAB_IDS, RIGHT_TABS, WAITING_LINE, orderChanged, tabOf, tabSlots, visibleTabs } from "./strip/tabs";
+import { FLUSH_TABS, LAUNCHER_COMMANDS, NEEDS_NETWORK, PRIMARY_TAB_IDS, RIGHT_TABS, WAITING_LINE, fileTabFolders, orderChanged, tabOf, tabSlots, visibleTabs } from "./strip/tabs";
 import { PANEL_DEFAULT } from "./strip/panelWidth";
 import { useConnectionKind } from "../../product/state/connection";
 import { useLayoutWidth } from "../../lib/useLayout";
@@ -114,7 +114,10 @@ export function PanelHost({
   // A file of another repository names its repository on its tab and under its title; the thread's repositories are asked only while one is open.
   const hasRepoTab = rowIds.some((id) => { const file = parseFileTab(id); return file?.kind === "thread" && file.repoId !== undefined; });
   const threadRepos = useThreadRepos(thread.id, 0, hasRepoTab).repos;
-  const repoName = (repoId: string): string | undefined => { const found = threadRepos?.find((repo) => repo.repo_id === repoId); return found ? repoLabel(found.name) : undefined; };
+  const repoName = useCallback((repoId: string): string | undefined => {
+    const found = threadRepos?.find((repo) => repo.repo_id === repoId);
+    return found ? repoLabel(found.name) : undefined;
+  }, [threadRepos]);
   // The line beside the open file's name: the worktree it is in, and for another project's, which project.
   const target = tab ? parseFileTab(tab) : null;
   // An issue tab has no folder: only a file of another worktree has names to look up.
@@ -181,26 +184,20 @@ export function PanelHost({
   const cwd = useWorkspace((state) => state.threads[thread.id]?.cwd ?? "");
   const sessions = useEditorSessions((state) => state.sessions);
   const sessionFor = (id: RightTab) => (isFileTab(id) ? sessionOfTab(sessions, thread.id, cwd, id) : undefined);
-  // Include the folder only where a basename is ambiguous. Keep the full path available on hover.
-  const fileLabels = new Map<string, number>();
-  for (const id of rowIds) {
-    if (!isFileTab(id)) continue;
-    const { label } = tabOf(id, repoName);
-    fileLabels.set(label, (fileLabels.get(label) ?? 0) + 1);
-  }
+  // Closed file tabs leave the order, so this includes every file folded into More tabs too.
+  const folders = useMemo(() => fileTabFolders(order, repoName), [order, repoName]);
   const tabMeta = (id: RightTab) => {
     const botId = parseBotTab(id);
     const custom = botId !== null ? botTabMeta?.(botId) : null;
     const fallback = tabOf(id, repoName);
     const file = parseFileTab(id);
     const path = file && "path" in file ? file.path : undefined;
-    const separator = path ? Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) : -1;
-    const label = custom?.label ?? (path && (fileLabels.get(fallback.label) ?? 0) > 1
-      ? `${fallback.label} · ${separator < 0 ? "." : path.slice(0, separator)}` : fallback.label);
+    const folder = folders.get(id);
+    const label = custom?.label ?? (folder ? `${folder} · ${fallback.label}` : fallback.label);
     const dirty = isDirty(sessionFor(id));
     const count = id === "devices" && waiting > 0 ? waiting : undefined;
     return {
-      label, title: path, icon: fallback.icon, iconNode: custom?.icon, dirty, waiting: count,
+      label, title: path, hideIcon: Boolean(folder), icon: fallback.icon, iconNode: custom?.icon, dirty, waiting: count,
       ariaLabel: dirty ? `${label}, unsaved changes` : count ? `${label}, ${count} request${count === 1 ? "" : "s"} waiting` : label,
     };
   };
@@ -457,7 +454,7 @@ export function PanelHost({
       />
       {tab !== null && isFileTab(tab) ? (
         <div className="ctx-title">
-          <b title={tabMeta(tab).title}>{tabMeta(tab).label}</b>
+          <b title={tabMeta(tab).title}>{tabOf(tab, repoName).label}</b>
           {subtitle ? <span className="ctx-sub">{subtitle}</span> : null}
           <EditorTitleExtras threadId={thread.id} tabId={tab} onSave={() => { const own = sessionFor(tab); return own ? saveSession(own.key) : undefined; }} />
         </div>

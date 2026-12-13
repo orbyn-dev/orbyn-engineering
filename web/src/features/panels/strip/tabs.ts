@@ -92,6 +92,31 @@ export function tabOf(id: RightTab, repoName?: (repoId: string) => string | unde
   return RIGHT_TABS.find((tab) => tab.id === id) ?? RIGHT_TABS[0]!;
 }
 
+/** Only ambiguous file tabs need a folder. Walk up one parent at a time until their labels differ. */
+export function fileTabFolders(ids: readonly RightTab[], repoName?: (repoId: string) => string | undefined) {
+  const groups = new Map<string, { id: RightTab; parents: string[] }[]>();
+  for (const id of ids) {
+    const file = parseFileTab(id);
+    if (!file || !("path" in file)) continue;
+    const { label } = tabOf(id, repoName);
+    const group = groups.get(label) ?? [];
+    group.push({ id, parents: file.path.split(/[\\/]/).filter(Boolean).slice(0, -1) });
+    groups.set(label, group);
+  }
+  const folders = new Map<RightTab, string>();
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    for (const { id, parents } of group) {
+      let depth = 1;
+      while (depth < parents.length && group.some((other) =>
+        other.id !== id && other.parents.slice(-depth).join("/") === parents.slice(-depth).join("/"),
+      )) depth++;
+      folders.set(id, parents.slice(-depth).join("/") || ".");
+    }
+  }
+  return folders;
+}
+
 /** True when the row is not in its default order: "Reset tab order" shows only then. */
 export const orderChanged = (order: readonly RightTab[]) => defaultOrder(order).some((id, at) => id !== order[at]);
 

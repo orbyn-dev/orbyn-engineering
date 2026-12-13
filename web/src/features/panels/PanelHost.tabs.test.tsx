@@ -887,11 +887,21 @@ describe("tabs that do not fit", () => {
   });
 
   it("distinguishes two open files with the same basename by folder", () => {
-    const files = ["src/index.ts", "tests/index.ts"].map((path) => fileTabId({ kind: "thread", path }));
+    const files = ["src/app/ui/index.ts", "src/app/api/index.ts"].map((path) => fileTabId({ kind: "thread", path }));
     useUi.setState({ panelTabOrder: ["diff", ...files] });
     panel();
-    expect(screen.getByRole("tab", { name: "index.ts · src" })).toHaveAttribute("title", "src/index.ts");
-    expect(screen.getByRole("tab", { name: "index.ts · tests" })).toHaveAttribute("title", "tests/index.ts");
+    expect(screen.getByRole("tab", { name: "ui · index.ts" })).toHaveAttribute("title", "src/app/ui/index.ts");
+    expect(screen.getByRole("tab", { name: "api · index.ts" })).toHaveAttribute("title", "src/app/api/index.ts");
+  });
+
+  it("retains the shortest distinguishing folders and paths when both files are in More tabs", async () => {
+    restore = narrow(320);
+    const files = ["src/app/ui/index.ts", "tests/app/ui/index.ts"].map((path) => fileTabId({ kind: "thread", path }));
+    useUi.setState({ panelTabOrder: ["diff", ...files] });
+    panel();
+    await userEvent.setup().click(screen.getByRole("button", { name: "More tabs" }));
+    expect(screen.getByRole("menuitem", { name: "src/app/ui · index.ts" })).toHaveAttribute("title", "src/app/ui/index.ts");
+    expect(screen.getByRole("menuitem", { name: "tests/app/ui · index.ts" })).toHaveAttribute("title", "tests/app/ui/index.ts");
   });
 
   it("panel-tabs-overflow: folds the last tabs into a ... menu that names them, and keeps the open tab visible", async () => {
