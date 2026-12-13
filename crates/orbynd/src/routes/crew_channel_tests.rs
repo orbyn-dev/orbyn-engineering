@@ -435,32 +435,19 @@ async fn stop_bot_cancels_only_target_bot_and_stop_all_clears_channel_with_perso
     let served = serve(false).await;
     let project = fixtures::add_project(&served.core, &served.dir.to_string_lossy());
     served.core.store.trust_project(&project, "test").unwrap();
-    let thread = served
-        .core
-        .store
-        .create_thread(orbyn_core::store::NewThread {
-            project_id: project.clone(),
-            title: "CoS parent".into(),
-            engine: "codex".into(),
-            model: None,
-            cwd: served.dir.to_string_lossy().into_owned(),
+    let thread = fixtures::thread(
+        &served.core,
+        fixtures::ThreadSeed {
+            project_id: &project,
+            title: "CoS parent",
+            engine: "codex",
+            cwd: &served.dir.to_string_lossy(),
             worktree: None,
-            skill_profile: None,
             parent_thread_id: None,
-            relation: None,
-            scratch: false,
-        })
-        .unwrap();
+        },
+    );
     // Simulate an active parent Chief of Staff run that MUST NOT be cancelled by Stop Bot!
-    let parent_run = served
-        .core
-        .store
-        .admit_run(orbyn_core::store::Admission {
-            thread_id: &thread.id,
-            prompt: "parent task",
-            actor: "test",
-        })
-        .unwrap();
+    let parent_run = fixtures::admit_run(&served.core, &thread.id, "parent task", "test");
 
     let builder = CrewBotConfig {
         id: "builder".into(),
