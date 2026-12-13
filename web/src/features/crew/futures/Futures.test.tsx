@@ -239,6 +239,27 @@ describe("Futures in a Team thread", () => {
     }
   });
 
+  it("respects an inconclusive core verdict and checks the locked rows before confirming restoration", () => {
+    const result = {restored: "dark", expected: "dark", passed: true};
+    const typed = {...result, worker: "localA", locked: {resolved: "light", choice: "dark"}};
+    const patch = {...result, worker: "localB", locked: {choice: "dark", resolved: "light"}};
+    const mismatch = {...patch, locked: {choice: "light", resolved: "light"}};
+    const candidates = [
+      {name: "Confirmed", restoredChoice: true, trials: [typed, patch]},
+      {name: "Inconclusive", restoredChoice: null, trials: [typed, patch]},
+      {name: "Different rows", restoredChoice: null, trials: [typed, mismatch]},
+      {name: "Conflicting verdict", restoredChoice: false, trials: [typed, patch]},
+      {name: "Invalid proof", restoredChoice: true, trials: [typed, mismatch]},
+      {name: "Legacy mismatch", trials: [typed, mismatch]},
+    ];
+    render(<Report record={{...preview, operation: {kind: "rehearse", fixture: "theme"}, report: {candidates}}} />);
+    const table = within(screen.getByRole("table", {name: "Storage designs"}));
+    expect(table.getByRole("row", {name: "Confirmed Dark Dark Yes"})).toBeVisible();
+    for (const candidate of candidates.slice(1)) {
+      expect(table.getByRole("row", {name: `${candidate.name} Dark Dark Unknown`})).toBeVisible();
+    }
+  });
+
   it("shows contradictory requirements, both rehearsal trials and the first offline failure", () => {
     const {rerender} = render(<Report record={{...preview, operation: {kind: "combine", fixture: "theme", behaviors: ["offlineAccess","immediatePolicy"]},
       report: {reason:"Offline conflict", counterexample: {steps:["Disconnect"], requirements:[

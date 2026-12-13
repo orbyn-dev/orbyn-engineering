@@ -68,12 +68,23 @@ function PairReport({ report }: {report: Data}) {
   );
 }
 
-function restoredChoice(trials: Data[]) {
+function restoredChoice(candidate: Data, trials: Data[]) {
   const typed = trials.find((trial) => trial.worker === "localA");
   const patch = trials.find((trial) => trial.worker === "localB");
   if (!typed || !patch || trials.length !== 2 || typed.passed !== patch.passed ||
       typed.restored == null || typed.restored !== patch.restored || typed.expected !== patch.expected) return "Unknown";
   if (typed.expected != null && (typed.restored === typed.expected) !== typed.passed) return "Unknown";
+  // Older reports omitted the verdict and sometimes both snapshots. An explicit
+  // null means the core could not establish agreement, even if both reads match.
+  const hasVerdict = Object.hasOwn(candidate, "restoredChoice");
+  if (hasVerdict && candidate.restoredChoice !== typed.passed) return "Unknown";
+  if (hasVerdict || typed.locked !== undefined || patch.locked !== undefined) {
+    const first = object(typed.locked);
+    const second = object(patch.locked);
+    const keys = Object.keys(first);
+    if (!text(first.resolved) || keys.length !== Object.keys(second).length ||
+        keys.some((key) => first[key] !== second[key])) return "Unknown";
+  }
   return typed.passed === true ? "Yes" : typed.passed === false ? "No" : "Unknown";
 }
 
@@ -88,7 +99,7 @@ function Rehearsal({ report }: { report: Data }) {
         const restored = (id: string) => friendly(trials.find((trial) => trial.worker === id)?.restored);
         return row.excluded === true ? [text(row.name), "Excluded", "Excluded", "Unknown"]
           : [text(row.name), restored("localA"), restored("localB"),
-            restoredChoice(trials)];
+            restoredChoice(row, trials)];
       })} />
     {candidates.map((candidate, index) => <details key={index}>
       <summary>{text(candidate.name)} · model patch</summary>
