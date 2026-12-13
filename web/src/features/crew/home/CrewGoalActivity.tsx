@@ -9,6 +9,7 @@ import { Button, LinkButton } from "../../../ui/controls";
 import { ConfirmDialog } from "../../../ui/Dialog";
 import { controlCrewGoal, getThreadBots, startCrewGoal, subscribeThreadChannel } from "./crewChannelApi";
 import { CrewGoalRows } from "./CrewGoalRows";
+import { CrewGoalSummary } from "./CrewGoalSummary";
 import { goalActivitySummary, goalLabels } from "./goalRows";
 import "./crewGoal.css";
 
@@ -87,6 +88,11 @@ function LiveGoal({ threadId }: { threadId: string }) {
   );
 }
 
+function formatAcceptance(acceptance: string | readonly string[]): string {
+  const parts = typeof acceptance === "string" ? acceptance.split(/\r?\n/) : acceptance;
+  return parts.map((part) => part.trim()).filter(Boolean).join(" · ");
+}
+
 function GoalPanel({ goal, threadId, update, refresh, stale }: {
   goal: CrewGoal;
   threadId: string;
@@ -160,15 +166,16 @@ function GoalPanel({ goal, threadId, update, refresh, stale }: {
           )}
         </div>
       </div>
-      <p><strong>Acceptance</strong> · {goal.plan.acceptance}</p>
+      <p><strong>Acceptance</strong> · {formatAcceptance(goal.plan.acceptance)}</p>
       {activity && <small>{activity}</small>}
-      {goal.summary && <p>{goal.summary}</p>}
+      {goal.summary && goal.plan.steps.length === 0 && goal.attempts.length === 0 && <p>{goal.summary}</p>}
       {planning && <p role="status">The lead is preparing the plan.</p>}
       {goal.state === "plan_failed" && <p role="status">The lead finished without a valid plan. Try again with the same goal or edit it in chat.</p>}
       {goal.state === "exhausted" && <p role="status">A task used all three attempts. Start a new goal with the same requirements or revise them in chat.</p>}
       {retryable && thread?.active_run && <p role="status">Wait for the current turn to finish before trying again.</p>}
       {paused && <p role="status">New assignments are paused. Already assigned work can finish.</p>}
       {error && <p className="field-error" role="alert">{error}</p>}
+      {(goal.plan.steps.length > 0 || goal.attempts.length > 0) && <CrewGoalSummary goal={goal} />}
       {goal.plan.steps.length > 0 && <CrewGoalRows goal={goal} />}
       {confirming && (open || planning) && !remote && (
         <ConfirmDialog
