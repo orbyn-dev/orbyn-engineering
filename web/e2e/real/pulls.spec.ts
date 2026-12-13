@@ -11,6 +11,7 @@ const fixtures: PullFixture[] = [
   {
     number: 1,
     title: "First layer",
+    changedFiles: 2,
     createdAt: "2026-08-01T00:00:00Z",
     body: "Why this exists.",
     headRefName: "feat-one",
@@ -308,16 +309,16 @@ test("the code tab marks files viewed and submits line comments as one review", 
   const article = await openPull(page, "First layer");
   await article.getByRole("tab", { name: /^Files changed/ }).click();
   // src/a.ts was marked viewed on GitHub itself, so its mark is read from there.
-  await expect(article.getByRole("status")).toHaveText("Viewed 1 of 2");
+  await expect(article.getByRole("status")).toHaveText("1 of 2 files viewed");
   await article.getByRole("checkbox", { name: "Viewed src/b.ts" }).click();
-  await expect(article.getByRole("status")).toHaveText("Viewed 2 of 2");
+  await expect(article.getByRole("status")).toHaveText("2 of 2 files viewed");
   await expect.poll(() => service.ghPull(1).viewed).toEqual(["src/a.ts", "src/b.ts"]);
   // The pull request is in the address, so a reload stays on it, back on its Summary tab.
   await page.reload();
   await expect(page).toHaveURL(/#\/pulls\/[^/]+\/1$/);
   await page.getByRole("article", { name: "First layer" }).getByRole("tab", { name: /^Files changed/ }).click();
   const again = page.getByRole("article", { name: "First layer" });
-  await expect(again.getByRole("status")).toHaveText("Viewed 2 of 2");
+  await expect(again.getByRole("status")).toHaveText("2 of 2 files viewed");
 
   // Both rows are marked viewed, so both diffs start folded; open the one to comment on.
   await again.getByText("src/a.ts", { exact: true }).click();
@@ -327,8 +328,9 @@ test("the code tab marks files viewed and submits line comments as one review", 
   await again.getByRole("button", { name: "Add to review" }).click();
   await expect(again.getByRole("heading", { name: "Review, 1 comment" })).toBeVisible();
   await again.getByLabel("Review summary").fill("One thing.");
-  await again.getByRole("button", { name: "Request changes" }).click();
-  await expect.poll(() => service.ghPull(1).submitted).toMatchObject({
+  await again.getByRole("region", { name: "Review", exact: true }).getByRole("button", { name: "Request changes" }).click();
+  await expect.poll(() => service.ghPull(1).submitted).toEqual({
+    commit_id: "aaaaaaa",
     event: "REQUEST_CHANGES",
     body: "One thing.",
     comments: [{ path: "src/a.ts", line: 2, body: "Not this name.", side: "RIGHT" }],
@@ -340,9 +342,9 @@ test("a viewed mark removed here is removed on GitHub too", async ({ page }) => 
   service.ghEdit(1, { viewed: ["src/a.ts", "src/b.ts"] });
   const article = await openPull(page, "First layer");
   await article.getByRole("tab", { name: /^Files changed/ }).click();
-  await expect(article.getByRole("status")).toHaveText("Viewed 2 of 2");
+  await expect(article.getByRole("status")).toHaveText("2 of 2 files viewed");
   await article.getByRole("checkbox", { name: "Viewed src/a.ts" }).click();
-  await expect(article.getByRole("status")).toHaveText("Viewed 1 of 2");
+  await expect(article.getByRole("status")).toHaveText("1 of 2 files viewed");
   await expect.poll(() => service.ghPull(1).viewed).toEqual(["src/b.ts"]);
 });
 
@@ -356,10 +358,16 @@ test("Request changes opens a review card, sends the note as a review and become
   await expect(article.getByRole("region", { name: "You requested changes" })).toBeVisible();
   await expect(article.locator(".pull-changes-label")).toHaveText("Changes requested");
   await expect(article.getByText("You requested changes.", { exact: true })).toBeVisible();
-  await expect.poll(() => service.ghPull(3)).toMatchObject({ reviewed: "--request-changes", reviewBody: "Please add a test." });
+  await expect.poll(() => service.ghPull(3).submitted).toEqual({
+    commit_id: "aaaaaaa",
+    event: "REQUEST_CHANGES",
+    body: "Please add a test.",
+    comments: [],
+  });
 });
 
 test("the code tab shows one commit at a time, then every change again", async ({ page }) => {
+  service.ghEdit(1, { viewed: ["src/b.ts"] });
   const article = await openPull(page, "First layer");
   await article.getByRole("tab", { name: /^Files changed/ }).click();
   const revision = article.getByRole("combobox", { name: "Revision" });
@@ -369,7 +377,7 @@ test("the code tab shows one commit at a time, then every change again", async (
   await expect(article.getByText("src/a.ts")).toBeHidden();
   await expect(article.getByRole("button", { name: /^Comment on line/ })).toHaveCount(0);
   await article.getByRole("combobox", { name: "Revision" }).selectOption({ label: "All changes" });
-  await expect(article.getByRole("status")).toHaveText(/^Viewed \d of 2$/);
+  await expect(article.getByRole("status")).toHaveText("1 of 2 files viewed");
 });
 
 test("the actions menu changes draft state, updates the branch and allows maintainer edits", async ({ page }) => {
