@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ApiFailure } from "../../../api/client";
 import type { Project } from "../../../api/types";
+import type { CrewGoal } from "../../../generated/CrewGoal";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import type { FlowCrewRow } from "../../../generated/FlowCrewRow";
 import type { FlowTaskRow } from "../../../generated/FlowTaskRow";
@@ -15,6 +16,7 @@ import { buildActivityItems, type ActivityItem } from "./crewActivityModel";
 
 export interface CrewActivityData {
   items: ActivityItem[];
+  goals?: Record<string, CrewGoal>;
   flowTasksError: ApiFailure | null;
   reload: () => void;
 }
@@ -31,6 +33,7 @@ export function useCrewActivityData(
 ): CrewActivityData {
   const [flowTasksByCrew, setFlowTasksByCrew] = useState<Record<string, FlowTaskRow[]>>({});
   const [flowTasksError, setFlowTasksError] = useState<ApiFailure | null>(null);
+  const [goalSample, setGoalSample] = useState<{ project: string; goals: Record<string, CrewGoal> }>();
   const [threadBots, setThreadBots] = useState<Record<string, DelegatedBotSummary[]>>({});
   const [reloadTick, setReloadTick] = useState(0);
 
@@ -112,19 +115,27 @@ export function useCrewActivityData(
   useEffect(() => {
     if (!crewPreview || recentParentThreads.length === 0) {
       setThreadBots({});
+      setGoalSample(undefined);
       return;
     }
     const controller = new AbortController();
     void (async () => {
       const next: Record<string, DelegatedBotSummary[]> = {};
+      const goals: Record<string, CrewGoal> = {};
       for (const thread of recentParentThreads) {
         if (controller.signal.aborted) return;
         const result = await readCrewThreadBotsSafe(thread.id, controller.signal);
         if (controller.signal.aborted) return;
         if (result.status === "not_found") break;
-        if (result.status === "ok") next[thread.id] = result.data.bots;
+        if (result.status === "ok") {
+          next[thread.id] = result.data.bots;
+          if (result.data.goal) goals[thread.id] = result.data.goal;
+        }
       }
-      if (!controller.signal.aborted) setThreadBots(next);
+      if (!controller.signal.aborted) {
+        setThreadBots(next);
+        if (project) setGoalSample({ project: project.id, goals });
+      }
     })();
     return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -141,5 +152,6 @@ export function useCrewActivityData(
     void flowCrews.reload();
   }, [flowCrews]);
 
-  return { items, flowTasksError, reload };
+  const goals = crewPreview && goalSample && goalSample.project === project?.id ? goalSample.goals : undefined;
+  return { items, goals, flowTasksError, reload };
 }

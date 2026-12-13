@@ -6,9 +6,9 @@ export { isBareCompactPrompt, isCrewWakePrompt };
 
 export const LARGE_PASTE_BYTES = 32 * 1024;
 
-const LOCAL = new Set(["usage-limits"]);
+const LOCAL = new Set(["usage-limits", "crew-goal"]);
 
-/** `/usage-limits` acts on the composer rather than reaching the agent. */
+/** Local commands act on the composer before a message is sent. */
 export function localCommand(text: string): string | null {
   const match = /^\/([a-z-]+)\s*$/.exec(text.trim());
   return match?.[1] && LOCAL.has(match[1]) ? match[1] : null;

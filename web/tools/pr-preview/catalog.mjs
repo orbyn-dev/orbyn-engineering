@@ -222,6 +222,19 @@ export const FRAMES = {
   "layout-reading-wide": readingLayout(736),
   "layout-team-narrow": teamLayout(320),
   "layout-team-wide": teamLayout(1440),
+  ...Object.fromEntries([["narrow", 320], ["wide", 1440]].flatMap(([size, width]) =>
+    ["start", "stages", "timeline"].map((view) => [`crew-goal-${view}-${size}`, {
+      route: view === "start" ? "#/threads/t-tools" : "#/crew/activity?project=p-app&goal=t-done",
+      scenario: "crew-goals",
+      width,
+      steps: view === "start" ? [
+        { do: "fill", label: "Message Tool call states", value: "/" },
+        click("option", "crew-goal"),
+        { do: "fill", label: "Objective", value: "Improve invoice exports" },
+        { do: "fill", label: "Acceptance checks", value: "Pass CSV and date tests" },
+      ] : view === "timeline" ? [click("radio", "Timeline")] : [],
+    }]),
+  )),
   // Representative offline case from the cross-surface recovery matrix.
   "eng2-states": { route: "#/pulls", scenario: "pulls", steps: [{ do: "offline" }] },
   "eng2-pr-list": { route: "#/pulls", scenario: "pulls-resume", steps: [click("button", "View failed check", { exact: true })] },

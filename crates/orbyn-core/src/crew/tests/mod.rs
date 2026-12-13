@@ -79,6 +79,8 @@ mod forge_corrections;
 mod forge_merge;
 mod forge_resolve;
 mod future_sizes;
+mod goal_candidate;
+mod goal_delivery;
 mod hardening;
 mod harness;
 mod http_probe;

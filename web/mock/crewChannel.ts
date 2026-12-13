@@ -1,3 +1,4 @@
+import { invoiceGoal } from "./crewGoal.ts";
 import type { CrewBotConfig } from "../src/generated/CrewBotConfig.ts";
 import type { CrewGlobalSettings } from "../src/generated/CrewGlobalSettings.ts";
 import type { DelegatedBotSummary } from "../src/generated/DelegatedBotSummary.ts";
@@ -175,10 +176,43 @@ export function createCrewChannelMock() {
   };
 
   return {
-    reset() {
+    reset(withGoal = false) {
       settings = defaultGlobalSettings();
       profiles.clear();
       threads.clear();
+      if (withGoal) {
+        getProfile("p-app").state = "ready";
+        getThread("t-done").goal = invoiceGoal();
+      }
+    },
+
+    startGoal(threadId: string, prompt: string, run: () => MockResponse, expected?: unknown): MockResponse {
+      const current = getThread(threadId);
+      if (expected !== undefined && (!current.goal || current.goal.id !== expected || !["plan_failed", "exhausted"].includes(current.goal.state))) {
+        return { status: 409, body: { code: "invalid_input", message: "This goal has changed. Check the latest result." } };
+      }
+      if (current.goal && ["active", "paused", "planning"].includes(current.goal.state)) {
+        return { status: 409, body: { code: "thread_busy", message: "Finish or stop this goal first." } };
+      }
+      const match = /^Run as a Crew goal\nObjective: (.+)\nAcceptance: (.+)\nDelivery: (patch|pr|merge)$/.exec(prompt);
+      if (!match) return { status: 400, body: { code: "invalid_input", message: "Check the goal fields." } };
+      const result = run();
+      if (result.status >= 400) return result;
+      const [, objective = "", acceptance = "", delivery = "patch"] = match;
+      const stamp = new Date().toISOString();
+      const steps = [
+        { id: "work", title: objective, kind: "work", depends_on: [] as string[] },
+        { id: "checks", title: acceptance, kind: "check", depends_on: ["work"] },
+        { id: "review", title: "Review changes", kind: "review", depends_on: ["work"] },
+      ];
+      if (delivery !== "patch") steps.push({ id: "deliver", title: "Deliver changes", kind: "delivery", depends_on: ["checks", "review"] });
+      current.goal = {
+        baseline_head: "a".repeat(40), checks: [],
+        id: "goal-" + stamp, state: "active", created_at: stamp, updated_at: stamp,
+        plan: { objective, acceptance, delivery, steps }, attempts: [],
+      };
+      emit(threadId, current.state, current.bots);
+      return result;
     },
 
     snapshot(threadId: string): ThreadChannelEvent {
@@ -256,6 +290,31 @@ export function createCrewChannelMock() {
       if (botsMatch && method === "GET") {
         const threadId = decodeURIComponent(botsMatch[1] ?? "");
         return { status: 200, body: structuredClone(getThread(threadId)) };
+      }
+
+      const goalMatch = /^\/api\/crew\/threads\/([^/]+)\/goal$/.exec(path);
+      if (goalMatch && method === "POST") {
+        const threadId = decodeURIComponent(goalMatch[1] ?? "");
+        const current = getThread(threadId);
+        const goal = current.goal;
+        const input = body as { goal_id?: string; action?: string } | undefined;
+        const allowed = goal?.state === "active" ? ["pause", "stop"]
+          : goal?.state === "paused" ? ["resume", "stop"]
+          : goal?.state === "planning" ? ["stop"] : [];
+        if (!goal || input?.goal_id !== goal.id || !allowed.includes(input.action ?? "")) {
+          return { status: 409, body: { code: "invalid_input", message: "That goal is no longer available." } };
+        }
+        goal.state = input.action === "pause" ? "paused" : input.action === "resume" ? "active" : "stopped";
+        goal.updated_at = new Date().toISOString();
+        if (goal.state === "stopped") {
+          for (const attempt of goal.attempts) {
+            if (attempt.state !== "running" && attempt.state !== "queued") continue;
+            attempt.state = "cancelled";
+            attempt.ended_at = goal.updated_at;
+          }
+        }
+        emit(threadId, current.state, current.bots);
+        return { status: 200, body: structuredClone(goal) };
       }
 
       const stopBotMatch = /^\/api\/crew\/threads\/([^/]+)\/bots\/([^/]+)\/stop$/.exec(path);

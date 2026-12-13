@@ -127,6 +127,8 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/crew/projects/{id}/profile/probe"),
     ("POST", "/api/crew/threads/{id}/channel/post"),
     ("POST", "/api/crew/threads/{id}/bots/{bot_id}/stop"),
+    ("POST", "/api/crew/threads/{id}/goal"),
+    ("POST", "/api/crew/threads/{id}/goal/start"),
     ("POST", "/api/crew/threads/{id}/stop-all"),
     ("POST", "/api/crew/flow/tasks/{id}/lanes"),
     ("POST", "/api/crew/flow/tasks/{id}/lanes/cancel"),
@@ -834,6 +836,16 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/crew/threads/{id}/bots/{bot_id}/stop",
         "Crew write behind local_only: the person stops one delegated Crew bot on a thread without cancelling Chief of Staff",
+    ),
+    (
+        "POST",
+        "/api/crew/threads/{id}/goal",
+        "Crew write behind local_only: a person pauses, resumes or stops the identified goal in a Team thread",
+    ),
+    (
+        "POST",
+        "/api/crew/threads/{id}/goal/start",
+        "Crew write behind local_only: a person admits a goal in an interactive Team thread without changing permissions",
     ),
     (
         "POST",

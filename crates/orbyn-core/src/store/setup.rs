@@ -179,10 +179,21 @@ impl Store {
         &self,
         admission: super::Admission<'_>,
         attachments: &[String],
+        goal: Option<(&orbyn_contracts::CrewGoal, Option<&str>)>,
     ) -> Result<Run> {
         self.run_changed(self.commit(|tx, appended| {
             let run = super::runs::admit_in(tx, appended, &self.epoch, &admission)?;
             capture_input(tx, &run, admission.prompt, attachments)?;
+            if let Some((goal, expected)) = goal {
+                super::crew_goal::record_planning(
+                    tx,
+                    &self.epoch,
+                    admission.thread_id,
+                    &run.id,
+                    goal,
+                    expected,
+                )?;
+            }
             Ok(run)
         }))
     }
@@ -585,6 +596,7 @@ mod tests {
                     actor: "user",
                 },
                 &["attachment".into()],
+                None,
             )
             .unwrap();
         old.start_setup(&made.id, "first-terminal").unwrap();

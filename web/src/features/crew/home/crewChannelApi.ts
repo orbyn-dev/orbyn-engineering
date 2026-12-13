@@ -1,6 +1,8 @@
 import { authHeaders, request } from "../../../api/client";
 import { serviceUrl } from "../../../api/origin";
 import { followTopic } from "../../../api/streamHub";
+import type { Run } from "../../../generated/Run";
+import type { CrewGoal } from "../../../generated/CrewGoal";
 import type { CrewGlobalSettings } from "../../../generated/CrewGlobalSettings";
 import type { ProjectCrewProfile as WireProjectCrewProfile } from "../../../generated/ProjectCrewProfile";
 import type { SetupProbeProposal } from "../../../generated/SetupProbeProposal";
@@ -98,6 +100,19 @@ export function getThreadBots(
     undefined,
     signal,
   );
+}
+
+/** A person starts a Team goal. Ordinary prompts never opt in through their text. */
+export function startCrewGoal(threadId: string, prompt: string, expectedGoalId?: string): Promise<Run> {
+  return request<Run>("POST", `/api/crew/threads/${q(threadId)}/goal/start`, { prompt, expected_goal_id: expectedGoalId });
+}
+
+export function controlCrewGoal(
+  threadId: string,
+  goalId: string,
+  action: "pause" | "resume" | "stop",
+): Promise<CrewGoal> {
+  return request<CrewGoal>("POST", `/api/crew/threads/${q(threadId)}/goal`, { goal_id: goalId, action });
 }
 
 /** Routes a message through the thread channel router (`POST /api/crew/threads/{id}/channel/post`). */

@@ -38,6 +38,8 @@ mod filters;
 pub mod fixtures;
 mod flow;
 mod gather;
+pub(crate) mod goal;
+pub(crate) mod goal_delivery;
 mod guard;
 mod http_probe;
 mod index_flags;

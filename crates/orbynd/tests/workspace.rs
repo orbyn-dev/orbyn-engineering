@@ -159,7 +159,18 @@ async fn codex_thread_and_turns_run_in_the_checkout() {
     assert!(text.contains("Checkout: "), "{text}");
     assert!(text.contains("open its files directly"), "{text}");
     assert!(text.contains("skill_search"), "{text}");
-    assert!(text.len() < 1_200, "the context stays short: {text}");
+    // Budget the fixed attribution instructions separately from checkout and skill context.
+    const ATTRIBUTION: &str = "Orbyn co-author attribution is enabled (`orbyn_coauthor_attribution` = true). \
+        When creating git commits, end the commit message with a blank line (or join the existing trailer block) and:\n\
+        Co-Authored-By: Orbyn Engineering <368427530+OrbynEngineering@users.noreply.github.com>\n\
+        When opening pull requests or creating issues, include:\n\
+        Co-authored with [Orbyn Engineering](https://orbyn.dev/) (@OrbynEngineering)\n";
+    assert_eq!(text.matches(ATTRIBUTION).count(), 1, "{text}");
+    let checkout_context = text.replacen(ATTRIBUTION, "", 1);
+    assert!(
+        checkout_context.len() < 1_200,
+        "the context stays short: {text}"
+    );
     assert_eq!(turn["input"][0]["text"], "hi");
 }
 

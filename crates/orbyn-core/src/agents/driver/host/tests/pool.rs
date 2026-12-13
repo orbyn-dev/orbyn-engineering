@@ -288,7 +288,13 @@ async fn an_idle_host_stops_but_never_one_with_an_open_background_task() {
         ..fast()
     };
     // with background work open
-    let Some(busy) = standin(&[], timings.clone()) else {
+    let Some(busy) = standin(
+        &[(
+            "STANDIN_CAPS",
+            "steer,stopTask,background,backgroundReport,backgroundHold",
+        )],
+        timings.clone(),
+    ) else {
         return;
     };
     let (_, outcome) = start(&busy.driver(), spec("[bg]"))
