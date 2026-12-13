@@ -232,9 +232,11 @@ export function Transcript({
     return () => observer.disconnect();
   }, [stickToEnd]);
 
+  // Jumping remounts the last rows. Their actual height may have grown beyond
+  // the virtual spacer while the reader was away, even with unchanged items.
   useLayoutEffect(() => {
     if (pinned.current) stickToEnd();
-  }, [items, stickToEnd]);
+  }, [items, following, stickToEnd]);
 
   const reveal = useUi((state) => (state.messageReveal?.threadId === threadId ? state.messageReveal : null));
   const clearReveal = useUi((state) => state.clearMessageReveal);
@@ -282,7 +284,6 @@ export function Transcript({
     const element = scroller.current;
     if (!element) return;
     setPinned(true);
-    element.scrollTop = element.scrollHeight;
     stickToEnd();
   };
 
