@@ -347,6 +347,8 @@ fn build_overlay_window(
 ) -> tauri::Result<WebviewWindow> {
     let navigating = app.clone();
     let opening = app.clone();
+    let navigating_label = label.to_owned();
+    let opening_label = label.to_owned();
     WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::External(target))
         .title(title)
         .inner_size(width, height)
@@ -355,9 +357,9 @@ fn build_overlay_window(
         .always_on_top(true)
         .skip_taskbar(true)
         .visible(false)
-        .on_navigation(move |url| crate::links::on_navigation(&navigating, url))
+        .on_navigation(move |url| crate::links::on_navigation(&navigating, &navigating_label, url))
         .on_new_window(move |url, _| {
-            crate::links::open_outside(&opening, &url);
+            crate::links::open_outside(&opening, &opening_label, &url);
             NewWindowResponse::Deny
         })
         .build()

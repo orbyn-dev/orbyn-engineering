@@ -4,6 +4,7 @@
 
 use std::sync::atomic::{AtomicU16, Ordering};
 use tauri::{AppHandle, Manager};
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
 use url::Url;
 
@@ -43,25 +44,41 @@ fn opens_outside(url: &Url) -> bool {
 
 /// Hands a link to the system. Any other scheme is dropped, since a page must not be
 /// able to start whatever program claims it.
-pub fn open_outside(app: &AppHandle, url: &Url) {
+pub fn open_outside(app: &AppHandle, label: &str, url: &Url) {
     open_with(
         url,
+        label,
         |url| app.opener().open_url(url.as_str(), None::<&str>).is_ok(),
-        |message| crate::tell_core(app, message),
+        |label| {
+            let app = app.clone();
+            let label = label.to_owned();
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                if let Some(window) = handle.get_webview_window(&label) {
+                    handle
+                        .dialog()
+                        .message("Couldn't open the link.")
+                        .title("Orbyn Engineering")
+                        .kind(MessageDialogKind::Error)
+                        .parent(&window)
+                        .show(|_| {});
+                }
+            });
+        },
     );
 }
 
-fn open_with(url: &Url, open: impl FnOnce(&Url) -> bool, failed: impl FnOnce(serde_json::Value)) {
+fn open_with(url: &Url, label: &str, open: impl FnOnce(&Url) -> bool, failed: impl FnOnce(&str)) {
     if opens_outside(url) && !open(url) {
-        failed(serde_json::json!({ "type": "shell_failed", "message": "Couldn't open the link." }));
+        failed(label);
     }
 }
 
-pub fn on_navigation(app: &AppHandle, url: &Url) -> bool {
+pub fn on_navigation(app: &AppHandle, label: &str, url: &Url) -> bool {
     let port = app.state::<ServicePort>().get();
     let inside = stays_inside(url, port);
     if !inside {
-        open_outside(app, url);
+        open_outside(app, label, url);
     }
     inside
 }
@@ -119,15 +136,13 @@ mod tests {
                 let reported = Cell::new(0);
                 open_with(
                     &url(scheme),
+                    "preview-2",
                     |_| {
                         opened.set(opened.get() + 1);
                         succeeds
                     },
-                    |message| {
-                        assert_eq!(
-                            message,
-                            serde_json::json!({ "type": "shell_failed", "message": "Couldn't open the link." })
-                        );
+                    |label| {
+                        assert_eq!(label, "preview-2");
                         reported.set(reported.get() + 1);
                     },
                 );
@@ -139,6 +154,7 @@ mod tests {
         let reported = Cell::new(false);
         open_with(
             &url("vscode://file/x"),
+            "main",
             |_| {
                 opened.set(true);
                 false
@@ -147,6 +163,22 @@ mod tests {
         );
         assert!(!opened.get());
         assert!(!reported.get());
+    }
+
+    #[test]
+    fn failures_go_only_to_the_originating_window() {
+        for origin in ["main", "preview-01", "menubar", "quick-launcher"] {
+            let mut recipients = Vec::new();
+            open_with(
+                &url("https://example.com/?secret=x"),
+                origin,
+                |_| false,
+                |label| {
+                    recipients.push(label.to_owned());
+                },
+            );
+            assert_eq!(recipients, [origin]);
+        }
     }
 
     #[test]

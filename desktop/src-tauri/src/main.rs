@@ -368,13 +368,15 @@ fn open_preview_window(app: &AppHandle, thread_id: &str, tab_id: &str) -> Result
     }
     let navigating = app.clone();
     let opening = app.clone();
+    let navigating_label = label.clone();
+    let opening_label = label.clone();
     WebviewWindowBuilder::new(app, &label, tauri::WebviewUrl::External(target))
         .title("Preview")
         .inner_size(1000.0, 720.0)
         .min_inner_size(320.0, 240.0)
-        .on_navigation(move |url| links::on_navigation(&navigating, url))
+        .on_navigation(move |url| links::on_navigation(&navigating, &navigating_label, url))
         .on_new_window(move |url, _| {
-            links::open_outside(&opening, &url);
+            links::open_outside(&opening, &opening_label, &url);
             NewWindowResponse::Deny
         })
         .build()
@@ -443,10 +445,12 @@ fn open_window(app: &AppHandle) -> tauri::Result<()> {
     config.url = tauri::WebviewUrl::External(desktop_origin::startup());
     let navigating = app.clone();
     let opening = app.clone();
+    let navigating_label = config.label.clone();
+    let opening_label = config.label.clone();
     let builder = WebviewWindowBuilder::from_config(app, &config)?
-        .on_navigation(move |url| links::on_navigation(&navigating, url))
+        .on_navigation(move |url| links::on_navigation(&navigating, &navigating_label, url))
         .on_new_window(move |url, _| {
-            links::open_outside(&opening, &url);
+            links::open_outside(&opening, &opening_label, &url);
             NewWindowResponse::Deny
         });
     // One title bar: the web bar, with the native title bar merged into it and the traffic lights over it.
