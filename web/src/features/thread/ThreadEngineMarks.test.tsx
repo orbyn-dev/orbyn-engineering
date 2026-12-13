@@ -7,7 +7,7 @@ import { TopBar } from "./ThreadView";
 
 vi.mock("./RelatedThreads", () => ({ RelatedThreads: () => null }));
 vi.mock("./GitControl", () => ({ GitActions: () => null, BranchShortcut: () => null }));
-vi.mock("./ThreadHeaderMenu", () => ({ ThreadHeaderMenu: () => null }));
+vi.mock("./ThreadHeaderMenu", () => ({ ThreadHeaderMenu: () => null, SessionButton: () => null }));
 vi.mock("./PullChip", () => ({ PullChip: () => null }));
 vi.mock("../issues", () => ({ IssueChip: () => null }));
 
