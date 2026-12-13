@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { changePreviewView, clearPreview, clearPreviewConsole, closePreview, listPreviewTabs, navigatePreview, openPreview, popOutPreview, previewRecordingEndpoint, reloadPreview, resizePreview, setPreviewControl, stepPreviewHistory, stopPreview } from "../api";
 import type { PickedElement, PreviewTab } from "../../../api/types";
 import { useCommand } from "../../../product/shell/shortcuts";
+import { subscribeInterval } from "../../../lib/useNow";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useConnection, useConnectionKind } from "../../../product/state/connection";
 import { useUi } from "../../../product/state/ui";
@@ -306,8 +307,7 @@ export function BrowserView({ threadId, onlyTabId, excludedTabId, onMove, detach
   const watching = active !== null || Boolean(onlyTabId);
   useEffect(() => {
     if (!watching) return;
-    const timer = setInterval(reload, TAB_POLL_MS);
-    return () => clearInterval(timer);
+    return subscribeInterval(TAB_POLL_MS, reload);
   }, [watching, reload]);
   const shown = active?.url ?? "";
   useCommand("preview.refresh", () => {
@@ -456,7 +456,7 @@ export function BrowserView({ threadId, onlyTabId, excludedTabId, onMove, detach
         endpoint={previewRecordingEndpoint(threadId, active.id)} actions={recordings} refresh={async () => {
           // Recording writes need a rejecting read; useAsync.reload intentionally
           // consumes read errors for the general panel polling flow.
-          const fresh = await listPreviewTabs(threadId);
+          const fresh = await listPreviewTabs(threadId, undefined, true);
           const target = fresh.find((tab) => tab.id === active.id);
           if (!target) throw new Error("The recorded tab closed before its status could be read.");
           if (recordings.owns(previewRecordingEndpoint(threadId, active.id))) tabs.setData(fresh);
