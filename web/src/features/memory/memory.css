@@ -494,6 +494,14 @@
   width: min(500px, calc(100vw - 32px));
 }
 
+.mem-dialog fieldset.mem-form {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .mem-form {
   display: flex;
   flex-direction: column;

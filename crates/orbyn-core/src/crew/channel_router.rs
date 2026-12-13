@@ -11,15 +11,18 @@
 //! - `NoSidebarSpam`: delegated bot sessions belong strictly to `parent_thread_id` and are
 //!   surfaced only via per-thread `DelegatedBotSummary` records + SSE broadcasts.
 
+mod handoff;
+pub(super) use handoff::DirectCaller;
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use orbyn_contracts::{
     BotDrainSnapshot, BotQueueItem, BotSessionState, BotToolCallKind, BotToolCallSummary,
     CREW_MAX_DEPTH, CrewBotConfig, CrewBotRole, CrewGlobalSettings, CrewThreadMode,
-    DelegatedBotSummary, DelegationOrigin, ProjectCrewProfile, ProjectCrewProfileState,
-    ThreadBotsResponse, ThreadChannelEvent, ThreadChannelState, ThreadPostDecision,
-    ThreadPostRequest, ThreadRouteTarget,
+    DelegatedBotSummary, DelegationOrigin, FlowSubagentRow, FlowSubagents, ProjectCrewProfile,
+    ProjectCrewProfileState, ThreadBotsResponse, ThreadChannelEvent, ThreadChannelState,
+    ThreadPostDecision, ThreadPostRequest, ThreadRouteTarget,
 };
 use tokio::sync::broadcast;
 
@@ -167,6 +170,8 @@ fn summary_from_config(
             .unwrap_or_default(),
         last_error: existing.and_then(|e| e.last_error.clone()),
         last_summary: existing.and_then(|e| e.last_summary.clone()),
+        subagents: existing.and_then(|e| e.subagents),
+        helpers: existing.map(|e| e.helpers.clone()).unwrap_or_default(),
     }
 }
 
@@ -466,11 +471,22 @@ impl ThreadChannelService {
     }
 
     fn emit(&self, thread_id: &str, state: ThreadChannelState, bots: Vec<DelegatedBotSummary>) {
+        self.emit_update(thread_id, state, bots, None);
+    }
+
+    fn emit_update(
+        &self,
+        thread_id: &str,
+        state: ThreadChannelState,
+        bots: Vec<DelegatedBotSummary>,
+        handoff: Option<orbyn_contracts::ThreadChannelHandoff>,
+    ) {
         let event = ThreadChannelEvent {
+            handoff,
             thread_id: thread_id.to_owned(),
             state,
             bots,
-            timestamp: rfc3339(unix_now()).unwrap_or_default(),
+            timestamp: crate::util::now(),
         };
         let _ = self.events.send(event);
     }
@@ -544,10 +560,11 @@ impl ThreadChannelService {
     pub fn snapshot_event(&self, thread_id: &str) -> ThreadChannelEvent {
         let current = self.thread_bots(thread_id);
         ThreadChannelEvent {
+            handoff: None,
             thread_id: current.thread_id,
             state: current.state,
             bots: current.bots,
-            timestamp: rfc3339(unix_now()).unwrap_or_default(),
+            timestamp: crate::util::now(),
         }
     }
 
@@ -1825,6 +1842,7 @@ impl ThreadChannelService {
             origin,
             batch_run_id,
             false,
+            None,
         )
     }
 
@@ -1832,7 +1850,7 @@ impl ThreadChannelService {
     /// `crew_delegate_tool` can register the task in `ChannelWakeCoordinator` before the task
     /// becomes visible to `BotDrainScheduler`.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn dispatch_bot_delegation_with_id(
+    pub(super) fn dispatch_bot_delegation_with_id(
         &self,
         task_id: String,
         thread_id: &str,
@@ -1844,6 +1862,7 @@ impl ThreadChannelService {
         origin: DelegationOrigin,
         batch_run_id: Option<String>,
         goal_step: bool,
+        caller: Option<DirectCaller>,
     ) -> Result<(String, BotDrainSnapshot, Vec<DelegatedBotSummary>)> {
         if depth > CREW_MAX_DEPTH {
             return Err(CoreError::Invalid(format!(
@@ -1862,7 +1881,7 @@ impl ThreadChannelService {
         self.scheduler.allow_goal_task(thread_id, Some(&task_id))?;
         let is_writer = cfg.worktree_isolated || !owned_paths.is_empty();
 
-        let (state, snap, sorted_bots) = {
+        let (state, snap, sorted_bots, handoff) = {
             let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
             let rec = threads.entry(thread_id.to_owned()).or_default();
             rec.sync_roles_from(profile);
@@ -1886,6 +1905,14 @@ impl ThreadChannelService {
                 effort: Some(cfg.effort),
                 enqueued_at: rfc3339(unix_now()).unwrap_or_default(),
             })?;
+
+            let handoff = caller
+                .filter(|_| {
+                    depth == 1 && !goal_step && !rec.tasks.iter().any(|t| t.task_id == task_id)
+                })
+                .and_then(|caller| {
+                    caller.queued(rec, &origin, cfg, &task_id, batch_run_id.as_deref())
+                });
 
             // A claimed goal owns its own review and check steps at the integrated
             // revision. It must never open or certify an ordinary Team batch.
@@ -1925,10 +1952,10 @@ impl ThreadChannelService {
                 Self::next_state_for_dispatch(rec, &[cfg])
             };
             rec.state = next_state;
-            (next_state, snap, rec.sorted_bots())
+            (next_state, snap, rec.sorted_bots(), handoff)
         };
 
-        self.emit(thread_id, state, sorted_bots.clone());
+        self.emit_update(thread_id, state, sorted_bots.clone(), handoff);
         Ok((task_id, snap, sorted_bots))
     }
 
@@ -1993,7 +2020,8 @@ impl ThreadChannelService {
     }
 
     /// Syncs a bot summary when execution starts (`Executing`), recording `worker_thread_id`,
-    /// `worktree`, and `owned_paths`, clearing stale errors/tool calls, and emitting SSE.
+    /// `worktree`, `owned_paths`, and `subagents`, clearing stale errors/tool calls/helpers, and emitting SSE.
+    #[allow(clippy::too_many_arguments)]
     pub fn sync_bot_executing(
         &self,
         thread_id: &str,
@@ -2002,6 +2030,7 @@ impl ThreadChannelService {
         worker_thread_id: &str,
         worktree: Option<String>,
         owned_paths: Vec<String>,
+        subagents: Option<FlowSubagents>,
     ) {
         self.update_bot_and_emit(thread_id, bot_id, |bot| {
             bot.state = snap.state;
@@ -2013,6 +2042,8 @@ impl ThreadChannelService {
             bot.owned_paths = owned_paths;
             bot.last_error = None;
             bot.active_tool_calls.clear();
+            bot.subagents = subagents;
+            bot.helpers.clear();
             true
         });
     }
@@ -2105,6 +2136,25 @@ impl ThreadChannelService {
                 return false;
             }
             bot.context_percent = clamped;
+            true
+        });
+    }
+
+    /// Updates a bot's live attributed helper rows and subagent reporting capability, emitting SSE when changed.
+    pub fn record_bot_helpers(
+        &self,
+        thread_id: &str,
+        bot_id: &str,
+        subagents: Option<FlowSubagents>,
+        helpers: Vec<FlowSubagentRow>,
+    ) {
+        self.update_bot_and_emit(thread_id, bot_id, |bot| {
+            let next_subagents = subagents.or(bot.subagents);
+            if bot.subagents == next_subagents && bot.helpers == helpers {
+                return false;
+            }
+            bot.subagents = next_subagents;
+            bot.helpers = helpers;
             true
         });
     }
@@ -2221,7 +2271,7 @@ mod tests {
     use super::*;
     use orbyn_contracts::{BotEffort, BotFaceShape};
 
-    fn ready_profile() -> ProjectCrewProfile {
+    pub(super) fn ready_profile() -> ProjectCrewProfile {
         let mut p = ProjectCrewProfile::unconfigured("proj-1");
         p.state = ProjectCrewProfileState::Ready;
         p.roster = vec![
@@ -2542,6 +2592,7 @@ mod tests {
                     DelegationOrigin::ChiefOfStaff,
                     None,
                     true,
+                    None,
                 )
                 .unwrap();
             scheduler.try_acquire(thread, &bot.id, 4).unwrap();
@@ -2770,6 +2821,7 @@ mod tests {
             "child-th-1",
             Some("/wt/b".to_owned()),
             vec!["crates/orbyn-core/src/crew/mod.rs".to_owned()],
+            None,
         );
         svc.record_bot_context_percent("th-del", "builder", Some(55));
         let (_, _, bots2) = svc
@@ -2816,7 +2868,15 @@ mod tests {
         let _ = rx.try_recv().unwrap();
 
         let exec = sched.grant_execution("th-live", "reviewer").unwrap();
-        svc.sync_bot_executing("th-live", "reviewer", &exec, "child-rev", None, vec![]);
+        svc.sync_bot_executing(
+            "th-live",
+            "reviewer",
+            &exec,
+            "child-rev",
+            None,
+            vec![],
+            None,
+        );
         let ev = rx.try_recv().unwrap();
         assert_eq!(ev.bots[0].status_label, "Working");
         assert_eq!(ev.bots[0].worker_thread_id.as_deref(), Some("child-rev"));
@@ -3138,6 +3198,7 @@ mod tests {
             "child-1",
             None,
             vec!["crates/a.rs".to_owned()],
+            None,
         );
         for i in 0..5 {
             svc.record_bot_tool_start("th-clean", "reviewer", &format!("tc-{i}"), "read_file");
@@ -3181,6 +3242,7 @@ mod tests {
             "child-2",
             Some("/wt/b".to_owned()),
             vec!["crates/b.rs".to_owned()],
+            None,
         );
         svc.record_bot_tool_start("th-clean", "builder", "tc-edit", "edit_file");
 
@@ -3498,6 +3560,7 @@ mod tests {
             "child-builder",
             Some("/tmp/wt-builder".to_owned()),
             vec!["src/**".to_owned()],
+            None,
         );
 
         let rev_decision = svc

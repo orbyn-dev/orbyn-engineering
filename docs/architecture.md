@@ -691,6 +691,12 @@ the read, the library Git revision. Provider events cannot author this receipt.
 Search, native discovery and Memory records do not establish retrieval or use.
 No Memory context is loaded by this feature.
 
+Chat shows **Skills loaded** only for recorded loads in the displayed turn.
+Open a receipt in Activity to inspect its source, revision when known and
+response digest. A load proves which bytes the service supplied. It cannot
+establish that the engine followed the skill. Chat never infers a load from
+a mention, search result or installed skill.
+
 The local Crew Preview read `GET /api/threads/{id}/runs/{run}/gate` reports
 automated checks only. It requires an exact worker report on a single attempt,
 one code-decided checks Gate and its matching Evidence for a single commit.
@@ -740,6 +746,28 @@ prevents combining it with the old draft.
 `GET /api/threads/{id}/session-plan/history` reads revisions newest first.
 Attaching a plan never starts a run, grants permissions or writes a project file.
 
+**Saving a decision from chat.** In a trusted local session, a person can
+open an editable memory proposal from a finished user or assistant message.
+The proposal starts with that message’s text only. Attachments, neighboring
+messages and the unsent composer draft are excluded. The proposal lives above
+the windowed transcript rows, so scrolling keeps the edits. Leaving the
+session or losing project access discards the proposal.
+
+Only explicit confirmation creates a user-approved entry through the existing
+Person memory route. A project entry targets the current project. A Personal
+entry carries no project ID. The action never posts the lesson to the thread
+or starts a run. Creating a memory is not evidence that an engine retrieved it.
+
+**Corrections from chat.** A person can use a user message in the current
+trusted local session to propose a replacement acceptance check. The editor
+reads the current plan on demand. The person chooses the step, reviews the
+existing check and edits the proposed text before reviewing the revision.
+Attachments and neighboring messages are excluded. The proposal stays in
+memory until reviewed. Only an explicit save updates the plan, using the
+same revision check and evidence rules as other edits. The saved check can
+reach later Solo turns and a Crew handoff for that step. This action neither
+resends the message nor changes an assignment already in flight.
+
 **Step acceptance and private notes.** Optional `acceptance` and `evidence`
 strings each have a 2 KiB UTF-8 limit per step and a separate 16 KiB limit
 across the plan. On retained IDs, omitted and null values keep the prior
@@ -759,6 +787,12 @@ prompts, receipts, search matches or project summaries. Solo masks acceptance
 criteria before quoting them. A linked continuation keeps the criteria,
 strips every note and reopens checked steps with nonblank notes and their
 dependents. It leaves the source unchanged.
+
+When revising a saved plan, the editor shows which requirements changed
+and which steps depend on them. **Reopen affected steps** clears completion
+only for those steps in the draft. It leaves independent progress and draft
+notes intact. Saving applies the evidence rules above against the expected
+revision. Editing a draft does not interrupt an active Crew assignment.
 
 **Step prerequisites.** An attached plan holds up to 100 steps. Each step has
 a unique ID of 1–64 characters. Its optional `depends_on` array names up to
@@ -816,17 +850,19 @@ Before navigation, repeat the request with the original query and exact match as
 
 A person chooses **Continue in new session** for an attached plan. The checkpoint includes its accepted document, constraints, step IDs, criteria and completion flags after reopening work that depended on private evidence. Remaining completed steps are carried progress. They provide no new verification or Gate evidence. A portable **Fork plan** instead begins with open steps and creates no service-side link.
 
+The Session plan summary counts each step once. Active Crew assignments take priority and show the checklist state alongside the step. While assignment data is unavailable, the summary labels its counts as checklist-only. The continuation preview explains which steps reopen because a private note stays behind and which reopen through a prerequisite. Active assignments stay in the original session. Opening either view makes no change to the plan.
+
 | Route | Access and effect |
 | --- | --- |
 | `POST /api/threads/{id}/session-plan/continue` | Person only. `ContinueSessionPlan` takes `plan_id` and `expected_revision`. Returns a `SessionPlanContinuation` containing the source thread, plan and revision, target thread and plan, and creation time. |
 | `GET /api/threads/{id}/session-plan/continuations` | Local. Lists inbound and outbound checkpoints newest first. Links include only identifiers and time, scoped to both endpoints in the same trusted project. |
 
-**Upgrade from the session preview.** Crew goals and Crew Futures retain
-their shipped migrations 119 and 120. Plan revisions, Crew handoffs and linked
-continuations use 121, 122 and 123. Local previews began that sequence at
-119 before goals shipped, or 120 after goals shipped. On open, the store
-checks the contiguous version ledger and the table and index definitions for
-each installed prefix. An unrecognized combination stops the upgrade.
+**Upgrade from the session preview.** Crew goals, Crew Futures and parent
+run attribution retain their shipped migrations 119, 120 and 121. Plan
+revisions, Crew handoffs and linked continuations use 122, 123 and 124.
+Earlier previews began that sequence at 119, 120 or 121. On open, the store
+checks the version ledger and the schema for each installed prefix, including
+the parent run column and index. An unrecognized combination stops the upgrade.
 
 Inside one immediate SQLite transaction, the store moves only the preview
 version markers, highest first, and installs the missing migrations. Existing
@@ -835,7 +871,7 @@ rows and application times stay intact. A failure rolls back the entire
 failure. A completed upgrade makes no further ledger changes on reopen.
 An older build refuses a database newer than its supported version.
 
-Migration 123 records one destination for each source thread and revision. An immediate transaction checks the saved revision, plan identity, engine, project and trust before inserting the new thread, revision 1 under a new plan ID, and the checkpoint together. A repeat returns the same link while the source remains current and eligible. A changed or detached source returns `409 session_plan_conflict`. Moving either endpoint revokes the link. Deleting the target consumes that checkpoint permanently, so a retry cannot recreate it. Deleting the source removes the link. Neither operation deletes the other session. Later edits and detachments are independent.
+Migration 124 records one destination for each source thread and revision. An immediate transaction checks the saved revision, plan identity, engine, project and trust before inserting the new thread, revision 1 under a new plan ID, and the checkpoint together. A repeat returns the same link while the source remains current and eligible. A changed or detached source returns `409 session_plan_conflict`. Moving either endpoint revokes the link. Deleting the target consumes that checkpoint permanently, so a retry cannot recreate it. Deleting the source removes the link. Neither operation deletes the other session. Later edits and detachments are independent.
 
 Only active root project sessions qualify. Scratch, archived, Crew worker, removed, untrusted and terminal-only sources are excluded. The engine must be registered and enabled. The new Supervised session opens in the project root using the source engine. It receives no worktree, branch, transcript, engine session, model options, profile, approvals, assignments or queued work. Creation starts no turn or setup script and leaves an active source run untouched. The creating client refreshes the project’s thread list. Opening a link rechecks its scope before navigation.
 
@@ -3197,6 +3233,14 @@ a reply and reset `consecutive_wakes` on `admit`, `enqueue`, and `steer`. When a
 `depth = 0` Task Lead channel bot delegates a bounded `depth = 1` helper
 (`DelegationOrigin::Bot`), the helper's outcome and consolidated `crew_note` wake are
 routed back to that calling Task Lead bot's child thread rather than Chief of Staff.
+
+After a successful direct Task Lead to helper dispatch, the live channel
+update can carry a transient `handoff` with `task_id`, `sender_bot_id` and
+`recipient_bot_id` scoped to the parent thread. It records queue admission
+only. Engine start, worker acceptance and task completion have separate
+evidence. The hint contains no prompt or result and has no effect on routing,
+permissions or wake budgets. Snapshots omit it, including on reconnect.
+Clients without this optional field keep their existing behavior.
 
 An active interactive goal can wake the lead earlier when a successful step
 unlocks an unclaimed work step while another bot is still running. The parent

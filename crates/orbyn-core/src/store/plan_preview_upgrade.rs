@@ -1,11 +1,12 @@
-//! The Solo preview's plan sequence started at 119, then 120 after Crew goals.
-//! Goals and Futures now own 119 and 120. Move only recognized preview markers.
+//! The Solo preview began at 119, 120, 121 or 122 as the shipped prefix grew.
+//! Goals, Futures and thread parent attribution own 119–121. Move only
+//! recognized plan and watch markers, preserving their original application times.
 //! The caller installs missing versions in this same IMMEDIATE transaction.
 use rusqlite::{Transaction, params};
 
 use super::{CoreError, Result};
 
-pub(super) const WINDOW: std::ops::RangeInclusive<i64> = 119..=124;
+pub(super) const WINDOW: std::ops::RangeInclusive<i64> = 119..=125;
 
 fn inconsistent() -> CoreError {
     CoreError::Internal("Unrecognized session plan migration history.".into())
@@ -36,6 +37,40 @@ fn installed(tx: &Transaction<'_>, ddl: &str, names: &[&str]) -> Result<bool> {
         return Err(inconsistent());
     }
     Ok(found != 0)
+}
+
+// Migration 121 extends an existing table. Its index alone cannot attest the
+// column: SQLite also permits indexes on a different table or expression.
+fn parent_run_installed(tx: &Transaction<'_>) -> Result<bool> {
+    let index = installed(
+        tx,
+        include_str!("thread_parent_run.sql"),
+        &["threads_by_parent_run"],
+    )?;
+    let (present, valid): (bool, bool) = tx.query_row(
+        r#"SELECT COUNT(*) = 1,
+                  COUNT(*) FILTER (WHERE name = 'parent_run_id' AND type = 'TEXT'
+                    AND "notnull" = 0 AND dflt_value IS NULL AND pk = 0 AND hidden = 0) = 1
+           FROM pragma_table_xinfo('threads') WHERE name = 'parent_run_id' COLLATE NOCASE"#,
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    if present != index || present != valid {
+        return Err(inconsistent());
+    }
+    if present {
+        // xinfo omits CHECK, COLLATE and REFERENCES. Until the next migration
+        // this ALTER is the final column, so verify its entire declaration too.
+        let sql: String = tx.query_row(
+            "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'threads'",
+            [],
+            |row| row.get(0),
+        )?;
+        if sql.rsplit_once(',').map(|(_, tail)| tail.trim()) != Some("parent_run_id TEXT)") {
+            return Err(inconsistent());
+        }
+    }
+    Ok(present)
 }
 
 pub(super) fn align(tx: &Transaction<'_>) -> Result<()> {
@@ -73,6 +108,7 @@ pub(super) fn align(tx: &Transaction<'_>) -> Result<()> {
             "crew_futures_by_project",
         ],
     )?;
+    let parent_run = parent_run_installed(tx)?;
     let plans = installed(
         tx,
         include_str!("session_plan_revisions.sql"),
@@ -98,27 +134,28 @@ pub(super) fn align(tx: &Transaction<'_>) -> Result<()> {
             "step_watch_pending",
         ],
     )?;
-    // A prefix of [goals, futures] followed by a prefix of [plans, steps, links].
-    // Watch came last: after steps at 121 before goals, after links at 123
-    // with goals, or after links at 124 with both shipped migrations.
-    let shipped = i64::from(goals) + i64::from(futures);
+    // A prefix of [goals, futures, parent_run] followed by a prefix of [plans, steps, links].
+    // Watch came last: after steps at 121 (shipped 0), after links at 123 (shipped 1),
+    // after links at 124 (shipped 2), or after links at 125 with all three shipped migrations.
+    let shipped = i64::from(goals) + i64::from(futures) + i64::from(parent_run);
     let preview = i64::from(plans) + i64::from(steps) + i64::from(links);
     if (futures && !goals)
+        || (parent_run && !futures)
         || (steps && !plans)
         || (links && !steps)
-        || (watches && !matches!((shipped, preview), (0, 2) | (1 | 2, 3)))
+        || (watches && !matches!((shipped, preview), (0, 2) | (1 | 2 | 3, 3)))
         || shipped + preview + i64::from(watches) != recorded
     {
         return Err(inconsistent());
     }
-    if shipped < 2 {
+    if shipped < 3 {
         for version in (119 + shipped..=latest).rev() {
             // Move the watch marker first. The oldest Watch preview skipped
             // continuations, so its marker shifts one more place than its plans.
             let target = if watches && version == latest {
-                124
+                125
             } else {
-                version + 2 - shipped
+                version + 3 - shipped
             };
             let changed = tx.execute(
                 "UPDATE schema_migrations SET version = ?2 WHERE version = ?1",

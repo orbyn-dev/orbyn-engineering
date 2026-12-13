@@ -64,7 +64,7 @@ import { ThreadBotStrip } from "./crew/ThreadBotStrip";
 import { botStatusLabelOf, isDelegatedBotLive } from "./crew/botMapping";
 import { CrewGoalLink, ThreadDelegationCard } from "./crew/ThreadDelegationCard";
 import { useThreadBotPanelTabs } from "./crew/useThreadBotPanelTabs";
-import { useThreadCrewChannel } from "./crew/useThreadCrewChannel";
+import { useThreadCrewChannel, type ThreadCrewChannel } from "./crew/useThreadCrewChannel";
 import { useVisit } from "./useVisit";
 
 export function TopBar({
@@ -74,7 +74,7 @@ export function TopBar({
   panelShown,
   onToggleDetails,
   onTogglePanel,
-  bots,
+  bots, handoff,
   selectedBotId,
   onSelectBot,
 }: {
@@ -85,6 +85,7 @@ export function TopBar({
   onToggleDetails(): void;
   onTogglePanel(): void;
   bots?: readonly DelegatedBotSummary[];
+  handoff?: ThreadCrewChannel["handoff"];
   selectedBotId?: string | null;
   onSelectBot?: (botId: string | null) => void;
 }) {
@@ -131,7 +132,7 @@ export function TopBar({
         <FamilyChip thread={thread} bots={bots} />
       </div>
       {bots && bots.length > 0 && onSelectBot ? (
-        <ThreadBotStrip bots={bots} selectedBotId={selectedBotId ?? null} onSelectBot={onSelectBot} />
+        <ThreadBotStrip bots={bots} handoff={handoff} selectedBotId={selectedBotId ?? null} onSelectBot={onSelectBot} />
       ) : null}
       <GitActions thread={thread} />
       {branch ? <BranchShortcut thread={thread} /> : null}
@@ -490,7 +491,7 @@ export function ThreadView({ id }: { id: string }) {
           panelShown={panelOpen && !phone}
           onToggleDetails={() => togglePanel("details")}
           onTogglePanel={() => setPanelOpen(!panelOpen)}
-          bots={crewChannel.bots}
+          bots={crewChannel.bots} handoff={crewChannel.handoff}
           selectedBotId={botPanelTabs.activeBotId}
           onSelectBot={botPanelTabs.selectStripBot}
         />

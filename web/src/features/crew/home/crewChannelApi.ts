@@ -162,6 +162,8 @@ export interface ThreadChannelStreamHandlers {
   onSnapshot?: (event: ThreadChannelEvent) => void;
   onUpdate?: (event: ThreadChannelEvent) => void;
   onEvent?: (event: ThreadChannelEvent, kind: ThreadChannelEventKind) => void;
+  /** An interrupted follow must establish a fresh snapshot before accepting transient events. */
+  onReset?: () => void;
   onError?: (error: unknown) => void;
 }
 
@@ -173,12 +175,12 @@ const STREAM_RETRY_BACKOFF_MS = [3000, 6000, 12000, 24000, 60000];
  */
 export class ThreadChannelSseParser {
   private buffer = "";
-  private currentEvent: ThreadChannelEventKind = "update";
+  private currentEvent?: ThreadChannelEventKind;
   private dataLines: string[] = [];
 
-  push(chunk: string): Array<{ kind: ThreadChannelEventKind; data: string }> {
+  push(chunk: string): Array<{ kind: ThreadChannelEventKind; data: string; explicit: boolean }> {
     this.buffer += chunk;
-    const out: Array<{ kind: ThreadChannelEventKind; data: string }> = [];
+    const out: Array<{ kind: ThreadChannelEventKind; data: string; explicit: boolean }> = [];
     for (;;) {
       const match = /\r\n|\n|\r/.exec(this.buffer);
       if (!match) break;
@@ -187,15 +189,15 @@ export class ThreadChannelSseParser {
       this.buffer = this.buffer.slice(match.index + match[0].length);
       if (line === "") {
         if (this.dataLines.length > 0) {
-          out.push({ kind: this.currentEvent, data: this.dataLines.join("\n") });
+          out.push({ kind: this.currentEvent ?? "update", explicit: !!this.currentEvent, data: this.dataLines.join("\n") });
         }
         this.dataLines = [];
-        this.currentEvent = "update";
+        this.currentEvent = undefined;
       } else if (line.startsWith(":")) {
         continue;
       } else if (line.startsWith("event:")) {
         const raw = line.slice(6).trim();
-        this.currentEvent = raw === "snapshot" ? "snapshot" : "update";
+        this.currentEvent = raw === "snapshot" || raw === "update" ? raw : undefined;
       } else if (line.startsWith("data:")) {
         const value = line.slice(5);
         this.dataLines.push(value.startsWith(" ") ? value.slice(1) : value);
@@ -221,11 +223,12 @@ function parseMuxPayload(
   if (typeof payload !== "object" || payload === null) return null;
   const record = payload as Record<string, unknown>;
   if ("event" in record && typeof record.event === "object" && record.event !== null) {
-    const kind: ThreadChannelEventKind = record.kind === "snapshot" ? "snapshot" : "update";
-    return { kind, event: record.event as ThreadChannelEvent };
+    const event = record.event as ThreadChannelEvent;
+    if (record.kind === "snapshot" || record.kind === "update") return { kind: record.kind, event };
+    return { kind: "update", event: { ...event, handoff: undefined } };
   }
   if (typeof record.thread_id === "string" && Array.isArray(record.bots)) {
-    return { kind: "update", event: record as unknown as ThreadChannelEvent };
+    return { kind: "update", event: { ...(record as unknown as ThreadChannelEvent), handoff: undefined } };
   }
   return null;
 }
@@ -270,9 +273,10 @@ function subscribeThreadChannelLegacy(
     activeLegacyChannels.set(threadId, entry);
     shared = entry;
 
-    const dispatch = (raw: string, kind: ThreadChannelEventKind): boolean => {
+    const dispatch = (raw: string, kind: ThreadChannelEventKind, explicit: boolean): boolean => {
       try {
         const parsed = JSON.parse(raw) as ThreadChannelEvent;
+        if (!explicit) delete parsed.handoff;
         entry.lastEvent = parsed;
         for (const sub of [...entry.subscribers]) {
           deliverToHandler(sub, parsed, kind);
@@ -304,7 +308,7 @@ function subscribeThreadChannelLegacy(
           const { value, done } = await reader.read();
           if (done) break;
           for (const frame of parser.push(value)) {
-            if (dispatch(frame.data, frame.kind)) attempt = 0;
+            if (dispatch(frame.data, frame.kind, frame.explicit)) attempt = 0;
           }
         }
       } catch (error) {
@@ -312,6 +316,8 @@ function subscribeThreadChannelLegacy(
         for (const sub of [...entry.subscribers]) sub.onError?.(error);
       }
       if (!controller.signal.aborted && activeLegacyChannels.get(threadId) === entry) {
+        entry.lastEvent = null;
+        for (const sub of entry.subscribers) sub.onReset?.();
         const delay = STREAM_RETRY_BACKOFF_MS[Math.min(attempt, STREAM_RETRY_BACKOFF_MS.length - 1)] ?? 60_000;
         attempt += 1;
         retryTimer = setTimeout(() => void connect(), delay);
@@ -366,10 +372,12 @@ export function subscribeThreadChannel(
             deliverToHandler(handlers, parsed.event, parsed.kind);
           }
         },
-        status: () => undefined,
+        status: (status) => { if (!stopped && status !== "live") handlers.onReset?.(); },
+        resync: () => { if (!stopped) handlers.onReset?.(); },
         closed: (reason) => {
           stopActive = undefined;
           if (stopped) return;
+          handlers.onReset?.();
           if (reason === "refused" || reason === "rate_limited") {
             stopActive = subscribeThreadChannelLegacy(threadId, handlers);
             return;

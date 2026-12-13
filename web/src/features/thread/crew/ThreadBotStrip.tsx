@@ -1,4 +1,8 @@
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
+import { useUi } from "../../../product/state/ui";
+import { useConnectionKind } from "../../../product/state/connection";
+import type { LiveHandoff } from "./liveHandoff";
+import { useStripHandoff } from "./useStripHandoff";
 import { BotFace, useCrewProfiles } from "../../crew";
 import { botBadgeClassOf, botFaceRoleOf, botFaceStateOf, botStatusLabelOf } from "./botMapping";
 import "./crewThread.css";
@@ -6,19 +10,25 @@ import "./crewThread.css";
 /** Compact Bot Face Strip in the thread TopBar; clicking a bot toggles its Session drawer. */
 export function ThreadBotStrip({
   bots,
+  handoff,
   selectedBotId,
   onSelectBot,
 }: {
+  handoff?: LiveHandoff;
   bots: readonly DelegatedBotSummary[];
   selectedBotId: string | null;
   onSelectBot: (botId: string | null) => void;
 }) {
-  const animated = useCrewProfiles((state) => state.global.botAnimations !== "off");
+  const profileMotion = useCrewProfiles((state) => state.global.botAnimations !== "off");
+  const uiMotion = useUi((state) => state.botAnimations && state.botAnimMode !== "off");
+  const connection = useConnectionKind();
+  const animated = profileMotion && uiMotion && !connection;
+  const { root, reaction } = useStripHandoff(bots, handoff, animated);
   const delegated = bots.filter((bot) => bot.bot_id.trim().toLowerCase() !== "chief");
   if (delegated.length === 0) return null;
 
   return (
-    <div className="crew-strip" role="group" aria-label="Active bots">
+    <div ref={root} className="crew-strip" role="group" aria-label="Active bots">
       {delegated.map((bot) => {
         const role = botFaceRoleOf(bot.role, bot.bot_id);
         const state = botFaceStateOf(bot);
@@ -36,7 +46,7 @@ export function ThreadBotStrip({
             onClick={() => onSelectBot(selected ? null : bot.bot_id)}
           >
             <span className={botBadgeClassOf(role, bot)} aria-hidden="true" />
-            <BotFace role={role} state={state} size={28} halo animated={animated} phaseSeed={bot.bot_id} />
+            <BotFace reaction={reaction(bot.bot_id)} role={role} state={state} size={28} halo animated={animated} phaseSeed={bot.bot_id} />
           </button>
         );
       })}

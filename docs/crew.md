@@ -2501,7 +2501,9 @@ The [Team overview](../web/src/features/crew/home/TeamOverview.tsx) lists pendin
 
 The [presence reader](../web/src/features/crew/home/useCrewTeamPresence.ts) compares consecutive visible, connected samples for the same bot and worker. It resets its baseline after reconnecting, changing projects or returning to the window. A tracked task entering work or a wait gets one expression. A task observed executing or compacting must settle with an explicit **Done** and no error before its face can smile. Waiting holds a static upward gaze. A failure interrupts any reaction. Small 16 and 24 px faces stay still, and offscreen loops pause.
 
-Open `#/preview/crew/bot-faces` and choose **Replay reactions** to compare sample expressions. The paired handoff appears only in this preview. Neither the Team snapshot nor the thread channel supplies a paired sender and recipient event. Two bots changing state together is insufficient evidence for that reaction.
+In a thread’s **Active bots** strip, a Task Lead can glance across and the helper can nod once when a direct delegation enters the helper’s queue. Read the status label to see whether work has started. The gesture never marks a step accepted or complete. Both bots must be visible and unambiguous in that thread. Waiting and failure states take priority. Reduced motion, disabled animations and reconnect snapshots suppress the pair. Team cards aggregate roles, so they do not infer handoffs from status changes.
+
+Open `#/preview/crew/bot-faces` and choose **Replay reactions** to see sample expressions without dispatching work.
 
 ### Nested left sidebar and gate redirect (`#3071`, `#3074`)
 

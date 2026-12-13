@@ -40,8 +40,8 @@ it("eng2-run-diagram: keeps edits on regeneration and links to each worker’s e
   await user.click(screen.getByRole("button", { name: "Diagram this run" }));
   const dialog = within(screen.getByRole("dialog", { name: "Run diagram" }));
   const visual = dialog.getByRole("img", { name: /Check invoice dates.*Reviewer 1 · Done.*Reviewer 2 · Failed/ });
-  expect(visual.querySelectorAll("rect")).toHaveLength(3);
-  expect(visual.querySelectorAll("path")).toHaveLength(2);
+  expect(visual.querySelectorAll("path[d]:not([d=''])")).toHaveLength(2);
+  expect(visual).toHaveTextContent("Reviewer 1");
   expect(visual).toHaveTextContent("Reviewer 2");
   expect(dialog.getByRole("region", { name: "Assignment diagram" })).toHaveAttribute("tabindex", "0");
   expect(dialog.getByText("Mermaid source").parentElement).not.toHaveAttribute("open");
@@ -57,7 +57,9 @@ it("eng2-run-diagram: keeps edits on regeneration and links to each worker’s e
   expect(dialog.getByLabelText("Bot 2 label")).toHaveValue("Dates");
   expect(dialog.getByRole("img")).toHaveTextContent("Dates");
   await user.click(dialog.getByText("Mermaid source"));
-  expect(dialog.getByText("Mermaid source").parentElement).toHaveTextContent('B1["Dates · Done"]');
+  const source = dialog.getByText("Mermaid source").parentElement;
+  expect(source).toHaveTextContent('T --- B0["Reviewer 2 · Failed"]');
+  expect(source).toHaveTextContent('T --- B1["Dates · Done"]');
   await user.click(dialog.getByRole("button", { name: "Export SVG" }));
   expect(saveTextFile).toHaveBeenCalledWith("crew-run.svg", expect.stringContaining(">Dates</text>"), "image/svg+xml;charset=utf-8");
 });
@@ -74,7 +76,7 @@ it("keeps report text out of Mermaid syntax and builds exports exclusively from 
     expect(allowed.has(node.localName)).toBe(true);
     for (const attr of node.getAttributeNames()) expect(attr).not.toMatch(/^on|href|style/i);
   }
-  expect(svg.querySelectorAll("path")).toHaveLength(1);
+  expect(svg.querySelector("path")?.getAttribute("d")).toBeTruthy();
 });
 
 it("wraps long task and bot labels without dropping characters or overlapping boxes", () => {

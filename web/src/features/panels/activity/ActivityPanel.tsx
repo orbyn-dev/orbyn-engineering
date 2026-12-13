@@ -1,6 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { clockTime, fullTime } from "../../../lib/format";
 import { useUi } from "../../../product/state/ui";
+import { useConnection } from "../../../product/state/connection";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { useWorkspace } from "../../../product/state/workspace";
 import { emptyLog } from "../../../product/timeline/projection";
@@ -12,6 +13,7 @@ import { hasThreadLedger, RedactionLedgerView, useRedactionLedger } from "./Reda
 import { groupOverview, overviewOutcome } from "./activityOverview";
 import { hasLiveRunWork, ThisRun } from "./ThisRun";
 import { activityRows, filterActivity, summarizeActivity, type ActivityFilter, type ActivityRow } from "./activityView";
+import { trustedReceiptThread } from "./skillEvidence";
 import { useActivityTarget } from "./activityTarget";
 import "./ActivityPanel.css";
 
@@ -161,14 +163,9 @@ export function ActivityPanel({ threadId, initialRunId, initialSeq }: { threadId
   const [overview, setOverview] = useState(initialSeq === undefined);
   const [limit, setLimit] = useState(BATCH);
   const end = useRef<HTMLLIElement>(null);
-  // Imported transcripts are not a source of service receipts. A run-bearing thread cannot move projects.
-  const receiptThread = useWorkspace((state) => {
-    const thread = state.threads[threadId];
-    if (!thread || thread.id !== threadId || thread.scratch || thread.project_removed || thread.source || thread.imported_at ||
-        state.projects.error || thread.lifecycle?.parent_thread_id) return undefined;
-    return state.projects.data?.some((project) => project.id === thread.project_id && project.trusted && !project.scratch && !project.library)
-      ? threadId : undefined;
-  });
+  const local = useConnection((state) => !state.remote);
+  const trusted = useWorkspace((state) => trustedReceiptThread(state, threadId));
+  const receiptThread = local && trusted && stream !== "failed" ? threadId : undefined;
   const rows = useMemo(() => activityRows(log, receiptThread).reverse(), [log, receiptThread]);
   const [reviewSnapshot, setReviewSnapshot] = useState<Set<number> | null>(null);
   const reviewing = reviewSnapshot !== null;

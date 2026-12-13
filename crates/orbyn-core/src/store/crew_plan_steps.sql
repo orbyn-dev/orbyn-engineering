@@ -1,4 +1,4 @@
--- Migration 122. Keep task provenance after source deletion. Every delivery
+-- Migration 123. Keep task provenance after source deletion. Every delivery
 -- rechecks the source and must fail closed if it has disappeared.
 CREATE TABLE crew_plan_steps (
     task_id TEXT PRIMARY KEY REFERENCES crew_tasks(id) ON DELETE CASCADE,

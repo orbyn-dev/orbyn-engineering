@@ -461,3 +461,72 @@ test("acceptance checks carry forward while evidence and dependent completion st
     await service.stop();
   }
 });
+
+test("a user message revises only the selected saved check without starting another run", async ({ page }, info) => {
+  test.setTimeout(90_000);
+  const log = info.outputPath("message-correction-launches.ndjson");
+  const service = await startFakeService(log);
+  try {
+    const { source, setup } = await trustedSolo(page, service);
+    const path = `/api/threads/${source.id}/session-plan`;
+    const read = () => service.api<SessionPlanState>("GET", path);
+    await setup(path, { expected_revision: 0, plan: {
+      id: "", title: "Invoice export", markdown: "Check the exported CSV.", constraints: "Read only.", steps: [
+        { id: "columns", title: "Check columns", completed: true, acceptance: "Keep the original order.", evidence: "Private column review." },
+        { id: "dates", title: "Check invoice dates", completed: false, acceptance: "Both dates appear.", depends_on: ["columns"] },
+      ],
+    } });
+    const original = await read();
+    expect(original.revision).toBe(1);
+    const message = "Both dates should use the invoice time zone. Please confirm.";
+    const replacement = "Both dates use the invoice time zone at midnight.";
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await page.goto(`${service.page}#/threads/${source.id}`);
+    await send(page, message, source);
+    const events = await service.events(source.id, ({ event }) => ["RUN_FINISHED", "RUN_ERROR"].includes(event.type));
+    expect(events.at(-1)?.event.type).toBe("RUN_FINISHED");
+
+    const writes: string[] = [];
+    page.on("request", (request) => {
+      const url = new URL(request.url()).pathname;
+      if (request.method() === "POST" && /\/(?:session-plan|runs|messages|queue|steer|continue|crew\/tasks|channel\/post)$/.test(url)) writes.push(url);
+    });
+    const action = "Revise plan from message";
+    const opener = page.getByRole("button", { name: action, exact: true });
+    await expect(opener).toHaveCount(1);
+    await opener.press("Enter");
+    const correction = page.getByRole("dialog", { name: action, exact: true });
+    const choice = correction.getByRole("combobox", { name: "Plan step" });
+    await expect(choice).toHaveValue("");
+    await choice.selectOption("dates");
+    await expect(correction).toContainText("Both dates appear.");
+    const check = correction.getByRole("textbox", { name: "Proposed acceptance check" });
+    await expect(check).toHaveValue(message);
+    await check.fill(replacement);
+    await correction.getByRole("button", { name: "Review revision" }).click();
+    const editor = page.getByRole("dialog", { name: "Revise plan", exact: true });
+    const affected = editor.getByRole("region", { name: "Affected steps" });
+    await expect(affected).toContainText("Affected steps · 1");
+    await expect(affected).toContainText("Step 2 · Check invoice dates");
+    await expect(affected).toContainText(replacement);
+    expect(await read()).toEqual(original);
+    expect(writes).toEqual([]);
+
+    await editor.getByRole("button", { name: "Save revision" }).click();
+    await expect(page.getByText("Revision 2 saved", { exact: true })).toBeVisible();
+    await page.reload();
+    await opener.press("Enter");
+    await choice.selectOption("dates");
+    await expect(correction).toContainText(replacement);
+    await expect(check).toHaveValue(message);
+    const saved = await read();
+    expect(saved.revision).toBe(2);
+    expect(saved.plan).toEqual({ ...original.plan, steps: original.plan!.steps.map((step) =>
+      step.id === "dates" ? { ...step, acceptance: replacement } : step) });
+    expect(writes).toEqual([path]);
+    const launches = readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as { mode: string });
+    expect(launches.filter((entry) => entry.mode === "codex-turn")).toHaveLength(1);
+  } finally {
+    await service.stop();
+  }
+});

@@ -9,6 +9,8 @@ export function useFaceMotion(enabled: boolean, state: BotState, reaction?: BotR
   const consumed = useRef(new Set<string>());
   const id = reaction?.id;
   const kind = reaction?.kind;
+  // A queued recipient can start work during the paired gesture. Keep both halves in sync.
+  const motionState = (kind === "send" || kind === "receive") && state !== "waiting" && state !== "failed" ? "idle" : state;
   useEffect(() => {
     const node = root.current;
     if (!node || !enabled || typeof IntersectionObserver === "undefined") return;
@@ -33,11 +35,11 @@ export function useFaceMotion(enabled: boolean, state: BotState, reaction?: BotR
     if (consumed.current.has(key)) return;
     consumed.current.add(key);
     if (consumed.current.size > 64) consumed.current.delete(consumed.current.values().next().value!);
-    if (!enabled || state === "failed" || node.hasAttribute("data-offscreen")
+    if (!enabled || motionState === "failed" || node.hasAttribute("data-offscreen")
       || document.visibilityState === "hidden" || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
-    if (kind === "look-up" ? state !== "waiting" : state === "waiting") return;
-    if (kind === "success" && state !== "idle") return;
-    if (kind === "focus" && state !== "working") return;
+    if (kind === "look-up" ? motionState !== "waiting" : motionState === "waiting") return;
+    if (kind === "success" && motionState !== "idle") return;
+    if (kind === "focus" && motionState !== "working") return;
     node.dataset.reaction = kind;
     const stop = () => { delete node.dataset.reaction; };
     const timer = window.setTimeout(stop, 700);
@@ -47,6 +49,6 @@ export function useFaceMotion(enabled: boolean, state: BotState, reaction?: BotR
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", stop);
     };
-  }, [enabled, state, id, kind]);
+  }, [enabled, motionState, id, kind]);
   return root;
 }

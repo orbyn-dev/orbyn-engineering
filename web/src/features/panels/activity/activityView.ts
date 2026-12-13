@@ -7,7 +7,7 @@ import type { PlanStep, ThreadLog, ToolItem } from "../../../product/timeline/ty
 
 import type { ActivityRow } from "./activityRow";
 import { planReceipts } from "./planReceipts";
-import { skillEvidence } from "./skillEvidence";
+import { skillReceipts } from "./skillEvidence";
 
 export type { ActivityRow } from "./activityRow";
 
@@ -54,16 +54,17 @@ export function activityRows(log: Pick<ThreadLog, "items" | "events" | "timeline
   const runs = new Map<number, string | null>();
   const plans = new Map<number, PlanStep[]>();
   for (const item of log.items) if (item.kind === "tool") tools.set(item.seq, item);
-  for (const { seq, event, run_id, ts } of events) {
-    if (run_id && event.type === "CUSTOM" && event.name === "skill.loaded") {
-      const skill = skillEvidence(event.value);
-      if (skill) {
+  if (receiptThread) {
+    for (const [runId, receipts] of skillReceipts(events, receiptThread)) {
+      for (const { seq, ts, skill } of receipts) {
         const label = `Loaded · ${skill.id}`;
         const detail = skill.source === "Device" ? "Device" : `Library · ${skill.revision?.slice(0, 12) ?? "Revision unknown"}`;
         loaded.push({ entry: { seq, ts, label, detail, tone: "neutral" }, label, skill,
-          runId: run_id, failed: false, action: null });
+          runId, failed: false, action: null });
       }
     }
+  }
+  for (const { seq, event, run_id } of events) {
     runs.set(seq, run_id);
     if (event.type === "ACTIVITY_SNAPSHOT" && event.activityType === "plan") plans.set(seq, planSteps(event.content));
   }

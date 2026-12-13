@@ -286,9 +286,12 @@ test("settings float over the workspace and close back to it", async ({ page }) 
 test("the sidebar rail resizes and remembers", async ({ page }) => {
   await page.goto("/#/threads/t-done");
   const rail = page.getByRole("separator", { name: "Resize sidebar" });
-  const box = await rail.boundingBox();
-  await page.mouse.move(box!.x + 8, 300);
+  const indicator = () => rail.evaluate((node) => getComputedStyle(node, "::after").opacity);
+  await expect.poll(indicator).toBe("0");
+  await rail.hover({ position: { x: 4, y: 300 } });
   await page.mouse.down();
+  await page.mouse.move(500, 300); // Beyond the width clamp, hover cannot light the rail.
+  await expect.poll(indicator).toBe("0.6");
   await page.mouse.move(300, 300);
   await page.mouse.up();
   await expect.poll(async () => (await page.locator(".sidebar").boundingBox())?.width).toBe(300);

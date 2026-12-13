@@ -342,6 +342,20 @@ impl EngineManager {
         self.instance_driver(&instance)
     }
 
+    pub(crate) fn engine_tier_and_family(
+        &self,
+        id: &str,
+    ) -> Option<(orbyn_contracts::EngineTier, String)> {
+        let driver = self.driver(id).ok()?;
+        let tier = driver.descriptor().tier;
+        let family = self
+            .instances()
+            .ok()
+            .and_then(|list| list.into_iter().find(|i| i.id == id).map(|i| i.driver))
+            .unwrap_or_else(|| driver.family());
+        Some((tier, family))
+    }
+
     /// A built-in, custom or known engine: anything that is not an instance. Custom
     /// comes before known, so a person's own launch of an agent wins.
     fn base_driver(&self, id: &str) -> Result<Option<Arc<dyn EngineDriver>>> {

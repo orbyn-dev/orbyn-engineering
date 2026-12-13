@@ -1,7 +1,9 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Thread } from "../../../api/types";
+import { invoiceSkillsLog, projects, threads } from "../../../../mock/fixtures";
+import type { Thread, WireThreadEvent } from "../../../api/types";
+import { useConnection } from "../../../product/state/connection";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
@@ -182,8 +184,19 @@ it("bounds the mounted rows when jumping to an old event", () => {
   expect(document.querySelector('[data-activity-seq="83"] .timeline-label')).toHaveFocus();
 });
 
+function trustedSkillThread() {
+  const thread = { ...threads().find((item) => item.id === "t-done")!, id: "t" };
+  useConnection.setState({ remote: false });
+  useWorkspace.setState({
+    threads: { t: thread }, projects: { data: projects, loading: false, error: null },
+    threadIds: { [thread.project_id]: { data: ["t"], loading: false, error: null } },
+  });
+  return thread;
+}
+
 it("eng2-skill-loaded: shows only scoped skill receipts, with source, revision and served bytes digest", async () => {
   const user = userEvent.setup();
+  trustedSkillThread();
   const revision = "ab".repeat(20);
   const digest = "cd".repeat(32);
   const receipt = { skill_id: "invoice-export", source: "library", digest, library_revision: revision };
@@ -196,12 +209,13 @@ it("eng2-skill-loaded: shows only scoped skill receipts, with source, revision a
     { ...receipt, skill_id: "draft", library_revision: null },
     receipt,
   ].map((value, seq) => ({
-    thread_id: "t", run_id: "run", seq: seq + 1, ts: "2026-12-01T00:00:00Z",
+    thread_id: "t", run_id: "run", seq: seq + 2, ts: "2026-12-01T00:00:00Z",
     event: { type: "CUSTOM" as const, name: "skill.loaded", value },
   }));
   useThreadLogs.setState({ logs: { t: { ...emptyLog, events: [
-    ...events, { ...events[0]!, seq: 8, run_id: null },
-    { ...events[0]!, seq: 9, event: { type: "CUSTOM", name: "skill.search", value: receipt } },
+    { ...events[0]!, seq: 1, event: { type: "RUN_STARTED", threadId: "t", runId: "run" } },
+    ...events, { ...events[0]!, seq: 9, run_id: null },
+    { ...events[0]!, seq: 10, event: { type: "CUSTOM", name: "skill.search", value: receipt } },
   ] } } });
   render(<ActivityPanel threadId="t" />);
   expect(labels()).toEqual(["Loaded · invoice-export", "Loaded · draft", "Loaded · csv-review"]);
@@ -213,6 +227,49 @@ it("eng2-skill-loaded: shows only scoped skill receipts, with source, revision a
   expect(screen.getByText(digest)).toBeVisible();
   await user.click(screen.getByRole("radio", { name: "Commands" }));
   expect(screen.queryByText(/Loaded ·/)).toBeNull();
+});
+
+it("retains each distinct load in Activity and removes open evidence immediately on loss of trust", async () => {
+  const user = userEvent.setup();
+  const thread = trustedSkillThread();
+  const events: WireThreadEvent[] = invoiceSkillsLog().filter(({ run_id }) => run_id === "r-export")
+    .map((wire) => ({ ...wire, thread_id: "t",
+      event: wire.event.type === "RUN_STARTED" || wire.event.type === "RUN_FINISHED"
+        ? { ...wire.event, threadId: "t" } : wire.event }));
+  const setEvents = (rows: WireThreadEvent[]) => useThreadLogs.setState({
+    logs: { t: { ...emptyLog, events: rows } },
+  });
+  setEvents(events);
+  render(<ActivityPanel threadId="t" />);
+  const both = () => expect(labels()).toEqual(["Loaded · invoice-export", "Loaded · invoice-export"]);
+  const hidden = () => {
+    expect(screen.queryByText(/Loaded · invoice-export/)).toBeNull();
+    expect(screen.queryByText("Skill details")).toBeNull();
+    expect(document.body).not.toHaveTextContent("7a".repeat(32));
+  };
+  both();
+  for (const seq of [13, 14]) {
+    const item = document.querySelector<HTMLElement>(`[data-activity-seq="${seq}"]`)!;
+    await user.click(within(item).getByText("Skill details"));
+    expect(within(item).getByText("7a".repeat(32))).toBeVisible();
+  }
+  const ready = { data: projects, loading: false, error: null };
+  act(() => useWorkspace.setState({ projects: { ...ready, data: projects.map((project) => ({ ...project, trusted: false })) } }));
+  hidden();
+  act(() => useWorkspace.setState({ projects: ready }));
+  both();
+  act(() => useConnection.setState({ remote: true }));
+  hidden();
+  act(() => useConnection.setState({ remote: false }));
+  both();
+  act(() => useWorkspace.setState({ threads: { t: { ...thread, id: "stale" } } }));
+  hidden();
+  act(() => useWorkspace.setState({ threads: { t: thread } }));
+  both();
+  act(() => setEvents(events.slice(1)));
+  hidden();
+  act(() => setEvents([{ ...events[0]!, event: { type: "RUN_STARTED", threadId: "t", runId: "other" } }, ...events.slice(1)]));
+  hidden();
 });
 
 it("shows both local dates across midnight, including years when the year changes", () => {

@@ -148,6 +148,7 @@ export type Scenario =
   | "issue-triage"
   | "invoice-session"
   | "invoice-outcome"
+  | "invoice-skills"
   | "invoice-receipt"
   | "invoice-plan"
   | "invoice-jump"
@@ -446,8 +447,8 @@ export function createMockApi(options: MockOptions = {}) {
         ]
       : [];
     logs = blank ? {} : fixtures.logs();
-    if (next === "invoice-outcome") {
-      const events = fixtures.invoiceOutcomeLog();
+    if (next === "invoice-outcome" || next === "invoice-skills") {
+      const events = next === "invoice-skills" ? fixtures.invoiceSkillsLog() : fixtures.invoiceOutcomeLog();
       logs["t-done"] = events;
       threads = threads.map((thread) => thread.id === "t-done"
         ? { ...thread, title: "Check invoice dates", created_at: events[0]!.ts, updated_at: events.at(-1)!.ts } : thread);

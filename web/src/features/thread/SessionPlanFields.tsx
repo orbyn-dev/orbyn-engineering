@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { SessionPlanStep } from "../../generated/SessionPlanStep";
 import { checkLimitProblem, checkProblem, checkWarnings, clearingEvidence, staleEvidence } from "../../lib/planChecks";
 import { blockedHelp, dependents, ready, validDependencies } from "../../lib/sessionPlanSteps";
+import { PlanRevisionImpact } from "./PlanRevisionImpact";
 import { PlanPrerequisites } from "./PlanPrerequisites";
 import { Plus, X } from "lucide-react";
 import type { SessionPlan } from "../../generated/SessionPlan";
@@ -64,6 +65,8 @@ export function SessionPlanFields({ plan, previous, onChange }: {
     <Field label="Constraints" error={bytes(plan.constraints) > 2048 ? "Keep constraints within 2 KiB." : null}>
       {(props) => <textarea {...props} rows={2} value={plan.constraints} onChange={(e) => onChange({ ...plan, constraints: e.target.value })} />}
     </Field>
+    {previous && <PlanRevisionImpact previous={previous} steps={plan.steps}
+      onReopen={(steps) => onChange({ ...plan, steps })} />}
     <div className="sp-line"><strong>Checklist</strong>
       <Button small icon={<Plus size={14} aria-hidden />} disabled={plan.steps.length >= 100}
         onClick={() => onChange({ ...plan, steps: [...plan.steps, { id: crypto.randomUUID(), title: "", completed: false }] })}>Add step</Button>

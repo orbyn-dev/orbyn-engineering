@@ -142,7 +142,7 @@ pub(crate) use issues::{tracker_of, tracker_text as tracker_name};
 mod migrations;
 /// The ordered schema list, so an edge test can build a database at a chosen older version from
 /// the same list a start applies. Test support only: nothing in a normal build reads it.
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 pub use migrations::MIGRATIONS;
 mod native_sessions;
 #[cfg(test)]
@@ -724,6 +724,16 @@ impl Store {
         self.thread(id)
     }
 
+    pub fn set_thread_parent_run(&self, thread_id: &str, parent_run_id: &str) -> Result<()> {
+        self.commit(|tx, _| {
+            tx.execute(
+                "UPDATE threads SET parent_run_id = ?2 WHERE id = ?1",
+                params![thread_id, parent_run_id],
+            )?;
+            Ok(())
+        })
+    }
+
     /// Points a thread with no runs at another folder. A scratch project nobody
     /// uses any more goes; its folder stays.
     pub fn move_thread(&self, id: &str, target: &Project) -> Result<Thread> {
@@ -1145,7 +1155,7 @@ fn migrate(conn: &mut Connection) -> Result<Option<orbyn_contracts::DatabaseUpgr
     }) {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         for (version, sql) in group {
-            if *version == 119 {
+            if version == plan_preview_upgrade::WINDOW.start() {
                 plan_preview_upgrade::align(&tx)?;
             }
             let applied: bool = tx.query_row(

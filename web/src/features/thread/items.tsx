@@ -68,18 +68,19 @@ function SteerMark({ state }: { state: NonNullable<MessageItem["steer"]> }) {
 function Message({ item, live }: { item: MessageItem; live: boolean }) {
   if (item.role === "user") {
     return (
-      <div className="msg-user" data-minimap={item.key}>
+      <div className="msg-user" data-minimap={item.key} data-message-key={item.key}>
         <span className="sr-only">You said:</span>
         <p className="msg-bubble">{item.text}</p>
         <SentFiles attachments={item.attachments} text={item.text} />
         {item.steer ? <SteerMark state={item.steer} /> : null}
-        <MessageActions text={item.text} runId={item.runId} role="user" />
+        <MessageActions text={item.text} runId={item.runId} role="user"
+          done={item.done && (!item.steer || item.steer === "delivered")} />
       </div>
     );
   }
   const plan = item.done ? proposedPlanIn(item.text) : null;
   return (
-    <div className="msg-assistant">
+    <div className="msg-assistant" data-message-key={item.key}>
       {plan ? (
         <>
           {textAroundPlan(item.text) ? <Markdown text={textAroundPlan(item.text)} /> : null}
@@ -89,7 +90,7 @@ function Message({ item, live }: { item: MessageItem; live: boolean }) {
         <Markdown text={item.text} />
       )}
       {item.done ? (
-        <MessageActions text={item.text} runId={item.runId} role="assistant" />
+        <MessageActions text={item.text} runId={item.runId} role="assistant" done={item.role === "assistant" && item.done} />
       ) : live ? (
         <div className="msg-streaming" aria-hidden><span className="caret" /></div>
       ) : null}
