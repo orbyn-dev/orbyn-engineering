@@ -37,6 +37,24 @@ export function goalRows(goal: CrewGoal): GoalRow[] {
   });
 }
 
+/** A worker may own multiple tasks. Count it once, and only after a recorded start. */
+export function goalActivitySummary(goal: CrewGoal): string {
+  if (goal.state !== "active" && goal.state !== "paused") return "";
+  const working = new Set<string>();
+  let queued = 0;
+  for (const { latest } of goalRows(goal)) {
+    if (!latest || latest.superseded_at || latest.ended_at) continue;
+    if (latest.state === "queued" && !latest.started_at) queued++;
+    if (latest.state === "running" && latest.bot_id && latest.started_at && Number.isFinite(Date.parse(latest.started_at))) {
+      working.add(latest.bot_id);
+    }
+  }
+  const parts = [];
+  if (working.size) parts.push(working.size === 1 ? "1 bot working" : `${working.size} bots working in parallel`);
+  if (queued) parts.push(queued === 1 ? "1 task queued" : `${queued} tasks queued`);
+  return parts.join(" · ");
+}
+
 export function goalTime(value: string): string {
   const date = new Date(value);
   return Number.isFinite(date.getTime())

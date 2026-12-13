@@ -44,6 +44,11 @@ const PAGES: &[(&str, &str, &str)] = &[
     ("fx", "https://fx.sh", "fx.sh"),
     ("grok", "https://docs.grok.com", "docs.grok.com"),
     ("muse", "https://dev.meta.ai/docs/muse-code", "dev.meta.ai"),
+    (
+        "deepseek",
+        "https://github.com/deepseek-ai/deepseek-harness",
+        "github.com",
+    ),
 ];
 
 pub fn vendor_page(engine: &str) -> Option<VendorPage> {
@@ -72,6 +77,7 @@ mod tests {
         "fx.sh",
         "docs.grok.com",
         "dev.meta.ai",
+        "github.com",
     ];
 
     #[test]
@@ -108,6 +114,7 @@ mod tests {
         assert!(vendor_page("fx").is_some());
         assert!(vendor_page("grok").is_some());
         assert!(vendor_page("muse").is_some());
+        assert!(vendor_page("deepseek").is_some());
         assert!(vendor_page("glm").is_none());
         assert!(vendor_page("not-an-engine").is_none());
     }

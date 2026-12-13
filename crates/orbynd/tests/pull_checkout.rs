@@ -22,7 +22,7 @@ echo "$@" >> "$GH_LOG"
 case "$1 $2" in
   "pr view") [ "$3" = 99999 ] && { echo "GraphQL: Could not resolve to a PullRequest with the number of 99999. (repository.pullRequest)" >&2; exit 1; }
     head=$(cat "$GH_HEAD" 2>/dev/null || echo abc)
-    title=$(case "$PWD" in *second-repo*) echo "Second feature";; *) echo "Feature work";; esac)
+    case "$PWD" in *second-repo*) title="Second feature";; *) title="Feature work";; esac
     echo "{\"number\":$3,\"title\":\"$title\",\"url\":\"https://github.com/o/r/pull/$3\",\"state\":\"OPEN\",\"headRefName\":\"feature\",\"baseRefName\":\"main\",\"author\":{\"login\":\"me\"},\"isDraft\":false,\"labels\":[],\"reviewDecision\":\"\",\"statusCheckRollup\":[],\"body\":\"\",\"comments\":[],\"reviews\":[],\"mergeable\":\"MERGEABLE\",\"headRefOid\":\"$head\",\"baseRefOid\":\"def\",\"additions\":1,\"reviewRequests\":[]}" ;;
   "pr checks") echo '[]' ;;
   "auth status") echo "  Logged in to github.com account octo (keyring)" >&2 ;;

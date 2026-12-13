@@ -652,3 +652,30 @@ fn retry_is_atomic_and_cannot_replace_a_newer_goal_or_queued_worker() {
     assert!(f.store.thread(&f.thread).unwrap().active_run.is_none());
     assert_eq!(f.store.list_crew_bot_queue_items().unwrap().len(), 1);
 }
+
+#[test]
+fn writer_commit_is_recorded_once_and_never_parsed_from_a_worker_message() {
+    let f = fixture();
+    let id = start(&f);
+    let tip = "a".repeat(40);
+    let report = format!("Commit {tip}\nRESULT: DONE");
+    for task in ["api", "ui"] {
+        claim(&f, &id, task, task).unwrap();
+        observe(&f, task, "running").unwrap();
+    }
+    f.store
+        .mark_crew_goal_attempt(&f.thread, "api", "succeeded", Some(&report))
+        .unwrap();
+    f.store
+        .finish_crew_goal_writer(&f.thread, "ui", &tip, &report)
+        .unwrap();
+    assert!(
+        f.store
+            .finish_crew_goal_writer(&f.thread, "ui", &"b".repeat(40), &report)
+            .is_err()
+    );
+    let goal = f.store.crew_goal(&f.thread).unwrap().unwrap();
+    assert_eq!(goal.attempts[0].writer_head, None);
+    assert_eq!(goal.attempts[1].writer_head.as_deref(), Some(tip.as_str()));
+    assert_eq!(goal.attempts[1].state, "succeeded");
+}

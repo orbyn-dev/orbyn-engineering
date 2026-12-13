@@ -40,6 +40,8 @@ pub(crate) fn record_launch(mode: &str, args: &[String]) {
             // task tools. Every other name is recorded without its value.
             "task_tools": std::env::var("CLAUDE_CODE_ENABLE_TODO_TOOLS").ok(),
 
+            "dsh_permission_mode": std::env::var("DSH_PERMISSION_MODE").ok(),
+
             "agent_token_file": std::env::var("ORBYN_AGENT_TOKEN_FILE").ok(),
 
             "service_url": std::env::var("ORBYN_SERVICE_URL").ok(),

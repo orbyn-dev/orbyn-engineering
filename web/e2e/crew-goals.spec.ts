@@ -1,4 +1,7 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import type { EngineStatus } from "../src/generated/EngineStatus";
+import type { ProjectCrewProfile } from "../src/generated/ProjectCrewProfile";
+import type { ThreadBotsResponse } from "../src/generated/ThreadBotsResponse";
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({
@@ -6,14 +9,25 @@ test.beforeEach(async ({ page }) => {
   })));
 });
 
+async function connectCodex(page: Page) {
+  await page.route("**/api/engines", async (route) => {
+    const response = await route.fetch();
+    const engines: EngineStatus[] = await response.json();
+    for (const engine of engines) if (engine.id === "codex") engine.auth = "logged_in";
+    await route.fulfill({ response, json: engines });
+  });
+}
+
 for (const width of [320, 1440]) {
-  test("Crew goal, evidence and controls at " + width + " px", async ({ page }) => {
+  test("Crew goal, evidence and controls at " + width + " px", async ({ page }, info) => {
     await page.setViewportSize({ width, height: 850 });
     await page.goto("/__mock/scenario/crew-goals?to=/%23/threads/t-done");
     await page.getByRole("link", { name: /See parallel runs/ }).click();
     await expect(page).toHaveURL(/#\/crew\/activity\?project=p-app&goal=t-done$/);
     const panel = page.getByRole("region", { name: "Parallel runs" });
     await expect(panel.getByRole("heading", { name: "Improve invoice exports" })).toBeVisible();
+    await expect(panel.getByText("1 bot working · 1 task queued", { exact: true })).toBeVisible();
+    await page.screenshot({ path: info.outputPath(`stages-${width}.png`), animations: "disabled" });
     const details = panel.getByRole("region", { name: "Task evidence" });
     await expect(details).toContainText("Expected 12 rows, received 13");
     const review = panel.getByRole("button", { name: /^Review changes/ });
@@ -24,6 +38,7 @@ for (const width of [320, 1440]) {
     await expect(review).toBeFocused();
     await panel.getByRole("radio", { name: "Timeline" }).click();
     await expect(panel.locator(".cg-track")).toHaveCount(4);
+    await page.screenshot({ path: info.outputPath(`timeline-${width}.png`), animations: "disabled" });
     await expect(review).toHaveAttribute("aria-pressed", "true");
     expect(await panel.evaluate((element) => Math.max(...[element, ...element.querySelectorAll(".cg-row, .cg-grid, .cg-detail")].map((row) => row.scrollWidth - row.clientWidth)))).toBeLessThanOrEqual(1);
     await panel.getByRole("button", { name: "Pause", exact: true }).click();
@@ -33,6 +48,79 @@ for (const width of [320, 1440]) {
     await panel.getByRole("button", { name: "Stop", exact: true }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Stop goal" }).click();
     await expect(panel).toContainText("Parallel runs · Stopped");
+  });
+
+  test("Team setup adds only missing roles to a cancellable draft at " + width + " px", async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 850 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await connectCodex(page);
+    const writes: string[] = [];
+    await page.route("**/api/crew/projects/p-app/profile", async (route) => {
+      const method = route.request().method();
+      if (method !== "GET") {
+        writes.push(method);
+        return route.continue();
+      }
+      const response = await route.fetch();
+      const profile: ProjectCrewProfile = await response.json();
+      // The approved frame already has a Codex Reviewer. Preserve it and its name.
+      for (const bot of profile.roster) if (bot.role === "reviewer") bot.provider = "codex";
+      await route.fulfill({ response, json: profile });
+    });
+    await page.goto("/__mock/scenario/crew-goals?to=/%23/crew/setup?project=p-app");
+    const roles = page.getByRole("region", { name: "Role mapping" });
+    const add = roles.getByRole("button", { name: "Add missing roles" });
+    const second = roles.getByRole("textbox", { name: "Role name for Builder 2" });
+    await expect(roles).toContainText("1 isolated Builder · Codex Reviewer configured");
+    await expect(roles).toContainText("Add 1 Builder and Codex QA for parallel goals.");
+    await expect(add).toBeEnabled();
+    await page.evaluate(async () => { await document.fonts.ready; });
+    const bounds = await roles.evaluate((card) => {
+      const banner = card.querySelector(".ch-goal-setup")!;
+      const copy = banner.firstElementChild!.getBoundingClientRect();
+      const button = banner.querySelector("button")!.getBoundingClientRect();
+      return {
+        overflow: Math.max(card.scrollWidth - card.clientWidth, banner.scrollWidth - banner.clientWidth),
+        stacked: button.top >= copy.bottom,
+        inBounds: button.left >= 0 && button.right <= window.innerWidth,
+      };
+    });
+    expect(bounds.overflow).toBeLessThanOrEqual(1);
+    expect(bounds.inBounds).toBe(true);
+    expect(bounds.stacked).toBe(width === 320);
+    await page.screenshot({ path: info.outputPath(`setup-${width}.png`), animations: "disabled" });
+    await add.press("Enter");
+    await expect(second).toBeFocused();
+    await expect(second).toBeInViewport();
+    await expect(roles.getByRole("status")).toHaveText("Added Builder 2 and QA. Review the roles, then save team setup.");
+    await expect(roles.getByRole("textbox", { name: "Role name for QA" })).toHaveCount(1);
+    await expect(roles.getByRole("textbox", { name: /Role name for Reviewer/ })).toHaveCount(1);
+    await expect(add).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath(`draft-${width}.png`), animations: "disabled" });
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(page).toHaveURL(/#\/crew\/team$/);
+    await page.goBack();
+    await expect(roles).toContainText("1 isolated Builder · Codex Reviewer configured");
+    await expect(add).toBeEnabled();
+    await expect(second).toHaveCount(0);
+    expect(writes).toEqual([]);
+  });
+
+  test("Parallel count reflects simultaneous unfinished work at " + width + " px", async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 850 });
+    await page.route("**/api/crew/threads/t-done/bots", async (route) => {
+      const response = await route.fetch();
+      const snapshot: ThreadBotsResponse = await response.json();
+      const dates = snapshot.goal!.attempts.find((attempt) => attempt.step_id === "dates")!;
+      dates.state = "running";
+      delete dates.ended_at;
+      await route.fulfill({ response, json: snapshot });
+    });
+    await page.goto("/__mock/scenario/crew-goals?to=/%23/threads/t-done");
+    await page.getByRole("link", { name: /See parallel runs/ }).click();
+    const panel = page.getByRole("region", { name: "Parallel runs" });
+    await expect(panel.getByText("2 bots working in parallel · 1 task queued", { exact: true })).toBeVisible();
+    await page.screenshot({ path: info.outputPath(`parallel-${width}.png`), animations: "disabled" });
   });
 }
 
@@ -52,4 +140,46 @@ test("Team slash picker starts a goal only through the person route", async ({ p
   await expect(dialog).not.toBeVisible();
   await page.getByRole("link", { name: /See parallel runs/ }).click();
   await expect(page.getByRole("region", { name: "Parallel runs" }).getByRole("heading", { name: "Fix midnight exports" })).toBeVisible();
+});
+
+test("Team setup explains a signed-out verifier without substituting another provider", async ({ page }) => {
+  await page.goto("/__mock/scenario/crew-goals?to=/%23/crew/setup?project=p-app");
+  const roles = page.getByRole("region", { name: "Role mapping" });
+  await expect(roles).toContainText("Connect Codex to add QA and Reviewer.");
+  await expect(roles.getByRole("button", { name: "Add missing roles" })).toBeDisabled();
+});
+
+test("A failed team save keeps the draft and retries only on request", async ({ page }) => {
+  await connectCodex(page);
+  const saves: ProjectCrewProfile[] = [];
+  await page.route("**/api/crew/projects/p-app/profile", async (route) => {
+    if (route.request().method() === "PUT") {
+      saves.push(route.request().postDataJSON());
+      if (saves.length === 1) {
+        return route.fulfill({ status: 500, json: { code: "save_failed", message: "Save failed" } });
+      }
+    }
+    return route.continue();
+  });
+  await page.goto("/__mock/scenario/crew-goals?to=/%23/crew/setup?project=p-app");
+  const roles = page.getByRole("region", { name: "Role mapping" });
+  await expect(roles).toContainText("Add 1 Builder, Codex QA, and Codex Reviewer");
+  await roles.getByRole("button", { name: "Add missing roles" }).click();
+  const second = roles.getByRole("textbox", { name: "Role name for Builder 2" });
+  await expect(second).toBeFocused();
+  const save = page.getByRole("button", { name: "Save team setup" });
+  await save.click();
+  await expect(page.getByRole("alert").filter({ hasText: "Couldn’t save team setup" })).toBeVisible();
+  await expect(second).toHaveValue("Builder 2");
+  expect(saves).toHaveLength(1);
+  await save.click();
+  await expect(page).toHaveURL(/#\/crew\/team$/);
+  expect(saves).toHaveLength(2);
+  expect(saves[1]?.roster).toEqual(saves[0]?.roster);
+  expect(saves[1]?.roster).toEqual(expect.arrayContaining([
+    expect.objectContaining({ name: "Builder 2", role: "builder", provider: "codex", worktree_isolated: true }),
+    expect.objectContaining({ name: "QA", role: "tester", provider: "codex" }),
+    expect.objectContaining({ name: "Reviewer", provider: "claude" }),
+    expect.objectContaining({ name: "Reviewer 2", provider: "codex" }),
+  ]));
 });

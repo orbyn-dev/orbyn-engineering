@@ -5,10 +5,12 @@
 //! `Completed` AND every bot task it spawned in that batch has settled (`Done`, `Failed`, or
 //! `Stopped`), this coordinator emits at most one consolidated, redacted, XML-data-framed wake
 //! prompt (`<crew-bot-results ... trust="data">`) bounded by `MAX_WAKE_PROMPT_CHARS`.
+//! Active goals may release settled results earlier when another work step becomes ready.
+//! Slower siblings stay in the batch and never replay previously delivered results.
 
 use std::collections::{HashMap, HashSet};
 
-use orbyn_contracts::RunState;
+use orbyn_contracts::{CrewGoal, RunState};
 use serde::{Deserialize, Serialize};
 
 use super::guard::redact;
@@ -43,6 +45,45 @@ struct WakeBatch {
     parent_cancelled_or_failed: bool,
 }
 
+/// Each newly available work step has one notification owner, even if several
+/// prerequisites succeeded concurrently in different batches. Break timestamp
+/// ties by task ID so re-reading the same evidence always chooses the same owner.
+fn unblocking_tasks(goal: &CrewGoal) -> impl Iterator<Item = &str> {
+    goal.plan.steps.iter().filter_map(|step| {
+        if step.kind != "work"
+            || goal
+                .attempts
+                .iter()
+                .any(|a| a.step_id == step.id && a.superseded_at.is_none())
+        {
+            return None;
+        }
+        let mut last = None;
+        for dep in &step.depends_on {
+            let attempt = goal.attempts.iter().find(|a| {
+                a.step_id == *dep && a.state == "succeeded" && a.superseded_at.is_none()
+            })?;
+            last = last.max(Some((attempt.ended_at.as_ref()?, attempt.task_id.as_str())));
+        }
+        last.map(|(_, task)| task)
+    })
+}
+
+impl WakeBatch {
+    fn can_release(&self, task: &str, goal: &CrewGoal) -> bool {
+        self.parent_ended
+            && !self.pending_tasks.is_empty()
+            && self
+                .outcomes
+                .iter()
+                .any(|o| o.task_id == task && o.status == "Done")
+            && goal.attempts.iter().any(|a| {
+                self.pending_tasks.contains(&a.task_id)
+                    && matches!(a.state.as_str(), "queued" | "running")
+            })
+    }
+}
+
 /// A popped, formatted wake batch ready to be enqueued via `enqueue_crew_note`.
 /// If enqueueing fails, pass this token back to [`ChannelWakeCoordinator::rollback_failed_wake`]
 /// so neither the batch nor the `consecutive_wakes` budget is silently lost.
@@ -50,6 +91,7 @@ struct WakeBatch {
 pub(crate) struct ReadyWake {
     pub prompt: String,
     batch: WakeBatch,
+    pub(super) partial: bool,
 }
 
 impl ReadyWake {
@@ -314,7 +356,15 @@ impl ChannelWakeCoordinator {
         }
         if keep_batch {
             let key = (parent_thread_id.to_owned(), wake.batch.batch_run_id.clone());
-            self.batches.entry(key).or_insert(wake.batch);
+            if wake.partial {
+                // A sibling could already have settled or the person could have stopped
+                // the goal during enqueue. Never resurrect a removed batch or its leases.
+                if let Some(batch) = self.batches.get_mut(&key) {
+                    batch.outcomes.extend(wake.batch.outcomes);
+                }
+            } else {
+                self.batches.entry(key).or_insert(wake.batch);
+            }
         }
     }
 
@@ -399,6 +449,41 @@ impl ChannelWakeCoordinator {
         self.batches.len() != before_batches || self.task_to_batch.len() != before_tasks
     }
 
+    /// Release only results that unlock new work. The remaining siblings keep their
+    /// original task registrations. A snapshot after this transition contains just the
+    /// undelivered results, so restoring the batch cannot repeat this wake.
+    pub(super) fn take_goal_progress(
+        &mut self,
+        thread: &str,
+        goal: &CrewGoal,
+        cap: u32,
+    ) -> Option<ReadyWake> {
+        if goal.state != "active" {
+            return None;
+        }
+        let key = unblocking_tasks(goal).find_map(|task| {
+            self.batches.iter().find_map(|(key, batch)| {
+                (key.0 == thread && batch.can_release(task, goal)).then(|| key.clone())
+            })
+        })?;
+        if !self.reserve_goal_wake(thread, cap) {
+            return None;
+        }
+        let batch = self.batches.get_mut(&key)?;
+        let outcomes = std::mem::take(&mut batch.outcomes);
+        Some(ReadyWake {
+            prompt: format_wake_prompt(&batch.batch_run_id, &outcomes),
+            batch: WakeBatch {
+                batch_run_id: batch.batch_run_id.clone(),
+                pending_tasks: HashSet::new(),
+                outcomes,
+                parent_ended: true,
+                parent_cancelled_or_failed: false,
+            },
+            partial: true,
+        })
+    }
+
     /// An idle lead follow-up consumes the same project allowance as a settled batch.
     pub(super) fn reserve_goal_wake(&mut self, thread: &str, max: u32) -> bool {
         let count = self.consecutive_wakes.entry(thread.to_owned()).or_default();
@@ -458,7 +543,11 @@ impl ChannelWakeCoordinator {
         }
         *wakes += 1;
         let prompt = format_wake_prompt(&batch.batch_run_id, &batch.outcomes);
-        Some(ReadyWake { prompt, batch })
+        Some(ReadyWake {
+            prompt,
+            batch,
+            partial: false,
+        })
     }
 }
 
@@ -622,6 +711,9 @@ pub(crate) fn format_wake_prompt(batch_run_id: &str, outcomes: &[BotWakeOutcome]
     let bounded = truncate_chars(&body, max_body);
     format!("{bounded}\n{closing}")
 }
+
+#[cfg(test)]
+mod goal_tests;
 
 #[cfg(test)]
 mod tests {

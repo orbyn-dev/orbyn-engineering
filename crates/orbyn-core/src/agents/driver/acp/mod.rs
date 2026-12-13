@@ -39,7 +39,7 @@ use crate::host::process::ManagedChild;
 pub(crate) use events::UpdateMapper;
 use models::{
     delete_probe_session, enforce_kiro_autopilot, parse_models, parse_session_options,
-    probe_model_options, require_offered, select_model,
+    probe_model_options, require_offered, select_effort, select_model,
 };
 use permissions::{DenialSlot, answer_request, stop_outcome_for};
 use replay::{RestoreFailure, resume_without_replay};
@@ -653,6 +653,14 @@ impl EngineDriver for AcpDriver {
         known_sign_in(&self.engine.id)
     }
 
+    fn manual_hint(&self) -> Option<String> {
+        crate::agents::engines::known::manual_hint(&self.family()).map(str::to_owned)
+    }
+
+    fn npm_package(&self) -> Option<&str> {
+        crate::agents::engines::known::npm_package(&self.family())
+    }
+
     fn family(&self) -> String {
         self.known
             .map_or_else(|| self.engine.id.clone(), |known| known.id.to_owned())
@@ -706,6 +714,18 @@ impl EngineDriver for AcpDriver {
             .into_iter()
             .map(|(name, value)| (name.to_owned(), value.to_owned()))
             .collect();
+        if let Some(known) = self.known {
+            let mode_env = crate::agents::engines::known::mode_env(known.id, spec.mode);
+            if !mode_env.is_empty() {
+                crate::agents::agent_access::merge_env(
+                    &mut owned,
+                    mode_env
+                        .iter()
+                        .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+                        .collect(),
+                );
+            }
+        }
         crate::agents::agent_access::merge_env(&mut owned, crate::agents::agent_access::env(&spec));
         let env: Vec<(&str, &str)> = owned
             .iter()
@@ -1456,6 +1476,17 @@ async fn open_session(
         session = select_model(rpc, &id, &session, model)
             .await
             .map_err(|error| StartFailure::core_at(error, "the agent did not accept the model"))?;
+    }
+    if let Some(effort) = spec
+        .effort
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        && crate::agents::engines::known::effort_launch(family).is_none()
+    {
+        session = select_effort(rpc, &id, &session, family, effort, &spec.options)
+            .await
+            .map_err(|error| StartFailure::core_at(error, "the agent did not accept the effort"))?;
     }
     for (option, value) in &spec.options {
         let Some(config) = option.strip_prefix(CONFIG_PREFIX) else {
