@@ -9,6 +9,7 @@
 //!   surfaced back onto `parent_thread_id` (`crew.bot_result` + assistant message + SSE)
 
 mod checkout;
+mod goals;
 mod verification;
 
 pub(super) use checkout::{BuilderStart, TeamReviewCheckout};
@@ -118,6 +119,11 @@ pub(crate) struct ChannelRunRegistry {
     /// (`normalized_path -> active_reservation_count`).
     pub cos_edited_files: HashMap<String, HashMap<String, usize>>,
     pub wake: ChannelWakeCoordinator,
+    /// Verification signals for the current attempt only, keyed by its unique task ID.
+    goal_proofs: HashMap<String, goals::GoalProof>,
+    /// At most one reminder per distinct goal progress point, also subject to the wake cap.
+    goal_reminders: HashMap<String, (String, usize)>,
+    goal_ci_rechecks: HashMap<String, (String, usize)>,
 }
 
 impl ChannelRunRegistry {
@@ -363,6 +369,8 @@ impl Core {
         target_bot: &str,
         text: &str,
     ) -> CoreResult<Option<String>> {
+        self.crew_bot_drain
+            .allow_goal_task(parent_thread_id, None)?;
         let target = {
             let reg = self
                 .crew_channel_runs
@@ -520,7 +528,20 @@ impl Core {
             };
         }
         let include_legacy_route = !self.should_hide_legacy_crew_route(thread_id);
-        super::tool_specs_for_thread(include_legacy_route)
+        let mut tools = super::tool_specs_for_thread(include_legacy_route);
+        if !include_legacy_route
+            && let Ok(thread) = self.store.thread(thread_id)
+            && self.goal_lead_allowed(&thread)
+        {
+            for spec in &mut tools {
+                match spec["name"].as_str() {
+                    Some(super::DELEGATE_TOOL) => super::tool::enable_goal_actions(spec),
+                    Some(super::START_TOOL) => super::tool::enable_goal_start(spec),
+                    _ => {}
+                }
+            }
+        }
+        tools
     }
 
     /// Returns the `<chief_of_staff_coordinator>` context block for a Team-mode parent thread
@@ -558,7 +579,7 @@ impl Core {
              `tools.orbyn_engineering.crew_delegate`).\n\
              - Do **NOT** call legacy `crew_route` (or `crew_start`) for Project Crew bots — dispatch directly \
              via `crew_delegate(bot=\"<bot_id>\", prompt=\"...\")`.\n\
-             - **Auto-wake (do NOT poll):** After calling `crew_delegate`, briefly tell the user what you \
+             - **Auto-wake (do NOT poll):** After dispatching all ready workers via `crew_delegate`, briefly tell the user what you \
              delegated and **end your turn immediately**. Do **NOT** poll or block with `orbyn_thread_wait`, \
              `sleep`, or repeated status reads — Orbyn automatically wakes you in a follow-up turn with a \
              consolidated `<crew-bot-results>` summary once every bot delegated in this turn settles.\n\
@@ -587,7 +608,7 @@ impl Core {
                     bot.model.as_str()
                 };
                 text.push_str(&format!(
-                    "- {} (`bot`: `{}`, mention: `@{}`): role={:?} — use for {}; provider={}, model={}, worktree_isolated={}\n",
+                    "- {} (`bot`: `{}`, mention: `@{}`): role={:?} — use for {}; provider={}, model={}, effort={:?}, worktree_isolated={}\n",
                     bot.name,
                     bot.id,
                     bot.id,
@@ -595,6 +616,7 @@ impl Core {
                     role_delegation_guidance(bot.role),
                     bot.provider,
                     model,
+                    bot.effort,
                     bot.worktree_isolated
                 ));
             }
@@ -615,7 +637,11 @@ impl Core {
             ));
         }
 
-        if let Some((review_id, _)) = self.crew_channels.review_scope(&thread.id) {
+        if let Some((review_id, _)) = self.crew_channels.review_scope(&thread.id)
+            && self.store.crew_goal(&thread.id).is_ok_and(|goal| {
+                !goal.is_some_and(|g| matches!(g.state.as_str(), "planning" | "active" | "paused"))
+            })
+        {
             text.push_str(&format!(
                 "\nReview batch {review_id}: a completed bot turn does not prove checks passed. \
                  For authorized verification only, the lead may use a separate read-only `crew_start` \
@@ -640,6 +666,7 @@ impl Core {
             }
         }
 
+        self.append_goal_context(thread, &profile, &mut text);
         text.push_str("</chief_of_staff_coordinator>");
         Some(text)
     }
@@ -691,6 +718,9 @@ impl Core {
     /// `Dormant -> Retired`) when the thread is archived or deleted, and removes unshared
     /// bot worktrees when `profile.cleanup_worktrees` is enabled.
     pub(crate) fn retire_crew_channel_thread(&self, thread_id: &str, project_id: &str) {
+        if let Err(err) = self.stop_active_goal(thread_id) {
+            tracing::warn!(%err, %thread_id, "could not close archived Crew goal");
+        }
         let retired = self.crew_channels.retire_thread(thread_id);
         let active_children: Vec<String> = {
             let mut reg = self
@@ -698,8 +728,15 @@ impl Core {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let mut children = Vec::new();
-            reg.active_by_child.retain(|child_id, entry| {
+            reg.goal_reminders.remove(thread_id);
+            let ChannelRunRegistry {
+                active_by_child,
+                goal_proofs,
+                ..
+            } = &mut *reg;
+            active_by_child.retain(|child_id, entry| {
                 if entry.parent_thread_id == thread_id {
+                    goal_proofs.remove(&entry.task_id);
                     children.push(child_id.clone());
                     false
                 } else {
@@ -1207,6 +1244,7 @@ impl Core {
             let mut worker_prompt =
                 build_worker_prompt(bot_cfg, &item.task_id, item.depth, &item.prompt);
             if bot_cfg.role == CrewBotRole::Reviewer
+                && self.crew_channels.thread_bots(&thread_id).state == ThreadChannelState::Reviewing
                 && let Some((id, _)) = self.crew_channels.review_scope(&thread_id)
             {
                 worker_prompt.push_str(&verification::instructions(&id));
@@ -1251,7 +1289,19 @@ impl Core {
             let reusable_child =
                 self.find_reusable_child_thread(&thread_id, &bot_id, provider, &expected_cwd);
 
-            let start_result: CoreResult<String> = if let Some(child_thread) = reusable_child {
+            let start_result: CoreResult<String> = if let Err(error) = self
+                .start_goal_attempt(
+                    &parent_thread,
+                    &active_entry,
+                    &expected_cwd,
+                    &profile,
+                    (provider, &wanted),
+                    &mut worker_prompt,
+                )
+                .await
+            {
+                Err(error)
+            } else if let Some(child_thread) = reusable_child {
                 let child_id = child_thread.id.clone();
                 let needs_mode = child_thread
                     .lifecycle
@@ -1415,6 +1465,11 @@ impl Core {
             };
 
             if let Err(err) = start_result {
+                self.crew_channel_runs
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .goal_proofs
+                    .remove(&item.task_id);
                 let scrubbed = redact(&err.public_message());
                 let mut should_rekick = false;
                 let failed_snap =
@@ -1763,6 +1818,22 @@ impl Core {
         let Some((parent_thread_id, bot_id)) = self.active_channel_bot_key(child_thread_id) else {
             return;
         };
+        {
+            let mut reg = self
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let ChannelRunRegistry {
+                active_by_child,
+                goal_proofs,
+                ..
+            } = &mut *reg;
+            if let Some(active) = active_by_child.get(child_thread_id)
+                && let Some(proof) = goal_proofs.get_mut(&active.task_id)
+            {
+                proof.observe(event);
+            }
+        }
         match event {
             AgUiEvent::ToolCallStart {
                 tool_call_id,
@@ -1979,8 +2050,8 @@ impl Core {
             .run(run_id)
             .ok()
             .filter(|run| run.thread_id == child_thread_id);
-        let run_state = ended.as_ref().map_or(RunState::Failed, |r| r.state);
-        let run_error = ended.as_ref().and_then(|r| r.error.as_deref()).map(redact);
+        let mut run_state = ended.as_ref().map_or(RunState::Failed, |r| r.state);
+        let mut run_error = ended.as_ref().and_then(|r| r.error.as_deref()).map(redact);
         let summary_text = self
             .store
             .run_assistant_reply(child_thread_id, run_id)
@@ -1989,6 +2060,29 @@ impl Core {
             .map(|text| redact(&text))
             .map(|text| text.trim().to_owned())
             .filter(|text| !text.is_empty());
+
+        let proof = self
+            .crew_channel_runs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .goal_proofs
+            .remove(&active.task_id);
+        let goal_step = proof.is_some();
+        if !active.turn_budget_hit
+            && run_state == RunState::Completed
+            && let Some(proof) = proof
+            && let Err(err) = self
+                .finish_goal_attempt(
+                    &active,
+                    child_thread_id,
+                    &proof,
+                    summary_text.as_deref().unwrap_or_default(),
+                )
+                .await
+        {
+            run_state = RunState::Failed;
+            run_error = Some(redact(&err.public_message()));
+        }
 
         let stopped_or_budget =
             active.turn_budget_hit || !matches!(run_state, RunState::Completed | RunState::Failed);
@@ -2102,6 +2196,7 @@ impl Core {
         };
 
         let reviewing = succeeded
+            && !goal_step
             && active.role == CrewBotRole::Reviewer
             && self
                 .crew_channels
@@ -2137,7 +2232,7 @@ impl Core {
         );
 
         let mut review_gate_meta = None;
-        if succeeded {
+        if succeeded && !goal_step {
             let is_builder = !is_read_only_bot_role(active.role)
                 && (active.role == CrewBotRole::Builder || active.worktree_isolated);
             if is_builder {
@@ -2206,10 +2301,11 @@ impl Core {
                     }
                 }
             }
-        } else {
+        } else if !succeeded {
             self.crew_channels
                 .mark_task_failed(&active.parent_thread_id, &active.task_id);
-            if (active.role == CrewBotRole::Builder || active.worktree_isolated)
+            if !goal_step
+                && (active.role == CrewBotRole::Builder || active.worktree_isolated)
                 && !is_read_only_bot_role(active.role)
                 && self
                     .crew_channels
@@ -2296,10 +2392,32 @@ impl Core {
         transition: WakeTransition,
     ) {
         if let Some(ready) = transition.ready {
-            if let Err(err) = self
-                .runs
-                .enqueue_crew_note(parent_thread_id, &ready.prompt, &[])
-            {
+            // A pause holds the next wave. The durable attempt history already has
+            // these results, and a person's Resume will give the lead a fresh turn.
+            let mut goal_prompt = None;
+            let paused = match self.store.crew_goal(parent_thread_id) {
+                Ok(Some(goal)) if ready.includes_goal(&goal) => {
+                    goal_prompt = Some(format!(
+                        "<crew-goal-wake id=\"{}\"/>\n{}",
+                        goal.id, ready.prompt
+                    ));
+                    goal.state != "active"
+                }
+                Ok(_) => false,
+                Err(error) => {
+                    tracing::warn!(%error, parent = %parent_thread_id, "could not confirm lead eligibility for a Crew wake");
+                    true
+                }
+            };
+            if paused {
+                self.persist_crew_wake_state();
+                return;
+            }
+            if let Err(err) = self.runs.enqueue_crew_note(
+                parent_thread_id,
+                goal_prompt.as_deref().unwrap_or(&ready.prompt),
+                &[],
+            ) {
                 tracing::warn!(
                     %err,
                     parent = %parent_thread_id,
@@ -2312,6 +2430,8 @@ impl Core {
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 reg.wake
                     .rollback_failed_wake(parent_thread_id, ready, keep_batch);
+                drop(reg);
+                self.pause_current_goal(parent_thread_id, "The lead could not receive the worker results. Resume after checking the thread.");
             }
             self.persist_crew_wake_state();
         } else if transition.changed {
@@ -2325,6 +2445,20 @@ impl Core {
         project_id: &str,
         outcome: BotWakeOutcome,
     ) {
+        if outcome.status != "Done" {
+            let state = if outcome.status == "Stopped" {
+                "cancelled"
+            } else {
+                "failed"
+            };
+            let evidence = [outcome.error.as_deref(), outcome.summary.as_deref()]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join("\n");
+            self.record_goal_outcome(parent_thread_id, &outcome.task_id, state, Some(&evidence));
+            self.crew_channels.notify_goal(parent_thread_id);
+        }
         let cap = self.max_consecutive_wakes_for_project(project_id);
         let transition = {
             let mut reg = self
@@ -2333,7 +2467,11 @@ impl Core {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             reg.wake.on_bot_settled(parent_thread_id, outcome, cap)
         };
+        let no_wake = transition.changed && transition.ready.is_none();
         self.enqueue_cos_wake_if_ready(parent_thread_id, transition);
+        if no_wake {
+            self.check_idle_goal(parent_thread_id, cap);
+        }
     }
 
     fn crew_parent_run_ended(self: &Arc<Self>, thread_id: &str, run_id: &str) {
@@ -2350,6 +2488,13 @@ impl Core {
         let Ok(thread) = self.store.thread(thread_id) else {
             return;
         };
+        // Planning can finish without any tool call. The run's closing transaction
+        // records this failure, so explicitly refresh the goal inspector here.
+        if self.store.crew_goal(thread_id).is_ok_and(|goal| {
+            goal.is_some_and(|g| matches!(g.state.as_str(), "plan_failed" | "stopped"))
+        }) {
+            self.crew_channels.notify_goal(thread_id);
+        }
         let state = self.store.run(run_id).map_or(RunState::Failed, |r| r.state);
         let cap = self.max_consecutive_wakes_for_project(&thread.project_id);
         let transition = {
@@ -2361,6 +2506,15 @@ impl Core {
         };
         let had_wake = transition.ready.is_some();
         self.enqueue_cos_wake_if_ready(thread_id, transition);
+        if state != RunState::Completed {
+            self.pause_current_goal(
+                thread_id,
+                "The lead turn stopped before the goal was complete. Review the result and resume.",
+            );
+        } else if !had_wake {
+            self.schedule_goal_ci_recheck(thread_id, run_id);
+            self.check_idle_goal(thread_id, cap);
+        }
         // Region B: `CoSDirect -> Idle` once the parent Chief of Staff turn ends with no live bots.
         if !had_wake
             && self.crew_channels.active_bots(thread_id).is_empty()
@@ -2368,6 +2522,62 @@ impl Core {
         {
             let _ = self.crew_channels.complete_cos_direct(thread_id);
         }
+    }
+
+    pub(super) fn stop_goal_workers(
+        self: &Arc<Self>,
+        thread: &orbyn_contracts::Thread,
+        goal: &orbyn_contracts::CrewGoal,
+    ) -> CoreResult<()> {
+        let ids: std::collections::HashSet<_> =
+            goal.attempts.iter().map(|a| a.task_id.as_str()).collect();
+        let children = {
+            let mut reg = self
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            reg.goal_reminders.remove(&thread.id);
+            reg.goal_ci_rechecks.remove(&thread.id);
+            reg.wake.discard_goal_tasks(&thread.id, &ids);
+            for task in &ids {
+                reg.goal_proofs.remove(*task);
+                reg.task_target_repo.remove(*task);
+                reg.helper_caller_by_task.remove(*task);
+            }
+            let mut children = Vec::new();
+            reg.active_by_child.retain(|child, run| {
+                if run.parent_thread_id == thread.id && ids.contains(run.task_id.as_str()) {
+                    children.push(child.clone());
+                    return false;
+                }
+                true
+            });
+            children
+        };
+        self.persist_crew_wake_state();
+        for child in children {
+            if let Ok(worker) = self.store.thread(&child)
+                && let Some(run) = worker.active_run
+            {
+                let _ = self.runs.cancel(&run.id);
+            }
+        }
+        self.crew_channels.discard_goal_routes(&thread.id, &ids);
+        for snap in self.crew_bot_drain.remove_goal_tasks(&thread.id, &ids)? {
+            self.crew_channels.sync_bot_finished(
+                &thread.id,
+                &snap.bot_id,
+                &snap,
+                "Stopped".into(),
+                None,
+                None,
+            );
+        }
+        if let Some(run_id) = self.store.remove_goal_wakes(&thread.id, &goal.id)? {
+            let _ = self.runs.cancel(&run_id);
+        }
+        self.kick_channel_drain(thread.project_id.clone());
+        Ok(())
     }
 
     /// Cancels ONLY the named bot's active worker run on `thread_id` (NEVER cancelling the parent
@@ -2415,6 +2625,9 @@ impl Core {
             let removed = active_key
                 .as_ref()
                 .and_then(|child_id| reg.active_by_child.remove(child_id));
+            if let Some(active) = &removed {
+                reg.goal_proofs.remove(&active.task_id);
+            }
             let persistent = reg
                 .persistent_child
                 .get(&(thread_id.to_owned(), canonical_bot_id.clone()))
@@ -2447,6 +2660,23 @@ impl Core {
             })
             .unwrap_or_default();
 
+        if !task_id.is_empty()
+            && self
+                .store
+                .crew_goal(thread_id)?
+                .is_some_and(|g| g.attempts.iter().any(|a| a.task_id == task_id))
+        {
+            self.record_goal_outcome(
+                thread_id,
+                &task_id,
+                "cancelled",
+                Some("Worker stopped by the person."),
+            );
+            self.pause_current_goal(
+                thread_id,
+                "A worker was stopped. Review its changes before resuming.",
+            );
+        }
         let _ = self.crew_channels.pause_bot_task(
             thread_id,
             &canonical_bot_id,
@@ -2498,11 +2728,13 @@ impl Core {
         self: &Arc<Self>,
         thread_id: &str,
     ) -> CoreResult<ThreadBotsResponse> {
+        self.stop_active_goal(thread_id)?;
         let (stopped_runs, persistent_children) = {
             let mut reg = self
                 .crew_channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            reg.goal_reminders.remove(thread_id);
             reg.wake.clear_thread(thread_id);
             let active_keys: Vec<String> = reg
                 .active_by_child
@@ -2513,6 +2745,7 @@ impl Core {
             let mut removed = Vec::with_capacity(active_keys.len());
             for child_id in active_keys {
                 if let Some(entry) = reg.active_by_child.remove(&child_id) {
+                    reg.goal_proofs.remove(&entry.task_id);
                     removed.push((child_id, entry));
                 }
             }
@@ -2588,6 +2821,10 @@ impl Core {
         if !self.crew_enabled() {
             return;
         }
+        if let Err(error) = self.store.recover_crew_goals() {
+            tracing::error!(%error, "could not reconcile Crew goal attempts before draining");
+            return;
+        }
         let projects = self.crew_bot_drain.queued_projects();
         if projects.is_empty() {
             return;
@@ -2630,6 +2867,8 @@ impl Core {
                 .crew_channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            reg.goal_reminders.remove(thread_id);
+            reg.goal_ci_rechecks.remove(thread_id);
             reg.wake.on_human_message(thread_id)
         };
         if changed {
@@ -2651,14 +2890,25 @@ impl Core {
             ));
         }
         refuse_secret(args)?;
+        if args.get("action").is_some() {
+            return self.handle_goal_action(binding, args).await;
+        }
 
         let Some(fields) = args.as_object() else {
             return Err(invalid("arguments: an object"));
         };
-        if let Some(extra) = fields
-            .keys()
-            .find(|k| !["bot", "prompt", "owned_paths", "target_repo"].contains(&k.as_str()))
-        {
+        if let Some(extra) = fields.keys().find(|k| {
+            ![
+                "bot",
+                "prompt",
+                "owned_paths",
+                "target_repo",
+                "goal_id",
+                "step_id",
+                "reason",
+            ]
+            .contains(&k.as_str())
+        }) {
             return Err(invalid(format!(
                 "{extra}: not an argument of crew_delegate"
             )));
@@ -2854,6 +3104,7 @@ impl Core {
         };
 
         let task_id = format!("task-{}", new_id());
+        let goal_step = self.claim_goal_dispatch(binding, args, &thread, bot_cfg, &task_id)?;
         // Register before enqueuing into BotDrainScheduler so an in-flight drain pass that
         // immediately settles or fails this task never races ahead of wake registration.
         {
@@ -2889,6 +3140,7 @@ impl Core {
             next_depth,
             origin,
             batch_run_id,
+            goal_step,
         ) {
             Ok(dispatched) => dispatched,
             Err(err) => {
@@ -2904,12 +3156,23 @@ impl Core {
                 if auto_wake {
                     self.persist_crew_wake_state();
                 }
+                if goal_step {
+                    self.record_goal_outcome(
+                        &target_parent_thread_id,
+                        &task_id,
+                        "failed",
+                        Some(&err.public_message()),
+                    );
+                    self.crew_channels.notify_goal(&target_parent_thread_id);
+                }
                 return Err(invalid(err.public_message()));
             }
         };
         self.kick_channel_drain(thread.project_id.clone());
 
-        let next_step = if auto_wake {
+        let next_step = if goal_step {
+            "Dispatch any other independent ready steps now. End this turn once the batch is queued. Wait for the consolidated result without polling."
+        } else if auto_wake {
             "Orbyn will automatically wake you in a follow-up turn with <crew-bot-results> once all bots delegated in this turn settle. Briefly tell the user what you delegated and end this turn now; do NOT poll with orbyn_thread_wait."
         } else {
             "Delegated helper task queued."
@@ -2931,6 +3194,8 @@ impl Core {
 
 #[cfg(test)]
 mod tests {
+    mod goals;
+
     use std::sync::Arc;
     use std::time::Duration;
 

@@ -824,6 +824,7 @@
 
 .crew-setup-banner {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   padding: 10px 12px;
@@ -831,7 +832,7 @@
   border-radius: 10px;
   background: var(--color-warnSoft);
   border: 1px solid var(--color-warnBorder);
-  font-size: 12.5px;
+  font-size: var(--text-small);
   color: var(--color-text);
 }
 
@@ -839,8 +840,10 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  flex: 1;
+  /* Move the actions below before they squeeze the reason into a few words per line. */
+  flex: 1 1 24em;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .crew-setup-banner-title {
@@ -849,7 +852,7 @@
 }
 
 .crew-setup-banner-sub {
-  font-size: 12px;
+  font-size: var(--text-meta);
   color: var(--color-muted);
 }
 
@@ -857,7 +860,8 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  flex: none;
+  max-width: 100%;
+  flex-wrap: wrap;
 }
 
 .crew-reply-bar {
@@ -1023,6 +1027,11 @@
   line-height: 1.48;
   color: var(--color-textSoft);
   overflow-wrap: anywhere;
+}
+
+/* Review notices have no action buttons. Keep the icon beside the text. */
+.crew-rbody > .crew-setup-banner .crew-setup-banner-copy {
+  flex: 1 1 0;
 }
 
 .crew-rlead p:first-child {

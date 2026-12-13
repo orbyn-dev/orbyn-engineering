@@ -335,6 +335,7 @@ pub fn strip_agent_credits(message: &str) -> String {
         .iter()
         .any(|name| lower.contains(name));
         (lower.starts_with("co-authored-by:") && agent)
+            || (lower.starts_with("co-authored with ") && agent)
             || (lower.contains("generated with") && agent)
     };
     let kept: Vec<&str> = message.lines().filter(|line| !is_credit(line)).collect();
@@ -397,4 +398,21 @@ pub async fn pull_action(
     };
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     call(forge, cwd, &args).await.map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_agent_credits;
+
+    #[test]
+    fn strip_agent_credits_removes_orbyn_body_attribution_and_trailer() {
+        let message = "Fix the parser\n\n\
+                       Co-authored with [Orbyn Engineering](https://orbyn.dev/) (@OrbynEngineering)\n\
+                       Co-Authored-By: Orbyn Engineering <368427530+OrbynEngineering@users.noreply.github.com>\n\
+                       Co-authored-by: Sam <sam@example.com>\n";
+        assert_eq!(
+            strip_agent_credits(message),
+            "Fix the parser\n\nCo-authored-by: Sam <sam@example.com>"
+        );
+    }
 }

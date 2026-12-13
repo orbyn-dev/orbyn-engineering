@@ -1,10 +1,9 @@
 import { CircleAlert, FileDiff as DiffIcon, GitPullRequest, Undo2 } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { api } from "../api";
+import { api, pullsApi } from "../api";
 import type { FileDiff } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useWaited } from "../../../lib/motion";
-import { pullsApi } from "../api";
 import { useWorkspace } from "../../../product/state/workspace";
 import { useOnBranchChange } from "../../workspace";
 import { listedCurrent } from "../../../product/git/branchList";
@@ -25,6 +24,7 @@ import type { DiffBookmark } from "./diffBookmark";
 import { FileView } from "./FileView";
 import { FindBar } from "./FindBar";
 import { commitItems, turnItems, type TurnTotals } from "./pickers";
+import { SemDiffModeBar, SemDiffView, type DiffViewMode } from "./SemDiffView";
 import { chooseRepo, plain, RepoChooser, repoLabel, TrustRepo, usePickedRepo, useThreadRepos } from "../../repos";
 import { findHits, shownLimit, parsePatch, withoutWhitespaceChanges, type DiffLine } from "./diffModel";
 
@@ -100,6 +100,8 @@ function DiffContent({ threadId, bookmark, version, threadRepos, choice }: DiffP
   });
   const repoSuffix = repoId === undefined ? "" : `:${repoId}`;
   const [source, setSource] = useState<DiffSource>(resume?.source ?? "worktree");
+  const [viewMode, setViewMode] = useState<DiffViewMode>("line");
+  const [semRefresh, setSemRefresh] = useState(0);
   const checkpoints = useAsync(`checkpoints:${threadId}:${source === "turn" ? version : "off"}`, (signal) =>
     source === "turn" ? api.checkpoints(threadId, signal) : Promise.resolve([]),
   );
@@ -418,15 +420,16 @@ function DiffContent({ threadId, bookmark, version, threadRepos, choice }: DiffP
   const primaryRepoId = choice.multi && selected !== null && selected.repo_id !== undefined && selected.repo_id === choice.primary?.repo_id ? selected.repo_id : undefined;
   const changedRepoId = selected !== null && selected.repo_id !== undefined && selected.repo_id !== (choice.primary?.repo_id ?? projectId) ? selected.repo_id : undefined;
   const bar = findOpen ? (
-    <FindBar
-      value={needle}
-      onChange={setNeedle}
-      at={Math.min(hitAt, Math.max(hits.length - 1, 0))}
-      total={hits.length}
+    <FindBar value={needle} onChange={setNeedle} at={Math.min(hitAt, Math.max(hits.length - 1, 0))} total={hits.length}
       onStep={(step) => setHitAt((at) => (hits.length === 0 ? 0 : (at + step + hits.length) % hits.length))}
-      onClose={() => { setFindOpen(false); setNeedle(""); }}
-    />
+      onClose={() => { setFindOpen(false); setNeedle(""); }} />
   ) : undefined;
+  const semRepoId = choice.multi && repoId && repoId !== projectId ? undefined : repoId;
+  const jumpToLine = (filePath: string, line: number | null) => {
+    if (line != null) { void openInEditor(threadId, filePath, line, semRepoId); return; }
+    const found = files.find((file) => file.path === filePath);
+    if (found) { setViewMode("line"); setPickedPath(fileKey(found)); } else void openInEditor(threadId, filePath, null, semRepoId);
+  };
   const view = selected ? (
     <FileView
       key={fileKey(selected)}
@@ -486,15 +489,9 @@ function DiffContent({ threadId, bookmark, version, threadRepos, choice }: DiffP
       {choice.multi && (source === "commit" || source === "branch") ? (
         <div className="repos-scope"><span className="field-hint">Repository</span><RepoChooser choice={choice} /></div>
       ) : null}
-      <ChangesHeader
-        source={source}
-        onSource={pickSource}
-        total={loading ? null : failed ? undefined : conflicts > 0 ? { conflicts } : { added, removed }}
-        wide={wide}
-        pair={pickerPair ?? pair}
-        refreshing={diff.refreshing}
-        onRefresh={reload}
-      />
+      <ChangesHeader source={source} onSource={pickSource} wide={wide} pair={pickerPair ?? pair} refreshing={diff.refreshing}
+        onRefresh={viewMode === "semantic" ? () => setSemRefresh((n) => n + 1) : reload} total={loading ? null : failed ? undefined : conflicts > 0 ? { conflicts } : { added, removed }} />
+      {projectId && viewMode === "line" ? <SemDiffModeBar mode={viewMode} onChange={setViewMode} /> : null}
       {hunkActions.notice ? (
         <div className="hunk-banner" role="alert">
           <CircleAlert size={14} aria-hidden />
@@ -532,7 +529,10 @@ function DiffContent({ threadId, bookmark, version, threadRepos, choice }: DiffP
           />
         ) : null}
       </Presence>
-      {loading ? (
+      {projectId && viewMode === "semantic" ? (
+        <SemDiffView projectId={projectId} threadId={threadId} source={source} base={base} sha={sha} version={version} refreshKey={semRefresh}
+          lineFileCount={(diff.data ?? []).length} onModeChange={setViewMode} onJumpToLine={jumpToLine} onFallbackToLine={() => setViewMode("line")} />
+      ) : loading ? (
         <Placeholders />
       ) : untrusted ? (
         <div className="x2empty">

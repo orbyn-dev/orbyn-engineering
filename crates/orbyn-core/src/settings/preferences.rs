@@ -142,6 +142,7 @@ const DEFINITIONS: &[Definition] = defs![
     "branch_naming_mode" Kind::OneOf(NAMING), "static", true;
     "branch_name_prefix" Kind::Text, "feat", true;
     "branch_name_instructions" Kind::Text, "", true;
+    "orbyn_coauthor_attribution" Kind::Bool, true, true;
     "remove_agent_credits_on_merge" Kind::Bool, false, true;
     "source_control_writing_style" Kind::Object, {}, true;
     "disabled_source_control_hosts" Kind::List, [], false;

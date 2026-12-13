@@ -473,11 +473,13 @@ impl ThreadChannelService {
         let threads = self.threads.lock().expect("channel_router mutex poisoned");
         match threads.get(thread_id) {
             Some(rec) => ThreadBotsResponse {
+                goal: None,
                 thread_id: thread_id.to_owned(),
                 state: rec.state,
                 bots: rec.sorted_bots(),
             },
             None => ThreadBotsResponse {
+                goal: None,
                 thread_id: thread_id.to_owned(),
                 state: ThreadChannelState::Idle,
                 bots: Vec::new(),
@@ -519,10 +521,16 @@ impl ThreadChannelService {
             rec.bots.insert(bot.bot_id.clone(), bot);
         }
         ThreadBotsResponse {
+            goal: None,
             thread_id: thread_id.to_owned(),
             state: rec.state,
             bots: rec.sorted_bots(),
         }
+    }
+
+    /// Reuse the channel invalidation signal. Full goal evidence is fetched via the thread snapshot.
+    pub(super) fn notify_goal(&self, thread_id: &str) {
+        let _ = self.events.send(self.snapshot_event(thread_id));
     }
 
     /// Builds a fresh snapshot `ThreadChannelEvent` with a real RFC 3339 timestamp for SSE streams.
@@ -736,6 +744,13 @@ impl ThreadChannelService {
             .map(str::trim)
             .filter(|s| !s.is_empty());
 
+        if explicit_target.is_some()
+            || request.reply_to_task_id.is_some()
+            || has_everyone_mention(&request.text)
+            || !resolve_mentioned_bots(&request.text, &enabled_bots).is_empty()
+        {
+            self.scheduler.allow_goal_task(thread_id, None)?;
+        }
         // 0. DeterministicFirst: reply_to_task_id (0 LLM calls).
         // Evaluated before `target_bot_id` so drawer replies carrying both `reply_to_task_id` and
         // `target_bot_id` route deterministically to the referenced task; if both are present and
@@ -1795,6 +1810,7 @@ impl ThreadChannelService {
             depth,
             origin,
             batch_run_id,
+            false,
         )
     }
 
@@ -1813,6 +1829,7 @@ impl ThreadChannelService {
         depth: u8,
         origin: DelegationOrigin,
         batch_run_id: Option<String>,
+        goal_step: bool,
     ) -> Result<(String, BotDrainSnapshot, Vec<DelegatedBotSummary>)> {
         if depth > CREW_MAX_DEPTH {
             return Err(CoreError::Invalid(format!(
@@ -1828,6 +1845,7 @@ impl ThreadChannelService {
             )));
         }
 
+        self.scheduler.allow_goal_task(thread_id, Some(&task_id))?;
         let is_writer = cfg.worktree_isolated || !owned_paths.is_empty();
 
         let (state, snap, sorted_bots) = {
@@ -1855,7 +1873,9 @@ impl ThreadChannelService {
                 enqueued_at: rfc3339(unix_now()).unwrap_or_default(),
             })?;
 
-            let builder_root = is_builder_writer(cfg);
+            // A claimed goal owns its own review and check steps at the integrated
+            // revision. It must never open or certify an ordinary Team batch.
+            let builder_root = !goal_step && is_builder_writer(cfg);
             rec.tasks.push(TrackedTask {
                 task_id: task_id.clone(),
                 bot_id: cfg.id.clone(),
@@ -1885,7 +1905,11 @@ impl ThreadChannelService {
                 summary.owned_paths = owned_paths;
             }
             rec.bots.insert(cfg.id.clone(), summary);
-            let next_state = Self::next_state_for_dispatch(rec, &[cfg]);
+            let next_state = if goal_step {
+                ThreadChannelState::Dispatched
+            } else {
+                Self::next_state_for_dispatch(rec, &[cfg])
+            };
             rec.state = next_state;
             (next_state, snap, rec.sorted_bots())
         };
@@ -2108,6 +2132,18 @@ impl ThreadChannelService {
             (rec.state, rec.sorted_bots())
         };
         self.emit(thread_id, payload.0, payload.1);
+    }
+
+    pub(super) fn discard_goal_routes(
+        &self,
+        thread_id: &str,
+        ids: &std::collections::HashSet<&str>,
+    ) {
+        let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
+        if let Some(rec) = threads.get_mut(thread_id) {
+            rec.tasks
+                .retain(|task| !ids.contains(task.task_id.as_str()));
+        }
     }
 
     /// Stops all delegated work in a thread (`Dispatched -> Idle`) and releases all scheduler leases/queues.
@@ -2471,6 +2507,37 @@ mod tests {
             svc.record_review_verdict("th-direct", "stale", "reviewer", ReviewVerdict::Approve)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn goal_steps_never_open_an_ordinary_team_review_batch() {
+        let scheduler = Arc::new(BotDrainScheduler::new());
+        let svc = ThreadChannelService::new(scheduler.clone());
+        let profile = ready_profile();
+        let thread = "goal-review";
+        for bot in &profile.roster[..2] {
+            let (task, _, _) = svc
+                .dispatch_bot_delegation_with_id(
+                    new_id(),
+                    thread,
+                    &profile,
+                    bot,
+                    "goal step",
+                    vec![],
+                    0,
+                    DelegationOrigin::ChiefOfStaff,
+                    None,
+                    true,
+                )
+                .unwrap();
+            scheduler.try_acquire(thread, &bot.id, 4).unwrap();
+            scheduler.grant_execution(thread, &bot.id).unwrap();
+            let snap = scheduler.complete_turn(thread, &bot.id).unwrap();
+            svc.sync_bot_finished(thread, &bot.id, &snap, "Done".into(), None, None);
+            assert_eq!(svc.thread_bots(thread).state, ThreadChannelState::Idle);
+            assert!(svc.report_builder_task(thread, &task, "child").is_err());
+            assert!(svc.review_scope(thread).is_none());
+        }
     }
 
     #[test]

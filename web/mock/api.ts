@@ -6,6 +6,7 @@ import type { JsonValue } from "../src/api/types.ts";
 import { ApiFailure } from "../src/api/client.ts";
 import { draftOf, issueFixtures, trackerFixtures } from "./issues.ts";
 import { createDeviceToolsMock } from "./deviceTools.ts";
+import { createSemMock } from "./sem.ts";
 import type { InstallOutcome } from "../src/generated/InstallOutcome.ts";
 import type { KeybindingReset } from "../src/generated/KeybindingReset.ts";
 import type { KeybindingRule } from "../src/generated/KeybindingRule.ts";
@@ -325,6 +326,7 @@ export function createMockApi(options: MockOptions = {}) {
   const secretsMock = createSecretsMock(() => projects.map((project) => ({ id: project.id, name: project.name })));
   /** The tool rows and the one agent-device install the setup hub reads and writes. */
   const deviceToolsMock = createDeviceToolsMock();
+  const semMock = createSemMock();
 
   /** Kiro, an ACP engine the service says Orbyn cannot gate, for the engine picker and unmanaged-thread screens. */
   const addKiro = (permission_modes: EngineStatus["capabilities"]["permission_modes"]) => {
@@ -358,7 +360,7 @@ export function createMockApi(options: MockOptions = {}) {
     accountMock.reset(next === "account");
     crewMock.reset(next);
     crewBriefMock.reset();
-    crewChannelMock.reset();
+    crewChannelMock.reset(next === "crew-goals");
     codeModeMock.reset();
     capacityMock.reset(next);
     oracleMock.reset(next);
@@ -887,6 +889,8 @@ export function createMockApi(options: MockOptions = {}) {
     if (terminal) return terminal;
     const question = questionsMock.handle(method, seg, query, body);
     if (question) return question;
+    const sem = semMock.handle(method, seg, query);
+    if (sem) return sem;
 
     if (method === "POST" && seg[1] === "projects" && seg[3] === "pulls" && seg[5] === "review" && scenario.startsWith("pulls") && fixtures.pageStates[Number(seg[4])]) {
       reviewsSent.set(Number(seg[4]), [...(reviewsSent.get(Number(seg[4])) ?? []), String(data.body ?? "")]);
@@ -2009,6 +2013,14 @@ export function createMockApi(options: MockOptions = {}) {
       }
       if (parsed.pathname.startsWith("/api/account")) return accountMock.handle(method, parsed.pathname, body);
       if (parsed.pathname.startsWith("/api/settings/secrets")) return secretsMock.handle(method, parsed.pathname, body, parsed.searchParams);
+      const goalStart = /^\/api\/crew\/threads\/([^/]+)\/goal\/start$/.exec(parsed.pathname);
+      if (method === "POST" && goalStart) {
+        const thread = threads.find((item) => item.id === decodeURIComponent(goalStart[1] ?? ""));
+        if (!thread) return err(404, "not_found", "Thread not found.");
+        const prompt = body && typeof body === "object" && "prompt" in body ? String(body.prompt) : "";
+        const expected = body && typeof body === "object" && "expected_goal_id" in body ? body.expected_goal_id : undefined;
+        return crewChannelMock.startGoal(thread.id, prompt, () => startRun(thread, prompt), expected);
+      }
       if (parsed.pathname.startsWith("/api/crew")) return crewChannelMock.handle(method, parsed.pathname, body) ?? crewBriefMock.handle(method, parsed.pathname, body) ?? reviewControlsMock.handle(scenario, method, parsed.pathname, body) ?? mapMock(scenario, method, parsed.pathname, parsed.searchParams, body) ?? boardMock(scenario, method, parsed.pathname, parsed.searchParams, (id) => needsYouMock.isDismissed("could_not_start", id), body) ?? dashboardMock.handle(scenario, method, parsed.pathname, parsed.searchParams) ?? flowStateMock.handle(scenario, method, parsed.pathname, parsed.searchParams, body) ?? backgroundMock.handle(method, parsed.pathname, parsed.searchParams, body) ?? needsYouMock.handle(scenario, method, parsed.pathname, body) ?? escapesMock.handle(method, parsed.pathname, parsed.searchParams, body) ?? lessonsMock.handle(method, parsed.pathname, parsed.searchParams, body) ?? proposalsMock.handle(method, parsed.pathname, parsed.searchParams, body) ?? backtestMock.handle(method, parsed.pathname, parsed.searchParams, body) ?? capacityMock.handle(scenario, method, parsed.pathname, body, parsed.searchParams) ?? oracleMock.handle(scenario, method, parsed.pathname, parsed.searchParams, body) ?? crewMock.handle(method, parsed.pathname, body, parsed.searchParams, confirm);
       return route(method, parsed.pathname, parsed.searchParams, body);
     },

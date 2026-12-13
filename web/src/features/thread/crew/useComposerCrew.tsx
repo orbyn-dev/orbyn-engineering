@@ -468,6 +468,7 @@ export function useComposerCrew(
     mode,
     mentionBots,
     modeToggle,
+    teamReady: crewEnabled && mode === "team" && profileStatus === "ready" && !replyTarget,
     setupBanner,
     replyBanner,
     routeChannelPost,

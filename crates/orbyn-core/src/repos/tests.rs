@@ -727,9 +727,8 @@ async fn an_unknown_untrusted_or_flagged_off_repository_is_refused_at_every_entr
         Err(CoreError::NotFound(_))
     ));
     // The flag gates the repo_id and the read of the repositories.
-    let off = dir.path().join("off");
-    let flagged = self::core(&TempDir::new(), false).await;
-    let _ = off;
+    let off_dir = TempDir::new();
+    let flagged = self::core(&off_dir, false).await;
     assert!(matches!(
         flagged.thread_repos(&thread).await,
         Err(CoreError::NotFound(_))

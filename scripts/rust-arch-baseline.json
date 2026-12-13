@@ -6,7 +6,7 @@
     "crates/orbyn-core/src/issues/gitlab_tests.rs": 2419,
     "crates/orbyn-core/src/issues/linear_tests.rs": 1980,
     "crates/orbyn-core/src/issues/mod.rs": 1750,
-    "crates/orbyn-core/src/repos/tests.rs": 1997,
+    "crates/orbyn-core/src/repos/tests.rs": 1996,
     "crates/orbyn-core/src/source_control/git.rs": 1636,
     "crates/orbyn-core/src/tools/mcp/tools/tests.rs": 3713
   },

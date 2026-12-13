@@ -1,7 +1,7 @@
 //! The device half of the gate: a request always reaches a person unless a
 //! thread grant or the existing Autopilot lead path answers it.
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
@@ -166,11 +166,14 @@ impl ApprovalGate {
             self.lock().remove(&id);
             return Err(error);
         }
-        let gate = self.clone();
+        let gate = Arc::downgrade(self);
+        let timeout = self.timeout;
         let waiting_id = id.clone();
         tokio::spawn(async move {
             let _waiting = waiting;
-            if tokio::time::timeout(gate.timeout, receiver).await.is_err() {
+            if tokio::time::timeout(timeout, receiver).await.is_err()
+                && let Some(gate) = gate.upgrade()
+            {
                 gate.lock().remove(&waiting_id);
                 if let Err(error) = gate.store.expire_approval(&waiting_id, "system:timeout") {
                     tracing::debug!(%error, "device request had nothing to expire");
@@ -240,7 +243,7 @@ impl ApprovalGate {
         }
         *count += 1;
         Some(WaitingGuardOwned {
-            gate: self.clone(),
+            gate: Arc::downgrade(self),
             run: run.to_owned(),
         })
     }
@@ -295,14 +298,16 @@ fn device_action_ask(ask: &DeviceAsk, facts: Option<&DeviceFacts>) -> ActionAsk 
 
 /// [`WaitingGuard`] for a request whose waiter runs on its own task.
 struct WaitingGuardOwned {
-    gate: Arc<ApprovalGate>,
+    gate: Weak<ApprovalGate>,
     run: String,
 }
 
 impl Drop for WaitingGuardOwned {
     fn drop(&mut self) {
-        let mut waiting = self
-            .gate
+        let Some(gate) = self.gate.upgrade() else {
+            return;
+        };
+        let mut waiting = gate
             .waiting_runs
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);

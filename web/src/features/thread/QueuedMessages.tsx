@@ -35,10 +35,10 @@ export function QueuedMessages({
   const held = items.some((item) => item.held);
   return (
     <div className="queue" aria-label="Queued messages">
+      <span className="queue-label">{running ? "Queued · sends when this turn ends" : "Queued"}</span>
       {items.map((item) =>
         isCrewWakePrompt(item.prompt) ? (
           <div key={item.id} className="queue-row">
-            <span className="queue-label">{running ? "Queued · sends when this turn ends" : "Queued"}</span>
             <span className="queue-text muted">Bot results queued for Chief of Staff</span>
             <IconButton label="Remove queued bot results" onClick={() => act(api.removeQueued(item.id))}>
               <X size={14} aria-hidden />
@@ -46,30 +46,31 @@ export function QueuedMessages({
           </div>
         ) : (
           <div key={item.id} className="queue-row">
-            <span className="queue-label">{running ? "Queued · sends when this turn ends" : "Queued"}</span>
             <span className="queue-text">{item.prompt}</span>
-            {running ? (
+            <div className="queue-actions">
+              {running ? (
+                <IconButton
+                  label={`Add to the running turn: ${item.prompt}`}
+                  onClick={() =>
+                    act(steerWithMark(threadId, item.prompt).then(() => api.removeQueued(item.id)))
+                  }
+                >
+                  <CornerDownRight size={14} aria-hidden />
+                </IconButton>
+              ) : null}
               <IconButton
-                label={`Add to the running turn: ${item.prompt}`}
-                onClick={() =>
-                  act(steerWithMark(threadId, item.prompt).then(() => api.removeQueued(item.id)))
-                }
+                label={`Edit: ${item.prompt}`}
+                onClick={() => act(api.removeQueued(item.id).then(() => onEdit(item.prompt)))}
               >
-                <CornerDownRight size={14} aria-hidden />
+                <Pencil size={14} aria-hidden />
               </IconButton>
-            ) : null}
-            <IconButton
-              label={`Edit: ${item.prompt}`}
-              onClick={() => act(api.removeQueued(item.id).then(() => onEdit(item.prompt)))}
-            >
-              <Pencil size={14} aria-hidden />
-            </IconButton>
-            <IconButton label={`Send now: ${item.prompt}`} onClick={() => act(api.sendQueuedNow(item.id))}>
-              <Send size={14} aria-hidden />
-            </IconButton>
-            <IconButton label={`Remove: ${item.prompt}`} onClick={() => act(api.removeQueued(item.id))}>
-              <X size={14} aria-hidden />
-            </IconButton>
+              <IconButton label={`Send now: ${item.prompt}`} onClick={() => act(api.sendQueuedNow(item.id))}>
+                <Send size={14} aria-hidden />
+              </IconButton>
+              <IconButton label={`Remove: ${item.prompt}`} onClick={() => act(api.removeQueued(item.id))}>
+                <X size={14} aria-hidden />
+              </IconButton>
+            </div>
           </div>
         ),
       )}

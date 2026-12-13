@@ -88,6 +88,10 @@ async fn an_update_ends_the_process_kept_for_the_next_turn() {
     assert!(!f.core.engines.has_warm(&f.thread));
     // Nothing can be started while an update runs.
     assert!(f.core.engines.begin_warm().is_some());
+    let weak_engines = Arc::downgrade(&f.core.engines);
+    f.core.runs.shutdown().await;
+    drop(f);
+    assert_eq!(std::sync::Weak::strong_count(&weak_engines), 0);
 }
 
 /// The provider card's recommended-version action needs a signed recommendation.
@@ -164,4 +168,5 @@ async fn admission_is_refused_while_an_update_runs() {
     assert_eq!(f.core.store.latest_seq(&f.thread).unwrap(), 0);
     assert!(updating.await.unwrap().is_ok());
     assert!(f.core.runs.admit(&f.thread, "go", "t").is_ok());
+    f.core.runs.shutdown().await;
 }

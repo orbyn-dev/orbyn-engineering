@@ -403,6 +403,15 @@ thread. Each run logs what it went out with as `CUSTOM engine.selection`. A real
 0.166.0 turn through `orbynd` wrote the chosen model and effort and a null tier to its
 session record.
 
+If Codex rejects `thread/resume` because the saved thread already has an active
+writer, Orbyn retries that same resume after 250 ms, 500 ms and 1 s. This happens
+before turn submission. If the writer remains active, Orbyn keeps the session and
+reports `Codex session busy: ` before asking the user to wait and retry. Within
+one Orbyn process, runs resuming the same saved session serialize through
+the previous run's bounded shutdown wait. Different sessions proceed independently.
+Cancelling a waiting run never starts its turn. External clients still own their
+sessions independently, and Orbyn never takes their writer lease.
+
 ## Timeline rendering
 
 Tool outcomes are distinct from execution exit codes. Drivers publish the existing
@@ -2870,6 +2879,42 @@ and drivers whose native `FullAccess` skips the gate (`codex`, `fx`) receive `Au
 for allowed coordinator actions. Solo-mode threads, non-Ready profiles, rosters with
 no enabled writer bot, Crew worker threads, and Orbyn/Crew MCP tools are unaffected.
 
+A person can start an interactive Crew goal from a trusted Git project with a Ready Team
+profile and Full Autopilot. The admitted run has the actor `person:crew_goal`. Only that live
+parent run may create its plan, once. The service reads the objective, acceptance criteria and
+delivery choice from the original prompt. Worker messages, ordinary chat and automated wakes
+cannot start goals. Admission pins a clean starting commit and the exact configured checks.
+A worker, a Codex Tester and an independent Codex Reviewer must be enabled. Currently only
+the Codex driver supplies the required checkout data. Background Crew keeps its own policy.
+
+For a goal, the lead submits dependency steps through `crew_delegate` and assigns every ready
+step to an enabled specialist with a decision reason. A durable claim precedes queue admission.
+The project concurrency limit, FIFO ordering, lease and permission checks still apply. Each
+attempt keeps its own queue, start and end times. A stopped or failed turn cannot pass a gate.
+A Tester must report a pass and produce a successful driver result for each configured check.
+A Reviewer must run the full diff from the pinned baseline and explicitly approve. The service
+checks the command, working directory and outcome. Both gates require a clean checkout
+at the same integrated commit as the lead, in the same Git repository, before and after the
+run. Reopening work invalidates dependent evidence. If the commit changes, a former pass
+cannot complete or deliver the goal. Patch delivery stays local. A requested pull request
+or merge needs a matching service-side forge receipt and never changes permission policy.
+
+For a merge, the lead requests a formal candidate with `crew_start({goal_id, head})` after
+the channel gates pass. The service binds that task to the goal and baseline. The lead uses
+the passed task ID for `crew_review` and checks findings through `crew_review_status`.
+While verification, review lanes or fixes are running, the lead waits for their normal result
+notices. These notices carry the goal ID so a stop can remove them and cancel just the
+associated formal work. A stopped or superseded candidate cannot wake the lead.
+
+Pause prevents the next claims while existing workers settle. Resume queues one lead message.
+Stop cancels only the goal's attempts, tagged wakes and originating turn. A human turn and
+unrelated queue entries survive. Transient CI can wake the interactive lead after 30, 60 and
+120 seconds within the project's turn budget. Each wake requires a new authorized delivery
+call for the same candidate. A hold or exhausted budget pauses the goal. No timer persists
+across restart. Restart can continue queued tasks with durable queue entries. A worker whose effects are uncertain is
+marked interrupted and the goal pauses for reconciliation. Thread channel events invalidate
+the live view, which reads the latest plan and attempts from the existing bots snapshot.
+
 When Chief of Staff delegates one or more channel bots via `crew_delegate` during a
 parent turn (`DelegationOrigin::ChiefOfStaff`), `ChannelWakeCoordinator` registers
 each task before enqueuing it in `BotDrainScheduler`, buffers settled outcomes
@@ -2959,7 +3004,7 @@ no approval. An unverified result conveys no merge authority.
 project into Futures. The service owns the opt-in, previews, runs, cancellation,
 decisions and deletion under `/api/crew/projects/{id}/futures`. Reads are local
 and writes require a person. The project starts disabled. Disabling cancels
-proposed and running work while preserving the local history. Migration 119
+proposed and running work while preserving the local history. Migration 120
 adds a settings row and at most 100 experiment records per project. A person
 can delete a stopped record. Restart marks interrupted runs inconclusive.
 

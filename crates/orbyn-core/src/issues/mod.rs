@@ -1235,20 +1235,7 @@ impl Core {
         self.check_issue_scope(input.tracker, &input.scope).await?;
         let source = self.writing_source(input.tracker)?;
         let title = checked_title(&input.title)?;
-        let provided_body = input.body.is_some();
-        let mut body = input.body.unwrap_or_default();
-        // A template fills a body the person did not send; a body they did send wins. The template's text is the
-        // tracker's and as untrusted as any issue text (docs/issues.md, "Issue text is untrusted").
-        if let Some(id) = &input.template {
-            let template = self
-                .issue_template(input.tracker, &input.scope, id)
-                .await?
-                .ok_or_else(|| CoreError::Invalid("Unknown issue template.".into()))?;
-            if !provided_body {
-                body = template.body;
-            }
-        }
-        checked_body(&body, "The issue body")?;
+        let body = self.create_issue_body(&input).await?;
         checked_labels(&input.labels)?;
         checked_assignees(&input.assignees)?;
         let created = source

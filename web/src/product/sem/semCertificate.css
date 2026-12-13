@@ -1,0 +1,404 @@
+/* Pass 606 Surface 2: Local sem Review Certificate card. */
+
+.sem-cert {
+  border: 1px solid var(--color-borderStrong);
+  border-radius: 12px;
+  background: var(--color-background);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.sem-cert.is-compact {
+  border-radius: 10px;
+}
+
+.sem-cert-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 13px;
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
+  flex-wrap: wrap;
+}
+
+.sem-cert.is-compact .sem-cert-hd {
+  padding: 8px 11px;
+}
+
+.sem-cert-who {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: none;
+}
+
+.sem-cert-who b {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--color-text);
+  white-space: nowrap;
+}
+
+.sem-cert-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--bot-review-halo);
+  color: var(--bot-review);
+  flex: none;
+}
+
+.sem-cert-local-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--color-sunken);
+  border: 1px solid var(--color-border);
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+  font-size: 10px;
+  color: var(--color-textSoft);
+  white-space: nowrap;
+}
+
+.sem-cert-hd-r {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  margin-left: auto;
+}
+
+.sem-cert-sum {
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+  font-size: 10.5px;
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+
+.sem-cert-signoff {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 19px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex: none;
+}
+
+.sem-cert-signoff.is-warn {
+  background: var(--color-warnSoft);
+  border: 1px solid var(--color-warnBorder);
+  color: var(--color-warnText);
+}
+
+.sem-cert-signoff.is-ok {
+  background: var(--sem-add-bg);
+  border: 1px solid var(--sem-add-bd);
+  color: var(--sem-add);
+}
+
+.sem-cert-sec {
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
+  min-width: 0;
+}
+
+.sem-cert.is-compact .sem-cert-sec {
+  padding: 8px 11px;
+}
+
+.sem-cert-sec-last {
+  border-bottom: 0;
+}
+
+.sem-cert-lbl {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-muted);
+  letter-spacing: 0.01em;
+}
+
+.sem-cert-crow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+  font-size: 12px;
+  min-width: 0;
+}
+
+.sem-cert-ekind {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: var(--color-sunken);
+  border: 1px solid var(--color-border);
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--color-muted);
+  flex: none;
+}
+
+.sem-cert-ename {
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--color-text);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sem-cert-cfile {
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+  font-size: 10.5px;
+  color: var(--color-muted);
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sem-cert-ck {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 500;
+  border: 1px solid transparent;
+  white-space: nowrap;
+  flex: none;
+}
+
+.sem-cert-ck.is-mod {
+  color: var(--sem-mod);
+  background: var(--sem-mod-bg);
+  border-color: var(--sem-mod-bd);
+}
+
+.sem-cert-ck.is-add {
+  color: var(--sem-add);
+  background: var(--sem-add-bg);
+  border-color: var(--sem-add-bd);
+}
+
+.sem-cert-ck.is-ren {
+  color: var(--sem-ren);
+  background: var(--sem-ren-bg);
+  border-color: var(--sem-ren-bd);
+}
+
+.sem-cert-ck.is-del {
+  color: var(--sem-del);
+  background: var(--sem-del-bg);
+  border-color: var(--sem-del-bd);
+}
+
+.sem-cert-warn {
+  margin: 10px 14px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: var(--color-warnSoft);
+  border: 1px solid var(--color-warnBorder);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sem-cert.is-compact .sem-cert-warn {
+  margin: 8px 11px;
+  padding: 8px 10px;
+}
+
+.sem-cert-warn-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.sem-cert-warn-ic {
+  color: var(--color-warn);
+  flex: none;
+}
+
+.sem-cert-warn-head b {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--color-warnText);
+}
+
+.sem-cert-warn-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sem-cert-warn-tx {
+  font-size: 11px;
+  color: var(--color-textSoft);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.sem-cert-warn-tx code {
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+  font-size: 10.5px;
+  color: var(--color-text);
+  background: color-mix(in srgb, var(--color-warn) 12%, transparent);
+  padding: 1px 4px;
+  border-radius: 4px;
+}
+
+.sem-cert-warn-act {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-warnBorder);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--color-warnText);
+  white-space: nowrap;
+  flex: none;
+  cursor: pointer;
+}
+
+.sem-cert-warn-act:hover {
+  background: var(--color-hover);
+}
+
+.sem-cert-trow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 0;
+  font-size: 12px;
+  min-width: 0;
+}
+
+.sem-cert-tfile {
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+  font-size: 11.5px;
+  color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sem-cert-test-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--sem-add);
+  white-space: nowrap;
+  flex: none;
+}
+
+.sem-cert-note {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--color-muted);
+}
+
+.sem-cert-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 14px;
+  background: var(--color-background);
+  border-top: 1px solid var(--color-border);
+  font-size: 11px;
+  color: var(--color-muted);
+  margin-top: auto;
+  flex-wrap: wrap;
+}
+
+.sem-cert.is-compact .sem-cert-foot {
+  padding: 7px 11px;
+}
+
+.sem-cert-foot-l {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sem-cert-foot code {
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+  font-size: 10.5px;
+  color: var(--color-textSoft);
+}
+
+.sem-cert-digest {
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+  font-size: 10px;
+  color: var(--color-textSoft);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 5px;
+  padding: 1px 6px;
+  white-space: nowrap;
+  flex: none;
+}
+
+.sem-cert-fallback {
+  padding: 10px 14px;
+  background: var(--color-surface);
+}
+
+.sem-cert-loading {
+  padding: 10px 14px;
+  background: var(--color-surface);
+  font-size: 11.5px;
+  color: var(--color-muted);
+}

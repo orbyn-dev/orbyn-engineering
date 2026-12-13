@@ -7,6 +7,7 @@ import { installMockFetch } from "../../../test-support";
 import { WorktreeCleanup } from "../maintenance/WorktreeCleanup";
 import { ProjectsSection } from "../projects/Projects";
 import { SettingsScopeProvider } from "../rows/SettingsScopeContext";
+import { sentEdits } from "../rows/preferenceWrites.test-support";
 import { SourceControlSection } from "./SourceControlSection";
 import { WorktreesSection } from "./WorktreesSection";
 
@@ -190,4 +191,39 @@ it("s-projects-all: All projects renders a clickable list of workspace projects 
   expect(effortRow.querySelectorAll(".setting-inheritance-actions .icon-btn")).toHaveLength(1);
   await user.click(manageButtons[0]!);
   expect(await screen.findByText("Project icon")).toBeVisible();
+});
+
+it("s-source-coauthor: Source control renders Co-authored attribution switch in All projects scope and Default/On/Off segmented control in Project scope", async () => {
+  const user = userEvent.setup();
+  serveForges([]);
+  const globalView = render(<SettingsScopeProvider section="source-control"><SourceControlSection /></SettingsScopeProvider>);
+  const toggle = await screen.findByRole("switch", { name: "Co-authored attribution" });
+  expect(toggle).toBeChecked();
+  await user.click(toggle);
+  await waitFor(() => expect(sentEdits()).toEqual([
+    { orbyn_coauthor_attribution: { op: "set", value: false } },
+  ]));
+  await waitFor(() => expect(screen.getByRole("switch", { name: "Co-authored attribution" })).not.toBeChecked());
+  globalView.unmount();
+
+  window.location.hash = "#/settings/source-control?project=mock%3Ap-app&checkout=p-app";
+  render(<SettingsScopeProvider section="source-control"><SourceControlSection /></SettingsScopeProvider>);
+  const group = await screen.findByRole("radiogroup", { name: "Co-authored attribution" });
+  const defaultRadio = within(group).getByRole("radio", { name: "Default" });
+  const onRadio = within(group).getByRole("radio", { name: "On" });
+  expect(defaultRadio).toHaveAttribute("aria-checked", "true");
+  expect(within(group).getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "false");
+
+  await user.click(onRadio);
+  await waitFor(() => expect(sentEdits().at(-1)).toEqual({ orbyn_coauthor_attribution: { op: "set", value: true } }));
+  await waitFor(() => expect(within(screen.getByRole("radiogroup", { name: "Co-authored attribution" })).getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true"));
+
+  await user.click(within(screen.getByRole("radiogroup", { name: "Co-authored attribution" })).getByRole("radio", { name: "Off" }));
+  await waitFor(() => expect(sentEdits().at(-1)).toEqual({ orbyn_coauthor_attribution: { op: "set", value: false } }));
+  await waitFor(() => expect(within(screen.getByRole("radiogroup", { name: "Co-authored attribution" })).getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "true"));
+
+  await user.click(within(screen.getByRole("radiogroup", { name: "Co-authored attribution" })).getByRole("radio", { name: "Default" }));
+  await waitFor(() => expect(sentEdits().at(-1)).toEqual({ orbyn_coauthor_attribution: { op: "inherit" } }));
+  await waitFor(() => expect(within(screen.getByRole("radiogroup", { name: "Co-authored attribution" })).getByRole("radio", { name: "Default" })).toHaveAttribute("aria-checked", "true"));
+  expect(within(screen.getByRole("radiogroup", { name: "Co-authored attribution" })).getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "false");
 });

@@ -39,6 +39,8 @@ pub mod fixtures;
 mod flow;
 pub mod futures;
 mod gather;
+pub(crate) mod goal;
+pub(crate) mod goal_delivery;
 mod guard;
 mod http_probe;
 mod index_flags;

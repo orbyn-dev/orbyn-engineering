@@ -158,3 +158,5 @@ export { pullsApi } from "../../api/pulls";
 export { forgetPersonKey, personKeyProtocols } from "../../api/personKey";
 export { inDesktopApp } from "../../api/shell";
 export { readToken } from "../../api/token";
+export { semDiff, semImpact } from "../../api/sem";
+export type { SemDiffParams, SemImpactParams } from "../../api/sem";

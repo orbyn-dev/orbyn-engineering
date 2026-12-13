@@ -415,6 +415,16 @@ async fn remote_caller_is_refused_on_all_crew_channel_writes() {
         ),
         (
             "POST",
+            "/api/crew/threads/th-remote/goal/start".to_owned(),
+            Some(json!({"prompt": "test"})),
+        ),
+        (
+            "POST",
+            "/api/crew/threads/th-remote/goal".to_owned(),
+            Some(json!({"goal_id": "goal-1", "action": "stop"})),
+        ),
+        (
+            "POST",
             "/api/crew/threads/th-remote/stop-all".to_owned(),
             None,
         ),
@@ -508,6 +518,20 @@ async fn stop_bot_cancels_only_target_bot_and_stop_all_clears_channel_with_perso
     let (status, _) = served.call("POST", &stop_bot_url, None, false).await;
     assert_eq!(status, 403);
     let (status, _) = served.call("POST", &stop_all_url, None, false).await;
+    assert_eq!(status, 403);
+
+    let goal_url = format!("/api/crew/threads/{}/goal", thread.id);
+    let (status, _) = served
+        .call(
+            "POST",
+            &format!("{goal_url}/start"),
+            Some(json!({"prompt":"test"})),
+            false,
+        )
+        .await;
+    assert_eq!(status, 403);
+    let control = json!({"goal_id": "goal-1", "action": "stop"});
+    let (status, _) = served.call("POST", &goal_url, Some(control), false).await;
     assert_eq!(status, 403);
 
     // Stop ONLY builder -> builder pauses ("Stopped"), reviewer stays queued, parent CoS run stays active!

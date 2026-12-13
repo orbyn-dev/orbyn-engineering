@@ -1,16 +1,61 @@
 /* Browser-style tab rows (Engineer Designs v51): the side panel's and the terminal drawer's.
    The open tab lifts into the body below it; closed tabs return from the "+". */
 .term-head {
+  position: relative;
   display: flex;
   flex: none;
-  flex-wrap: wrap;
   align-items: flex-end;
-  gap: 4px 0;
   min-width: 0;
   padding: 6px 8px 0;
   background: var(--color-sidebar);
   border-bottom: 1px solid var(--color-border);
   container-type: inline-size;
+}
+.term-head .terminal-tab-tip {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 8px;
+  width: max-content;
+  max-width: calc(100% - 16px);
+  overflow-wrap: anywhere;
+  color: var(--color-text);
+}
+.terminal-tab-frame {
+  position: relative;
+  display: flex;
+  min-width: 0;
+}
+.terminal-tab-frame[data-waiting-left]::before,
+.terminal-tab-frame[data-waiting-right]::after {
+  content: "";
+  position: absolute;
+  top: -6px;
+  width: 8px;
+  height: 6px;
+  background: var(--color-warn);
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+  pointer-events: none;
+}
+.terminal-tab-frame[data-waiting-left]::before {
+  left: 0;
+  transform: rotate(180deg);
+}
+.terminal-tab-frame[data-waiting-right]::after {
+  right: 0;
+}
+.terminal-tab-track {
+  display: flex;
+  align-items: flex-end;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-inline: contain;
+}
+.terminal-tab-track:empty {
+  display: none;
+}
+.terminal-tab-track :is([role="tab"], .ptx):focus-visible {
+  outline-offset: -2px;
 }
 .ptab {
   position: relative;
@@ -18,7 +63,7 @@
   flex: 0 1 128px;
   align-items: center;
   gap: 6px;
-  min-width: 40px;
+  min-width: min(112px, 100%);
   height: 30px;
   padding: 0 3px 0 9px;
   border-radius: var(--radius-md) var(--radius-md) 0 0;
@@ -55,10 +100,21 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* A terminal waits for the person: the amber dot before the tab's title. */
+/* The label may disappear, but the waiting mark stays on its terminal. */
+.terminal-tab-icon {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
 .ptab .ptab-attn {
-  margin-inline-end: 6px;
-  vertical-align: 1px;
+  position: absolute;
+  top: -2px;
+  right: -3px;
+}
+.terminal-tab-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .ptab[data-selected] {
   z-index: 1;
@@ -135,15 +191,19 @@
 /* A narrow row: the tabs that are not open show only their icon. */
 @container (max-width: 440px) {
   .ptab:not([data-selected]) {
-    flex: 0 0 auto;
+    flex: 0 0 40px;
+    min-width: 40px;
     padding: 0 6px;
+  }
+  .ptab:not([data-selected]) > [role="tab"] {
+    justify-content: center;
   }
   .ptab:not([data-selected]) .ptl,
   .ptab:not([data-selected]) .ptx {
     display: none;
   }
   .ptab[data-selected] {
-    flex-basis: 150px;
+    flex: 0 0 min(150px, 100%);
   }
 }
 

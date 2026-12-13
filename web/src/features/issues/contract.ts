@@ -92,6 +92,7 @@ export interface CreateIssueInput {
   labels?: string[];
   assignees?: string[];
   template?: string;
+  project_id?: string;
 }
 
 /** The three fields that name one issue: a key is unique only within a tracker's scope. */

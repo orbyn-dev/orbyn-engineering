@@ -52,6 +52,15 @@ pub(crate) struct ReadyWake {
     batch: WakeBatch,
 }
 
+impl ReadyWake {
+    pub(super) fn includes_goal(&self, goal: &orbyn_contracts::CrewGoal) -> bool {
+        self.batch
+            .outcomes
+            .iter()
+            .any(|outcome| goal.attempts.iter().any(|a| a.task_id == outcome.task_id))
+    }
+}
+
 /// Outcome of a coordinator state transition, indicating whether durable state changed and
 /// whether a consolidated wake prompt is ready to enqueue.
 #[derive(Clone, Debug)]
@@ -361,6 +370,23 @@ impl ChannelWakeCoordinator {
         }
     }
 
+    pub(super) fn discard_goal_tasks(&mut self, thread: &str, tasks: &HashSet<&str>) {
+        self.task_to_batch
+            .retain(|(parent, task), _| parent != thread || !tasks.contains(task.as_str()));
+        self.batches.retain(|(parent, _), batch| {
+            if parent != thread {
+                return true;
+            }
+            batch
+                .pending_tasks
+                .retain(|task| !tasks.contains(task.as_str()));
+            batch
+                .outcomes
+                .retain(|outcome| !tasks.contains(outcome.task_id.as_str()));
+            !batch.pending_tasks.is_empty() || !batch.outcomes.is_empty()
+        });
+    }
+
     /// Discards all pending batches for `parent_thread_id` (used on manual cancel / force-stop / stop_all).
     /// Returns true if any batch or pending task entry was removed.
     pub fn clear_thread(&mut self, parent_thread_id: &str) -> bool {
@@ -373,7 +399,16 @@ impl ChannelWakeCoordinator {
         self.batches.len() != before_batches || self.task_to_batch.len() != before_tasks
     }
 
-    #[cfg(test)]
+    /// An idle lead follow-up consumes the same project allowance as a settled batch.
+    pub(super) fn reserve_goal_wake(&mut self, thread: &str, max: u32) -> bool {
+        let count = self.consecutive_wakes.entry(thread.to_owned()).or_default();
+        if *count >= max {
+            return false;
+        }
+        *count += 1;
+        true
+    }
+
     pub fn has_pending_batches(&self, parent_thread_id: &str) -> bool {
         self.batches
             .keys()

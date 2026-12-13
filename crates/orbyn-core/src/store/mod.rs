@@ -62,6 +62,8 @@ mod crew_flow;
 #[cfg(test)]
 mod crew_formats_tests;
 mod crew_futures;
+mod crew_goal;
+mod crew_goal_candidate;
 mod crew_guard;
 mod crew_head_proofs;
 #[cfg(test)]

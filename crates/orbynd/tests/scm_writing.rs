@@ -173,7 +173,10 @@ async fn a_fenced_json_reply_is_accepted_for_commit_and_pull_request_text() {
     assert_eq!(result["phases"][0]["ok"], true, "{result}");
     assert_eq!(
         git(&cwd, &["log", "-1", "--format=%B"]).trim(),
-        "feat(git): fenced reply\n\nInside a fence"
+        format!(
+            "feat(git): fenced reply\n\nInside a fence\n\n{}",
+            orbyn_core::source_control::attribution::COMMIT_TRAILER
+        )
     );
     assert_eq!(
         pull_titles(&service, &thread).await,
@@ -566,7 +569,13 @@ async fn a_malformed_reply_commits_with_the_thread_title_and_says_why() {
         .await;
     assert_eq!(status, 200, "{result}");
     assert_eq!(result["phases"][0]["ok"], true, "{result}");
-    assert_eq!(git(&cwd, &["log", "-1", "--format=%B"]).trim(), title);
+    assert_eq!(
+        git(&cwd, &["log", "-1", "--format=%B"]).trim(),
+        format!(
+            "{title}\n\n{}",
+            orbyn_core::source_control::attribution::COMMIT_TRAILER
+        )
+    );
     let notice = result["notice"].as_str().unwrap();
     assert!(notice.starts_with("Text was not generated"), "{notice}");
     assert!(notice.contains("invalid commit text"), "{notice}");

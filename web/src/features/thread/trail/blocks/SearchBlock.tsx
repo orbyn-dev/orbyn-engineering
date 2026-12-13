@@ -37,6 +37,7 @@ export function SearchBlock({ item, duration }: { item: ToolItem; duration: stri
       {rows.length > ROWS_SHOWN ? (
         <MoreBar
           icon={<ChevronDown size={14} aria-hidden className={all ? "up" : undefined} />}
+          expanded={all}
           label={all ? "Show less" : `Show all ${rows.length} results`}
           note=""
           onClick={() => setAll(!all)}

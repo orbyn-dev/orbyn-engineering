@@ -20,6 +20,28 @@ const WAKE_XML =
   '<crew-bot-results batch_run_id="run-9" count="2" trust="data">\n- Builder (`@build`, `task-1`, status=Done):\n  Fixed bugs.\n</crew-bot-results>';
 
 describe("QueuedMessages", () => {
+  it("shows one status and one resume action for a held queue while retaining each prompt's controls", () => {
+    render(
+      <QueuedMessages
+        threadId="th-crew-1"
+        running={false}
+        items={[queued("q1", "First request", true), queued("q2", "Second request", true)]}
+        onChange={vi.fn()}
+        onEdit={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("Queued")).toBeVisible();
+    expect(screen.getByText("Held after the last run stopped.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Resume" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /Add to the running turn/ })).not.toBeInTheDocument();
+    for (const prompt of ["First request", "Second request"]) {
+      expect(screen.getByText(prompt)).toBeVisible();
+      for (const verb of ["Edit", "Send now", "Remove"]) {
+        expect(screen.getByRole("button", { name: `${verb}: ${prompt}` })).toBeEnabled();
+      }
+    }
+  });
+
   it("renders queued crew auto-wake notes calmly without raw XML or user Edit/Steer/Send-now controls", async () => {
     const user = userEvent.setup();
     const removeSpy = vi.spyOn(api, "removeQueued").mockResolvedValue(undefined as never);

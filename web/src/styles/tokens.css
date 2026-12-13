@@ -216,6 +216,20 @@
   --bot-pill-bg: #ffffff;
   --bot-pill-bd: rgba(0, 0, 0, 0.09);
   --bot-pill-sh: 0 3px 10px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.04);
+
+  /* Semantic VCS change-kind tokens (Pass 606). */
+  --sem-mod: #1d4ed8;
+  --sem-mod-bg: rgba(59, 130, 246, 0.1);
+  --sem-mod-bd: rgba(29, 78, 216, 0.24);
+  --sem-add: #046c4e;
+  --sem-add-bg: rgba(16, 185, 129, 0.1);
+  --sem-add-bd: rgba(4, 108, 78, 0.24);
+  --sem-ren: #6d28d9;
+  --sem-ren-bg: rgba(124, 58, 237, 0.1);
+  --sem-ren-bd: rgba(109, 40, 217, 0.24);
+  --sem-del: #c22020;
+  --sem-del-bg: rgba(239, 68, 68, 0.09);
+  --sem-del-bd: rgba(194, 32, 32, 0.24);
 }
 
 @media (max-width: 640px), (pointer: coarse) {
@@ -348,6 +362,19 @@
   --bot-pill-bg: #1a1a1a;
   --bot-pill-bd: rgba(255, 255, 255, 0.16);
   --bot-pill-sh: 0 4px 12px rgba(0, 0, 0, 0.5);
+
+  --sem-mod: #60a5fa;
+  --sem-mod-bg: rgba(59, 130, 246, 0.15);
+  --sem-mod-bd: rgba(96, 165, 250, 0.3);
+  --sem-add: #34d399;
+  --sem-add-bg: rgba(16, 185, 129, 0.14);
+  --sem-add-bd: rgba(52, 211, 153, 0.28);
+  --sem-ren: #c084fc;
+  --sem-ren-bg: rgba(168, 85, 247, 0.16);
+  --sem-ren-bd: rgba(192, 132, 252, 0.32);
+  --sem-del: #f05252;
+  --sem-del-bg: rgba(239, 68, 68, 0.13);
+  --sem-del-bd: rgba(240, 82, 82, 0.3);
 }
 
 /* Dim: a neutral dark preset, set by applyTheme on <html data-preset="dim">. It only
@@ -437,6 +464,19 @@
   --bot-pill-bg: #222222;
   --bot-pill-bd: rgba(255, 255, 255, 0.16);
   --bot-pill-sh: 0 4px 12px rgba(0, 0, 0, 0.38);
+
+  --sem-mod: #93c5fd;
+  --sem-mod-bg: rgba(59, 130, 246, 0.15);
+  --sem-mod-bd: rgba(147, 197, 253, 0.3);
+  --sem-add: #6ee7b7;
+  --sem-add-bg: rgba(16, 185, 129, 0.14);
+  --sem-add-bd: rgba(110, 231, 183, 0.28);
+  --sem-ren: #d8b4fe;
+  --sem-ren-bg: rgba(168, 85, 247, 0.16);
+  --sem-ren-bd: rgba(216, 180, 254, 0.3);
+  --sem-del: hsl(4 82% 67%);
+  --sem-del-bg: hsl(4 72% 54% / 15%);
+  --sem-del-bd: hsl(4 82% 67% / 32%);
 }
 
 /* Project palette: Tailwind 4.3.3, the frozen reference's dependency.

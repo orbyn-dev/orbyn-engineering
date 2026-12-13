@@ -151,6 +151,10 @@ pub struct ThreadBotsResponse {
     pub state: ThreadChannelState,
     #[serde(default)]
     pub bots: Vec<DelegatedBotSummary>,
+    /// Latest goal of this thread. Absent until a person asks for one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub goal: Option<crate::CrewGoal>,
 }
 }
 

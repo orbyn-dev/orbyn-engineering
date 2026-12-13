@@ -64,6 +64,12 @@ or fail on the network, and what to click first. Use the design's frame id for a
 
 **The side panel.** `panel-empty`, `panel-launcher-menu`, `panel-tab-menu`, `panel-tabs-single`, `panel-browser`, `panel-activity`, `panel-side`
 
+**Workspace layout.** Compare `layout-terminal-narrow` and `layout-terminal-wide` with seven mock sessions plus the main terminal. Arrow Right selects Export tests while CSV fixture waits for input. The panel is dragged to 440 or 900 px in a 1600 px window. In `layout-sidebar-narrow` and `layout-sidebar-wide`, tab from Dismiss Woke to Unpin at 180 and 320 px. In `layout-queue-narrow` and `layout-queue-wide`, Find stays open above three queued messages and a draft. In `layout-reading-narrow` and `layout-reading-wide`, scroll to the first prompt and tab from Copy to Cite on the first answer with Jump to latest visible. The chat windows are 320 and 736 px wide. The design's before frames are reference states only.
+
+**Parallel Crew goals.** Open `crew-goal-start-narrow` and `crew-goal-start-wide` from the Team slash picker. Compare `crew-goal-stages-narrow` and `crew-goal-stages-wide` with `crew-goal-timeline-narrow` and `crew-goal-timeline-wide` at 320 and 1440 px. The same invoice goal opens in Crew Activity. Stages shows prerequisites. Timeline uses recorded queue, execution and finish times for each attempt. Select the failed CSV check to read the evidence.
+
+**Team setup in chat.** In `layout-team-narrow` (320 px) and `layout-team-wide` (1440 px), the Crew mock opens a thread in Team mode with an unsent draft. Compare Set up team and Run Solo once above the composer while reading history. The buttons move below the explanation when the available space is too narrow for one row.
+
 **Panel workflow.** On `t-approval`, the preview edits `approvals.rs`, visits the other tools and returns to Changes. It drags the separator inside a 1600 px window and checks the resulting panel width. Compare `panel-workflow-320`, `panel-workflow-380`, `panel-workflow-520`, `panel-workflow-720`, `panel-workflow-more` and `panel-workflow-add`.
 
 **Panel contents.** `panel-workflow-changes`, `panel-workflow-changes-wide`, `panel-workflow-file-menu`, `panel-workflow-editor`, `panel-workflow-browser`, `panel-workflow-details`. The mock supplies one edited file and a blank browser address bar. Check duplicate filenames, waiting devices, session restoration and streaming separately in component and end-to-end tests.

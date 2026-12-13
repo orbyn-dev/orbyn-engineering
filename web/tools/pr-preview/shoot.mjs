@@ -55,6 +55,19 @@ const nameOf = (step) => (step.exact ? new RegExp(`^${escape(step.name)}$`) : st
 
 async function route(page, spec) {
   await page.route(spec.route, async (request) => {
+    if (spec.threadMarks) {
+      const response = await request.fetch();
+      const data = await response.json();
+      const { id, ...marks } = spec.threadMarks;
+      const mark = (thread) => thread.id === id ? { ...thread, lifecycle: { ...thread.lifecycle, ...marks } } : thread;
+      return request.fulfill({ response, json: Array.isArray(data) ? data.map(mark) : mark(data) });
+    }
+    if (spec.events) {
+      const last = Number(request.request().headers()["last-event-id"] ?? 0);
+      const body = spec.events.filter((row) => row.seq > last).map((row) => `id: ${row.seq}\ndata: ${JSON.stringify(row)}\n\n`).join("");
+      return request.fulfill({ contentType: "text/event-stream", body });
+    }
+    if (spec.json !== undefined) return request.fulfill({ json: spec.json });
     if (spec.delay) await new Promise((resolve) => setTimeout(resolve, spec.delay));
     if (spec.status) return request.fulfill({ status: spec.status, contentType: "application/json", body: JSON.stringify({ code: spec.code ?? "bad_gateway", message: "The forge did not answer." }) });
     return request.continue();
@@ -110,8 +123,16 @@ async function run(page, step) {
     case "route":
       await route(page, step);
       return;
+    case "moveFocus":
+      await locatorFor(page, step).press(step.key);
+      await page.locator(`${step.target}:focus-visible`).waitFor({ state: "visible" });
+      return;
+    case "readHistory":
+      await page.locator(".transcript").evaluate((log) => { log.scrollTop = 0; });
+      await page.getByRole("button", { name: "Jump to latest" }).waitFor({ state: "visible" });
+      return;
     case "resizePanel": {
-      if (![320, 380, 520, 720].includes(step.width)) throw new Error("Unsupported panel width");
+      if (![320, 380, 440, 520, 720, 900].includes(step.width)) throw new Error("Unsupported panel width");
       const panel = page.getByRole("complementary", { name: "Thread context" });
       const handle = panel.getByRole("separator", { name: "Resize panel" });
       await handle.waitFor({ state: "visible" });
@@ -165,6 +186,7 @@ async function draw({ browser, app, id, frame, theme, out }) {
     const page = await context.newPage();
     page.setDefaultTimeout(15_000);
     const prefs = { welcomeDone: true, foldersNotice: false, theme: theme === "light" ? "light" : "dark", darkPreset: theme === "dim" ? "dim" : null };
+    if (frame.sidebarWidth !== undefined) prefs.sidebarWidth = frame.sidebarWidth;
     await page.addInitScript((value) => {
       try {
         if (!sessionStorage.getItem("__seeded")) {

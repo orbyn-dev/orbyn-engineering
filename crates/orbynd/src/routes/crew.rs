@@ -505,6 +505,16 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/threads/{id}/goal",
+        "core crew_control_goal: Preview, person transport, pauses, resumes or stops the current goal by ID; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/threads/{id}/goal/start",
+        "core prepare_crew_goal: Preview, person transport, trusted interactive Team thread with Full Autopilot; local only",
+    ),
+    (
+        "POST",
         "/api/crew/threads/{id}/stop-all",
         "core crew_stop_all_thread_bots: Preview, person transport, cancels all active bot runs on the thread, clears queued bot tasks and wakes, and resets ThreadChannelService::stop_all; local only",
     ),

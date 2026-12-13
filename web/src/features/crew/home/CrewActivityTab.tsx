@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type JSX } from "react";
 import type { ApiFailure } from "../../../api/client";
 import type { Project } from "../../../api/types";
 import { useConnection } from "../../../product/state/connection";
+import { SemReviewCertificate } from "../../../product/sem/SemReviewCertificate";
 import { navigate, routeHref, useRoute } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { Empty, ErrorState, Loading } from "../../../product/ui/states";
@@ -11,6 +12,7 @@ import { useBackground } from "../autopilot/approvals/useBackground";
 import { BotFace } from "../bot-faces";
 import { useFlowCrews } from "../flow/live/useFlow";
 import { runWrite, useWrites } from "../writes/store";
+import { CrewGoalActivity } from "./CrewGoalActivity";
 import { CrewTaskDetailDrawer } from "./CrewTaskDetailDrawer";
 import {
   buildActivityItems,
@@ -71,7 +73,9 @@ function readHashTaskId(): string | null {
 }
 
 function buildActivityHash(nextFilter: ActivityFilter, taskId: string | null): string {
-  const params = new URLSearchParams();
+  const params = new URLSearchParams(window.location.hash.split("?")[1]);
+  params.delete("filter");
+  params.delete("task");
   if (nextFilter === "reviewer") params.set("filter", "reviewer");
   if (taskId) params.set("task", taskId);
   const qs = params.toString();
@@ -219,6 +223,14 @@ function CrewActivityContent({
         <button type="button" className="ch-filter-pill" aria-pressed={filter === "reviewer"} onClick={() => pickFilter("reviewer")}>Reviewer</button>
       </div>
 
+      {filter === "all" && project && (
+        <CrewGoalActivity
+          projectId={project.id}
+          goals={activityData.goals}
+          requested={route.name === "crew" && route.tab === "activity" ? route.goal : undefined}
+        />
+      )}
+
       <section className="ch-reviewer-ledger" aria-label="Reviewer ledger">
         <div className="ch-ledger-head">
           <BotFace role="reviewer" state={attentionCount > 0 ? "waiting" : "idle"} size={24} halo animated={animated} />
@@ -230,6 +242,14 @@ function CrewActivityContent({
           <span className="ch-ledger-stat ch-ledger-tone-am">Needs attention {attentionCount}</span>
         </div>
       </section>
+
+      {project?.is_git && (filter === "all" || filter === "reviewer") ? (
+        <SemReviewCertificate
+          projectId={project.id}
+          animated={animated}
+          icon={<BotFace role="reviewer" size={24} halo animated={animated} />}
+        />
+      ) : null}
 
       {partialFailure ? (
         <div className="ch-partial-error" role="alert">

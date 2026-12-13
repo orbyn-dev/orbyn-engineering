@@ -1,3 +1,5 @@
+mod goal;
+
 use serde_json::{Value, json};
 
 use super::{CodexState, SPENT_PRIMARY_RESET, SPENT_SECONDARY_RESET, USAGE_LIMIT_MESSAGE};
@@ -543,6 +545,10 @@ pub(super) fn codex_turn(state: &CodexState, lines: &mut impl Iterator<Item = Va
     // `[crew-worker:<file>:<summary>]` is a whole Crew worker turn: write, commit, report,
     // and answer with the report's reply. It runs only in the core's worker prompt.
     if let Some(reply) = crew_worker::run(prompt, state.mcp_url.as_deref()) {
+        answer = reply;
+    }
+
+    if let Some(reply) = goal::scripted_turn(state) {
         answer = reply;
     }
 

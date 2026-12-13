@@ -41,7 +41,7 @@ Component paths are under `web/src` and some line numbers are approximate; each 
 re-verifies its rows. Sources of truth and the token file are in
 [design.md](design.md#sources-of-truth).
 
-## Crew Futures · Planned · Pass 609
+## Crew Futures · Planned · Pass 610
 
 The [Engineering gallery](https://github.com/orbyn-dev/orbyn-designs/blob/main/artifacts/engineer-designs.html)
 owns the visual reference. These additions are separate from the Phase 0 counts.

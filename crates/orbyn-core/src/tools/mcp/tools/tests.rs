@@ -779,32 +779,19 @@ async fn every_issue_tool_but_the_thread_list_refuses_a_project_with_no_reader()
 #[tokio::test]
 async fn an_issue_create_answers_the_new_issue_and_sends_the_contract_fields() {
     let w = issue_world(true).await;
-    let (answer, error) = w
-        .call_json(
-            "orbyn_issue_create",
-            json!({
-                "title": "New issue",
-                "body": "It breaks.",
-                "labels": ["bug"],
-                "assignees": ["12"],
-            }),
-        )
-        .await;
+    let body = "It breaks.\n\nCo-authored with [Orbyn Engineering](https://orbyn.dev/) (@OrbynEngineering)";
+    let args = json!({ "title": "New issue", "body": "It breaks.", "labels": ["bug"], "assignees": ["12"] });
+    let (answer, error) = w.call_json("orbyn_issue_create", args).await;
     assert!(!error, "{answer}");
     assert_eq!(answer["key"], "9");
     assert_eq!(answer["title"], "New issue");
-    assert_eq!(answer["body"], "It breaks.");
+    assert_eq!(answer["body"], body);
     assert_eq!(answer["note"], ISSUE_NOTE);
     assert_eq!(
         w.reader.writes.lock().unwrap().clone(),
-        vec![json!({
-            "kind": "create",
-            "scope": "team/app",
-            "title": "New issue",
-            "body": "It breaks.",
-            "labels": ["bug"],
-            "assignees": ["12"],
-        })],
+        vec![
+            json!({ "kind": "create", "scope": "team/app", "title": "New issue", "body": body, "labels": ["bug"], "assignees": ["12"] })
+        ],
         "the tool sends the contract's fields in the project's own scope"
     );
 }
