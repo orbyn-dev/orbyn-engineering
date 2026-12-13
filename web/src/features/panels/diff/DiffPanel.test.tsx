@@ -9,6 +9,8 @@ import { useComposerChips } from "../../../product/state/composerChipStore";
 import { fileTabId, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import type { DiffBookmark } from "./diffBookmark";
+import * as panelsApi from "../api";
+import * as editorModule from "../files/openInEditor";
 import { DiffPanel } from "./DiffPanel";
 
 const GIT_HEADER = "diff --git a/auth/redirect.ts b/auth/redirect.ts\nindex 1111111..2222222 100644\n--- a/auth/redirect.ts\n+++ b/auth/redirect.ts\n";
@@ -1006,4 +1008,90 @@ it("clamps the commit picker width to fit inside a 390px viewport", async () => 
   } finally {
     Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: priorWidth });
   }
+});
+
+it("switches between Line and Semantic diff modes, handles Line diff fallback, and jumps to line or switches back to Line mode", async () => {
+  const user = userEvent.setup();
+  setup();
+  useWorkspace.setState({
+    threads: {
+      t: { id: "t", project_id: "p1", cwd: "/repo", active_run: null, worktree: { path: "/repo", branch: "fix/login", base: "main" } } as never,
+    },
+  });
+  const openSpy = vi.spyOn(editorModule, "openInEditor").mockResolvedValue(undefined);
+  const semDiffSpy = vi.spyOn(panelsApi, "semDiff").mockResolvedValue({
+    available: true,
+    local_only: true,
+    version: "0.4.2",
+    range: null,
+    staged: false,
+    summary: { file_count: 1, added: 0, modified: 1, deleted: 0, renamed: 0, moved: 0, reordered: 0, total: 1 },
+    changes: [
+      {
+        entity_id: "e1",
+        change_type: "modified",
+        entity_type: "function",
+        entity_name: "after",
+        file_path: "auth/redirect.ts",
+        old_file_path: null,
+        old_entity_name: null,
+        start_line: 14,
+        end_line: 18,
+        old_start_line: 14,
+        old_end_line: 17,
+        structural_change: true,
+      },
+    ],
+    fallback_reason: null,
+  });
+  vi.spyOn(panelsApi, "semImpact").mockResolvedValue({
+    available: true,
+    local_only: true,
+    version: "0.4.2",
+    target: "after",
+    tests_only: false,
+    affected_entities: [
+      {
+        entity_id: "c1",
+        entity_type: "function",
+        name: "callWithoutLine",
+        file_path: "auth/redirect.test.ts",
+        start_line: null,
+        end_line: null,
+      },
+    ],
+    affected_tests: [],
+    affected_files: ["auth/redirect.test.ts"],
+    fallback_reason: null,
+  });
+
+  await open();
+  await user.click(screen.getByRole("button", { name: "Semantic" }));
+  expect(await screen.findByText("after")).toBeInTheDocument();
+
+  // Jumping with a line number calls openInEditor.
+  await user.click(screen.getByRole("button", { name: /Jump to after at L14/ }));
+  expect(openSpy).toHaveBeenCalledWith("t", "auth/redirect.ts", 14, undefined);
+
+  // Jumping to a caller with line == null switches back to Line mode and selects that file.
+  await user.click(screen.getByRole("button", { name: "Callers" }));
+  await user.click(await screen.findByRole("button", { name: /auth\/redirect\.test\.ts/ }));
+  expect(await screen.findByRole("group", { name: "Changed files" })).toBeInTheDocument();
+  expect(screen.getByRole("group", { name: "Patch" })).toHaveTextContent("new test");
+
+  // Switching to Semantic when sem is unavailable offers Line diff fallback.
+  semDiffSpy.mockResolvedValueOnce({
+    available: false,
+    local_only: true,
+    version: null,
+    range: null,
+    staged: false,
+    summary: { file_count: 0, added: 0, modified: 0, deleted: 0, renamed: 0, moved: 0, reordered: 0, total: 0 },
+    changes: [],
+    fallback_reason: "sem binary not found",
+  });
+  await user.click(screen.getByRole("button", { name: "Semantic" }));
+  const note = await screen.findByRole("note", { name: /Graceful fallback/ });
+  await user.click(within(note).getByRole("button", { name: "Line diff" }));
+  expect(await screen.findByRole("group", { name: "Changed files" })).toBeInTheDocument();
 });

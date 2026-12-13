@@ -27,6 +27,7 @@ import { ProblemLine, mergeProblems, problemReport } from "../engineHost/HostCra
 import { ServiceProcesses } from "./Processes";
 import { problemTime, RecentRequestsGroup } from "./RecentRequests";
 import { ResetAppGroup } from "./ResetAppGroup";
+import { SemStatusCard } from "./SemStatusCard";
 import { TelemetryGroup } from "./Telemetry";
 import { UpdateTrack } from "./UpdateTrack";
 
@@ -427,6 +428,7 @@ export function MaintenanceSection() {
             : checking ? <span className="set-checking" role="status"><i className="set-update-spinner spin" aria-hidden />Checking…</span>
             : <Button small disabled={offline} onClick={() => void check()}>Check for updates</Button>}
         </SettingRow>
+        <SemStatusCard />
         <UpdateTrack
           app={app}
           settings={settings.data ?? undefined}
