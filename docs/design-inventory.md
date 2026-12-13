@@ -41,6 +41,35 @@ Component paths are under `web/src` and some line numbers are approximate; each 
 re-verifies its rows. Sources of truth and the token file are in
 [design.md](design.md#sources-of-truth).
 
+## Crew Futures · Planned · Pass 610
+
+The [Engineering gallery](https://github.com/orbyn-dev/orbyn-designs/blob/main/artifacts/engineer-designs.html)
+owns the visual reference. These additions are separate from the Phase 0 counts.
+Review results appear in the Team timeline. Open the other frames through
+**Team → Explore consequences** in a trusted local project. The design and
+implementation are under review.
+
+| Frame ID | App surface | Verification |
+| --- | --- | --- |
+| `crew-futures-review` | Team result, review warnings, decisions and original summary | Independent review state stays separate from turn completion |
+| `crew-futures-entry` | Team composer action and project opt-in | Hidden in Solo and remote sessions |
+| `crew-futures-setup` | Example, experiment and optional model | Storage, read behavior and policy |
+| `crew-futures-preview` | Frozen revision and replay controls | Stale input, cancellation and errors |
+| `crew-futures-paradox` | Two histories before and after the default changes | Keyboard toggle and choice |
+| `crew-futures-recorded` | Saved rule and second replay | Personal choice survives |
+| `crew-futures-history` | Project history, disabled state and recovery | Reopen after reload |
+| `crew-futures-skills` | Guidance and evidence limits | Selected, restricted and missing skills |
+| `crew-futures-rehearse` | Policy lock comparison | Restored choices for both candidates |
+| `crew-futures-combine` | Selected behaviors and combined result | All selected examples pass |
+| `crew-futures-conflict` | Incompatible choices and revision | Counterexample and focus return |
+| `crew-futures-stress` | Bounded offline restarts | First failure and independent repeats |
+| `crew-futures-narrow` | 390px decision and result | No page overflow in Light, Dark or Dim |
+
+Implementation lives in [crew/futures](../web/src/features/crew/futures/) with
+[real-service coverage](../web/e2e/real/crew-futures.spec.ts) and
+[interaction tests](../web/src/features/crew/futures/Futures.test.tsx).
+The real-service spec captures app screenshots separately from the design gallery.
+
 ## Screens (231)
 
 built: 187, preview-only: 4, missing: 38, unverified: 2. (The Phase 0 count was

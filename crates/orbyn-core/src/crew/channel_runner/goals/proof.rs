@@ -8,8 +8,7 @@ use orbyn_contracts::{AgUiEvent, CrewGoal, ProjectCrewProfile, Thread};
 use serde_json::Value;
 
 use crate::app::Core;
-use crate::crew::channel_router::ReviewVerdict;
-use crate::crew::channel_runner::{ActiveChannelBotRun, parse_review_verdict};
+use crate::crew::channel_runner::ActiveChannelBotRun;
 use crate::crew::tool::invalid;
 use crate::error::{CoreError, Result};
 use crate::source_control::git::{git_hardened, git_hardened_capped, text};
@@ -150,12 +149,7 @@ impl GoalProof {
             return Err("Verification requires one unambiguous final verdict.");
         }
         if self.kind == "review" {
-            if verdict != "VERDICT: APPROVE"
-                || matches!(
-                    parse_review_verdict(Some(summary)),
-                    ReviewVerdict::RequestChanges
-                )
-            {
+            if verdict != "VERDICT: APPROVE" || requests_changes(summary) {
                 return Err("The reviewer did not approve this revision.");
             }
             if !self
@@ -183,6 +177,26 @@ impl GoalProof {
         }
         Ok(())
     }
+}
+
+// Goal reviews require an explicit verdict and observed inspection. Also
+// reject a contradictory request for changes elsewhere in the response.
+fn requests_changes(summary: &str) -> bool {
+    summary.lines().any(|line| {
+        let upper = line.trim().to_ascii_uppercase();
+        if upper.contains("NO CHANGES REQUESTED")
+            || upper.contains("NO REQUEST_CHANGES")
+            || upper.contains("0 CHANGES REQUESTED")
+            || upper.contains("WITHOUT REQUEST_CHANGES")
+        {
+            return false;
+        }
+        upper.contains("REQUEST_CHANGES")
+            || upper.contains("CHANGES_REQUESTED")
+            || upper.contains("VERDICT: REQUEST CHANGES")
+            || upper.contains("VERDICT: CHANGES REQUESTED")
+            || upper.contains("VERDICT: REJECT")
+    })
 }
 
 fn in_checkout(data: &Value, cwd: &str) -> bool {

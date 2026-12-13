@@ -9,6 +9,9 @@ by `store::crew` ([Crew Protocol](../../../../docs/crew/protocol/SPEC.md)).
 
 | Module | Owns |
 | --- | --- |
+| `futures` | Local, opt-in setting experiments, skill selection, bounded replays and recorded decisions. State lives in `store::crew_futures`. See [Explore consequences](../../../../docs/architecture.md#workspace) |
+| `channel_runner/checkout` | Binds a read-only Team verification task to a recorded builder checkout and pre-builder base |
+| `channel_runner/verification` | Validates the independent Team review verdict, builder revisions and linked protocol evidence before closing a batch |
 | `router` | Router v0: filters, scores from seeded defaults, an explicit engine honoured and still checked, and the `RouteDecision`. Pure: no model, no process, no file |
 | `filters` | The hard filters, in order, each rejection with its reason. `class_screen` runs first |
 | `classes` | Data classes: `.orbyn/crew.json` read at the pinned base commit and at the default branch, the stricter applies (strict, fail closed), the last accepted default-branch ref and commit remembered per project with a person's confirm or reset, the glob, a brief's files against the classes, the `route_class` ledger row and the three read-only views |

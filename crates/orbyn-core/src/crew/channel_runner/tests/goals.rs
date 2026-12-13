@@ -276,6 +276,7 @@ fn idle_recovery_draws_from_the_real_wake_budget() {
             task_id: "work".into(),
             status: "Done".into(),
             summary: Some("Finished".into()),
+            review_notice: None,
             error: None,
         },
         1,

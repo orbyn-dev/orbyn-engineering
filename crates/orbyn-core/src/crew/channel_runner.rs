@@ -8,8 +8,14 @@
 //! - `NoSidebarSpam`: child bot threads are tracked in `ChannelRunRegistry` and outcomes are
 //!   surfaced back onto `parent_thread_id` (`crew.bot_result` + assistant message + SSE)
 
+mod checkout;
 mod goals;
 pub(super) mod parallel;
+mod verification;
+
+pub(super) use checkout::{BuilderStart, TeamReviewCheckout};
+
+pub(super) use verification::VerifiedReview;
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -73,6 +79,29 @@ pub(crate) struct ActiveChannelBotRun {
     pub turns_used: u32,
     pub step_count: u32,
     pub turn_budget_hit: bool,
+}
+
+/// Core-authored review information stays separate from the bot's run-scoped reply.
+enum ReviewGateMeta {
+    Required {
+        reviewer: String,
+        note: String,
+    },
+    Unverified {
+        reviewer: Option<String>,
+        note: String,
+    },
+    Decision(String),
+}
+
+impl ReviewGateMeta {
+    fn note(&self) -> &str {
+        match self {
+            Self::Required { note, .. } | Self::Unverified { note, .. } | Self::Decision(note) => {
+                note
+            }
+        }
+    }
 }
 
 /// Tracks active child bot runs and persistent `(parent_thread_id, bot_id) -> child_thread_id`
@@ -284,34 +313,6 @@ fn build_worker_prompt(bot: &CrewBotConfig, task_id: &str, depth: u8, prompt: &s
         bot.role,
         bot_id = bot.id,
     )
-}
-
-fn parse_review_verdict(summary: Option<&str>) -> ReviewVerdict {
-    let Some(text) = summary else {
-        return ReviewVerdict::Approve;
-    };
-    for line in text.lines() {
-        let upper = line.trim().to_ascii_uppercase();
-        if upper.is_empty() {
-            continue;
-        }
-        let negated = upper.contains("NO CHANGES REQUESTED")
-            || upper.contains("NO REQUEST_CHANGES")
-            || upper.contains("0 CHANGES REQUESTED")
-            || upper.contains("WITHOUT REQUEST_CHANGES");
-        if negated {
-            continue;
-        }
-        if upper.contains("REQUEST_CHANGES")
-            || upper.contains("CHANGES_REQUESTED")
-            || upper.contains("VERDICT: REQUEST CHANGES")
-            || upper.contains("VERDICT: CHANGES REQUESTED")
-            || upper.contains("VERDICT: REJECT")
-        {
-            return ReviewVerdict::RequestChanges;
-        }
-    }
-    ReviewVerdict::Approve
 }
 
 fn is_persisted_crew_child_thread(thread: &Thread) -> bool {
@@ -713,6 +714,23 @@ impl Core {
             ));
         }
 
+        if let Some((review_id, _)) = self.crew_channels.review_scope(&thread.id)
+            && self.store.crew_goal(&thread.id).is_ok_and(|goal| {
+                !goal.is_some_and(|g| matches!(g.state.as_str(), "planning" | "active" | "paused"))
+            })
+        {
+            text.push_str(&format!(
+                "\nReview batch {review_id}: a completed bot turn does not prove checks passed. \
+                 For authorized verification only, the lead may use a separate read-only `crew_start` \
+                 test brief limited to read_repo and run_checks with the exact text input `team-review:{review_id}` \
+                 and approved checks. The core selects a clean builder checkout containing all successful heads \
+                 and checks from the pre-builder base. If heads diverge, arrange authorized integration in a builder \
+                 checkout first or report unverified. Use separate batches for separate repositories. \
+                 Give the resulting task ID and full reviewed commit to \
+                 the Reviewer through `crew_delegate`. Never forward the answer key. If this proof \
+                 cannot be obtained, report the work as unverified and stop.\n"
+            ));
+        }
         let active = self.crew_channels.active_bots(&thread.id);
         if !active.is_empty() {
             text.push_str("\nActive delegated bots (do NOT duplicate their active work inline):\n");
@@ -1301,6 +1319,7 @@ impl Core {
                     &thread_id,
                     project_id,
                     BotWakeOutcome {
+                        review_notice: None,
                         bot_id: bot_id.clone(),
                         bot_name: bot_cfg.name.clone(),
                         task_id: item.task_id.clone(),
@@ -1343,6 +1362,12 @@ impl Core {
 
             let mut worker_prompt =
                 build_worker_prompt(bot_cfg, &item.task_id, item.depth, &item.prompt);
+            if bot_cfg.role == CrewBotRole::Reviewer
+                && self.crew_channels.thread_bots(&thread_id).state == ThreadChannelState::Reviewing
+                && let Some((id, _)) = self.crew_channels.review_scope(&thread_id)
+            {
+                worker_prompt.push_str(&verification::instructions(&id));
+            }
             let desired_mode = inherited_bot_permission_mode(
                 &parent_thread,
                 &driver.descriptor().capabilities.permission_modes,
@@ -1353,6 +1378,12 @@ impl Core {
                 .unwrap_or(&parent_thread.cwd)
                 .to_owned();
 
+            if is_writer_bot_config(bot_cfg)
+                && let Some(start) = Box::pin(BuilderStart::capture(&expected_cwd)).await
+            {
+                self.crew_channels
+                    .record_builder_start(&thread_id, &item.task_id, start);
+            }
             let active_entry = ActiveChannelBotRun {
                 parent_thread_id: thread_id.clone(),
                 project_id: project_id.to_owned(),
@@ -1606,6 +1637,7 @@ impl Core {
                     &outcome_target,
                     project_id,
                     BotWakeOutcome {
+                        review_notice: None,
                         bot_id: bot_id.clone(),
                         bot_name: bot_cfg.name.clone(),
                         task_id: item.task_id.clone(),
@@ -1800,6 +1832,7 @@ impl Core {
             outcome_target,
             project_id,
             BotWakeOutcome {
+                review_notice: None,
                 bot_id: bot_id.to_owned(),
                 bot_name: bot_name.to_owned(),
                 task_id: task_id.to_owned(),
@@ -1826,7 +1859,7 @@ impl Core {
         status: &str,
         summary: Option<&str>,
         error: Option<&str>,
-        review_gate: Option<(&str, Option<&str>)>,
+        review_gate: Option<&ReviewGateMeta>,
     ) {
         let message_id = format!("crew-bot-{}", new_id());
         let mut payload = json!({
@@ -1841,22 +1874,26 @@ impl Core {
             "error": error,
             "messageId": message_id,
         });
-        if let Some((reviewer_bot_id, review_warning)) = review_gate
-            && let Some(obj) = payload.as_object_mut()
-        {
-            obj.insert("reviewRequired".to_owned(), json!(true));
-            if !reviewer_bot_id.is_empty() {
-                obj.insert("reviewerBotId".to_owned(), json!(reviewer_bot_id));
+        match review_gate {
+            Some(ReviewGateMeta::Required { reviewer, .. }) => {
+                payload["reviewRequired"] = json!(true);
+                payload["reviewerBotId"] = json!(reviewer);
             }
-            if let Some(warning) = review_warning {
-                obj.insert("reviewWarning".to_owned(), json!(warning));
+            Some(ReviewGateMeta::Unverified { reviewer, note }) => {
+                payload["reviewRequired"] = json!(true);
+                payload["reviewWarning"] = json!(note);
+                if let Some(id) = reviewer {
+                    payload["reviewerBotId"] = json!(id);
+                }
             }
+            Some(ReviewGateMeta::Decision(note)) => payload["reviewDecision"] = json!(note),
+            None => {}
         }
         let custom = AgUiEvent::Custom {
             name: "crew.bot_result".to_owned(),
             value: payload,
         };
-        let body = match (error, summary) {
+        let mut body = match (error, summary) {
             (Some(err), _) => {
                 format!("**{bot_name}** (`@{bot_id}`, `{task_id}`) — {status}: {err}")
             }
@@ -1865,6 +1902,13 @@ impl Core {
             }
             (None, _) => format!("**{bot_name}** (`@{bot_id}`, `{task_id}`) — {status}."),
         };
+        if let Some(gate) = review_gate {
+            if let ReviewGateMeta::Decision(note) = gate {
+                body = format!("**{bot_name}** (`@{bot_id}`, `{task_id}`) — {status}:\n\n{note}");
+            } else {
+                body.push_str(&format!("\n\n{}", gate.note()));
+            }
+        }
         for event in [
             custom,
             AgUiEvent::TextMessageStart {
@@ -2120,7 +2164,11 @@ impl Core {
             return;
         };
 
-        let ended = self.store.run(run_id).ok();
+        let ended = self
+            .store
+            .run(run_id)
+            .ok()
+            .filter(|run| run.thread_id == child_thread_id);
         let mut run_state = ended.as_ref().map_or(RunState::Failed, |r| r.state);
         let mut run_error = ended.as_ref().and_then(|r| r.error.as_deref()).map(redact);
         let summary_text = self
@@ -2138,6 +2186,7 @@ impl Core {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .goal_proofs
             .remove(&active.task_id);
+        let goal_step = proof.is_some();
         if !active.turn_budget_hit
             && run_state == RunState::Completed
             && let Some(proof) = proof
@@ -2194,6 +2243,7 @@ impl Core {
                 &active.parent_thread_id,
                 &active.project_id,
                 BotWakeOutcome {
+                    review_notice: None,
                     bot_id: active.bot_id.clone(),
                     bot_name: active.bot_name.clone(),
                     task_id: active.task_id.clone(),
@@ -2206,7 +2256,19 @@ impl Core {
             return;
         }
 
-        let (snap, status_label, wake_status, mut summary, error, succeeded) = match run_state {
+        // Freeze the reported revision before releasing this bot's execution slot.
+        let is_builder = !goal_step
+            && !is_read_only_bot_role(active.role)
+            && (active.role == CrewBotRole::Builder || active.worktree_isolated);
+        let finished = if is_builder
+            && run_state == RunState::Completed
+            && let Ok(child) = self.store.thread(child_thread_id)
+        {
+            Box::pin(BuilderStart::capture(&child.cwd)).await
+        } else {
+            None
+        };
+        let (snap, status_label, mut wake_status, summary, error, succeeded) = match run_state {
             RunState::Completed => {
                 let snap = self
                     .crew_bot_drain
@@ -2264,13 +2326,25 @@ impl Core {
             _ => unreachable!("handled above"),
         };
 
+        let reviewing = succeeded
+            && !goal_step
+            && active.role == CrewBotRole::Reviewer
+            && self
+                .crew_channels
+                .thread_bots(&active.parent_thread_id)
+                .state
+                == ThreadChannelState::Reviewing;
         if let Some(snap) = snap.as_ref() {
             self.crew_channels.sync_bot_finished(
                 &active.parent_thread_id,
                 &active.bot_id,
                 snap,
-                status_label,
-                summary.clone(),
+                if reviewing && snap.state == BotSessionState::Dormant {
+                    "Checking".into()
+                } else {
+                    status_label
+                },
+                if reviewing { None } else { summary.clone() },
                 error.clone(),
             );
         } else {
@@ -2288,114 +2362,104 @@ impl Core {
             active.caller_thread_id.as_deref(),
         );
 
-        let mut review_gate_meta: Option<(String, Option<String>)> = None;
-        if succeeded {
-            let is_builder = active.role == CrewBotRole::Builder || active.worktree_isolated;
+        let mut review_gate_meta = None;
+        if succeeded && !goal_step {
             if is_builder {
-                let _ = self
-                    .crew_channels
-                    .report_builder_task(&active.parent_thread_id, &active.task_id);
+                let _ = self.crew_channels.report_builder_task(
+                    &active.parent_thread_id,
+                    &active.task_id,
+                    child_thread_id,
+                    finished,
+                );
                 match self.crew_reviewer_bot_for_project(&active.project_id).await {
                     Ok(Ok(reviewer)) if reviewer.id != active.bot_id => {
                         let note = format!(
                             "IndependentReviewGate: substantial work from @{} requires independent review by @{} ({}) before closing.",
                             active.bot_id, reviewer.id, reviewer.name
                         );
-                        review_gate_meta = Some((reviewer.id, None));
-                        summary = Some(match summary {
-                            Some(existing) if !existing.trim().is_empty() => {
-                                format!("{existing}\n\n{note}")
-                            }
-                            _ => note,
+                        review_gate_meta = Some(ReviewGateMeta::Required {
+                            reviewer: reviewer.id,
+                            note,
                         });
                     }
                     Ok(Err(err @ ReviewerSetupError::Stale { .. })) => {
-                        let warning = err.to_string();
-                        review_gate_meta = Some((String::new(), Some(warning.clone())));
-                        summary = Some(match summary {
-                            Some(existing) if !existing.trim().is_empty() => {
-                                format!("{existing}\n\nIndependentReviewGate warning: {warning}")
-                            }
-                            _ => format!("IndependentReviewGate warning: {warning}"),
+                        review_gate_meta = Some(ReviewGateMeta::Unverified {
+                            reviewer: None,
+                            note: format!("Unverified. {err}"),
                         });
                     }
                     _ => {
-                        self.crew_channels
-                            .settle_without_reviewer(&active.parent_thread_id);
-                    }
-                }
-            } else if active.role == CrewBotRole::Reviewer
-                && self
-                    .crew_channels
-                    .thread_bots(&active.parent_thread_id)
-                    .state
-                    == ThreadChannelState::Reviewing
-            {
-                let verdict = parse_review_verdict(summary.as_deref());
-                match self.crew_channels.record_review_verdict(
-                    &active.parent_thread_id,
-                    &active.bot_id,
-                    verdict,
-                ) {
-                    Ok(ThreadChannelState::Verifying) => {
-                        let tester_active = self
-                            .crew_channels
-                            .active_bots(&active.parent_thread_id)
-                            .iter()
-                            .any(|b| b.role == CrewBotRole::Tester);
-                        if !tester_active {
-                            let _ = self
-                                .crew_channels
-                                .record_verification_result(&active.parent_thread_id, true);
-                            let _ = self
-                                .crew_channels
-                                .close_substantial_work(&active.parent_thread_id);
-                        }
-                    }
-                    Ok(_) => {}
-                    Err(err) => {
-                        let warning = err.public_message();
-                        summary = Some(match summary {
-                            Some(existing) if !existing.trim().is_empty() => {
-                                format!("{existing}\n\n{warning}")
-                            }
-                            _ => warning,
+                        review_gate_meta = Some(ReviewGateMeta::Unverified {
+                            reviewer: None,
+                            note: "No independent reviewer available. Work remains unverified."
+                                .into(),
                         });
                     }
                 }
-            } else if active.role == CrewBotRole::Tester
-                && self
-                    .crew_channels
-                    .thread_bots(&active.parent_thread_id)
-                    .state
-                    == ThreadChannelState::Verifying
+                if matches!(&review_gate_meta, Some(ReviewGateMeta::Unverified { .. }))
+                    && let Some((id, _)) = self.crew_channels.review_scope(&active.parent_thread_id)
+                {
+                    self.crew_channels
+                        .settle_unverified(&active.parent_thread_id, &id);
+                }
+            } else if reviewing
+                && let Some((id, builders)) =
+                    self.crew_channels.review_scope(&active.parent_thread_id)
             {
-                let _ = self
-                    .crew_channels
-                    .record_verification_result(&active.parent_thread_id, true);
-                let _ = self
-                    .crew_channels
-                    .close_substantial_work(&active.parent_thread_id);
+                let verdict = tokio::time::timeout(
+                    std::time::Duration::from_secs(15),
+                    Box::pin(self.finish_channel_review(
+                        &active,
+                        &id,
+                        &builders,
+                        summary.as_deref(),
+                    )),
+                )
+                .await
+                .unwrap_or_else(|_| Err("The checkout verification timed out.".into()));
+                match verdict {
+                    Ok(note) => review_gate_meta = Some(ReviewGateMeta::Decision(note)),
+                    Err(reason) => {
+                        self.crew_channels
+                            .settle_unverified(&active.parent_thread_id, &id);
+                        // Unknown result statuses are rendered as Done by existing clients.
+                        wake_status = "Failed".into();
+                        review_gate_meta = Some(ReviewGateMeta::Unverified {
+                            reviewer: Some(active.bot_id.clone()),
+                            note: format!("IndependentReviewGate: unverified. {reason}"),
+                        });
+                    }
+                }
             }
-        } else {
+        } else if !succeeded {
             self.crew_channels
                 .mark_task_failed(&active.parent_thread_id, &active.task_id);
-            if active.role == CrewBotRole::Tester
+            if !goal_step
+                && (active.role == CrewBotRole::Builder || active.worktree_isolated)
+                && !is_read_only_bot_role(active.role)
                 && self
                     .crew_channels
-                    .thread_bots(&active.parent_thread_id)
-                    .state
-                    == ThreadChannelState::Verifying
+                    .review_scope(&active.parent_thread_id)
+                    .is_some()
             {
-                let _ = self
-                    .crew_channels
-                    .record_verification_result(&active.parent_thread_id, false);
+                let warning = "Unverified. A parallel builder failed. Review the surviving work separately and resolve the failed task.";
+                review_gate_meta = Some(ReviewGateMeta::Unverified {
+                    reviewer: None,
+                    note: warning.into(),
+                });
             }
         }
 
-        let review_gate_ref = review_gate_meta
-            .as_ref()
-            .map(|(id, warn)| (id.as_str(), warn.as_deref()));
+        let review_notice = review_gate_meta.as_ref().map(|meta| meta.note().to_owned());
+        if reviewing {
+            self.crew_channels.sync_review_finished(
+                &active.parent_thread_id,
+                &active.bot_id,
+                &wake_status,
+                review_notice.clone().or_else(|| summary.clone()),
+            );
+        }
+
         self.post_bot_outcome_to_parent(
             &outcome_target,
             &active.bot_id,
@@ -2407,12 +2471,13 @@ impl Core {
             &wake_status,
             summary.as_deref(),
             error.as_deref(),
-            review_gate_ref,
+            review_gate_meta.as_ref(),
         );
         self.record_cos_wake_outcome(
             &outcome_target,
             &active.project_id,
             BotWakeOutcome {
+                review_notice,
                 bot_id: active.bot_id.clone(),
                 bot_name: active.bot_name.clone(),
                 task_id: active.task_id.clone(),
@@ -2798,6 +2863,7 @@ impl Core {
                 thread_id,
                 &active.project_id,
                 BotWakeOutcome {
+                    review_notice: None,
                     bot_id: active.bot_id.clone(),
                     bot_name: active.bot_name.clone(),
                     task_id: active.task_id.clone(),
@@ -3294,6 +3360,7 @@ impl Core {
             next_depth,
             origin,
             batch_run_id,
+            goal_step,
         ) {
             Ok(dispatched) => dispatched,
             Err(err) => {
@@ -3421,7 +3488,7 @@ mod tests {
         }
     }
 
-    fn stub_core(dir: &TempDir, models: Vec<ModelInfo>) -> Arc<Core> {
+    pub(super) fn stub_core(dir: &TempDir, models: Vec<ModelInfo>) -> Arc<Core> {
         let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
         config.engines.lookup_latest = false;
         config.engines.claude_program = "orbyn-test-no-such-claude".into();
@@ -3435,7 +3502,7 @@ mod tests {
         core
     }
 
-    fn test_bot(effort: BotEffort) -> CrewBotConfig {
+    pub(super) fn test_bot(effort: BotEffort) -> CrewBotConfig {
         CrewBotConfig {
             id: "builder".into(),
             name: "Builder".into(),
@@ -3450,7 +3517,7 @@ mod tests {
         }
     }
 
-    fn test_profile(project_id: &str, bot: CrewBotConfig) -> ProjectCrewProfile {
+    pub(super) fn test_profile(project_id: &str, bot: CrewBotConfig) -> ProjectCrewProfile {
         ProjectCrewProfile {
             project_id: project_id.to_owned(),
             state: ProjectCrewProfileState::Ready,
@@ -4930,6 +4997,12 @@ mod tests {
                 );
                 let summary = second["summary"].as_str().unwrap_or("");
                 assert_eq!(summary, "Task 2 assistant verdict: clean re-review.");
+                assert_eq!(second["reviewRequired"], true);
+                assert_eq!(
+                    second["reviewWarning"],
+                    "No independent reviewer available. Work remains unverified."
+                );
+                assert!(second.get("reviewerBotId").is_none());
                 assert!(!summary.contains("You are Crew bot"));
                 assert!(!summary.contains("Task 1 assistant verdict"));
                 assert!(!summary.contains("Checking Task 2 files"));
@@ -4962,6 +5035,10 @@ mod tests {
         };
         assert!(
             t2_wake.contains("Task 2 assistant verdict: clean re-review."),
+            "{t2_wake}"
+        );
+        assert!(
+            t2_wake.contains("Review: No independent reviewer available. Work remains unverified."),
             "{t2_wake}"
         );
         assert!(!t2_wake.contains("Task 1 assistant verdict"), "{t2_wake}");
@@ -5132,6 +5209,7 @@ mod tests {
                     .on_bot_settled(
                         &parent.id,
                         super::BotWakeOutcome {
+                            review_notice: None,
                             bot_id: "builder".into(),
                             bot_name: "Builder".into(),
                             task_id: "t-w1".into(),
@@ -5185,6 +5263,7 @@ mod tests {
             reg.wake.on_bot_settled(
                 &parent.id,
                 super::BotWakeOutcome {
+                    review_notice: None,
                     bot_id: "builder".into(),
                     bot_name: "Builder".into(),
                     task_id: "t-w2".into(),
@@ -5493,6 +5572,7 @@ mod tests {
                 .on_bot_settled(
                     &parent.id,
                     super::BotWakeOutcome {
+                        review_notice: None,
                         bot_id: "review".into(),
                         bot_name: "Reviewer".into(),
                         task_id: "task-b".into(),
@@ -5544,6 +5624,7 @@ mod tests {
             reg.wake.on_bot_settled(
                 &archived.id,
                 super::BotWakeOutcome {
+                    review_notice: None,
                     bot_id: "builder".into(),
                     bot_name: "Builder".into(),
                     task_id: "task-arch".into(),
@@ -5662,6 +5743,7 @@ mod tests {
             reg.wake.on_bot_settled(
                 &parent.id,
                 super::BotWakeOutcome {
+                    review_notice: None,
                     bot_id: "review".into(),
                     bot_name: "Reviewer".into(),
                     task_id: "t-1".into(),
@@ -5697,6 +5779,7 @@ mod tests {
                 .on_bot_settled(
                     &parent.id,
                     super::BotWakeOutcome {
+                        review_notice: None,
                         bot_id: "build".into(),
                         bot_name: "Builder".into(),
                         task_id: "t-2".into(),
@@ -7608,8 +7691,8 @@ mod tests {
             ThreadChannelState::Idle
         );
 
-        // 5. Builder completes -> Dispatched -> Reviewing -> Reviewer REQUEST_CHANGES -> Dispatched ->
-        //    Builder completes -> Reviewing -> Reviewer APPROVE -> Verifying -> Idle!
+        // 5. Builder completes -> Reviewing. A completed reviewer with no
+        //    answer releases the session but cannot approve or certify this batch.
         let builder_child = core
             .store
             .create_thread(NewThread {
@@ -7719,7 +7802,7 @@ mod tests {
             "settled builder must clear owned_paths"
         );
 
-        // Reviewer approves -> Verifying -> Idle!
+        // Empty reviewer reply -> unverified, with a retryable review scope.
         let (r_task, _, _) = core
             .crew_channels
             .dispatch_bot_delegation(&parent.id, &profile, &reviewer, "review diff", vec![], 0)
@@ -7786,6 +7869,26 @@ mod tests {
         assert_eq!(
             core.crew_thread_bots(&parent.id).unwrap().state,
             ThreadChannelState::Idle
+        );
+
+        assert!(
+            core.crew_channels
+                .close_substantial_work(&parent.id)
+                .is_err()
+        );
+        let reviewed = core.crew_thread_bots(&parent.id).unwrap();
+        let review = reviewed
+            .bots
+            .iter()
+            .find(|b| b.bot_id == "reviewer")
+            .unwrap();
+        assert_eq!(review.status_label, "Failed");
+        assert!(
+            review
+                .last_summary
+                .as_deref()
+                .unwrap()
+                .contains("unverified")
         );
 
         // 6. TurnBudgetHit pauses task and `"continue"` deterministically re-enqueues it.

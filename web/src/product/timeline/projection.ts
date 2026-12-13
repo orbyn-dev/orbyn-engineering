@@ -1,5 +1,5 @@
 import { applyBackgroundTaskEvent, parseToolHeartbeat, readStoppedTask } from "./backgroundTasks";
-import { matchesLegacyBotResultMessage, readBotResult } from "./botResult";
+import { botReviewNotice, matchesLegacyBotResultMessage, readBotResult } from "./botResult";
 import { compactedUsage, compactingActivity, compactionSettledNotice, isRunningCompactionActivity } from "./compaction";
 import { readMcpAppMarker } from "./mcpAppBridge";
 import { readPiNotify } from "./piNotify";
@@ -358,10 +358,11 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
             fold.suppressedMessages.add(result.fallbackMessageId);
             removeItemByKey(fold, scoped("msg", result.fallbackMessageId));
           }
+          const review = botReviewNotice(result);
           log(
             `${result.botName} (${result.status})`,
-            result.error ?? result.summary,
-            result.status === "Failed" ? "error" : "neutral",
+            review?.detail ?? result.error ?? result.summary,
+            result.status === "Failed" ? "error" : review?.title ? "attention" : "neutral",
           );
         }
       } else if (event.name === "engine.retrying") {

@@ -49,6 +49,7 @@ fn done(id: &str) -> BotWakeOutcome {
         task_id: id.into(),
         status: "Done".into(),
         summary: Some(format!("finished {id}")),
+        review_notice: None,
         error: None,
     }
 }
