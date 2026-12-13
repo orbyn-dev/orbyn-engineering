@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
@@ -82,7 +82,25 @@ describe("terminal drawer", () => {
     const waiting = { v: 1, op: "waiting", id: "a1", terminal_id: "t3", terminal_title: "build", engine: "claude", kind: "question", since: "2026-11-22T14:12:00Z", excerpt: ["Continue?"] };
     expect(document.querySelector(".ptab .ptab-attn")).toBeNull();
     act(() => { useAttention.getState().receive(at(1, waiting)); });
-    expect(screen.getByRole("tab", { name: "build, waiting for you" }).querySelector(".ptab-attn")).not.toBeNull();
+    const alert = screen.getByRole("tab", { name: "build, waiting for you" });
+    expect(alert).toHaveAttribute("title", "build, waiting for you");
+    expect(alert.querySelector(".terminal-tab-icon .ptab-attn")).not.toBeNull();
+    expect(alert.querySelector(".ptl .ptab-attn")).toBeNull();
+    const track = alert.closest<HTMLElement>(".terminal-tab-track")!;
+    const frame = track.parentElement!;
+    vi.spyOn(track, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 0, 180, 30));
+    const dot = vi.spyOn(alert.querySelector(".ptab-attn")!, "getBoundingClientRect");
+    dot.mockReturnValue(new DOMRect(290, 10, 7, 7));
+    fireEvent.scroll(track);
+    expect(frame).toHaveAttribute("data-waiting-right");
+    dot.mockReturnValue(new DOMRect(80, 10, 7, 7));
+    fireEvent.scroll(track);
+    expect(frame).toHaveAttribute("data-waiting-left");
+    expect(frame).not.toHaveAttribute("data-waiting-right");
+    dot.mockReturnValue(new DOMRect(120, 10, 7, 7));
+    fireEvent.scroll(track);
+    expect(frame).not.toHaveAttribute("data-waiting-left");
+    expect(frame).not.toHaveAttribute("data-waiting-right");
     expect(screen.getByRole("tab", { name: /npm test/ }).querySelector(".ptab-attn")).toBeNull();
     act(() => { useAttention.getState().dismiss("a1"); });
     expect(document.querySelector(".ptab-attn")).toBeNull();
@@ -90,6 +108,35 @@ describe("terminal drawer", () => {
     expect(document.querySelector(".ptab-attn")).not.toBeNull();
     act(() => { useAttention.getState().receive(at(3, { v: 1, op: "clear", id: "a2", reason: "input" })); });
     expect(document.querySelector(".ptab-attn")).toBeNull();
+  });
+
+  it("reveals the whole selected tab in its own track and navigates duplicate titles by keyboard", async () => {
+    serve([terminal({}), terminal({ id: "t3", group: "g3" })]);
+    const user = userEvent.setup();
+    render(<TerminalDrawerBody threadId="th" onClose={() => undefined} />);
+    const [first, last] = await screen.findAllByRole("tab", { name: "npm test" });
+    const track = last!.closest<HTMLElement>(".terminal-tab-track")!;
+    const tab = last!.closest<HTMLElement>(".ptab")!;
+    vi.spyOn(track, "getBoundingClientRect").mockReturnValue(new DOMRect(10, 0, 180, 30));
+    vi.spyOn(tab, "getBoundingClientRect").mockReturnValue(new DOMRect(120, 0, 150, 30));
+    first!.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(last).toHaveFocus();
+    expect(last).toHaveAttribute("aria-selected", "true");
+    expect(track.scrollLeft).toBe(80);
+    expect(screen.getByText("Output of t3")).toBeInTheDocument();
+    expect(screen.getByRole("tooltip")).toHaveTextContent("npm test");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(last).toHaveFocus();
+    await user.keyboard("{ArrowRight}");
+    expect(screen.getByRole("tab", { name: "Terminal" })).toHaveFocus();
+    await user.keyboard("{End}");
+    expect(last).toHaveFocus();
+    await user.keyboard("{Home}");
+    expect(screen.getByRole("tab", { name: "Terminal" })).toHaveFocus();
+    await user.keyboard("{ArrowLeft}");
+    expect(last).toHaveFocus();
   });
 
   it("puts the frame's silence strip under the tabs for the waiting console on screen, and takes it away when the event clears", async () => {
@@ -365,6 +412,18 @@ describe("terminal focus, search keys and the hidden main shell", () => {
     await user.click(await screen.findByRole("button", { name: "Close build" }));
     await waitFor(() => expect(screen.queryByRole("tab", { name: "build" })).not.toBeInTheDocument());
     expect(screen.getByRole("tab", { name: "lint" })).toHaveFocus();
+  });
+
+  it("shows the focused neighbour's output when the selected tab closes", async () => {
+    serveLive([idle("t2", "build"), idle("t3", "lint")]);
+    const user = userEvent.setup();
+    render(<TerminalDrawerBody threadId="th" onClose={() => undefined} />);
+    await user.click(await screen.findByRole("tab", { name: "build" }));
+    await user.click(screen.getByRole("button", { name: "Close build" }));
+    const next = screen.getByRole("tab", { name: "lint" });
+    await waitFor(() => expect(next).toHaveAttribute("aria-selected", "true"));
+    expect(next).toHaveFocus();
+    expect(screen.getByText("Output of t3")).toBeInTheDocument();
   });
 
   it("moves focus to New terminal when the last extra tab is closed while embedded", async () => {

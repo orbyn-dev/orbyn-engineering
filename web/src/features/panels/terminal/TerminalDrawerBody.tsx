@@ -1,5 +1,5 @@
 import { useCommand } from "../../../product/shell/shortcuts";
-import { Check, ChevronDown, Columns2, Eye, Maximize2, Minimize2, MessageSquare, Play, Plus, RotateCw, Rows2, SlidersHorizontal, Square, SquareTerminal, X } from "lucide-react";
+import { ChevronDown, Columns2, Eye, Maximize2, Minimize2, MessageSquare, Play, Plus, RotateCw, Rows2, SlidersHorizontal, Square, SquareTerminal, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type RefObject } from "react";
 import { closeTerminal, listTerminals, listThreadScripts, startConsole, startTerminal } from "../api";
 import type { TerminalInfo } from "../../../api/types";
@@ -16,6 +16,7 @@ import { useWaitingTerminals } from "./attention/store";
 import { EndDialog } from "./EndDialog";
 import { useClearAllBlocks } from "./useClearAllBlocks";
 import { TerminalPanel } from "./TerminalPanel";
+import { TerminalTabTrack } from "./TerminalTabTrack";
 import { TerminalSearch } from "./TerminalSearch";
 import { controlsOf, terminalKey, watchTerminal } from "./terminalControls";
 import { captureFocusReturn } from "../../../ui/focusReturn";
@@ -35,14 +36,6 @@ export function groupTerminals(terminals: readonly TerminalInfo[]): TerminalInfo
   const groups = new Map<string, TerminalInfo[]>();
   for (const terminal of terminals) groups.set(terminal.group, [...(groups.get(terminal.group) ?? []), terminal]);
   return [...groups.values()];
-}
-
-/** What a terminal's tab marks: a spinner while a script runs, a check or a red cross once it has ended. */
-function Marker({ terminal }: { terminal: TerminalInfo }) {
-  if (terminal.id === MAIN) return null;
-  if (terminal.alive) return terminal.script ? <i className="spin" aria-label="Working" /> : null;
-  if (terminal.exit_code === 0) return <Check size={12} aria-label="Finished" />;
-  return <X size={12} className="term-failed" aria-label="Failed" />;
 }
 
 /** Terminal tabs, each a group of splits, and the project's scripts. */
@@ -104,7 +97,11 @@ export function TerminalDrawerBody({
   const clearAll = useClearAllBlocks({ threadId, fail, pushToast });
 
   useEffect(() => {
-    if (active !== MAIN && terminals.status === "ready" && !terminals.refreshing && !shown) setActive(MAIN);
+    if (active !== MAIN && terminals.status === "ready" && !terminals.refreshing && !shown) {
+      // After a close, the focus-return effect has moved to the surviving tab.
+      // Show its output too, even if Main is outside the scrolled strip.
+      setActive(root.current?.querySelector<HTMLElement>(".ptab:focus-within")?.dataset.group ?? MAIN);
+    }
   }, [active, shown, terminals.status, terminals.refreshing]);
 
   const open = async (body: Record<string, string>) => {
@@ -376,39 +373,18 @@ export function TerminalDrawerBody({
         aria-label={hideSingleMainTab ? "Terminal actions" : "Terminals"}
         data-single={hideSingleMainTab ? "true" : undefined}
       >
-        {mainHidden || hideSingleMainTab ? null : (
-          <div className="ptab" data-group={MAIN} data-selected={current === MAIN || undefined} onContextMenu={(event) => onTabMenu(event, mainGroup)} onKeyDown={(event) => onTabKey(event, mainGroup)}>
-            <button type="button" role="tab" aria-label="Terminal" aria-selected={current === MAIN} onClick={() => setActive(MAIN)}>
-              <SquareTerminal size={14} aria-hidden />
-              <span className="ptl">Terminal</span>
-            </button>
-            <button type="button" className="ptx" aria-label="Close Terminal" onClick={hideMain}>
-              <X size={11} aria-hidden />
-            </button>
-          </div>
-        )}
-        {tabs.map((group) => {
-          const first = group[0];
-          if (!first) return null;
-          const selected = first.group === current;
-          const title = `${first.title}${group.length > 1 ? ` (${group.length})` : ""}`;
-          const asking = group.some((terminal) => waiting.has(terminal.id));
-          return (
-            <div key={first.group} className="ptab" data-group={first.group} data-selected={selected || undefined} onContextMenu={(event) => onTabMenu(event, group)} onKeyDown={(event) => onTabKey(event, group)}>
-              <button type="button" role="tab" aria-label={asking ? `${title}, waiting for you` : title} aria-selected={selected} onClick={() => setActive(first.group)}>
-                <SquareTerminal size={14} aria-hidden />
-                <span className="ptl">
-                  {asking ? <span className="status-dot tone-warn ptab-attn" aria-hidden /> : null}
-                  <Marker terminal={first} />
-                  {title}
-                </span>
-              </button>
-              <button type="button" className="ptx" aria-label={`Close ${first.title}`} onClick={() => endTab(group)}>
-                <X size={11} aria-hidden />
-              </button>
-            </div>
-          );
-        })}
+        <TerminalTabTrack
+          groups={tabs}
+          showMain={!mainHidden && !hideSingleMainTab}
+          mainGroup={mainGroup}
+          current={current}
+          waiting={waiting}
+          select={setActive}
+          hideMain={hideMain}
+          endTab={endTab}
+          onTabMenu={onTabMenu}
+          onTabKey={onTabKey}
+        />
         <IconButton className="padd" label="New terminal" onClick={() => void open({})}>
           <Plus size={14} aria-hidden />
         </IconButton>
