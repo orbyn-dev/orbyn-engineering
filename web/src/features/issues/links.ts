@@ -83,3 +83,28 @@ export function useIssueLinkIndex() {
     return index;
   }, [links, version]);
 }
+
+/** Reuse the thread link index. It cannot tell us how many other issues the tracker has. */
+export function useProjectIssueLinks(threadIds: ReadonlySet<string>) {
+  const version = useEnsureLinks();
+  const links = useLinks();
+  const ready = links.readFrom === version;
+  const items = useMemo(() => {
+    const refs = new Map<string, IssueRef>();
+    if (ready && !links.failed) {
+      for (const id of threadIds) {
+        for (const issue of links.byThread[id] ?? []) refs.set(refKey(issue), issue);
+      }
+    }
+    return [...refs.values()];
+  }, [threadIds, links, ready]);
+  return { items, failed: ready && links.failed, retry: () => reloadIssueLinks(version) };
+}
+
+/** Session summaries only consume the links already read by the thread chip. */
+export function useCachedThreadIssues(threadId: string) {
+  const version = useApiVersion();
+  const items = useLinks((state) => state.readFrom === version && !state.failed ? state.byThread[threadId] ?? EMPTY : EMPTY);
+  const failed = useLinks((state) => state.readFrom === version && state.failed);
+  return { items, failed, retry: () => reloadIssueLinks(version) };
+}

@@ -411,12 +411,14 @@ impl TerminalManager {
             .blocks
             .as_ref()
             .map(|blocks| blocks.terminal(thread_id, MAIN_TERMINAL));
+        let cwd = cwd_of(&spec.cwd);
         let session = spawn(spec, None, blocks)?;
         insert(
             &mut sessions,
             thread_id,
             MAIN_TERMINAL,
             label,
+            cwd,
             session.clone(),
         );
         Ok(session)
@@ -465,8 +467,9 @@ impl TerminalManager {
             .blocks
             .as_ref()
             .map(|blocks| blocks.terminal(thread_id, id));
+        let cwd = cwd_of(&spec.cwd);
         let session = spawn(spec, secrets, blocks)?;
-        let info = insert(&mut sessions, thread_id, id, label, session);
+        let info = insert(&mut sessions, thread_id, id, label, cwd, session);
         Ok(info)
     }
 
@@ -544,11 +547,17 @@ impl TerminalManager {
     }
 }
 
+fn cwd_of(path: &std::path::Path) -> Option<String> {
+    let cwd = path.to_string_lossy();
+    (!cwd.is_empty()).then(|| cwd.into_owned())
+}
+
 fn insert(
     sessions: &mut HashMap<Key, Entry>,
     thread_id: &str,
     id: &str,
     label: TerminalLabel,
+    cwd: Option<String>,
     session: Arc<PtySession>,
 ) -> TerminalInfo {
     let info = TerminalInfo {
@@ -562,6 +571,7 @@ fn insert(
         clients: 0,
         script: label.script,
         created_at: crate::util::now(),
+        cwd,
     };
     let entry = Entry { info, session };
     let shown = current(&entry);
@@ -1195,5 +1205,70 @@ mod tests {
         assert!(fish_features(std::path::Path::new("/bin/zsh")).is_none());
         let flag = fish_features(std::path::Path::new("/usr/bin/fish")).unwrap();
         assert!(flag.ends_with("no-query-term"));
+    }
+
+    #[tokio::test]
+    async fn terminal_info_records_starting_cwd_for_each_terminal() {
+        let dir_a = crate::testing::TempDir::new();
+        let dir_b = crate::testing::TempDir::new();
+        let manager = TerminalManager::default();
+        let make_spec = |cwd: PathBuf| {
+            let (program, args) = shell_command(keep_alive_command());
+            PtySpec {
+                program,
+                args,
+                cwd,
+                cols: 80,
+                rows: 24,
+                engine: false,
+            }
+        };
+        let label = |title: &str| TerminalLabel {
+            title: Some(title.to_owned()),
+            group: Some("g1".to_owned()),
+            direction: None,
+            script: None,
+        };
+        let first = manager
+            .open_named("th", "t1", label("dev"), make_spec(dir_a.path().to_owned()))
+            .unwrap();
+        let second = manager
+            .open_named("th", "t2", label("dev"), make_spec(dir_b.path().to_owned()))
+            .unwrap();
+        let expected_a = Some(dir_a.path().to_string_lossy().into_owned());
+        let expected_b = Some(dir_b.path().to_string_lossy().into_owned());
+        assert_eq!(first.cwd, expected_a);
+        assert_eq!(second.cwd, expected_b);
+        assert_ne!(first.cwd, second.cwd);
+
+        let listed = manager.list("th");
+        assert_eq!(listed.len(), 2);
+        assert_eq!(
+            listed
+                .iter()
+                .find(|info| info.id == "t1")
+                .and_then(|info| info.cwd.as_ref()),
+            expected_a.as_ref()
+        );
+        assert_eq!(
+            listed
+                .iter()
+                .find(|info| info.id == "t2")
+                .and_then(|info| info.cwd.as_ref()),
+            expected_b.as_ref()
+        );
+
+        manager
+            .open("th", make_spec(dir_a.path().to_owned()))
+            .unwrap();
+        let main = manager
+            .list("th")
+            .into_iter()
+            .find(|info| info.id == MAIN_TERMINAL)
+            .unwrap();
+        assert_eq!(main.cwd, expected_a);
+        assert_eq!(cwd_of(std::path::Path::new("")), None);
+
+        manager.close_all();
     }
 }

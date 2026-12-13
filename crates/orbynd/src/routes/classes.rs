@@ -344,6 +344,9 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/projects/{id}/repo-threads"),
     ("POST", "/api/threads/{id}/repos"),
     ("DELETE", "/api/threads/{id}/repos/{repo_id}"),
+    // An attached plan supplies context for future turns.
+    ("POST", "/api/threads/{id}/session-plan"),
+    ("POST", "/api/threads/{id}/session-plan/continue"),
     // Persistent memory (pass 508): reads are Local, every mutation is a Person write.
     ("POST", "/api/memory"),
     ("PATCH", "/api/memory/{id}"),
@@ -1726,6 +1729,16 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/code-runs/{id}/cancel",
         "the person stops a live Code Mode run and denies the approval it waits on; no engine or worker stops another's work (docs/code-mode.md)",
+    ),
+    (
+        "POST",
+        "/api/threads/{id}/session-plan",
+        "the person chooses which saved plan will inform future turns in this thread",
+    ),
+    (
+        "POST",
+        "/api/threads/{id}/session-plan/continue",
+        "only a person may copy a saved checkpoint into a new linked Solo thread",
     ),
     (
         "POST",

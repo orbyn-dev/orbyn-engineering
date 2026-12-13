@@ -66,6 +66,7 @@ import { createNeedsYouMock } from "./needsyou.ts";
 import { createExplorerMock } from "./explorer.ts";
 import { createSecretsMock } from "./secrets.ts";
 import { createFoldersMock } from "./folders.ts";
+import { createSessionPlansMock, seedInvoicePlan } from "./sessionPlans.ts";
 import { createQuestionsMock } from "./questions.ts";
 import { createTerminalsMock } from "./terminals.ts";
 import * as fixtures from "./fixtures.ts";
@@ -136,6 +137,12 @@ export type Scenario =
   | "pulls-ready"
   | "pulls-resume"
   | "issue-triage"
+  | "invoice-session"
+  | "invoice-outcome"
+  | "invoice-skills"
+  | "invoice-receipt"
+  | "invoice-plan"
+  | "invoice-jump"
   | "pulls-unreachable"
   /** The Usage page's Limits tab: Claude Code reads Not reported, Codex reports its windows, and the other providers have no route. */
   | "limits"
@@ -299,7 +306,7 @@ export function createMockApi(options: MockOptions = {}) {
 
   const accountMock = createAccountMock();
   const crewMock = createCrewMock();
-  const crewBriefMock = createCrewBriefMock();
+  const crewBriefMock = createCrewBriefMock((request, answer) => sessionPlans.assign(threads, request, answer));
   const crewChannelMock = createCrewChannelMock();
   const codeModeMock = createCodeModeMock();
   const capacityMock = createCapacityMock();
@@ -317,6 +324,7 @@ export function createMockApi(options: MockOptions = {}) {
   const flowStateMock = createFlowMock((sc, id) => boardCardState(sc, id));
   const terminalsMock = createTerminalsMock();
   const questionsMock = createQuestionsMock();
+  const sessionPlans = createSessionPlansMock();
   const foldersMock = createFoldersMock();
   /** What a test changes in the service's `/api/info` answer (the build channel, the version). */
   let infoPatch: Partial<ServerInfo> = {};
@@ -355,6 +363,7 @@ export function createMockApi(options: MockOptions = {}) {
   };
 
   function reset(next: Scenario = "default") {
+    sessionPlans.clear();
     for (const timer of timers) clearTimeout(timer);
     timers.clear();
     scenario = next;
@@ -426,6 +435,46 @@ export function createMockApi(options: MockOptions = {}) {
         ]
       : [];
     logs = blank ? {} : fixtures.logs();
+    if (next === "invoice-outcome" || next === "invoice-skills") {
+      const events = next === "invoice-skills" ? fixtures.invoiceSkillsLog() : fixtures.invoiceOutcomeLog();
+      logs["t-done"] = events;
+      threads = threads.map((thread) => thread.id === "t-done"
+        ? { ...thread, title: "Check invoice dates", created_at: events[0]!.ts, updated_at: events.at(-1)!.ts } : thread);
+    }
+    if (next === "invoice-receipt") {
+      seedInvoicePlan(sessionPlans);
+      logs["t-done"] = fixtures.invoiceLog(true);
+      threads = threads.map((thread) => thread.id === "t-done"
+        ? { ...thread, engine: "codex", model: null, title: "Check invoice dates", created_at: fixtures.iso(-16400), updated_at: fixtures.iso(-90) }
+        : thread);
+    }
+    if (next === "invoice-jump") {
+      seedInvoicePlan(sessionPlans);
+      threads = threads.map((thread) => {
+        if (thread.id !== "t-done" && thread.id !== "t-empty") return thread;
+        const branch = thread.id === "t-done" ? "fix/dates" : "fix/receipts";
+        const path = `${thread.cwd}/.worktrees/${thread.id}`;
+        return { ...thread, title: "Check invoice dates", cwd: path, worktree: { path, branch, base: "main" },
+          updated_at: fixtures.iso(thread.id === "t-done" ? -90 : -1680) };
+      });
+      logs["t-done"] = fixtures.invoiceLog();
+    }
+    if (next === "invoice-session" || next === "invoice-plan" || next === "crew-invoice" || next === "crew-decisions") {
+      logs["t-done"] = fixtures.invoiceLog();
+      threads = threads.map((thread) => thread.id === "t-done"
+        ? { ...thread, title: "Check invoice dates", created_at: fixtures.iso(-16400), updated_at: fixtures.iso(-90) } : thread);
+      if (next === "invoice-plan") seedInvoicePlan(sessionPlans);
+      if (next === "crew-decisions") crewChannelMock.seedInvoice(threads.map((thread) => thread.id), false);
+      if (next === "crew-invoice") {
+        for (const { thread, events } of fixtures.invoiceWorkers()) {
+          threads.push(thread);
+          logs[thread.id] = events;
+        }
+        crewChannelMock.seedInvoice(threads.filter((thread) => thread.project_id === "p-app").map((thread) => thread.id));
+        failures.push({ path: "/api/crew/threads/t-approval/bots", remaining: 1, status: 503,
+          code: "unavailable", message: "Could not load this session.", method: "GET" });
+      }
+    }
     if (next === "transcript-imported") logs["t-imported"] = fixtures.importedLog();
     if (next === "reference") {
       const state = fixtures.referenceState(Date.now());
@@ -865,6 +914,14 @@ export function createMockApi(options: MockOptions = {}) {
     if (method === "GET" && path === "/api/devices/tools") {
       return { status: 200, body: deviceToolsMock.list() };
     }
+    if (method === "GET" && seg[1] === "threads" && seg[3] === "runs" && seg[5] === "gate" && seg.length === 6) {
+      if (scenario !== "crew-invoice") return err(404, "not_found", "No gate.");
+      const matched = seg[2] === "t-invoice-fixture" && seg[4] === "r-invoice-fixture";
+      const commit = "a41c9e2c0ffee0123456789abcdef0123456789a";
+      return { status: 200, body: matched
+        ? { status: "blocked", task_id: "task-invoice", reviewed_commit: commit, current_commit: commit }
+        : { status: "unknown", task_id: null, reviewed_commit: null, current_commit: null } };
+    }
     if (method === "GET" && path === "/api/gate/history") {
       return {
         status: 200,
@@ -884,6 +941,38 @@ export function createMockApi(options: MockOptions = {}) {
       }
     }
 
+    if (method === "POST" && seg[1] === "projects" && seg[3] === "session-plans" && seg[4] === "search" && seg.length === 5) {
+      const project = projects.find((entry) => entry.id === seg[2]);
+      if (!project?.trusted || project.scratch || project.library) return err(404, "not_found", "Project unavailable.");
+      return sessionPlans.search(threads, project.id, body);
+    }
+    if (method === "GET" && seg[1] === "projects" && seg[3] === "session-plans" && seg.length === 4) {
+      const project = projects.find((entry) => entry.id === seg[2]);
+      return project ? { status: 200, body: sessionPlans.summaries(threads, project.id) } : err(404, "not_found", "Project not found.");
+    }
+    if (seg[1] === "threads" && seg[3] === "session-plan") {
+      const thread = threads.find((entry) => entry.id === seg[2]);
+      if (!thread) return err(404, "not_found", "Thread not found.");
+      if (seg.length === 5 && (seg[4] === "continue" || seg[4] === "continuations")) {
+        const project = projects.find((item) => item.id === thread.project_id);
+        if (!project?.trusted || project.scratch || project.library) return err(404, "not_found", "Project unavailable.");
+        if (method === "GET" && seg[4] === "continuations") return { status: 200, body: sessionPlans.continuations(thread, threads) };
+        if (method === "POST" && seg[4] === "continue") return sessionPlans.continuePlan(thread, body, threads, () => {
+          const target: Thread = {
+            id: nextId("t"), project_id: project.id, title: "Plan continuation", engine: thread.engine, model: null,
+            cwd: project.path, worktree: null, skill_profile: null, scratch: false, active_run: null,
+            last_run_state: null, created_at: now(), updated_at: now(), lifecycle: fixtures.lifecycle(),
+          };
+          threads = [...threads, target];
+          logs[target.id] = [];
+          return target;
+        });
+      }
+      if (method === "GET" && seg.length === 5 && seg[4] === "assignments") {
+        return { status: 200, body: sessionPlans.assignments(thread) };
+      }
+      return sessionPlans.handle(thread.id, method, seg.slice(4), body);
+    }
     const explored = explorerRoute(method, seg, query);
     if (explored) return explored;
     const terminal = terminalsMock.handle(method, seg, body);
@@ -894,6 +983,9 @@ export function createMockApi(options: MockOptions = {}) {
     if (sem) return sem;
 
     if (method === "POST" && seg[1] === "projects" && seg[3] === "pulls" && seg[5] === "review" && scenario.startsWith("pulls") && fixtures.pageStates[Number(seg[4])]) {
+      if (data.expected_head != null && data.expected_head !== "abc1234") {
+        return err(409, "pull_head_changed", "This pull request changed. Review the latest commit.");
+      }
       reviewsSent.set(Number(seg[4]), [...(reviewsSent.get(Number(seg[4])) ?? []), String(data.body ?? "")]);
       return { status: 204 };
     }
@@ -1055,6 +1147,26 @@ export function createMockApi(options: MockOptions = {}) {
         if (seg.length !== 2) break;
         // Copy on read: callers hold this snapshot until their next reload.
         return { status: 200, body: structuredClone(tasks) };
+      case "PUT /api/tasks": {
+        const task = tasks.find((entry) => entry.id === seg[2]);
+        if (!task || seg.length !== 3) return err(404, "not_found", "Task not found.");
+        const edit = structuredClone(data) as Partial<ScheduledTask>;
+        if (!edit.name?.trim() || !edit.prompt?.trim() || !edit.engine || !edit.project_id || !edit.schedule?.kind) {
+          return err(400, "invalid_input", "Check the task and its schedule.");
+        }
+        // Copy editable fields only. Never store the supplied webhook secret or replace runtime history.
+        const webhook = edit.schedule.kind === "webhook";
+        Object.assign(task, {
+          name: edit.name, prompt: edit.prompt, engine: edit.engine, project_id: edit.project_id,
+          thread_id: edit.thread_id ?? null, schedule: edit.schedule,
+          signature: webhook ? edit.signature ?? null : null,
+          has_secret: webhook && (task.has_secret || Boolean(data.secret)),
+          filters: webhook ? edit.filters ?? [] : [], dedupe: webhook ? edit.dedupe ?? null : null,
+          max_age_seconds: webhook ? edit.max_age_seconds ?? null : null,
+          timestamp_path: webhook ? edit.timestamp_path ?? null : null,
+        });
+        return { status: 200, body: structuredClone(task) };
+      }
       case "POST /api/tasks": {
         const task = tasks.find((entry) => entry.id === seg[2]);
         if (!task) return err(404, "not_found", "Task not found.");

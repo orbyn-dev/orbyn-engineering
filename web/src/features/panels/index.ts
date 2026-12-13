@@ -1,6 +1,7 @@
 // Front door: the only module other features import from panels.
 export { GitActionDialog, PublishDialog, useGitAvailable } from "./diff/GitActionDialog";
 export { RestoreFilesDialog } from "./diff/RestoreFilesDialog";
+export { useWorktreeEdits } from "./editor/worktreeEdits";
 export { PanelHost } from "./PanelHost";
 export { WithFilePanel } from "./FilePanel";
 export { TerminalBar, TerminalDrawerBody } from "./terminal/TerminalDrawerBody";
@@ -12,6 +13,9 @@ export { CommandBlocksPreview, commandBlocksPreviewRoute } from "./terminal/bloc
 export { AttentionPreview, attentionPreviewRoute } from "./terminal/attention/previews";
 export { TerminalAttention } from "./terminal/attention/TerminalAttention";
 export { openAttentionTerminal, useTerminalAttention } from "./terminal/attention/useAttention";
+export { CheckpointEvidence, type CheckpointFailure } from "./activity/CheckpointEvidence";
+export { skillReceipts, trustedReceiptThread, type SkillEvidence } from "./activity/skillEvidence";
+export { openActivityAt } from "./activity/activityTarget";
 export { RedactionLedger } from "./activity/RedactionLedger";
 export { GateHistoryPage, GatePanel, TaskGateBar, gateApi, notifyGateChanged, setGateApi, useGateHistory, useGateOffered, useThreadGate } from "./gate";
 export type {

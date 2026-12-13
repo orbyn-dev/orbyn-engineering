@@ -1,5 +1,5 @@
 import { beforeEach, expect, it } from "vitest";
-import { iconUrl, proxyIconUrl, readIcons, useBrowserHistory } from "./browserHistory";
+import { iconUrl, loadIcons, proxyIconUrl, readIcons, useBrowserHistory } from "./browserHistory";
 
 beforeEach(() => {
   localStorage.clear();
@@ -29,4 +29,19 @@ it("serves through the same service endpoint instead of the remote origin", () =
   const proxy = new URL(proxyIconUrl("https://example.com/icon.png"), window.location.origin);
   expect(proxy.pathname).toBe("/api/media/image");
   expect(proxy.searchParams.get("url")).toBe("https://example.com/icon.png");
+});
+
+it("scrubs older page and icon entries on load and strips new query values before storing", () => {
+  const key = "orbyn.browser-icons.v1";
+  const page = "https://example.com/dashboard";
+  const icon = "https://example.com/icon";
+  localStorage.setItem(key, JSON.stringify([
+    { page: page + "?token=test", icon: icon + "?key=test#secret" },
+    { page: "https://test:password@example.com", icon },
+    { page, icon: icon + "?other=1" },
+  ]));
+  expect(loadIcons()).toEqual([{ page, icon }]);
+  expect(JSON.parse(localStorage.getItem(key)!)).toEqual([{ page, icon }]);
+  useBrowserHistory.getState().remember(page + "#test", icon + "?id=test");
+  expect(JSON.parse(localStorage.getItem(key)!)).toEqual([{ page, icon }]);
 });

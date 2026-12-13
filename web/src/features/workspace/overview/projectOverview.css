@@ -1,0 +1,31 @@
+.dialog.project-overview { width: min(680px, calc(100vw - 24px)); }
+.project-overview > .dialog-body > * { flex: none; min-width: 0; }
+.po-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.po-group h3 { font-size: 14px; font-weight: 500; color: var(--color-text); }
+.po-group h3 span { margin-inline-start: 4px; font-size: 12px; color: var(--color-muted); }
+.po-items { margin-top: 8px; border: 1px solid var(--color-borderStrong); border-radius: 12px; }
+.po-items > button {
+  display: flex;
+  gap: 10px;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  background: transparent;
+  border: 0;
+  color: var(--color-text);
+  text-align: start;
+  padding: 12px 14px;
+  font: inherit;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.po-items > button:first-child { border-start-start-radius: 12px; border-start-end-radius: 12px; }
+.po-items > button:last-child { border-end-start-radius: 12px; border-end-end-radius: 12px; }
+.po-items > button + button { border-top: 1px solid var(--color-border); }
+.po-items > button:hover { background: var(--color-sunken); }
+.po-items > button svg { flex: none; color: var(--color-muted); }
+.po-items small { display: block; color: var(--color-muted); margin-top: 3px; font-size: 12px; }
+@media (max-width: 640px) {
+  .project-overview > :is(.dialog-head,.dialog-body) { padding-inline: 14px; }
+  .po-line .btn { min-height: 44px; height: auto; white-space: normal; }
+}

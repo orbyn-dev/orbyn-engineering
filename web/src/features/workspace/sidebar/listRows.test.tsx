@@ -251,3 +251,20 @@ describe("FolderHeader", () => {
     expect(screen.getByRole("button", { name: /Rocket/ })).toBeVisible();
   });
 });
+
+it("includes snapshot-only drafts and restores the exact project, checkout and capture on undo", async () => {
+  const file = new File(["png"], "capture.png");
+  const shot = { file, key: "s", captureId: "s", name: file.name, preview: "", source: null };
+  setDraft("");
+  useDraftStore.setState({ snapShots: [shot], reuseWorktree: "feature" });
+  render(<DraftRow route={{ name: "thread", id: "t1" }} />);
+  expect(screen.getByRole("link")).toHaveAttribute("href", "#/new/p1");
+  fireEvent.click(screen.getByRole("button", { name: "Discard draft" }));
+  expect(useDraftStore.getState()).toMatchObject({ snapShots: [], reuseWorktree: null });
+  await act(async () => {
+    useUi.setState({ draftProject: "p2" });
+    await undoLatest();
+  });
+  expect(screen.getByRole("link")).toHaveAttribute("href", "#/new/p1");
+  expect(useDraftStore.getState()).toMatchObject({ snapShots: [shot], reuseWorktree: "feature" });
+});

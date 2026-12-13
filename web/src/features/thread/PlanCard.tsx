@@ -1,3 +1,4 @@
+import { canSendPersonKey } from "../../api/personKey";
 import { Ellipsis } from "lucide-react";
 import { use, useState } from "react";
 import { useOpenState } from "../../ui/openState";
@@ -8,6 +9,7 @@ import { Dialog } from "../../ui/Dialog";
 import { Button, IconButton, Pill } from "../../ui/controls";
 import { Menu } from "../../ui/Menu";
 import { Presence } from "../../ui/Presence";
+import { SessionPlanDialog } from "./SessionPlanDialog";
 import { TimelineThread } from "./timelineThread";
 import { Markdown } from "../content";
 import { planFilename, planTitle, stripPlanTitle } from "./proposedPlan";
@@ -73,6 +75,7 @@ function SaveDialog({ threadId, text, name, onClose }: { threadId: string; text:
 /** A plan the agent proposed: long ones start clipped, and it can leave the thread. */
 export function PlanCard({ text }: { text: string }) {
   const threadId = use(TimelineThread);
+  const [attaching, setAttaching] = useState(false);
   const [expanded, setExpanded] = useOpenState("plan", false);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -111,6 +114,7 @@ export function PlanCard({ text }: { text: string }) {
           label="Plan actions"
           onClose={() => setMenu(null)}
           items={[
+            ...(threadId && canSendPersonKey() ? [{ label: "Use as session plan", onSelect: () => setAttaching(true) }] : []),
             {
               label: "Copy plan",
               onSelect: () => void navigator.clipboard?.writeText(text).then(() => pushToast("Copied plan")),
@@ -120,6 +124,7 @@ export function PlanCard({ text }: { text: string }) {
           ]}
         />
       ) : null}</Presence>
+      {attaching && threadId ? <SessionPlanDialog key={threadId} threadId={threadId} proposal={text} onClose={() => setAttaching(false)} /> : null}
       {saving && threadId ? <SaveDialog threadId={threadId} text={text} name={name} onClose={() => setSaving(false)} /> : null}
     </section>
   );

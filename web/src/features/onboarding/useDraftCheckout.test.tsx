@@ -71,3 +71,14 @@ it("reports an unavailable default instead of sending with a guessed checkout", 
   act(() => result.current.setWorktree(null));
   expect(result.current.error).toBeNull(); expect(result.current.worktree).toBeNull();
 });
+
+it("retries the same checkout default after reconnection", async () => {
+  setDefault("worktree");
+  mock.fail("/api/preferences", 1, 503, "unavailable", "Settings unavailable");
+  const { result } = renderHook(() => useDraftCheckout(a, null));
+  await waitFor(() => expect(result.current.error).toBe("Settings unavailable"));
+  act(() => result.current.reload());
+  expect(result.current.loading).toBe(true);
+  await waitFor(() => expect(result.current.worktree).toBe(""));
+  expect(reads()).toHaveLength(2);
+});

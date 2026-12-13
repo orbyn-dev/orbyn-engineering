@@ -126,7 +126,7 @@ impl Core {
                 prompt: None,
                 links: Links::default(),
             },
-            Some(candidate),
+            super::TaskBinding::Goal(&candidate),
         )
         .await
     }

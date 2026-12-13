@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { ApiFailure } from "../../../api/client";
 import type { CrewGoal } from "../../../generated/CrewGoal";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useConnection } from "../../../product/state/connection";
@@ -23,13 +24,15 @@ export function CrewGoalActivity({
   const threads = useWorkspace((state) => state.threads);
   const recent = Object.keys(goals).filter((id) => {
     const thread = threads[id];
-    return thread?.project_id === projectId && !thread.scratch && !thread.lifecycle?.parent_thread_id && !thread.lifecycle?.archived_at;
+    return thread?.project_id === projectId && !thread.scratch && !thread.project_removed &&
+      !thread.lifecycle?.parent_thread_id && thread.lifecycle?.relation !== "subagent" && !thread.lifecycle?.archived_at;
   });
   const lead = requested ? threads[requested] : undefined;
   // A chat link may identify a thread outside the recent Activity sample.
   const threadId = requested ?? recent[0];
   if (!threadId) return null;
-  if (requested && (!lead || lead.project_id !== projectId || lead.lifecycle?.parent_thread_id || lead.lifecycle?.archived_at || lead.scratch)) {
+  if (requested && (!lead || lead.project_id !== projectId || lead.project_removed || lead.lifecycle?.parent_thread_id ||
+      lead.lifecycle?.relation === "subagent" || lead.lifecycle?.archived_at || lead.scratch)) {
     return <p role="status">This goal’s thread is unavailable in this project.</p>;
   }
   const ids = requested && !recent.includes(requested) ? [requested, ...recent] : recent;
@@ -49,7 +52,11 @@ export function CrewGoalActivity({
 }
 
 function LiveGoal({ threadId }: { threadId: string }) {
-  const read = useAsync("crew-goal:" + threadId, async (signal) => (await getThreadBots(threadId, signal)).goal ?? null);
+  const read = useAsync("crew-goal:" + threadId, async (signal) => {
+    const channel = await getThreadBots(threadId, signal);
+    if (channel.thread_id !== threadId) throw new ApiFailure("channel_mismatch", "Couldn’t verify this goal’s thread.", 0);
+    return channel.goal ?? null;
+  });
   const { reload } = read;
   const [disconnected, setDisconnected] = useState(false);
   useEffect(() => {

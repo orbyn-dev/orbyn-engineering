@@ -101,6 +101,7 @@ mod crew_paused_starts_tests;
 mod crew_person_commits;
 #[cfg(test)]
 mod crew_person_commits_tests;
+mod crew_plan_steps;
 mod crew_profile;
 mod crew_provenance;
 #[cfg(test)]
@@ -147,6 +148,7 @@ pub use migrations::MIGRATIONS;
 mod native_sessions;
 #[cfg(test)]
 mod plan_mode_drop_tests;
+mod plan_preview_upgrade;
 mod profiles;
 #[cfg(test)]
 mod pull_guide_repos_tests;
@@ -177,6 +179,7 @@ pub(crate) mod scoped_settings;
 #[cfg(feature = "engine-client")]
 pub(crate) use account_sync::is_old_tombstone;
 pub use account_sync::{MergeReport, SyncConflict};
+mod session_plan;
 mod setup;
 #[cfg(test)]
 mod tests;
@@ -264,6 +267,8 @@ pub use approvals::{NewApproval, RememberRule};
 pub use hub::EventHub;
 pub use queue::{PullGuideWrite, WatchRow, WatchUpdate};
 pub use runs::{Admission, CumulativeTokens, Recovery, RunUsageTotal};
+pub(crate) use session_plan::receipt::SoloPlanStamp;
+pub(crate) use session_plan::session_plan_prerequisites;
 pub(crate) use setup::{NewSetup, SetupState};
 use threads::thread_family_ids;
 pub use threads::{LifecycleRules, LimitStop, TickReport, default_settings};
@@ -754,6 +759,7 @@ impl Store {
                     "A thread can change project only before its first message.".into(),
                 ));
             }
+            session_plan::detach_for_move(tx, id, &target.id)?;
             let moved = tx.execute(
                 "UPDATE threads SET project_id = ?2, cwd = ?3, scratch = ?4,
                     worktree_path = NULL, worktree_branch = NULL, worktree_base = NULL
@@ -1138,19 +1144,28 @@ fn migrate(conn: &mut Connection) -> Result<Option<orbyn_contracts::DatabaseUpgr
         )?)
     };
     let before = version(conn)?;
-    for (version, sql) in migrations::MIGRATIONS {
+    // Never publish a partial replacement of the preview numbering. Every
+    // migration outside this collision window keeps its own transaction.
+    for group in migrations::MIGRATIONS.chunk_by(|(left, _), (right, _)| {
+        plan_preview_upgrade::WINDOW.contains(left) && plan_preview_upgrade::WINDOW.contains(right)
+    }) {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let applied: bool = tx.query_row(
-            "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = ?1)",
-            [version],
-            |row| row.get(0),
-        )?;
-        if !applied {
-            tx.execute_batch(sql)?;
-            tx.execute(
-                "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
-                params![version, now()],
+        for (version, sql) in group {
+            if version == plan_preview_upgrade::WINDOW.start() {
+                plan_preview_upgrade::align(&tx)?;
+            }
+            let applied: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = ?1)",
+                [version],
+                |row| row.get(0),
             )?;
+            if !applied {
+                tx.execute_batch(sql)?;
+                tx.execute(
+                    "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
+                    params![version, now()],
+                )?;
+            }
         }
         tx.commit()?;
     }

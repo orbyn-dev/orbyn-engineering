@@ -6,6 +6,8 @@ describe("routes", () => {
   it.each<Route>([
     { name: "home" },
     { name: "tasks" },
+    { name: "tasks", task: "task/1 x" },
+    { name: "tasks", task: "task/2", edit: true },
     { name: "memory" },
     { name: "gate" },
     { name: "welcome" },
@@ -77,7 +79,7 @@ describe("routes", () => {
     expect(routeHref({ name: "settings", section: "crew", crewPage: "lessons", repo: "p/app" })).toBe("#/settings/crew/lessons?repo=p%2Fapp");
     expect(routeHref({ name: "settings", section: "crew", crewPage: "lesson", repo: "p/app", id: "les/1" })).toBe("#/settings/crew/lessons/lesson?repo=p%2Fapp&id=les%2F1");
     expect(routeHref({ name: "settings", section: "crew", crewPage: "lesson-add", repo: "p/app" })).toBe("#/settings/crew/lessons/add?repo=p%2Fapp");
-    expect(parseRoute("#/settings/crew/lessons/nope")).toEqual({ name: "settings", section: "crew", crewPage: "lessons" });
+    expect(parseRoute("#/settings/crew/lessons/nope")).toEqual({ name: "settings", section: "crew", unknownCrewPage: true, crewPage: "lessons" });
     expect(routeHref({ name: "settings", section: "crew", crewPage: "skill-proposal", repo: "p/app", id: "prop/1" })).toBe("#/settings/crew/lessons/proposal?repo=p%2Fapp&id=prop%2F1");
   });
 
@@ -86,9 +88,9 @@ describe("routes", () => {
     expect(routeHref({ name: "settings", section: "crew", crewPage: "coverage" })).toBe("#/settings/crew/capacity/coverage");
     expect(routeHref({ name: "settings", section: "crew", crewPage: "escape", id: "a b" })).toBe("#/settings/crew/escapes/detail?id=a+b");
     expect(routeHref({ name: "settings", section: "crew", crewPage: "backtest" })).toBe("#/settings/crew/backtest");
-    expect(parseRoute("#/settings/crew/areas/xyz")).toEqual({ name: "settings", section: "crew", crewPage: "areas" });
-    expect(parseRoute("#/settings/crew/capacity/xyz")).toEqual({ name: "settings", section: "crew", crewPage: "capacity" });
-    expect(parseRoute("#/settings/crew/nope")).toEqual({ name: "settings", section: "crew" });
+    expect(parseRoute("#/settings/crew/areas/xyz")).toEqual({ name: "settings", section: "crew", unknownCrewPage: true, crewPage: "areas" });
+    expect(parseRoute("#/settings/crew/capacity/xyz")).toEqual({ name: "settings", section: "crew", unknownCrewPage: true, crewPage: "capacity" });
+    expect(parseRoute("#/settings/crew/nope")).toEqual({ name: "settings", section: "crew", unknownCrewPage: true });
     // An id belongs only to the pages that name one.
     expect(parseRoute("#/settings/crew/escapes?id=x")).toEqual({ name: "settings", section: "crew", crewPage: "escapes" });
   });
@@ -97,6 +99,11 @@ describe("routes", () => {
     expect(CREW_HOME_TABS).toEqual(["team", "activity", "inbox"]);
     expect(parseRoute("#/crew")).toEqual({ name: "crew", tab: "team" });
     expect(parseRoute("#/crew/unknown")).toEqual({ name: "crew", tab: "team" });
+    for (const tab of ["team", "activity", "inbox"] as const) {
+      const route = { name: "crew", tab, repo: "p/app" } as const;
+      expect(routeHref(route)).toBe(`#/crew/${tab}?project=p%2Fapp`);
+      expect(parseRoute(routeHref(route))).toEqual(route);
+    }
     expect(routeHref({ name: "crew", tab: "team" })).toBe("#/crew/team");
     expect(routeHref({ name: "crew", tab: "inbox" })).toBe("#/crew/inbox");
     expect(routeHref({ name: "crew", tab: "activity" })).toBe("#/crew/activity");
@@ -148,7 +155,7 @@ describe("routes", () => {
     expect(parseRoute("#/settings/crew/dashboard?repo=p%2Fapp&days=90")).toEqual({ name: "crew", tab: "activity", filter: "reviewer", repo: "p/app" });
     expect(parseRoute("#/settings/crew/dashboard?repo=%20%20")).toEqual({ name: "crew", tab: "activity", filter: "reviewer" });
     expect(parseRoute("#/settings/crew/dashboard")).toEqual({ name: "crew", tab: "activity", filter: "reviewer" });
-    expect(parseRoute("#/settings/crew/dashboard/xyz")).toEqual({ name: "settings", section: "crew" });
+    expect(parseRoute("#/settings/crew/dashboard/xyz")).toEqual({ name: "settings", section: "crew", unknownCrewPage: true });
     expect(parseRoute("#/settings/crew/dashboard/?repo=p%2Fapp")).toEqual({ name: "crew", tab: "activity", filter: "reviewer", repo: "p/app" });
     expect(parseRoute("#/settings//crew/dashboard/")).toEqual({ name: "crew", tab: "activity", filter: "reviewer" });
     expect(parseRoute("#/settings/crew/%64ashboard?repo=p%2Fapp")).toEqual({ name: "crew", tab: "activity", filter: "reviewer", repo: "p/app" });
@@ -180,7 +187,7 @@ describe("routes", () => {
     for (const bad of ["__proto__", "Search_Engine", "a%2Fb", "a b", "-a", "a--b", "a".repeat(5) + "-", ""]) {
       expect(parseRoute(`#/settings/chat/${bad}`)).toEqual({ name: "settings", section: "chat" });
     }
-    expect(parseRoute("#/settings/crew/search-engine")).toEqual({ name: "settings", section: "crew" });
+    expect(parseRoute("#/settings/crew/search-engine")).toEqual({ name: "settings", section: "crew", unknownCrewPage: true });
     expect(routeHref({ name: "settings", section: "chat", row: "__proto__" })).toBe("#/settings/chat");
   });
 

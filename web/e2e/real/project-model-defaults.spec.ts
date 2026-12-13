@@ -85,11 +85,13 @@ test("Inherit and environment Reset all preserve defaults and remove only projec
     await service.api("PUT", `/api/projects/${projectId}/preferences`, { values: { default_engine: "codex", default_model: "fake-small" } });
     await page.goto(await projectSettingsUrl(service, projectId));
     await modelRow(page).getByRole("button", { name: "Inherit", exact: true }).click();
+    await page.getByRole("dialog", { name: "Reset model defaults?" }).getByRole("button", { name: "Reset model defaults" }).click();
     await expect.poll(() => values(service, projectId)).toEqual(await values(service));
     await service.api("PUT", `/api/projects/${projectId}/preferences`, { values: { default_engine: "codex", default_model: "fake-small" } });
     await page.goto(`${service.page}#/settings/projects`);
     await expect(modelRow(page).locator("[data-model-trigger]")).toHaveAccessibleName("fake-model");
     await modelRow(page).getByRole("button", { name: "Reset all", exact: true }).click();
+    await page.getByRole("dialog", { name: "Reset model defaults?" }).getByRole("button", { name: "Reset model defaults" }).click();
     await expect.poll(() => values(service, projectId)).toEqual({ default_engine: "codex", default_model: "fake-model" });
     expect(await values(service)).toEqual({ default_engine: "codex", default_model: "fake-model" });
     await page.setViewportSize({ width: 600, height: 850 });

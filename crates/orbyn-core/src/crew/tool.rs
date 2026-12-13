@@ -23,6 +23,7 @@ use crate::tools::mcp::McpBinding;
 pub const ROUTE_TOOL: &str = "crew_route";
 pub const START_TOOL: &str = "crew_start";
 pub const DELEGATE_TOOL: &str = "crew_delegate";
+pub(super) const ACCEPT_STEP_TOOL: &str = "crew_accept_step";
 pub const REPORT_TOOL: &str = "crew_report";
 pub const RESUME_TOOL: &str = "crew_resume";
 pub const STOP_TOOL: &str = "crew_stop";
@@ -34,6 +35,7 @@ pub fn is_tool(name: &str) -> bool {
         START_TOOL,
         DELEGATE_TOOL,
         REPORT_TOOL,
+        ACCEPT_STEP_TOOL,
         RESUME_TOOL,
         STOP_TOOL,
     ]
@@ -273,6 +275,7 @@ impl Core {
         let answer = match tool {
             START_TOOL => self.crew_start_tool(binding, args).await,
             DELEGATE_TOOL => self.crew_delegate_tool(binding, args).await,
+            ACCEPT_STEP_TOOL => self.crew_accept_step_tool(binding, args),
             REPORT_TOOL => self.crew_report_tool(binding, args).await,
             RESUME_TOOL => self.crew_resume_tool(binding, args).await,
             STOP_TOOL => self.crew_stop_tool(binding, args).await,

@@ -55,6 +55,14 @@ pub(super) struct Links {
     pub correction_subject: Option<String>,
 }
 
+/// A person-selected plan step and a lead's formal goal candidate are
+/// separate authorities. A launch cannot silently combine or discard either.
+enum TaskBinding<'a> {
+    Unbound,
+    PlanStep(&'a orbyn_contracts::CrewPlanStepRef),
+    Goal(&'a candidate::Candidate<'a>),
+}
+
 /// One task to start. `prompt` is the whole first prompt when the caller writes it (a reviewer's);
 /// without it the worker is sent the brief.
 pub(super) struct Launch<'a> {
@@ -336,14 +344,28 @@ impl Core {
         self: &Arc<Self>,
         launch: Launch<'_>,
     ) -> Result<Value, CrewError> {
-        self.launch_bound_task(launch, None).await
+        self.launch_bound_task(launch, TaskBinding::Unbound).await
+    }
+
+    pub(super) async fn launch_crew_task_with_plan(
+        self: &Arc<Self>,
+        launch: Launch<'_>,
+        plan_step: Option<&orbyn_contracts::CrewPlanStepRef>,
+    ) -> Result<Value, CrewError> {
+        let binding = plan_step.map_or(TaskBinding::Unbound, TaskBinding::PlanStep);
+        self.launch_bound_task(launch, binding).await
     }
 
     async fn launch_bound_task(
         self: &Arc<Self>,
         launch: Launch<'_>,
-        candidate: Option<candidate::Candidate<'_>>,
+        binding: TaskBinding<'_>,
     ) -> Result<Value, CrewError> {
+        let (candidate, plan_step) = match binding {
+            TaskBinding::Unbound => (None, None),
+            TaskBinding::PlanStep(step) => (None, Some(step)),
+            TaskBinding::Goal(candidate) => (Some(candidate), None),
+        };
         let Launch {
             lead: thread,
             now: created_at,
@@ -507,7 +529,6 @@ impl Core {
         // while classification still covers every path in the integrated tree.
         let reviewed = self.goal_review_base(thread, links.review.as_ref()).await?;
         let subject = candidate
-            .as_ref()
             .map(|c| (c.goal.baseline_head.as_str(), c.head))
             .or_else(|| {
                 reviewed
@@ -578,17 +599,18 @@ impl Core {
             links.crew_started.then_some((Priority::Low, true)),
             trigger.as_ref(),
         )?;
-        if let Some(c) = &candidate {
+        if let Some(c) = candidate {
             self.validate_goal_candidate_start(thread, c).await?;
         }
         let task = self
             .store
-            .create_crew_task_with_lessons(
+            .create_crew_task_with_plan(
                 &brief,
                 &key,
                 run_id.as_str(),
                 &lessons.used,
                 &lessons.left_out,
+                plan_step,
             )
             .map_err(internal)?;
         self.capacity_mark_started(&task.id, links.crew_started);
@@ -596,7 +618,7 @@ impl Core {
         self.store
             .add_crew_run(&task.id, &thread.id, member.as_str())
             .map_err(internal)?;
-        if let Some(c) = &candidate
+        if let Some(c) = candidate
             && let Err(error) = self
                 .store
                 .bind_crew_goal_subject(&thread.id, &task.id, &c.goal, c.head)

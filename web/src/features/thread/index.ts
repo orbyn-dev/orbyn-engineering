@@ -2,6 +2,7 @@
 export { EffortTrigger, useTraitsMenu } from "./composer/ComposerTraits";
 export { sizeComposerField } from "./composer/composerConstants";
 export { ModelPickerTrigger } from "./composer/ModelPicker";
+export { SessionPlanDialog } from "./SessionPlanDialog";
 export { ThreadView } from "./ThreadView";
 export { TranscriptImportHost } from "./transcriptFile/TranscriptImportHost";
 export { SetupTeamBanner } from "./crew/SetupTeamBanner";

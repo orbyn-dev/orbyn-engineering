@@ -3,6 +3,7 @@
 //! rules and the verifier. `core`, `starts` and `runs` use a real `Core` with a scripted engine:
 //! `starts` for what a start refuses, `runs` for a task from its first turn to its end.
 
+mod accept_step;
 mod accessibility;
 mod artifact_retention;
 mod audit_edges;

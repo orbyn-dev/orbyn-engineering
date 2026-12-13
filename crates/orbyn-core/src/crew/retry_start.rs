@@ -73,6 +73,9 @@ impl Core {
             .store
             .crew_task(task_id)?
             .ok_or_else(|| CoreError::NotFound(format!("crew task {task_id}")))?;
+        // The normal retry cancels first. A bound task must remain untouched
+        // until the person explicitly stops it and assigns a fresh reference.
+        self.store.require_unbound_crew_retry(task_id)?;
         let facts = self.flow_facts(task)?;
         let could_not_start = facts.could_not_start();
         if chosen.is_none() && !could_not_start {

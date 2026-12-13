@@ -137,7 +137,16 @@ impl Store {
     /// `starting -> running`. An engine can ask for approval before this runs,
     /// which already advanced the state, so an already-started run is left alone.
     pub fn mark_running(&self, run_id: &str) -> Result<()> {
-        self.commit(|tx, _| {
+        self.mark_running_with_plan(run_id, None, false)
+    }
+
+    pub(crate) fn mark_running_with_plan(
+        &self,
+        run_id: &str,
+        plan: Option<&super::SoloPlanStamp>,
+        retry: bool,
+    ) -> Result<()> {
+        self.commit(|tx, appended| {
             let guard = guard_active(tx, &self.epoch, run_id)?;
             match guard.state {
                 RunState::Starting => set_state(tx, run_id, RunState::Starting, RunState::Running),
@@ -146,7 +155,13 @@ impl Store {
                     from: wire_name(other)?,
                     to: wire_name(RunState::Running)?,
                 }),
+            }?;
+            // The driver returned a start handle for this exact input. A plan
+            // edited during startup must never be substituted for that input.
+            if let Some(event) = plan.and_then(|p| p.event("session_plan.included", retry)) {
+                insert_event(tx, appended, &guard.thread_id, Some(run_id), &event)?;
             }
+            super::crew_plan_steps::record_started(tx, &guard.thread_id, run_id)
         })
     }
 

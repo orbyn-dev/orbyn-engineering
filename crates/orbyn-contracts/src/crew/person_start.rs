@@ -17,6 +17,10 @@ pub struct CrewTaskFromBrief {
     pub goal: String,
     /// The person's brief, 1 to 8,000 characters.
     pub brief: String,
+    /// Explicitly assign this task one step of the referenced session plan.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub plan_step: Option<CrewPlanStepRef>,
     /// A terminal block the service reads as evidence, never its output.
     #[serde(default)]
     #[ts(optional = nullable)]
@@ -64,5 +68,16 @@ pub struct CrewTaskFromBriefDone {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub card: Option<FlowCard>,
+}
+}
+
+wire! {
+/// The server resolves the step and constraints from this exact revision.
+#[serde(deny_unknown_fields)]
+pub struct CrewPlanStepRef {
+    pub source_thread_id: String,
+    pub plan_id: String,
+    pub revision: u32,
+    pub step_id: String,
 }
 }

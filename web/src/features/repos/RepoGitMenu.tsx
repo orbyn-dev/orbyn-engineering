@@ -119,7 +119,7 @@ export function RepoGitMenu({ threadId, repo, onChanged }: { threadId: string; r
           <p className="field-hint">Pushes {plain(repo.branch)} and opens one pull request in {name}.</p>
         </ActionDialog>
       ) : null}
-      {open === "review" && target ? <RepoReviewDialog pull={target} onClose={close} onDone={() => pullDone()} /> : null}
+      {open === "review" && target ? <RepoReviewDialog key={JSON.stringify([threadId, projectId, target.repoId, target.number])} projectId={projectId} pull={target} onClose={close} onDone={() => pullDone()} /> : null}
       {open === "merge" && target ? <RepoMergeDialog pull={target} onClose={close} onDone={() => pullDone()} /> : null}
       {trust && projectId ? (
         <TrustDialog projectId={projectId} repo={trust} onClose={() => setTrust(null)} onDone={() => { pushToast(`Trusted ${plain(trust.name)}. Run the action again.`); onChanged(); }} />

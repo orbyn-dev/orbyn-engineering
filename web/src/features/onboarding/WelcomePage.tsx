@@ -8,6 +8,7 @@ import { useUi } from "../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../product/state/workspace";
 import { NotVerifiedLabel, useNotVerified } from "../../product/engines/notVerified";
 import { UnmanagedLabel } from "../../product/engines/UnmanagedLabel";
+import { ErrorState } from "../../product/ui/states";
 import { ProjectBadge } from "../../product/ui/badges";
 import { Button } from "../../ui/controls";
 import { AppDataNoticePanel } from "../../product/dataNotice/AppDataNotice";
@@ -75,6 +76,8 @@ export function WelcomePage() {
   const engines = useWorkspace((state) => state.engines.data);
   const refresh = useWorkspace((state) => state.refreshEngines);
   const projects = useVisibleProjects();
+  const agentError = useWorkspace((state) => state.engines.error);
+  const projectError = useWorkspace((state) => state.projects.error);
   const threads = useWorkspace((state) => state.threads);
   const trackers = useTrackers();
   const defaults = useDefaultEngine();
@@ -111,7 +114,7 @@ export function WelcomePage() {
       </header>
       <SkillsNotice />
       {notice ? <AppDataNoticePanel /> : null}
-      {noEngineReady(engines) ? (
+      {!agentError && noEngineReady(engines) ? (
         <div className="welcome-banner" role="status">
           <TriangleAlert size={15} aria-hidden />
           <span>No engine is ready. Sign in to one below, or install Claude Code, Codex or OpenCode.</span>
@@ -120,7 +123,7 @@ export function WelcomePage() {
       ) : null}
       <section aria-labelledby="welcome-agents">
         <h2 id="welcome-agents">Agents</h2>
-        {engines === null ? (
+        {agentError ? <ErrorState compact title="Couldn’t check agents" failure={agentError} onRetry={() => void refresh()} /> : engines === null ? (
           <p className="welcome-quiet" role="status">Looking for agents…</p>
         ) : (
           <ul className="welcome-agent-list" aria-label="Agents on this computer">
@@ -139,7 +142,10 @@ export function WelcomePage() {
           <Button tone="primary" small icon={<Folder size={13} aria-hidden />} onClick={() => setPalette("add-project")}>Add a folder</Button>
         </div>
         <h3 className="welcome-subhead">Recent projects</h3>
-        {recent.length === 0 ? (
+        {projectError ? <ErrorState compact title="Couldn’t load recent projects" failure={projectError}
+          onRetry={() => void useWorkspace.getState().refreshProjects()} /> : projects === null ? (
+          <p className="welcome-quiet" role="status">Reading projects…</p>
+        ) : recent.length === 0 ? (
           <p className="welcome-quiet">Projects you open or clone show up here.</p>
         ) : (
           <ul className="welcome-project-list">

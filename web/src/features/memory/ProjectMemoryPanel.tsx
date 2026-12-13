@@ -7,7 +7,7 @@ import { routeHref } from "../../product/state/route";
 import { ErrorState, Loading } from "../../product/ui/states";
 import { Button, Pill } from "../../ui/controls";
 import { AddMemoryDialog } from "./AddMemoryDialog";
-import { createMemory, listMemories } from "./api";
+import { createMemory, listMemories, onProjectMemoryAdded } from "./api";
 import { MemoryDrawer, statusLabel, statusTone } from "./MemoryDrawer";
 import "./memory.css";
 
@@ -15,13 +15,14 @@ import "./memory.css";
  * Inline right-panel tab showing project-scoped remembered facts for the active thread.
  * Allows inspecting a memory inline, adding new memories, and navigating to the full Memory page.
  */
-export function ProjectMemoryPanel({
-  projectId,
-  projectName,
-}: {
+export function ProjectMemoryPanel(props: {
   projectId: string | null | undefined;
   projectName?: string | null;
 }) {
+  return <ProjectEntries key={props.projectId} {...props} />;
+}
+
+function ProjectEntries({ projectId, projectName }: Parameters<typeof ProjectMemoryPanel>[0]) {
   const [entries, setEntries] = useState<MemoryEntry[] | null>(null);
   const [loading, setLoading] = useState(Boolean(projectId));
   const [error, setError] = useState<ApiFailure | null>(null);
@@ -31,9 +32,9 @@ export function ProjectMemoryPanel({
 
   const load = useCallback(() => setReloadTick((tick) => tick + 1), []);
 
-  useEffect(() => {
-    setSelected(null);
-  }, [projectId]);
+  useEffect(() => onProjectMemoryAdded((id) => {
+    if (id === projectId) load();
+  }), [load, projectId]);
 
   useEffect(() => {
     if (!projectId) {
@@ -48,7 +49,8 @@ export function ProjectMemoryPanel({
     listMemories({ scope: "project", project_id: projectId }, abort.signal).then(
       (data) => {
         if (abort.signal.aborted) return;
-        const visible = data.entries.filter((item) => item.status !== "pending");
+        const visible = data.entries.filter((item) =>
+          item.scope === "project" && item.project_id === projectId && item.status !== "pending");
         setEntries(visible);
         setSelected((current) =>
           current ? visible.find((item) => item.id === current.id) ?? null : null,
@@ -164,7 +166,6 @@ export function ProjectMemoryPanel({
           defaultProjectId={projectId}
           onSave={async (input) => {
             await createMemory(input);
-            load();
           }}
           onClose={() => setAdding(false)}
         />

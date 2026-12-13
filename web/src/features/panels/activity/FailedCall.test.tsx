@@ -1,12 +1,15 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useComposerChips } from "../../../product/state/composerChipStore";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { useUi } from "../../../product/state/ui";
 import { emptyLog } from "../../../product/timeline/projection";
 import type { ThreadItem, TimelineEntry } from "../../../product/timeline/types";
-import { ActivityPanel } from "./ActivityPanel";
+import { api, ApiFailure } from "../api";
+import { ActivityPanel, ActivityDestination } from "./ActivityPanel";
+import { openActivityAt } from "./activityTarget";
+import { evidenceFor } from "./evidence";
 
 const LOG = '✗ e2e/login.spec.ts › returns to the page after sign-in\nExpected "/settings", received "/home"\n1 failed | 47 passed (48)';
 const tool = (id: string, over: Partial<Extract<ThreadItem, { kind: "tool" }>>): ThreadItem => ({
@@ -23,44 +26,84 @@ beforeEach(() => {
   useUi.setState({ toasts: [] } as never);
 });
 
-it("x-activity-failed: a failed call is red with its time and exit code, and its log is open beneath it", () => {
-  load([tool("1", {}), tool("2", { exitCode: 1, result: LOG })]);
-  render(<ActivityPanel threadId="t" />);
-  const failed = screen.getByRole("group", { name: "Failed: npm test" });
-  expect(failed).toHaveTextContent("38s · exit 1");
-  expect(failed).toHaveTextContent('Expected "/settings", received "/home"');
-  expect(failed.closest("li")).toHaveAttribute("data-tone", "error");
-  expect(screen.getAllByRole("group")).toHaveLength(1);
-});
+afterEach(() => vi.restoreAllMocks());
 
-it("x-activity-failed: a call that succeeded shows no log or actions", () => {
-  load([tool("1", {})]);
-  render(<ActivityPanel threadId="t" />);
-  expect(screen.queryByRole("button", { name: "Copy log" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Send to the agent" })).toBeNull();
-});
+const dropped = "[output not kept: this run has had many tools]";
 
-it("x-activity-failed: Copy log puts the log on the clipboard", async () => {
+async function openFailure(result: string | null, output = "") {
   const user = userEvent.setup();
-  load([tool("2", { exitCode: 1, result: LOG })]);
+  load([tool("2", { exitCode: 1, result, output })]);
   render(<ActivityPanel threadId="t" />);
-  const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
-  await user.click(screen.getByRole("button", { name: "Copy log" }));
-  expect(writeText).toHaveBeenCalledWith(LOG);
-});
+  await user.click(screen.getByText("Show details"));
+  await screen.findByRole("region", { name: "Call evidence" });
+  return user;
+}
 
-it("x-activity-failed: Send to the agent adds the log to the next message with its exit code", async () => {
+it("shows both failures beyond the first batch of 534 calls without leaking placeholders", async () => {
   const user = userEvent.setup();
-  load([tool("2", { exitCode: 1, output: LOG, result: null, done: true })]);
+  const read = vi.spyOn(api, "threadItem");
+  load(Array.from({ length: 534 }, (_, index) => tool(String(index + 1), {
+    name: "Edit", args: "{}", outcome: index === 3 || index === 9 ? "failure" : "success",
+    result: dropped, exitCode: null,
+  })));
   render(<ActivityPanel threadId="t" />);
-  await user.click(within(screen.getByRole("group", { name: "Failed: npm test" })).getByRole("button", { name: "Send to the agent" }));
-  expect(useComposerChips.getState().chips["t"]).toEqual([expect.objectContaining({ kind: "terminal", output: LOG, exitCode: 1, command: "npm test" })]);
+  expect(screen.getAllByText("Edit failed · file unknown")).toHaveLength(2);
+  await user.click(screen.getByRole("radio", { name: "Failures" }));
+  expect(screen.getByText("2 matching calls · 534 in thread")).toBeVisible();
+  expect(screen.getAllByRole("listitem")).toHaveLength(2);
+  await user.click(screen.getAllByText("Show details")[0]!);
+  expect(await screen.findByText("Output wasn’t kept for this call. Cause unknown.")).toBeVisible();
+  expect(screen.queryByText(dropped)).toBeNull();
+  expect(screen.queryByRole("button", { name: /Copy|Draft/ })).toBeNull();
+  expect(read).not.toHaveBeenCalled();
 });
 
-it("x-activity-failed: shows the streamed output when the final result is empty", () => {
-  load([tool("2", { exitCode: 1, output: "command failed\n", result: "" })]);
-  render(<ActivityPanel threadId="t" />);
-  expect(screen.getByRole("group", { name: "Failed: npm test" })).toHaveTextContent("command failed");
-  expect(screen.getByRole("button", { name: "Copy log" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Send to the agent" })).toBeInTheDocument();
+it("copies only visible output and prepares an unsent draft on the original thread", async () => {
+  const user = await openFailure(LOG);
+  const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  expect(screen.getByText("Failed · 38s · exit 1")).toBeVisible();
+  expect(screen.getByText(/Expected "\/settings"/).closest("li")).toHaveAttribute("data-tone", "error");
+  await user.click(screen.getByRole("button", { name: "Copy visible log" }));
+  expect(write).toHaveBeenCalledWith(LOG);
+  await user.click(screen.getByRole("button", { name: "Draft follow-up" }));
+  expect(useComposerChips.getState().chips["t"]).toEqual([expect.objectContaining({ kind: "terminal", output: LOG, exitCode: 1, command: "Shell command failed · npm" })]);
+});
+
+it("distinguishes compact metadata from real output and redaction", async () => {
+  const user = await openFailure(JSON.stringify({ output: dropped, files: [{ path: "app.ts" }], error: "No match" }));
+  const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  expect(screen.getByText("Full output unavailable")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Copy summary" }));
+  expect(write).toHaveBeenCalledWith("app.ts\nNo match");
+  expect(screen.queryByRole("button", { name: "Copy visible log" })).toBeNull();
+  expect(evidenceFor({ result: "[hidden]", output: LOG })).toEqual({ kind: "redacted" });
+  expect(evidenceFor({ result: dropped, output: LOG })).toEqual({ kind: "log", text: LOG, truncated: false });
+  expect(evidenceFor({ result: " ", output: LOG })).toEqual({ kind: "log", text: LOG, truncated: false });
+  expect(evidenceFor({ result: JSON.stringify({ output: dropped }), output: "" })).toEqual({ kind: "missing" });
+  expect(evidenceFor({ result: "only first line\n[cut off here; the full output is in the raw item]", output: "" }))
+    .toEqual({ kind: "log", text: "only first line", truncated: true });
+});
+
+it("does not read until requested and refuses a reused call id from another run", async () => {
+  const read = vi.spyOn(api, "threadItem").mockRejectedValueOnce(new ApiFailure("offline", "offline", 503))
+    .mockResolvedValue({ item_id: "2", run_id: "other", raw: "other conversation" });
+  const user = await openFailure(dropped);
+  expect(read).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Inspect stored item" }));
+  expect(read).toHaveBeenCalledWith("t", "2", expect.any(AbortSignal));
+  await user.click(await screen.findByRole("button", { name: "Retry read" }));
+  expect(await screen.findByText(/could not be matched/)).toBeVisible();
+  expect(screen.queryByText(/other conversation/)).toBeNull();
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+it("opens another exact event in a mounted panel even when the engine reuses an id", async () => {
+  load([tool("1", { callId: "a", runId: "first-run", result: "first" }), tool("2", { callId: "a", runId: "second-run", result: "second" })]);
+  render(<ActivityDestination threadId="t" />);
+  for (const [seq, text] of [[1, "first"], [2, "second"]] as const) {
+    act(() => openActivityAt("t", `${text}-run`, seq));
+    await waitFor(() => expect(screen.getByText(text)).toBeVisible());
+    expect(document.querySelector(`[data-activity-seq="${seq}"] .timeline-label`)).toHaveFocus();
+    expect(screen.getByRole("combobox", { name: "Activity scope" })).toHaveValue("run");
+  }
 });

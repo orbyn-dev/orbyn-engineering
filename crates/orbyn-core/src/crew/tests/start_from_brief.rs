@@ -39,6 +39,7 @@ fn body(project: &str, goal: &str, brief: &str) -> CrewTaskFromBrief {
         project: project.to_owned(),
         goal: goal.to_owned(),
         brief: brief.to_owned(),
+        plan_step: None,
         evidence: None,
         profile: None,
         ack_grants: Vec::new(),
@@ -862,4 +863,150 @@ async fn project_disabled_and_unstartable_profile_engines_refuse_and_whitespace_
             .unwrap()
             .is_none()
     );
+}
+
+#[tokio::test]
+async fn session_plan_person_start_delivers_only_the_selected_step_and_constraints() {
+    let w = world(true, Arc::new(|_, _| Turn::Hang)).await;
+    let project = project(&w);
+    let state = w
+        .core
+        .store
+        .update_session_plan(
+            &w.lead,
+            &wire::UpdateSessionPlan {
+                expected_revision: 0,
+                plan: Some(wire::SessionPlan {
+                    id: String::new(),
+                    title: "Private heading".into(),
+                    markdown: "Private document".into(),
+                    constraints: "Use fixture data".into(),
+                    steps: vec![
+                        wire::SessionPlanStep {
+                            acceptance: Some("Totals must match".into()),
+                            evidence: Some("PRIVATE-CREW-NOTE".into()),
+                            depends_on: Some(vec!["b".into()]),
+                            id: "a".into(),
+                            title: "Check the totals".into(),
+                            completed: false,
+                        },
+                        wire::SessionPlanStep {
+                            acceptance: Some("Other criteria".into()),
+                            evidence: Some("PRIVATE-OTHER-NOTE".into()),
+                            depends_on: None,
+                            id: "b".into(),
+                            title: "Unrelated notes".into(),
+                            completed: true,
+                        },
+                        wire::SessionPlanStep {
+                            id: "c".into(),
+                            title: "Blocked work".into(),
+                            completed: false,
+                            acceptance: None,
+                            evidence: None,
+                            depends_on: Some(vec!["a".into()]),
+                        },
+                    ],
+                }),
+            },
+        )
+        .unwrap();
+    let mut request = body(&project, "Review exports", "Verify the assigned step.");
+    let mut reference = wire::CrewPlanStepRef {
+        source_thread_id: w.lead.clone(),
+        plan_id: state.plan.as_ref().unwrap().id.clone(),
+        revision: 1,
+        step_id: "b".into(),
+    };
+    request.plan_step = Some(reference.clone());
+    assert!(matches!(
+        w.core.crew_start_from_brief(&request, "user").await,
+        Err(CoreError::SessionPlanConflict)
+    ));
+    reference.step_id = "c".into();
+    request.plan_step = Some(reference.clone());
+    assert!(matches!(
+        w.core.crew_start_from_brief(&request, "user").await,
+        Err(CoreError::Invalid(message)) if message.contains("prerequisites")
+    ));
+    assert!(
+        w.core
+            .store
+            .session_plan_assignments(&w.lead)
+            .unwrap()
+            .is_empty()
+    );
+    reference.step_id = "a".into();
+    request.plan_step = Some(reference);
+    assert!(matches!(
+        w.core.crew_start_from_brief(&request, "worker").await,
+        Err(CoreError::PolicyDenied(_))
+    ));
+    let answer = w
+        .core
+        .crew_start_from_brief(&request, "user")
+        .await
+        .unwrap();
+    let worker = w.worker(&answer.task_id);
+    w.until("assigned step reaches the registered worker", |w| {
+        !w.sent_to(&worker).is_empty()
+    })
+    .await;
+    let prompt = &w.sent_to(&worker)[0];
+    assert!(prompt.contains("Check the totals"));
+    assert!(prompt.contains("Use fixture data"));
+    assert!(prompt.contains("Totals must match"));
+    for private in [
+        "PRIVATE-CREW-NOTE",
+        "PRIVATE-OTHER-NOTE",
+        "Other criteria",
+        "Private heading",
+        "Private document",
+        "Unrelated notes",
+        "Blocked work",
+    ] {
+        assert!(!prompt.contains(private));
+    }
+    assert_eq!(
+        brief_inputs(&answer.task_id, &w),
+        ["Verify the assigned step."]
+    );
+    assert_eq!(w.core.store.session_plan(&w.lead).unwrap(), state);
+    let task = &answer.task_id;
+    for result in [
+        w.core.crew_retry_elsewhere(task, "user").await,
+        w.core.crew_reassign(task, "beta", "user").await,
+    ] {
+        assert!(
+            matches!(result, Err(CoreError::CrewTaskBusy(reason)) if reason.contains("explicitly assign"))
+        );
+    }
+    assert!(!w.core.store.crew_cancel_intended(task).unwrap());
+    assert_eq!(w.task(task).state, "running");
+    assert_eq!(w.worker(task), worker);
+    assert!(matches!(
+        w.core.crew_start_from_brief(&request, "user").await,
+        Err(CoreError::CrewTaskBusy(_))
+    ));
+
+    // Simulate the verifier while a worker turn is still live. A retry would
+    // otherwise wait in the queue and run without the person's constraints.
+    let verifying = w
+        .core
+        .store
+        .move_crew_task(task, "verifying", None)
+        .unwrap();
+    w.core
+        .settle_failure(&verifying, "check failed", "fixture", None);
+    assert_eq!(w.task(task).state, "needs_person");
+    assert!(w.core.store.list_queue(&worker).unwrap().is_empty());
+    let token = super::harness::bind(&w.core, &verifying.crew_id, "lead-seam");
+    let (reply, denied) = w.call(&token, "crew_resume", json!({"task":task})).await;
+    assert!(
+        denied && reply.to_string().contains("explicitly assign"),
+        "{reply}"
+    );
+    assert_eq!(w.task(task).state, "needs_person");
+    assert!(w.core.store.list_queue(&worker).unwrap().is_empty());
+    assert_eq!(w.sent_to(&worker).len(), 1);
 }

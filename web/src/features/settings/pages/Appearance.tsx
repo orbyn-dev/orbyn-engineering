@@ -192,7 +192,7 @@ function ThemeEditorRow({ open }: { open(): void }) {
   return (
     <SettingGroup>
       <SettingRow title="Theme editor" description="Edit a theme as a file or token by token">
-        <Button small onClick={open}>Edit…</Button>
+        <Button small data-theme-editor-opener onClick={open}>Edit…</Button>
       </SettingRow>
     </SettingGroup>
   );
@@ -392,6 +392,14 @@ function TypographyGroup() {
 export function AppearanceSection() {
   // The Theme editor is the page `#/settings/appearance/theme-editor`; its way back is the breadcrumb (or Back to Appearance when narrow).
   const editor = useContext(SettingsSubPageContext) === "theme-editor";
+  const previousEditor = useRef(editor);
+  useEffect(() => {
+    const returning = previousEditor.current && !editor;
+    previousEditor.current = editor;
+    if (!returning) return;
+    const frame = requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-theme-editor-opener]")?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [editor]);
   const theme = useUi((state) => state.theme);
   const panelMs = useUi((state) => state.panelAnimationMs);
   const setPanelMs = useUi((state) => state.setPanelAnimationMs);

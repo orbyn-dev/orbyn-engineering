@@ -5,6 +5,7 @@ import { toFailure } from "../../lib/useAsync";
 
 /** Defaults belong to the selected physical checkout; explicit draft picks win. */
 export function useDraftCheckout(project: Pick<Project, "id" | "is_git"> | null, reused: string | null, currentCheckout = false) {
+  const [attempt, setAttempt] = useState(0);
   const scope = project?.id ?? null;
   const git = project?.is_git === true;
   const [picked, setPicked] = useState<{ scope: string | null; value: string | null } | null>(null);
@@ -31,12 +32,13 @@ export function useDraftCheckout(project: Pick<Project, "id" | "is_git"> | null,
         if (!controller.signal.aborted) setLoaded({ scope, value: null, error: toFailure(error).message });
       });
     return () => controller.abort();
-  }, [scope, git]);
+  }, [scope, git, attempt]);
   const explicit = picked?.scope === scope;
   const current = loaded?.scope === scope ? loaded : null;
   const worktree = !git ? null : explicit ? picked.value : reused ?? current?.value ?? null;
   return {
     worktree,
+    reload: () => { setLoaded(null); setAttempt((value) => value + 1); },
     setWorktree: (value: string | null) => setPicked({ scope, value }),
     loading: git && !explicit && reused === null && current === null,
     error: git && !explicit && reused === null ? current?.error ?? null : null,

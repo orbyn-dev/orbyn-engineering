@@ -1,7 +1,7 @@
 // The Claude task-list frames of the Engineer designs (tasklist-*): projects real AG-UI events (from the Claude driver's
 // plan/tool shape) into TimelineRow / PlanRow / ToolCallRow and asserts the strings and behavior the app renders.
 // Stage-vs-app differences are noted per test; tasklist-subagent is not built in the app and is omitted.
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { AgUiEvent, WireThreadEvent } from "../../../api/types";
@@ -237,5 +237,66 @@ describe("the tasklist frames", () => {
     const region = screen.getByRole("region", { name: "Plan" });
     expect(within(region).getByText("Updated plan")).toBeInTheDocument();
     expect(within(region).getByText("· 1 of 2 done")).toBeInTheDocument();
+  });
+});
+
+describe("provider turn progress", () => {
+  it("opens the latest checklist without expanding tool history or hiding the final answer", async () => {
+    const user = userEvent.setup();
+    renderEvents([
+      ...promptEvents("Check invoices"),
+      planSnapshot(5, [{ title: "Read CSV", status: "running" }]),
+      ev(6, { type: "TOOL_CALL_START", toolCallId: "read", toolCallName: "read" }),
+      ev(7, { type: "TOOL_CALL_END", toolCallId: "read" }),
+      planSnapshot(8, [
+        { title: "Read CSV", status: "completed" },
+        { title: "Validate rows", status: "failed" },
+        { title: "Publish", status: "skipped" },
+        { title: "Notify", status: "cancelled" },
+        { title: "Review sample", status: "in_progress" },
+      ]),
+      ev(9, { type: "TEXT_MESSAGE_START", messageId: "a", role: "assistant" }),
+      ev(10, { type: "TEXT_MESSAGE_CONTENT", messageId: "a", delta: "The CSV needs review." }),
+      ev(11, { type: "TEXT_MESSAGE_END", messageId: "a" }),
+    ], null);
+    const tools = screen.getByRole("button", { name: /Worked for/ });
+    const plan = screen.getByRole("button", { name: /Updated plan/ });
+    expect(plan).toHaveTextContent("1 of 5 done");
+    expect(plan).toHaveTextContent("1 failed · 1 skipped · 1 cancelled · 1 remaining");
+    expect(screen.getByText("The CSV needs review.")).toBeVisible();
+    await user.click(plan);
+    expect(tools).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("The plan changed from 1 to 5 steps.")).toBeVisible();
+    expect(screen.getByText("Last in progress")).toBeVisible();
+    expect(screen.queryByText(/paused/i)).toBeNull();
+    expect(screen.getByRole("region", { name: "Plan" }).querySelector(".spin")).toBeNull();
+    expect(screen.getByText("The CSV needs review.")).toBeVisible();
+  });
+
+  it("centers the live step and pages the seven-row window by keyboard while retaining all searchable text", async () => {
+    const user = userEvent.setup();
+    renderEvents([
+      ...promptEvents("Track this turn"),
+      planSnapshot(5, Array.from({ length: 24 }, (_, i) => ({
+        title: `Check row ${i + 1}`, status: i === 11 ? "running" : i < 11 ? "done" : "pending",
+      }))),
+    ]);
+    const region = screen.getByRole("region", { name: "Plan" });
+    const list = region.querySelector<HTMLOListElement>(".plan-window")!;
+    const current = list.querySelector<HTMLElement>('[aria-current="step"]')!;
+    expect(current).toHaveTextContent("Check row 12");
+    Object.defineProperties(list, { clientHeight: { value: 182 }, scrollHeight: { value: 624 } });
+    Object.defineProperties(current, { offsetTop: { value: 286 }, offsetHeight: { value: 26 } });
+    await user.click(within(region).getByRole("button", { name: /Updated plan/ }));
+    await waitFor(() => expect(list.scrollTop).toBe(208));
+    expect(within(list).getAllByRole("listitem")).toHaveLength(24);
+    const earlier = within(region).getByRole("button", { name: "Earlier steps" });
+    await waitFor(() => expect(earlier).toBeEnabled());
+    earlier.focus();
+    await user.keyboard("{Enter}");
+    expect(list.scrollTop).toBe(26);
+    await user.tab();
+    await user.keyboard("{Enter}");
+    expect(list.scrollTop).toBe(208);
   });
 });

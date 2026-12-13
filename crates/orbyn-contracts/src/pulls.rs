@@ -404,7 +404,7 @@ pub struct ReviewLineComment {
 
 wire! {
 pub struct SubmitReview {
-    /// Displayed PR head. Required for Azure and Forgejo reviews and inline comments.
+    /// Head commit reviewed. Required for Azure and Forgejo, optional for legacy GitHub and GitLab callers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub expected_head: Option<String>,

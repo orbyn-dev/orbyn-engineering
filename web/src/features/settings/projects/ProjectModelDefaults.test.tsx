@@ -98,6 +98,10 @@ it("inherits the whole tuple together while Automatic sets every key explicitly"
   seedPreference(mock, "default_model", "old");
   const user = userEvent.setup(); render(<ProjectModelDefaults query={checkout} />);
   await user.click(await screen.findByRole("button", { name: "Inherit" }));
+  expect(screen.getByRole("dialog")).toHaveTextContent("1 checkout");
+  expect(screen.getByRole("dialog")).toHaveTextContent("Model · This device · old");
+  expect(saves()).toHaveLength(0);
+  await user.click(screen.getByRole("button", { name: "Reset model defaults" }));
   await waitFor(() => expect(saves()).toHaveLength(1));
   expect(saves()[0]?.edits).toEqual(every({ op: "inherit" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Automatic" })).toBeEnabled());
@@ -111,6 +115,13 @@ it("does not write on read and resets only captured tuple overrides", async () =
   saveFor("p-site", { default_model: "b-model", default_effort: "high" });
   const user = userEvent.setup(); render(<ProjectModelDefaults query={{}} />);
   await user.click(await screen.findByRole("button", { name: "Reset all" }));
+  const review = screen.getByRole("dialog", { name: "Reset model defaults?" });
+  expect(review).toHaveTextContent("2 checkouts");
+  for (const label of ["Provider", "Model", "Effort", "Model options"]) expect(review).toHaveTextContent(label);
+  await user.click(within(review).getByRole("button", { name: "Cancel" }));
+  expect(saves()).toHaveLength(0);
+  await user.click(screen.getByRole("button", { name: "Reset all" }));
+  await user.click(screen.getByRole("button", { name: "Reset model defaults" }));
   await waitFor(() => expect(saves()).toHaveLength(1));
   expect(saves()[0]?.edits).toEqual(every({ op: "reset_overrides", project_ids: ["p-app", "p-site"] }));
 });
@@ -228,4 +239,20 @@ it("draws no Unmanaged words for Automatic or a provider the service no longer l
   expect(screen.queryByText("Unmanaged")).toBeNull();
   expect(screen.queryByText("Not verified")).toBeNull();
   expect(screen.queryByText(/carry no access control/)).toBeNull();
+});
+
+it("requires a fresh review after an inherited reset conflicts", async () => {
+  const user = userEvent.setup();
+  render(<ProjectModelDefaults query={checkout} />);
+  await user.click(await screen.findByRole("button", { name: "Inherit" }));
+  seedPreference(mock, "default_model", "haiku");
+  await user.click(screen.getByRole("button", { name: "Reset model defaults" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Settings changed");
+  await user.click(screen.getByRole("button", { name: "Reload" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled());
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  expect(screen.getByRole("dialog")).toHaveTextContent("Model · This device · haiku");
+  expect(saves()).toHaveLength(1);
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(saves()).toHaveLength(1);
 });

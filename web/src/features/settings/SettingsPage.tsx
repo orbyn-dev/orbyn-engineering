@@ -1,6 +1,7 @@
 import { SCOPE_LINE_SECTIONS, SettingsScopeProvider } from "./rows/SettingsScopeContext";
 import { ScopeSentence } from "./rows/ScopeSentence";
 import { SettingRowIds } from "./rows/SettingRow";
+import { settingsLink } from "./settingsLink";
 import { SETTINGS, searchSettings, settingSearchId } from "./settingsSearch";
 import { api } from "./api";
 import { onShellChange } from "./api";
@@ -72,7 +73,7 @@ const groups: { label: string; sections: SettingsSection[] }[] = [
 
 const groupOf = new Map(groups.flatMap(({ label, sections }) => sections.map((section) => [section, label] as const)));
 const aliases: Partial<Record<SettingsSection, readonly string[]>> = {
-  diffs: ["pr", "prs"], keybindings: ["shortcut", "shortcuts", "keyboard shortcuts"], crew: ["bot", "bots"],
+  diffs: ["pr", "prs"], keybindings: ["shortcut", "shortcuts", "keyboard shortcuts"], crew: ["bot", "bots", "agent", "agents"],
 };
 
 const views: Record<SettingsSection, () => React.JSX.Element | null> = {
@@ -112,7 +113,7 @@ const shown = (name: string) => (name.length > 40 ? `${name.slice(0, 40)}…` : 
 
 function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }: { section: SettingsSection | null; sub: SettingsSubPage | null; unknown?: string; row?: string; onClose(): void }) {
   const route = useRoute();
-  const sectionRoute = (next: SettingsSection) => ({ name: "settings" as const, section: next, selection: route.name === "settings" ? route.selection : undefined, machine: route.name === "settings" ? route.machine : undefined });
+  const sectionRoute = (next: SettingsSection, id?: string) => settingsLink(route, next, id);
   const ref = useRef<HTMLElement | null>(null);
   const [measure, narrow] = useNarrowPage();
   const setRef = useCallback((element: HTMLElement | null) => { ref.current = element; return measure(element); }, [measure]);
@@ -141,8 +142,12 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
   const current = off ? "general" : (section ?? "general");
   // Neither flag is off until its read has answered, so the note waits for that answer rather than flashing a page that is on.
   const offKnown = section === "crew" ? crewOffKnown : section === "account" ? accountOffKnown : false;
+  const unavailableRow = !off && section && addressRow && !ADDRESS_ROWS.has(`${section}/${addressRow}`);
+  const unavailableCrew = !off && section === "crew" && route.name === "settings" && route.unknownCrewPage;
   const note = unknown !== undefined
     ? { key: `unknown:${unknown}`, text: `There is no setting called “${shown(unknown)}” in this app. Showing General instead.` }
+    : unavailableRow ? { key: `row:${section}:${addressRow}`, text: `This setting is unavailable. Showing ${labels[section]} instead.` }
+    : unavailableCrew ? { key: "crew-page", text: "This Crew page is unavailable. Showing its parent page instead." }
     : off && section && offKnown ? { key: `off:${section}`, text: `That page is off on this device: “${shown(labels[section])}”. Showing General instead.` } : null;
   const View = views[current];
   // A sub-page belongs to its own page only.
@@ -286,9 +291,15 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
             {results.length || sectionResults.length ? <>
               {results.length ? <p className="mh">Settings</p> : null}
               {results.map((item) => (
-                <a className="settings-search-result" key={item.id} aria-label={`${item.title} · ${labels[item.section]}`} href={routeHref(sectionRoute(item.section))}
+                <a className="settings-search-result" key={item.id} aria-label={`${item.title} · ${labels[item.section]}`} href={routeHref(sectionRoute(item.section, item.id))}
                   aria-description={groupOf.get(item.section)}
-                  onClick={(event) => { event.preventDefault(); setQuery(""); setTarget({ id: item.id }); navigate(sectionRoute(item.section)); }}>
+                  onClick={(event) => {
+                    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                    event.preventDefault();
+                    setQuery("");
+                    setTarget({ id: item.id });
+                    navigate(sectionRoute(item.section, item.id));
+                  }}>
                   <span>{item.title}</span><small>{groupOf.get(item.section)} › {labels[item.section]}</small>
                   <ChevronRight size={14} aria-hidden />
                 </a>

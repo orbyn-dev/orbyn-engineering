@@ -1,0 +1,142 @@
+.activity-view {
+  container-type: inline-size;
+  font-size: var(--text-small);
+  min-width: 0;
+}
+.activity-controls, .activity-evidence, .activity-drawer {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+.activity-controls {
+  padding: 8px;
+  color: var(--color-muted);
+}
+.activity-controls select, .activity-controls input {
+  font: inherit;
+  color: var(--color-text);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-7);
+  background: var(--color-surface);
+  min-height: 30px;
+  padding-inline: 8px;
+  max-width: 100%;
+}
+.activity-controls input, .activity-controls .segment, .activity-controls .activity-summary, .activity-matches {
+  width: 100%;
+  box-sizing: border-box;
+}
+.activity-scope, .activity-controls .segment, .activity-matches, .activity-view .activity-failed-acts, .activity-view .activity-drawer-acts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.activity-view .activity-drawer-acts {
+  width: 100%;
+  gap: 6px;
+}
+.activity-controls .segment button {
+  flex: 1 1 auto;
+  padding-inline: 6px;
+  font-size: var(--text-small);
+}
+.activity-controls button[aria-pressed="true"] {
+  color: var(--color-text);
+  background: var(--color-hover);
+}
+.activity-scope { width: 100%; gap: 8px; }
+.activity-scope select { width: auto; flex: 0 1 auto; min-width: 0; box-sizing: border-box; }
+.activity-scope .segment { width: auto; flex: 1 1 158px; }
+@container (max-width: 310px) {
+  .activity-scope select, .activity-scope .segment { flex-basis: 100%; }
+}
+.activity-controls .activity-summary, .activity-outcome {
+  display: grid;
+  gap: 3px;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.activity-summary span:first-child, .activity-outcome strong { color: var(--color-text); }
+.activity-summary b { font-weight: 500; }
+.activity-outcome {
+  width: 100%;
+  justify-items: start;
+  padding-block: 4px 8px;
+  border-bottom: 1px solid var(--color-divider);
+}
+.activity-outcome strong { font-size: var(--text-body); }
+.activity-outcome span { color: var(--color-warnText); }
+.activity-outcome button { margin-top: 4px; }
+.activity-disclosure {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  appearance: none;
+  cursor: pointer;
+  border: 0;
+  border-radius: var(--radius-7);
+  background: transparent;
+  padding: 6px 4px;
+  font: inherit;
+  text-align: start;
+  color: var(--color-text);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.activity-disclosure:hover { background: var(--color-hover); }
+.activity-disclosure:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 1px; }
+.activity-disclosure::before {
+  flex-shrink: 0;
+  content: "";
+  width: 6px;
+  height: 6px;
+  margin-inline: 3px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+}
+.activity-disclosure[aria-expanded="true"]::before { transform: rotate(45deg); }
+.activity-group .timeline { padding-inline-start: 14px; border-inline-start: 1px solid var(--color-divider); }
+.activity-group .timeline li:last-child { border-bottom: 0; }
+.activity-matches { justify-content: space-between; }
+.activity-view .timeline li > div { flex: 1; }
+.activity-view summary {
+  color: var(--color-muted);
+  cursor: pointer;
+  padding-block: 4px;
+}
+.activity-view summary:hover { color: var(--color-text); }
+.activity-drawer {
+  background: var(--color-sunken);
+  border-radius: var(--radius-10);
+  padding: 10px;
+}
+.activity-evidence, .activity-drawer pre {
+  width: 100%;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.activity-drawer pre {
+  max-height: 18rem;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+.activity-drawer :is(h3, p, pre) { margin: 0; font-size: inherit; }
+.activity-live {
+  position: sticky;
+  top: 4px;
+  z-index: 1;
+  background: var(--color-surface);
+}
+@container (max-width: 420px) {
+  .activity-view .timeline li { flex-direction: column; gap: 2px; }
+  .activity-view .timeline li > div { width: 100%; }
+  .activity-view time { font-size: var(--text-meta); }
+}
+@media (max-width: 640px) {
+  .activity-view :is(.activity-controls button, .activity-disclosure, select, input[type=search], summary) { min-height: 44px; }
+  .activity-view .activity-drawer { box-sizing: border-box; width: 100%; }
+}

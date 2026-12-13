@@ -1,3 +1,4 @@
+import { ApiFailure } from "../../api/client";
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -157,4 +158,18 @@ it("new-thread: asks what to build in the project, offers the suggestions, the m
   expect(screen.getByRole("textbox", { name: "Message" })).toHaveAttribute("placeholder", "Ask anything. @ files, $ skills, / commands");
   expect(screen.getByRole("button", { name: "Current checkout" })).toHaveAttribute("aria-haspopup", "menu");
   expect(screen.getByRole("button", { name: "Permissions: Full access" })).toBeVisible();
+});
+
+it("retries the failed agent read instead of leaving the new thread loading", async () => {
+  const refreshEngines = vi.fn(async () => undefined);
+  useWorkspace.setState({
+    projects: { data: [], loading: false, error: null },
+    engines: { data: null, loading: false, error: new ApiFailure("offline", "Offline", 503) },
+    refreshEngines,
+  });
+  render(<DraftView projectId={null} />);
+  const failure = screen.getByRole("alert");
+  expect(failure).toHaveTextContent("Couldn’t load agents");
+  await userEvent.setup().click(within(failure).getByRole("button", { name: "Retry" }));
+  expect(refreshEngines).toHaveBeenCalledTimes(1);
 });

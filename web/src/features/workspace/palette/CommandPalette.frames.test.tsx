@@ -175,7 +175,7 @@ it("palette-prs-title: lists matching open pull requests after Threads and befor
   ]);
   const rowTexts = [...list.querySelectorAll("button")].map((button) => button.textContent);
   expect(rowTexts).toEqual([
-    "Project icon picker1d",
+    "Project icon pickerorbyn-engineering1d",
     "Icon sizes in the project list#151",
     "Project icon picker#139",
     "The icon picker needs a fallback when a project has no iconProject icon picker",
@@ -187,7 +187,7 @@ it("palette-prs-title: lists matching open pull requests after Threads and befor
   expectFooterKeys(dialog);
 });
 
-it("palette-prs-project: finds pull requests and threads by project name without showing the project, and requires every typed word", async () => {
+it("palette-prs-project: finds pull requests and threads by project name and shows the project on threads, and requires every typed word", async () => {
   useWorkspace.setState({
     projects: {
       data: [makeProject("p-planner", "orbyn-planner"), makeProject("p-app", "orbyn-engineering")],
@@ -213,8 +213,8 @@ it("palette-prs-project: finds pull requests and threads by project name without
   await within(list).findByText("Pull requests");
   expect([...list.querySelectorAll(".palette-group")].map((group) => group.textContent)).toEqual(["Threads", "Pull requests"]);
   expect([...list.querySelectorAll("button")].map((button) => button.textContent)).toEqual([
-    "Calendar feed token3h",
-    "Flaky E2E shard5h",
+    "Calendar feed tokenorbyn-planner3h",
+    "Flaky E2E shardorbyn-planner5h",
     "Calendar feed token#3",
   ]);
   const prRow = within(list).getByRole("button", { name: /Calendar feed token.*#3/ });
@@ -250,7 +250,7 @@ it("palette-prs-branch: finds pull requests and threads by head branch without s
   await within(list).findByText("Pull requests");
   expect([...list.querySelectorAll(".palette-group")].map((group) => group.textContent)).toEqual(["Threads", "Pull requests"]);
   expect([...list.querySelectorAll("button")].map((button) => button.textContent)).toEqual([
-    "Fix login redirect1h",
+    "Fix login redirectorbyn-engineering · fix/login1h",
     "Return to the page people came from#142",
   ]);
   const prRow = within(list).getByRole("button", { name: /Return to the page people came from.*#142/ });

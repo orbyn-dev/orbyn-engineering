@@ -1,5 +1,6 @@
+import type { ReviewRevision } from "./reviewRevision";
 import { ProviderNotice } from "./ProviderNotice";
-import { PullHost, reviewHead } from "./pullHost";
+import { canRequestChanges, matchedReviewHead, PullHost, reviewHead } from "./pullHost";
 import { Lock, RefreshCw, TriangleAlert } from "lucide-react";
 import { useContext, useState } from "react";
 import { pullsIn } from "../api";
@@ -13,6 +14,7 @@ import { ConfirmDialog } from "../../../ui/Dialog";
  * An answer that is not "sent" keeps the text and says so.
  */
 export function RequestChangesCard({
+  review,
   projectId,
   number,
   own,
@@ -24,6 +26,7 @@ export function RequestChangesCard({
   onDone,
   onUnknown,
 }: {
+  review: ReviewRevision;
   projectId: string;
   number: number;
   /** The person opened this pull request, which a forge does not let them review. */
@@ -39,7 +42,9 @@ export function RequestChangesCard({
   /** The forge did not answer: the review may have gone through, so the page reads its reviews again. */
   onUnknown(): void;
 }) {
-  const currentHead = reviewHead(useContext(PullHost));
+  const detail = useContext(PullHost);
+  const allowed = canRequestChanges(detail) && !!matchedReviewHead(detail, review.head);
+  const currentHead = reviewHead(detail);
   const [originalHead] = useState(currentHead);
   const stale = originalHead !== currentHead;
   const repoId = usePullRepo(), api = pullsIn(repoId, originalHead);
@@ -48,12 +53,17 @@ export function RequestChangesCard({
   const [incomplete, setIncomplete] = useState(false);
   const [discarding, setDiscarding] = useState(false);
   const send = async () => {
+    if (!review.head || !allowed || stale || incomplete || busy || own || !ownKnown || !note.trim()) return;
     setBusy(true);
     setError(null);
     try {
-      await api.review(projectId, number, "request_changes", note.trim());
+      await api.review(projectId, number, "request_changes", note.trim(), [], undefined, review.head);
       onDone(note.trim());
     } catch (failure) {
+      if (review.reject(failure)) {
+        setBusy(false);
+        return;
+      }
       const known = toFailure(failure);
       // No answer, a timeout or a gateway error: the forge may have taken the review.
       const unknown = known.code === "review_incomplete" || known.status === 0 || known.status === 408 || known.status >= 502;
@@ -119,7 +129,7 @@ export function RequestChangesCard({
           small
           tone="primary"
           busy={busy}
-          disabled={incomplete || stale || own || !ownKnown || !note.trim()}
+          disabled={!review.head || !allowed || incomplete || stale || own || !ownKnown || !note.trim()}
           icon={error && !busy ? <RefreshCw size={14} aria-hidden /> : undefined}
           onClick={() => void send()}
         >

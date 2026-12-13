@@ -9,6 +9,7 @@ import { BotFace, useCrewFlag, useCrewProfiles } from "../../crew";
 import { openInEditor } from "../files/openInEditor";
 import { gateApi, notifyGateChanged, useThreadGate } from "./gateClient";
 import type { GateFinding, GateFindingSeverity, GateStep, ThreadGateState } from "./gateTypes";
+import { checkLabels, checkReasons } from "./runEvidence";
 import "./gate.css";
 
 const SEVERITY_LABEL: Record<GateFindingSeverity, string> = {
@@ -231,16 +232,38 @@ export function GatePanel({ threadId }: { threadId: string }) {
   const certificate =
     projectId && projectIsGit ? (
       <SemReviewCertificate
-      projectId={projectId}
-      threadId={threadId}
-      animated={animated}
-      compact
-      icon={<BotFace role="reviewer" size={24} halo animated={animated} />}
-      onJumpToCaller={(caller) => {
-        void openInEditor(threadId, caller.file_path, caller.start_line);
-      }}
-    />
-  ) : null;
+        projectId={projectId}
+        threadId={threadId}
+        animated={animated}
+        compact
+        icon={<BotFace role="reviewer" size={24} halo animated={animated} />}
+        onJumpToCaller={(caller) => {
+          void openInEditor(threadId, caller.file_path, caller.start_line);
+        }}
+      />
+    ) : null;
+
+  if (gate?.kind === "evidence") {
+    const evidence = gate.evidence;
+    return (
+      <section className="gate-panel" aria-label="Review gate">
+        <div className="gate-head"><strong role="status">{checkLabels[evidence.status]}</strong></div>
+        <p className="gate-summary">{gate.unavailable ? "Couldn’t refresh checks for this attempt." : checkReasons[evidence.status]}</p>
+        <div className="gate-kv-card gate-evidence">
+          <span>Run <code>{gate.runId}</code></span>
+          <span>Reviewed commit <code>{evidence.reviewed_commit ?? "Unknown"}</code></span>
+          <span>Current commit <code>{evidence.current_commit ?? "Unknown"}</code></span>
+        </div>
+        <p className="gate-note">Automated checks only. Human approval and permission to merge are separate.</p>
+        <div className="gate-actions">
+          <Button small tone="quiet" onClick={notifyGateChanged}>Refresh checks</Button>
+          {projectId && evidence.task_id && <Button small tone="quiet"
+            onClick={() => navigate({ name: "crew", tab: "activity", repo: projectId, task: evidence.task_id! })}>View task</Button>}
+        </div>
+        {certificate}
+      </section>
+    );
+  }
 
   if (!gate) {
     return (

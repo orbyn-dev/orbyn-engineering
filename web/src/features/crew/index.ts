@@ -5,7 +5,7 @@ export { CloseLeadDialog } from "./lead/CloseLeadDialog";
 export { useCrewNotifications } from "./notify/useCrewNotifications";
 export { useCrewDigestNotification } from "./notify/useCrewDigestNotification";
 export * from "./autopilot/approvals";
-export { NeedsYouShared, refreshNeedsYou } from "./needsyou/NeedsYouShared";
+export { NeedsYouShared, refreshNeedsYou, useSharedNeeds } from "./needsyou/NeedsYouShared";
 export {
   DEFAULT_CREW_MODEL,
   formatCrewModelLabel,

@@ -76,6 +76,7 @@ export type Route =
       row?: string;
       /** The page name an address carried that Settings does not have: General opens with a note. Never written back to an address. */
       unknown?: string;
+      unknownCrewPage?: boolean;
       selection?: ProjectSettingsSelection;
       machine?: string;
       task?: string;
@@ -99,7 +100,7 @@ export type Route =
   /** The Welcome page: open or clone a project, connect a tracker, pick the engine, go back to a project. */
   | { name: "welcome" }
   | { name: "skills"; skill?: string }
-  | { name: "tasks" }
+  | { name: "tasks"; task?: string; edit?: boolean }
   | { name: "memory" }
   | { name: "gate" }
   /** Crew Preview: drawn only while the service says Crew is on. `view` is a sub-view of the tab it sits in, `repo` the project a sub-view or setup opens for, and `filter` narrows Activity (e.g. `reviewer`). */
@@ -148,10 +149,10 @@ export function canonicalCrewRoute(
   switch (route.tab) {
     case "team":
     case "trust":
-      return { name: "crew", tab: "team" };
+      return { name: "crew", tab: "team", ...(route.repo ? { repo: route.repo } : {}) };
     case "inbox":
     case "approvals":
-      return { name: "crew", tab: "inbox" };
+      return { name: "crew", tab: "inbox", ...(route.repo ? { repo: route.repo } : {}) };
     case "setup":
       return { name: "crew", tab: "setup", ...(route.repo ? { repo: route.repo } : {}) };
     case "review":
@@ -204,8 +205,14 @@ export function routeHref(route: Route): string {
       return "#/welcome";
     case "skills":
       return route.skill === undefined ? "#/skills" : `#/skills/${enc(route.skill)}`;
-    case "tasks":
-      return "#/tasks";
+    case "tasks": {
+      const params = new URLSearchParams();
+      if (route.task !== undefined) {
+        params.set("task", route.task);
+        if (route.edit) params.set("edit", "1");
+      }
+      return params.size ? `#/tasks?${params}` : "#/tasks";
+    }
     case "memory":
       return "#/memory";
     case "gate":
@@ -215,9 +222,8 @@ export function routeHref(route: Route): string {
       const canonical = canonicalCrewRoute(route);
       switch (canonical.tab) {
         case "team":
-          return "#/crew/team";
         case "inbox":
-          return "#/crew/inbox";
+          return `#/crew/${canonical.tab}${canonical.repo ? `?project=${enc(canonical.repo)}` : ""}`;
         case "setup":
           return canonical.repo ? `#/crew/setup?project=${enc(canonical.repo)}` : "#/crew/setup";
         case "activity": {
@@ -263,16 +269,17 @@ export function routeHref(route: Route): string {
 }
 
 /** The Settings › Crew page an address names, with the project or id it carries; an unknown page is the Crew page itself. */
-function crewPageOf(second: string | undefined, third: string | undefined, params: URLSearchParams): { crewPage?: CrewSettingsPage; repo?: string; from?: CrewOrigin; area?: string; id?: string } {
+function crewPageOf(second: string | undefined, third: string | undefined, params: URLSearchParams): { unknownCrewPage?: boolean; crewPage?: CrewSettingsPage; repo?: string; from?: CrewOrigin; area?: string; id?: string } {
   const both = [second, third].filter(Boolean).join("/");
   // A longer address wins; an unknown sub-page is its parent (`areas/xyz` is Autopilot by area).
   const page = CREW_SETTINGS_PAGES.find((entry) => CREW_PAGE_PATH[entry] === both) ?? CREW_SETTINGS_PAGES.find((entry) => CREW_PAGE_PATH[entry] === second);
-  if (!page) return {};
+  if (!page) return both ? { unknownCrewPage: true } : {};
   const origin = CREW_ORIGINS.find((entry) => entry === params.get("from"));
   const rawArea = params.get("area");
   const area = rawArea !== null && rawArea !== "" ? rawArea : undefined;
   return {
     crewPage: page,
+    ...(CREW_PAGE_PATH[page] !== both ? { unknownCrewPage: true } : {}),
     ...(CREW_PAGES_WITH_ORIGIN.includes(page) && origin ? { from: origin } : {}),
     ...(CREW_PAGES_WITH_AREA.includes(page) && area !== undefined ? { area } : {}),
     ...(CREW_PAGES_WITH_REPO.includes(page) && params.has("repo") ? { repo: params.get("repo") ?? "" } : {}),
@@ -333,7 +340,7 @@ export function parseRoute(hash: string): Route {
     case "skills":
       return first ? { name: "skills", skill: first } : { name: "skills" };
     case "tasks":
-      return { name: "tasks" };
+      return { name: "tasks", ...(params.has("task") ? { task: params.get("task") ?? "", ...(params.get("edit") === "1" ? { edit: true } : {}) } : {}) };
     case "memory":
       return { name: "memory" };
     case "gate":
@@ -367,7 +374,7 @@ export function parseRoute(hash: string): Route {
       return canonicalCrewRoute({
         name: "crew",
         tab,
-        ...(tab === "review" && repo ? { repo } : {}),
+        ...((tab === "review" || tab === "team" || tab === "inbox") && repo ? { repo } : {}),
       });
     }
     case "pulls": {
@@ -396,6 +403,7 @@ export function parseRoute(hash: string): Route {
         ...(selection ? { selection } : {}),
         ...(params.has("machine") ? { machine: params.get("machine") ?? "" } : {}),
         ...(first === "crew" ? crewPageOf(second, third, params) : {}),
+        ...(first === "crew" && legacy.length > 4 ? { unknownCrewPage: true } : {}),
         ...(params.has("task") ? { task: params.get("task") ?? "", ...(params.get("edit") === "1" ? { edit: true } : {}) } : {}),
       };
     }

@@ -40,10 +40,14 @@ test("a dropped stream shows reconnecting and loses nothing", async ({ page }) =
   await box.fill("stream please");
   await box.press("Enter");
   await expect(page.getByText(/^Work(ed|ing) for/)).toBeVisible();
+  // Fail only this live thread’s first two retries so the outage outlasts the 1.5 s banner grace period.
+  await page.route(new URL("/api/threads/t-empty/events", page.url()).href, (route) =>
+    route.fulfill({ status: 503 }), { times: 2 });
   await page.evaluate(() => fetch("/__mock/drop-streams"));
-  // A stream that cannot reconnect is the service not answering: the header says Paused and the composer carries the banner.
-  await expect(page.getByRole("status").filter({ hasText: "Can’t reach the Orbyn service" })).toBeVisible();
+  const banner = page.getByRole("status").filter({ hasText: "Can’t reach the Orbyn service" });
+  await expect(banner).toBeVisible();
   await expect(page.locator(".thread-state")).toHaveText("Completed", { timeout: 10_000 });
+  await expect(banner).toBeHidden();
   await expect(page.locator(".msg-assistant")).toContainText("Stop the run with Cancel, or wait for it to finish.");
 });
 
@@ -286,9 +290,12 @@ test("settings float over the workspace and close back to it", async ({ page }) 
 test("the sidebar rail resizes and remembers", async ({ page }) => {
   await page.goto("/#/threads/t-done");
   const rail = page.getByRole("separator", { name: "Resize sidebar" });
-  const box = await rail.boundingBox();
-  await page.mouse.move(box!.x + 8, 300);
+  const indicator = () => rail.evaluate((node) => getComputedStyle(node, "::after").opacity);
+  await expect.poll(indicator).toBe("0");
+  await rail.hover({ position: { x: 4, y: 300 } });
   await page.mouse.down();
+  await page.mouse.move(500, 300); // Beyond the width clamp, hover cannot light the rail.
+  await expect.poll(indicator).toBe("0.6");
   await page.mouse.move(300, 300);
   await page.mouse.up();
   await expect.poll(async () => (await page.locator(".sidebar").boundingBox())?.width).toBe(300);
@@ -640,7 +647,8 @@ for (const width of [380, 320]) {
     const before = await slots(page);
     expect(before.length).toBeGreaterThan(2);
     for (const slot of before) {
-      if (["More tabs", "Open a tab"].includes(slot.name!)) expect([slot.w, slot.h]).toEqual([26, 26]);
+      if (slot.name === "More tabs") expect([slot.w, slot.h]).toEqual([44, 26]);
+      else if (slot.name === "Open a tab") expect([slot.w, slot.h]).toEqual([26, 26]);
       else {
         expect(slot.w).toBeGreaterThanOrEqual(78);
         expect([36, 37]).toContain(slot.h);
@@ -674,30 +682,36 @@ test("80px min-width labelled tabs overflow at 320px into the ... menu, and all 
   await expect(page.getByRole("button", { name: "More tabs" })).toHaveCount(0);
 });
 
-test("a tab picked from the ... menu takes the last visible slot, and the open tab always shows", async ({ page }) => {
-  await openPanel(page);
-  await resize(page, 640);
-  await openTabs(page, FIVE);
-  await page.getByRole("tab", { name: "Changes" }).click();
-  await resize(page, 360);
-  const before = await slots(page);
-  const visible = before.filter((slot) => !["More tabs", "Open a tab"].includes(slot.name!)).map((slot) => slot.name);
-  expect(visible).toEqual(["Changes", "Browser"]);
-  await page.getByRole("button", { name: "More tabs" }).click();
-  const menu = page.getByRole("menu", { name: "More tabs" });
-  await expect(menu.getByRole("menuitem")).toHaveText(["Activity", "Side chat", "Tools"]);
-  await menu.getByRole("menuitem", { name: "Side chat" }).click();
-  await expect(page.getByRole("tab", { name: "Side chat" })).toHaveAttribute("aria-selected", "true");
-  const after = await slots(page);
-  expect(after.map((slot) => slot.name)).toEqual(["Changes", "Side chat", "More tabs", "Open a tab"]);
-  // Only the last visible slot changed hands; every slot sits where it did.
-  expect(after.map((slot) => slot.x)).toEqual(before.map((slot) => slot.x));
-  // Escape closes the menu and gives focus back to the "..." button.
-  await page.getByRole("button", { name: "More tabs" }).click();
-  await page.keyboard.press("Escape");
-  await expect(menu).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "More tabs" })).toBeFocused();
-});
+for (const width of [380, 320]) {
+  test(`at ${width}px a tab picked from More tabs takes the last visible slot, and the open tab always shows`, async ({ page }) => {
+    await openPanel(page);
+    await resize(page, 640);
+    await openTabs(page, FIVE);
+    await page.getByRole("tab", { name: "Changes" }).click();
+    await resize(page, width);
+    const before = await slots(page);
+    const visible = before.filter((slot) => !["More tabs", "Open a tab"].includes(slot.name!)).map((slot) => slot.name);
+    expect(visible).toEqual(width === 380 ? ["Changes", "Browser"] : ["Changes"]);
+    await page.getByRole("button", { name: "More tabs" }).click();
+    const menu = page.getByRole("menu", { name: "More tabs" });
+    await expect(menu.getByRole("menuitem")).toHaveText(
+      width === 380 ? ["Activity", "Side chat", "Tools"] : ["Browser", "Activity", "Side chat", "Tools"],
+    );
+    await menu.getByRole("menuitem", { name: "Side chat" }).click();
+    await expect(page.getByRole("tab", { name: "Side chat" })).toHaveAttribute("aria-selected", "true");
+    const after = await slots(page);
+    expect(after.map((slot) => slot.name)).toEqual(
+      width === 380 ? ["Changes", "Side chat", "More tabs", "Open a tab"] : ["Side chat", "More tabs", "Open a tab"],
+    );
+    // Only the last visible slot changed hands; every slot sits where it did.
+    expect(after.map((slot) => slot.x)).toEqual(before.map((slot) => slot.x));
+    // Escape closes the menu and gives focus back to the "..." button.
+    await page.getByRole("button", { name: "More tabs" }).click();
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "More tabs" })).toBeFocused();
+  });
+}
 
 test("built-in tabs omit the sub-header title bar, and the tab menu closes the tab", async ({ page }) => {
   await openPanel(page);

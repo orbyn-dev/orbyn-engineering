@@ -1,8 +1,10 @@
 import { ArrowUp, Folder, FolderOpen, SquareCheck } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { api, readPreferences } from "../api";
 import type { Project } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
+import { draftProjectSelection } from "../../../product/state/draftStore";
+import { useUi } from "../../../product/state/ui";
 import { navigate } from "../../../product/state/route";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Button } from "../../../ui/controls";
@@ -21,14 +23,7 @@ export type AddProjectView = "folders" | "new" | "clone";
 /** A folder this dialog hands Git as typed: a drive path, home, the current folder or a UNC share. */
 const isLocalPath = (address: string) => /^(?:[A-Za-z]:[\\/]|\\\\|~[\\/]|\/|\.{1,2}[\\/])/.test(address);
 
-/**
- * Why the typed clone source cannot be sent, or null when it can. The Add project flow hands Git any
- * source it reads: an http(s), ssh or file URL, an scp-like address, an owner/name on GitHub or a local
- * path, so only what cannot be a source at all is refused. The Repositories dialog's check supplies its
- * empty-address rule and its space-or-control-character one, which this flow applies to an address but
- * not to a local path, spaces and all (Git takes a folder with spaces); its https-or-ssh-only rule is
- * that page's route, not this flow's.
- */
+/** Add project accepts Git URLs and local paths with spaces, unlike the HTTPS-only Repositories dialog. */
 export function cloneProblem(text: string): string | null {
   const address = cloneAddress(text);
   const checked = checkCloneSource(address);
@@ -50,6 +45,12 @@ function useBaseDirectory(): string | null {
 
 /** Adding a project's state, and the two ways a flow ends: now, or after a dialog that must stay up for a moment. */
 function useFinish(onClose: () => void, onAdded?: (project: Project) => void) {
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const [selectDraftProject] = useState(draftProjectSelection);
   const putProject = useWorkspace((state) => state.putProject);
   const refreshThreads = useWorkspace((state) => state.refreshThreads);
   const refreshManaged = useWorkspace((state) => state.refreshManaged);
@@ -59,33 +60,37 @@ function useFinish(onClose: () => void, onAdded?: (project: Project) => void) {
     void refreshManaged();
   };
   const done = (project: Project) => {
+    // Background jobs still update the workspace, but cannot dismiss a later picker.
+    if (!mounted.current) return;
     // Where the add is one step of a longer flow, the caller keeps the person where they are.
     if (onAdded) {
       onAdded(project);
       return;
     }
+    if (selectDraftProject && !selectDraftProject(project.id, project.trusted)) return;
     onClose();
-    navigate(
-      project.trusted
-        ? { name: "new", projectId: project.id }
-        : { name: "trust", projectId: project.id, threadId: null },
-    );
+    openProject(project);
   };
-  const finish = (project: Project) => {
-    add(project);
-    done(project);
-  };
-  return { add, done, finish };
+  const finish = (project: Project) => { add(project); done(project); };
+  return { add, done, finish, mounted };
 }
 
-function Folders({
-  onNew,
-  onClone,
-  onBrowse,
-  onClose,
-  added,
-  onAdded,
-}: {
+function openProject(project: Project) {
+  const projectId = project.id;
+  navigate(project.trusted ? { name: "new", projectId } : { name: "trust", projectId, threadId: null });
+}
+
+// Only an intentional auto-close may navigate after unmount. Visiting another screen or picker cancels it.
+function cloneVisit() {
+  const hash = window.location.hash;
+  let active = true;
+  const cancel = () => { active = false; unsubscribe(); window.removeEventListener("hashchange", cancel); };
+  const unsubscribe = useUi.subscribe((ui, old) => { if (ui.palette && ui.palette !== old.palette) cancel(); });
+  window.addEventListener("hashchange", cancel);
+  return { cancel, current: () => active && window.location.hash === hash };
+}
+
+function Folders({ onNew, onClone, onBrowse, onClose, added, onAdded }: {
   onNew(): void;
   onClone(): void;
   /** Opens the in-app folder browser at `from`, the folder the palette field names (null when it is not known yet). */
@@ -444,11 +449,7 @@ function AddDialog({
 
 /** Adding a project: a path to add in place, a new empty folder or a clone. Folders stay where they are. */
 export function AddProjectPalette({
-  initialView = "folders",
-  onClose,
-  onSubdialog,
-  added = [],
-  onAdded,
+  initialView = "folders", onClose, onSubdialog, added = [], onAdded,
 }: {
   initialView?: AddProjectView;
   /** Projects this flow has already added, listed under "Added". */
@@ -464,7 +465,7 @@ export function AddProjectPalette({
   const [browseFrom, setBrowseFrom] = useState<string | null>(null);
   const [browseError, setBrowseError] = useState<string | null>(null);
   const [publishFor, setPublishFor] = useState<{ project: Project; repo: RepoRow } | null>(null);
-  const { add, done, finish: finishAdd } = useFinish(onClose, onAdded);
+  const { add, done, finish: finishAdd, mounted } = useFinish(onClose, onAdded);
   // A dialog that added something is done; where the flow goes on, the palette is what is left.
   const finish = (project: Project) => {
     setView("folders");
@@ -543,10 +544,18 @@ export function AddProjectPalette({
           }
           check={cloneProblem}
           submit={async (url) => {
-            const job = await api.startClone(cloneAddress(url));
-            if (onAdded) setView("folders");
-            else onClose();
-            trackClone(job, finish);
+            const visit = cloneVisit();
+            const job = await api.startClone(cloneAddress(url)).catch((error) => { visit.cancel(); throw error; });
+            if (!mounted.current || !visit.current()) { visit.cancel(); trackClone(job, add); return; }
+            if (onAdded) { visit.cancel(); setView("folders"); trackClone(job, finish); return; }
+            const fromDraft = useUi.getState().palette === "add-draft-project";
+            onClose();
+            if (fromDraft) { visit.cancel(); trackClone(job, add); return; }
+            trackClone(job, (project) => {
+              add(project);
+              if (visit.current() && !useUi.getState().palette) openProject(project);
+              visit.cancel();
+            });
           }}
           onCancel={cancel}
         />

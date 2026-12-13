@@ -29,8 +29,21 @@ export const listMemories = (query?: MemoryQuery, signal?: AbortSignal): Promise
 export const getMemory = (id: string, signal?: AbortSignal): Promise<MemoryEntry> =>
   request("GET", `/api/memory/${encodeURIComponent(id)}`, undefined, signal, { priority: "foreground" });
 
-export const createMemory = (input: CreateMemoryInput): Promise<MemoryEntry> =>
-  request("POST", "/api/memory", input);
+// Only pass the project identity to mounted panels, never the memory contents.
+const added = new Set<(project: string) => void>();
+
+export function onProjectMemoryAdded(refresh: (project: string) => void) {
+  added.add(refresh);
+  return () => { added.delete(refresh); };
+}
+
+export async function createMemory(input: CreateMemoryInput): Promise<MemoryEntry> {
+  const entry = await request<MemoryEntry>("POST", "/api/memory", input);
+  if (input.scope === "project" && input.project_id) {
+    for (const refresh of added) refresh(input.project_id);
+  }
+  return entry;
+}
 
 export const updateMemory = (id: string, input: UpdateMemoryInput): Promise<MemoryEntry> =>
   request("PATCH", `/api/memory/${encodeURIComponent(id)}`, input);

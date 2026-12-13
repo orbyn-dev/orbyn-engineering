@@ -6,7 +6,7 @@ import { DevicesPanel } from "../devices";
 import { LibraryPanel } from "../library";
 import { ProjectMemoryPanel } from "../memory";
 import { ToolsTab } from "../tools";
-import { ActivityPanel } from "./activity/ActivityPanel";
+import { ActivityDestination } from "./activity/ActivityPanel";
 import { BrowserPanel } from "./browser/BrowserPanel";
 import type { DiffBookmark } from "./diff/diffBookmark";
 import { DiffPanel } from "./diff/DiffPanel";
@@ -44,7 +44,7 @@ export function PanelBody({
   if (tab === "memory") return content.memory ?? <ProjectMemoryPanel projectId={thread.project_id} />;
   if (tab === "details") return content.details ?? null;
   if (tab === "terminal") return <TerminalDrawerBody key={thread.id} threadId={thread.id} embedded selection={terminal} onClose={() => onCloseTab?.("terminal")} />;
-  if (tab === "activity") return <ActivityPanel key={thread.id} threadId={thread.id} />;
+  if (tab === "activity") return <ActivityDestination key={thread.id} threadId={thread.id} />;
   if (tab === "tools") return <ToolsTab key={thread.id} threadId={thread.id} engine={thread.engine} />;
   if (tab === "devices") return <DevicesPanel key={thread.id} threadId={thread.id} />;
   if (tab === "crew") return <CrewPanelTab key={thread.id} />;

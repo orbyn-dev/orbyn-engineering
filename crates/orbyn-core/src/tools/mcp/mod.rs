@@ -234,6 +234,7 @@ impl McpService {
                 if self.crew_enabled() {
                     if let Some(core) = self.host.get().and_then(Weak::upgrade) {
                         tools.extend(core.crew_tool_specs_for_thread(&binding.scope.thread_id));
+                        tools.extend(core.crew_accept_step_spec(&binding));
                     } else {
                         tools.extend(crate::crew::tool_specs_for_thread(true));
                     }
@@ -288,7 +289,11 @@ impl McpService {
                     return Err((INVALID_PARAMS, "skill_load needs a name.".into()));
                 };
                 let file = text_arg("file");
-                match self.skills.load(&skill, file.as_deref(), &binding.skills) {
+                match self
+                    .skills
+                    .load_for_run(&binding.scope, &skill, file.as_deref(), &binding.skills)
+                    .await
+                {
                     Ok(text) => {
                         if let Some(core) = self.host.get().and_then(Weak::upgrade) {
                             let revision = sha256_hex(text.as_bytes());
@@ -483,7 +488,7 @@ async fn within(
 }
 
 /// Keeps a reply under the limit, on a character boundary, and says so.
-fn capped(text: &str) -> std::borrow::Cow<'_, str> {
+pub(super) fn capped(text: &str) -> std::borrow::Cow<'_, str> {
     if text.len() <= MAX_RESULT_BYTES {
         return text.into();
     }

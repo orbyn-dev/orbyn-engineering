@@ -116,6 +116,13 @@ const engineThread = { title: TRANSCRIPT_TITLE, engine: "codex", model: "opus", 
 /** A transcript over the cap, so the page refuses it before sending; 3.4 MiB as the frame shows. */
 const TOO_LARGE = "x".repeat(Math.ceil(3.4 * 1024 * 1024));
 
+const sessionFrame = (steps = [], scenario = "invoice-plan") => ({
+  route: "#/threads/t-done", scenario, steps: [click("button", "Session", { exact: true }), ...steps],
+});
+const invoiceActivity = (steps = []) => ({
+  route: "#/threads/t-done", scenario: "invoice-plan", steps: [...openTabs(["Activity"]), ...steps],
+});
+
 // Use the same dev-only thread and pending input at either size, including two sessions with the same name.
 const fixtureTime = "2026-12-13T00:00:00Z";
 const terminalLayout = (width) => ({
@@ -212,6 +219,83 @@ const readingLayout = (width) => ({
 });
 
 export const FRAMES = {
+  "eng2-save-memory": { route: "#/threads/t-done", scenario: "invoice-plan", steps: [
+    { do: "moveFocus", selector: '.msg-user [aria-label="Save as memory"]', key: "Enter", target: '.mem-dialog [data-dialog-focus]' },
+  ] },
+  "eng2-turn-skills": { route: "#/threads/t-done", scenario: "invoice-skills", steps: [
+    { do: "moveFocus", selector: ".turn-skills > summary", text: "Skills loaded · 1", key: "Enter", target: ".turn-skills[open] > summary" },
+  ] },
+  "eng2-plan-receipt": {
+    ...invoiceActivity([
+      { do: "fill", label: "Search activity", value: "Plan revision" },
+      ...["Tab", "Tab", "Tab", "Enter"].map((key) => ({ do: "press", key })),
+    ]),
+    scenario: "invoice-receipt",
+  },
+  "eng2-skill-loaded": invoiceActivity([
+    { do: "fill", label: "Search activity", value: "invoice-export" },
+    // From search, follow the selected radio and Clear filter to the receipt's native summary.
+    ...["Tab", "Tab", "Tab", "Enter"].map((key) => ({ do: "press", key })),
+  ]),
+  "eng2-run-gate": { route: "#/threads/t-invoice-fixture", scenario: "crew-invoice",
+    steps: [click("button", "Open gate", { exact: true })] },
+  "eng2-activity": invoiceActivity(),
+  "eng2-activity-outcome": {
+    ...invoiceActivity([click("button", "Read · invoices.csv × 3", { exact: true })]), scenario: "invoice-outcome",
+  },
+  "eng2-activity-failure": invoiceActivity([click("radio", "Failures", { exact: true })]),
+  "eng2-session": sessionFrame([], "invoice-session"),
+  "eng2-session-narrow": { ...sessionFrame(), width: 375, steps: [click("button", "Thread menu", { exact: true }), click("menuitem", "Session", { exact: true })] },
+  "eng2-plan-attach": sessionFrame([
+    click("button", "Attach plan", { exact: true }),
+    { do: "fill", label: "Title", exact: true, value: "Improve invoice exports" },
+    { do: "fill", label: "Markdown", exact: true, value: "Check invoice dates and verify the exported CSV." },
+    { do: "fill", label: "Constraints", exact: true, value: "Keep the current CSV column order." },
+    click("button", "Add step", { exact: true }),
+    { do: "fill", label: "Step 1", exact: true, value: "Check invoice dates" },
+  ], "invoice-session"),
+  "eng2-plan-active": sessionFrame(),
+  "eng2-plan-dependencies": sessionFrame([
+    click("button", "Revise plan", { exact: true }),
+    click("button", "Prerequisites for step 3", { exact: true }),
+    click("checkbox", "Resolve two failed date edits", { exact: true }),
+    { do: "hover", selector: ".sp-prerequisites .sp-note", text: "Waiting for Resolve two failed date edits" },
+  ]),
+  "eng2-plan-draft": sessionFrame([
+    click("button", "Revise plan", { exact: true }),
+    { do: "file", selector: 'input[aria-label="Local draft file"]', name: "session-plan-draft.json", sessionDraft: {
+      format: "orbyn-session-plan-draft", version: 1, projectId: "p-app", threadId: "t-done", revision: 1,
+      plan: { id: "plan-t-done-1", title: "Improve invoice exports", markdown: "Check invoice dates and verify the exported CSV.",
+        constraints: "Keep the current CSV column order.", steps: [
+          { id: "columns", title: "Check column order", completed: false },
+          { id: "dates", title: "Check invoice dates", completed: false },
+        ] },
+    } },
+  ]),
+  "eng2-plan-continue": sessionFrame([click("button", "Continue in new session…", { exact: true })]),
+  "eng2-plan-revise": sessionFrame([click("button", "Revise plan", { exact: true })]),
+  "eng2-plan-detach": sessionFrame([click("button", "Detach plan", { exact: true })]),
+  "eng2-plan-compare": sessionFrame([click("button", "Compare revisions", { exact: true })]),
+  "eng2-step-search": { route: "#/threads/t-tools", scenario: "invoice-jump", steps: [
+    click("button", "Quick jump", { prefix: true }),
+    click("button", "Search plan steps", { exact: true }),
+    { do: "fill", label: "Search plan steps", value: "failed date", exact: true },
+    { do: "hover", role: "button", name: "Resolve two failed date edits", prefix: true },
+  ] },
+  "eng2-quick-jump": { route: "#/threads/t-tools", scenario: "invoice-jump", steps: [
+    click("button", "Quick jump", { prefix: true }),
+    { do: "fill", label: "Search", value: "invoice", exact: true },
+  ] },
+  "eng2-project-overview": { route: "#/threads/t-done", scenario: "invoice-plan", steps: [
+    { do: "contextmenu", selector: ".folder-toggle", text: "orbyn-engineering-app" },
+    click("menuitem", "Project overview", { exact: true }),
+  ] },
+  "eng2-run-decisions": { route: "#/crew/activity?project=p-app", scenario: "crew-decisions",
+    steps: [click("button", "Diagram this run", { exact: true }), click("button", "Show evidence for decision 3", { exact: true })] },
+  "eng2-run-diagram": { route: "#/crew/activity?project=p-app", scenario: "crew-invoice",
+    steps: [click("button", "Diagram this run", { exact: true })] },
+  "eng2-crew-activity": { route: "#/crew/activity?project=p-app", scenario: "crew-invoice",
+    pre: [{ route: "**/api/crew/threads/t-approval/bots", status: 503 }] },
   "layout-terminal-narrow": terminalLayout(440),
   "layout-terminal-wide": terminalLayout(900),
   "layout-sidebar-narrow": sidebarLayout(180),

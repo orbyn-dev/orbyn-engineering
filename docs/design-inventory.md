@@ -72,7 +72,23 @@ The real-service spec captures app screenshots separately from the design galler
 
 ## Screens (231)
 
-built: 187, preview-only: 4, missing: 38, unverified: 2. (The Phase 0 count was
+**Tools update.** The [route registry](../web/src/product/state/route.ts) and
+[shell](../web/src/app/shell/routes.tsx) expose Skills, Memory and Gate. With Crew Preview
+enabled, `#/gate` redirects to Crew. Otherwise it shows standalone history. The
+[thread Gate](../web/src/features/panels/gate/runEvidence.ts) reads automated checks for
+the exact worker run. Unknown, pending, blocked and stale evidence cannot establish a pass.
+A pass applies to the reviewed commit and conveys no human approval.
+
+Three embedded views sit outside the original screen count. These are source checks.
+Visual proof remains open.
+
+| View | Acceptance check |
+| --- | --- |
+| [Activity · Loaded](../web/src/features/panels/activity/activityView.ts) | A recorded `skill.loaded` event identifies a device or library source and shows the library revision when supplied. Library availability alone proves neither invocation nor memory retrieval. |
+| [Crew Activity · Diagram this run](../web/src/features/crew/home/RunDiagram.tsx) | Inspect a recorded task relationship, follow its evidence link, edit labels, view Mermaid source and export SVG. The standalone Diagrams screens remain missing. |
+| [Session · Continue in new session](../web/src/features/thread/PlanContinuations.tsx) | Preview the accepted revision and progress. Confirm a linked, empty Supervised Solo session in the same project with the same engine. Opening it starts no work and transfers no approvals or assignments. |
+
+built: 196, preview-only: 4, missing: 27, unverified: 4. (The Phase 0 count was
 exists: 98, partial: 68, missing: 60, preview-only: 5.)
 
 | n | id | group | title | component | status | phase | Proof |
@@ -200,15 +216,15 @@ exists: 98, partial: 68, missing: 60, preview-only: 5.)
 | 121 | `s-about` | Settings | Settings · About and updates | `features/settings/sections/AboutSection.tsx:110` | built | P1 | |
 | 122 | `s-archive` | Settings | Settings · Archive | `features/settings/sections/ArchiveSection.tsx:17` | built | P1 | |
 | 123 | `s-search` | Settings | Find a setting | `features/settings/SettingsPage.tsx:160; features/settings/settingsSearch.ts` | built | P1 | |
-| 124 | `t-memory` | Tools | Memory | `missing` | missing | P3 | |
-| 125 | `t-memory-detail` | Tools | A memory in detail | `missing` | missing | P3 | |
-| 126 | `t-memory-forget` | Tools | Forget a memory | `missing` | missing | P3 | |
-| 127 | `t-memory-states` | Tools | Memory: empty, offline and MCP | `missing` | missing | P3 | |
-| 128 | `t-gate` | Tools | Review gate in a thread | `missing` | missing | P3 | |
-| 129 | `t-gate-log` | Tools | Review gate history | `missing` | missing | P3 | |
+| 124 | `t-memory` | Tools | Memory | `features/memory/MemoryPage.tsx` | built | P3 | |
+| 125 | `t-memory-detail` | Tools | A memory in detail | `features/memory/MemoryDrawer.tsx` | built | P3 | |
+| 126 | `t-memory-forget` | Tools | Forget a memory | `features/memory/MemoryForgetDialog.tsx` | built | P3 | |
+| 127 | `t-memory-states` | Tools | Memory: empty, offline and MCP | `features/memory/MemoryPage.tsx` | built | P3 | |
+| 128 | `t-gate` | Tools | Review gate in a thread | `features/panels/gate/GatePanel.tsx` | built | P3 | |
+| 129 | `t-gate-log` | Tools | Review gate history | `features/panels/gate/GateHistoryPage.tsx` | built | P3 | |
 | 130 | `t-gate-settings` | Tools | Settings · Review gate | `missing` | missing | P3 | |
-| 131 | `t-skills` | Tools | Skills library | `features/skills/SkillsPage.tsx; app/shell/routes.tsx:49` | built | P4 | |
-| 132 | `t-skill` | Tools | A skill in detail | `features/skills/SkillsPage.tsx; app/shell/routes.tsx:49` | built | P4 | |
+| 131 | `t-skills` | Tools | Skills library | `features/skills/SkillsPage.tsx; app/shell/routes.tsx` | built | P4 | |
+| 132 | `t-skill` | Tools | A skill in detail | `features/skills/SkillsPage.tsx; app/shell/routes.tsx` | built | P4 | |
 | 133 | `t-diagrams` | Tools | Diagrams | `missing` | missing | P4 | |
 | 134 | `t-diagrams-new` | Tools | New diagram | `missing` | missing | P4 | |
 | 135 | `t-audit-start` | Tools | Start a security audit | `missing` | missing | P5 | |
@@ -250,10 +266,10 @@ exists: 98, partial: 68, missing: 60, preview-only: 5.)
 | 171 | `x-side-empty` | Side panel, every state | Side chat: empty | `features/thread/SideChatPanel.tsx` | built | P2 | |
 | 172 | `x-side-streaming` | Side panel, every state | Side chat: answering | `features/thread/SideChatPanel.tsx:16` | built | P2 | |
 | 173 | `x-side-error` | Side panel, every state | Side chat: error | `features/thread/SideChatPanel.tsx:16` | built | P2 | |
-| 174 | `x-gate-running` | Side panel, every state | Review gate: reviewing | `missing` | missing | P3 | |
-| 175 | `x-gate-passed` | Side panel, every state | Review gate: passed | `missing` | missing | P3 | |
-| 176 | `x-gate-selected` | Side panel, every state | Review gate: finding opened | `missing` | missing | P3 | |
-| 177 | `x-gate-error` | Side panel, every state | Review gate: couldn't run | `missing` | missing | P3 | |
+| 174 | `x-gate-running` | Side panel, every state | Review gate: reviewing | `features/panels/gate/TaskGateBar.tsx (pending checks)` | built | P3 | |
+| 175 | `x-gate-passed` | Side panel, every state | Review gate: passed | `features/panels/gate/GatePanel.tsx (passed checks)` | built | P3 | |
+| 176 | `x-gate-selected` | Side panel, every state | Review gate: finding opened | `features/panels/gate/GatePanel.tsx (finding fixture only)` | unverified | P3 | |
+| 177 | `x-gate-error` | Side panel, every state | Review gate: couldn't run | `features/panels/gate/GatePanel.tsx (reviewer failure fixture only)` | unverified | P3 | |
 | 178 | `x-panel-collapsed` | Side panel, every state | Panel: collapsed | `features/thread/ThreadView.tsx:345` | built | P1 | |
 | 179 | `x-panel-resized` | Side panel, every state | Panel: resized | `features/panels/PanelHost.tsx:112` | built | P1 | |
 | 180 | `x-panel-maximised` | Side panel, every state | Panel: maximised | `features/panels/PanelHost.tsx:245` | built | P1 | |

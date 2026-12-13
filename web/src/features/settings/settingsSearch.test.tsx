@@ -218,3 +218,34 @@ it("opens Settings → Crew and auto-expands CrewAdvancedGroup when picking an A
     expect(row).toHaveFocus();
   });
 });
+
+it("offers agent and bot aliases only while Crew is available", async () => {
+  const user = userEvent.setup();
+  installMockFetch();
+  useConnection.setState({ crewPreview: true });
+  window.location.hash = "#/settings/general";
+  const view = render(<SettingsPage section="general" onClose={() => undefined} />);
+  const search = screen.getByRole("searchbox", { name: "Search settings" });
+  for (const term of ["agent", "agents", "bots"]) {
+    await user.clear(search);
+    await user.type(search, term);
+    expect(within(screen.getByLabelText("Search results")).getByRole("link", { name: "Crew" })).toBeVisible();
+  }
+  await user.clear(search);
+  await user.type(search, "agent animations");
+  expect(screen.getByRole("link", { name: "Bot face animations · Crew" })).toHaveAttribute("href", "#/settings/crew");
+  view.unmount();
+  useConnection.setState({ crewPreview: false });
+  render(<SettingsPage section="general" onClose={() => undefined} />);
+  await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "agents");
+  expect(within(screen.getByLabelText("Search results")).queryByRole("link", { name: "Crew" })).toBeNull();
+});
+
+it("keeps Crew usable while explaining an unknown nested path", async () => {
+  installMockFetch().reset("crew");
+  useConnection.setState({ crewPreview: true });
+  window.location.hash = "#/settings/crew/retired-view";
+  render(<SettingsPage section="crew" onClose={() => undefined} />);
+  expect(await screen.findByText(/This Crew page is unavailable/)).toBeVisible();
+  expect(screen.getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent("Crew");
+});

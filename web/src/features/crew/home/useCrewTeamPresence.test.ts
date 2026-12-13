@@ -13,6 +13,7 @@ import {
   buildTeamPresence,
   mapWireBotRole,
   presenceTaskLine,
+  readPresenceBots,
   recentTeamResults,
   teamReactions,
   useCrewTeamPresence,
@@ -233,6 +234,16 @@ describe("Team session availability", () => {
     vi.restoreAllMocks();
     useConnection.setState({ crewPreview: false, serviceDown: false, offline: false });
     useWorkspace.setState({ threads: {} });
+  });
+
+  it("withholds mismatched channels and individual reports while retaining verified peers", async () => {
+    vi.spyOn(botApi, "readCrewThreadBotsSafe").mockResolvedValue({
+      status: "ok", data: { thread_id: "second", state: "dispatched",
+        bots: [active, { ...active, thread_id: "first", bot_id: "foreign" }] },
+    });
+    const sample = await readPresenceBots([first, second], new AbortController().signal);
+    expect([...sample.unavailable].sort()).toEqual(["first", "second"]);
+    expect(sample.bots).toEqual({ second: [active] });
   });
 
   it("lists working bot IDs even when a waiting bot has the same role and parent", () => {

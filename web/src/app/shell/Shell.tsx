@@ -1,9 +1,9 @@
 import { useClearSelectionOnLeave } from "../../lib/clearSelection";
 import { CloseLeadDialog, NeedsYouShared, useCrewDigestNotification, useCrewNotifications } from "../../features/crew";
-import { CloneJobs, CommandPalette, FoldersNotice, GitHubStarPrompt, QuitConfirmation, Sidebar } from "../../features/workspace";
+import { ProjectOverviewHost, CloneJobs, CommandPalette, FoldersNotice, GitHubStarPrompt, QuitConfirmation, Sidebar } from "../../features/workspace";
 import { ChevronLeft } from "lucide-react";
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { TranscriptImportHost } from "../../features/thread";
+import { SessionPlanDialog, TranscriptImportHost } from "../../features/thread";
 import { Loading } from "../../product/ui/states";
 import { Toasts } from "../../product/ui/Toasts";
 import { usePanelMotionRoot } from "../../product/panels/panelAnimations";
@@ -213,6 +213,7 @@ export function Shell() {
       <QuitConfirmation />
       <CloseLeadDialog />
       <TranscriptImportHost />
+      <ProjectOverviewHost PlanDialog={SessionPlanDialog} />
       <PreviewFloat threadId={route.name === "thread" ? route.id : null} />
       <DevicesFloat threadId={route.name === "thread" ? route.id : null} />
       <Toasts

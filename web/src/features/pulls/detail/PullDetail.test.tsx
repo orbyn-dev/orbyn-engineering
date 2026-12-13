@@ -574,6 +574,31 @@ describe("Request changes", () => {
   const send = () => card().getByRole("button", { name: /^(Request changes|Try again)$/ });
   const flushAll = () => act(async () => void (await vi.advanceTimersByTimeAsync(0)));
 
+  it.each([
+    ["another project", "q", "first", 142],
+    ["another repository", "p", "second", 142],
+    ["another pull", "p", "first", 143],
+  ] as const)("clears an unsent note when the same view shows %s, even at the same SHA", async (_, projectId, repoId, number) => {
+    vi.mocked(pullsApi.detail).mockImplementation(async (_project, selected) => detail({ number: selected, review_state: "review_required" }));
+    vi.mocked(pullsApi.details).mockImplementation(async ({ pulls }) => ({
+      details: [{ ...pulls[0], requested_reviewers: [{ name: "me", kind: "user" }], comment_count: 3 }], paused: [],
+    } as never));
+    const page = (project: string, repo: string, selected: number) => (
+      <PullRepoScope repoId={repo}><PullDetail layout="page" projectId={project} number={selected} /></PullRepoScope>
+    );
+    const view = render(page("p", "first", 142));
+    await flushAll();
+    await flushAll();
+    fireEvent.click(screen.getByRole("button", { name: "Request changes" }));
+    fireEvent.change(note(), { target: { value: "Keep this private" } });
+    view.rerender(page(projectId, repoId, number));
+    expect(screen.queryByDisplayValue("Keep this private")).toBeNull();
+    await flushAll();
+    await flushAll();
+    fireEvent.click(screen.getByRole("button", { name: "Request changes" }));
+    expect(note()).toHaveValue("");
+  });
+
   it("pr-review-open, pr-review-filled: opens a card under the merge row, and sends only once there is a note", async () => {
     vi.spyOn(pullsApi, "review").mockResolvedValue(undefined);
     await open();
@@ -583,7 +608,23 @@ describe("Request changes", () => {
     expect(send()).toBeEnabled();
     fireEvent.click(send());
     await flushAll();
-    expect(pullsApi.review).toHaveBeenCalledWith("p", 142, "request_changes", "Reject //evil.com");
+    expect(pullsApi.review).toHaveBeenCalledWith("p", 142, "request_changes", "Reject //evil.com", [], undefined, "abc");
+  });
+
+  it("keeps a stale review and requires confirmation of the new commit before a manual resend", async () => {
+    const review = vi.spyOn(pullsApi, "review").mockRejectedValueOnce(new ApiFailure("pull_head_changed", "changed", 409)).mockResolvedValue(undefined);
+    await open();
+    fireEvent.change(note(), { target: { value: "Keep this note" } });
+    vi.mocked(pullsApi.detail).mockResolvedValue({ ...detail({ review_state: "review_required" }), head_sha: "def" });
+    fireEvent.click(send());
+    await flushAll();
+    expect(note()).toHaveValue("Keep this note");
+    expect(send()).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "I reviewed def" }));
+    expect(review).toHaveBeenCalledTimes(1);
+    fireEvent.click(send());
+    await flushAll();
+    expect(review).toHaveBeenLastCalledWith("p", 142, "request_changes", "Keep this note", [], undefined, "def");
   });
 
   it("pr-review-busy: shows a spinner and Requesting… while it waits, with the note and Cancel locked", async () => {

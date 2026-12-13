@@ -20,7 +20,10 @@ pub async fn note_activity(
         .core
         .timings
         .span(&format!("{} {route}", request.method()));
-    if request.method() != axum::http::Method::GET
+    // This read uses a body to keep private search terms out of URLs.
+    let step_search = route == "/api/projects/{id}/session-plans/search";
+    if !step_search
+        && request.method() != axum::http::Method::GET
         && !matches!(
             request.uri().path(),
             "/api/settings/project-scopes" | "/api/settings/preferences/query"
@@ -33,7 +36,8 @@ pub async fn note_activity(
     // succeeded and without telling the windows: the one that wrote reads again, and a
     // change to the library itself announces itself. Settings, engines, usage and the like
     // cannot move a checkout.
-    let changes = request.method() != axum::http::Method::GET
+    let changes = !step_search
+        && request.method() != axum::http::Method::GET
         && moves_checkouts(request.method(), request.uri().path());
     let response = next.run(request).await;
     if changes {

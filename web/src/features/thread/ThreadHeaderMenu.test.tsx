@@ -10,7 +10,7 @@ import * as actions from "../workspace/sidebar/threadActions";
 import * as clipboard from "../../product/ui/copyText";
 import { ArchivedBanner } from "./ThreadStates";
 import { emptyLog } from "../../product/timeline/projection";
-import { familyOf, ThreadHeaderMenu } from "./ThreadHeaderMenu";
+import { familyOf, SessionButton, ThreadHeaderMenu } from "./ThreadHeaderMenu";
 import { useThreadLogs } from "../../product/state/threadLogs";
 import * as transcriptExport from "./transcriptFile/exportAction";
 
@@ -83,10 +83,10 @@ describe("the thread header menu", () => {
     await waitFor(() => expect(api.settings).toHaveBeenCalledOnce());
   });
 
-  it("thread-header-menu: starts with Settle and Snooze…, then a divider, then the existing items, and no other actions", async () => {
+  it("thread-header-menu: starts with Session, Settle and Snooze…, then a divider, then the existing items, and no other actions", async () => {
     const { menu } = await open(base);
     const names = within(menu).getAllByRole("menuitem").map((item) => item.textContent?.trim());
-    expect(names).toEqual(["Settle", "Snooze…", "Rename", "Copy folder path", "Export transcript", "Archive", "Delete thread"]);
+    expect(names).toEqual(["Session", "Settle", "Snooze…", "Rename", "Copy folder path", "Export transcript", "Archive", "Delete thread"]);
     for (const absent of ["Copy link", "Open in new window", "Pin", "Fork", "Move to worktree", "Open in terminal"]) {
       expect(within(menu).queryByRole("menuitem", { name: absent })).toBeNull();
     }
@@ -111,7 +111,7 @@ describe("the thread header menu", () => {
     const menu = await screen.findByRole("menu", { name: "Thread menu" });
     const names = within(menu).getAllByRole("menuitem").map((item) => item.textContent?.trim());
     expect(names).toEqual([
-      "Details", "Terminal", "Memory", "Settle", "Snooze…", "Rename", "Copy folder path", "Export transcript", "Archive", "Delete thread",
+      "Session", "Details", "Terminal", "Memory", "Settle", "Snooze…", "Rename", "Copy folder path", "Export transcript", "Archive", "Delete thread",
     ]);
     const settle = within(menu).getByRole("menuitem", { name: "Settle" });
     expect(settle.previousElementSibling?.tagName).toBe("HR");
@@ -269,4 +269,27 @@ describe("the archived banner", () => {
     render(<ArchivedBanner thread={base} />);
     expect(screen.getByRole("status")).not.toContainElement(screen.getByRole("button", { name: "Unarchive" }));
   });
+});
+
+it("eng2-session: the direct Session button reads only this thread’s plan and shows its cached evidence", async () => {
+  const user = userEvent.setup();
+  const thread = { ...base, id: "t-done", goal: { objective: "Check output", status: "active", tokens_used: null, token_budget: null, seconds_used: null } };
+  useWorkspace.setState({ threads: { "t-done": thread } });
+  const item = { key: "k", seq: 1, runId: null, ts: "" };
+  useThreadLogs.setState({ logs: {
+    "t-done": { ...emptyLog, items: [
+      { ...item, kind: "diff", files: [{ path: "invoice.csv", additions: 2, deletions: 0 }] },
+      { ...item, kind: "message", role: "user", text: "Read", done: true, attachments: [{ id: "a", name: "orders.csv", mime: "text/csv", size: 20 }] },
+    ] },
+    other: { ...emptyLog, items: [{ ...item, kind: "diff", files: [{ path: "other.csv", additions: 1, deletions: 0 }] }] },
+  } });
+  render(<SessionButton threadId={thread.id} />);
+  await user.click(screen.getByRole("button", { name: "Session" }));
+  const summary = await screen.findByLabelText("Session details");
+  expect(summary).toHaveTextContent("Goal · Check output · active");
+  expect(summary).toHaveTextContent("invoice.csv");
+  expect(summary).toHaveTextContent("orders.csv");
+  expect(summary).not.toHaveTextContent("other.csv");
+  expect(summary).not.toHaveTextContent("Bots");
+  expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual(["/api/threads/t-done/session-plan"]);
 });

@@ -506,7 +506,7 @@ function rewoundThrough(wire: WireThreadEvent): number | null {
  * The log keeps every event; only the projection leaves these out, so the result
  * is the same however the batches were split or ordered.
  */
-function withoutRewound(events: readonly WireThreadEvent[]): readonly WireThreadEvent[] {
+export function withoutRewound(events: readonly WireThreadEvent[]): readonly WireThreadEvent[] {
   const ranges: { after: number; before: number }[] = [];
   for (const wire of events) {
     const through = rewoundThrough(wire);
@@ -584,8 +584,13 @@ export function applyEvents(
   const projected = inOrder && !rewound
     ? fold(threadId, log, fresh, true, engineName)
     : fold(threadId, emptyLog, events, false, engineName);
+  const priorSkills = inOrder ? log.skillEvents : undefined;
+  const stamps = (priorSkills ? fresh : events).filter(({ event }) =>
+    event.type === "RUN_STARTED" || event.type === "RUN_FINISHED" || event.type === "RUN_ERROR" ||
+    (event.type === "CUSTOM" && (event.name === "skill.loaded" || event.name === "thread.rewound")));
   return {
     events,
+    skillEvents: !priorSkills ? stamps : stamps.length ? [...priorSkills, ...stamps] : priorSkills,
     seen,
     lastSeq: Math.max(log.lastSeq, fresh.at(-1)?.seq ?? 0),
     ...projected,

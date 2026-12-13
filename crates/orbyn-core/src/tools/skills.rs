@@ -346,12 +346,61 @@ impl SkillService {
         Ok(found)
     }
 
+    /// Record only bytes actually served through the authenticated MCP binding.
+    /// Native discovery and search have no such proof.
+    pub(super) async fn load_for_run(
+        &self,
+        scope: &crate::governance::approvals::RunScope,
+        name: &str,
+        file: Option<&str>,
+        allowed: &[String],
+    ) -> Result<String> {
+        if self.store.run(&scope.run_id)?.thread_id != scope.thread_id {
+            return Err(CoreError::RunClosed);
+        }
+        let before = self.workspace.identity().await.ok();
+        let (text, source) = self.read_skill(name, file, allowed)?;
+        let revision = match before {
+            Some((rev, false))
+                if source == "library"
+                    && self.workspace.identity().await.ok() == Some((rev.clone(), false))
+                    && matches!(rev.len(), 40 | 64)
+                    && rev.bytes().all(|b| b.is_ascii_hexdigit()) =>
+            {
+                Some(rev)
+            }
+            _ => None,
+        };
+        self.store.append_run_event(&scope.run_id, &orbyn_contracts::AgUiEvent::Custom {
+            name: "skill.loaded".into(),
+            value: json!({"skill_id": name, "source": source,
+                "digest": crate::util::sha256_hex(super::mcp::capped(&text).as_bytes()), "library_revision": revision}),
+        })?;
+        Ok(text)
+    }
+
+    /// Reads an allowed file without attributing it to an engine run.
+    pub fn load(&self, name: &str, file: Option<&str>, allowed: &[String]) -> Result<String> {
+        self.read_skill(name, file, allowed).map(|(text, _)| text)
+    }
+
     /// Reads a file of an allowed skill. The resolved path must stay inside that
     /// skill's folder, so neither `..` nor a symlink can reach anything else. A name the
     /// shared library holds is read from the library; a local skill is only read when the
     /// library does not hold that name.
-    pub fn load(&self, name: &str, file: Option<&str>, allowed: &[String]) -> Result<String> {
-        if !allowed.iter().any(|skill| skill == name) {
+    fn read_skill(
+        &self,
+        name: &str,
+        file: Option<&str>,
+        allowed: &[String],
+    ) -> Result<(String, &'static str)> {
+        if !allowed.iter().any(|skill| skill == name)
+            || name.is_empty()
+            || name == "."
+            || name == ".."
+            || name.contains(['/', '\\', ':'])
+            || name.chars().any(char::is_control)
+        {
             return Err(CoreError::NotFound(format!("skill {name}")));
         }
         let relative = Path::new(file.unwrap_or("SKILL.md"));
@@ -363,7 +412,7 @@ impl SkillService {
         }
         let library_holds = self.catalog()?.iter().any(|skill| skill.name == name);
         if !library_holds && self.local.contains(name) {
-            return self.local.read(name, file);
+            return self.local.read(name, file).map(|text| (text, "device"));
         }
         let root = canonicalize(&self.workspace.root()?.join("skills").join(name))
             .map_err(|_| CoreError::NotFound(format!("skill {name}")))?;
@@ -372,7 +421,7 @@ impl SkillService {
         if !path.starts_with(&root) {
             return Err(CoreError::NotFound("skill file".into()));
         }
-        Ok(std::fs::read_to_string(path)?)
+        Ok((std::fs::read_to_string(path)?, "library"))
     }
 }
 

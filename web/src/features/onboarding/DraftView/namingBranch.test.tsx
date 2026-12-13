@@ -26,7 +26,7 @@ const engine = {
 let mock: MockApi;
 
 const setCheckout = (worktree: string | null) =>
-  vi.mocked(useDraftCheckout).mockReturnValue({ worktree, setWorktree: () => undefined, loading: false, error: null });
+  vi.mocked(useDraftCheckout).mockReturnValue({ worktree, reload: () => undefined, setWorktree: () => undefined, loading: false, error: null });
 const setNamingMode = (mode: string) => mock.handle("PUT", "/api/preferences", { values: { branch_naming_mode: mode } });
 const reads = () => wire().filter((call) => call.path.startsWith("/api/preferences"));
 const line = () => screen.queryByText("Naming the branch…");

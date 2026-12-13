@@ -392,6 +392,12 @@ impl Core {
             self.stop_background_daily(task, &why, judged);
             return;
         }
+        // A new attempt would lose its plan constraints. Hold before the loop
+        // guard can advance the task or enqueue a replacement worker turn.
+        if let Err(error) = self.store.require_unbound_crew_retry(&task.id) {
+            self.crew_needs_person(&task.id, &error.public_message(), true);
+            return;
+        }
         let (moved, next) = match self.store.fail_crew_verification(&task.id, fingerprint) {
             Ok(done) => done,
             Err(error) => {

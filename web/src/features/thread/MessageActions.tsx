@@ -1,5 +1,6 @@
 import { Check, Copy, GitBranch, Pencil, Quote, Undo2 } from "lucide-react";
 import { createContext, useContext, useState } from "react";
+import { SavedMessageActions } from "./PlanCorrectionAction";
 import { api } from "./api";
 import { toFailure } from "../../lib/useAsync";
 import { navigate, parseRoute } from "../../product/state/route";
@@ -20,7 +21,7 @@ const openThread = () => {
 };
 
 /** Hover actions on a message: copy, and rewind or fork at its run. */
-export function MessageActions({ text, runId, role }: { text: string; runId: string | null; role: "user" | "assistant" }) {
+export function MessageActions({ text, runId, role, done }: { done?: boolean; text: string; runId: string | null; role: "user" | "assistant" }) {
   const [copied, setCopied] = useState(false);
   const [rewinding, setRewinding] = useState(false);
   const [restoreFiles, setRestoreFiles] = useState(false);
@@ -93,6 +94,8 @@ export function MessageActions({ text, runId, role }: { text: string; runId: str
           <Undo2 size={14} aria-hidden />
         </IconButton>
       ) : null}
+      {done && scoped === null && text.trim() &&
+        <SavedMessageActions text={text} role={role} />}
       {restoring && threadId && runId ? <RestoreFilesDialog threadId={threadId} runId={runId} onClose={() => setRestoring(false)} /> : null}
       {rewinding ? (
         <ConfirmDialog

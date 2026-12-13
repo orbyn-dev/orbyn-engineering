@@ -37,6 +37,7 @@ import {
 } from "../../product/timeline/timeline";
 import { CompactionDivider, compactionActivityProps } from "./CompactionDivider";
 import { useThreadLogs } from "../../product/state/threadLogs";
+import { traceTool } from "../../product/timeline/toolTrace";
 import { turnOutcomeText, workSegments } from "./toolCalls";
 import { PlanRow } from "./trail/PlanRow";
 import { TrailRun, trailKeys } from "./trail/ToolTrail";
@@ -67,18 +68,19 @@ function SteerMark({ state }: { state: NonNullable<MessageItem["steer"]> }) {
 function Message({ item, live }: { item: MessageItem; live: boolean }) {
   if (item.role === "user") {
     return (
-      <div className="msg-user" data-minimap={item.key}>
+      <div className="msg-user" data-minimap={item.key} data-message-key={item.key}>
         <span className="sr-only">You said:</span>
         <p className="msg-bubble">{item.text}</p>
         <SentFiles attachments={item.attachments} text={item.text} />
         {item.steer ? <SteerMark state={item.steer} /> : null}
-        <MessageActions text={item.text} runId={item.runId} role="user" />
+        <MessageActions text={item.text} runId={item.runId} role="user"
+          done={item.done && (!item.steer || item.steer === "delivered")} />
       </div>
     );
   }
   const plan = item.done ? proposedPlanIn(item.text) : null;
   return (
-    <div className="msg-assistant">
+    <div className="msg-assistant" data-message-key={item.key}>
       {plan ? (
         <>
           {textAroundPlan(item.text) ? <Markdown text={textAroundPlan(item.text)} /> : null}
@@ -88,7 +90,7 @@ function Message({ item, live }: { item: MessageItem; live: boolean }) {
         <Markdown text={item.text} />
       )}
       {item.done ? (
-        <MessageActions text={item.text} runId={item.runId} role="assistant" />
+        <MessageActions text={item.text} runId={item.runId} role="assistant" done={item.role === "assistant" && item.done} />
       ) : live ? (
         <div className="msg-streaming" aria-hidden><span className="caret" /></div>
       ) : null}
@@ -409,10 +411,15 @@ export function WorkGroupView({ group, live }: { group: WorkGroup; live: boolean
 /** The running turn's header, with a rule beneath it. */
 function Working({ row, tools }: { row: WorkingRow; tools: ToolItem[] }) {
   const now = useNow(true);
+  const tool = tools.length === 1 ? tools[0] : null;
+  const action = tool ? {
+    command: "Running a command", edit: "Editing files", read: "Reading files", web: "Searching the web",
+    "code-search": "Searching code", browser: "Using the browser", other: "Running a tool",
+  }[traceTool(tool).action] : null;
   return (
     <div className="work">
       <p className="work-summary" role="status">
-        Working for {elapsed(row.since, now)}
+        Working for {elapsed(row.since, now)}{action ? ` · ${action}` : null}
       </p>
       <hr />
       {tools.length > 1 ? <RunningStack tools={tools} /> : null}
@@ -554,7 +561,12 @@ function ItemView({ item, live }: { item: Exclude<TimelineEntry, WorkGroup | Tur
     case "approval":
       return <ApprovalEntry item={item} />;
     case "plan":
-      return <PlanRow item={item} live={live} />;
+      return (
+        <>
+          {item.elapsedLabel ? <div className="work"><p className="work-summary">{item.elapsedLabel}</p></div> : null}
+          <PlanRow item={item} live={live && item.turnLive !== false} />
+        </>
+      );
     case "diff":
       return <DiffSummary item={item} />;
     case "notice":

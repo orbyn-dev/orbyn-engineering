@@ -34,8 +34,9 @@ const PAGES = [
 ] as const;
 
 async function openCrew(page: Page, route: string, scenario: string) {
-  await page.goto(`/__mock/scenario/${scenario}`, { waitUntil: "domcontentloaded" });
-  await page.goto(`/${route}`, { waitUntil: "domcontentloaded" });
+  // Enter the intended deep link on first boot, before the root route can restore another page.
+  const to = encodeURIComponent(`/${route}`);
+  await page.goto(`/__mock/scenario/${scenario}?to=${to}`, { waitUntil: "domcontentloaded" });
 }
 
 /** The page's own frame, and the boxes the three rules decide, as the browser painted them. */

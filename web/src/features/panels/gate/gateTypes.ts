@@ -1,3 +1,5 @@
+import type { ThreadGateEvidence } from "../../../generated/ThreadGateEvidence";
+
 /** Progress step inside a running review/task gate (`x-gate-running`). */
 export type GateStepStatus = "done" | "running" | "pending";
 
@@ -33,6 +35,7 @@ export interface GatePassedCheck {
 }
 
 export type ThreadGateState =
+  | { kind: "evidence"; runId: string; evidence: ThreadGateEvidence; unavailable?: boolean }
   | {
       kind: "running";
       title: string;
@@ -101,7 +104,7 @@ export interface GateHistorySummary {
 }
 
 export interface ThreadGateApi {
-  read(threadId: string, signal?: AbortSignal): Promise<ThreadGateState | null>;
+  read(threadId: string, signal?: AbortSignal, runId?: string): Promise<ThreadGateState | null>;
   readHistory?(signal?: AbortSignal): Promise<GateHistorySummary | null>;
   cancel?(threadId: string): Promise<void>;
   retry?(threadId: string): Promise<void>;

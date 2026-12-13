@@ -1,5 +1,5 @@
 import { usePullChecks, withCurrentChecks } from "./usePullChecks";
-import { allows, hostLink, hostName, PullHost, reviewHead, scopedHost } from "./pullHost";
+import { allows, canRequestChanges, hostLink, hostName, PullHost, reviewHead, scopedHost } from "./pullHost";
 import { ProviderNotice } from "./ProviderNotice";
 import { Ellipsis, EllipsisVertical, ExternalLink, GitMerge, MessageSquare, Pencil, X } from "lucide-react";
 import "../pulls.css";
@@ -19,6 +19,7 @@ import { ConfirmDialog } from "../../../ui/Dialog";
 import { Menu } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
 import { ProofFromCrewCard, RunTab } from "../../crew";
+import { usePullReview } from "./usePullReview";
 import { PullCode } from "./PullCode";
 import { PullConversation } from "./PullConversation";
 import { PullGuide } from "./PullGuide";
@@ -46,14 +47,13 @@ import { BaseBranch, PAGE_LABELS, pullDetailError, pullDetailLoading, PullPageHe
 
 
 /** One pull request: Summary, Guide, Timeline and Code, with merge and review. */
-export function PullDetail({
-  projectId,
-  number,
-  layout = "panel",
-  initialTab,
-  onClose,
-  onOpen,
-}: {
+export function PullDetail(props: PullDetailProps) {
+  const repoId = usePullRepo();
+  // A reused side panel must never carry drafts, approvals or pending reads to a different pull.
+  return <PullDetailView key={JSON.stringify([props.projectId, repoId, props.number])} {...props} />;
+}
+
+interface PullDetailProps {
   projectId: string;
   number: number;
   /** A page of its own, or the compact view inside a thread's side panel. */
@@ -64,7 +64,9 @@ export function PullDetail({
   onClose?(): void;
   /** Moves to another pull request in the same stack. */
   onOpen?(number: number): void;
-}) {
+}
+
+function PullDetailView({ projectId, number, layout = "panel", initialTab, onClose, onOpen }: PullDetailProps) {
   const changed = pullChanged(projectId, number);
   const repoId = usePullRepo(), api = pullsIn(repoId);
   const detail = useAsync(`pull:${projectId}${repoPart(repoId)}:${number}`, (signal, how) => api.detail(projectId, number, signal, how.background ? undefined : { priority: "foreground" }, how.force), { keep: true, refreshOn: changed });
@@ -82,11 +84,6 @@ export function PullDetail({
   const repoName = usePullRepoName(projectId, repoId, page);
   const connection = useConnectionKind();
   const projects = useVisibleProjects();
-  /** The review card is open, and what was sent once it was. */
-  const [reviewing, setReviewing] = useState(false);
-  const [requested, setRequested] = useState<string | null>(null);
-  /** What was typed in the review card, kept for the visit if the card is closed and opened again. */
-  const [reviewNote, setReviewNote] = useState("");
   const [confirm, setConfirm] = useState<"close" | "delete_branch" | null>(null);
   // The merge menu and the merge dialog offer the same two options: one state, for this pull request.
   const { auto: savedAuto, setAuto, deleteBranch: deleteAfter, setDeleteBranch: setDeleteAfter } = useMergeOptions(projectId, number);
@@ -118,6 +115,11 @@ export function PullDetail({
     if (tab === "timeline") setActivityWanted(true);
   }, [tab]);
   const activity = useTimelineEvents(projectId, number, activityWanted);
+  const { review, reviewNotice, reviewing, setReviewing, requested, card } = usePullReview(
+    detail.data, detail.reloadNow, page ? [checkList.reloadNow, fileList.reloadNow] : [],
+    () => { void detail.reload(); void extras.reloadNow(); },
+    () => activityWanted ? void activity.reloadNow() : setActivityWanted(true),
+  );
   const setPageLabel = usePageLabel((state) => state.set);
   const shownTitle = detail.status === "ready" ? detail.data.pull.title : null;
   useEffect(() => {
@@ -151,7 +153,7 @@ export function PullDetail({
   const gate = waitingForChecks ? { enabled: false, hint: checkList.error ? "Check the pull request before merging." : "Loading checks…" }
     : mergeGate(pull, mergeable, { offline, auto, forge: forgeLabel });
   const open = pull.state === "open";
-  const run = async (work: Promise<unknown>, done: string) => {
+  const run = async (work: Promise<unknown>, done: string, onFailure?: (failure: unknown) => boolean) => {
     try {
       await work;
       pushToast(done);
@@ -164,6 +166,7 @@ export function PullDetail({
         void checkList.reload();
       }
     } catch (failure) {
+      if (onFailure?.(failure)) return;
       pushToast(`Couldn't do that. ${toFailure(failure).message}`);
     }
   };
@@ -239,7 +242,7 @@ export function PullDetail({
     ) : tab === "timeline" ? (
       <Timeline projectId={projectId} number={number} />
     ) : (
-      <PullCode projectId={projectId} number={number} headBranch={pull.head} head={head} expected={files} onReviewed={detail.reload} onStale={detail.reloadNow} />
+      <PullCode review={review} projectId={projectId} number={number} headBranch={pull.head} head={head} expected={files} onReviewed={detail.reload} onStale={detail.reloadNow} />
     );
   const dialogs = (
     <>
@@ -318,6 +321,7 @@ export function PullDetail({
             ) : null}
           </span>
         </header>
+        {reviewNotice}
         <Stack projectId={projectId} number={number} onOpen={onOpen} />
         <div className="pull-tabs segment" role="tablist" aria-label="Pull request" onKeyDown={(event) => tabKeys(event, (at) => setTab(order[at] ?? "summary"))}>
           {tabs}
@@ -328,7 +332,7 @@ export function PullDetail({
               {description}
               {people}
               <Checks shared={scoped ? checkList : undefined} projectId={projectId} number={number} pull={pull} />
-              <PullConversation projectId={projectId} number={number} />
+              <PullConversation review={review} projectId={projectId} number={number} />
             </>
           ) : (
             other
@@ -377,8 +381,9 @@ export function PullDetail({
   // The person's own latest review asked for changes, now or in this session.
   const mineAsked = requested !== null || mine?.viewer_review_state === "changes_requested";
   const askedHint = requestedByMeHint(gate.hint, mineAsked) ?? mergeHint;
-  const submitReview = (event: "approve" | "request_changes") =>
-    run(pullsIn(repoId, reviewHead(current)).review(projectId, number, event, ""), event === "approve" ? "Approved" : "Changes requested");
+  const submitReview = () => {
+    if (review.head && allows(current, "review")) void run(api.review(projectId, number, "approve", "", [], undefined, review.head), "Approved", review.reject);
+  };
   const forgeLink = link && (
     <a className="btn btn-secondary btn-small pull-forge" href={link} target="_blank" rel="noreferrer" aria-disabled={offline || undefined} tabIndex={offline ? -1 : undefined} onClick={(event) => offline && event.preventDefault()}>
       Open on {forge === "The host" ? "the forge" : forge}
@@ -462,13 +467,14 @@ export function PullDetail({
           actions={{
             reopen: () => void act("reopen", "Reopened"),
             ready: () => void update({ draft: false }, "Ready for review"),
-            approve: () => void submitReview("approve"),
+            approve: review.head ? submitReview : undefined,
             requestChanges: () => setReviewing(true),
             deleteBranch: () => setConfirm("delete_branch"),
             fix: (check) => void fixCheckInThread({ projectId, repoId, number, pullTitle: pull.title, check, engines, refreshAll, pushToast }),
           }}
         />
       )}
+      {reviewNotice}
       <Stack projectId={projectId} number={number} onOpen={onOpen} />
       <div className="pull-page-tabs" role="tablist" aria-label="Pull request" onKeyDown={(event) => tabKeys(event, (at) => setTab(pageOrder[at] ?? "summary"))}>
         {pageTabs}
@@ -480,10 +486,10 @@ export function PullDetail({
               {tab === "guide" ? (
                 <PullGuide projectId={projectId} number={number} headSha={current.head_sha} />
               ) : tab === "code" ? (
-                <PullCode projectId={projectId} number={number} headBranch={pull.head} head={head} expected={files} shared={fileList} onReviewed={detail.reload} onStale={detail.reloadNow} />
+                <PullCode review={review} projectId={projectId} number={number} headBranch={pull.head} head={head} expected={files} shared={fileList} onReviewed={detail.reload} onStale={detail.reloadNow} />
               ) : tab === "timeline" ? (
                 <>
-                  <PullConversation projectId={projectId} number={number} />
+                  <PullConversation review={review} projectId={projectId} number={number} />
                   <TimelineList events={activity as TimelineRead} />
                 </>
               ) : tab === "run" && runTask !== null ? (
@@ -564,30 +570,15 @@ export function PullDetail({
           hidden={!canMerge || pull.state === "merged"}
           dim={reviewing}
         />
-        {reviewing ? (
+        {reviewing && canRequestChanges(current) ? (
           <RequestChangesCard
+            review={review}
             projectId={projectId}
             number={number}
             own={own}
             ownKnown={forges.status === "ready"}
-            note={reviewNote}
-            onNote={setReviewNote}
             forge={forgeLabel}
-            onCancel={() => setReviewing(false)}
-            onDone={(note) => {
-              setReviewing(false);
-              setReviewNote("");
-              setRequested(note);
-              void detail.reload();
-              void extras.reloadNow();
-              // The review is an entry of the conversation: the tab counts it once the activity is read again.
-              if (activityWanted) void activity.reloadNow();
-              else setActivityWanted(true);
-            }}
-            onUnknown={() => {
-              void detail.reload();
-              void extras.reloadNow();
-            }}
+            {...card}
           />
         ) : null}
         {people}

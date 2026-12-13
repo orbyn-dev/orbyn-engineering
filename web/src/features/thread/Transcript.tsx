@@ -7,11 +7,14 @@ import { useSteerMarks, withSteerMarks } from "../../product/state/steerMarks";
 import { Button } from "../../ui/controls";
 import { Empty, ErrorState, Loading } from "../../product/ui/states";
 import { TimelineRow } from "./items";
+import { PlanCorrectionProvider } from "./PlanCorrectionAction";
+import { TurnSkills, useTurnSkills } from "./TurnSkills";
 import { TimelineThread } from "./timelineThread";
 import { Minimap, type MinimapItem } from "./Minimap";
 import type { MessageItem, ThreadItem } from "../../product/timeline/types";
 import { rowOfItems, rowWhere } from "./threadSearch";
-import { arrangeTimeline, entryForMessage, entryIndexOf, firstUnread, runningTools, type TimelineEntry } from "../../product/timeline/timeline";
+import { liveRunTools } from "../../product/timeline/liveRunTools";
+import { arrangeTimeline, entryForMessage, entryIndexOf, firstUnread, type TimelineEntry } from "../../product/timeline/timeline";
 import { registerTranscript } from "./transcriptRegistry";
 import { registerTimelineScroll, runIdOf } from "../codemode";
 import { OpenStateScope } from "../../ui/openState";
@@ -156,13 +159,16 @@ export function Transcript({
     () => arrangeTimeline(items, log?.runs ?? NO_RUNS, activeRunId ?? null),
     [items, log?.runs, activeRunId],
   );
+  const skillsByRow = useTurnSkills(threadId, stream?.status === "failed" ? undefined : log?.skillEvents ?? log?.events, entries);
   const firstToolEntryKey = useMemo(() => {
     if (!engine || !isUnmanaged(engine)) return null;
     // Terminal runs emit their own `unmanaged` notice item; never draw a duplicate note.
     if (items.some((item) => item.kind === "notice" && item.key.endsWith(":unmanaged"))) return null;
     return entries.find((entry) => entryHasTool(entry))?.key ?? null;
   }, [engine, items, entries]);
-  const tools = useMemo(() => (active ? runningTools(items) : []), [items, active]);
+  const run = thread?.id === threadId ? thread.active_run : null;
+  const tools = useMemo(() => active && run?.id === activeRunId ? liveRunTools(log, run, threadId) : [],
+    [active, activeRunId, log, run, threadId]);
   const turnPrompts = useMemo(() => cachedTurnPrompts(items), [items]);
 
   const [arrivedAt] = useState(() => new Date().toISOString());
@@ -329,6 +335,7 @@ export function Transcript({
             </Empty>
           ) : (
             <TimelineThread value={threadId}>
+              <PlanCorrectionProvider>
               <OpenStateScope value={threadId}>
               {win.segments.map((segment) => {
                 if (segment.kind === "gap") {
@@ -336,6 +343,7 @@ export function Transcript({
                   return <div key={`gap:${entries[segment.from]!.key}`} aria-hidden style={{ height: segment.height, flex: "none" }} />;
                 }
                 const entry = entries[segment.index]!;
+                const skills = skillsByRow.get(entry.key);
                 return (
                   <Fragment key={entry.key}>
                     {segment.index === newAt ? (
@@ -344,13 +352,16 @@ export function Transcript({
                       </p>
                     ) : null}
                     <div ref={win.rowRef} className={`item item-${entry.kind}`} data-entry={entry.key}>
+                      {skills?.before && <TurnSkills threadId={threadId} {...skills} />}
                       <Row entry={entry} live={active} tools={tools} />
+                      {skills && !skills.before && <TurnSkills threadId={threadId} {...skills} />}
                       {entry.key === firstToolEntryKey && engine ? <UnmanagedFirstAction engine={engine} /> : null}
                     </div>
                   </Fragment>
                 );
               })}
               </OpenStateScope>
+              </PlanCorrectionProvider>
             </TimelineThread>
           )}
           {footer}

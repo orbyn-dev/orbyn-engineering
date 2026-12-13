@@ -1,0 +1,38 @@
+.session-follow-title {
+  display: contents;
+}
+.session-follow-title[data-follow] {
+  display: grid;
+  min-width: 0;
+  flex: 1 1 auto;
+  grid-template-columns: minmax(0, 1fr);
+}
+.session-follow {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  width: fit-content;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-muted);
+  font-size: var(--text-caption);
+  line-height: 18px;
+  text-align: start;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+button.session-follow:is(:hover, :focus-visible) {
+  color: var(--color-text);
+  text-decoration: underline;
+  outline-offset: -1px;
+}
+.session-follow-menu small {
+  display: block;
+  font-size: var(--text-caption);
+  color: var(--color-muted);
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

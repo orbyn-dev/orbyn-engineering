@@ -21,11 +21,13 @@ import { TerminalSearch } from "./TerminalSearch";
 import { controlsOf, terminalKey, watchTerminal } from "./terminalControls";
 import { captureFocusReturn } from "../../../ui/focusReturn";
 import { addTerminalChip } from "./terminalChip";
+import { formatTerminalCwd } from "./terminalCwd";
 import type { ProjectScript } from "../../../generated/ProjectScript";
 import { runProjectAction } from "../../../product/composer/runProjectAction";
 import { ProjectActionIcon } from "../../../product/ui/ProjectActionIcon";
 
 export { TerminalBar, runningCount } from "./TerminalBar";
+export { formatTerminalCwd } from "./terminalCwd";
 
 const MAIN = "main";
 /** Panes one tab holds; each is a shell of its own. */
@@ -454,17 +456,26 @@ export function TerminalDrawerBody({
           {shown ? (
             shown.map((terminal) => (
               <div key={`${terminal.id}:${terminal.created_at}`} className="term-view">
-                {shown.length > 1 ? (
-                  <div className="term-view-title">
-                    {terminal.alive && terminal.script ? <i className="spin" aria-label="Working" /> : null}
-                    <span>{terminal.id === MAIN ? "Terminal" : terminal.title}</span>
-                    {terminal.id === MAIN ? null : (
-                      <IconButton className="term-view-close" label={`Close pane ${terminal.title}`} onClick={() => end(terminal)}>
-                        <X size={11} aria-hidden />
-                      </IconButton>
-                    )}
-                  </div>
-                ) : null}
+                {shown.length > 1 ? (() => {
+                  const title = terminal.id === MAIN ? "Terminal" : terminal.title;
+                  const cwdLabel = formatTerminalCwd(terminal.cwd);
+                  return (
+                    <div className="term-view-title">
+                      {terminal.alive && terminal.script ? <i className="spin" aria-label="Working" /> : null}
+                      <span className="term-view-name" title={title}>{title}</span>
+                      {cwdLabel ? (
+                        <span className="term-view-cwd" title={terminal.cwd}>
+                          {cwdLabel}
+                        </span>
+                      ) : null}
+                      {terminal.id === MAIN ? null : (
+                        <IconButton className="term-view-close" label={`Close pane ${terminal.title}`} onClick={() => end(terminal)}>
+                          <X size={11} aria-hidden />
+                        </IconButton>
+                      )}
+                    </div>
+                  );
+                })() : null}
                 {/* Reads the service's blocks (docs/command-blocks.md); a shell that emits no marks leaves the terminal alone. A click writes a line into the shell, never a newline. */}
                 <CommandBlocks
                   threadId={threadId}

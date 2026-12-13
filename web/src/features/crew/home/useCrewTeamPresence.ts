@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Thread } from "../../../api/types";
+import type { CrewGoal } from "../../../generated/CrewGoal";
 import type { CrewBotRole } from "../../../generated/CrewBotRole";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import { useConnection, useConnectionKind } from "../../../product/state/connection";
@@ -184,8 +185,9 @@ function candidateThreads(threadsMap: Readonly<Record<string, Thread>>, projectI
 }
 
 /** A missing channel belongs to that thread. Keep reading the other candidates. */
-async function readPresenceBots(threads: readonly Thread[], signal: AbortSignal) {
+export async function readPresenceBots(threads: readonly Thread[], signal: AbortSignal) {
   const bots: BotRead = {};
+  const goals: Record<string, CrewGoal> = {};
   const unavailable = new Set<string>();
   let cursor = 0;
   const worker = async () => {
@@ -193,12 +195,16 @@ async function readPresenceBots(threads: readonly Thread[], signal: AbortSignal)
       const thread = threads[cursor++]!;
       const result = await readCrewThreadBotsSafe(thread.id, signal);
       if (signal.aborted) return;
-      if (result.status === "ok") bots[thread.id] = result.data.bots;
-      else if (result.status === "unavailable") unavailable.add(thread.id);
+      if (result.status === "ok" && result.data.thread_id === thread.id) {
+        const matching = result.data.bots.filter((bot) => bot.thread_id === thread.id);
+        bots[thread.id] = matching;
+        if (result.data.goal) goals[thread.id] = result.data.goal;
+        if (matching.length !== result.data.bots.length) unavailable.add(thread.id);
+      } else if (result.status !== "not_found") unavailable.add(thread.id);
     }
   };
   await Promise.all(Array.from({ length: Math.min(PRESENCE_READ_CONCURRENCY, threads.length) }, worker));
-  return { bots, unavailable };
+  return { bots, goals, unavailable };
 }
 
 type BotRead = Record<string, DelegatedBotSummary[]>;

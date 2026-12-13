@@ -351,6 +351,13 @@ minutes}, engine?}`
 **Result** (back to the lead): `{state: passed|failed|stopped|cancelled|needs_person, summary, branch, commit,
 checks[], attempts, usage, route}`
 
+For a step handed off from a session plan, open **Session → Crew handoffs** to see which revision the
+worker accepted and when. Only the assigned formal worker can call `crew_accept_step` with no arguments.
+The service checks the worker’s running assignment and the current step in the trusted project. It records
+the first acceptance time in the audit log. Starting an engine alone leaves **Worker acceptance unconfirmed**.
+Acceptance applies only to the displayed revision. It grants no permissions and leaves verification and
+checklist progress unchanged.
+
 Workers report through a `crew_report` tool. The verifier runs after every report. If a check fails, the worker
 retries with the reason. The same failure twice means one change of approach, and then the run stops.
 
@@ -2494,7 +2501,9 @@ The [Team overview](../web/src/features/crew/home/TeamOverview.tsx) lists pendin
 
 The [presence reader](../web/src/features/crew/home/useCrewTeamPresence.ts) compares consecutive visible, connected samples for the same bot and worker. It resets its baseline after reconnecting, changing projects or returning to the window. A tracked task entering work or a wait gets one expression. A task observed executing or compacting must settle with an explicit **Done** and no error before its face can smile. Waiting holds a static upward gaze. A failure interrupts any reaction. Small 16 and 24 px faces stay still, and offscreen loops pause.
 
-Open `#/preview/crew/bot-faces` and choose **Replay reactions** to compare sample expressions. The paired handoff appears only in this preview. Neither the Team snapshot nor the thread channel supplies a paired sender and recipient event. Two bots changing state together is insufficient evidence for that reaction.
+In a thread’s **Active bots** strip, a Task Lead can glance across and the helper can nod once when a direct delegation enters the helper’s queue. Read the status label to see whether work has started. The gesture never marks a step accepted or complete. Both bots must be visible and unambiguous in that thread. Waiting and failure states take priority. Reduced motion, disabled animations and reconnect snapshots suppress the pair. Team cards aggregate roles, so they do not infer handoffs from status changes.
+
+Open `#/preview/crew/bot-faces` and choose **Replay reactions** to see sample expressions without dispatching work.
 
 ### Nested left sidebar and gate redirect (`#3071`, `#3074`)
 

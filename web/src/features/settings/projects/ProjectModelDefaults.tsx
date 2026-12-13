@@ -15,6 +15,7 @@ import { PreferenceGroups } from "../rows/PreferenceRows";
 import { PreferenceInheritance } from "../rows/PreferenceInheritance";
 import { useSettingsScope } from "../rows/SettingsScopeContext";
 import { LABEL_TEXT } from "../providers/providerLabels";
+import { ModelResetReview } from "./ModelResetReview";
 import { MODEL_DEFAULT_KEYS, modelDefaultChange, type DefaultModelChoice } from "./modelDefaultChange";
 
 type Edit = DefaultModelChoice | "inherit" | { reset: string[] };
@@ -27,8 +28,9 @@ function ModelDefaults({ query, disabled }: { query: ProjectScopesQuery; disable
   const scope = useSettingsScope();
   const engines = useWorkspace((state) => state.engines.data) ?? [];
   const modelsByEngine = useModelStore((state) => state.byEngine);
-  const result = useAsync("project-model-defaults", (signal) => queryPreferences({ scope: query, keys: MODEL_DEFAULT_KEYS }, signal), { keep: true });
+  const result = useAsync(`project-model-defaults:${JSON.stringify(query)}`, (signal) => queryPreferences({ scope: query, keys: MODEL_DEFAULT_KEYS }, signal), { keep: true });
   const [draft, setDraft] = useState<Edit | null>(null);
+  const [review, setReview] = useState<"inherit" | { reset: string[] } | null>(null);
   const [saving, setSaving] = useState(false);
   const [conflict, setConflict] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -90,7 +92,7 @@ function ModelDefaults({ query, disabled }: { query: ProjectScopesQuery; disable
   const inheritance = (row: NonNullable<(typeof rows)[number]>, title: string) => <PreferenceInheritance key={row.key}
     row={{ key: row.key, title }} view={row.members[0]?.view ?? row.environment} global={row.environment} members={row.members}
     mixed={row.mixed} overrides={all ? row.overrides : []} disabled={blocked}
-    onResetOverrides={(ids) => { void commit({ reset: ids }); }}
+    onResetOverrides={(ids) => setReview({ reset: ids })}
     onOpenOverride={(id) => {
       const group = data.catalog.groups.find((entry) => entry.members.some((member) => member.project_id === id));
       if (group) scope?.select({ kind: "checkout", group_key: group.key, project_id: id });
@@ -101,13 +103,18 @@ function ModelDefaults({ query, disabled }: { query: ProjectScopesQuery; disable
   const primaryTuningInheritance = !hasOwnOverride(effortRow) && hasOwnOverride(optionsRow) ? optionsRow : effortRow;
   const overrides = [...new Set(rows.flatMap((row) => row?.overrides.map((entry) => entry.project_id) ?? []))];
   const hasOverride = rows.some((row) => row?.members.some((member) => member.view.source === "project"));
+  const affected = review === "inherit" ? [...new Set(rows.flatMap((row) =>
+    row?.members.flatMap(({ project_id, view }) => project_id && view.source === "project" ? [project_id] : []) ?? []))]
+    : review?.reset ?? [];
   return <SettingGroup>
+    {review && <ModelResetReview result={data} ids={affected} disabled={blocked || !affected.length}
+      onCancel={() => setReview(null)} onConfirm={() => { setReview(null); void commit(review); }} />}
     <SettingRow title="Default model" description={all ? "Default model for new threads. Projects can override it." : "Overrides General"} actions={
       <div className="setting-inheritance-actions">
         {inheritance(primaryModelInheritance, "Default model")}
-        {!all && hasOverride ? <Button small tone="quiet" disabled={blocked} onClick={() => { void commit("inherit"); }}>Inherit</Button> : null}
+        {!all && hasOverride ? <Button small tone="quiet" disabled={blocked} onClick={() => setReview("inherit")}>Inherit</Button> : null}
         {all && overrides.length > 0 ? <Button small tone="quiet" disabled={blocked}
-          onClick={() => { void commit({ reset: overrides }); }}>Reset all</Button> : null}
+          onClick={() => setReview({ reset: overrides })}>Reset all</Button> : null}
       </div>
     }>
       <fieldset className="preference-control" disabled={blocked} aria-busy={saving || undefined}>
@@ -132,7 +139,10 @@ function ModelDefaults({ query, disabled }: { query: ProjectScopesQuery; disable
       <Button small disabled={saving || result.refreshing} onClick={() => {
         void result.reload().then(() => { if (mounted.current) setConflict(false); });
       }}>Reload</Button>
-      {draft ? <Button small disabled={blocked} onClick={() => { void commit(draft); }}>Retry</Button> : null}
+      {draft ? <Button small disabled={blocked} onClick={() => {
+        if (draft === "inherit" || "reset" in draft) setReview(draft);
+        else void commit(draft);
+      }}>Retry</Button> : null}
     </div> : null}
   </SettingGroup>;
 }
