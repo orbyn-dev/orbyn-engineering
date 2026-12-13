@@ -148,3 +148,168 @@ it("previews the assigned check and excludes private evidence from the Crew dial
   expect(JSON.stringify(wireWrites())).not.toContain("Private workstation");
   expect(wireWrites()[0]?.body).toMatchObject({ plan_step: { revision: 2, step_id: "three" } });
 });
+
+it("reviews successive revisions with the original Crew draft and dispatches only on explicit confirmation", async () => {
+  const { user, dialog } = await preview();
+  const goal = "  Verify date columns  ";
+  const brief = "Read the sample CSV.\n  Report both dates and preserve quoting.  ";
+  for (const [label, text] of [["Goal", goal], ["Brief", brief]] as const) {
+    const field = dialog.getByLabelText(label);
+    await user.clear(field);
+    await user.click(field);
+    await user.paste(text);
+  }
+  const start = () => screen.getByRole("button", { name: "Start crew" });
+  const sent = (revision: number) => ({
+    method: "POST", path: "/api/crew/tasks",
+    body: {
+      project: "p-app", goal: goal.trim(), brief: brief.trim(),
+      plan_step: { source_thread_id: "t-done", plan_id: saved.plan!.id, revision, step_id: "three" },
+    },
+  });
+  for (const revision of [2, 3]) {
+    const title = `Review CSV revision ${revision}`;
+    const acceptance = `Both dates appear in sample ${revision}`;
+    const constraints = `Read only sample ${revision}`;
+    const evidence = `Private workstation note ${revision}`;
+    const steps = saved.plan!.steps.map((step) => step.id === "three" ? { ...step, title, acceptance, evidence } : step);
+    if (revision === 2) steps.reverse();
+    const updated = api.handle("POST", path, {
+      expected_revision: revision - 1, plan: { ...saved.plan!, constraints, steps },
+    });
+    expect(updated.status).toBe(200);
+    await user.click(start());
+    const popup = screen.getByRole("dialog", { name: "Start a crew" });
+    const conflict = within(popup);
+    await conflict.findByRole("button", { name: "Review with my draft" });
+    expect(start()).toBeDisabled();
+    await user.click(conflict.getByRole("button", { name: "Compare revisions" }));
+    expect(popup).toHaveTextContent(acceptance);
+    expect(popup).not.toHaveTextContent(/Private workstation note|Do not share this body|Check API/);
+    await user.click(conflict.getByRole("button", { name: "Review with my draft" }));
+    const latest = screen.getByRole("dialog", { name: "Start a crew" });
+    expect(latest).toHaveTextContent(`Revision ${revision}`);
+    expect(latest).toHaveTextContent(title);
+    expect(latest).toHaveTextContent(acceptance);
+    expect(latest).toHaveTextContent(constraints);
+    expect(latest).not.toHaveTextContent(/Private workstation note|Do not share this body|Check API/);
+    expect(within(latest).getByLabelText("Goal")).toHaveValue(goal);
+    expect(within(latest).getByLabelText("Brief")).toHaveValue(brief);
+    expect(start()).toBeEnabled();
+    expect(wireWrites()).toEqual(Array.from({ length: revision - 1 }, (_, i) => sent(i + 1)));
+    expect(api.handle("GET", path + "/assignments").body).toEqual([]);
+  }
+  await user.click(start());
+  await screen.findByRole("link", { name: "Open on the board" });
+  expect(wireWrites()).toEqual([sent(1), sent(2), sent(3)]);
+  expect(api.handle("GET", path + "/assignments").body).toMatchObject([
+    { plan_id: saved.plan!.id, revision: 3, step_id: "three", active: true },
+  ]);
+});
+
+it.each(["replaced", "removed", "completed", "blocked"])(
+  "cannot reuse a stale Crew draft when its selected step is %s",
+  async (scenario) => {
+    const { user, dialog, start } = await preview();
+    const draft = "Preserve my original selection.";
+    const brief = dialog.getByLabelText("Brief");
+    await user.clear(brief);
+    await user.type(brief, draft);
+    if (scenario === "replaced") {
+      expect(api.handle("POST", path, { expected_revision: 1, plan: null }).status).toBe(200);
+      // A new attachment may reuse the same step ID, but it has a different plan identity.
+      expect(api.handle("POST", path, { expected_revision: 2, plan }).status).toBe(200);
+    } else {
+      const steps = saved.plan!.steps.filter((step) => scenario !== "removed" || step.id !== "three")
+        .map((step) => step.id !== "three" ? step : scenario === "completed"
+          ? { ...step, completed: true } : { ...step, depends_on: ["two"] });
+      expect(api.handle("POST", path, { expected_revision: 1, plan: { ...saved.plan!, steps } }).status).toBe(200);
+    }
+    await user.click(start);
+    await dialog.findByRole("button", { name: "Use latest revision" });
+    const reuse = dialog.queryByRole("button", { name: "Review with my draft" });
+    if (reuse) expect(reuse).toBeDisabled();
+    expect(brief).toHaveValue(draft);
+    expect(start).toBeDisabled();
+    expect(wireWrites()).toHaveLength(1);
+    expect(api.handle("GET", path + "/assignments").body).toEqual([]);
+  },
+);
+
+it("keeps reissue unavailable while handoffs are unknown and rechecks ownership before offering it", async () => {
+  const { user, dialog, start } = await preview();
+  const revised = { ...saved.plan!, constraints: "Read only the latest export" };
+  expect(api.handle("POST", path, { expected_revision: 1, plan: revised }).status).toBe(200);
+  api.fail(path + "/assignments", 1, 503, "unavailable", "Offline", "GET");
+  await user.click(start);
+  const retry = await dialog.findByRole("button", { name: "Retry handoffs" });
+  expect(dialog.queryByRole("button", { name: "Review with my draft" })).toBeNull();
+  expect(start).toBeDisabled();
+  // A separate window assigns the same step while the first is offline.
+  expect(api.handle("POST", "/api/crew/tasks", {
+    project: "p-app", goal: "Check the sample", brief: "Inspect the CSV.",
+    plan_step: { source_thread_id: "t-done", plan_id: revised.id, revision: 2, step_id: "three" },
+  }).status).toBe(200);
+  await user.click(retry);
+  expect(await dialog.findByText("This step already has an active Crew task.")).toBeVisible();
+  expect(dialog.queryByRole("button", { name: "Retry handoffs" })).toBeNull();
+  expect(dialog.queryByRole("button", { name: "Review with my draft" })).toBeNull();
+  expect(start).toBeDisabled();
+  expect(wireWrites()).toHaveLength(1);
+  expect(api.handle("GET", path + "/assignments").body).toMatchObject([
+    { revision: 2, step_id: "three", active: true },
+  ]);
+});
+
+it("reports a real same-revision busy step and keeps retry blocked while another handoff is active", async () => {
+  const { user, dialog, start } = await preview();
+  const request = {
+    project: "p-app", goal: "Another window", brief: "Inspect the CSV.",
+    plan_step: { source_thread_id: "t-done", plan_id: saved.plan!.id, revision: 1, step_id: "three" },
+  };
+  expect(api.handle("POST", "/api/crew/tasks", request).status).toBe(200);
+  expect(api.handle("POST", "/api/crew/tasks", request)).toMatchObject({ status: 409, body: { code: "task_busy" } });
+  await user.click(start);
+  expect(await dialog.findByRole("alert")).toHaveTextContent("This step was busy.");
+  expect(dialog.queryByText(/The plan changed/)).toBeNull();
+  await user.click(await dialog.findByRole("button", { name: "Refresh handoffs" }));
+  expect(await dialog.findByText("This step already has an active Crew task.")).toBeVisible();
+  expect(dialog.queryByRole("button", { name: "Review with my draft" })).toBeNull();
+  expect(start).toBeDisabled();
+  expect(wireWrites()).toHaveLength(1);
+});
+
+it("rechecks an expired busy refusal before allowing explicit review and confirmation", async () => {
+  const { user, dialog, start } = await preview();
+  api.fail("/api/crew/tasks", 1, 409, "task_busy", "Already assigned", "POST");
+  api.fail(path + "/assignments", 1, 503, "unavailable", "Offline", "GET");
+  await user.click(start);
+  const retry = await dialog.findByRole("button", { name: "Retry handoffs" });
+  expect(start).toBeDisabled();
+  expect(dialog.queryByRole("button", { name: "Review with my draft" })).toBeNull();
+  await user.click(retry);
+  const review = await dialog.findByRole("button", { name: "Review with my draft" });
+  expect(start).toBeDisabled();
+  await user.click(review);
+  expect(start).toBeEnabled();
+  expect(wireWrites()).toHaveLength(1);
+  await user.click(start);
+  expect(await screen.findByRole("link", { name: "Open on the board" })).toBeVisible();
+  expect(wireWrites()).toHaveLength(2);
+});
+
+it("retains an unrelated conflict message without suggesting a changed plan or busy step", async () => {
+  const { user, dialog, start } = await preview();
+  const brief = dialog.getByLabelText("Brief");
+  await user.clear(brief);
+  await user.type(brief, "Keep the draft");
+  api.fail("/api/crew/tasks", 1, 409, "conflict", "The project is unavailable.", "POST");
+  await user.click(start);
+  expect(await dialog.findByRole("alert")).toHaveTextContent("The project is unavailable.");
+  expect(dialog.queryByText(/The plan changed|This step was busy|No Crew task was created/)).toBeNull();
+  await user.type(brief, " editable");
+  expect(brief).toHaveValue("Keep the draft editable");
+  expect(start).toBeEnabled();
+  expect(dialog.queryByRole("button", { name: "Review with my draft" })).toBeNull();
+  expect(wireWrites()).toHaveLength(1);
+});

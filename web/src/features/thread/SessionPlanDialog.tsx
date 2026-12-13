@@ -142,7 +142,10 @@ function PlanView({ threadId, initial, target, proposal, bots, onClose, onNaviga
         {proposal && current.revision === initial.revision &&
           <p className="sp-note">This session already has a plan. Detach it before attaching another proposal.</p>}
       </> : <p>No plan attached</p>}
-      <PlanAssignments threadId={threadId} current={current} canWrite={canWrite} onNavigate={onNavigate} onLatest={setCurrent} />
+      <PlanAssignments threadId={threadId} current={current} canWrite={canWrite} onNavigate={onNavigate} onLatest={(latest) => {
+        setNotice("");
+        setCurrent((before) => latest.revision > before.revision ? latest : before);
+      }} />
       {current.revision > 0 && <div className="sp-line">
         {current.revision > 1 && <Button onClick={() => show("history")}>Compare revisions</Button>}
         <PlanContinuations threadId={threadId} current={current} canWrite={canWrite} onNavigate={onNavigate} />

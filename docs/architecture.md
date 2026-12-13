@@ -838,6 +838,13 @@ titles, IDs and the rest of the graph stay private. Only one non-final task may 
 given step of that plan. Sibling steps can be assigned independently. Existing
 Crew grants, answer-key checks, routing, leases and cancellation still apply.
 
+After a revision conflict the handoff editor keeps the unsent goal and brief
+in memory. A person can review that draft against a newer revision of the
+same plan and step. A different plan, deleted or completed step, or unmet
+prerequisite cannot silently redirect the draft. Review creates no task.
+Starting a crew requires another explicit submission. The service checks
+the referenced revision and assignment again on every attempt.
+
 A formal worker claims the assignment once, just before engine dispatch.
 The claim verifies the current revision, task and worker identities, live run,
 project and cancellation intent. An earlier revision change, detach, source

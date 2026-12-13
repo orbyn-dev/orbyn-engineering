@@ -61,7 +61,7 @@ export function createSessionPlansMock() {
       const id = key(thread.project_id, thread.id);
       const rows = tasks.get(id) ?? [];
       if (rows.some((row) => row.active && row.plan_id === ref.plan_id && row.step_id === ref.step_id)) {
-        return { status: 409, body: { code: "conflict", message: "This step already has an active task." } };
+        return { status: 409, body: { code: "task_busy", message: "This plan step already has a Crew task. Stop it before reassigning." } };
       }
       const state = answer.card?.state ?? "briefed";
       const now = answer.card?.updated_at ?? null;

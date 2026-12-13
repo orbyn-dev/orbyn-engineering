@@ -7,7 +7,7 @@ import { useVisibleProjects, useWorkspace } from "../../product/state/workspace"
 import { Button } from "../../ui/controls";
 import { useCrewFlag } from "../crew";
 import { readAssignments } from "./assignments/api";
-import { PlanHandoff } from "./PlanHandoff";
+import { PlanHandoff, type HandoffReceipt } from "./PlanHandoff";
 
 interface Props {
   threadId: string;
@@ -20,17 +20,28 @@ interface Props {
 
 export function PlanAssignments(props: Props) {
   const enabled = useCrewFlag();
+  const [receipt, setReceipt] = useState<HandoffReceipt | null>(null);
   const [selected, setSelected] = useState<{ scope: string; id: string } | null>(null);
   const thread = useWorkspace((state) => state.threads[props.threadId]);
   const failed = useWorkspace((state) => state.projects.error);
   const project = useVisibleProjects()?.find((item) => item.id === thread?.project_id);
   if (!enabled || failed || !project?.trusted || thread?.project_removed || !props.current.revision) return null;
   const scope = JSON.stringify([props.threadId, project.id, props.current.plan?.id]);
-  return <AssignmentList {...props} choice={selected?.scope === scope ? selected.id : undefined}
-    choose={(id) => setSelected({ scope, id })} project={project.id} key={JSON.stringify([props.threadId, project.id, props.current.revision, props.detaching])} />;
+  return <>
+    <AssignmentList {...props} choice={selected?.scope === scope ? selected.id : undefined}
+      choose={(id) => { setReceipt(null); setSelected({ scope, id }); }} onReceipt={setReceipt}
+      project={project.id} key={JSON.stringify([props.threadId, project.id, props.current.revision, props.detaching])} />
+    {!props.detaching && props.canWrite && receipt?.project === project.id && receipt.threadId === props.threadId &&
+      receipt.planId === props.current.plan?.id && receipt.revision === props.current.revision && <div role="status">
+        {receipt.state === "running" ? "Crew started." : receipt.state === "failed" ? "Crew task could not start." : "Task assigned to Crew."}
+        {" "}{receipt.step} · <a href={routeHref({ name: "crew", tab: "activity", task: receipt.taskId, repo: project.id })}
+          onClick={props.onNavigate}>Open on the board</a>
+      </div>}
+  </>;
 }
 
-function AssignmentList({ threadId, project, current, detaching, canWrite, onNavigate, onLatest, choice, choose }: Props & {
+function AssignmentList({ threadId, project, current, detaching, canWrite, onNavigate, onLatest, choice, choose, onReceipt }: Props & {
+  onReceipt(receipt: HandoffReceipt): void;
   project: string; choice: string | undefined; choose(id: string): void;
 }) {
   const read = useAsync(`assignments:${threadId}:${project}`, (signal) => readAssignments(threadId, signal), { fresh: true, keepOnManual: true });
@@ -52,7 +63,13 @@ function AssignmentList({ threadId, project, current, detaching, canWrite, onNav
       {rows.map((row) => <Assignment key={row.task_id} row={row} current={current} project={project} onNavigate={onNavigate} />)}
     </section>}
     {!detaching && canWrite && plan && read.data && <PlanHandoff choice={choice} choose={choose} threadId={threadId} plan={plan} revision={revision}
-      onNavigate={onNavigate} onLatest={onLatest} active={outstanding} ready={ready} onCreated={read.reloadNow} />}
+      onLatest={(latest) => {
+        if (latest.revision === revision) void read.reloadNow();
+        onLatest(latest);
+      }} active={outstanding} ready={ready} onCreated={(receipt) => {
+        onReceipt(receipt);
+        if (receipt.revision === revision) void read.reloadNow();
+      }} />}
   </>;
 }
 
