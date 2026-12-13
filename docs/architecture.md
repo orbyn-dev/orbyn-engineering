@@ -713,6 +713,12 @@ It is device-local and independent of read receipts and step completion.
 The recap uses the loaded event history. A missing marker event, sequence gap
 or rewind prevents a recap. Clear checkpoint removes the marker without
 changing the thread. No message, path, result or attachment is copied into it.
+A reported failure opens read-only Activity evidence only when it matches a
+loaded run error or one unambiguous tool start in the same thread and run.
+The call may have begun before the marker. Session stays mounted underneath.
+Returning restores focus and scroll without changing the checkpoint, draft or
+Activity filters. No stored item is fetched. If the record disappears, the
+review stops showing its evidence.
 
 **Attached session plans.** A proposed answer and the engine's live step list remain
 independent of the plan a person attaches. The local thread endpoint

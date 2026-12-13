@@ -27,7 +27,7 @@ function StoredItem({ threadId, tool }: { threadId: string; tool: ToolItem }) {
   return <pre tabIndex={0} className="activity-failed-log">{storedEvidence(read.data, tool)}</pre>;
 }
 
-export function CallEvidence({ tool, threadId, label }: { tool: ToolItem; threadId: string; label: string }) {
+export function CallEvidence({ tool, threadId, label, readOnly = false }: { tool: ToolItem; threadId: string; label: string; readOnly?: boolean }) {
   const [inspect, setInspect] = useState(false);
   const evidence = evidenceFor(tool);
   const elapsed = Date.parse(tool.endedAt ?? "") - Date.parse(tool.ts);
@@ -62,20 +62,20 @@ export function CallEvidence({ tool, threadId, label }: { tool: ToolItem; thread
         <>
           <pre tabIndex={0} className="activity-failed-log">{evidence.text}</pre>
           {evidence.truncated ? <p>Showing part of the output.</p> : null}
-          <div className="activity-failed-acts">
+          {!readOnly && <div className="activity-failed-acts">
             <Button small tone="quiet" onClick={() => void copyText(evidence.text, "Visible log copied")}>Copy visible log</Button>
             {outcome === "failed" ? <Button small onClick={draft}>Draft follow-up</Button> : null}
-          </div>
+          </div>}
         </>
       ) : evidence.kind === "summary" ? (
         <>
           <p>Full output unavailable</p>
           <pre className="activity-failed-log">{evidence.text}</pre>
-          <Button small onClick={() => void copyText(evidence.text, "Summary copied")}>Copy summary</Button>
+          {!readOnly && <Button small onClick={() => void copyText(evidence.text, "Summary copied")}>Copy summary</Button>}
         </>
       ) : <p>{evidence.kind === "redacted" ? "Output redacted." : evidence.kind === "missing"
         ? "Output wasn’t kept for this call. Cause unknown." : "No output recorded for this call."}</p>}
-      {tool.runId && tool.callId && evidence.kind !== "redacted" ? (
+      {!readOnly && tool.runId && tool.callId && evidence.kind !== "redacted" ? (
         inspect ? <StoredItem threadId={threadId} tool={tool} /> :
           <Button small tone="quiet" onClick={() => setInspect(true)}>Inspect stored item</Button>
       ) : null}
