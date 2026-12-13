@@ -58,6 +58,15 @@ fn shipped(conn: &Connection, latest: i64) {
         )
         .unwrap();
     }
+    if latest >= 122 {
+        apply(conn, 122, include_str!("../crew_decisions.sql"));
+        conn.execute_batch(
+            "INSERT INTO crew_decisions
+             (id, project_id, domain, setting_key, title, current_version_id, created_at, updated_at)
+             VALUES ('dec-1', 'p', 'architecture', NULL, 'Use SQLite', NULL, 't', 't');",
+        )
+        .unwrap();
+    }
 }
 
 fn preview(conn: &Connection, first: i64, latest: i64) {
@@ -94,9 +103,9 @@ fn check_schema(conn: &mut Connection) {
     assert_eq!(
         number(
             conn,
-            "SELECT COUNT(*) FROM schema_migrations WHERE version BETWEEN 119 AND 124"
+            "SELECT COUNT(*) FROM schema_migrations WHERE version BETWEEN 119 AND 125"
         ),
-        6
+        7
     );
     assert_eq!(
         number(conn, "SELECT COUNT(*) FROM pragma_table_xinfo('threads')
@@ -116,6 +125,11 @@ fn check_schema(conn: &mut Connection) {
         "crew_goal_candidates",
         "crew_futures_settings",
         "crew_futures_experiments",
+        "crew_decisions",
+        "crew_decision_versions",
+        "crew_decision_scopes",
+        "crew_decision_evidence",
+        "crew_run_skill_ledger",
         "session_plan_revisions",
         "crew_plan_steps",
         "session_plan_continuations",
@@ -133,7 +147,7 @@ fn check_shipped(conn: &Connection, latest: i64) {
         number(
             conn,
             "SELECT COUNT(*) FROM schema_migrations
-        WHERE version BETWEEN 119 AND 121 AND applied_at='original-'||version"
+        WHERE version BETWEEN 119 AND 122 AND applied_at='original-'||version"
         ),
         latest - 118
     );
@@ -166,6 +180,14 @@ fn check_shipped(conn: &Connection, latest: i64) {
     ] {
         assert_eq!(number(conn, sql), i64::from(latest >= 120));
     }
+    assert_eq!(
+        number(
+            conn,
+            "SELECT COUNT(*) FROM crew_decisions
+             WHERE id='dec-1' AND project_id='p' AND domain='architecture' AND title='Use SQLite'"
+        ),
+        i64::from(latest >= 122)
+    );
 }
 
 fn check_preview(conn: &Connection, first: i64, latest: i64) {
@@ -210,7 +232,7 @@ fn check_preview(conn: &Connection, first: i64, latest: i64) {
         let timestamp: String = conn
             .query_row(
                 "SELECT applied_at FROM schema_migrations WHERE version=?1",
-                [version + (122 - first)],
+                [version + (123 - first)],
                 |row| row.get(0),
             )
             .unwrap();
@@ -231,11 +253,11 @@ fn snapshot(conn: &Connection) -> Vec<(String, String)> {
 }
 
 #[test]
-fn fresh_and_shipped_goals_futures_and_parent_runs_keep_their_own_versions() {
+fn fresh_and_shipped_goals_futures_parent_runs_and_decisions_keep_their_own_versions() {
     let mut fresh = Connection::open_in_memory().unwrap();
     assert!(migrate(&mut fresh).unwrap().is_none());
     check_schema(&mut fresh);
-    for latest in [119, 120, 121] {
+    for latest in [119, 120, 121, 122] {
         let mut conn = Connection::open_in_memory().unwrap();
         shipped(&conn, latest);
         let upgraded = migrate(&mut conn).unwrap().unwrap();
@@ -250,7 +272,7 @@ fn fresh_and_shipped_goals_futures_and_parent_runs_keep_their_own_versions() {
 
 #[test]
 fn preview_history_claims_and_revoked_links_survive_upgrade_and_reopen() {
-    for first in 119..=122 {
+    for first in 119..=123 {
         for latest in first..=first + 2 {
             let dir = crate::testing::TempDir::new();
             let path = dir.path().join("preview.db");
@@ -269,7 +291,7 @@ fn preview_history_claims_and_revoked_links_survive_upgrade_and_reopen() {
 
 #[test]
 fn inconsistent_preview_leaves_ledger_untouched() {
-    for first in 119..=122 {
+    for first in 119..=123 {
         for anomaly in [
             "DROP INDEX crew_plan_steps_by_source",
             "DELETE FROM schema_migrations WHERE version=120",
@@ -278,7 +300,8 @@ fn inconsistent_preview_leaves_ledger_untouched() {
                 119 => "CREATE INDEX crew_goals_by_thread ON threads(id)",
                 120 => "CREATE TABLE crew_futures_settings(project_id TEXT)",
                 121 => "DROP INDEX crew_futures_by_project",
-                _ => "DROP INDEX threads_by_parent_run",
+                122 => "DROP INDEX threads_by_parent_run",
+                _ => "DROP INDEX crew_decisions_by_project",
             },
         ] {
             let mut conn = Connection::open_in_memory().unwrap();
@@ -297,7 +320,7 @@ fn inconsistent_preview_leaves_ledger_untouched() {
 
 #[test]
 fn concurrent_openers_share_one_preview_upgrade() {
-    for (first, latest) in [(119, 120), (120, 122), (121, 123)] {
+    for (first, latest) in [(119, 120), (120, 122), (121, 123), (122, 124)] {
         concurrent_upgrade(first, latest);
     }
 }
@@ -353,7 +376,7 @@ fn preview_ddl_can_cross_checkouts_without_accepting_schema_drift() {
 
 #[test]
 fn a_failure_after_renumbering_restores_each_preview_ledger() {
-    for first in [119, 120, 121] {
+    for first in [119, 120, 121, 122] {
         let mut conn = Connection::open_in_memory().unwrap();
         let latest = first + 2;
         preview(&conn, first, latest);
@@ -361,7 +384,7 @@ fn a_failure_after_renumbering_restores_each_preview_ledger() {
         conn.execute_batch(&format!(
             "CREATE TRIGGER fail_record BEFORE INSERT ON schema_migrations
              WHEN NEW.version={first} AND EXISTS(
-             SELECT 1 FROM schema_migrations WHERE version=124 AND applied_at='original-{latest}')
+             SELECT 1 FROM schema_migrations WHERE version=125 AND applied_at='original-{latest}')
              BEGIN SELECT RAISE(ABORT, 'injected failure after renumbering'); END;"
         ))
         .unwrap();
@@ -395,7 +418,7 @@ fn a_failure_after_renumbering_restores_each_preview_ledger() {
 }
 
 #[test]
-fn a_failure_recording_124_rolls_back_the_whole_window_and_retries_after_reopen() {
+fn a_failure_recording_125_rolls_back_the_whole_window_and_retries_after_reopen() {
     for (first, initial) in [
         (119, 118),
         (119, 119),
@@ -404,6 +427,8 @@ fn a_failure_recording_124_rolls_back_the_whole_window_and_retries_after_reopen(
         (121, 122),
         (122, 121),
         (122, 123),
+        (123, 122),
+        (123, 124),
     ] {
         let dir = crate::testing::TempDir::new();
         let path = dir.path().join("late.db");
@@ -415,13 +440,13 @@ fn a_failure_recording_124_rolls_back_the_whole_window_and_retries_after_reopen(
         }
         conn.execute_batch(
             "CREATE TRIGGER fail_last_record BEFORE INSERT ON schema_migrations
-             WHEN NEW.version=124
-             BEGIN SELECT RAISE(ABORT, 'injected failure at 124'); END;",
+             WHEN NEW.version=125
+             BEGIN SELECT RAISE(ABORT, 'injected failure at 125'); END;",
         )
         .unwrap();
         let before = snapshot(&conn);
         let error = migrate(&mut conn).unwrap_err();
-        assert!(error.to_string().contains("injected failure at 124"));
+        assert!(error.to_string().contains("injected failure at 125"));
         drop(conn);
         let mut conn = Connection::open(&path).unwrap();
         assert_eq!(snapshot(&conn), before);
@@ -449,6 +474,7 @@ fn complete_objects_in_an_unrecognized_order_do_not_claim_preview_versions() {
     for ddl in [
         include_str!("../crew_futures.sql"),
         include_str!("../thread_parent_run.sql"),
+        include_str!("../crew_decisions.sql"),
         PLAN_SQL[1],
         PLAN_SQL[2],
     ] {
@@ -463,12 +489,12 @@ fn complete_objects_in_an_unrecognized_order_do_not_claim_preview_versions() {
 
 #[test]
 fn later_versions_may_extend_the_schema_but_never_authorize_shifting_a_partial_ledger() {
-    for missing in std::iter::once(None).chain((119..=124).map(Some)) {
+    for missing in std::iter::once(None).chain((119..=125).map(Some)) {
         let mut conn = Connection::open_in_memory().unwrap();
-        preview(&conn, 122, 124);
+        preview(&conn, 123, 125);
         apply(
             &conn,
-            125,
+            126,
             "ALTER TABLE session_plan_revisions ADD COLUMN later_change TEXT;",
         );
         if let Some(version) = missing {

@@ -532,3 +532,91 @@ fn local_marks_require_matching_gt_account_repository_and_target() {
     pull["base"]["repo"]["id"] = Value::Null;
     assert!(reads::forgejo_scope(&repo, &pull, &viewer).is_none());
 }
+
+#[tokio::test]
+async fn pull_detail_tracks_blocking_dependencies_separately_from_references() {
+    use crate::testing::{TempDir, run_git};
+    let dir = TempDir::new();
+    run_git(dir.path(), &["init", "-q"]);
+    run_git(
+        dir.path(),
+        &[
+            "remote",
+            "add",
+            "origin",
+            &format!("{BASE}/org/invoice.git"),
+        ],
+    );
+    let cases = [
+        ("open", true, Some("blocked")),
+        ("missing_state", true, Some("blocked")),
+        ("closed", true, Some("mergeable")),
+        ("refs_only", true, Some("mergeable")),
+        ("server_error", true, Some("unknown")),
+        ("not_found", true, Some("mergeable")),
+        ("conflict_wins", false, Some("conflicting")),
+    ];
+    for (case, pr_mergeable, expected) in cases {
+        let fixture = Arc::new(move |_: forge::Forge, _: &Path, args: &[&str]| {
+            if args == ["--version"] {
+                return Ok("gt version 2.1.0".into());
+            }
+            if args.starts_with(&["auth", "status"]) {
+                return Ok(
+                    json!([{"host":BASE,"user":"ada","active":true,"credential_available":true}])
+                        .to_string(),
+                );
+            }
+            let url = args.last().unwrap();
+            if url.ends_with("/pulls/5") {
+                return Ok(json!({
+                    "number": 5,
+                    "title": "Export invoices",
+                    "body": "Body",
+                    "html_url": format!("{BASE}/org/invoice/pulls/5"),
+                    "state": "open",
+                    "merged": false,
+                    "mergeable": pr_mergeable,
+                    "user": {"login": "ada"},
+                    "head": {"ref": "fix", "sha": SHA},
+                    "base": {"ref": "main", "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
+                })
+                .to_string());
+            }
+            if url.contains("/issues/5/dependencies") {
+                return match case {
+                    "open" | "conflict_wins" => {
+                        Ok(json!([{"number": 1, "state": "open"}]).to_string())
+                    }
+                    "missing_state" => Ok(json!([{"number": 2}]).to_string()),
+                    "closed" => Ok(json!([{"number": 1, "state": "closed"}]).to_string()),
+                    "refs_only" => Ok("[]".into()),
+                    "server_error" => Err(CoreError::Git(
+                        "Forgejo did not confirm the operation. Refresh before retrying.".into(),
+                    )),
+                    "not_found" => Err(CoreError::NotFound("Forgejo resource".into())),
+                    _ => unreachable!(),
+                };
+            }
+            if url.ends_with("/issues/5/comments") {
+                return Ok(if case == "refs_only" {
+                    json!([{"id": 10, "body": "Refs #1", "user": {"login": "ada"}}]).to_string()
+                } else {
+                    "[]".into()
+                });
+            }
+            if url.contains("/issues/5/timeline") || url.contains(&format!("/statuses/{SHA}?")) {
+                return Ok("[]".into());
+            }
+            panic!("unexpected Forgejo request: {url}");
+        });
+        let detail = forge::process::GT_AVAILABLE
+            .scope(
+                true,
+                forge::with_crew_fixture(fixture, pull_detail(dir.path(), 5)),
+            )
+            .await
+            .unwrap();
+        assert_eq!(detail.mergeable.as_deref(), expected, "case {case}");
+    }
+}

@@ -294,7 +294,24 @@ impl McpService {
                     .load_for_run(&binding.scope, &skill, file.as_deref(), &binding.skills)
                     .await
                 {
-                    Ok(text) => Ok(text_result(&text, false)),
+                    Ok(text) => {
+                        if let Some(core) = self.host.get().and_then(Weak::upgrade) {
+                            let revision = sha256_hex(text.as_bytes());
+                            if let Err(error) = core.record_mcp_skill_read(
+                                &binding.scope.run_id,
+                                &binding.scope.project_id,
+                                &skill,
+                                &revision,
+                            ) {
+                                tracing::debug!(
+                                    %error,
+                                    skill = %skill,
+                                    "could not record MCP skill read telemetry"
+                                );
+                            }
+                        }
+                        Ok(text_result(&text, false))
+                    }
                     Err(error) => Ok(text_result(&error.public_message(), true)),
                 }
             }

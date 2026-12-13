@@ -206,7 +206,7 @@ pub struct PullRequestDetail {
     /// The forge's own records, which differ by forge.
     pub checks: Value,
     pub comments: Value,
-    /// `mergeable`, `conflicting` or `unknown`.
+    /// `mergeable`, `conflicting`, `blocked` or `unknown`.
     #[serde(default)]
     pub mergeable: Option<String>,
     #[serde(default)]

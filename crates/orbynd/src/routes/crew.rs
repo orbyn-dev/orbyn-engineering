@@ -451,7 +451,7 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
     (
         "PUT",
         "/api/crew/projects/{id}/futures",
-        "Crew Futures: person key, local only, Preview, change the project opt-in and cancel active experiments on disable",
+        "Crew Futures: person key, local only, Preview, acknowledge legacy enable requests and reject disable requests",
     ),
     (
         "POST",
@@ -512,6 +512,26 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
         "POST",
         "/api/crew/threads/{id}/goal/start",
         "core prepare_crew_goal: Preview, person transport, trusted interactive Team thread with Full Autopilot; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/decisions",
+        "core crew_record_decision: Preview, person transport, trusted project, secret-screened, audited before mutation, idempotent save; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/decisions/{decision_id}/supersede",
+        "core crew_supersede_decision: Preview, person transport, trusted project, atomic predecessor supersession, audited before mutation; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/decisions/{decision_id}/evidence",
+        "core crew_attach_decision_evidence: Preview, person transport, trusted project, revision-bound evidence attachment, audited before mutation; local only",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/decisions/{decision_id}",
+        "core crew_delete_decision: Preview, person transport, trusted project, cascading hard delete, audited before mutation; local only",
     ),
     (
         "POST",
@@ -607,6 +627,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .merge(super::crew_backtest::writes())
         .merge(super::crew_capacity::writes())
         .merge(super::crew_channel::writes())
+        .merge(super::crew_decisions::routes())
         .merge(super::crew_futures::routes())
         .merge(super::crew_escapes::writes())
         .merge(super::crew_lessons::writes())

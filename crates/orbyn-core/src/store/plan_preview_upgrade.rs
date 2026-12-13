@@ -1,12 +1,13 @@
-//! The Solo preview began at 119, 120 or 121 as the shipped prefix grew.
-//! Goals, Futures and thread parent attribution own 119–121. Move only
-//! recognized plan markers, preserving their original application times.
-//! The caller installs missing versions in this same IMMEDIATE transaction.
+//! The Solo preview began at 119, 120, 121 or 122 as the shipped prefix grew.
+//! Goals, Futures, thread parent attribution and Crew decisions own 119–122.
+//! Move only recognized plan markers, preserving their original application
+//! times. The caller installs missing versions in this same IMMEDIATE
+//! transaction.
 use rusqlite::{Transaction, params};
 
 use super::{CoreError, Result};
 
-pub(super) const WINDOW: std::ops::RangeInclusive<i64> = 119..=124;
+pub(super) const WINDOW: std::ops::RangeInclusive<i64> = 119..=125;
 
 fn inconsistent() -> CoreError {
     CoreError::Internal("Unrecognized session plan migration history.".into())
@@ -109,6 +110,22 @@ pub(super) fn align(tx: &Transaction<'_>) -> Result<()> {
         ],
     )?;
     let parent_run = parent_run_installed(tx)?;
+    let decisions = installed(
+        tx,
+        include_str!("crew_decisions.sql"),
+        &[
+            "crew_decisions",
+            "crew_decisions_by_project",
+            "crew_decision_versions",
+            "crew_decision_versions_by_state",
+            "crew_decision_scopes",
+            "crew_decision_scopes_lookup",
+            "crew_decision_evidence",
+            "crew_decision_evidence_latest",
+            "crew_run_skill_ledger",
+            "crew_run_skill_ledger_by_run",
+        ],
+    )?;
     let plans = installed(
         tx,
         include_str!("session_plan_revisions.sql"),
@@ -125,21 +142,23 @@ pub(super) fn align(tx: &Transaction<'_>) -> Result<()> {
         &["session_plan_continuations"],
     )?;
     // Only an ordered shipped prefix followed by an ordered plan prefix existed.
-    let shipped = i64::from(goals) + i64::from(futures) + i64::from(parent_run);
+    let shipped =
+        i64::from(goals) + i64::from(futures) + i64::from(parent_run) + i64::from(decisions);
     let preview = i64::from(plans) + i64::from(steps) + i64::from(links);
     if (futures && !goals)
         || (parent_run && !futures)
+        || (decisions && !parent_run)
         || (steps && !plans)
         || (links && !steps)
         || shipped + preview != recorded
     {
         return Err(inconsistent());
     }
-    if shipped < 3 {
+    if shipped < 4 {
         for version in (119 + shipped..=latest).rev() {
             let changed = tx.execute(
                 "UPDATE schema_migrations SET version = ?2 WHERE version = ?1",
-                params![version, version + 3 - shipped],
+                params![version, version + 4 - shipped],
             )?;
             if changed != 1 {
                 return Err(inconsistent());

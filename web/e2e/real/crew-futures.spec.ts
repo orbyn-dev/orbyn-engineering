@@ -45,7 +45,7 @@ function watchThread(page: Page, servicePage: string, threadId: string) {
   return { ordinaryThread, errors };
 }
 
-// Each look gets its own isolated project, including a real disabled-by-default flag.
+// Each look gets a new project with no previous settings or experiments.
 // Creating a thread through the API does not send a prompt or start a provider run.
 for (const [look, prefs] of looks) {
   test(`Crew Futures remembers a Team decision after reload (${look})`, async ({ page }, info) => {
@@ -58,7 +58,7 @@ for (const [look, prefs] of looks) {
       });
       const path = `/api/crew/projects/${projectId}/futures`;
       const read = () => service.api<FuturesProject>("GET", path);
-      expect(await read()).toEqual({ enabled: false, experiments: [] });
+      expect(await read()).toEqual({ enabled: true, experiments: [] });
 
       const { ordinaryThread, errors } = watchThread(page, service.page, thread.id);
       await page.addInitScript((stored) => localStorage.setItem("orbyn.prefs.v1", JSON.stringify(stored)), prefs);
@@ -78,14 +78,14 @@ for (const [look, prefs] of looks) {
       await expect(explore).toHaveCount(0);
       await scope.getByRole("tab", { name: "Team", exact: true }).click();
       await expect(explore).toHaveAttribute("aria-haspopup", "dialog");
+      await expect(explore).toHaveAttribute("title", "Explore consequences");
       await explore.press("Enter");
-      await expect(button("Enable for this project")).toBeVisible();
-      await expect(button("Preview experiment")).toHaveCount(0);
-      if (look === "light") await capture(page, dialog, info, "crew-futures-entry");
-      await button("Enable for this project").click();
       await expect(dialog.getByRole("combobox", { name: "Example" })).toHaveValue("theme");
       await expect(dialog.getByRole("combobox", { name: "Experiment" })).toHaveValue("paradox");
-      if (look === "light") await capture(page, dialog, info, "crew-futures-setup");
+      await expect(button("Preview experiment")).toBeEnabled();
+      await expect(dialog.getByRole("button", { name: /enable|disable/i })).toHaveCount(0);
+      await expect(dialog.getByText("Replays and decisions stay on this device.")).toBeVisible();
+      if (look === "light") await capture(page, dialog, info, "crew-futures-entry");
       await button("Preview experiment").click();
       const heading = dialog.getByRole("heading", { name: /Workspace theme.*Find a missing decision/ });
       await expect(heading).toBeFocused();
@@ -176,10 +176,10 @@ test("Crew Futures compares a custom rule, design alternatives, a conflict and o
       await button("Run replay").click();
     };
     const frame = (name: string) => capture(page, dialog, info, "crew-futures-" + name);
-    await button("Enable for this project").click();
     await dialog.getByText("Model a project setting", { exact: true }).click();
     await expect(button("Preview experiment")).toBeDisabled();
     await dialog.getByRole("textbox", { name: "Setting name" }).fill("Project appearance");
+    await frame("setup");
     await field("Saved state").selectOption("resolvedAndOverride");
     await field("After restart").selectOption("useOverride");
     await run();
