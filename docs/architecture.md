@@ -3014,8 +3014,10 @@ and `verdict`. A verdict of `request_changes` sends the findings back.
 An `approve` verdict also names the full `commit` and the protocol `task`.
 The lead links that verification task with the exact brief input
 `team-review:<reviewId>`. The service resolves a read-only Test brief to the recorded builder
-checkout containing every successful builder head. Divergent heads require
-integration first. The worker borrows that checkout without owning it and
+checkout containing both the recorded completion commits and the current
+heads of all successful builders. Missing commits block verification.
+Retries keep their original baseline unless they move to another checkout.
+Divergent heads require integration first. The worker borrows that checkout without owning it and
 returns the candidate commit and pre-builder base. The comparison must have
 a nonempty tree delta. The core checks the lead, project, current review
 batch, clean checkouts, answer key, latest code gate and passing evidence

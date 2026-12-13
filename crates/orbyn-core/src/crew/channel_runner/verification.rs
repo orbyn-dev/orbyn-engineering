@@ -300,6 +300,17 @@ mod tests {
 
     #[tokio::test]
     async fn review_binds_the_actual_verifier_to_the_current_builder_commit() {
+        exercise_review(false).await;
+    }
+
+    #[tokio::test]
+    async fn resetting_one_builder_cannot_drop_its_reported_commit_from_review() {
+        exercise_review(true).await;
+    }
+
+    async fn exercise_review(two_builders: bool) {
+        use super::super::BuilderStart;
+
         let dir = TempDir::new();
         let core = stub_core(&dir, vec![]);
         let repo = dir.path().join("repo");
@@ -349,14 +360,14 @@ mod tests {
             })
             .unwrap();
         store.trust_project(&project.id, "test").unwrap();
-        let thread = |parent: Option<&str>| {
+        let thread = |parent: Option<&str>, cwd: &str| {
             store
                 .create_thread(NewThread {
                     project_id: project.id.clone(),
                     title: "Team".into(),
                     engine: "alpha".into(),
                     model: None,
-                    cwd: if parent.is_some() { checkout } else { path }.to_owned(),
+                    cwd: cwd.to_owned(),
                     worktree: None,
                     skill_profile: None,
                     parent_thread_id: parent.map(str::to_owned),
@@ -366,9 +377,9 @@ mod tests {
                 .unwrap()
                 .id
         };
-        let lead = thread(None);
-        let builder_child = thread(Some(&lead));
-        let worker = thread(Some(&lead));
+        let lead = thread(None, path);
+        let builder_child = thread(Some(&lead), checkout);
+        let worker = thread(Some(&lead), checkout);
         let builder = test_bot(BotEffort::Medium);
         let mut profile = test_profile(&project.id, builder.clone());
         let mut reviewer = builder.clone();
@@ -385,25 +396,66 @@ mod tests {
         let (builder_id, _, _) = channels
             .dispatch_bot_delegation(&lead, &profile, &builder, "implement", vec![], 0)
             .unwrap();
+        let second = two_builders.then(|| {
+            let mut other = builder.clone();
+            other.id = "second-builder".into();
+            let (task, _, _) = channels
+                .dispatch_bot_delegation(&lead, &profile, &other, "second", vec![], 0)
+                .unwrap();
+            (task, thread(Some(&lead), path))
+        });
         core.crew_bot_drain
             .try_acquire(&lead, "builder", 4)
             .unwrap();
         core.crew_bot_drain
             .grant_execution(&lead, "builder")
             .unwrap();
+        // A failed attempt on the primary is reassigned to the isolated checkout.
         channels.record_builder_start(
             &lead,
             &builder_id,
-            super::super::BuilderStart::capture(checkout).await.unwrap(),
+            BuilderStart::capture(path).await.unwrap(),
         );
+        let start = BuilderStart::capture(checkout).await.unwrap();
+        channels.record_builder_start(&lead, &builder_id, start);
         std::fs::write(isolated.join("outside.txt"), "off scope").unwrap();
         save();
         let commit = verify::head(&isolated).await.unwrap();
+        // A retry on the same checkout must still compare against the original base.
+        let retry = BuilderStart::capture(checkout).await.unwrap();
+        channels.record_builder_start(&lead, &builder_id, retry);
         let snap = core.crew_bot_drain.complete_turn(&lead, "builder").unwrap();
         channels.sync_bot_finished(&lead, "builder", &snap, "Done".into(), None, None);
         channels
-            .report_builder_task(&lead, &builder_id, &builder_child)
+            .report_builder_task(
+                &lead,
+                &builder_id,
+                &builder_child,
+                BuilderStart::capture(checkout).await,
+            )
             .unwrap();
+        if let Some((task, child)) = second {
+            run_git(&isolated, &["reset", "--hard", base.as_str()]);
+            let start = BuilderStart::capture(path).await.unwrap();
+            channels.record_builder_start(&lead, &task, start);
+            std::fs::write(repo.join("second.txt"), "second").unwrap();
+            run_git(&repo, &["add", "second.txt"]);
+            run_git(
+                &repo,
+                &[
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@example.com",
+                    "commit",
+                    "-qm",
+                    "second",
+                ],
+            );
+            channels
+                .report_builder_task(&lead, &task, &child, BuilderStart::capture(path).await)
+                .unwrap();
+        }
         let (id, builders) = channels.review_scope(&lead).unwrap();
         let active = ActiveChannelBotRun {
             parent_thread_id: lead.clone(),
@@ -448,6 +500,29 @@ mod tests {
             "protected_paths":[]
         }), &brief.id).unwrap();
         let parent = store.thread(&lead).unwrap();
+        if two_builders {
+            // Both live heads now fit the second builder's history, but A is missing.
+            assert!(core.team_review_checkout(&parent, &brief).await.is_err());
+            run_git(
+                &repo,
+                &[
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@example.com",
+                    "merge",
+                    "--no-edit",
+                    commit.as_str(),
+                ],
+            );
+            let merged = core
+                .team_review_checkout(&parent, &brief)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(merged.commit, verify::head(&repo).await.unwrap());
+            return;
+        }
         let selected = core
             .team_review_checkout(&parent, &brief)
             .await

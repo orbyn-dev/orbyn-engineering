@@ -2182,6 +2182,18 @@ impl Core {
             return;
         }
 
+        // Freeze the reported revision before releasing this bot's execution slot.
+        let is_builder = !goal_step
+            && !is_read_only_bot_role(active.role)
+            && (active.role == CrewBotRole::Builder || active.worktree_isolated);
+        let finished = if is_builder
+            && run_state == RunState::Completed
+            && let Ok(child) = self.store.thread(child_thread_id)
+        {
+            Box::pin(BuilderStart::capture(&child.cwd)).await
+        } else {
+            None
+        };
         let (snap, status_label, mut wake_status, summary, error, succeeded) = match run_state {
             RunState::Completed => {
                 let snap = self
@@ -2278,13 +2290,12 @@ impl Core {
 
         let mut review_gate_meta = None;
         if succeeded && !goal_step {
-            let is_builder = !is_read_only_bot_role(active.role)
-                && (active.role == CrewBotRole::Builder || active.worktree_isolated);
             if is_builder {
                 let _ = self.crew_channels.report_builder_task(
                     &active.parent_thread_id,
                     &active.task_id,
                     child_thread_id,
+                    finished,
                 );
                 match self.crew_reviewer_bot_for_project(&active.project_id).await {
                     Ok(Ok(reviewer)) if reviewer.id != active.bot_id => {

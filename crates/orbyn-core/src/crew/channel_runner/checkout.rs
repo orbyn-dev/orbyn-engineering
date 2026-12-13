@@ -29,6 +29,10 @@ pub(in crate::crew) struct TeamReviewCheckout {
 }
 
 impl BuilderStart {
+    pub(in crate::crew) fn same_checkout(&self, other: &Self) -> bool {
+        self.root == other.root && self.primary == other.primary
+    }
+
     pub(super) async fn capture(path: &str) -> Option<Self> {
         let root = canonicalize(Path::new(path)).ok()?;
         let records = worktree_records_hardened(&root).await.ok()?;
@@ -113,7 +117,7 @@ impl Core {
         let projects = self.store.list_projects().map_err(|_| STALE)?;
         let mut heads = Vec::new();
         let mut bases = Vec::new();
-        for (child, start) in &starts {
+        for (child, start, finished) in &starts {
             if &start.primary != primary {
                 return Err(INTEGRATE);
             }
@@ -134,8 +138,9 @@ impl Core {
                 return Err(STALE);
             }
             let current = BuilderStart::capture(&thread.cwd).await.ok_or(STALE)?;
-            if current.root != start.root
-                || current.primary != start.primary
+            if !current.same_checkout(start)
+                || !finished.same_checkout(start)
+                || !ancestor(primary, &start.base, &finished.base).await
                 || !current_checkout(&current.root, &current.base).await
                 || !ancestor(&current.root, &start.base, &current.base).await
             {
@@ -154,6 +159,12 @@ impl Core {
         }
         for (_, head) in &heads {
             if !ancestor(primary, head, &selected.1).await {
+                return Err(INTEGRATE);
+            }
+        }
+        // A reset can erase a reported commit from every live checkout.
+        for (_, _, finished) in &starts {
+            if !ancestor(primary, &finished.base, &selected.1).await {
                 return Err(INTEGRATE);
             }
         }

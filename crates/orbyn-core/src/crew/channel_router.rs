@@ -25,6 +25,7 @@ use tokio::sync::broadcast;
 
 use crate::conversation::automations::rfc3339;
 use crate::crew::bot_drain::{BotDrainScheduler, HelperModelOverride};
+use crate::crew::channel_runner::BuilderStart;
 use crate::error::{CoreError, Result};
 use crate::store::Store;
 use crate::util::{new_id, unix_now};
@@ -56,6 +57,12 @@ struct TrackedTask {
     turns_used: u32,
 }
 
+#[derive(Clone, Debug)]
+struct BuilderReport {
+    child: String,
+    finished: Option<BuilderStart>,
+}
+
 #[derive(Clone, Debug, Default)]
 struct ThreadChannelRecord {
     project_id: Option<String>,
@@ -71,8 +78,8 @@ struct ThreadChannelRecord {
     /// A new ID on every completed builder batch prevents replay of a prior approval.
     review_id: Option<String>,
     /// Snapshot the child for each task at report time. A later turn may move a bot.
-    builder_threads: BTreeMap<String, String>,
-    builder_starts: HashMap<String, super::channel_runner::BuilderStart>,
+    builder_reports: BTreeMap<String, BuilderReport>,
+    builder_starts: HashMap<String, BuilderStart>,
 }
 
 impl ThreadChannelRecord {
@@ -1370,7 +1377,7 @@ impl ThreadChannelService {
             let failed_reviewer = matches!(failed_role, Some((_, Some(CrewBotRole::Reviewer))));
             let failed_builder = matches!(failed_role, Some((true, _)));
             if failed_builder {
-                rec.builder_threads.remove(task_id);
+                rec.builder_reports.remove(task_id);
             }
             let any_surviving_builder = rec.tasks.iter().any(|t| t.is_builder_root && !t.failed);
             if failed_reviewer
@@ -1416,23 +1423,20 @@ impl ThreadChannelService {
         }
     }
 
-    /// Preserve the original baseline through a paused turn or retry.
-    pub(super) fn record_builder_start(
-        &self,
-        thread_id: &str,
-        task_id: &str,
-        start: super::channel_runner::BuilderStart,
-    ) {
+    /// A retry keeps its baseline only while it stays in the same checkout.
+    pub(super) fn record_builder_start(&self, thread_id: &str, task_id: &str, start: BuilderStart) {
         let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
         if let Some(rec) = threads.get_mut(thread_id)
             && rec
                 .tasks
                 .iter()
                 .any(|task| task.is_builder_root && task.task_id == task_id)
+            && !rec
+                .builder_starts
+                .get(task_id)
+                .is_some_and(|old| old.same_checkout(&start))
         {
-            rec.builder_starts
-                .entry(task_id.to_owned())
-                .or_insert(start);
+            rec.builder_starts.insert(task_id.to_owned(), start);
         }
     }
 
@@ -1440,15 +1444,21 @@ impl ThreadChannelService {
         &self,
         thread_id: &str,
         id: &str,
-    ) -> Option<Vec<(String, super::channel_runner::BuilderStart)>> {
+    ) -> Option<Vec<(String, BuilderStart, BuilderStart)>> {
         let threads = self.threads.lock().expect("channel_router mutex poisoned");
         let rec = threads.get(thread_id)?;
         if rec.review_id.as_deref() != Some(id) {
             return None;
         }
-        rec.builder_threads
+        rec.builder_reports
             .iter()
-            .map(|(task, child)| Some((child.clone(), rec.builder_starts.get(task)?.clone())))
+            .map(|(task, report)| {
+                Some((
+                    report.child.clone(),
+                    rec.builder_starts.get(task)?.clone(),
+                    report.finished.clone()?,
+                ))
+            })
             .collect()
     }
 
@@ -1458,7 +1468,10 @@ impl ThreadChannelService {
         let rec = threads.get(thread_id)?;
         Some((
             rec.review_id.clone()?,
-            rec.builder_threads.values().cloned().collect(),
+            rec.builder_reports
+                .values()
+                .map(|report| report.child.clone())
+                .collect(),
         ))
     }
 
@@ -1553,11 +1566,12 @@ impl ThreadChannelService {
 
     /// Reports a builder root task done; when all non-failed builder root tasks are reported,
     /// transitions `Dispatched -> Reviewing`.
-    pub fn report_builder_task(
+    pub(super) fn report_builder_task(
         &self,
         thread_id: &str,
         task_id: &str,
         child_thread_id: &str,
+        finished: Option<BuilderStart>,
     ) -> Result<ThreadChannelState> {
         let (state, bots) = {
             let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
@@ -1576,8 +1590,12 @@ impl ThreadChannelService {
                 .find(|t| t.task_id == task_id && t.is_builder_root)
                 .ok_or_else(|| CoreError::NotFound(format!("builder task '{task_id}'")))?;
             task.reported = true;
-            rec.builder_threads
-                .insert(task_id.to_owned(), child_thread_id.to_owned());
+            rec.builder_reports
+                .entry(task_id.to_owned())
+                .or_insert(BuilderReport {
+                    child: child_thread_id.to_owned(),
+                    finished,
+                });
             let all_reported = rec
                 .tasks
                 .iter()
@@ -1689,7 +1707,7 @@ impl ThreadChannelService {
             rec.has_substantial_builder_diff = false;
             rec.state = ThreadChannelState::Idle;
             rec.review_id = None;
-            rec.builder_threads.clear();
+            rec.builder_reports.clear();
             rec.builder_starts.clear();
             rec.review_rounds = 0;
             for task in &mut rec.tasks {
@@ -2158,7 +2176,7 @@ impl ThreadChannelService {
             rec.checks_passed = false;
             rec.review_rounds = 0;
             rec.review_id = None;
-            rec.builder_threads.clear();
+            rec.builder_reports.clear();
             rec.builder_starts.clear();
             for task in &mut rec.tasks {
                 task.is_builder_root = false;
@@ -2437,7 +2455,7 @@ mod tests {
 
         // Report builder task -> Reviewing
         assert_eq!(
-            svc.report_builder_task("th-direct", &builder_task, "builder-child")
+            svc.report_builder_task("th-direct", &builder_task, "builder-child", None)
                 .unwrap(),
             ThreadChannelState::Reviewing
         );
@@ -2466,7 +2484,7 @@ mod tests {
                 ThreadChannelState::Dispatched
             );
             assert_eq!(
-                svc.report_builder_task("th-direct", &builder_task, "builder-child")
+                svc.report_builder_task("th-direct", &builder_task, "builder-child", None)
                     .unwrap(),
                 ThreadChannelState::Reviewing
             );
@@ -2535,7 +2553,10 @@ mod tests {
             let snap = scheduler.complete_turn(thread, &bot.id).unwrap();
             svc.sync_bot_finished(thread, &bot.id, &snap, "Done".into(), None, None);
             assert_eq!(svc.thread_bots(thread).state, ThreadChannelState::Idle);
-            assert!(svc.report_builder_task(thread, &task, "child").is_err());
+            assert!(
+                svc.report_builder_task(thread, &task, "child", None)
+                    .is_err()
+            );
             assert!(svc.review_scope(thread).is_none());
         }
     }
@@ -2562,7 +2583,8 @@ mod tests {
             let snap = scheduler.complete_turn(thread, &bot.id).unwrap();
             svc.sync_bot_finished(thread, &bot.id, &snap, "Ended".into(), None, None);
             if id == &a {
-                svc.report_builder_task(thread, id, "first-child").unwrap();
+                svc.report_builder_task(thread, id, "first-child", None)
+                    .unwrap();
                 assert!(svc.review_scope(thread).is_none());
             } else {
                 svc.mark_task_failed(thread, id);
@@ -2606,7 +2628,7 @@ mod tests {
         };
         let builder_task = dispatch(builder);
         complete(builder);
-        svc.report_builder_task(thread, &builder_task, "child")
+        svc.report_builder_task(thread, &builder_task, "child", None)
             .unwrap();
         let original = svc.review_scope(thread).unwrap().0;
         let reviewer_task = dispatch(reviewer);
@@ -2633,7 +2655,8 @@ mod tests {
 
         let fix = dispatch(builder);
         complete(builder);
-        svc.report_builder_task(thread, &fix, "child").unwrap();
+        svc.report_builder_task(thread, &fix, "child", None)
+            .unwrap();
         let fresh = svc.review_scope(thread).unwrap().0;
         assert_ne!(original, fresh);
         svc.settle_unverified(thread, &original);
