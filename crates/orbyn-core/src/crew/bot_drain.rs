@@ -245,6 +245,8 @@ impl LeaseConflict<'_> {
 /// Owner of Region D bot execution sessions and per-`(thread_id, bot_id)` FIFO queues.
 #[derive(Default)]
 pub struct BotDrainScheduler {
+    /// Serializes lead slot selection through the synchronous queue insertion.
+    pub(super) dispatch_guard: Mutex<()>,
     sessions: Mutex<HashMap<SessionKey, BotSession>>,
     store: Option<Arc<Store>>,
 }
@@ -272,6 +274,7 @@ impl BotDrainScheduler {
             session.state = BotSessionState::Queued;
         }
         Ok(Self {
+            dispatch_guard: Mutex::new(()),
             sessions: Mutex::new(sessions),
             store: Some(store),
         })
@@ -481,12 +484,61 @@ impl BotDrainScheduler {
 
     /// Returns true when `owned_paths` grants unrestricted repo-wide write access (empty list,
     /// `"**"`, `"."`, `"./"`, or any glob normalizing to `"."`).
-    fn is_unscoped_write_lease(owned_paths: &[String]) -> bool {
+    pub(super) fn is_unscoped_write_lease(owned_paths: &[String]) -> bool {
         owned_paths.is_empty()
             || owned_paths.iter().any(|p| {
                 let trimmed = p.trim();
                 matches!(trimmed, "" | "**" | "." | "./") || normalize_lease_path(trimmed) == "."
             })
+    }
+
+    /// Conservative preview for assigning a temporary slot. Admission still goes
+    /// through try_acquire and check_write_lease, which remain authoritative.
+    pub(super) fn parallel_occupancy(
+        &self,
+        project: &str,
+        thread: &str,
+        preset: &str,
+        paths: &[String],
+        limit: u32,
+    ) -> Option<BTreeSet<String>> {
+        if limit < 2 || Self::is_unscoped_write_lease(paths) {
+            return None;
+        }
+        let sessions = self.sessions.lock().expect("bot_drain mutex poisoned");
+        let mut busy = BTreeSet::new();
+        let mut occupied = 0;
+        for session in sessions.values().filter(|s| s.project_id == project) {
+            if session.state == BotSessionState::Dormant {
+                continue;
+            }
+            if session.thread_id == thread {
+                if session.state == BotSessionState::Retired && session.bot_id == preset {
+                    return None;
+                }
+                busy.insert(session.bot_id.clone());
+            }
+            if session.state == BotSessionState::Retired {
+                continue;
+            }
+            occupied += 1;
+            if occupied >= limit {
+                return None;
+            }
+            for item in session.active_item.iter().chain(&session.queue) {
+                if item.is_writer
+                    && (Self::is_unscoped_write_lease(&item.owned_paths)
+                        || paths.iter().any(|path| {
+                            item.owned_paths
+                                .iter()
+                                .any(|held| paths_overlap(path, held))
+                        }))
+                {
+                    return None;
+                }
+            }
+        }
+        Some(busy)
     }
 
     /// Checks `SingleWriteLease` for a candidate writer item against all active/paused writer

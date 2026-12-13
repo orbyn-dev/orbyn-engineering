@@ -71,6 +71,7 @@ pub(crate) fn new(plan: CrewGoalPlan, origin: Option<String>) -> Result<CrewGoal
         id: new_id(),
         plan,
         baseline_head: String::new(),
+        baseline_branch: None,
         checks: Vec::new(),
         origin,
         state: "active".into(),

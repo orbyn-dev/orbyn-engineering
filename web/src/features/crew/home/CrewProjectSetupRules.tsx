@@ -58,7 +58,7 @@ export function SetupRulesCard({
           <div className="ch-rule-copy">
             <b>Work mode</b>
             <small>
-              Keep each bot in its own worktree or share one checkout
+              Parallel lets the lead add temporary Builders for independent tasks.
             </small>
           </div>
           <div
@@ -94,7 +94,7 @@ export function SetupRulesCard({
         <div className="ch-rule-row">
           <div className="ch-rule-copy">
             <b>Max parallel bots</b>
-            <small>Concurrent workers allowed in this repository</small>
+            <small>Includes Builders, reviewers and other active bots.</small>
           </div>
           <div className="ch-stepper" role="group" aria-label="Max parallel bots">
             <button
