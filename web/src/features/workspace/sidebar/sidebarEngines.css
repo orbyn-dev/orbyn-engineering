@@ -6,6 +6,7 @@
   min-width: 0;
   min-height: 36px;
   container-type: inline-size;
+  font-size: var(--text-nav);
 }
 .sidebar-foot-row > .nav-row {
   flex: 0 1 auto;
@@ -64,5 +65,17 @@
 @container (max-width: 245px) {
   .sidebar-engines-label {
     display: none;
+  }
+}
+
+@container (max-width: 15em) {
+  .sidebar-engines-icons {
+    display: none;
+  }
+}
+@container (max-width: 10em) {
+  .sidebar-foot-row > .nav-row {
+    padding-inline: 4px;
+    gap: 4px;
   }
 }

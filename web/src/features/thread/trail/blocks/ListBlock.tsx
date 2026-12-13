@@ -30,6 +30,7 @@ export function ListBlock({ item, entries, duration, onOpen, shown }: { item: To
       {!dropped && entries.length > ENTRIES_SHOWN ? (
         <MoreBar
           icon={<ChevronDown size={14} aria-hidden className={all ? "up" : undefined} />}
+          expanded={all}
           label={all ? "Show less" : `Show all ${entries.length} entries`}
           note=""
           onClick={() => setAll(!all)}

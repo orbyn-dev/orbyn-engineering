@@ -571,12 +571,6 @@ input.dialog-field-mono {
 }
 /* Snooze and Settle are icon-only buttons floating over the row's right edge with a fade: the title keeps its full
    width underneath, and the status text stays where it is. The context menu carries the same actions. */
-/* A row with a woke mark or a pin keeps the action strip's width clear at its right end, so neither is ever under
-   Snooze and Settle (70px: the strip's two buttons and its fade). */
-.thread-row:has(.row-woke, .row-pin) .row-trailing {
-  margin-right: 70px;
-}
-@container thread-row (max-width: 240px) { .thread-row:has(.row-woke, .row-pin) .row-trailing { margin-right: 0; } }
 /* Scoped to the sidebar row: Settings tables name their own button cells `row-actions` too, and must not be hidden. */
 .thread-row .row-actions {
   position: absolute;
@@ -950,6 +944,8 @@ details[open] > summary > .chev {
   font-size: var(--text-meta);
 }
 .sidebar-foot {
+  container: sidebar-foot / inline-size;
+  font-size: var(--text-meta);
   display: flex;
   flex-direction: column;
   flex: none;
@@ -1312,6 +1308,11 @@ details[open] > summary > .chev {
 }
 .update-pill > svg { flex: none; }
 .update-pill > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.update-pill .update-count { display: none; }
+@container sidebar-foot (max-width: 20em) {
+  .update-pill .update-sources { display: none; }
+  .update-pill .update-count { display: inline; }
+}
 .update-pill:hover { background: var(--color-selected); }
 .update-kind {
   color: var(--color-muted);
