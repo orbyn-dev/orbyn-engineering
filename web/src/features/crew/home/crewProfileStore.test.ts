@@ -31,6 +31,7 @@ import {
   modelOptionsForProvider,
   modelsForProvider,
   useCrewProfiles,
+  useCrewProfileWrites,
 } from "./crewProfileStore";
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -42,6 +43,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 describe("crewProfileStore live API hydration, persistence, and offline fallback", () => {
   beforeEach(() => {
+    useCrewProfileWrites.setState(new Map(), true);
     useCrewProfiles.setState({
       global: structuredClone(DEFAULT_CREW_GLOBAL),
       projects: {},
@@ -217,6 +219,27 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
     expect(probed.status).toBe("proposed");
     expect(probed.workMode).toBe("parallel");
     expect(useCrewProfiles.getState().projects["proj-probe-work-mode"]?.workMode).toBe("parallel");
+  });
+
+  it("tracks pending and failed project saves independently, including a failed reset", async () => {
+    const requests = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Offline"));
+    const store = useCrewProfiles.getState();
+    store.saveProjectProfile("p-edit", { status: "ready", defaultThreadMode: "solo" });
+    store.resetProjectToDefaults("p-reset");
+    const status = (id: string) => useCrewProfileWrites.getState().get(id);
+    expect(status("p-edit")?.state).toBe("saving");
+    expect(status("p-reset")?.state).toBe("saving");
+    await vi.waitFor(() => expect(status("p-edit")?.state).toBe("failed"));
+    await vi.waitFor(() => expect(status("p-reset")?.state).toBe("failed"));
+    const failure = status("p-reset");
+    if (failure?.state !== "failed") throw new Error("Expected a failed reset");
+    const mock = createCrewChannelMock();
+    requests.mockImplementation(async () => jsonResponse(mock.handle("DELETE", "/api/crew/projects/p-reset/profile")!.body));
+    failure.retry();
+    await vi.waitFor(() => expect(status("p-reset")?.state).toBe("saved"));
+    expect(requests.mock.calls.at(-1)?.[1]?.method).toBe("DELETE");
+    expect(status("p-edit")?.state).toBe("failed");
+    expect(store.getProjectProfile("p-edit").defaultThreadMode).toBe("solo");
   });
 
   it("gracefully falls back to local Zustand state when offline", async () => {

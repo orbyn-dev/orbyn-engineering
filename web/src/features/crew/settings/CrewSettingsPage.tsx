@@ -22,6 +22,7 @@ import {
   isAuthoritativeEngineModels,
   normalizeProviderName,
   useCrewProfiles,
+  useCrewProfileWrites,
   type BotAnimMode,
   type CrewRoleConfig,
   type CrewThreadMode,
@@ -99,6 +100,17 @@ function CrewAdvancedGroup({ id, label, summary, defaultOpen = false, children }
       </div>
     </section>
   );
+}
+
+function CrewSaveFeedback({ projectId, label }: { projectId: string | null; label: string }) {
+  const status = useCrewProfileWrites((writes) => writes.get(projectId));
+  if (!status) return null;
+  if (status.state === "failed") {
+    return <div role="alert" className="field-error">
+      Couldn’t save changes for {label}. <Button small onClick={status.retry}>Retry</Button>
+    </div>;
+  }
+  return <span role="status" className="crew-setting-desc">{label} · {status.state === "saving" ? "Saving…" : "Saved"}</span>;
 }
 
 export function CrewSettingsPage() {
@@ -293,6 +305,8 @@ export function CrewSettingsPage() {
             <span className="crew-scope-helper">Choose a specific project to edit a per-project override</span>
           )}
         </div>
+        <CrewSaveFeedback projectId={null} label="All projects" />
+        {selectedProject ? <CrewSaveFeedback projectId={selectedProject.id} label={selectedProject.name} /> : null}
       </section>
 
       <div className="crew-basics-list">

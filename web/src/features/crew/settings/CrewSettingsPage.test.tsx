@@ -7,7 +7,7 @@ import { useModelStore } from "../../../product/state/modelStore";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { toWireGlobalSettings, toWireProjectProfile } from "../home/crewProfileCodec";
-import { buildDefaultProjectProfile, DEFAULT_CREW_GLOBAL, useCrewProfiles } from "../home/crewProfileStore";
+import { buildDefaultProjectProfile, DEFAULT_CREW_GLOBAL, useCrewProfiles, useCrewProfileWrites } from "../home/crewProfileStore";
 import { auditA11y } from "../shared/a11yAudit.test-support";
 import { CrewSettingsPage } from "./CrewSettingsPage";
 
@@ -27,6 +27,7 @@ let mock: MockApi;
 beforeEach(() => {
   mock = installMockFetch();
   mock.reset("crew");
+  useCrewProfileWrites.setState(new Map(), true);
   useModelStore.setState({ byEngine: {}, loading: {}, errors: {} });
   useCrewProfiles.setState({
     global: {
@@ -93,6 +94,22 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
       const hydrated = await useCrewProfiles.getState().hydrateProject("p-app");
       expect(hydrated.useGlobalDefaults).toBe(true);
     });
+  });
+
+  it("keeps a failed global edit visible and retries only when asked", async () => {
+    const user = userEvent.setup();
+    render(<CrewSettingsPage />);
+    await waitFor(() => expect(useCrewProfiles.getState().projects["p-app"]).toBeDefined());
+    mock.fail("/api/crew/settings", 1, 503, "unavailable", "Service unavailable.", "PUT");
+    const mode = within(screen.getByRole("tablist", { name: "Default mode for new threads" }));
+    await user.click(mode.getByRole("tab", { name: "Solo" }));
+    const scope = within(screen.getByRole("region", { name: "Settings scope" }));
+    expect(await scope.findByRole("alert")).toHaveTextContent("Couldn’t save changes for All projects.");
+    expect(mode.getByRole("tab", { name: "Solo" })).toHaveAttribute("aria-selected", "true");
+    expect(scope.queryByText(/Saved/)).toBeNull();
+    await user.click(scope.getByRole("button", { name: "Retry" }));
+    expect(await scope.findByText("All projects · Saved")).toBeVisible();
+    expect(mock.crewChannel.handle("GET", "/api/crew/settings")?.body).toMatchObject({ default_thread_mode: "solo" });
   });
 
   it("keeps an explicit mode equal to the default across a rescan and removes only that override", async () => {
