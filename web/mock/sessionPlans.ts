@@ -1,6 +1,8 @@
 import type { SessionPlanAssignment } from "../src/generated/SessionPlanAssignment.ts";
 import type { CrewTaskFromBrief } from "../src/generated/CrewTaskFromBrief.ts";
 import type { CrewTaskFromBriefDone } from "../src/generated/CrewTaskFromBriefDone.ts";
+import type { SessionPlanContinuation } from "../src/generated/SessionPlanContinuation.ts";
+import type { ContinueSessionPlan } from "../src/generated/ContinueSessionPlan.ts";
 import type { Thread } from "../src/api/types.ts";
 import type { SessionPlanSummary } from "../src/generated/SessionPlanSummary.ts";
 import type { SessionPlanState } from "../src/generated/SessionPlanState.ts";
@@ -8,13 +10,41 @@ import type { UpdateSessionPlan } from "../src/generated/UpdateSessionPlan.ts";
 
 /** Per-scenario, immutable thread revisions served through the normal HTTP client. */
 export function createSessionPlansMock() {
+  const links: Array<{ project: string; link: SessionPlanContinuation }> = [];
   const histories = new Map<string, SessionPlanState[]>();
   const tasks = new Map<string, SessionPlanAssignment[]>();
   const key = (project: string, thread: string) => JSON.stringify([project, thread]);
   const invalid = { status: 400, body: { code: "invalid_input", message: "Check the plan and its steps." } };
   const conflict = { status: 409, body: { code: "session_plan_conflict", message: "Plan changed." } };
   return {
-    clear() { histories.clear(); tasks.clear(); },
+    clear() { histories.clear(); tasks.clear(); links.length = 0; },
+    continuations(source: Thread, threads: Thread[]) {
+      return links.flatMap(({ project, link }) => {
+        if (project !== source.project_id || (source.id !== link.source_thread_id && source.id !== link.target_thread_id)) return [];
+        const other = source.id === link.source_thread_id ? link.target_thread_id : link.source_thread_id;
+        return threads.some((thread) => thread.id === other && thread.project_id === project) ? [structuredClone(link)] : [];
+      });
+    },
+    continuePlan(source: Thread, body: unknown, threads: Thread[], create: () => Thread) {
+      const request = body as Partial<ContinueSessionPlan> | null;
+      if (!request || source.scratch || source.lifecycle?.parent_thread_id || source.lifecycle?.archived_at ||
+          source.project_removed || source.engine === "terminal") return invalid;
+      const state = histories.get(source.id)?.[0];
+      if (!state?.plan || request.plan_id !== state.plan.id || request.expected_revision !== state.revision) return conflict;
+      const previous = links.find(({ link }) => link.source_thread_id === source.id && link.source_revision === state.revision);
+      if (previous) {
+        if (previous.project !== source.project_id ||
+          !threads.some((item) => item.id === previous.link.target_thread_id && item.project_id === previous.project)) return conflict;
+        return { status: 200, body: structuredClone(previous.link) };
+      }
+      const target = create();
+      const plan = { ...structuredClone(state.plan), id: `plan-${target.id}-1` };
+      histories.set(target.id, [{ revision: 1, plan }]);
+      const link = { source_thread_id: source.id, source_plan_id: state.plan.id, source_revision: state.revision,
+        target_thread_id: target.id, target_plan_id: plan.id, created_at: target.created_at };
+      links.unshift({ project: source.project_id, link });
+      return { status: 200, body: structuredClone(link) };
+    },
     assign(threads: Thread[], request: CrewTaskFromBrief, answer: CrewTaskFromBriefDone) {
       const ref = request.plan_step;
       if (!ref) return null;

@@ -42,7 +42,7 @@ Images are written to `/tmp/preview/images/<frame>/<theme>.png` and the comment 
 `web/tools/pr-preview/catalog.mjs` is the list: each id says which route to open, which mock scenario to use (`web/mock/api.ts`), what to hold
 or fail on the network, and what to click first. Use the design's frame id for a screen that has one.
 
-**Session and activity.** `eng2-activity`, `eng2-activity-failure`, `eng2-session`, `eng2-session-narrow`, `eng2-plan-attach`, `eng2-plan-active`, `eng2-plan-revise`, `eng2-plan-detach`, `eng2-plan-compare`, `eng2-project-overview`, `eng2-crew-activity`, `eng2-run-diagram`, `eng2-skill-loaded`, `eng2-run-gate`
+**Session and activity.** `eng2-activity`, `eng2-activity-failure`, `eng2-session`, `eng2-session-narrow`, `eng2-plan-attach`, `eng2-plan-active`, `eng2-plan-continue`, `eng2-plan-revise`, `eng2-plan-detach`, `eng2-plan-compare`, `eng2-project-overview`, `eng2-crew-activity`, `eng2-run-diagram`, `eng2-skill-loaded`, `eng2-run-gate`
 
 The invoice example opens the real Activity tab, Session dialog and folder menu. The session preview starts unattached. The narrow preview shows the saved checklist at 375 px. Both comparison revisions belong to the same thread. The Crew example shows two reports for one assignment and an unavailable channel. These scenarios use the development mock only.
 

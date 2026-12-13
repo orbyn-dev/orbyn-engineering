@@ -9,6 +9,7 @@ import { Button } from "../../ui/controls";
 import { Dialog } from "../../ui/Dialog";
 import { readSessionPlan, updateSessionPlan } from "./api";
 import { SessionSummary } from "./SessionSummary";
+import { PlanContinuations } from "./PlanContinuations";
 import { SessionPlanFork } from "./SessionPlanFork";
 import { PlanImport } from "./PlanImport";
 import { PlanAssignments } from "./PlanAssignments";
@@ -128,8 +129,9 @@ function PlanView({ threadId, initial, proposal, bots, onClose, onNavigate = onC
           <p className="sp-note">This session already has a plan. Detach it before attaching another proposal.</p>}
       </> : <p>No plan attached</p>}
       <PlanAssignments threadId={threadId} current={current} canWrite={canWrite} onNavigate={onNavigate} onLatest={setCurrent} />
-      {(current.revision > 1 || (canWrite && plan)) && <div className="sp-line">
+      {current.revision > 0 && <div className="sp-line">
         {current.revision > 1 && <Button onClick={() => show("history")}>Compare revisions</Button>}
+        <PlanContinuations threadId={threadId} current={current} canWrite={canWrite} onNavigate={onNavigate} />
         {canWrite && plan && <Button small onClick={() => show("fork")}>Fork plan…</Button>}
         {canWrite && plan && <PlanExport key={current.revision} plan={plan} revision={current.revision} />}
       </div>}

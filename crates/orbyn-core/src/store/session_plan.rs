@@ -1,4 +1,6 @@
 //! Immutable session plans. Each thread owns one revision sequence across detach and reattach.
+mod continuation;
+
 use std::collections::HashSet;
 
 use orbyn_contracts::{SessionPlan, SessionPlanState, SessionPlanSummary, UpdateSessionPlan};
@@ -43,6 +45,11 @@ fn validate(plan: &SessionPlan) -> Result<()> {
 // Even a pending first attach needs to become stale. An empty ID marks a move
 // before any plan existed and is omitted from the visible revision history.
 pub(super) fn detach_for_move(tx: &Transaction<'_>, thread: &str, target: &str) -> Result<()> {
+    tx.execute(
+        "UPDATE session_plan_continuations SET revoked = 1
+         WHERE (source_thread_id = ?1 OR target_thread_id = ?1) AND project_id <> ?2",
+        params![thread, target],
+    )?;
     tx.execute(
         "INSERT INTO session_plan_revisions (thread_id, revision, project_id, plan_id, payload, created_at)
          SELECT t.id, COALESCE(r.revision, 0) + 1, ?2, COALESCE(r.plan_id, ''), NULL, ?3

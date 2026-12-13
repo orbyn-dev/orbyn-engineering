@@ -918,6 +918,21 @@ export function createMockApi(options: MockOptions = {}) {
     if (seg[1] === "threads" && seg[3] === "session-plan") {
       const thread = threads.find((entry) => entry.id === seg[2]);
       if (!thread) return err(404, "not_found", "Thread not found.");
+      if (seg.length === 5 && (seg[4] === "continue" || seg[4] === "continuations")) {
+        const project = projects.find((item) => item.id === thread.project_id);
+        if (!project?.trusted || project.scratch || project.library) return err(404, "not_found", "Project unavailable.");
+        if (method === "GET" && seg[4] === "continuations") return { status: 200, body: sessionPlans.continuations(thread, threads) };
+        if (method === "POST" && seg[4] === "continue") return sessionPlans.continuePlan(thread, body, threads, () => {
+          const target: Thread = {
+            id: nextId("t"), project_id: project.id, title: "Plan continuation", engine: thread.engine, model: null,
+            cwd: project.path, worktree: null, skill_profile: null, scratch: false, active_run: null,
+            last_run_state: null, created_at: now(), updated_at: now(), lifecycle: fixtures.lifecycle(),
+          };
+          threads = [...threads, target];
+          logs[target.id] = [];
+          return target;
+        });
+      }
       if (method === "GET" && seg.length === 5 && seg[4] === "assignments") {
         return { status: 200, body: sessionPlans.assignments(thread) };
       }

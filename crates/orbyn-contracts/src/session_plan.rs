@@ -68,3 +68,25 @@ pub struct SessionPlanAssignment {
     pub started_at: Option<String>,
 }
 }
+
+wire! {
+/// The source is the route's thread. Only an already saved revision may be continued.
+#[serde(deny_unknown_fields)]
+pub struct ContinueSessionPlan {
+    pub plan_id: String,
+    pub expected_revision: u32,
+}
+}
+
+wire! {
+/// A checkpoint points to the original revision and the destination's first revision.
+/// No thread messages, worktree paths, review evidence or assignment state.
+pub struct SessionPlanContinuation {
+    pub source_thread_id: String,
+    pub source_plan_id: String,
+    pub source_revision: u32,
+    pub target_thread_id: String,
+    pub target_plan_id: String,
+    pub created_at: String,
+}
+}

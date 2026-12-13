@@ -81,13 +81,15 @@ describe("the catalog", () => {
   it("opens invoice previews using the app’s real controls", () => {
     for (const [id, name] of [
       ["attach", "Attach plan"], ["revise", "Revise plan"],
-      ["detach", "Detach plan"], ["compare", "Compare revisions"],
+      ["detach", "Detach plan"], ["compare", "Compare revisions"], ["continue", "Continue in new session…"],
     ]) {
       const frame = catalog[`eng2-plan-${id}`]!;
       expect(frame.steps?.[0]).toMatchObject({ do: "click", role: "button", name: "Session" });
       expect(frame.steps?.[1]).toMatchObject({ do: "click", role: "button", name });
       expect(frame.scenario).toBe(id === "attach" ? "invoice-session" : "invoice-plan");
     }
+    // The preview stops before the confirmation that would create a thread.
+    expect(catalog["eng2-plan-continue"]?.steps).toHaveLength(2);
     expect(catalog["eng2-session"]?.scenario).toBe("invoice-session");
     expect(catalog["eng2-session-narrow"]).toMatchObject({
       width: 375, scenario: "invoice-plan",

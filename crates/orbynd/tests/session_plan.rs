@@ -108,3 +108,75 @@ async fn session_plan_assignment_reads_are_local_and_crew_preview_only() {
         service.stop().await;
     }
 }
+
+#[tokio::test]
+async fn continuing_requires_a_person_and_links_only_the_accepted_revision() {
+    let dir = TempDir::new();
+    let options = Options {
+        args: vec!["--parent-stdin".into()],
+        env: vec![("ORBYN_DEV_DISABLE_PERSON_KEY".into(), "0".into())],
+    };
+    let (service, thread) = setup(&dir, options, "codex").await;
+    let path = format!("/api/threads/{thread}/session-plan");
+    let write = format!("{path}/continue");
+    let links = format!("{path}/continuations");
+    let (status, saved) = service.send(&path, json!({
+        "expected_revision":0,
+        "plan":{"id":"","title":"Exports","markdown":"Test CSV","constraints":"No live data","steps":[]}
+    })).await;
+    assert_eq!(status, 200);
+    let request = json!({"plan_id":saved["plan"]["id"],"expected_revision":1});
+    let denied = service.post(&write).json(&request).send().await.unwrap();
+    assert_eq!(denied.status(), 403);
+    let mut invalid = request.clone();
+    invalid["target_thread_id"] = json!("another-session");
+    assert_eq!(service.send(&write, invalid).await.0, 400);
+    assert_eq!(service.json(&links).await, json!([]));
+    let (status, link) = service.send(&write, request.clone()).await;
+    assert_eq!(status, 200);
+    assert_eq!(link["source_thread_id"], thread);
+    assert_eq!(link["source_revision"], 1);
+    assert_eq!(link.as_object().unwrap().len(), 6);
+    let target = link["target_thread_id"].as_str().unwrap();
+    assert_ne!(target, thread);
+    let project = service.json(&format!("/api/threads/{thread}")).await["project_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let all = service
+        .json(&format!("/api/threads?project_id={project}"))
+        .await;
+    let row = all
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == target)
+        .unwrap();
+    assert_eq!(row["title"], "Plan continuation");
+    assert_eq!(row["lifecycle"]["permission_mode"], "supervised");
+    assert!(row["active_run"].is_null());
+    assert_eq!(service.send(&write, request.clone()).await.1, link);
+    assert_eq!(service.json(&links).await, json!([link]));
+    let destination = format!("/api/threads/{target}/session-plan");
+    assert_eq!(
+        service.json(&format!("{destination}/continuations")).await,
+        json!([link])
+    );
+    let mut expected = saved.clone();
+    expected["plan"]["id"] = link["target_plan_id"].clone();
+    assert_eq!(service.json(&destination).await, expected);
+    assert_eq!(
+        service.json(&format!("{path}/history")).await,
+        json!([saved])
+    );
+    assert_eq!(
+        service
+            .send(&path, json!({"expected_revision":1,"plan":null}))
+            .await
+            .0,
+        200
+    );
+    let (status, error) = service.send(&write, request).await;
+    assert_eq!(status, 409);
+    assert_eq!(error["code"], "session_plan_conflict");
+}

@@ -44,8 +44,9 @@ protocols and packages it uses.
 - **Engine updates** from the app, through the installer that owns each binary.
 - **Memory.** Persistent personal and project lessons remembered across sessions,
   with agent suggestions ("Needs you") and 10-second Undo soft-deletes.
-- **Review gate.** Standalone review gate history (`/api/gate/history`), side-panel
-  tab and Tools page.
+- **Session plans.** Preview an accepted plan and its progress before creating a linked,
+  empty Supervised Solo session in the same project. Crew assignments stay in the
+  original session. Nothing runs until you send a message.
 - **Settings › Connections** and **empty-thread starter prompts** on live threads.
 - **Node engine host (`engine-host/`).** Sidecar running engine SDKs (Claude, Cursor,
   OpenCode, Muse, ACP, Codex, Pi) over newline-JSON stdio.
@@ -59,16 +60,16 @@ protocols and packages it uses.
 
 ## Status of features
 
-Statuses are the product plan's own words for each feature inside Orbyn Engineering.
+The [screen inventory](docs/design-inventory.md#screens-231) maps these features to the current UI.
 
-| Feature | Status |
+| Feature | Where to find it |
 | --- | --- |
-| Skills library | Exists |
-| Memory | Built |
-| Review gate | Built |
-| Diagrams | After Memory |
-| Security audit | Later |
-| Inspect | Later, niche |
+| Skills library | Search and open skills at `#/skills`. Thread Activity shows **Loaded** for a recorded skill load, with its source and library revision when available. |
+| Memory | Review personal and project entries at `#/memory`. A skill load provides no evidence of memory retrieval. |
+| Review gate | `#/gate` opens Crew with Crew Preview enabled and standalone history otherwise. The thread Gate shows automated checks for supported worker runs. Passing checks grants no human approval. |
+| Diagrams | **Diagram this run** in Crew Activity shows recorded assignments, evidence links, Mermaid source and SVG export. Standalone diagram authoring remains planned. |
+| Security audit | Planned. No dedicated start, report or finding screens. |
+| Inspect | Planned. No dedicated Inspect route. |
 
 The plan's line for this app is "Free locally, Pro for remote access and sync", and its
 subscription line says "Teams later". `Sign in to Orbyn` is built in

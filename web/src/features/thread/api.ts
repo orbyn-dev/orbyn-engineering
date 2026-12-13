@@ -3,6 +3,8 @@
 import { ApiFailure, request } from "../../api/client";
 import type { LocalServer, ProjectFileView, QuestionRequest, ScheduledTask, TerminalInfo } from "../../api/types";
 
+import type { ContinueSessionPlan } from "../../generated/ContinueSessionPlan";
+import type { SessionPlanContinuation } from "../../generated/SessionPlanContinuation";
 import type { SessionPlanState } from "../../generated/SessionPlanState";
 import type { UpdateSessionPlan } from "../../generated/UpdateSessionPlan";
 
@@ -14,6 +16,12 @@ export const readSessionPlan = (id: string, signal?: AbortSignal) =>
 
 export const readPlanHistory = (id: string, signal?: AbortSignal) =>
   request<SessionPlanState[]>("GET", `${sessionPlanPath(id)}/history`, undefined, signal);
+
+export const readContinuations = (id: string, signal?: AbortSignal) =>
+  request<SessionPlanContinuation[]>("GET", `${sessionPlanPath(id)}/continuations`, undefined, signal);
+
+export const continueSessionPlan = (id: string, body: ContinueSessionPlan) =>
+  request<SessionPlanContinuation>("POST", `${sessionPlanPath(id)}/continue`, body);
 
 const planListeners = new Set<(id: string) => void>();
 

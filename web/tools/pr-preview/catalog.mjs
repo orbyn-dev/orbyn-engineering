@@ -239,6 +239,7 @@ export const FRAMES = {
     { do: "fill", label: "Step 1", exact: true, value: "Check invoice dates" },
   ], "invoice-session"),
   "eng2-plan-active": sessionFrame(),
+  "eng2-plan-continue": sessionFrame([click("button", "Continue in new session…", { exact: true })]),
   "eng2-plan-revise": sessionFrame([click("button", "Revise plan", { exact: true })]),
   "eng2-plan-detach": sessionFrame([click("button", "Detach plan", { exact: true })]),
   "eng2-plan-compare": sessionFrame([click("button", "Compare revisions", { exact: true })]),

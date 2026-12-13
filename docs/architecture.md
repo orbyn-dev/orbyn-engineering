@@ -736,6 +736,19 @@ their original transport, and worker threads do not implicitly inherit a
 parent's private plan. Detachment affects future dispatches. It cannot erase
 information already delivered to an engine or stop a running process.
 
+**Linked plan continuations.**
+
+A person chooses **Continue in new session** for an attached plan. The checkpoint includes its accepted document, constraints, step IDs and completion flags. Completed steps are carried progress. They provide no new verification or Gate evidence. A portable **Fork plan** instead begins with open steps and creates no service-side link.
+
+| Route | Access and effect |
+| --- | --- |
+| `POST /api/threads/{id}/session-plan/continue` | Person only. `ContinueSessionPlan` takes `plan_id` and `expected_revision`. Returns a `SessionPlanContinuation` containing the source thread, plan and revision, target thread and plan, and creation time. |
+| `GET /api/threads/{id}/session-plan/continuations` | Local. Lists inbound and outbound checkpoints newest first. Links include only identifiers and time, scoped to both endpoints in the same trusted project. |
+
+Migration 121 records one destination for each source thread and revision. An immediate transaction checks the saved revision, plan identity, engine, project and trust before inserting the new thread, revision 1 under a new plan ID, and the checkpoint together. A repeat returns the same link while the source remains current and eligible. A changed or detached source returns `409 session_plan_conflict`. Moving either endpoint revokes the link. Deleting the target consumes that checkpoint permanently, so a retry cannot recreate it. Deleting the source removes the link. Neither operation deletes the other session. Later edits and detachments are independent.
+
+Only active root project sessions qualify. Scratch, archived, Crew worker, removed, untrusted and terminal-only sources are excluded. The engine must be registered and enabled. The new Supervised session opens in the project root using the source engine. It receives no worktree, branch, transcript, engine session, model options, profile, approvals, assignments or queued work. Creation starts no turn or setup script and leaves an active source run untouched. The creating client refreshes the project’s thread list. Opening a link rechecks its scope before navigation.
+
 **Assigning a plan step to Crew.** The existing person-authorized
 `POST /api/crew/tasks` accepts an optional `plan_step` with source thread, plan
 ID, revision and step ID. Saving a plan alone never dispatches a worker.

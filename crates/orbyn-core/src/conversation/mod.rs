@@ -11,5 +11,6 @@ pub mod renders;
 pub mod runs;
 pub mod scratch;
 pub mod search;
+mod session_plan;
 pub mod threads;
 pub mod transcripts;
