@@ -173,8 +173,15 @@
   container-type: inline-size;
   --prov-columns: 28px minmax(120px, 1fr) 90px 130px 60px 88px;
 }
+.set-tbl.prov:has(.row-actions) {
+  --prov-columns: 28px minmax(120px, 1fr) 90px 130px minmax(60px, auto) 88px;
+}
 .set-tbl.prov .set-tr {
   grid-template-columns: var(--prov-columns);
+}
+.set-tbl.prov .set-tr .row-actions {
+  justify-content: flex-end;
+  flex-wrap: wrap;
 }
 .set-tbl.prov .set-tr > :nth-child(2) {
   min-width: 0;
@@ -199,6 +206,9 @@
 @container (max-width: 799px) {
   .set-tbl.prov .set-tr {
     --prov-columns: 28px minmax(120px, 1fr) 130px 60px 88px;
+  }
+  .set-tbl.prov:has(.row-actions) .set-tr {
+    --prov-columns: 28px minmax(120px, 1fr) 130px minmax(60px, auto) 88px;
   }
   .set-tbl.prov .set-tr > :nth-child(3) {
     display: none;
