@@ -10,6 +10,7 @@ import type { PlanStepTarget } from "../../product/state/planStep";
 import { Button } from "../../ui/controls";
 import { Dialog } from "../../ui/Dialog";
 import { readSessionPlan, updateSessionPlan } from "./api";
+import { PlanCorrection, type CorrectionSource } from "./PlanCorrection";
 import { SessionSummary } from "./SessionSummary";
 import { PlanProgressSummary } from "./PlanProgressSummary";
 import { PlanContinuations } from "./PlanContinuations";
@@ -26,13 +27,14 @@ import "./sessionPlan.css";
 interface Props {
   threadId: string;
   proposal?: string;
+  correction?: CorrectionSource;
   target?: PlanStepTarget;
   bots?: readonly DelegatedBotSummary[];
   onClose(): void;
   onNavigate?(): void;
 }
 
-export function SessionPlanDialog({ threadId, proposal, target, bots, onClose, onNavigate }: Props) {
+export function SessionPlanDialog({ threadId, proposal, correction, target, bots, onClose, onNavigate }: Props) {
   const read = useAsync(`session-plan:${threadId}`, (signal) => readSessionPlan(threadId, signal));
   if (read.status !== "ready") {
     return <Dialog title="Session plan" onClose={onClose}>
@@ -47,19 +49,19 @@ export function SessionPlanDialog({ threadId, proposal, target, bots, onClose, o
       <p role="alert">This step changed or is no longer available. Search again.</p>
     </Dialog>;
   }
-  return <PlanView target={target} key={threadId} threadId={threadId} initial={read.data} onNavigate={onNavigate} bots={bots} proposal={proposal} onClose={onClose} />;
+  return <PlanView correction={correction} target={target} key={threadId} threadId={threadId} initial={read.data} onNavigate={onNavigate} bots={bots} proposal={proposal} onClose={onClose} />;
 }
 
 function blankPlan(proposal = ""): SessionPlan {
   return { id: "", title: planTitle(proposal) ?? "", markdown: proposal, constraints: "", steps: [] };
 }
 
-type View = "fork" | "summary" | "edit" | "detach" | "history" | "conflict" | "merge";
+type View = "correction" | "fork" | "summary" | "edit" | "detach" | "history" | "conflict" | "merge";
 
-function PlanView({ threadId, initial, target, proposal, bots, onClose, onNavigate = onClose }: Props & { initial: SessionPlanState }) {
+function PlanView({ threadId, initial, target, proposal, correction, bots, onClose, onNavigate = onClose }: Props & { initial: SessionPlanState }) {
   const canWrite = canSendPersonKey();
   const [current, setCurrent] = useState(initial);
-  const [view, setView] = useState<View>(canWrite && proposal && !initial.plan ? "edit" : "summary");
+  const [view, setView] = useState<View>(correction ? "correction" : canWrite && proposal && !initial.plan ? "edit" : "summary");
   const [draft, setDraft] = useState(() => initial.plan ?? blankPlan(proposal));
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -82,7 +84,7 @@ function PlanView({ threadId, initial, target, proposal, bots, onClose, onNaviga
     show("edit");
   };
   const save = async () => {
-    if (writing.current || !canWrite) return;
+    if (writing.current || !canWrite || (correction && !correction.current())) return;
     writing.current = true;
     setBusy(true);
     setError("");
@@ -106,11 +108,18 @@ function PlanView({ threadId, initial, target, proposal, bots, onClose, onNaviga
     }
   };
   const close = () => {
-    if (view === "summary") onClose();
+    if (view === "summary" || (correction && editing)) onClose();
     else if (view === "merge") show("conflict");
     else if (view === "conflict") show(attempt ? "edit" : "detach");
     else show("summary");
   };
+  if (view === "correction" && correction) {
+    return <PlanCorrection current={current} message={correction.text} onClose={onClose} onReview={(next) => {
+      if (!canWrite || !correction.current()) return;
+      setDraft(next);
+      show("edit");
+    }} />;
+  }
   const footer = editing || detaching ? <>
     <Button disabled={busy} data-dialog-focus={detaching || undefined} onClick={close}>Cancel</Button>
     <Button tone={detaching ? "danger" : "primary"} busy={busy} disabled={editing && !validPlan(draft, plan?.steps)} onClick={() => void save()}>

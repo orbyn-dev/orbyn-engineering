@@ -740,6 +740,16 @@ prevents combining it with the old draft.
 `GET /api/threads/{id}/session-plan/history` reads revisions newest first.
 Attaching a plan never starts a run, grants permissions or writes a project file.
 
+**Corrections from chat.** A person can use a user message in the current
+trusted local session to propose a replacement acceptance check. The editor
+reads the current plan on demand. The person chooses the step, reviews the
+existing check and edits the proposed text before reviewing the revision.
+Attachments and neighboring messages are excluded. The proposal stays in
+memory until reviewed. Only an explicit save updates the plan, using the
+same revision check and evidence rules as other edits. The saved check can
+reach later Solo turns and a Crew handoff for that step. This action neither
+resends the message nor changes an assignment already in flight.
+
 **Step acceptance and private notes.** Optional `acceptance` and `evidence`
 strings each have a 2 KiB UTF-8 limit per step and a separate 16 KiB limit
 across the plan. On retained IDs, omitted and null values keep the prior

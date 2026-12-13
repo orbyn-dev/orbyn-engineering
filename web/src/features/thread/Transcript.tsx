@@ -7,6 +7,7 @@ import { useSteerMarks, withSteerMarks } from "../../product/state/steerMarks";
 import { Button } from "../../ui/controls";
 import { Empty, ErrorState, Loading } from "../../product/ui/states";
 import { TimelineRow } from "./items";
+import { PlanCorrectionProvider } from "./PlanCorrectionAction";
 import { TimelineThread } from "./timelineThread";
 import { Minimap, type MinimapItem } from "./Minimap";
 import type { MessageItem, ThreadItem } from "../../product/timeline/types";
@@ -332,6 +333,7 @@ export function Transcript({
             </Empty>
           ) : (
             <TimelineThread value={threadId}>
+              <PlanCorrectionProvider>
               <OpenStateScope value={threadId}>
               {win.segments.map((segment) => {
                 if (segment.kind === "gap") {
@@ -354,6 +356,7 @@ export function Transcript({
                 );
               })}
               </OpenStateScope>
+              </PlanCorrectionProvider>
             </TimelineThread>
           )}
           {footer}

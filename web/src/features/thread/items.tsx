@@ -73,7 +73,7 @@ function Message({ item, live }: { item: MessageItem; live: boolean }) {
         <p className="msg-bubble">{item.text}</p>
         <SentFiles attachments={item.attachments} text={item.text} />
         {item.steer ? <SteerMark state={item.steer} /> : null}
-        <MessageActions text={item.text} runId={item.runId} role="user" />
+        <MessageActions text={item.text} runId={item.runId} role="user" done={item.done} />
       </div>
     );
   }

@@ -1,5 +1,6 @@
 import { Check, Copy, GitBranch, Pencil, Quote, Undo2 } from "lucide-react";
 import { createContext, useContext, useState } from "react";
+import { PlanCorrectionAction } from "./PlanCorrectionAction";
 import { api } from "./api";
 import { toFailure } from "../../lib/useAsync";
 import { navigate, parseRoute } from "../../product/state/route";
@@ -20,7 +21,7 @@ const openThread = () => {
 };
 
 /** Hover actions on a message: copy, and rewind or fork at its run. */
-export function MessageActions({ text, runId, role }: { text: string; runId: string | null; role: "user" | "assistant" }) {
+export function MessageActions({ text, runId, role, done }: { done?: boolean; text: string; runId: string | null; role: "user" | "assistant" }) {
   const [copied, setCopied] = useState(false);
   const [rewinding, setRewinding] = useState(false);
   const [restoreFiles, setRestoreFiles] = useState(false);
@@ -74,6 +75,8 @@ export function MessageActions({ text, runId, role }: { text: string; runId: str
       <IconButton label="Copy message" onClick={copy}>
         {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
       </IconButton>
+      {role === "user" && done && scoped === null && text.trim() &&
+        <PlanCorrectionAction text={text} />}
       {role === "assistant" && threadId ? (
         <IconButton
           label="Cite in your message"

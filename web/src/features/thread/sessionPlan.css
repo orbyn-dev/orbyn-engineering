@@ -95,3 +95,5 @@
 @media (max-width: 640px) {
   .session-plan .sp-progress-summary summary { padding-block: 12px; }
 }
+.session-plan .sp-correction-current { white-space: pre-wrap; overflow-wrap: anywhere; }
+.session-plan .field select { min-width: 0; max-width: 100%; }
