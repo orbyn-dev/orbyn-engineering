@@ -1,4 +1,4 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Thread } from "../../../api/types";
@@ -32,14 +32,16 @@ it("x-activity-filtered: filters the calls by kind, the summary keeps counting e
   ]);
   render(<ActivityPanel threadId="t" />);
   const group = screen.getByRole("radiogroup", { name: "Activity filter" });
-  expect([...group.querySelectorAll("[role=radio]")].map((radio) => radio.textContent)).toEqual(["All", "Commands", "Edits"]);
+  expect([...group.querySelectorAll("[role=radio]")].map((radio) => radio.textContent)).toEqual(["All", "Commands", "Edits", "Failures"]);
   expect(screen.getByRole("radio", { name: "All" })).toBeChecked();
-  expect(document.querySelector(".activity-summary")).toHaveTextContent("3 calls · 47s");
-  expect(labels()).toEqual(["Tool: command", "Tool: command", "Tool: Read"]);
+  expect(screen.getByText("47s")).toBeVisible();
+  expect(screen.getByText("3")).toBeVisible();
+  expect(labels()).toEqual(["Shell command", "Shell command", "File read"]);
   await user.click(screen.getByRole("radio", { name: "Commands" }));
   expect(screen.getByRole("radio", { name: "Commands" })).toBeChecked();
-  expect(labels()).toEqual(["Tool: command", "Tool: command"]);
-  expect(document.querySelector(".activity-summary")).toHaveTextContent("3 calls · 47s");
+  expect(labels()).toEqual(["Shell command", "Shell command"]);
+  expect(screen.getByText("47s")).toBeVisible();
+  expect(screen.getByText("3")).toBeVisible();
   await user.click(screen.getByRole("radio", { name: "Edits" }));
   expect(screen.getByText("Nothing matches this filter")).toBeInTheDocument();
   expect(document.querySelector(".timeline")).toBeNull();
@@ -74,11 +76,13 @@ describe("panel-activity frames", () => {
   it("panel-activity: lists the thread's activity newest first with a clock time, and counts the calls and the time they took", () => {
     render(<ActivityPanel threadId="t" />);
     const filter = screen.getByRole("radiogroup", { name: "Activity filter" });
-    expect(within(filter).getAllByRole("radio").map((radio) => radio.textContent)).toEqual(["All", "Commands", "Edits"]);
+    expect(within(filter).getAllByRole("radio").map((radio) => radio.textContent)).toEqual(["All", "Commands", "Edits", "Failures"]);
     expect(within(filter).getByRole("radio", { name: "All" })).toBeChecked();
-    expect(screen.getByText("7 calls · 1m 16s")).toBeVisible();
+    expect(screen.getByText("7")).toBeVisible();
+    expect(screen.getByText("1m 16s")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "All events" }));
     // Newest first: the approval waiting on the person leads, then the calls back to the first read.
-    expect(listed()).toEqual(["Approval requested", "Tool: Bash", "Files changed", "Tool: Edit", "Tool: Bash", "Files changed", "Tool: Edit", "Tool: Search", "Tool: Read", "Tool: Read"]);
+    expect(listed()).toEqual(["Approval requested", "Shell command", "Files changed", "File edit", "Shell command", "Files changed", "File edit", "Code search", "File read", "File read"]);
     const first = screen.getAllByRole("listitem")[0]!;
     expect(within(first).getByText("Run git push origin fix/login")).toBeVisible();
     expect(first).toHaveAttribute("data-tone", "attention");
@@ -92,10 +96,11 @@ describe("panel-activity frames", () => {
     const user = userEvent.setup();
     render(<ActivityPanel threadId="t" />);
     await user.click(screen.getByRole("radio", { name: "Commands" }));
-    expect(listed()).toEqual(["Tool: Bash", "Tool: Bash"]);
+    expect(listed()).toEqual(["Shell command", "Shell command"]);
     await user.click(screen.getByRole("radio", { name: "Edits" }));
-    expect(listed()).toEqual(["Files changed", "Tool: Edit", "Files changed", "Tool: Edit"]);
+    expect(listed()).toEqual(["Files changed", "File edit", "Files changed", "File edit"]);
     await user.click(screen.getByRole("radio", { name: "All" }));
+    await user.click(screen.getByRole("button", { name: "All events" }));
     expect(screen.getAllByRole("listitem")).toHaveLength(10);
     act(() => useThreadLogs.setState({ logs: { t: { ...emptyLog, timeline: [entry(1, "2026-11-08T14:01:20Z", "Tool: Read")] } } }));
     await user.click(await screen.findByRole("radio", { name: "Commands" }));
@@ -109,10 +114,11 @@ describe("activity-long-thread", () => {
   it("activity-long-thread: mounts only the newest rows of a 2,000-row thread, newest first", () => {
     load(many(2000));
     render(<ActivityPanel threadId="t" />);
+    fireEvent.click(screen.getByRole("button", { name: "All events" }));
     const shown = labels();
     expect(shown.length).toBeLessThanOrEqual(60);
-    expect(shown[0]).toBe("Tool: Read 2000");
-    expect(document.querySelector(".activity-summary")).toHaveTextContent("2000 calls");
+    expect(document.querySelector(".timeline li")).toHaveAttribute("data-activity-seq", "2000");
+    expect(screen.getByText("2000")).toBeVisible();
   });
 
   it("activity-long-thread: summarizes and mounts only the newest batch for a 10,000-row thread", () => {
@@ -121,10 +127,12 @@ describe("activity-long-thread", () => {
     );
     load(entries);
     render(<ActivityPanel threadId="t" />);
+    fireEvent.click(screen.getByRole("button", { name: "All events" }));
     const shown = labels();
     expect(shown.length).toBeLessThanOrEqual(60);
-    expect(shown[0]).toBe("Tool: Read 10000");
-    expect(document.querySelector(".activity-summary")).toHaveTextContent("10000 calls · 5m");
+    expect(document.querySelector(".timeline li")).toHaveAttribute("data-activity-seq", "10000");
+    expect(screen.getByText("10000")).toBeVisible();
+    expect(screen.getByText("5m")).toBeVisible();
   });
 
   it("activity-long-thread: mounts the next rows when the end of the list nears the view", () => {
@@ -140,12 +148,69 @@ describe("activity-long-thread", () => {
     try {
       load(many(2000));
       render(<ActivityPanel threadId="t" />);
+      fireEvent.click(screen.getByRole("button", { name: "All events" }));
       const first = labels().length;
       act(() => seen?.([{ isIntersecting: true }]));
       expect(labels().length).toBeGreaterThan(first);
-      expect(labels()[labels().length - 1]).not.toBe("Tool: Read 1");
+      expect(document.querySelectorAll("[data-activity-seq]").length).toBe(120);
     } finally {
       vi.unstubAllGlobals();
     }
   });
+});
+
+it("keeps the scroll position during streaming and names partial history", async () => {
+  const user = userEvent.setup();
+  const event = (seq: number) => at(seq, "Tool: Bash", "2026-12-13T10:00:00Z");
+  useThreadLogs.setState({ streams: { t: { status: "reconnecting", failure: null } } });
+  load([event(1)]);
+  render(<div className="tabpanel" role="tabpanel"><ActivityPanel threadId="t" /></div>);
+  const panel = screen.getByRole("tabpanel");
+  expect(screen.getByText("Tool calls loaded")).toBeVisible();
+  fireEvent.scroll(panel, { target: { scrollTop: 200 } });
+  act(() => { load([event(1), event(2)]); });
+  expect(labels()).toHaveLength(1);
+  await user.click(screen.getByRole("button", { name: /1 newer event · Jump to live/ }));
+  expect(labels()).toHaveLength(2);
+});
+
+it("bounds the mounted rows when jumping to an old event", () => {
+  const timeline = Array.from({ length: 5000 }, (_, index) => at(index + 1, "Tool: Read", "2026-12-13T10:00:00Z"));
+  load(timeline);
+  render(<ActivityPanel threadId="t" initialSeq={83} />);
+  expect(labels().length).toBeLessThanOrEqual(60);
+  expect(document.querySelector('[data-activity-seq="83"] .timeline-label')).toHaveFocus();
+});
+
+it("eng2-skill-loaded: shows only scoped skill receipts, with source, revision and served bytes digest", async () => {
+  const user = userEvent.setup();
+  const revision = "ab".repeat(20);
+  const digest = "cd".repeat(32);
+  const receipt = { skill_id: "invoice-export", source: "library", digest, library_revision: revision };
+  const events = [
+    { ...receipt, source: "device", library_revision: null, skill_id: "csv-review" },
+    { ...receipt, digest: "invalid" },
+    { ...receipt, source: "device" },
+    { ...receipt, skill_id: "/private/foo" },
+    { ...receipt, source: "unknown" },
+    { ...receipt, skill_id: "draft", library_revision: null },
+    receipt,
+  ].map((value, seq) => ({
+    thread_id: "t", run_id: "run", seq: seq + 1, ts: "2026-12-01T00:00:00Z",
+    event: { type: "CUSTOM" as const, name: "skill.loaded", value },
+  }));
+  useThreadLogs.setState({ logs: { t: { ...emptyLog, events: [
+    ...events, { ...events[0]!, seq: 8, run_id: null },
+    { ...events[0]!, seq: 9, event: { type: "CUSTOM", name: "skill.search", value: receipt } },
+  ] } } });
+  render(<ActivityPanel threadId="t" />);
+  expect(labels()).toEqual(["Loaded · invoice-export", "Loaded · draft", "Loaded · csv-review"]);
+  expect(screen.getByText("Library · Revision unknown")).toBeVisible();
+  expect(screen.getByText("Device")).toBeVisible();
+  expect(screen.queryByText(/memory used/i)).toBeNull();
+  await user.click(screen.getAllByText("Skill details")[0]!);
+  expect(screen.getByText(revision)).toBeVisible();
+  expect(screen.getByText(digest)).toBeVisible();
+  await user.click(screen.getByRole("radio", { name: "Commands" }));
+  expect(screen.queryByText(/Loaded ·/)).toBeNull();
 });

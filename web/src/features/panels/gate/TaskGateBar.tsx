@@ -6,6 +6,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { Button } from "../../../ui/controls";
 import { BotFace, useCrewFlag, useCrewProfiles } from "../../crew";
 import { gateApi, useThreadGate } from "./gateClient";
+import { checkLabels } from "./runEvidence";
 import "./gate.css";
 
 /**
@@ -26,6 +27,18 @@ export function TaskGateBar({ threadId }: { threadId: string }) {
   const openPanel = () => useUi.getState().reopenPanelTab("gate");
   const openReviewerSetup = () =>
     navigate({ name: "crew", tab: "setup", ...(projectId ? { repo: projectId } : {}) });
+
+  if (gate.kind === "evidence") {
+    return (
+      <section className="gate-bar" data-state={gate.evidence.status} aria-label="Task gate">
+        <div className="gate-bar-row">
+          <strong role="status">{checkLabels[gate.evidence.status]}</strong>
+          <span className="gate-bar-detail">Automated checks only</span>
+          <div className="gate-bar-actions"><Button small tone="quiet" onClick={openPanel}>Open gate</Button></div>
+        </div>
+      </section>
+    );
+  }
 
   if (gate.kind === "running") {
     const activeStep = gate.steps.find((step) => step.status === "running");

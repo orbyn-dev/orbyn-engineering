@@ -1,0 +1,92 @@
+.activity-view {
+  container-type: inline-size;
+  font-size: var(--text-small);
+  min-width: 0;
+}
+.activity-controls, .activity-evidence, .activity-drawer {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+.activity-controls {
+  padding: 8px;
+  color: var(--color-muted);
+}
+.activity-controls select, .activity-controls input {
+  font: inherit;
+  color: var(--color-text);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-7);
+  background: var(--color-surface);
+  min-height: 30px;
+  padding-inline: 8px;
+  max-width: 100%;
+}
+.activity-controls input, .activity-controls .segment, .activity-controls .activity-summary, .activity-matches {
+  width: 100%;
+  box-sizing: border-box;
+}
+.activity-scope, .activity-controls .segment, .activity-matches, .activity-view .activity-failed-acts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.activity-controls .segment button {
+  flex: 1 1 auto;
+  padding-inline: 6px;
+  font-size: var(--text-small);
+}
+.activity-controls button[aria-pressed="true"] {
+  color: var(--color-text);
+  background: var(--color-hover);
+}
+.activity-controls .activity-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 12px;
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
+.activity-controls .activity-summary b {
+  display: block;
+  font-size: var(--text-body);
+  color: var(--color-text);
+}
+.activity-matches { justify-content: space-between; }
+.activity-view .timeline li > div { flex: 1; }
+.activity-view summary {
+  color: var(--color-muted);
+  cursor: pointer;
+  padding-block: 4px;
+}
+.activity-view summary:hover { color: var(--color-text); }
+.activity-drawer {
+  background: var(--color-sunken);
+  border-radius: var(--radius-10);
+  padding: 10px;
+}
+.activity-evidence, .activity-drawer pre {
+  width: 100%;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.activity-drawer pre {
+  max-height: 18rem;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+.activity-drawer :is(h3, p, pre) { margin: 0; font-size: inherit; }
+.activity-live {
+  position: sticky;
+  top: 4px;
+  z-index: 1;
+  background: var(--color-surface);
+}
+@container (max-width: 420px) {
+  .activity-view .timeline li { flex-direction: column; gap: 2px; }
+  .activity-view .timeline li > div { width: 100%; }
+  .activity-view time { font-size: var(--text-meta); }
+}
