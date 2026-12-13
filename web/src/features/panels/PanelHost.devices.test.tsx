@@ -106,6 +106,24 @@ it("does not show the Devices entry on a phone", async () => {
   await user.keyboard("{Escape}");
 });
 
+it("panel-workflow-more: exposes a waiting device request when its tab is hidden", async () => {
+  setAgentApi(createAgentDeviceApiMock({ access: true, request: { id: "req-1", agent: "Claude Code", device: "iPhone 16", thread: "thread-1" } }));
+  setDevicesApi(createDevicesMock());
+  setDevicesPlannedApi(createDevicesPlannedMock());
+  const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains("ctx-strip") ? 320 : 0;
+  });
+  try {
+    host();
+    const more = await screen.findByRole("button", { name: "More tabs" });
+    await waitFor(() => expect(more).toHaveAccessibleDescription(/attention needed/));
+    await userEvent.setup().click(more);
+    expect(screen.getByRole("menuitem", { name: "Devices, 1 request waiting" })).toHaveTextContent("Waiting");
+  } finally {
+    width.mockRestore();
+  }
+});
+
 it("counts a waiting agent request on the Devices tab, and drops the count once it is answered", async () => {
   const agent = createAgentDeviceApiMock({ access: true, request: { id: "req-1", agent: "Claude Code", device: "iPhone 16", thread: "thread-1" } });
   setAgentApi(agent);

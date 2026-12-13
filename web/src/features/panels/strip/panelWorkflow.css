@@ -1,0 +1,65 @@
+/* Orbyn Designs panel-workflow v1, panel-workflow-{320,380,520,720,more,add}. */
+.context .ctx-tab::after,
+.context .term-head .ptab::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  pointer-events: none;
+  background: var(--color-primary);
+  opacity: 0;
+  transition: opacity var(--m-fast) var(--m-out);
+}
+.context .ctx-tab[data-selected]::after,
+.context .term-head .ptab[data-selected]::after {
+  opacity: 1;
+}
+.context .ctx-more {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  width: 44px;
+  gap: 2px;
+  font-size: var(--text-meta);
+  font-variant-numeric: tabular-nums;
+}
+.context .ctx-more[data-attention]::before {
+  content: "";
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-warn);
+}
+.panel-menu-row {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.panel-menu-row > :first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.panel-menu-row > svg,
+.panel-menu-status {
+  flex: none;
+}
+.panel-menu-status {
+  font-size: var(--text-label);
+  color: var(--color-muted);
+}
+.panel-menu-status[data-attention] {
+  color: var(--color-warnText);
+}
+@media (prefers-reduced-motion: reduce) {
+  .context .ctx-tab::after,
+  .context .term-head .ptab::after {
+    transition: none;
+  }
+}

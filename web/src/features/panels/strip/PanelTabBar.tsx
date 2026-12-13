@@ -5,6 +5,7 @@ import { slotShift, type TabDrag } from "./tabDrag";
 
 export interface PanelTabMeta {
   label: string;
+  title?: string;
   icon: LucideIcon;
   iconNode?: ReactNode;
   ariaLabel?: string;
@@ -26,6 +27,8 @@ interface SharedTabBarProps {
   onStartDrag?: (id: RightTab) => (event: ReactPointerEvent<HTMLElement>) => void;
   wasDrag?: () => boolean;
   folded?: boolean;
+  hiddenCount?: number;
+  hiddenAttention?: boolean;
   moreOpen?: boolean;
   plusRef?: RefObject<HTMLButtonElement | null>;
   plusOpen?: boolean;
@@ -129,7 +132,7 @@ export function PanelTabBar(props: PanelTabBarProps) {
                 role="tab"
                 className="ctx-tab-btn"
                 id={`${idPrefix}${keyId}`}
-                title={label}
+                title={item.title ?? label}
                 aria-label={ariaLabel}
                 aria-selected={selected}
                 aria-controls={selected && controlsPrefix ? `${controlsPrefix}${keyId}` : undefined}
@@ -158,8 +161,11 @@ export function PanelTabBar(props: PanelTabBarProps) {
         {drag ? <span className="ctx-ins" aria-hidden style={{ left: drag.insertLeft - 1 }} /> : null}
       </div>
       {folded && onToggleMore ? (
-        <button type="button" className="ctx-more" title="More tabs" aria-label="More tabs" aria-haspopup="menu" aria-expanded={moreOpen} data-open={moreOpen || undefined} onClick={onToggleMore}>
+        <button type="button" className="ctx-more"
+          aria-description={props.hiddenCount ? `${props.hiddenCount} hidden${props.hiddenAttention ? ", attention needed" : ""}` : undefined}
+          data-attention={props.hiddenAttention || undefined} title="More tabs" aria-label="More tabs" aria-haspopup="menu" aria-expanded={moreOpen} data-open={moreOpen || undefined} onClick={onToggleMore}>
           <ChevronDown size={14} aria-hidden />
+          {props.hiddenCount ? <span aria-hidden>{props.hiddenCount}</span> : null}
         </button>
       ) : null}
       {onTogglePlus ? (
