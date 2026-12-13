@@ -44,6 +44,7 @@ const filled = async (input: Locator) => {
 
 test("the thread find input keeps its fill and padding", async ({ page }) => {
   await page.goto("/#/threads/t-done");
+  await expect(page.getByRole("button", { name: "Thread menu", exact: true })).toBeVisible();
   await page.keyboard.press("ControlOrMeta+f");
   await filled(page.locator(".thread-find input").first());
 });

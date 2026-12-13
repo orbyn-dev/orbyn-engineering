@@ -111,9 +111,54 @@ test("legacy #/crew/review redirects to #/crew/activity?filter=reviewer with Rev
   await expect(page.getByRole("button", { name: "Reviewer", exact: true })).toHaveAttribute("aria-pressed", "true");
   const ledger = page.getByRole("region", { name: "Reviewer ledger" });
   await expect(ledger).toBeVisible();
-  await expect(ledger).toContainText("Passed");
-  await expect(ledger).toContainText("Blocked");
-  await expect(ledger).toContainText("Needs attention");
   await expect(page.getByRole("list", { name: "Merges to review" })).toHaveCount(0);
-  await expect(page.getByRole("list", { name: "Crew activity" }).getByRole("listitem").first()).toBeVisible();
+  const activity = page.getByRole("list", { name: "Crew activity" });
+  // The default channel reports queued reviewers. Workspace checks alone do not establish a reviewer outcome.
+  await expect(activity.getByRole("listitem").filter({ hasText: "Queued" }).first()).toBeVisible();
+  await expect(ledger.getByText("Finished 0", { exact: true })).toBeVisible();
+  await expect(ledger.getByText("Blocked 0", { exact: true })).toBeVisible();
+  await expect(ledger.getByText("Needs attention 0", { exact: true })).toBeVisible();
+  const workspaceTask = activity.getByRole("button", { name: "Use next in the auth redirect", exact: true });
+  await expect(workspaceTask).toHaveCount(0);
+  const all = page.getByRole("button", { name: "All", exact: true });
+  await all.click();
+  await expect(page).toHaveURL(/#\/crew\/activity$/);
+  await expect(all).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: "Reviewer", exact: true })).toHaveAttribute("aria-pressed", "false");
+  await expect(workspaceTask).toBeVisible();
+  // Older channels can expand the sample without replacing the first page of workspace tasks.
+  const evidence = activity.getByRole("button", { name: "Open evidence for Reviewer", exact: true });
+  await expect(evidence.first()).toBeVisible();
+  const initialReports = await evidence.count();
+  await page.getByRole("button", { name: "Load older", exact: true }).click();
+  await expect.poll(() => evidence.count()).toBeGreaterThan(initialReports);
+  await expect(all).toHaveAttribute("aria-pressed", "true");
+  await expect(workspaceTask).toBeVisible();
+});
+
+test("legacy project review counts both reviewer reports on one assignment, separately from checks", async ({ page }) => {
+  await page.goto("/__mock/scenario/crew-invoice");
+  await page.goto("/#/crew/review?project=p-app");
+  await expect(page).toHaveURL(/#\/crew\/activity\?filter=reviewer&project=p-app$/);
+  await expect(page.getByRole("combobox", { name: "Project" })).toHaveValue("p-app");
+  const ledger = page.getByRole("region", { name: "Reviewer ledger" });
+  const activity = page.getByRole("list", { name: "Crew activity" });
+  const row = activity.getByRole("listitem").filter({ hasText: "Check invoice dates" });
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText("1 of 2 checks passed");
+  await expect(row).toContainText("Reviewed date validation.");
+  await expect(row).toContainText("CSV fixture mismatch.");
+  await expect(row.getByRole("button", { name: /^Open evidence for Reviewer [12]$/ })).toHaveCount(2);
+  await expect(ledger.getByText("Finished 1", { exact: true })).toBeVisible();
+  await expect(ledger.getByText("Blocked 1", { exact: true })).toBeVisible();
+  await expect(ledger.getByText("Needs attention 0", { exact: true })).toBeVisible();
+
+  // The workspace task still exists, but its reports belong to the selected project’s channel.
+  const picker = page.getByRole("combobox", { name: "Project" });
+  await picker.selectOption("p-site");
+  await expect(row).toHaveCount(0);
+  await expect(ledger.getByText("Finished 0", { exact: true })).toBeVisible();
+  await expect(ledger.getByText("Blocked 0", { exact: true })).toBeVisible();
+  await picker.selectOption("p-app");
+  await expect(row).toContainText("CSV fixture mismatch.");
 });

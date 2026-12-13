@@ -696,15 +696,29 @@ describe("CrewHome", () => {
       tasks: offset === 0 ? [task("new")] : [task("new"), task("older")],
       next_offset: offset === 0 ? 17 : null, total: 2, truncated: false,
     }));
-    const view = (updated_at: string) => <CrewActivityTab project={project("p-app", "App")} bgRead={null}
+    window.history.replaceState(null, "", "#/crew/review?project=p-app");
+    const view = (updated_at: string) => <CrewActivityTab project={project("p-app", "App")} bgRead={null} initialFilter="reviewer"
       flowCrews={{ status: "ready", data: [{ ...crew, updated_at }], error: null, refreshing: false,
         reload: vi.fn(), reloadNow: vi.fn(), refreshQuietly: vi.fn(), setData: vi.fn(),
       } as unknown as ReturnType<typeof useFlowCrews>} />;
     const { rerender } = render(view(crew.updated_at));
+    const all = screen.getByRole("button", { name: "All" });
+    const reviewer = screen.getByRole("button", { name: "Reviewer" });
+    expect(await screen.findByText("No Reviewer runs in loaded activity")).toBeVisible();
+    expect(reviewer).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByText("Inspect new")).toBeNull();
+    await user.click(all);
+    expect(all).toHaveAttribute("aria-pressed", "true");
+    expect(window.location.hash).toBe("#/crew/activity?project=p-app");
     expect(await screen.findByText("Inspect new")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Load older" }));
     expect(await screen.findByText("Inspect older")).toBeVisible();
     expect(screen.getAllByText("Inspect new")).toHaveLength(1);
+    expect(read.mock.calls.map(([query]) => query.offset)).toEqual([0, 17]);
+    await user.click(reviewer);
+    expect(screen.queryByText("Inspect older")).toBeNull();
+    await user.click(all);
+    expect(screen.getByText("Inspect older")).toBeVisible();
     expect(read.mock.calls.map(([query]) => query.offset)).toEqual([0, 17]);
     rerender(view("2026-11-08T10:10:00Z"));
     expect(screen.getByText("Inspect older")).toBeVisible();

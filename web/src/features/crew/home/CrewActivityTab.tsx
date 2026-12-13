@@ -186,14 +186,18 @@ function CrewActivityContent({
   onInternalBgError(err: ApiFailure | null): void;
 }): JSX.Element {
   const route = useRoute();
-  const routeFilter: ActivityFilter = route.name === "crew" && route.tab === "activity" && route.filter === "reviewer" ? "reviewer" : "all";
-  const [filter, setFilter] = useState<ActivityFilter>(initialFilter ?? routeFilter);
+  // An omitted filter on Activity explicitly means All. The legacy entry hint may
+  // still say Reviewer after a local filter change replaces the current hash.
+  const routeFilter: ActivityFilter = route.name === "crew" && route.tab === "activity"
+    ? route.filter ?? "all"
+    : initialFilter ?? "all";
+  const [filter, setFilter] = useState(routeFilter);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(() => initialTaskId ?? readHashTaskId());
   const [drawerTrigger, setDrawerTrigger] = useState<HTMLElement | null>(null);
 
   useEffect(() => {
-    setFilter(initialFilter !== undefined ? initialFilter : routeFilter);
-  }, [initialFilter, routeFilter]);
+    setFilter(routeFilter);
+  }, [routeFilter]);
 
   useEffect(() => {
     if (initialTaskId !== undefined) setSelectedTaskId(initialTaskId || null);
