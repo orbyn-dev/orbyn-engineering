@@ -18,6 +18,7 @@ import {
 
 export interface ThreadCrewChannel {
   bots: DelegatedBotSummary[];
+  goal?: ThreadBotsResponse["goal"];
   channelState: ThreadChannelState;
   selectedBotId: string | null;
   setSelectedBotId: (botId: string | null) => void;
@@ -47,6 +48,7 @@ export function useThreadCrewChannel(
 ): ThreadCrewChannel {
   const crewFlag = useCrewFlag();
   const enabled = enabledOverride ?? crewFlag;
+  const [goalSnapshot, setGoalSnapshot] = useState<ThreadBotsResponse>();
   const [bots, setBots] = useState<DelegatedBotSummary[]>([]);
   const [channelState, setChannelState] = useState<ThreadChannelState>("idle");
   const [selectedBotId, setSelectedBotId] = useState<string | null>(null);
@@ -71,7 +73,9 @@ export function useThreadCrewChannel(
     refreshAbortRef.current = abort;
     void getThreadBots(threadId, abort.signal)
       .then((res) => {
-        if (!abort.signal.aborted) applyBots(res.bots, res.state);
+        if (abort.signal.aborted) return;
+        setGoalSnapshot(res);
+        applyBots(res.bots, res.state);
       })
       .catch(() => undefined);
   }, [enabled, threadId, applyBots]);
@@ -81,31 +85,34 @@ export function useThreadCrewChannel(
     lastWaitingRef.current = "";
     refreshAbortRef.current?.abort();
     refreshAbortRef.current = null;
+    setGoalSnapshot(undefined);
     setBots([]);
     setChannelState("idle");
     if (!enabled) {
       return;
     }
 
-    const abort = new AbortController();
-    void getThreadBots(threadId, abort.signal)
-      .then((res) => {
-        if (!abort.signal.aborted) applyBots(res.bots, res.state);
-      })
-      .catch(() => undefined);
-
+    refresh();
+    let timer: number | undefined;
     const stop = subscribeThreadChannel(threadId, {
       onSnapshot: (event) => applyBots(event.bots, event.state),
       onUpdate: (event) => applyBots(event.bots, event.state),
+      onEvent: () => {
+        if (timer !== undefined) return;
+        timer = window.setTimeout(() => {
+          timer = undefined;
+          refresh();
+        }, 300);
+      },
     });
 
     return () => {
-      abort.abort();
+      window.clearTimeout(timer);
       refreshAbortRef.current?.abort();
       refreshAbortRef.current = null;
       stop();
     };
-  }, [threadId, enabled, applyBots]);
+  }, [threadId, enabled, applyBots, refresh]);
 
   const postToChannel = useCallback(
     async (body: ThreadPostRequest): Promise<ThreadPostDecision> => {
@@ -138,6 +145,7 @@ export function useThreadCrewChannel(
 
   return {
     bots,
+    goal: enabled && goalSnapshot?.thread_id === threadId ? goalSnapshot.goal : null,
     channelState,
     selectedBotId,
     setSelectedBotId,

@@ -475,6 +475,16 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/threads/{id}/goal",
+        "Crew write behind local_only: a person pauses, resumes or stops the identified goal in a Team thread",
+    ),
+    (
+        "POST",
+        "/api/crew/threads/{id}/goal/start",
+        "Crew write behind local_only: a person admits a goal in an interactive Team thread without changing permissions",
+    ),
+    (
+        "POST",
         "/api/crew/threads/{id}/stop-all",
         "core crew_stop_all_thread_bots: Preview, person transport, cancels all active bot runs on the thread, clears queued bot tasks and wakes, and resets ThreadChannelService::stop_all; local only",
     ),

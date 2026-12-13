@@ -26,6 +26,14 @@ impl Core {
         if self.crew_background_lead(&run.lead_thread_id) {
             return;
         }
+        let notice = match self.formal_goal_notice(&run.lead_thread_id, task_id, notice) {
+            Ok(Some(text)) => text,
+            Ok(None) => return,
+            Err(error) => {
+                tracing::warn!(%error, "could not confirm goal ownership of the review");
+                return;
+            }
+        };
         if let Err(error) = self.enqueue_for_lead(&run.lead_thread_id, &notice) {
             tracing::warn!(%error, "could not tell the lead about a review");
         }

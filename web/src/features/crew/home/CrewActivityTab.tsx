@@ -12,6 +12,7 @@ import { useBackground } from "../autopilot/approvals/useBackground";
 import { BotFace } from "../bot-faces";
 import { useFlowCrews } from "../flow/live/useFlow";
 import { runWrite, useWrites } from "../writes/store";
+import { CrewGoalActivity } from "./CrewGoalActivity";
 import { CrewTaskDetailDrawer } from "./CrewTaskDetailDrawer";
 import {
   buildActivityItems,
@@ -72,7 +73,9 @@ function readHashTaskId(): string | null {
 }
 
 function buildActivityHash(nextFilter: ActivityFilter, taskId: string | null): string {
-  const params = new URLSearchParams();
+  const params = new URLSearchParams(window.location.hash.split("?")[1]);
+  params.delete("filter");
+  params.delete("task");
   if (nextFilter === "reviewer") params.set("filter", "reviewer");
   if (taskId) params.set("task", taskId);
   const qs = params.toString();
@@ -219,6 +222,14 @@ function CrewActivityContent({
         <button type="button" className="ch-filter-pill" aria-pressed={filter === "all"} onClick={() => pickFilter("all")}>All</button>
         <button type="button" className="ch-filter-pill" aria-pressed={filter === "reviewer"} onClick={() => pickFilter("reviewer")}>Reviewer</button>
       </div>
+
+      {filter === "all" && project && (
+        <CrewGoalActivity
+          projectId={project.id}
+          goals={activityData.goals}
+          requested={route.name === "crew" && route.tab === "activity" ? route.goal : undefined}
+        />
+      )}
 
       <section className="ch-reviewer-ledger" aria-label="Reviewer ledger">
         <div className="ch-ledger-head">

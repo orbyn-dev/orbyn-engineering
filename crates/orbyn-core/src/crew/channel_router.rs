@@ -460,11 +460,13 @@ impl ThreadChannelService {
         let threads = self.threads.lock().expect("channel_router mutex poisoned");
         match threads.get(thread_id) {
             Some(rec) => ThreadBotsResponse {
+                goal: None,
                 thread_id: thread_id.to_owned(),
                 state: rec.state,
                 bots: rec.sorted_bots(),
             },
             None => ThreadBotsResponse {
+                goal: None,
                 thread_id: thread_id.to_owned(),
                 state: ThreadChannelState::Idle,
                 bots: Vec::new(),
@@ -506,10 +508,16 @@ impl ThreadChannelService {
             rec.bots.insert(bot.bot_id.clone(), bot);
         }
         ThreadBotsResponse {
+            goal: None,
             thread_id: thread_id.to_owned(),
             state: rec.state,
             bots: rec.sorted_bots(),
         }
+    }
+
+    /// Reuse the channel invalidation signal. Full goal evidence is fetched via the thread snapshot.
+    pub(super) fn notify_goal(&self, thread_id: &str) {
+        let _ = self.events.send(self.snapshot_event(thread_id));
     }
 
     /// Builds a fresh snapshot `ThreadChannelEvent` with a real RFC 3339 timestamp for SSE streams.
@@ -723,6 +731,13 @@ impl ThreadChannelService {
             .map(str::trim)
             .filter(|s| !s.is_empty());
 
+        if explicit_target.is_some()
+            || request.reply_to_task_id.is_some()
+            || has_everyone_mention(&request.text)
+            || !resolve_mentioned_bots(&request.text, &enabled_bots).is_empty()
+        {
+            self.scheduler.allow_goal_task(thread_id, None)?;
+        }
         // 0. DeterministicFirst: reply_to_task_id (0 LLM calls).
         // Evaluated before `target_bot_id` so drawer replies carrying both `reply_to_task_id` and
         // `target_bot_id` route deterministically to the referenced task; if both are present and
@@ -1696,6 +1711,7 @@ impl ThreadChannelService {
             )));
         }
 
+        self.scheduler.allow_goal_task(thread_id, Some(&task_id))?;
         let is_writer = cfg.worktree_isolated || !owned_paths.is_empty();
 
         let (state, snap, sorted_bots) = {
@@ -1961,6 +1977,18 @@ impl ThreadChannelService {
             (rec.state, rec.sorted_bots())
         };
         self.emit(thread_id, payload.0, payload.1);
+    }
+
+    pub(super) fn discard_goal_routes(
+        &self,
+        thread_id: &str,
+        ids: &std::collections::HashSet<&str>,
+    ) {
+        let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
+        if let Some(rec) = threads.get_mut(thread_id) {
+            rec.tasks
+                .retain(|task| !ids.contains(task.task_id.as_str()));
+        }
     }
 
     /// Stops all delegated work in a thread (`Dispatched -> Idle`) and releases all scheduler leases/queues.

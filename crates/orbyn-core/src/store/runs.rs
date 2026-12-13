@@ -1039,6 +1039,7 @@ fn close_run(
         "UPDATE runs SET state = ?2, error = ?3, ended_at = ?4 WHERE id = ?1",
         params![run_id, wire_name(to)?, error, now()],
     )?;
+    super::crew_goal::finish_planning(tx, run_id, to == RunState::Cancelled)?;
     let event = match to {
         RunState::Completed => AgUiEvent::RunFinished {
             thread_id: thread_id.to_owned(),

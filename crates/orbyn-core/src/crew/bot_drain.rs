@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 
 use orbyn_contracts::{
     BotDrainSnapshot, BotEffort, BotQueueItem, BotSessionState, CREW_MAX_DEPTH, CrewBotConfig,
-    DelegatedTaskState,
+    CrewGoalAttempt, DelegatedTaskState,
 };
 
 /// Optional explicit override when a Crew Bot (Task Lead) spawns a bounded sub-worker (`depth = 1`)
@@ -210,6 +210,38 @@ pub fn validate_helper_spawn_depth(parent_depth: u8) -> Result<u8> {
     Ok(parent_depth + 1)
 }
 
+/// Keep the existing scheduler diagnostics private. Goal snapshots expose only the
+/// category of the conflict, including when a different thread holds the lease.
+enum LeaseConflict<'a> {
+    Project(&'a str, &'a str),
+    Worktree(&'a str, &'a str),
+    Paths(&'a str, &'a str, &'a str),
+}
+
+impl LeaseConflict<'_> {
+    fn explanation(&self) -> &'static str {
+        match self {
+            Self::Project(..) => "Waiting for exclusive project write access.",
+            Self::Worktree(..) => "Another worker is writing in this worktree.",
+            Self::Paths(..) => "Another worker is writing to overlapping files.",
+        }
+    }
+
+    fn error(self) -> CoreError {
+        CoreError::Invalid(match self {
+            Self::Project(bot, project) => format!(
+                "SingleWriteLease: unscoped writer conflicts with active writer bot '{bot}' in project '{project}'"
+            ),
+            Self::Worktree(path, bot) => {
+                format!("SingleWriteLease: worktree '{path}' is already held by writer bot '{bot}'")
+            }
+            Self::Paths(path, held, bot) => format!(
+                "SingleWriteLease: path '{path}' overlaps '{held}' held by writer bot '{bot}'"
+            ),
+        })
+    }
+}
+
 /// Owner of Region D bot execution sessions and per-`(thread_id, bot_id)` FIFO queues.
 #[derive(Default)]
 pub struct BotDrainScheduler {
@@ -265,9 +297,66 @@ impl BotDrainScheduler {
         entry.snapshot()
     }
 
+    // Enforce exclusivity at the common queue boundary, including direct mentions, helper
+    // dispatch, retry and continue. A goal claim is persisted before it reaches the FIFO.
+    pub(super) fn allow_goal_task(&self, thread: &str, task: Option<&str>) -> Result<()> {
+        if let Some(store) = &self.store
+            && let Some(goal) = store.crew_goal(thread)?
+            && matches!(goal.state.as_str(), "planning" | "paused" | "active")
+            && !goal
+                .attempts
+                .iter()
+                .any(|a| Some(a.task_id.as_str()) == task && a.state == "queued")
+        {
+            return Err(CoreError::CrewTaskBusy(
+                "Stop or finish this goal before dispatching other bots.".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn remove_goal_tasks(
+        &self,
+        thread: &str,
+        ids: &std::collections::HashSet<&str>,
+    ) -> Result<Vec<BotDrainSnapshot>> {
+        let mut changes = Vec::new();
+        {
+            let mut sessions = self.sessions.lock().expect("bot_drain mutex poisoned");
+            for session in sessions.values_mut().filter(|s| s.thread_id == thread) {
+                let owned = |item: &BotQueueItem| ids.contains(item.task_id.as_str());
+                let prior = session.queue.len();
+                session.queue.retain(|item| !owned(item));
+                let active = session.active_item.as_ref().is_some_and(owned);
+                if active {
+                    session.active_item = None;
+                    session.active_task_state = None;
+                }
+                if session.last_failed_item.as_ref().is_some_and(owned) {
+                    session.last_failed_item = None;
+                }
+                if session.active_item.is_none() && (active || prior != session.queue.len()) {
+                    session.state = if session.queue.is_empty() {
+                        BotSessionState::Dormant
+                    } else {
+                        BotSessionState::Queued
+                    };
+                    changes.push(session.snapshot());
+                }
+            }
+        }
+        if let Some(store) = &self.store {
+            for id in ids {
+                store.remove_crew_bot_queue_item(id)?;
+            }
+        }
+        Ok(changes)
+    }
+
     /// Enqueues a task into `(item.thread_id, item.bot_id)` FIFO queue (`Dormant -> Queued`).
     /// Enforces `StrictDepthOne` (`item.depth <= 1`) and rejects retired sessions.
     pub fn enqueue(&self, item: BotQueueItem) -> Result<BotDrainSnapshot> {
+        self.allow_goal_task(&item.thread_id, Some(&item.task_id))?;
         if item.depth > CREW_MAX_DEPTH {
             return Err(CoreError::Invalid(format!(
                 "StrictDepthOne: cannot enqueue task '{}' at depth {} (max_depth = {CREW_MAX_DEPTH})",
@@ -405,11 +494,11 @@ impl BotDrainScheduler {
     /// Any writer with empty `owned_paths` or a repo-wide glob (`"**"`, `"."`) holds a
     /// project-wide write lease regardless of `worktree_path` and conflicts with any other
     /// writer in the same project.
-    fn check_write_lease(
-        sessions: &HashMap<SessionKey, BotSession>,
+    fn check_write_lease<'a>(
+        sessions: &'a HashMap<SessionKey, BotSession>,
         exclude_key: &SessionKey,
-        candidate: &BotQueueItem,
-    ) -> Result<()> {
+        candidate: &'a BotQueueItem,
+    ) -> std::result::Result<(), LeaseConflict<'a>> {
         if !candidate.is_writer {
             return Ok(());
         }
@@ -426,33 +515,100 @@ impl BotDrainScheduler {
             };
             let other_unscoped = Self::is_unscoped_write_lease(&other_item.owned_paths);
             if cand_unscoped || other_unscoped {
-                return Err(CoreError::Invalid(format!(
-                    "SingleWriteLease: unscoped writer conflicts with active writer bot '{}' in project '{}'",
-                    other.bot_id, candidate.project_id
-                )));
+                return Err(LeaseConflict::Project(&other.bot_id, &candidate.project_id));
             }
             if let (Some(cand_wt), Some(other_wt)) = (
                 candidate.worktree_path.as_deref(),
                 other_item.worktree_path.as_deref(),
             ) && normalize_lease_path(cand_wt) == normalize_lease_path(other_wt)
             {
-                return Err(CoreError::Invalid(format!(
-                    "SingleWriteLease: worktree '{}' is already held by writer bot '{}'",
-                    cand_wt, other.bot_id
-                )));
+                return Err(LeaseConflict::Worktree(cand_wt, &other.bot_id));
             }
             for cand_path in &candidate.owned_paths {
                 for other_path in &other_item.owned_paths {
                     if paths_overlap(cand_path, other_path) {
-                        return Err(CoreError::Invalid(format!(
-                            "SingleWriteLease: path '{}' overlaps '{}' held by writer bot '{}'",
-                            cand_path, other_path, other.bot_id
-                        )));
+                        return Err(LeaseConflict::Paths(cand_path, other_path, &other.bot_id));
                     }
                 }
             }
         }
         Ok(())
+    }
+
+    /// Display a single current scheduler observation per live attempt. These fixed labels
+    /// never expose paths or a different thread's name, bot ID, prompt or task ID.
+    pub(crate) fn describe_goal_waits(
+        &self,
+        thread: &str,
+        attempts: &mut [CrewGoalAttempt],
+        max_parallel: Option<u32>,
+    ) {
+        let sessions = self.sessions.lock().expect("bot_drain mutex poisoned");
+        for attempt in attempts {
+            let queued = attempt.state == "queued";
+            if !queued && attempt.state != "running" {
+                continue;
+            }
+            let key = (thread.to_owned(), attempt.bot_id.clone());
+            let reason = Self::goal_wait(&sessions, &key, &attempt.task_id, max_parallel);
+            attempt.wait_reason = reason
+                .or(queued.then_some("Queue reason unavailable."))
+                .map(str::to_owned);
+        }
+    }
+
+    fn goal_wait(
+        sessions: &HashMap<SessionKey, BotSession>,
+        key: &SessionKey,
+        task_id: &str,
+        max_parallel: Option<u32>,
+    ) -> Option<&'static str> {
+        let session = sessions.get(key)?;
+        if session
+            .active_item
+            .as_ref()
+            .is_some_and(|a| a.task_id == task_id)
+        {
+            if session.active_task_state == Some(DelegatedTaskState::WaitingApproval) {
+                return Some("Waiting for approval.");
+            }
+            return match session.state {
+                BotSessionState::Paused => Some("This worker is paused."),
+                BotSessionState::Acquiring => Some("Preparing the worker."),
+                _ => None,
+            };
+        }
+        let front = session.queue.front()?;
+        if front.task_id != task_id {
+            // A later task is blocked by FIFO even if the head also lacks a slot.
+            return session
+                .queue
+                .iter()
+                .any(|item| item.task_id == task_id)
+                .then_some("Waiting for earlier tasks on this worker.");
+        }
+        if session.state == BotSessionState::Paused {
+            return Some("This worker is paused.");
+        }
+        if session.active_item.is_some() {
+            return Some("Waiting for this worker to finish its current task.");
+        }
+        if session.state != BotSessionState::Queued {
+            return None;
+        }
+        if let Some(limit) = max_parallel {
+            let used = sessions
+                .values()
+                .filter(|s| s.project_id == session.project_id && s.holds_slot())
+                .take(limit as usize)
+                .count();
+            if used >= limit as usize {
+                return Some("Waiting for a project worker slot.");
+            }
+        }
+        Self::check_write_lease(sessions, key, front)
+            .err()
+            .map(|conflict| conflict.explanation())
     }
 
     /// Transitions `Acquiring -> Executing` (and task `Open -> Running`), enforcing `SingleWriteLease`.
@@ -477,7 +633,8 @@ impl BotDrainScheduler {
                 })?
             };
 
-            if let Err(err) = Self::check_write_lease(&sessions, &key, &candidate) {
+            if let Err(conflict) = Self::check_write_lease(&sessions, &key, &candidate) {
+                let err = conflict.error();
                 if let Some(session) = sessions.get_mut(&key) {
                     if let Some(item) = session.active_item.take() {
                         session.queue.push_front(item);
@@ -571,6 +728,7 @@ impl BotDrainScheduler {
         bot_id: &str,
         resume_prompt: Option<String>,
     ) -> Result<BotDrainSnapshot> {
+        self.allow_goal_task(thread_id, None)?;
         let (snapshot, item_for_store) = {
             let mut sessions = self.sessions.lock().expect("bot_drain mutex poisoned");
             let key = (thread_id.to_owned(), bot_id.to_owned());
@@ -689,7 +847,7 @@ impl BotDrainScheduler {
         }
 
         if let Some(item) = candidate.as_ref() {
-            Self::check_write_lease(&sessions, &key, item)?;
+            Self::check_write_lease(&sessions, &key, item).map_err(LeaseConflict::error)?;
         }
 
         let session = sessions.get_mut(&key).expect("checked above");
@@ -802,6 +960,15 @@ impl BotDrainScheduler {
         Ok(session.snapshot())
     }
 
+    pub(super) fn failed_task_id(&self, thread_id: &str, bot_id: &str) -> Option<String> {
+        let sessions = self.sessions.lock().expect("bot_drain mutex poisoned");
+        let session = sessions.get(&(thread_id.to_owned(), bot_id.to_owned()))?;
+        session
+            .last_failed_item
+            .as_ref()
+            .map(|item| item.task_id.clone())
+    }
+
     /// Implements Region C `Failed -> Running : CoS.RetryOrEscalateModel / Reassign`:
     /// re-enqueues the most recently failed task onto either the same bot (with optional
     /// provider/model/effort escalation) or a reassigned `target_bot_id`.
@@ -812,6 +979,7 @@ impl BotDrainScheduler {
         target_bot_id: Option<&str>,
         override_cfg: Option<HelperModelOverride>,
     ) -> Result<(String, BotDrainSnapshot)> {
+        self.allow_goal_task(thread_id, None)?;
         let (task_id, snapshot, item_for_store) = {
             let mut sessions = self.sessions.lock().expect("bot_drain mutex poisoned");
             let source_key = (thread_id.to_owned(), failed_bot_id.to_owned());
@@ -1201,6 +1369,94 @@ mod tests {
             sched
                 .enqueue(item("t-3", "th-1", "proj-1", "builder", true, vec![], None))
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn goal_waits_track_the_actual_fifo_slot_and_approval_without_leaking_identifiers() {
+        let sched = BotDrainScheduler::new();
+        sched
+            .enqueue(item(
+                "active",
+                "private",
+                "project",
+                "private-bot",
+                true,
+                vec!["hidden/**"],
+                Some("/private"),
+            ))
+            .unwrap();
+        sched.try_acquire("private", "private-bot", 1).unwrap();
+        sched.grant_execution("private", "private-bot").unwrap();
+        for (task, bot, files, path) in [
+            ("blocked", "builder", "hidden/a", "/elsewhere"),
+            ("later", "builder", "unrelated", "/elsewhere"),
+            ("same", "other", "unrelated", "/private"),
+            ("exclusive", "all", "**", "/elsewhere"),
+            ("independent", "free", "unrelated", "/public"),
+        ] {
+            sched
+                .enqueue(item(
+                    task,
+                    "screen",
+                    "project",
+                    bot,
+                    true,
+                    vec![files],
+                    Some(path),
+                ))
+                .unwrap();
+        }
+        let reason = |bot: &str, task: &str, limit: u32| {
+            let sessions = sched.sessions.lock().unwrap();
+            BotDrainScheduler::goal_wait(
+                &sessions,
+                &("screen".into(), bot.into()),
+                task,
+                Some(limit),
+            )
+        };
+        assert_eq!(
+            reason("builder", "blocked", 1),
+            Some("Waiting for a project worker slot.")
+        );
+        assert_eq!(
+            reason("builder", "blocked", 2),
+            Some("Another worker is writing to overlapping files.")
+        );
+        assert_eq!(
+            reason("builder", "later", 2),
+            Some("Waiting for earlier tasks on this worker.")
+        );
+        assert_eq!(
+            reason("other", "same", 2),
+            Some("Another worker is writing in this worktree.")
+        );
+        assert_eq!(
+            reason("all", "exclusive", 2),
+            Some("Waiting for exclusive project write access.")
+        );
+        assert_eq!(reason("free", "independent", 2), None);
+        assert_eq!(reason("builder", "missing", 1), None);
+        sched.complete_turn("private", "private-bot").unwrap();
+        assert_eq!(reason("builder", "blocked", 1), None);
+        sched.try_acquire("screen", "builder", 1).unwrap();
+        sched.grant_execution("screen", "builder").unwrap();
+        assert_eq!(
+            reason("builder", "later", 1),
+            Some("Waiting for this worker to finish its current task.")
+        );
+        sched.mark_waiting_approval("screen", "builder").unwrap();
+        assert_eq!(
+            reason("builder", "blocked", 1),
+            Some("Waiting for approval.")
+        );
+        sched.approve_waiting_task("screen", "builder").unwrap();
+        assert_eq!(reason("builder", "blocked", 1), None);
+        sched.pause("screen", "builder").unwrap();
+        assert_eq!(
+            reason("builder", "later", 1),
+            Some("This worker is paused.")
         );
     }
 

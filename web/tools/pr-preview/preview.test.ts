@@ -132,6 +132,17 @@ describe("the catalog", () => {
     },
   );
 
+  it.each([["narrow", 320], ["wide", 1440]] as const)(
+    "shows the same Crew goal in both %s views",
+    (size, width) => {
+      const target = { route: "#/crew/activity?project=p-app&goal=t-done", scenario: "crew-goals", width };
+      expect(catalog[`crew-goal-stages-${size}`]).toMatchObject({ ...target, steps: [] });
+      expect(catalog[`crew-goal-timeline-${size}`]).toMatchObject({
+        ...target, steps: [{ do: "click", role: "radio", name: "Timeline" }],
+      });
+    },
+  );
+
   it("only uses mock scenarios that exist", () => {
     const api = readFileSync(join(web, "mock/api.ts"), "utf8");
     for (const [id, frame] of Object.entries(catalog)) {

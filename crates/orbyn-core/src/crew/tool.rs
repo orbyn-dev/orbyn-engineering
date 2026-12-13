@@ -81,6 +81,50 @@ pub(crate) fn delegate_tool_spec() -> Value {
     })
 }
 
+/// The goal actions are visible only to an eligible Team lead. Keep the helper's original
+/// bot and prompt schema separate from the lead's plan and receipt calls.
+pub(super) fn enable_goal_actions(spec: &mut Value) {
+    spec["description"] = json!(
+        "Delegate with bot, prompt, optional owned_paths and target_repo. For a person's Crew goal request, first use action=plan with steps (work, check, review and optional delivery). Inspect with action=status. Dispatch each ready step with goal_id, step_id, reason, bot and prompt. End the turn after dispatching all ready work. Request authorized delivery or verify an existing pull with action=deliver, goal_id, step_id, reason and delivery. Finish with action=complete, goal_id and summary. If a human decision is essential, use action=ask with goal_id and summary to pause."
+    );
+    let schema = &mut spec["inputSchema"];
+    schema["required"] = json!([]);
+    let fields = &mut schema["properties"];
+    fields["action"] =
+        json!({"type":"string", "enum":["plan","status","ask","deliver","complete"]});
+    fields["steps"] = json!({"type":"array","minItems":3,"maxItems":24,"items":{
+        "type":"object","additionalProperties":false,
+        "properties":{
+            "id":{"type":"string","maxLength":48},
+            "title":{"type":"string","maxLength":200},
+            "kind":{"type":"string","enum":["work","check","review","delivery"]},
+            "depends_on":{"type":"array","items":{"type":"string"}}
+        },
+        "required":["id","title","kind","depends_on"]
+    }});
+    fields["goal_id"] = json!({"type":"string"});
+    fields["step_id"] = json!({"type":"string"});
+    fields["reason"] = json!({"type":"string","maxLength":500});
+    fields["summary"] = json!({"type":"string"});
+    fields["delivery"] = json!({"type":"object","additionalProperties":false,
+        "properties":{"pull":{"type":"integer","minimum":1},"head":{"type":"string"},"task_id":{"type":"string","description":"Reviewed Autopilot task for merge delivery"}},
+        "required":["head"]
+    });
+}
+
+/// Engines need a plain top-level object. The server accepts exactly one complete pair.
+pub(super) fn enable_goal_start(spec: &mut Value) {
+    spec["description"] = json!(format!(
+        "For an active merge goal supply only goal_id and head to start formal read-only verification. Outside a goal, supply brief and answer_key. {}",
+        start_description()
+    ));
+    let schema = &mut spec["inputSchema"];
+    schema["required"] = json!([]);
+    schema["properties"]["goal_id"] = json!({"type":"string","minLength":1});
+    schema["properties"]["head"] =
+        json!({"type":"string","description":"Full verified Git commit ID"});
+}
+
 pub(crate) fn tool_specs_for_thread(include_legacy_route: bool) -> Vec<Value> {
     let mut tools = Vec::new();
     if include_legacy_route {

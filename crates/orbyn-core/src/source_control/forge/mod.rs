@@ -22,7 +22,7 @@ use std::path::Path;
 
 use crate::error::{CoreError, Result};
 use crate::source_control::git::{git, text};
-pub(crate) use create::create_pull_in;
+pub(crate) use create::{create_draft_in, create_pull_in};
 pub use create::{create_pull, number_from_url, publish};
 pub use details::{
     DETAIL_FIELDS, DETAILS_ROW_LIMIT, DetailsOutcome, github_details, github_graphql_reset,
