@@ -1,3 +1,4 @@
+import { dependencyLabel } from "../../lib/sessionPlanSteps";
 import { Check, Circle } from "lucide-react";
 import { useRef, useState } from "react";
 import { serviceUrl } from "../../api/origin";
@@ -94,6 +95,7 @@ export function SessionDraftFiles({ threadId, current, draft, onChange }: {
       {stale && <div role="status">
         <strong>This draft is based on revision {file.revision}. The saved plan is at revision {current.revision}.</strong>
         <p className="sp-note">Saved completed steps stay as-is. Open steps stay open. Steps missing from the draft will be kept.</p>
+        <p className="sp-note">Saved prerequisites stay as-is for existing steps.</p>
       </div>}
       <DraftComparison current={current} file={file} />
       {review.extra.length > 0 && <>
@@ -126,7 +128,7 @@ function DraftComparison({ current, file }: { current: SessionPlanState; file: R
         {plan.steps.map((step) => {
           const Icon = step.completed ? Check : Circle;
           return <div key={step.id} className="sp-step">
-            <Icon size={14} aria-label={step.completed ? "Complete" : "Open"} /><span>{step.title || "Untitled step"}</span>
+            <Icon size={14} aria-label={step.completed ? "Complete" : "Open"} /><span>{step.title || "Untitled step"}{!!step.depends_on?.length && <small className="sp-note">{dependencyLabel(plan.steps, step)}</small>}</span>
           </div>;
         })}
       </div>)}

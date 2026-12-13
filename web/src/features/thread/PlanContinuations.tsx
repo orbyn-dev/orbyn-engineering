@@ -1,3 +1,4 @@
+import { dependencyLabel } from "../../lib/sessionPlanSteps";
 import { useEffect, useRef, useState } from "react";
 import type { Thread } from "../../api/types";
 import type { SessionPlanContinuation } from "../../generated/SessionPlanContinuation";
@@ -92,7 +93,7 @@ function Links({ threadId, current, canWrite, onNavigate, source, projectName }:
         <p>Starts in the project folder. No messages, drafts, worktree, Crew assignments or approvals carry over.</p>
         {source.worktree && <p className="sp-note">Your branch and code changes stay in the original worktree.</p>}
         <p>{plan.steps.filter((step) => step.completed).length} of {plan.steps.length} steps marked complete. Progress carries over without verifying results.</p>
-        {plan.steps.length > 0 && <ol>{plan.steps.map((step) => <li key={step.id}>{step.title} · {step.completed ? "Complete" : "Open"}</li>)}</ol>}
+        {plan.steps.length > 0 && <ol>{plan.steps.map((step) => <li key={step.id}>{step.title} · {step.completed ? "Complete" : "Open"}{!!step.depends_on?.length && <small className="sp-note">{dependencyLabel(plan.steps, step)}</small>}</li>)}</ol>}
         <details><summary>Plan text and constraints</summary>
           <div className="sp-source">{plan.markdown}</div>
           <div className="sp-source"><strong>Constraints</strong><br />{plan.constraints || "None"}</div>

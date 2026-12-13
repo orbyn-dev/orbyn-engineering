@@ -1,3 +1,4 @@
+import { blockedHelp, dependencyLabel, ready } from "../../lib/sessionPlanSteps";
 import { canSendPersonKey } from "../../api/personKey";
 import { Check, Circle } from "lucide-react";
 import { useRef, useState } from "react";
@@ -169,7 +170,7 @@ function PlanView({ threadId, initial, target, proposal, bots, onClose, onNaviga
 }
 
 function Checklist({ plan, focusId }: { plan: SessionPlan; focusId?: string }) {
-  const next = plan.steps.find((step) => !step.completed);
+  const next = plan.steps.find((step) => ready(plan.steps, step));
   const complete = plan.steps.filter((step) => step.completed).length;
   return <>
     <div className="sp-line"><strong>Active plan</strong><span>{complete} of {plan.steps.length} complete</span></div>
@@ -180,9 +181,10 @@ function Checklist({ plan, focusId }: { plan: SessionPlan; focusId?: string }) {
       const Icon = step.completed ? Check : Circle;
       const focus = step.id === focusId;
       return <div key={step.id} className="sp-step" data-dialog-focus={focus || undefined} tabIndex={focus ? -1 : undefined}>
-        <Icon size={14} aria-label={step.completed ? "Complete" : "Open"} /><span>{step.title}</span></div>;
+        <Icon size={14} aria-label={step.completed ? "Complete" : "Open"} /><span>{step.title}{!!step.depends_on?.length && <small className="sp-note">{dependencyLabel(plan.steps, step)}</small>}</span></div>;
     })}
     </details>
+    {plan.steps.some((step) => !step.completed && !ready(plan.steps, step)) && <p className="sp-note">{blockedHelp}</p>}
   </>;
 }
 

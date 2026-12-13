@@ -1,3 +1,4 @@
+import { ready } from "../../lib/sessionPlanSteps";
 import { useEffect, useState } from "react";
 import type { Project, Thread } from "../../api/types";
 import type { DelegatedBotSummary } from "../../generated/DelegatedBotSummary";
@@ -14,7 +15,7 @@ import "./sessionFollow.css";
 function describe(plan: SessionPlan): string {
   if (!plan.steps.length) return plan.title;
   const completed = plan.steps.filter((step) => step.completed).length;
-  const next = plan.steps.find((step) => !step.completed);
+  const next = plan.steps.find((step) => ready(plan.steps, step));
   return `${plan.title} · ${completed}/${plan.steps.length} · ${next ? next.title : "All steps checked"}`;
 }
 

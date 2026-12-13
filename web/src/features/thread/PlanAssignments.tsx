@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { SessionPlanAssignment } from "../../generated/SessionPlanAssignment";
 import type { SessionPlanState } from "../../generated/SessionPlanState";
 import { useAsync } from "../../lib/useAsync";
@@ -19,14 +20,19 @@ interface Props {
 
 export function PlanAssignments(props: Props) {
   const enabled = useCrewFlag();
+  const [selected, setSelected] = useState<{ scope: string; id: string } | null>(null);
   const thread = useWorkspace((state) => state.threads[props.threadId]);
   const failed = useWorkspace((state) => state.projects.error);
   const project = useVisibleProjects()?.find((item) => item.id === thread?.project_id);
   if (!enabled || failed || !project?.trusted || thread?.project_removed || !props.current.revision) return null;
-  return <AssignmentList {...props} project={project.id} key={JSON.stringify([props.threadId, project.id, props.current.revision, props.detaching])} />;
+  const scope = JSON.stringify([props.threadId, project.id, props.current.plan?.id]);
+  return <AssignmentList {...props} choice={selected?.scope === scope ? selected.id : undefined}
+    choose={(id) => setSelected({ scope, id })} project={project.id} key={JSON.stringify([props.threadId, project.id, props.current.revision, props.detaching])} />;
 }
 
-function AssignmentList({ threadId, project, current, detaching, canWrite, onNavigate, onLatest }: Props & { project: string }) {
+function AssignmentList({ threadId, project, current, detaching, canWrite, onNavigate, onLatest, choice, choose }: Props & {
+  project: string; choice: string | undefined; choose(id: string): void;
+}) {
   const read = useAsync(`assignments:${threadId}:${project}`, (signal) => readAssignments(threadId, signal), { fresh: true, keepOnManual: true });
   const rows = read.data ?? [];
   const { plan, revision } = current;
@@ -45,7 +51,7 @@ function AssignmentList({ threadId, project, current, detaching, canWrite, onNav
       <p className="sp-note">A dispatch claim or engine start doesn’t confirm worker acceptance or mark a step complete.</p>
       {rows.map((row) => <Assignment key={row.task_id} row={row} current={current} project={project} onNavigate={onNavigate} />)}
     </section>}
-    {!detaching && canWrite && plan && read.data && <PlanHandoff threadId={threadId} plan={plan} revision={revision}
+    {!detaching && canWrite && plan && read.data && <PlanHandoff choice={choice} choose={choose} threadId={threadId} plan={plan} revision={revision}
       onNavigate={onNavigate} onLatest={onLatest} active={outstanding} ready={ready} onCreated={read.reloadNow} />}
   </>;
 }

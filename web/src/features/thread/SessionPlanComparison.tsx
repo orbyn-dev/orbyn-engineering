@@ -1,3 +1,4 @@
+import { dependencyLabel } from "../../lib/sessionPlanSteps";
 import { useState } from "react";
 import type { SessionPlan } from "../../generated/SessionPlan";
 import type { SessionPlanState } from "../../generated/SessionPlanState";
@@ -16,9 +17,10 @@ function Snapshot({ plan, other }: { plan: SessionPlan | null; other: SessionPla
     {plan.constraints && <div className="sp-source"><b>Constraints</b><br />{plan.constraints}</div>}
     <ol>{plan.steps.map((step) => {
       const previous = match?.steps.find((s) => s.id === step.id);
-      const changed = previous && (previous.completed !== step.completed || previous.title !== step.title);
+      const changed = previous && (previous.completed !== step.completed || previous.title !== step.title ||
+        JSON.stringify([...(previous.depends_on ?? [])].sort()) !== JSON.stringify([...(step.depends_on ?? [])].sort()));
       return <li key={step.id}>{step.title} · {step.completed ? "Complete" : "Open"}
-        {previous ? changed ? " · Changed" : "" : " · Only here"}</li>;
+        {previous ? changed ? " · Changed" : "" : " · Only here"}{!!step.depends_on?.length && <small className="sp-note">{dependencyLabel(plan.steps, step)}</small>}</li>;
     })}</ol>
   </>;
 }
@@ -81,7 +83,10 @@ function HistoryPicker({ states, current, onRestore }: { states: SessionPlanStat
       <div className="sp-line">
         {source && <PlanExport historical key={left.revision} plan={source} revision={left.revision} />}
         <Button disabled={Boolean(blocked)} onClick={() => {
-          if (source && !blocked) onRestore({ ...source, id: current.plan?.id ?? "" }, left.revision);
+          if (source && !blocked) onRestore({ ...source, id: current.plan?.id ?? "",
+            steps: source.steps.map((step) => !step.depends_on && current.plan?.steps.some((s) => s.id === step.id && s.depends_on?.length)
+              ? { ...step, depends_on: [] } : step),
+          }, left.revision);
         }}>Restore revision {left.revision} as draft</Button>
       </div>
       <p className="sp-note" role="status">{blocked || (current.plan

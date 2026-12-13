@@ -1,3 +1,4 @@
+import { carryDependencies, ready, validDependencies } from "../src/lib/sessionPlanSteps.ts";
 import type { SessionPlanAssignment } from "../src/generated/SessionPlanAssignment.ts";
 import type { CrewTaskFromBrief } from "../src/generated/CrewTaskFromBrief.ts";
 import type { CrewTaskFromBriefDone } from "../src/generated/CrewTaskFromBriefDone.ts";
@@ -54,7 +55,7 @@ export function createSessionPlansMock() {
       if (!thread) return invalid;
       const current = histories.get(thread.id)?.[0];
       if (!current?.plan || current.plan.id !== ref.plan_id || current.revision !== ref.revision ||
-        !current.plan.steps.some((step) => step.id === ref.step_id && !step.completed)) return conflict;
+        !current.plan.steps.some((step) => step.id === ref.step_id && ready(current.plan!.steps, step))) return conflict;
       const id = key(thread.project_id, thread.id);
       const rows = tasks.get(id) ?? [];
       if (rows.some((row) => row.active && row.plan_id === ref.plan_id && row.step_id === ref.step_id)) {
@@ -129,6 +130,8 @@ export function createSessionPlansMock() {
           plan.steps.some((s) => !s || typeof s.id !== "string" || !s.id.trim() || [...s.id].length > 64 ||
             typeof s.title !== "string" || !s.title.trim() || [...s.title].length > 300 || typeof s.completed !== "boolean") ||
           new Set(plan.steps.map((s) => s.id)).size !== plan.steps.length) return invalid;
+        plan.steps = carryDependencies(current.plan?.steps ?? [], plan.steps);
+        if (!validDependencies(plan.steps)) return invalid;
         if (!plan.id) plan.id = `plan-${thread}-${current.revision + 1}`;
       }
       const next = { revision: current.revision + 1, plan };

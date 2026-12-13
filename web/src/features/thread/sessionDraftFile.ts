@@ -1,3 +1,4 @@
+import { carryDependencies, validDependencies } from "../../lib/sessionPlanSteps";
 import type { SessionPlan } from "../../generated/SessionPlan";
 import type { SessionPlanState } from "../../generated/SessionPlanState";
 
@@ -41,11 +42,11 @@ function validFields(value: unknown): value is SessionPlan {
       !Array.isArray(value.steps) || value.steps.length > 100) return false;
   const ids = new Set<string>();
   for (const step of value.steps) {
-    if (!fields(step, ["id", "title", "completed"]) || !line(step.id, 64) || !step.id.trim() ||
+    if ((!fields(step, ["id", "title", "completed"]) && !fields(step, ["id", "title", "completed", "depends_on"])) || !line(step.id, 64) || !step.id.trim() ||
         ids.has(step.id) || !line(step.title, 300) || typeof step.completed !== "boolean") return false;
     ids.add(step.id);
   }
-  return true;
+  return validDependencies(value.steps);
 }
 
 export function encodeDraft(scope: DraftScope, revision: number, plan: SessionPlan) {
@@ -70,6 +71,10 @@ export function parseDraft(json: string, scope: DraftScope, current: SessionPlan
   if (file.revision > current.revision || (current.plan && file.revision === 0)) {
     throw new Error("This draft’s revision is unavailable. Reopen Session to check the saved plan.");
   }
+  if (current.plan && file.revision === current.revision) {
+    file.plan.steps = carryDependencies(current.plan.steps, file.plan.steps);
+    if (!validDependencies(file.plan.steps)) throw new Error(invalid);
+  }
   return { format: file.format, version: file.version, ...scope, revision: file.revision, plan: file.plan };
 }
 
@@ -93,7 +98,7 @@ export function reconcileDraft(current: SessionPlanState, file: DraftFile, inclu
     const pending = drafts.get(step.id);
     drafts.delete(step.id);
     // Never carry a saved completion across a changed requirement, or re-check a reopened step.
-    return pending && !step.completed ? { ...pending, completed: false } : step;
+    return pending && !step.completed ? { ...step, title: pending.title } : step;
   });
   const extra = [...drafts.values()];
   if (includeExtra) steps.push(...extra.map((step) => ({ ...step, completed: false })));

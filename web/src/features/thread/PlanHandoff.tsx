@@ -1,3 +1,4 @@
+import { blockedHelp, dependencyLabel, ready } from "../../lib/sessionPlanSteps";
 import { useState } from "react";
 import type { SessionPlanAssignment } from "../../generated/SessionPlanAssignment";
 import type { SessionPlan } from "../../generated/SessionPlan";
@@ -16,6 +17,8 @@ interface Props {
   revision: number;
   active: SessionPlanAssignment[];
   ready: boolean;
+  choice: string | undefined;
+  choose(id: string): void;
   onCreated(): void;
   onNavigate(): void;
   onLatest(latest: SessionPlanState): void;
@@ -28,25 +31,30 @@ export function PlanHandoff(props: Props) {
   const project = useVisibleProjects()?.find((item) => item.id === thread?.project_id);
   const failed = useWorkspace((state) => state.projects.error);
   const [receipt, setReceipt] = useState<{ project: string; step: string; taskId: string; state: "assigned" | "running" | "failed" } | null>(null);
-  const [choice, setChoice] = useState("");
+  const open = plan.steps.filter((step) => !step.completed && !props.active.some((row) => row.step_id === step.id));
+  const [initial] = useState(() => (open.find((item) => ready(plan.steps, item)) ?? open[0])?.id);
   const [target, setTarget] = useState<{ project: string; step: string } | null>(null);
   if (!enabled || failed || !thread || thread.scratch || thread.project_removed || thread.lifecycle?.archived_at || !project?.trusted) return null;
-  const open = plan.steps.filter((step) => !step.completed && !props.active.some((row) => row.step_id === step.id));
-  const step = open.find((item) => item.id === choice) ?? open[0];
-  if (!step && !receipt) return null;
+  const step = open.find((item) => item.id === (props.choice ?? initial));
+  const allowed = step && ready(plan.steps, step);
+  if (!open.length && !receipt) return null;
   return <div className="sp-line">
-    {step && <>
-    <select aria-label="Open step for Crew" value={step.id} onChange={(event) => setChoice(event.target.value)}>
+    {open.length > 0 && <>
+    <select aria-label="Open step for Crew" value={step?.id ?? ""} onChange={(event) => props.choose(event.target.value)}>
+      {!step && <option disabled value="">Choose another open step</option>}
       {open.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
     </select>
-    <Button small disabled={!props.ready} onClick={() => setTarget({ project: project.id, step: step.id })}>Hand off to Crew</Button>
+    <Button small disabled={!props.ready || !allowed} onClick={() => {
+      if (step && allowed) { props.choose(step.id); setTarget({ project: project.id, step: step.id }); }
+    }}>Hand off to Crew</Button>
+    {step && !allowed && <p role="status" className="sp-note">{dependencyLabel(plan.steps, step)}. {blockedHelp}</p>}
     </>}
     {receipt?.project === project.id && <div role="status">
       {receipt.state === "running" ? "Crew started." : receipt.state === "failed" ? "Crew task could not start." : "Task assigned to Crew."}
       {" "}{receipt.step} · <a href={routeHref({ name: "crew", tab: "activity", task: receipt.taskId, repo: project.id })}
         onClick={props.onNavigate}>Open on the board</a>
     </div>}
-    {step && target?.project === project.id && target.step === step.id &&
+    {step && allowed && target?.project === project.id && target.step === step.id &&
       <StartCrewDialog project={project} onClose={() => setTarget(null)} handoff={{
         onCreated: (task) => {
           setReceipt({ ...task, project: project.id, step: step.title });
@@ -55,7 +63,7 @@ export function PlanHandoff(props: Props) {
         reference: { source_thread_id: threadId, plan_id: plan.id, revision, step_id: step.id },
         title: step.title,
         constraints: plan.constraints,
-        conflict: <ChangedPlan {...props} onLatest={(latest) => { setTarget(null); setChoice(""); onLatest(latest); }} />,
+        conflict: <ChangedPlan {...props} onLatest={(latest) => { setTarget(null); onLatest(latest); }} />,
       }} />}
   </div>;
 }

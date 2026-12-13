@@ -246,6 +246,12 @@ export const FRAMES = {
     { do: "fill", label: "Step 1", exact: true, value: "Check invoice dates" },
   ], "invoice-session"),
   "eng2-plan-active": sessionFrame(),
+  "eng2-plan-dependencies": sessionFrame([
+    click("button", "Revise plan", { exact: true }),
+    click("button", "Prerequisites for step 3", { exact: true }),
+    click("checkbox", "Resolve two failed date edits", { exact: true }),
+    { do: "hover", selector: ".sp-prerequisites .sp-note", text: "Waiting for Resolve two failed date edits" },
+  ]),
   "eng2-plan-draft": sessionFrame([
     click("button", "Revise plan", { exact: true }),
     { do: "file", selector: 'input[aria-label="Local draft file"]', name: "session-plan-draft.json", sessionDraft: {

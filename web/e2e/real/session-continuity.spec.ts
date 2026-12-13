@@ -186,3 +186,90 @@ test("Activity matches a Solo plan receipt to the revision included at fake adap
     await service.stop();
   }
 });
+
+test("a saved prerequisite blocks stale completion and unlocks only after the required step is done", async ({ page }, info) => {
+  test.setTimeout(90_000);
+  const service = await startFakeService(info.outputPath("prerequisite-launches.ndjson"));
+  try {
+    const { source, setup } = await trustedSolo(page, service);
+    const path = `/api/threads/${source.id}/session-plan`;
+    const read = () => service.api<SessionPlanState>("GET", path);
+    await setup(path, { expected_revision: 0, plan: {
+      id: "", title: "Improve invoice exports", markdown: "Check invoice dates and verify the exported CSV.",
+      constraints: "Keep the current CSV column order.", steps: [
+        { id: "dates", title: "Resolve two failed date edits", completed: false },
+        { id: "verify", title: "Verify the download", completed: false },
+      ],
+    } });
+    const openSession = async (tab: Page) => {
+      await tab.getByRole("button", { name: "Session", exact: true }).click();
+      return tab.getByRole("dialog", { name: "Session plan", exact: true });
+    };
+    const revise = async (tab: Page) => {
+      await tab.getByRole("button", { name: "Revise plan", exact: true }).click();
+      return tab.getByRole("dialog", { name: "Revise plan", exact: true });
+    };
+    const location = `${service.page}#/threads/${source.id}`;
+    // Keep a real unsaved completion from before the dependency was added.
+    const stale = await page.context().newPage();
+    await desktopPerson(stale, service.personKey ?? "");
+    await stale.setViewportSize({ width: 1280, height: 860 });
+    await stale.goto(location);
+    await openSession(stale);
+    const oldEditor = await revise(stale);
+    await oldEditor.getByRole("checkbox", { name: "Complete step 2", exact: true }).check();
+
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await page.goto(location);
+    const summary = await openSession(page);
+    const editor = await revise(page);
+    await editor.getByRole("button", { name: "Prerequisites for step 2", exact: true }).click();
+    await editor.getByRole("checkbox", { name: "Resolve two failed date edits", exact: true }).check();
+    await expect(editor.getByRole("button", { name: "Remove step 1", exact: true })).toBeDisabled();
+    const verify = editor.getByRole("checkbox", { name: "Complete step 2", exact: true });
+    await expect(verify).toBeDisabled();
+    const save = editor.getByRole("button", { name: "Save revision" });
+    await save.click();
+    await expect(summary).toContainText("Revision 2 saved");
+    const locked = await read();
+    expect(locked).toMatchObject({ revision: 2, plan: { steps: [
+      { id: "dates", completed: false }, { id: "verify", completed: false, depends_on: ["dates"] },
+    ] } });
+
+    const rejected = stale.waitForResponse((response) =>
+      response.request().method() === "POST" && new URL(response.url()).pathname === path);
+    await oldEditor.getByRole("button", { name: "Save revision" }).click();
+    expect((await rejected).status()).toBe(409);
+    await expect(stale.getByRole("dialog", { name: "Plan changed" })).toContainText("Nothing was saved");
+    expect(await read()).toEqual(locked);
+    await stale.close();
+
+    // The service must also reject a client that ignores the disabled control.
+    const invalid = locked.plan!.steps.map((step) => step.id === "verify" ? { ...step, completed: true } : step);
+    await expect(setup(path, {
+      expected_revision: locked.revision, plan: { ...locked.plan, steps: invalid },
+    })).rejects.toThrow("(400)");
+    expect(await read()).toEqual(locked);
+    await page.reload();
+    await openSession(page);
+    await expect(summary).toContainText("Waiting for Resolve two failed date edits");
+    await revise(page);
+    await expect(verify).toBeDisabled();
+    await expect(verify).not.toBeChecked();
+    await editor.getByRole("checkbox", { name: "Complete step 1", exact: true }).check();
+    await expect(verify).toBeEnabled();
+    await save.click();
+    await expect(summary).toContainText("Revision 3 saved");
+    await expect(summary).not.toContainText("Waiting for Resolve two failed date edits");
+    await expect(summary).toContainText("Next step · Verify the download");
+    await revise(page);
+    await verify.check();
+    await save.click();
+    await expect(summary).toContainText("2 of 2 complete");
+    expect(await read()).toMatchObject({ revision: 4, plan: { steps: [
+      { id: "dates", completed: true }, { id: "verify", completed: true, depends_on: ["dates"] },
+    ] } });
+  } finally {
+    await service.stop();
+  }
+});
