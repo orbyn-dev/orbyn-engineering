@@ -26,6 +26,7 @@ pub mod source_control;
 pub mod store;
 pub mod tools;
 pub mod util;
+pub mod vcs;
 
 #[cfg(test)]
 mod testing;

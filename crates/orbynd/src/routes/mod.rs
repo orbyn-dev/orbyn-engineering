@@ -51,6 +51,7 @@ mod renders;
 mod repos;
 mod runs;
 mod secrets;
+mod sem;
 mod settings;
 mod shell;
 mod skills;
@@ -208,6 +209,7 @@ pub fn router(state: AppState) -> Router {
         .merge(mcp_apps::routes())
         .merge(renders::routes())
         .merge(source_control::routes())
+        .merge(sem::routes())
         .merge(pulls::routes())
         .merge(usage::routes())
         .merge(engines::routes(state.clone()))

@@ -36,6 +36,7 @@ Each keeps its own login and license.
 | Rust crates | Their own licenses | `Cargo.lock`, `desktop/src-tauri/Cargo.lock` |
 | npm packages (`web`, `desktop`) | Their own licenses; see [web/NOTICE](web/NOTICE) | `web/package-lock.json`, `desktop/package-lock.json` |
 | `engine-host` npm packages (including `@anthropic-ai/claude-agent-sdk`, `@cursor/sdk`) | Their own licenses; see [engine-host/THIRD_PARTY_NOTICES.md](engine-host/THIRD_PARTY_NOTICES.md) | `engine-host/package.json`, `engine-host/package-lock.json` |
+| [Ataraxy-Labs/sem](https://github.com/Ataraxy-Labs/sem) (`v0.30.1`, commit `036dde8e9cbeb2e9a835a87558f9ec306415a9bf`; bundled local-only semantic VCS helper binary strictly excluding `sem-cloud-client`, invoked 100% offline with `SEM_NO_NETWORK=1`, `SEM_NO_TELEMETRY=1`, `DO_NOT_TRACK=1`) | MIT OR Apache-2.0 | `UPSTREAM.md`, [web/scripts/third-party-notices.mjs](web/scripts/third-party-notices.mjs) |
 
 ## Keeping up
 
@@ -49,3 +50,6 @@ Each keeps its own login and license.
   this table in the same pull request.
 - **Dependencies.** Dependabot handles these; see
   [CONTRIBUTING.md](CONTRIBUTING.md#dependencies).
+- **`sem`.** Update the pinned tag and commit SHA in `UPSTREAM.md` and
+  `web/scripts/third-party-notices.mjs`, and verify `sem-cloud-client` stays
+  excluded.
