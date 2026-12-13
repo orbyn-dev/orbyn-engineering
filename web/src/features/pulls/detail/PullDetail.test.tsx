@@ -1018,3 +1018,97 @@ describe("one pull request of the project's second repository", () => {
     expect(setViewed).toHaveBeenCalledWith("p", 142, ["auth/redirect.ts"], true, "r2");
   });
 });
+
+it("keeps denied Azure checks distinct from a successful empty read, and links to the same PR", async () => {
+  const url = "https://dev.azure.com/org/Tools/_git/app/pullrequest/142";
+  vi.mocked(pullsApi.checks).mockRejectedValue(new ApiFailure("denied", "Denied", 403));
+  await show({ ...detail({ url }), forge: "azure", capabilities: ["merge", "base", "draft"] });
+  expect(screen.getByText("Checks unavailable")).toBeVisible();
+  expect(screen.getByText(/Check your account and permissions/)).toBeVisible();
+  expect(screen.getByRole("link", { name: "Open in Azure DevOps" })).toHaveAttribute("href", url);
+  expect(screen.queryByText("No checks")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+  expect(screen.getByText("Change base branch")).toBeVisible();
+  expect(screen.queryByText("Delete branch")).toBeNull();
+  expect(screen.queryByText("Update with rebase")).toBeNull();
+});
+
+it("retries unavailable Forgejo evidence without presenting unsupported mutations", async () => {
+  const url = "https://code.example.org/forge/o/r/pulls/142";
+  vi.mocked(pullsApi.checks).mockRejectedValueOnce(new ApiFailure("unavailable", "Timeout", 503)).mockResolvedValue([]);
+  await show({ ...detail({ url, checks: null }), forge: "forgejo", capabilities: ["merge"] });
+  expect(screen.getByRole("link", { name: "Open in Forgejo" })).toHaveAttribute("href", url);
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+  expect(pullsApi.checks).toHaveBeenLastCalledWith("p", 142, expect.any(AbortSignal), undefined, true, "abc");
+  expect(screen.getByText("No checks")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Change reviewers" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+  expect(screen.queryByText("Convert to draft")).toBeNull();
+  expect(screen.queryByText("Update branch")).toBeNull();
+});
+
+it("forces a scoped read for each displayed commit and disables merge until that commit's checks arrive", async () => {
+  const stop = startDataRefresh();
+  try {
+    const host = { ...detail({ url: "https://code.example.org/o/r/pulls/142" }), forge: "forgejo", capabilities: ["merge"] };
+    const passing = { ...checks[0]!, name: "Old commit" };
+    vi.mocked(pullsApi.checks).mockResolvedValue([passing]);
+    await show(host);
+    expect(pullsApi.checks).toHaveBeenLastCalledWith("p", 142, expect.any(AbortSignal), undefined, true, "abc");
+    expect(screen.getByText("Old commit")).toBeVisible();
+    expect(merge()).toBeEnabled();
+
+    let finish!: (rows: PullCheck[]) => void;
+    vi.mocked(pullsApi.checks).mockImplementation(async (_project, _number, _signal, _repo, force) =>
+      force ? new Promise<PullCheck[]>((resolve) => { finish = resolve; }) : [passing]);
+    vi.mocked(pullsApi.detail).mockResolvedValue({ ...host, head_sha: "new-sha" });
+    act(() => dataChanged("pull:p:142"));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(COALESCE_MS)));
+    expect(pullsApi.checks).toHaveBeenCalledWith("p", 142, expect.any(AbortSignal), undefined, false, "abc");
+    expect(pullsApi.checks).toHaveBeenLastCalledWith("p", 142, expect.any(AbortSignal), undefined, true, "new-sha");
+    expect(screen.queryByText("Old commit")).toBeNull();
+    expect(merge()).toBeDisabled();
+    await act(async () => finish([{ ...passing, name: "New commit", state: "fail" }]));
+    expect(screen.getByText("New commit")).toBeVisible();
+    expect(merge()).toBeDisabled();
+  } finally {
+    stop();
+  }
+});
+
+it("displays optional Azure policies and their builds without making them merge gates", async () => {
+  const host = { ...detail({ url: "https://dev.azure.com/acme/tools/_git/web/pullrequest/142" }), forge: "azure", capabilities: ["merge"] };
+  vi.mocked(pullsApi.checks).mockResolvedValue([
+    { ...checks[0]!, name: "Required validation", blocking: true },
+    { ...checks[0]!, name: "Docs review", blocking: false, state: "fail" },
+    { ...checks[0]!, name: "Docs build", blocking: false, state: "pending" },
+  ]);
+  await show(host);
+  expect(screen.getByText("Docs review (optional)")).toBeVisible();
+  expect(screen.getByText("Docs build (optional)")).toBeVisible();
+  expect(merge()).toBeEnabled();
+});
+
+it("refreshes the detail before fetching checks after a head mismatch", async () => {
+  const host = { ...detail({ url: "https://dev.azure.com/acme/tools/_git/web/pullrequest/142" }), forge: "azure", capabilities: ["merge"] };
+  vi.mocked(pullsApi.checks).mockRejectedValueOnce(new ApiFailure("pull_head_changed", "Changed", 409)).mockResolvedValue([]);
+  await show(host);
+  expect(merge()).toBeDisabled();
+  vi.mocked(pullsApi.detail).mockResolvedValue({ ...host, head_sha: "latest" });
+  fireEvent.click(screen.getByRole("button", { name: "Refresh pull request" }));
+  await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+  expect(pullsApi.detail).toHaveBeenLastCalledWith("p", 142, expect.any(AbortSignal), { priority: "foreground" }, true);
+  expect(pullsApi.checks).toHaveBeenLastCalledWith("p", 142, expect.any(AbortSignal), undefined, true, "latest");
+  expect(merge()).toBeEnabled();
+});
+
+it("keeps the legacy GitHub checks request and file review progress when a daemon omits provider metadata", async () => {
+  await show({ ...detail(), changed_files: 1 });
+  expect(pullsApi.checks).toHaveBeenCalledWith("p", 142, expect.any(AbortSignal));
+  fireEvent.click(screen.getByRole("tab", { name: /^Files changed/ }));
+  await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+  expect(screen.getByRole("status")).toHaveTextContent("0 of 1 files viewed");
+  expect(screen.getByRole("checkbox", { name: "Viewed auth/redirect.ts" })).toBeEnabled();
+});

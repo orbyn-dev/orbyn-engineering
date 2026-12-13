@@ -202,3 +202,54 @@ it("turns review and merge off on a repository that is not trusted", async () =>
   expect(screen.getByRole("menuitem", { name: "Review…" })).toBeDisabled();
   expect(screen.getByRole("menuitem", { name: "Merge…" })).toBeDisabled();
 });
+
+async function openGitLabReview(capabilities: string[]) {
+  useWorkspace.setState({ threads: { "thread-1": { id: "thread-1", project_id: "orbyn-engineering" } as never } });
+  vi.spyOn(pullsApi, "detail").mockResolvedValue({
+    forge: "gitlab", capabilities, head_sha: "abc12345",
+    pull: { ...pull(7), url: "https://gitlab.example.org/team/planner/-/merge_requests/7" },
+  } as never);
+  const review = vi.spyOn(pullsApi, "threadReview").mockResolvedValue(undefined);
+  vi.spyOn(pullsApi, "refreshLinked").mockResolvedValue([]);
+  const changed = vi.fn();
+  const { user } = draw(withPull(), changed);
+  await openMenu(user);
+  await user.click(screen.getByRole("menuitem", { name: "Review…" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Review pull request #7 in orbyn-planner" }));
+  const submit = dialog.getByRole("button", { name: "Submit review" });
+  return { user, dialog, submit, review, changed };
+}
+
+it("submits one GitLab approval for the displayed repository head without offering Request changes", async () => {
+  const { user, dialog, submit, review, changed } = await openGitLabReview(["review"]);
+  await waitFor(() => expect(submit).toBeEnabled());
+  expect(dialog.queryByRole("option", { name: "Request changes" })).toBeNull();
+  await user.click(submit);
+  await waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
+  expect(review).toHaveBeenCalledTimes(1);
+  expect(review).toHaveBeenCalledWith("thread-1", 7, "approve", "", "orbyn-planner", "abc12345");
+});
+
+it("withholds repository review choices when GitLab only allows comments", async () => {
+  const { user, dialog, submit, review } = await openGitLabReview(["comment"]);
+  expect(await dialog.findByText(/Reviews aren.t available for this pull request/)).toBeVisible();
+  expect(dialog.queryByRole("combobox", { name: "Review" })).toBeNull();
+  expect(submit).toBeDisabled();
+  await user.click(submit);
+  expect(review).not.toHaveBeenCalled();
+});
+
+it("keeps the note but prevents replay after a partially delivered GitLab repository review", async () => {
+  const { user, dialog, submit, review, changed } = await openGitLabReview(["review"]);
+  review.mockRejectedValueOnce(new ApiFailure("review_incomplete", "Check the discussion.", 409));
+  await waitFor(() => expect(submit).toBeEnabled());
+  await user.type(dialog.getByRole("textbox", { name: "Note" }), "Checked the feed.");
+  await user.click(submit);
+  expect(await dialog.findByText(/This review may already be on the host/)).toBeVisible();
+  expect(dialog.getByRole("textbox", { name: "Note" })).toHaveValue("Checked the feed.");
+  expect(submit).toBeDisabled();
+  await user.click(submit);
+  expect(review).toHaveBeenCalledTimes(1);
+  expect(review).toHaveBeenCalledWith("thread-1", 7, "approve", "Checked the feed.", "orbyn-planner", "abc12345");
+  expect(changed).not.toHaveBeenCalled();
+});

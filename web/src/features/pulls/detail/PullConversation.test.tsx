@@ -1,9 +1,10 @@
+import { PullHost } from "./pullHost";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiFailure } from "../../../api/client";
 import { pullsApi } from "../../../api/pulls";
-import type { PullComment, PullThread } from "../../../api/types";
+import type { PullComment, PullRequestDetail, PullThread } from "../../../api/types";
 import { useUi } from "../../../product/state/ui";
 import { PullConversation } from "./PullConversation";
 
@@ -283,4 +284,48 @@ describe("a review thread", () => {
     fireEvent(details, new Event("toggle"));
     expect(details).toHaveAttribute("open");
   });
+});
+
+it("keeps review summaries read-only and links unsupported thread actions to the exact Forgejo instance", async () => {
+  const url = "https://code.example.org/mount/ada/repo/pulls/7";
+  const host = { forge: "forgejo", head_sha: "abc", capabilities: ["comment", "edit_comment", "react"], pull: { url, number: 7 } } as PullRequestDetail;
+  vi.mocked(pullsApi.conversation).mockResolvedValue(conversation([], [thread({ comments: [comment({ id: "review:22" })] })]));
+  render(<PullHost.Provider value={host}><PullConversation projectId="p" number={7} /></PullHost.Provider>);
+  expect(await screen.findByRole("link", { name: "Open in Forgejo" })).toHaveAttribute("href", url);
+  expect(screen.queryByRole("button", { name: /Reply|Resolve|React|Edit comment|Approve/ })).toBeNull();
+  expect(screen.getByRole("textbox", { name: "Leave a comment" })).toBeVisible();
+});
+
+it.each(["azure", "forgejo"])("posts comments and approval against the displayed %s head", async (forge) => {
+  const host = { forge, head_sha: "seen", capabilities: ["comment", "review"] } as PullRequestDetail;
+  render(<PullHost.Provider value={host}><PullConversation projectId="p" number={7} /></PullHost.Provider>);
+  const user = userEvent.setup();
+  await user.type(screen.getByRole("textbox", { name: "Leave a comment" }), "Looks good.");
+  await user.click(screen.getByRole("button", { name: "Comment" }));
+  expect(pullsApi.comment).toHaveBeenCalledWith("p", 7, "Looks good.", undefined, undefined, "seen");
+  await user.click(screen.getByRole("button", { name: "Approve" }));
+  expect(pullsApi.review).toHaveBeenCalledWith("p", 7, "approve", "", undefined, undefined, "seen");
+});
+
+it.each(["github", "gitlab", "azure", "forgejo"])("pins %s approval to the reviewed commit", async (forge) => {
+  const host = { forge, head_sha: "seen", capabilities: ["comment", "review"],
+    pull: { number: 7, url: "https://example.org/project/7" } } as PullRequestDetail;
+  const view = (head: string | undefined) => (
+    <PullHost.Provider value={host}>
+      <PullConversation projectId="p" number={7} review={{ head, reject: () => false }} />
+    </PullHost.Provider>
+  );
+  const { rerender } = render(view(undefined));
+  const user = userEvent.setup();
+  await user.type(screen.getByRole("textbox", { name: "Leave a comment" }), "Please check.");
+  for (const head of [undefined, "earlier"]) {
+    rerender(view(head));
+    expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
+    if (forge === "gitlab") expect(screen.queryByRole("button", { name: "Request changes" })).toBeNull();
+    else expect(screen.getByRole("button", { name: "Request changes" })).toBeDisabled();
+    expect(pullsApi.review).not.toHaveBeenCalled();
+  }
+  rerender(view("seen"));
+  await user.click(screen.getByRole("button", { name: "Approve" }));
+  expect(pullsApi.review).toHaveBeenCalledWith("p", 7, "approve", "Please check.", [], undefined, "seen");
 });

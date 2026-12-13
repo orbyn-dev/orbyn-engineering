@@ -268,7 +268,12 @@ pub async fn checks(
     Ok(Json(
         state
             .core
-            .pull_checks(&id, number, refresh_of(&query))
+            .pull_checks_at(
+                &id,
+                number,
+                refresh_of(&query),
+                query.get("expected_head").map(String::as_str),
+            )
             .await?,
     ))
 }

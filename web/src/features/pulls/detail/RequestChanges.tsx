@@ -1,6 +1,8 @@
 import type { ReviewRevision } from "./reviewRevision";
+import { ProviderNotice } from "./ProviderNotice";
+import { canRequestChanges, matchedReviewHead, PullHost, reviewHead } from "./pullHost";
 import { Lock, RefreshCw, TriangleAlert } from "lucide-react";
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { pullsIn } from "../api";
 import { usePullRepo } from "./pullRepo";
 import { toFailure } from "../../../lib/useAsync";
@@ -40,12 +42,18 @@ export function RequestChangesCard({
   /** The forge did not answer: the review may have gone through, so the page reads its reviews again. */
   onUnknown(): void;
 }) {
-  const repoId = usePullRepo(), api = pullsIn(repoId);
+  const detail = useContext(PullHost);
+  const allowed = canRequestChanges(detail) && !!matchedReviewHead(detail, review.head);
+  const currentHead = reviewHead(detail);
+  const [originalHead] = useState(currentHead);
+  const stale = originalHead !== currentHead;
+  const repoId = usePullRepo(), api = pullsIn(repoId, originalHead);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [incomplete, setIncomplete] = useState(false);
   const [discarding, setDiscarding] = useState(false);
   const send = async () => {
-    if (!review.head) return;
+    if (!review.head || !allowed || stale || incomplete || busy || own || !ownKnown || !note.trim()) return;
     setBusy(true);
     setError(null);
     try {
@@ -58,15 +66,17 @@ export function RequestChangesCard({
       }
       const known = toFailure(failure);
       // No answer, a timeout or a gateway error: the forge may have taken the review.
-      const unknown = known.status === 0 || known.status === 408 || known.status >= 502;
+      const unknown = known.code === "review_incomplete" || known.status === 0 || known.status === 408 || known.status >= 502;
       setError(
-        known.code === "unsupported"
+        known.code === "pull_head_changed" ? "A new commit arrived. Review the changes before trying again."
+        : known.code === "unsupported"
           ? `${forge} doesn’t provide that here.`
           : unknown
             ? "Couldn’t confirm the review. It may have been sent: check the conversation before trying again."
             : "Couldn’t submit the review. Nothing was sent.",
       );
-      if (unknown) onUnknown();
+      if (known.code === "review_incomplete") setIncomplete(true);
+      else if (unknown) onUnknown();
       setBusy(false);
     }
   };
@@ -99,6 +109,10 @@ export function RequestChangesCard({
           <Lock size={14} aria-hidden />
           You can{"’"}t review your own pull request.
         </p>
+      ) : incomplete ? (
+        <ProviderNotice message="Check the discussion on the host before starting a new review." />
+      ) : stale ? (
+        <p role="alert">A new commit arrived. Review the changes before starting a new review.</p>
       ) : error ? (
         <p className="pull-review-note" data-tone="danger" role="alert">
           <TriangleAlert size={14} aria-hidden />
@@ -115,11 +129,11 @@ export function RequestChangesCard({
           small
           tone="primary"
           busy={busy}
-          disabled={!review.head || own || !ownKnown || !note.trim()}
+          disabled={!review.head || !allowed || incomplete || stale || own || !ownKnown || !note.trim()}
           icon={error && !busy ? <RefreshCw size={14} aria-hidden /> : undefined}
           onClick={() => void send()}
         >
-          {busy ? "Requesting…" : error ? "Try again" : "Request changes"}
+          {busy ? "Requesting…" : error && !incomplete ? "Try again" : "Request changes"}
         </Button>
       </div>
       {discarding ? (

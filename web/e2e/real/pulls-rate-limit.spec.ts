@@ -63,14 +63,14 @@ test("a viewed mark GitHub does not save is kept here and the toast says so", as
   const article = detail(page, "Marked later");
   await expect(article).toBeVisible();
   await article.getByRole("tab", { name: /^Files changed/ }).click();
-  await expect(article.getByRole("status")).toHaveText("Viewed 0 of 2");
+  await expect(article.getByRole("status")).toHaveText("0 of 2 files viewed");
   // GitHub's GraphQL limit is spent, as it is for a busy account, so the mark mutation cannot
   // run. The person's mark is kept by this service, and the toast says GitHub did not save it.
   service.ghEdit(0, { rateLimited: true });
   try {
     await article.getByRole("checkbox", { name: "Viewed src/g.ts" }).click();
     await expect(page.getByText(/It is kept in Orbyn/)).toBeVisible();
-    await expect(article.getByRole("status")).toHaveText("Viewed 1 of 2");
+    await expect(article.getByRole("status")).toHaveText("1 of 2 files viewed");
     await expect(article.getByRole("checkbox", { name: "Viewed src/g.ts" })).toBeChecked();
   } finally {
     service.ghEdit(0, { rateLimited: false });

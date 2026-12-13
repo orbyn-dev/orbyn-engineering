@@ -3,7 +3,7 @@ import type { ReviewLineComment } from "./ReviewLineComment";
 
 export type SubmitReview = { 
 /**
- * Head commit the person reviewed. Omitted only by legacy callers.
+ * Head commit reviewed. Required for Azure and Forgejo, optional for legacy GitHub and GitLab callers.
  */
 expected_head?: string, 
 /**

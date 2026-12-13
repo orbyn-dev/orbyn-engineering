@@ -185,7 +185,7 @@ impl Core {
         let origin = if plan.delivery == "patch" {
             None
         } else {
-            Some(self.pin_crew_goal_origin(&thread).await?)
+            Some(self.pin_crew_goal_origin(&thread, &plan.delivery).await?)
         };
         let (baseline_branch, baseline_head) = integrate::pin_checkout(&thread.cwd)
             .await

@@ -194,3 +194,32 @@ describe("the thread pull request calls and repo_id", () => {
     ]);
   });
 });
+
+it("includes the displayed head on scoped reviews and comments only", async () => {
+  const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", fetchMock);
+  await pullsIn("r2", "seen").review("p", 7, "approve", "");
+  await pullsIn(undefined, "seen").comment("p", 7, "Looks good");
+  await pullsIn().comment("p", 7, "Legacy");
+  const sent = fetchMock.mock.calls as unknown as [string, RequestInit][];
+  expect(sent[0]![0]).toContain("/review?repo_id=r2");
+  expect(sent.map(([, init]) => JSON.parse(init.body as string))).toEqual([
+    { event: "approve", body: "", comments: [], expected_head: "seen" },
+    { body: "Looks good", expected_head: "seen" },
+    { body: "Legacy" },
+  ]);
+});
+
+it("binds forced and subsequent checks to the displayed head without changing legacy URLs", async () => {
+  const fetchMock = vi.fn(async () => new Response("[]", { status: 200 }));
+  vi.stubGlobal("fetch", fetchMock);
+  const repo = pullsIn("second repo");
+  await repo.checks("p", 7, undefined, undefined, true, "seen");
+  await repo.checks("p", 7, undefined, undefined, false, "seen");
+  await repo.checks("p", 7);
+  expect((fetchMock.mock.calls as unknown as [string][]).map(([url]) => url)).toEqual([
+    "/api/projects/p/pulls/7/checks?refresh=1&expected_head=seen&repo_id=second%20repo",
+    "/api/projects/p/pulls/7/checks?expected_head=seen&repo_id=second%20repo",
+    "/api/projects/p/pulls/7/checks?repo_id=second%20repo",
+  ]);
+});

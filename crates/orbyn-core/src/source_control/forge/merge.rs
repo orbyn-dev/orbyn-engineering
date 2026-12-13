@@ -65,6 +65,10 @@ pub async fn update_pull(forge: Forge, cwd: &Path, number: u64, update: &UpdateP
             }
             call(forge, cwd, &args).await.map(|_| ())
         }
+        Forge::Azure => super::azure::update_pull(cwd, number, update).await,
+        Forge::Forgejo if super::process::use_gt() => {
+            super::forgejo::update_pull(cwd, number, update).await
+        }
         _ => Err(forge.unsupported("edit pull requests")),
     }
 }
@@ -97,11 +101,8 @@ async fn merge_selected(
     if !matches!(options.method.as_str(), "merge" | "squash" | "rebase") {
         return Err(CoreError::Invalid("Choose merge, squash or rebase.".into()));
     }
-    // Where the forge cannot check the head itself, it is read just before the merge, uncached.
-    if let Some(expected) = options.expected_head.as_deref()
-        && head_precheck_needed(forge, &options.method)
-    {
-        check_head(expected, current_head(forge, cwd, number).await)?;
+    if options.auto && matches!(forge, Forge::Azure | Forge::Forgejo) {
+        return Err(forge.unsupported("schedule an automatic merge"));
     }
     let id = number.to_string();
     let body = options.body.as_ref().map(|body| {
@@ -111,6 +112,30 @@ async fn merge_selected(
             body.clone()
         }
     });
+    if forge == Forge::Azure {
+        return super::lifecycle::merge_azure(cwd, number, options, body.as_deref()).await;
+    }
+    if forge == Forge::Forgejo {
+        if super::pulls::gt_for_origin(cwd).await? {
+            return super::lifecycle::merge_forgejo(cwd, number, options, body.as_deref()).await;
+        }
+        if options.expected_head.is_some()
+            || options.delete_branch
+            || options.subject.is_some()
+            || options.body.is_some()
+            || options.strip_credits
+        {
+            return Err(forge.unsupported(
+                "merge with these options. Sign in to gt 2 or later for this instance",
+            ));
+        }
+    }
+    // Where the forge cannot check the head itself, it is read just before the merge, uncached.
+    if let Some(expected) = options.expected_head.as_deref()
+        && head_precheck_needed(forge, &options.method)
+    {
+        check_head(expected, current_head(forge, cwd, number).await)?;
+    }
     match forge {
         Forge::GitHub | Forge::GitLab => {
             let mut args = merge_args(forge, &id, options, body.as_deref());
@@ -123,41 +148,6 @@ async fn merge_selected(
                 .map(|_| ())
                 .map_err(|error| head_moved(forge, error))
         }
-        Forge::Azure => {
-            let squash = if options.method == "squash" {
-                "true"
-            } else {
-                "false"
-            };
-            let delete = if options.delete_branch {
-                "true"
-            } else {
-                "false"
-            };
-            call(
-                forge,
-                cwd,
-                &[
-                    "repos",
-                    "pr",
-                    "update",
-                    "--id",
-                    &id,
-                    "--detect",
-                    "true",
-                    "--status",
-                    "completed",
-                    "--squash",
-                    squash,
-                    "--delete-source-branch",
-                    delete,
-                    "--output",
-                    "json",
-                ],
-            )
-            .await
-            .map(|_| ())
-        }
         Forge::Forgejo => call(
             forge,
             cwd,
@@ -165,7 +155,7 @@ async fn merge_selected(
         )
         .await
         .map(|_| ()),
-        Forge::Bitbucket => Err(forge.unsupported("merge")),
+        Forge::Azure | Forge::Bitbucket => Err(forge.unsupported("merge")),
     }
 }
 
@@ -259,14 +249,16 @@ pub async fn current_head(forge: Forge, cwd: &Path, number: u64) -> Result<Strin
         }
         Forge::GitLab => call_json(forge, cwd, &["mr", "view", &id, "--output", "json"]).await?,
         Forge::Azure => {
-            call_json(
-                forge,
-                cwd,
-                &[
-                    "repos", "pr", "show", "--id", &id, "--detect", "true", "--output", "json",
-                ],
-            )
-            .await?
+            super::azure::Target::resolve(cwd)
+                .await?
+                .pull(cwd, number)
+                .await?
+        }
+        Forge::Forgejo if super::pulls::gt_for_origin(cwd).await? => {
+            super::forgejo::Repository::open(cwd)
+                .await?
+                .pull(number)
+                .await?
         }
         // The list gives only the branch's name, so the one pull request is read through the API.
         Forge::Forgejo => {
@@ -367,28 +359,15 @@ pub async fn pull_action(
         (Forge::GitLab, "close") => vec!["mr".into(), "close".into(), id],
         (Forge::GitLab, "reopen") => vec!["mr".into(), "reopen".into(), id],
         (Forge::GitLab, "rebase") => vec!["mr".into(), "rebase".into(), id],
-        (Forge::Azure, "close") => vec![
-            "repos".into(),
-            "pr".into(),
-            "update".into(),
-            "--id".into(),
-            id,
-            "--detect".into(),
-            "true".into(),
-            "--status".into(),
-            "abandoned".into(),
-        ],
-        (Forge::Azure, "reopen") => vec![
-            "repos".into(),
-            "pr".into(),
-            "update".into(),
-            "--id".into(),
-            id,
-            "--detect".into(),
-            "true".into(),
-            "--status".into(),
-            "active".into(),
-        ],
+        (Forge::Azure, "close" | "reopen") => {
+            return super::lifecycle::state_azure(cwd, number, action == "close").await;
+        }
+        (Forge::Forgejo, "update_branch") if super::pulls::gt_for_origin(cwd).await? => {
+            return super::lifecycle::update_forgejo_branch(cwd, number).await;
+        }
+        (Forge::Forgejo, "close" | "reopen") if super::pulls::gt_for_origin(cwd).await? => {
+            return super::lifecycle::state_forgejo(cwd, number, action == "close").await;
+        }
         (Forge::Forgejo, "close") => vec!["pulls".into(), "close".into(), id],
         (Forge::Forgejo, "reopen") => vec!["pulls".into(), "reopen".into(), id],
         (_, "close" | "reopen" | "revert" | "update_branch" | "rebase" | "delete_branch") => {

@@ -1,6 +1,5 @@
 //! Reading pull requests: the list, one pull request, its checks, conversation, timeline, files and revisions.
 
-use super::Forge;
 use super::github::{
     GH_LIST_FIELDS, GH_VIEW_FIELDS, MARK_VIEWED_MUTATION, PULL_ID_QUERY, THREADS_QUERY,
     UNMARK_VIEWED_MUTATION, VIEWED_FILES_QUERY, github_comment, github_threads, parse_github_event,
@@ -8,7 +7,8 @@ use super::github::{
 };
 use super::gitlab::{gitlab_conversation, parse_gitlab_file, parse_gitlab_revision};
 use super::parse::{check_state, id_of, parse_pull, person};
-use super::process::{call, call_json, call_pages};
+use super::process::{call, call_json, call_pages, use_gt};
+use super::{Forge, azure, forgejo};
 use crate::error::{CoreError, Result};
 use crate::util::json::{field, optional};
 use orbyn_contracts::{
@@ -20,6 +20,10 @@ use std::path::Path;
 
 pub(super) const LIST_LIMIT: &str = "100";
 
+pub(super) async fn gt_for_origin(cwd: &Path) -> Result<bool> {
+    Ok(super::process::gt_ready(cwd).await && forgejo::has_active_login(cwd).await?)
+}
+
 pub async fn fetch_pull(forge: Forge, cwd: &Path, number: u64) -> Result<PullRequest> {
     let id = number.to_string();
     let value = match forge {
@@ -27,15 +31,9 @@ pub async fn fetch_pull(forge: Forge, cwd: &Path, number: u64) -> Result<PullReq
             call_json(forge, cwd, &["pr", "view", &id, "--json", GH_LIST_FIELDS]).await?
         }
         Forge::GitLab => call_json(forge, cwd, &["mr", "view", &id, "--output", "json"]).await?,
-        Forge::Azure => {
-            call_json(
-                forge,
-                cwd,
-                &[
-                    "repos", "pr", "show", "--id", &id, "--detect", "true", "--output", "json",
-                ],
-            )
-            .await?
+        Forge::Azure => return azure::fetch_pull(cwd, number).await,
+        Forge::Forgejo if gt_for_origin(cwd).await? => {
+            return forgejo::fetch_pull(cwd, number).await;
         }
         Forge::Forgejo => forgejo_pull(cwd, number).await?,
         Forge::Bitbucket => return Err(forge.unsupported("read pull requests")),
@@ -122,17 +120,9 @@ pub async fn list_pulls(forge: Forge, cwd: &Path, filter: &PullFilter) -> Result
                 }
             }
         }
-        Forge::Azure => {
-            let status = match filter.state.as_str() {
-                "open" => "active",
-                "merged" => "completed",
-                "closed" => "abandoned",
-                _ => "all",
-            };
-            args = vec![
-                "repos", "pr", "list", "--detect", "true", "--status", status, "--top", LIST_LIMIT,
-                "--output", "json",
-            ];
+        Forge::Azure => return azure::list_pulls(cwd, filter).await,
+        Forge::Forgejo if gt_for_origin(cwd).await? => {
+            return forgejo::list_pulls(cwd, filter).await;
         }
         Forge::Forgejo => {
             let state = if filter.state == "merged" {
@@ -157,8 +147,8 @@ pub async fn list_pulls(forge: Forge, cwd: &Path, filter: &PullFilter) -> Result
     }
     let values: Vec<Value> = serde_json::from_str(&call(forge, cwd, &args).await?)?;
     let mut pulls: Vec<PullRequest> = values.iter().filter_map(parse_pull).collect();
-    // Azure and Forgejo have no such flags, so they are applied here.
-    if matches!(forge, Forge::Azure | Forge::Forgejo) {
+    // The legacy tea list command lacks these filters.
+    if forge == Forge::Forgejo {
         if let Some(needle) = &filter.search {
             let needle = needle.to_lowercase();
             pulls.retain(|pull| pull.title.to_lowercase().contains(&needle));
@@ -192,6 +182,8 @@ pub async fn pull_detail(forge: Forge, cwd: &Path, number: u64) -> Result<PullRe
                 .filter_map(person)
                 .collect();
             Ok(PullRequestDetail {
+                forge: None,
+                capabilities: None,
                 pull,
                 body: field(&view, "body").to_owned(),
                 checks: raw_github_checks(cwd, &id).await,
@@ -214,6 +206,8 @@ pub async fn pull_detail(forge: Forge, cwd: &Path, number: u64) -> Result<PullRe
             let pull = parse_pull(&view)
                 .ok_or_else(|| CoreError::Git("The forge returned no pull request.".into()))?;
             Ok(PullRequestDetail {
+                forge: None,
+                capabilities: None,
                 pull,
                 body: field(&view, "description").to_owned(),
                 checks: view.get("head_pipeline").cloned().unwrap_or(json!(null)),
@@ -252,7 +246,11 @@ pub async fn pull_detail(forge: Forge, cwd: &Path, number: u64) -> Result<PullRe
                     == Some(true),
             })
         }
-        Forge::Azure | Forge::Forgejo => Ok(PullRequestDetail {
+        Forge::Azure => azure::pull_detail(cwd, number).await,
+        Forge::Forgejo if gt_for_origin(cwd).await? => forgejo::pull_detail(cwd, number).await,
+        Forge::Forgejo => Ok(PullRequestDetail {
+            forge: Some("forgejo".into()),
+            capabilities: Some(vec!["merge".into()]),
             pull: fetch_pull(forge, cwd, number).await?,
             body: String::new(),
             checks: json!([]),
@@ -272,6 +270,18 @@ pub async fn pull_detail(forge: Forge, cwd: &Path, number: u64) -> Result<PullRe
 }
 
 pub async fn pull_checks(forge: Forge, cwd: &Path, number: u64) -> Result<Vec<PullCheck>> {
+    pull_checks_at(forge, cwd, number, None).await
+}
+
+pub(crate) async fn pull_checks_at(
+    forge: Forge,
+    cwd: &Path,
+    number: u64,
+    expected_head: Option<&str>,
+) -> Result<Vec<PullCheck>> {
+    if expected_head.is_some() && !matches!(forge, Forge::Azure | Forge::Forgejo) {
+        return Err(forge.unsupported("read checks for a pinned revision"));
+    }
     let id = number.to_string();
     match forge {
         Forge::GitHub => Ok(raw_github_checks(cwd, &id)
@@ -280,6 +290,10 @@ pub async fn pull_checks(forge: Forge, cwd: &Path, number: u64) -> Result<Vec<Pu
             .into_iter()
             .flatten()
             .map(|check| PullCheck {
+                blocking: None,
+                action_selector: None,
+                can_view_log: None,
+                can_rerun: None,
                 name: field(check, "name").to_owned(),
                 state: check_state(field(check, "state"), field(check, "bucket")).to_owned(),
                 url: optional(check, "link"),
@@ -294,6 +308,10 @@ pub async fn pull_checks(forge: Forge, cwd: &Path, number: u64) -> Result<Vec<Pu
                 .iter()
                 .take(1)
                 .map(|pipeline| PullCheck {
+                    blocking: None,
+                    action_selector: None,
+                    can_view_log: None,
+                    can_rerun: None,
                     name: format!("Pipeline {}", id_of(pipeline, "id")),
                     state: check_state(field(pipeline, "status"), "").to_owned(),
                     url: optional(pipeline, "web_url"),
@@ -302,7 +320,41 @@ pub async fn pull_checks(forge: Forge, cwd: &Path, number: u64) -> Result<Vec<Pu
                 })
                 .collect())
         }
-        _ => Ok(Vec::new()),
+        Forge::Azure => azure::pull_checks(cwd, number, expected_head).await,
+        Forge::Forgejo if gt_for_origin(cwd).await? => {
+            forgejo::pull_checks(cwd, number, expected_head).await
+        }
+        Forge::Forgejo | Forge::Bitbucket => Err(forge.unsupported("read checks")),
+    }
+}
+
+/// Non-GitHub checks carry an opaque selector. Never interpret a host link
+/// as an API ID or pass it to a different provider.
+pub(crate) async fn verified_job_log(
+    forge: Forge,
+    cwd: &Path,
+    number: u64,
+    selector: &str,
+) -> Result<String> {
+    match forge {
+        Forge::Forgejo if gt_for_origin(cwd).await? => {
+            forgejo::job_log(cwd, number, selector).await
+        }
+        _ => Err(forge.unsupported("read a check log")),
+    }
+}
+
+pub(crate) async fn rerun_verified_job(
+    forge: Forge,
+    cwd: &Path,
+    number: u64,
+    selector: &str,
+) -> Result<()> {
+    match forge {
+        Forge::Forgejo if gt_for_origin(cwd).await? => {
+            forgejo::rerun_job(cwd, number, selector).await
+        }
+        _ => Err(forge.unsupported("re-run a check")),
     }
 }
 
@@ -386,11 +438,9 @@ pub async fn conversation(forge: Forge, cwd: &Path, number: u64) -> Result<PullC
             let discussions = call_pages(forge, cwd, &["api", "--paginate", &path]).await?;
             Ok(gitlab_conversation(&discussions))
         }
-        Forge::Azure | Forge::Forgejo => Ok(PullConversation {
-            comments: Vec::new(),
-            threads: Vec::new(),
-        }),
-        Forge::Bitbucket => Err(forge.unsupported("read comments")),
+        Forge::Azure => azure::conversation(cwd, number).await,
+        Forge::Forgejo if use_gt() => forgejo::conversation(cwd, number).await,
+        Forge::Forgejo | Forge::Bitbucket => Err(forge.unsupported("read comments")),
     }
 }
 
@@ -420,8 +470,9 @@ pub async fn timeline(forge: Forge, cwd: &Path, number: u64) -> Result<Vec<PullT
                 })
                 .collect())
         }
-        Forge::Azure | Forge::Forgejo => Ok(Vec::new()),
-        Forge::Bitbucket => Err(forge.unsupported("read activity")),
+        Forge::Azure => azure::timeline(cwd, number).await,
+        Forge::Forgejo if use_gt() => forgejo::timeline(cwd, number).await,
+        Forge::Forgejo | Forge::Bitbucket => Err(forge.unsupported("read activity")),
     }
 }
 
@@ -437,6 +488,8 @@ pub async fn pull_files(forge: Forge, cwd: &Path, number: u64) -> Result<Vec<Pul
             let files = call_pages(forge, cwd, &["api", "--paginate", &path]).await?;
             Ok(files.iter().map(parse_gitlab_file).collect())
         }
+        Forge::Azure => azure::pull_files(cwd, number).await,
+        Forge::Forgejo if use_gt() => forgejo::pull_files(cwd, number).await,
         _ => Err(forge.unsupported("list changed files")),
     }
 }
@@ -567,6 +620,8 @@ pub async fn pull_revisions(forge: Forge, cwd: &Path, number: u64) -> Result<Vec
             // GitLab lists the newest first.
             Ok(commits.iter().rev().map(parse_gitlab_revision).collect())
         }
+        Forge::Azure => azure::pull_revisions(cwd, number).await,
+        Forge::Forgejo if use_gt() => forgejo::pull_revisions(cwd, number).await,
         _ => Err(forge.unsupported("list commits")),
     }
 }
@@ -589,6 +644,8 @@ pub async fn revision_files(forge: Forge, cwd: &Path, sha: &str) -> Result<Vec<P
             let files = call_pages(forge, cwd, &["api", "--paginate", &path]).await?;
             Ok(files.iter().map(parse_gitlab_file).collect())
         }
+        Forge::Azure => azure::revision_files(cwd, sha).await,
+        Forge::Forgejo if use_gt() => forgejo::revision_files(cwd, sha).await,
         _ => Err(forge.unsupported("list changed files")),
     }
 }

@@ -193,6 +193,14 @@ pub struct PullDetailsResponse {
 
 wire! {
 pub struct PullRequestDetail {
+    /// Source control host. Omitted for clients using the original provider defaults.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub forge: Option<String>,
+    /// Adapter actions for this connection. The host still enforces permissions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub capabilities: Option<Vec<String>>,
     pub pull: PullRequest,
     pub body: String,
     /// The forge's own records, which differ by forge.
@@ -222,6 +230,20 @@ pub struct PullRequestDetail {
 
 wire! {
 pub struct PullCheck {
+    /// False only for explicitly advisory evidence, including optional Azure policies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub blocking: Option<bool>,
+    /// Opaque identity for a verified CI action. Display the original check name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub action_selector: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub can_view_log: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub can_rerun: Option<bool>,
     pub name: String,
     /// `pass`, `fail`, `pending`, `skipped` or `neutral`.
     pub state: String,
@@ -327,6 +349,10 @@ pub struct PullCandidate {
 
 wire! {
 pub struct AddPullComment {
+    /// Displayed PR head. Required for Azure and Forgejo reviews and inline comments.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub expected_head: Option<String>,
     pub body: String,
     /// With `line`, a comment on that line of the new file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -374,7 +400,7 @@ pub struct ReviewLineComment {
 
 wire! {
 pub struct SubmitReview {
-    /// Head commit the person reviewed. Omitted only by legacy callers.
+    /// Head commit reviewed. Required for Azure and Forgejo, optional for legacy GitHub and GitLab callers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub expected_head: Option<String>,
@@ -653,9 +679,8 @@ pub struct MergePull {
     #[ts(optional)]
     pub remove_agent_credits: Option<bool>,
     /// The head commit the person saw. The forge refuses the merge if the branch has moved on.
-    /// Only GitHub and GitLab (not a rebase) are fully guarded: the forge itself refuses a moved head.
-    /// For Azure, Forgejo, Bitbucket and a GitLab rebase the service reads the head just before the
-    /// merge and refuses a mismatch, which leaves a small window between that read and the merge.
+    /// Azure and Forgejo via gt send this commit to the host. A GitLab rebase
+    /// relies on a preflight read, leaving a race before the operation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub expected_head: Option<String>,

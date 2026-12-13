@@ -69,9 +69,13 @@ pub enum CoreError {
         message: String,
         detail: serde_json::Value,
     },
-    /// The forge refused a merge because the pull request gained a commit the person had not seen.
-    #[error("This pull request changed. Review it again before merging.")]
+    /// The submitted revision no longer matches the pull request.
+    #[error("This pull request changed. Refresh it and review the latest revision.")]
     PullHeadChanged,
+    #[error(
+        "Part of this review may have been posted. Refresh and check the discussion and review status before submitting again."
+    )]
+    ReviewIncomplete,
     #[error("{0}")]
     Unsupported(String),
     /// A permission mode the engine does not offer.
@@ -255,6 +259,7 @@ impl CoreError {
             Self::Updating => "updating",
             Self::ProjectHasWork { .. } => "project_has_work",
             Self::PullHeadChanged => "pull_head_changed",
+            Self::ReviewIncomplete => "review_incomplete",
             Self::Unsupported(_) => "unsupported",
             Self::PermissionModeUnsupported(_) => "permission_mode_unsupported",
             Self::RepoExists(_) => "repo_exists",
@@ -349,6 +354,7 @@ impl CoreError {
             | Self::SharedDirectory(_)
             | Self::RunsActive
             | Self::PullHeadChanged
+            | Self::ReviewIncomplete
             | Self::TrackerNotConnected(_)
             | Self::RepoExists(_)
             | Self::RepoUntrusted(_)
@@ -431,6 +437,7 @@ impl CoreError {
                 detail: detail.clone(),
             },
             Self::PullHeadChanged => Self::PullHeadChanged,
+            Self::ReviewIncomplete => Self::ReviewIncomplete,
             Self::Unsupported(s) => Self::Unsupported(s.clone()),
             Self::PermissionModeUnsupported(s) => Self::PermissionModeUnsupported(s.clone()),
             Self::RepoExists(s) => Self::RepoExists(s.clone()),

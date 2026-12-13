@@ -10,11 +10,20 @@ export interface ReviewRevision {
 }
 
 // Keep notes through tab switches while a reviewer checks the new files and checks.
+export function useSubmissionState() {
+  const head = useState<string>();
+  const incomplete = useState(false);
+  const busy = useState(false);
+  return { head, incomplete, busy };
+}
+
 export function useReviewDrafts() {
   const lines = useState<ReviewLineComment[]>([]);
   const summary = useState("");
   const conversation = useState("");
-  return { lines, summary, conversation };
+  const codeState = useSubmissionState();
+  const conversationState = useSubmissionState();
+  return { lines, summary, conversation, codeState, conversationState };
 }
 
 export function useReviewRevision(current: string | null | undefined, reload: () => void) {

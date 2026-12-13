@@ -50,6 +50,28 @@ async fn forges_report_each_cli_and_bitbucket_says_why_not() {
     assert_eq!(response.status(), 422);
 }
 
+// Azure resolves the two GUIDs, compares the exact REST route with the CLI
+// read, sends one pinned PATCH, then reads the outcome back before succeeding.
+const AZURE_LIFECYCLE: &str = r#"
+case "$*" in
+  *"--resource repositories"*)
+    echo '{"id":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","name":"r","project":{"id":"11111111-2222-3333-4444-555555555555","name":"p"}}'
+    exit 0 ;;
+  "repos pr show "*|*"--resource pullRequests "*)
+    dir=$(dirname "$0")
+    [ -f "$dir/unreadable" ] && { echo boom >&2; exit 1; }
+    head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    if [ -f "$dir/head" ]; then head=$(cat "$dir/head"); fi
+    status=active
+    if [ -f "$dir/completed" ]; then status=completed; rm "$dir/completed"; fi
+    case "$*" in
+      *"--http-method PATCH"*) touch "$dir/completed"; status=completed ;;
+    esac
+    echo '{"pullRequestId":5,"lastMergeSourceCommit":{"commitId":"HEAD"},"lastMergeCommit":{"commitId":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"},"repository":{"id":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","project":{"id":"11111111-2222-3333-4444-555555555555"}},"status":"STATE","sourceRefName":"refs/heads/h","targetRefName":"refs/heads/main"}' | sed "s/HEAD/$head/;s/STATE/$status/"
+    exit 0 ;;
+esac
+"#;
+
 /// Stand-ins for the other CLIs: each logs its arguments and prints one record in
 /// that tool's own JSON. They prove the routing and parsing, not the real flags.
 const OTHER_CLIS: &[(&str, &str, &str)] = &[
@@ -61,7 +83,7 @@ const OTHER_CLIS: &[(&str, &str, &str)] = &[
     (
         "az",
         "https://dev.azure.com/o/p/_git/r",
-        r#"[{"pullRequestId":5,"title":"Lab","status":"active","sourceRefName":"refs/heads/h","targetRefName":"refs/heads/main","createdBy":{"displayName":"a"}}]"#,
+        r#"[{"pullRequestId":5,"title":"Lab","status":"active","sourceRefName":"refs/heads/h","targetRefName":"refs/heads/main","createdBy":{"displayName":"a"},"repository":{"id":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","project":{"id":"11111111-2222-3333-4444-555555555555"}}}]"#,
     ),
     (
         "tea",
@@ -83,7 +105,14 @@ async fn gitlab_azure_and_forgejo_list_and_merge_through_their_own_clis() {
         .unwrap();
     let project = f.project().await;
     for (program, remote, reply) in OTHER_CLIS {
-        let script = format!("#!/bin/sh\necho \"{program} $@\" >> \"$GH_LOG\"\necho '{reply}'\n");
+        let lifecycle = if *program == "az" {
+            AZURE_LIFECYCLE
+        } else {
+            ""
+        };
+        let script = format!(
+            "#!/bin/sh\necho \"{program} $@\" >> \"$GH_LOG\"\n{lifecycle}\necho '{reply}'\n"
+        );
         let path = dir.join("bin").join(program);
         std::fs::write(&path, script).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -96,19 +125,49 @@ async fn gitlab_azure_and_forgejo_list_and_merge_through_their_own_clis() {
         assert_eq!(pulls[0]["state"], "open", "{program}");
         assert_eq!(pulls[0]["head"], "h", "{program}");
         assert_eq!(pulls[0]["author"], "a", "{program}");
-        let (code, body) = f
-            .service
-            .send(
-                &format!("/api/projects/{project}/pulls/5/merge"),
-                json!({ "method": "squash", "delete_branch": true }),
-            )
-            .await;
+        let url = format!("/api/projects/{project}/pulls/5/merge");
+        let mut options = json!({ "method": "squash" });
+        if *program == "tea" {
+            // A separate pre-read cannot pin a tea merge. No unsupported option
+            // may be dropped to make the request succeed through the legacy CLI.
+            for (key, value) in [
+                (
+                    "expected_head",
+                    json!("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+                ),
+                ("delete_branch", json!(true)),
+                ("auto", json!(true)),
+                ("subject", json!("Subject")),
+                ("body", json!("Body")),
+                ("strip_credits", json!(true)),
+                ("remove_agent_credits", json!(true)),
+            ] {
+                let mut guarded = options.clone();
+                guarded[key] = value;
+                let (code, body) = f.service.send(&url, guarded).await;
+                assert_eq!(
+                    (code, body["code"].as_str()),
+                    (422, Some("unsupported")),
+                    "tea {key}: {body}"
+                );
+                assert!(
+                    !f.log().contains("tea pulls merge"),
+                    "tea mutated for {key}"
+                );
+            }
+        } else {
+            options["delete_branch"] = json!(true);
+        }
+        let (code, body) = f.service.send(&url, options).await;
         assert_eq!(code, 202, "{program}: {body}");
     }
     let log = f.log();
     for expected in [
+        "az devops invoke --area git --resource repositories --organization https://dev.azure.com/o",
+        "--project 11111111-2222-3333-4444-555555555555 --repository aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
         "glab mr merge 5 --yes --squash --remove-source-branch",
-        "az repos pr update --id 5 --detect true --status completed --squash true",
+        "az devops invoke --area git --resource pullRequests --organization https://dev.azure.com/o",
+        "--http-method PATCH",
         "tea pulls merge --style squash 5",
     ] {
         assert!(log.contains(expected), "missing {expected}\n{log}");
@@ -137,18 +196,12 @@ const HEAD_CLIS: &[(&str, &str, &str, &str)] = &[
         "az",
         "https://dev.azure.com/o/p/_git/r",
         "repos pr show",
-        r#"{"pullRequestId":5,"lastMergeSourceCommit":{"commitId":"HEAD"}}"#,
-    ),
-    (
-        "tea",
-        "https://codeberg.org/o/r.git",
-        "api repos",
-        r#"{"head":{"sha":"HEAD"}}"#,
+        "", // handled by AZURE_LIFECYCLE
     ),
 ];
 
 #[tokio::test]
-async fn forges_without_a_head_flag_read_the_head_before_they_merge() {
+async fn gitlab_rebase_and_azure_read_the_head_before_they_merge() {
     let f = fixture().await;
     let dir = f
         .checkout
@@ -161,8 +214,13 @@ async fn forges_without_a_head_flag_read_the_head_before_they_merge() {
     let bin = dir.join("bin");
     let project = f.project().await;
     for (program, remote, read, reply) in HEAD_CLIS {
+        let lifecycle = if *program == "az" {
+            AZURE_LIFECYCLE
+        } else {
+            ""
+        };
         let script = format!(
-            "#!/bin/sh\necho \"{program} $@\" >> \"$GH_LOG\"\ncase \"$*\" in\n  *'{read}'*) [ -f \"{dir}/unreadable\" ] && {{ echo boom >&2; exit 1; }}\n    echo '{reply}' | sed \"s/HEAD/$(cat {dir}/head)/\" ;;\nesac\n",
+            "#!/bin/sh\necho \"{program} $@\" >> \"$GH_LOG\"\n{lifecycle}\ncase \"$*\" in\n  *'{read}'*) [ -f \"{dir}/unreadable\" ] && {{ echo boom >&2; exit 1; }}\n    echo '{reply}' | sed \"s/HEAD/$(cat {dir}/head)/\" ;;\nesac\n",
             dir = bin.display()
         );
         let path = bin.join(program);
@@ -181,23 +239,23 @@ async fn forges_without_a_head_flag_read_the_head_before_they_merge() {
         };
         let merged = |log: &str| {
             log.lines()
-                .filter(|line| line.contains("merge") || line.contains("update --id"))
+                .filter(|line| line.contains("merge") || line.contains("--http-method PATCH"))
                 .count()
         };
         let _ = std::fs::remove_file(bin.join("unreadable"));
-        std::fs::write(bin.join("head"), "aaa").unwrap();
+        std::fs::write(bin.join("head"), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").unwrap();
 
-        // A match merges, after one read of the head.
+        // A match merges once, with a separate readback for Azure.
         let before = merged(&f.log());
-        let (code, body) = merge(Some("aaa")).await;
+        let (code, body) = merge(Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")).await;
         assert_eq!(code, 202, "{program}: {body}");
         assert_eq!(merged(&f.log()), before + 1, "{program}");
         assert!(f.log().contains(read), "{program} read the head first");
 
         // A head that moved refuses with its own code and merges nothing.
-        std::fs::write(bin.join("head"), "bbb").unwrap();
+        std::fs::write(bin.join("head"), "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb").unwrap();
         let before = merged(&f.log());
-        let (code, body) = merge(Some("aaa")).await;
+        let (code, body) = merge(Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")).await;
         assert_eq!(
             (code, body["code"].as_str()),
             (409, Some("pull_head_changed")),
@@ -207,7 +265,7 @@ async fn forges_without_a_head_flag_read_the_head_before_they_merge() {
 
         // A head that cannot be read fails closed.
         std::fs::write(bin.join("unreadable"), "").unwrap();
-        let (code, body) = merge(Some("aaa")).await;
+        let (code, body) = merge(Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")).await;
         assert_ne!(code, 202, "{program}: {body}");
         assert!(
             body["message"]
@@ -218,16 +276,17 @@ async fn forges_without_a_head_flag_read_the_head_before_they_merge() {
         );
         assert_eq!(merged(&f.log()), before, "{program}");
 
-        // With no expected head there is nothing to compare, so no read and the merge goes ahead.
-        std::fs::write(bin.join("head"), "ccc").unwrap();
+        // Azure always obtains a source commit for the pinned PATCH and checks the result.
+        // GitLab rebase skips the pre-read without an expected head.
+        std::fs::write(bin.join("head"), "cccccccccccccccccccccccccccccccccccccccc").unwrap();
         let _ = std::fs::remove_file(bin.join("unreadable"));
         let reads = f.log().matches(read).count();
         let (code, _) = merge(None).await;
         assert_eq!(code, 202, "{program}");
         assert_eq!(
             f.log().matches(read).count(),
-            reads,
-            "{program} read nothing"
+            reads + if *program == "az" { 2 } else { 0 },
+            "{program} head reads"
         );
     }
 }
@@ -356,4 +415,62 @@ async fn a_review_guide_is_written_by_a_linked_thread_that_reads_the_pull_reques
         !f.log().contains("pr comment"),
         "reading writes nothing to the forge"
     );
+}
+
+#[tokio::test]
+async fn pinned_checks_reject_a_new_head_even_for_cached_green_or_empty_results() {
+    const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let f = fixture().await;
+    let bin = f.checkout.ancestors().nth(3).unwrap().join("bin");
+    let path = bin.join("az");
+    let checks = r#"
+case "$*" in
+  *"--resource pullRequestIterations"*)
+    echo '{"value":[{"id":2,"sourceRefCommit":{"commitId":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}]}' ;;
+  *"--resource pullRequestStatuses"*)
+    if [ -f "$(dirname "$0")/empty" ]; then
+      echo '{"value":[]}'
+    else
+      echo '{"value":[{"id":1,"iterationId":2,"context":{"name":"build"},"state":"succeeded"}]}'
+    fi ;;
+  *"--resource evaluations"*) echo '{"value":[]}' ;;
+  *) exit 1 ;;
+esac
+"#;
+    std::fs::write(&path, format!("#!/bin/sh\n{AZURE_LIFECYCLE}\n{checks}")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(bin.join("head"), B).unwrap();
+    run_git(
+        &f.checkout,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://dev.azure.com/o/p/_git/r",
+        ],
+    );
+    let project = f.project().await;
+    let route = format!("/api/projects/{project}/pulls/5/checks");
+    assert_eq!(f.service.json(&route).await[0]["state"], "pass");
+    for empty in [false, true] {
+        if empty {
+            std::fs::write(bin.join("empty"), "").unwrap();
+        }
+        let current = f.service.json(&format!("{route}?expected_head={B}")).await;
+        assert_eq!(current.as_array().unwrap().is_empty(), empty);
+        for refresh in ["", "&refresh=1"] {
+            let response = f
+                .service
+                .get(&format!("{route}?expected_head={A}{refresh}"))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 409);
+            assert_eq!(
+                response.json::<Value>().await.unwrap()["code"],
+                "pull_head_changed"
+            );
+        }
+    }
 }

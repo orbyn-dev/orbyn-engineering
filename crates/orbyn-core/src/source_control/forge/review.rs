@@ -1,10 +1,10 @@
 //! Reviewing a pull request: comments, reactions, review submissions, reviewers and labels.
 
-use super::Forge;
 use super::github::{ADD_THREAD_REPLY_MUTATION, RESOLVE_MUTATION, UNRESOLVE_MUTATION};
 use super::gitlab::gitlab_emoji;
-use super::process::{call, call_input, call_json, call_pages};
+use super::process::{call, call_input, call_json, call_pages, use_gt};
 use super::pulls::pull_detail;
+use super::{Forge, azure, forgejo};
 use crate::error::{CoreError, Result};
 use crate::util::json::{field, optional};
 use orbyn_contracts::{
@@ -123,7 +123,11 @@ async fn add_comment_at(
         (Forge::GitLab, None, _, _) => {
             call(forge, cwd, &["mr", "note", &id, "--message", &request.body]).await?;
         }
-        (Forge::Azure | Forge::Forgejo | Forge::Bitbucket, ..) => {
+        (Forge::Azure, ..) => return azure::add_comment(cwd, number, request).await,
+        (Forge::Forgejo, ..) if use_gt() => {
+            return forgejo::add_comment(cwd, number, request).await;
+        }
+        (Forge::Forgejo | Forge::Bitbucket, ..) => {
             return Err(forge.unsupported("comment"));
         }
     }
@@ -131,8 +135,7 @@ async fn add_comment_at(
 }
 
 /// Replies inside a review thread. GitHub names a thread only by its GraphQL node id, so its
-/// reply is the GraphQL mutation; GitLab's discussion id is what its notes route takes. Other
-/// forges have no review thread to reply in.
+/// reply is the GraphQL mutation. GitLab and Azure use provider-specific thread IDs.
 pub async fn reply_to_thread(
     forge: Forge,
     cwd: &Path,
@@ -162,6 +165,8 @@ pub async fn reply_to_thread(
                 .await
                 .map(|_| ())
         }
+        Forge::Azure => azure::reply_to_thread(cwd, number, thread, body).await,
+        Forge::Forgejo if use_gt() => forgejo::reply_to_thread(cwd, number, thread, body).await,
         _ => Err(forge.unsupported("reply to a review thread")),
     }
 }
@@ -181,6 +186,10 @@ pub async fn edit_comment(
         }
         Forge::GitHub => format!("repos/{{owner}}/{{repo}}/issues/comments/{comment}"),
         Forge::GitLab => format!("projects/:id/merge_requests/{number}/notes/{comment}"),
+        Forge::Azure => return azure::edit_comment(cwd, number, comment, kind, body).await,
+        Forge::Forgejo if use_gt() => {
+            return forgejo::edit_comment(cwd, number, comment, kind, body).await;
+        }
         _ => return Err(forge.unsupported("edit comments")),
     };
     let method = if forge == Forge::GitHub {
@@ -220,6 +229,10 @@ pub async fn set_thread_resolved(
                 .await
                 .map(|_| ())
         }
+        Forge::Azure => azure::set_thread_resolved(cwd, number, thread, resolved).await,
+        Forge::Forgejo if use_gt() => {
+            forgejo::set_thread_resolved(cwd, number, thread, resolved).await
+        }
         _ => Err(forge.unsupported("resolve conversations")),
     }
 }
@@ -258,6 +271,8 @@ pub async fn react(
                 .await
                 .map(|_| ())
         }
+        Forge::Azure => azure::react(cwd, number, comment, kind, content).await,
+        Forge::Forgejo if use_gt() => forgejo::react(cwd, number, comment, kind, content).await,
         _ => Err(forge.unsupported("react")),
     }
 }
@@ -352,17 +367,34 @@ pub async fn submit_review(
             .await?;
         }
         Forge::GitLab => {
-            for comment in &review.comments {
-                let request = AddPullComment {
-                    body: comment.body.clone(),
-                    path: Some(comment.path.clone()),
-                    line: Some(comment.line),
-                    reply_to: None,
-                };
-                add_comment_at(forge, cwd, number, &request, expected).await?;
-            }
-            match event {
-                "approve" => {
+            // GitLab posts each discussion separately. A later failure cannot undo it.
+            let mut posted = false;
+            let result = async {
+                for comment in &review.comments {
+                    let request = AddPullComment {
+                        expected_head: None,
+                        body: comment.body.clone(),
+                        path: Some(comment.path.clone()),
+                        line: Some(comment.line),
+                        reply_to: None,
+                    };
+                    add_comment_at(forge, cwd, number, &request, expected).await?;
+                    posted = true;
+                }
+                if (event == "approve" && !review.body.trim().is_empty())
+                    || (event == "comment" && !review.body.is_empty())
+                {
+                    // The initial preflight covers the first write only.
+                    if posted {
+                        verify_review_head(forge, cwd, number, expected).await?;
+                    }
+                    call(forge, cwd, &["mr", "note", &id, "--message", &review.body]).await?;
+                    posted = true;
+                }
+                if event == "approve" {
+                    if posted {
+                        verify_review_head(forge, cwd, number, expected).await?;
+                    }
                     if let Some(sha) = expected {
                         let path = format!("projects/:id/merge_requests/{id}/approve");
                         call(
@@ -376,18 +408,19 @@ pub async fn submit_review(
                         call(forge, cwd, &["mr", "approve", &id]).await?;
                     }
                 }
-                "comment" if !review.body.is_empty() => {
-                    verify_review_head(forge, cwd, number, expected).await?;
-                    call(forge, cwd, &["mr", "note", &id, "--message", &review.body]).await?;
-                }
-                "comment" => {}
-                _ => {
-                    return Err(CoreError::Invalid(
-                        "That review action is not available.".into(),
-                    ));
-                }
+                Ok(())
             }
+            .await;
+            return result.map_err(|err| {
+                if posted {
+                    CoreError::ReviewIncomplete
+                } else {
+                    err
+                }
+            });
         }
+        Forge::Azure => return azure::submit_review(cwd, number, review).await,
+        Forge::Forgejo if use_gt() => return forgejo::submit_review(cwd, number, review).await,
         _ => return Err(forge.unsupported("review")),
     }
     Ok(())
@@ -440,6 +473,8 @@ pub async fn set_reviewers(
                 .await
                 .map(|_| ())
         }
+        Forge::Azure => azure::set_reviewers(cwd, number, change).await,
+        Forge::Forgejo if use_gt() => forgejo::set_reviewers(cwd, number, change).await,
         _ => Err(forge.unsupported("change reviewers")),
     }
 }
@@ -457,6 +492,8 @@ pub async fn set_labels(
     let (program, add_flag, remove_flag) = match forge {
         Forge::GitHub => (["pr", "edit"], "--add-label", "--remove-label"),
         Forge::GitLab => (["mr", "update"], "--label", "--unlabel"),
+        Forge::Azure => return azure::set_labels(cwd, number, change).await,
+        Forge::Forgejo if use_gt() => return forgejo::set_labels(cwd, number, change).await,
         _ => return Err(forge.unsupported("change labels")),
     };
     let mut args = vec![program[0], program[1], id.as_str()];
@@ -483,6 +520,8 @@ pub async fn reviewer_candidates(forge: Forge, cwd: &Path) -> Result<Vec<PullCan
             &["api", "--paginate", "projects/:id/members/all?per_page=100"],
             "username",
         ),
+        Forge::Azure => return azure::reviewer_candidates(cwd).await,
+        Forge::Forgejo if use_gt() => return forgejo::reviewer_candidates(cwd).await,
         _ => return Err(forge.unsupported("list reviewers")),
     };
     Ok(call_pages(forge, cwd, args)
@@ -513,6 +552,8 @@ pub async fn label_candidates(forge: Forge, cwd: &Path) -> Result<Vec<PullCandid
             .await?
         }
         Forge::GitLab => call_json(forge, cwd, &["label", "list", "--output", "json"]).await?,
+        Forge::Azure => return azure::label_candidates(cwd).await,
+        Forge::Forgejo if use_gt() => return forgejo::label_candidates(cwd).await,
         _ => return Err(forge.unsupported("list labels")),
     };
     Ok(value
