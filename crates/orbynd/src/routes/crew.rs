@@ -476,12 +476,12 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
     (
         "POST",
         "/api/crew/threads/{id}/goal",
-        "Crew write behind local_only: a person pauses, resumes or stops the identified goal in a Team thread",
+        "core crew_control_goal: Preview, person transport, pauses, resumes or stops the current goal by ID; local only",
     ),
     (
         "POST",
         "/api/crew/threads/{id}/goal/start",
-        "Crew write behind local_only: a person admits a goal in an interactive Team thread without changing permissions",
+        "core prepare_crew_goal: Preview, person transport, trusted interactive Team thread with Full Autopilot; local only",
     ),
     (
         "POST",
