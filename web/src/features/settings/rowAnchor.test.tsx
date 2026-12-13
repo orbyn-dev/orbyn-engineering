@@ -60,6 +60,7 @@ describe("a deep link to a row (pb-k55-row-anchor)", () => {
       // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
       await new Promise((resolve) => setTimeout(resolve, 30));
       expect(ringed()).toBeNull();
+      expect(screen.getByText("This setting is unavailable. Showing Chat instead.")).toBeVisible();
       unmount();
     }
   });

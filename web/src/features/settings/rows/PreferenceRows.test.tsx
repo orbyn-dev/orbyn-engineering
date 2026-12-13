@@ -62,6 +62,7 @@ describe("project preference inheritance", () => {
     source.focus(); await user.keyboard("{Enter}");
     const popup = await screen.findByRole("dialog", { name: "Auto pull" });
     expect(within(popup).getByText("Project").closest("li")).toHaveTextContent("On");
+    expect(within(popup).getByText("Environment · this device")).toBeVisible();
     expect(within(popup).getByText("Environment").closest("li")).toHaveTextContent("On");
     expect(within(popup).getByText("Default").closest("li")).toHaveTextContent("Off");
     expect(within(popup).queryByText("t3.json")).toBeNull();

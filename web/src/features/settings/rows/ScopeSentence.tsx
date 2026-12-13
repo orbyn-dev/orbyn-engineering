@@ -1,3 +1,4 @@
+import { useRoute } from "../../../product/state/route";
 import { api } from "../api";
 import { useAsync } from "../../../lib/useAsync";
 import { Check, ChevronDown } from "lucide-react";
@@ -103,6 +104,8 @@ function LocalEnvironmentSelect() {
 /** `project` draws the Projects frame: one line saying what applies, then the project picker. */
 export function ScopeSentence() {
   const scope = useSettingsScope();
+  const route = useRoute();
+  const unsupported = route.name === "settings" && route.machine !== undefined;
   if (!scope?.active) return null;
   const groups = scope.catalog?.groups ?? [];
   const selection = scope.query.selection;
@@ -112,14 +115,14 @@ export function ScopeSentence() {
   const checkoutSelection = selection?.kind === "checkout" ? selection : undefined;
   const checkout = checkoutSelection ? selected?.members.find((member) => member.project_id === checkoutSelection.project_id) : undefined;
   const missing = groupKey !== undefined && (!selected || (checkoutSelection && !checkout));
-  const projectLabel = unavailable || missing ? "Unavailable project" : checkout?.name ?? selected?.label ?? "All projects";
+  const projectLabel = unsupported ? "Choose a local project" : unavailable || missing ? "Unavailable project" : checkout?.name ?? selected?.label ?? "All projects";
   // A checkout reached through provenance is narrower than its parent group.
   // Do not mark that group's menu option selected until it is explicitly chosen.
   const pickerValue = checkoutSelection ? checkout?.physical_key ?? `unavailable:${checkoutSelection.project_id}` : groupKey;
   return (
     <div className="settings-scope">
       <div className="settings-scope-line">
-        <span>Applying settings for</span>
+        <span>{unsupported ? "Choose a local scope" : "Applying settings for"}</span>
         <ScopePicker axis="Project" label={scope.loading ? "Loading projects…" : projectLabel} value={pickerValue}
           disabled={scope.loading || !scope.catalog} allLabel="All projects"
           options={groups.map((group) => ({ key: group.key, label: group.label,
@@ -129,7 +132,8 @@ export function ScopeSentence() {
 
       </div>
       {scope.error ? <p role="alert">{scope.error.message} <Button small onClick={scope.reload}>Retry</Button></p> : null}
-      {unavailable ? <p role="status">This selection is no longer available. Choose a project or checkout to continue.</p> : null}
+      {unsupported ? <p role="status">The linked device is unavailable. Choose a project on this computer to continue.</p>
+        : unavailable ? <p role="status">This selection is no longer available. Choose a project or checkout to continue.</p> : null}
     </div>
   );
 }

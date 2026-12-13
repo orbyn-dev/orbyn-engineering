@@ -1,14 +1,15 @@
 import { chooseDraftEngine } from "../../../product/engines/draftEngine";
-import { AlertTriangle, Check, CloudOff, Plus, RefreshCw, X } from "lucide-react";
+import { AlertTriangle, Clock, CloudOff, Plus, RefreshCw, X } from "lucide-react";
 import "../ScheduledTasks.css";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { NETWORK_ERROR, deleteScheduledTask, listScheduledTasks, saveScheduledTask, setScheduledTaskEnabled } from "../api";
 import type { ScheduledTask, WebhookFilter } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { relativeTime } from "../../../lib/format";
-import { scheduleLabel, taskTone, WEEKDAYS } from "../../../product/tasks/taskSchedule";
+import { cadence, offsetLabel } from "./scheduleTime";
+import { taskTone, WEEKDAYS } from "../../../product/tasks/taskSchedule";
 import { useConnection } from "../../../product/state/connection";
-import { navigate, useRoute } from "../../../product/state/route";
+import { navigate, redirect, useRoute } from "../../../product/state/route";
 import { TaskView } from "./TaskView";
 import { PreferenceGroups } from "../rows/PreferenceRows";
 import { settingsLabel } from "../settingsSearch";
@@ -162,7 +163,7 @@ function WebhookFields({
 }
 
 /** Adds a task, or edits one. What this form doesn't show goes back as it came. */
-function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; onClose(): void; onSaved(): void }) {
+function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; onClose(deleted?: boolean): void; onSaved(): void }) {
   const [deleting, setDeleting] = useState(false);
   /** Null while the workspace read is still out, so the form can say so instead of showing nothing. */
   const projectList = useVisibleProjects();
@@ -174,6 +175,8 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
   const [minutes, setMinutes] = useState(String(task?.schedule.every_minutes ?? 60));
   const lastValidMinutes = useRef(intervalMinutes(String(task?.schedule.every_minutes ?? 60), 60));
   const [kind, setKind] = useState<TaskKind>((task?.schedule.kind as TaskKind | undefined) ?? "interval");
+  const [offset] = useState(() => task?.schedule.kind === "fixed_time"
+    ? task.schedule.utc_offset_minutes : -new Date().getTimezoneOffset());
   const [time, setTime] = useState(task?.schedule.time ?? "09:00");
   const [weekdays, setWeekdays] = useState<number[]>(task?.schedule.weekdays ?? []);
   const [project, setProject] = useState(task?.project_id ?? "");
@@ -250,7 +253,7 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
           every_minutes: kind === "interval" ? intervalMinutes(minutes, lastValidMinutes.current) : null,
           time: kind === "fixed_time" ? time : null,
           weekdays: kind === "fixed_time" ? weekdays : [],
-          utc_offset_minutes: -new Date().getTimezoneOffset(),
+          utc_offset_minutes: offset,
           after_thread: kind === "after_thread" ? after : undefined,
           only_on_success: kind === "after_thread" && onlySuccess,
         },
@@ -265,11 +268,11 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
     <Dialog
       title={task ? "Edit scheduled task" : "New scheduled task"}
       className="task-dialog"
-      onClose={onClose}
+      onClose={() => onClose()}
       footer={
         <>
           {task ? <Button tone="quiet" className="task-delete" onClick={() => setDeleting(true)}>Delete task…</Button> : null}
-          <Button tone="quiet" onClick={onClose}>
+          <Button tone="quiet" onClick={() => onClose()}>
             Cancel
           </Button>
           <Button tone="primary" disabled={missing.length > 0} aria-describedby={saveReason ? saveReasonId : undefined} onClick={() => void save()}>
@@ -327,6 +330,7 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
       {kind === "fixed_time" ? (
         <>
           <Field label="Time">{(props) => <input {...props} type="time" value={time} onChange={(event) => setTime(event.target.value)} />}</Field>
+          <p className="field-hint">Fixed at {offsetLabel(offset)}. This schedule does not adjust for daylight saving.</p>
           <fieldset className="task-days">
             <legend>Days, none for every day</legend>
             {WEEKDAYS.map((day, at) => (
@@ -379,7 +383,7 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
       ) : null}
       {deleting && task ? (
         <ConfirmDialog title={`Delete ${task.name}?`} confirmLabel="Delete task" tone="danger" onClose={() => setDeleting(false)}
-          onConfirm={async () => { await deleteScheduledTask(task.id); onSaved(); onClose(); }}>
+          onConfirm={async () => { await deleteScheduledTask(task.id); onSaved(); onClose(true); }}>
           <p>The task stops running. Threads it already started stay.</p>
         </ConfirmDialog>
       ) : null}
@@ -392,6 +396,9 @@ function LastRun({ task }: { task: ScheduledTask }) {
   const tone = taskTone(task);
   if (tone === "idle") return <span className="task-last">—</span>;
   const when = task.last_run_at ? relativeTime(task.last_run_at) : "";
+  if (task.last_status.startsWith("skipped: ")) {
+    return <span className="task-last">Skipped · {task.last_status.slice("skipped: ".length)}</span>;
+  }
   if (tone === "fail") {
     return (
       <span className="task-last" data-tone="fail">
@@ -402,7 +409,7 @@ function LastRun({ task }: { task: ScheduledTask }) {
   }
   return (
     <span className="task-last">
-      <Check size={12} aria-hidden />
+      <Clock size={12} aria-hidden />
       {when ? `Started ${when.toLowerCase()}` : "Started"}
     </span>
   );
@@ -430,51 +437,41 @@ function TaskDefaults() {
 }
 
 function TasksView({ page }: { page: boolean }) {
-  const tasks = useAsync("tasks", listTasks, { keep: true });
-  const [editing, setEditing] = useState<ScheduledTask | "new" | null>(null);
-  const [opened, setOpened] = useState<string | null>(null);
+  const tasks = useAsync("tasks", listTasks);
+  const [creating, setCreating] = useState(false);
   const offline = useConnection((state) => state.offline);
   const pushToast = useUi((state) => state.pushToast);
   const projects = useVisibleProjects();
   const route = useRoute();
-  const linkedId = route.name === "settings" ? route.task : undefined;
-  const linkedEdit = route.name === "settings" && route.edit === true;
-  const [openedLink, setOpenedLink] = useState<string | undefined>(undefined);
-
-  useEffect(() => {
-    if (linkedId === undefined) {
-      setOpenedLink(undefined);
-      return;
-    }
-    if (openedLink === linkedId || tasks.status !== "ready") return;
-    setOpenedLink(linkedId);
-    const task = tasks.data.find((entry) => entry.id === linkedId);
-    if (!task) navigate({ name: "settings", section: "tasks" });
-    else if (linkedEdit) setEditing(task);
-    else {
-      // A plain link opens the task's page, on its Runs tab; the editor opens only from Edit.
-      setOpened(task.id);
-      navigate({ name: "settings", section: "tasks" });
-    }
-  }, [linkedId, linkedEdit, openedLink, tasks.status, tasks.data]);
-
-  const closeEditor = () => {
-    setEditing(null);
-    if (linkedId !== undefined) navigate({ name: "settings", section: "tasks" });
+  const selection = route.name === "tasks" || (route.name === "settings" && route.section === "tasks") ? route : undefined;
+  const linkedId = selection?.task;
+  const openTask = linkedId === undefined ? undefined : tasks.data?.find((task) => task.id === linkedId);
+  const select = (task?: string, edit?: boolean) => {
+    if (!page) navigate({ name: "settings", section: "tasks", task, edit });
+    else if (linkedId !== undefined) redirect({ name: "tasks", task, edit });
+    else navigate({ name: "tasks", task, edit });
+  };
+  const closeEditor = (deleted = false) => {
+    setCreating(false);
+    if (linkedId !== undefined) select(deleted ? undefined : linkedId);
   };
 
   const act = (work: Promise<unknown>) =>
     work.then(tasks.reload, (failure: unknown) => pushToast(`Couldn't do that. ${toFailure(failure).message}`));
   const newTask = (
-    <Button small tone="primary" disabled={offline} icon={<Plus size={14} aria-hidden />} onClick={() => setEditing("new")}>
+    <Button small tone="primary" disabled={offline} icon={<Plus size={14} aria-hidden />} onClick={() => setCreating(true)}>
       New task
     </Button>
   );
   // The empty state carries its own New task, so the header's waits until there are tasks.
   const empty = tasks.status === "ready" && tasks.data.length === 0;
-  const openTask = opened === null ? undefined : tasks.data?.find((entry) => entry.id === opened);
-  const content = openTask ? (
-    <TaskView task={openTask} onBack={() => setOpened(null)} onChanged={tasks.reload} onEdit={() => setEditing(openTask)} />
+  const content = linkedId !== undefined && tasks.status === "ready" && !openTask ? (
+    <Empty title="Task unavailable">
+      <p role="status">This task was removed or is no longer available.</p>
+      <Button onClick={() => select()}>Back to scheduled tasks</Button>
+    </Empty>
+  ) : openTask ? (
+    <TaskView key={openTask.id} task={openTask} onBack={() => select()} onChanged={tasks.reload} onEdit={() => select(openTask.id, true)} />
   ) : (
     <>
       {page ? (
@@ -503,7 +500,7 @@ function TasksView({ page }: { page: boolean }) {
         ) : tasks.data.length === 0 ? (
           <Empty title="No scheduled tasks">
             <p>Run a prompt on a schedule: dependency updates, issue triage, a weekly audit.</p>
-            <Button tone="primary" small disabled={offline} icon={<Plus size={14} aria-hidden />} onClick={() => setEditing("new")}>New task</Button>
+            <Button tone="primary" small disabled={offline} icon={<Plus size={14} aria-hidden />} onClick={() => setCreating(true)}>New task</Button>
           </Empty>
         ) : (
           <div className="task-table" role="table" aria-label="Tasks">
@@ -520,13 +517,13 @@ function TasksView({ page }: { page: boolean }) {
               const project = projects?.find((entry) => entry.id === task.project_id)?.name;
               return (
                 <div className="task-row" role="row" key={task.id} data-paused={task.enabled ? undefined : true}
-                  onClick={(event) => { if (!(event.target as HTMLElement).closest("button, input, a")) setOpened(task.id); }}>
+                  onClick={(event) => { if (!(event.target as HTMLElement).closest("button, input, a")) select(task.id); }}>
                   <span role="cell" className="task-name">
-                    <button type="button" className="set-link" aria-label={`Open ${task.name}`} onClick={() => setOpened(task.id)}><b>{task.name}</b></button>
+                    <button type="button" className="set-link" aria-label={`Open ${task.name}`} onClick={() => select(task.id)}><b>{task.name}</b></button>
                     <small>{project}</small>
                   </span>
                   <span role="cell" className="task-when">
-                    {scheduleLabel(task.schedule)}
+                    {cadence(task.schedule)}
                   </span>
                   <span role="cell">
                     <LastRun task={task} />
@@ -543,7 +540,7 @@ function TasksView({ page }: { page: boolean }) {
                     />
                   </span>
                   <span role="cell" className="task-actions">
-                    <Button small aria-label={`Edit ${task.name}`} onClick={() => setEditing(task)}>Edit</Button>
+                    <Button small aria-label={`Edit ${task.name}`} onClick={() => select(task.id, true)}>Edit</Button>
                   </span>
                 </div>
               );
@@ -553,7 +550,9 @@ function TasksView({ page }: { page: boolean }) {
       </div>
     </>
   );
-  const dialog = editing ? <TaskDialog task={editing === "new" ? null : editing} onClose={closeEditor} onSaved={tasks.reload} /> : null;
+  const editing = selection?.edit && openTask ? openTask : null;
+  const dialog = editing || (creating && linkedId === undefined)
+    ? <TaskDialog key={editing?.id ?? "new"} task={editing} onClose={closeEditor} onSaved={tasks.reload} /> : null;
   return page ? <div className="tasks-page">{content}{dialog}</div> : <>{content}{dialog}</>;
 }
 

@@ -1094,6 +1094,26 @@ export function createMockApi(options: MockOptions = {}) {
         if (seg.length !== 2) break;
         // Copy on read: callers hold this snapshot until their next reload.
         return { status: 200, body: structuredClone(tasks) };
+      case "PUT /api/tasks": {
+        const task = tasks.find((entry) => entry.id === seg[2]);
+        if (!task || seg.length !== 3) return err(404, "not_found", "Task not found.");
+        const edit = structuredClone(data) as Partial<ScheduledTask>;
+        if (!edit.name?.trim() || !edit.prompt?.trim() || !edit.engine || !edit.project_id || !edit.schedule?.kind) {
+          return err(400, "invalid_input", "Check the task and its schedule.");
+        }
+        // Copy editable fields only. Never store the supplied webhook secret or replace runtime history.
+        const webhook = edit.schedule.kind === "webhook";
+        Object.assign(task, {
+          name: edit.name, prompt: edit.prompt, engine: edit.engine, project_id: edit.project_id,
+          thread_id: edit.thread_id ?? null, schedule: edit.schedule,
+          signature: webhook ? edit.signature ?? null : null,
+          has_secret: webhook && (task.has_secret || Boolean(data.secret)),
+          filters: webhook ? edit.filters ?? [] : [], dedupe: webhook ? edit.dedupe ?? null : null,
+          max_age_seconds: webhook ? edit.max_age_seconds ?? null : null,
+          timestamp_path: webhook ? edit.timestamp_path ?? null : null,
+        });
+        return { status: 200, body: structuredClone(task) };
+      }
       case "POST /api/tasks": {
         const task = tasks.find((entry) => entry.id === seg[2]);
         if (!task) return err(404, "not_found", "Task not found.");

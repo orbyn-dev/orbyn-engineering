@@ -59,6 +59,8 @@ describe("the Settings breadcrumb (K55)", () => {
     rerender(<SettingsPage section="appearance" sub="theme-editor" onClose={() => undefined} />);
     await user.click(within(crumbs()).getByRole("link", { name: "Appearance" }));
     expect(window.location.hash).toBe("#/settings/appearance");
+    rerender(<SettingsPage section="appearance" onClose={() => undefined} />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Edit…" })).toHaveFocus());
   });
 
   it("swaps the breadcrumb for a back link on a sub-page at <= 640 px, and keeps the full breadcrumb at >= 641 px", async () => {
@@ -262,4 +264,12 @@ describe("an address naming a page that is off on this device (pb-k55-gated)", (
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
     expect(screen.queryByText(/off on this device/)).toBeNull();
   });
+});
+
+it("keeps the explicit machine and checkout in both theme editor ancestor links", async () => {
+  const scope = "?machine=away&project=mock%3Ap-app&checkout=p-app";
+  window.location.hash = "#/settings/appearance/theme-editor" + scope;
+  render(<SettingsPage section="appearance" sub="theme-editor" onClose={() => undefined} />);
+  await waitFor(() => expect(within(crumbs()).getByRole("link", { name: "Appearance" })).toHaveAttribute("href", "#/settings/appearance" + scope));
+  expect(within(crumbs()).getByRole("link", { name: "Settings" })).toHaveAttribute("href", "#/settings/general" + scope);
 });

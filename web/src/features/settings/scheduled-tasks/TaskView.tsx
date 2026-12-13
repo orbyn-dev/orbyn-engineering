@@ -3,8 +3,8 @@ import { useState } from "react";
 import { api } from "../api";
 import { serviceUrl } from "../api";
 import type { ScheduledTask, TaskRun, WebhookDelivery, WebhookEndpoint } from "../../../api/types";
-import { dayStamp, tookWords, weekdayDate, weekdayStamp } from "../../../lib/format";
-import { scheduleLabel } from "../../../product/tasks/taskSchedule";
+import { dayStamp, tookWords, weekdayStamp } from "../../../lib/format";
+import { cadence, nextFiring } from "./scheduleTime";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useConnection } from "../../../product/state/connection";
 import { navigate } from "../../../product/state/route";
@@ -217,7 +217,6 @@ export function TaskView({ task, onBack, onChanged, onEdit }: { task: ScheduledT
     api.runTask(task.id).then(() => { onChanged(); setRunsVersion((version) => version + 1); }, (failure: unknown) => pushToast(`Couldn't do that. ${toFailure(failure).message}`)).finally(() => setRunning(false));
   };
   const project = projects?.find((entry) => entry.id === task.project_id)?.name;
-  const next = task.enabled && task.next_run_at ? weekdayDate(task.next_run_at) : "";
   return (
     <>
       <div className="set-back">
@@ -230,7 +229,8 @@ export function TaskView({ task, onBack, onChanged, onEdit }: { task: ScheduledT
       </div>
       {offline ? <p className="banner" role="status"><CloudOff size={14} aria-hidden />You're offline. Run now is unavailable.</p> : null}
       <div className="set-facts">
-        <div><span>When</span><b>{scheduleLabel(task.schedule)}{next ? ` · next ${next}` : ""}</b></div>
+        <div><span>When</span><b>{cadence(task.schedule)}</b></div>
+        <div><span>Next run</span><b>{nextFiring(task)}</b></div>
         {project ? <div><span>Project</span><b>{project}</b></div> : null}
         <div><span>Prompt</span><b className="set-task-prompt">{task.prompt}</b></div>
       </div>
