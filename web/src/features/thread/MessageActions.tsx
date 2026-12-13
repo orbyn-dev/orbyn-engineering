@@ -1,6 +1,6 @@
 import { Check, Copy, GitBranch, Pencil, Quote, Undo2 } from "lucide-react";
 import { createContext, useContext, useState } from "react";
-import { PlanCorrectionAction } from "./PlanCorrectionAction";
+import { SavedMessageActions } from "./PlanCorrectionAction";
 import { api } from "./api";
 import { toFailure } from "../../lib/useAsync";
 import { navigate, parseRoute } from "../../product/state/route";
@@ -75,8 +75,8 @@ export function MessageActions({ text, runId, role, done }: { done?: boolean; te
       <IconButton label="Copy message" onClick={copy}>
         {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
       </IconButton>
-      {role === "user" && done && scoped === null && text.trim() &&
-        <PlanCorrectionAction text={text} />}
+      {done && scoped === null && text.trim() &&
+        <SavedMessageActions text={text} role={role} />}
       {role === "assistant" && threadId ? (
         <IconButton
           label="Cite in your message"

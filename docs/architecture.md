@@ -740,6 +740,18 @@ prevents combining it with the old draft.
 `GET /api/threads/{id}/session-plan/history` reads revisions newest first.
 Attaching a plan never starts a run, grants permissions or writes a project file.
 
+**Saving a decision from chat.** In a trusted local session, a person can
+open an editable memory proposal from a finished user or assistant message.
+The proposal starts with that message’s text only. Attachments, neighboring
+messages and the unsent composer draft are excluded. The proposal lives above
+the windowed transcript rows, so scrolling keeps the edits. Leaving the
+session or losing project access discards the proposal.
+
+Only explicit confirmation creates a user-approved entry through the existing
+Person memory route. A project entry targets the current project. A Personal
+entry carries no project ID. The action never posts the lesson to the thread
+or starts a run. Creating a memory is not evidence that an engine retrieved it.
+
 **Corrections from chat.** A person can use a user message in the current
 trusted local session to propose a replacement acceptance check. The editor
 reads the current plan on demand. The person chooses the step, reviews the
