@@ -47,6 +47,35 @@ const openSettings = async (page: Page, hash: string) => {
   await page.goto(`/#${hash}`);
 };
 
+for (const width of [390, 1360]) {
+  test(`eng2-settings: the PR alias preserves scope and focuses a row without changing it at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 760 });
+    await openSettings(page, "/settings/diffs?project=mock%3Ap-app&checkout=p-app");
+    const nav = page.getByRole("navigation", { name: "Settings sections" });
+    await expect(nav.getByRole("group")).toHaveCount(6);
+    await expect(nav.getByRole("group", { name: "Projects & code review" }).getByRole("link", { name: "Diffs & pull requests" })).toHaveAttribute("aria-current", "page");
+    const row = page.locator("#diffs-open-pull-request-links-here");
+    const selected = row.getByRole("radio", { checked: true });
+    const before = await selected.innerText();
+    const search = page.getByRole("searchbox", { name: "Search settings" });
+    await search.fill("PR");
+    const link = page.getByRole("link", { name: "Open pull request links here · Diffs & pull requests" });
+    await expect(link).toContainText("Projects & code review › Diffs & pull requests");
+    await expect(link).toBeInViewport();
+    await search.press("Enter");
+    await expect(row).toBeFocused();
+    await expect(row).toHaveAttribute("data-anchored", "true");
+    await expect(selected).toHaveText(before);
+    await expect(page).toHaveURL(/project=mock%3Ap-app&checkout=p-app/);
+    await expect(search).toHaveValue("");
+    await search.fill("shortcut");
+    await expect(page.getByLabel("Search results").getByRole("link", { name: "Keybindings" })).toBeVisible();
+    await page.getByRole("button", { name: "Clear search", exact: true }).click();
+    await expect(search).toBeFocused();
+    await expect(page.getByLabel("Search results")).toHaveCount(0);
+  });
+}
+
 test("a row an address names draws its ring and halo, without the native focus ring", async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 900 });
   await page.addInitScript(ANCHOR_INIT);
@@ -145,8 +174,6 @@ test("the phone chip row keeps a tabbed chip's focus ring inside its scroller", 
   const fits = (one: Measured) =>
     one.ring.left >= one.box.left - 0.01 && one.ring.top >= one.box.top - 0.01 &&
     one.ring.right <= one.box.right + 0.01 && one.ring.bottom <= one.box.bottom + 0.01;
-  // Expand Advanced so keyboard Tab reaches through to the last section chip.
-  await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Advanced", exact: true }).click();
   // Start from the search field: the section row is its next sibling in the tab order, so the first Tab reaches a chip
   // whichever element the route left focused.
   await page.getByRole("searchbox", { name: "Search settings" }).focus();
@@ -160,7 +187,7 @@ test("the phone chip row keeps a tabbed chip's focus ring inside its scroller", 
   for (let press = 0; press < 40 && last === null; press += 1) {
     await page.keyboard.press("Tab");
     const one = await measured();
-    if (one?.text === "Archive") last = one;
+    if (one?.text === "Labs") last = one;
   }
   expect(last, "keyboard focus reaches the last section chip").not.toBeNull();
   expect(fits(last!)).toBe(true);

@@ -8,12 +8,16 @@ import { toFailure, useAsync } from "../../../lib/useAsync";
 import { ErrorState, Loading } from "../../../product/ui/states";
 import { SettingGroup, SettingRow } from "./SettingRow";
 import { Button } from "../../../ui/controls";
-import { PreferenceInheritance } from "./PreferenceInheritance";
+import { PreferenceInheritance, preferenceSource } from "./PreferenceInheritance";
 import type { PreferenceRow, PreferenceControl, PreferenceSaveResult } from "./preferenceTypes";
 import { Segmented } from "../../../ui/Segmented";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { runHandlers } from "../../../product/shell/shortcuts";
 import { useUi } from "../../../product/state/ui";
+
+type SaveFeedback =
+  | { key: string; state: "saving" | "saved" }
+  | { key: string; state: "failed"; message: string; retry?: PreferenceEdit; revision: string; membership: string };
 
 /** Read and mutation identities stay attached to the scope that produced them. */
 export function ScopedRows({ groups, query, inheritance }: {
@@ -27,9 +31,13 @@ export function ScopedRows({ groups, query, inheritance }: {
   const keys = groups.flatMap((group) => group.rows.map((row) => row.key));
   const list = useAsync(JSON.stringify([query, keys]), (signal) =>
     queryPreferences({ scope: query, keys }, signal), { keep: true });
-  /** The failed save's message stays on the row whose key it names; a row is never picked by its place in the list. */
-  const [error, setError] = useState<{ key: string; message: string } | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<SaveFeedback | null>(null);
+  const busy = feedback?.state === "saving";
+  useEffect(() => {
+    if (feedback?.state !== "saved") return;
+    const timer = window.setTimeout(() => setFeedback(null), 2500);
+    return () => window.clearTimeout(timer);
+  }, [feedback]);
   const pending = useRef(false);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
@@ -41,25 +49,30 @@ export function ScopedRows({ groups, query, inheritance }: {
   const commit = async (row: ScopedPreferenceRow, edit: PreferenceEdit): Promise<PreferenceSaveResult> => {
     if (pending.current || disabled) return { saved: false, error: null };
     pending.current = true;
-    setBusy(true);
-    setError(null);
+    setFeedback({ key: row.key, state: "saving" });
     try {
       const changed = await updatePreferences({
         scope: query, membership_version: result.catalog.version,
         if_match: { [row.key]: row.revision }, edits: { [row.key]: edit },
       });
       useUi.getState().bumpPreferencesRevision();
-      if (mounted.current) list.reload();
+      if (mounted.current) {
+        setFeedback({ key: row.key, state: "saved" });
+        list.reload();
+      }
       if (row.key === "default_project_scripts") runHandlers("projectActions.reload");
       if (row.key === "quit_confirmation") runHandlers("quitConfirmation.reload");
       return { saved: true, row: changed.rows.find((value) => value.key === row.key) };
     } catch (failure) {
-      const message = toFailure(failure).message;
-      if (mounted.current) setError({ key: row.key, message });
+      const { message, status } = toFailure(failure);
+      // A conflict needs fresh data. Action dialogs own their own drafts and confirmations.
+      if (mounted.current) setFeedback({
+        key: row.key, state: "failed", message, revision: row.revision, membership: result.catalog.version,
+        retry: status !== 409 && row.key !== "default_project_scripts" ? edit : undefined,
+      });
       return { saved: false, error: message };
     } finally {
       pending.current = false;
-      if (mounted.current) setBusy(false);
     }
   };
   const save = (row: ScopedPreferenceRow, edit: PreferenceEdit) => { void commit(row, edit); };
@@ -71,11 +84,20 @@ export function ScopedRows({ groups, query, inheritance }: {
         if (row.showWhen && !row.showWhen((key) => result.rows.find((entry) => entry.key === key)?.value)) return null;
         const hasOverride = value.members.some((member) => member.view.source === "project");
         const description = row.describe?.((key) => result.rows.find((entry) => entry.key === key)?.value) ?? row.description;
-        const failure = error?.key === row.key ? error.message : null;
+        const status = feedback?.key === row.key ? feedback : null;
+        const failure = status?.state === "failed" ? status : null;
+        const retry = failure?.revision === value.revision && failure.membership === result.catalog.version ? failure.retry : undefined;
+        const provenance = showInheritance && (inheritance === true || value.project_scoped);
+        const source = provenance ? preferenceSource(value.members[0]?.view ?? value.environment, value.mixed, value.members)
+          : showInheritance && !value.project_scoped ? "Applies to this device" : undefined;
         return <SettingRow key={row.key} title={row.title} description={description} stacked={row.stacked}
-          error={failure === null ? undefined : <>{failure} <Button small tone="quiet" disabled={busy} onClick={list.reload}>Retry</Button></>} actions={
+          note={source}
+          tag={status && !failure ? <span role="status" className="setting-line-desc">{status.state === "saving" ? "Saving…" : "Saved"}</span> : null}
+          error={failure && <>{failure.message} {retry
+            ? <Button small tone="quiet" disabled={disabled} onClick={() => save(value, retry)}>Retry</Button>
+            : <Button small tone="quiet" disabled={list.refreshing} onClick={() => { setFeedback(null); list.reload(); }}>Reload</Button>}</>} actions={
           <div className="setting-inheritance-actions">
-            {showInheritance && (inheritance === true || value.project_scoped) ? <PreferenceInheritance row={row} view={value.members[0]?.view ?? value.environment} global={value.environment}
+            {provenance ? <PreferenceInheritance row={row} view={value.members[0]?.view ?? value.environment} global={value.environment}
               members={value.members} mixed={value.mixed} overrides={all ? value.overrides : []} disabled={disabled}
               onResetOverrides={(ids) => save(value, { op: "reset_overrides", project_ids: ids })}
               onOpenOverride={(id) => {
@@ -83,12 +105,12 @@ export function ScopedRows({ groups, query, inheritance }: {
                 if (group) scope?.select({ kind: "checkout", group_key: group.key, project_id: id });
               }} /> : null}
             {!all && hasOverride ? <Button small tone="quiet" disabled={disabled}
-              aria-label={`Reset ${row.title} to default`} title="Reset to inherited value" onClick={() => save(value, { op: "inherit" })}>Inherit</Button> : null}
+              aria-label={`Use inherited value for ${row.title}`} title="Reset to inherited value" onClick={() => save(value, { op: "inherit" })}>Use inherited value</Button> : null}
             {all && value.environment.source === "global" ? <Button small tone="quiet" disabled={disabled}
               aria-label={`Reset ${row.title} to default`} onClick={() => save(value, { op: "inherit" })}>Reset</Button> : null}
           </div>
         }>
-          <fieldset className="preference-control" disabled={disabled || (!all && !value.project_scoped)} aria-busy={busy || undefined}>
+          <fieldset className="preference-control" disabled={disabled || (!all && !value.project_scoped)} aria-busy={status?.state === "saving" || undefined}>
             {/* Action dialogs own their drafts and return focus after the saved list refreshes. */}
             <ValueControl key={row.key === "default_project_scripts" ? row.key : value.revision} row={row} value={value} control={{ disabled: disabled || (!all && !value.project_scoped), mixed: value.mixed, commit: (edit) => commit(value, edit) }} save={(next) => save(value, { op: "set", value: next as JsonValue })} />
           </fieldset>

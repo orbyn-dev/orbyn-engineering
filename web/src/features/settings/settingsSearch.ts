@@ -23,7 +23,7 @@ export const SETTINGS: readonly SettingSearchItem[] = [
   {"id": "general-in-app-notifications", "title": "In-app notifications", "section": "general", "keywords": "toast popup alert"},
   {"id": "general-terminal-agents-waiting", "title": "Terminal agents waiting for you", "section": "general", "keywords": "bell chime alert idle"},
   {"id": "general-terminal-agents-quiet-time", "title": "Quiet time before it counts as waiting", "section": "general", "keywords": "delay timeout wait"},
-  {"id": "general-rows", "title": "Rows", "section": "general"},
+  {"id": "general-rows", "title": "Details tab rows", "section": "general"},
   {"id": "general-working-section", "title": "Working section", "section": "general"},
   {"id": "general-project-grouping", "title": "Project grouping", "section": "general"},
   {"id": "general-project-order", "title": "Project order", "section": "general"},
@@ -32,7 +32,7 @@ export const SETTINGS: readonly SettingSearchItem[] = [
   {"id": "general-git-fetch-interval-minutes", "title": "Git fetch interval", "section": "general", "keywords": "sync remote refresh poll"},
   {"id": "general-provider-health-interval-minutes", "title": "Provider health interval", "section": "general", "keywords": "status check poll"},
   {"id": "general-crew-turn-budget", "title": "Crew turn budget", "section": "general", "keywords": "limit max turns"},
-  {"id": "crew-default-new-thread-mode", "title": "Default new thread mode", "section": "crew", "keywords": "chief of staff team solo"},
+  {"id": "crew-default-new-thread-mode", "title": "Default mode for new threads", "section": "crew", "keywords": "chief of staff team solo default new thread mode"},
   {"id": "crew-auto-setup-new-projects", "title": "Auto-setup new projects", "section": "crew", "keywords": "chief of staff scan detect propose"},
   {"id": "crew-bot-face-animations", "title": "Bot face animations", "section": "crew", "keywords": "motion subtle expressive reduced"},
   {"id": "crew-default-team-template", "title": "Default team template", "section": "crew", "keywords": "roles bots chief of staff builder reviewer researcher provider model"},
@@ -76,11 +76,11 @@ export const SETTINGS: readonly SettingSearchItem[] = [
   {"id": "diffs-diff-view", "title": "Diff view", "section": "diffs"},
   {"id": "diffs-ignore-whitespace-changes", "title": "Ignore whitespace changes", "section": "diffs"},
   {"id": "diffs-open-pull-request-links-here", "title": "Open pull request links here", "section": "diffs"},
-  {"id": "diffs-merge-method", "title": "Merge method", "section": "diffs"},
-  {"id": "diffs-remove-agent-credits-on-merge", "title": "Remove agent credits on merge", "section": "diffs"},
-  {"id": "diffs-review-guides", "title": "Review guides", "section": "diffs"},
-  {"id": "diffs-guide-instructions", "title": "Guide instructions", "section": "diffs"},
-  {"id": "diffs-guide-model", "title": "Guide model", "section": "diffs"},
+  {"id": "diffs-merge-method", "title": "Merge method", "section": "diffs", "keywords": "pull request"},
+  {"id": "diffs-remove-agent-credits-on-merge", "title": "Remove agent credits on merge", "section": "diffs", "keywords": "pull request"},
+  {"id": "diffs-review-guides", "title": "Review guides", "section": "diffs", "keywords": "pull request"},
+  {"id": "diffs-guide-instructions", "title": "Guide instructions", "section": "diffs", "keywords": "pull request"},
+  {"id": "diffs-guide-model", "title": "Guide model", "section": "diffs", "keywords": "pull request"},
   {"id": "general-new-threads-start-in", "title": "New threads start in", "section": "general", "keywords": "folder directory workspace copy"},
   {"id": "browser-profiles", "title": "Browser profiles", "section": "browser", "keywords": "cookies login session sign in"},
   {"id": "worktrees-start-from-origin", "title": "Start from origin", "section": "worktrees"},
@@ -162,6 +162,8 @@ export function settingSearchId(section: SettingsSection, title: string): string
 export function searchSettings(query: string, desktop: boolean, available?: ReadonlySet<SettingSearchItem["availability"]>, macos = false): readonly SettingSearchItem[] {
   const words = query.normalize("NFKC").toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
   if (!words.length) return [];
+  // A short initialism must not also match every occurrence of “project” and “provider”.
   return SETTINGS.filter((item) => (!item.desktopOnly || desktop) && (!item.macosOnly || macos) && (!item.macClientOnly || isMacClient()) && (!item.availability || !available || available.has(item.availability)) && words.every((word) =>
+    word === "pr" || word === "prs" ? item.title.toLocaleLowerCase().includes("pull request") || item.keywords?.includes("pull request") :
     `${item.title} ${item.keywords ?? ""} ${item.section}`.normalize("NFKC").toLocaleLowerCase().includes(word)));
 }

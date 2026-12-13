@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { MockApi } from "../../../../mock/api";
@@ -62,6 +62,38 @@ describe("a failed preference save says so on the row that failed", () => {
     expect(within(rowOf("Check providers for updates")).queryByRole("alert")).toBeNull();
     expect(screen.getAllByRole("alert")).toHaveLength(1);
     expect(storedValue("automatic_git_fetch_minutes")).toBe(5);
+  });
+
+  it("keeps a failed draft and retries that edit only on request", async () => {
+    const user = userEvent.setup();
+    render(<PreferenceGroups groups={[{ title: "", rows: ROWS }]} />);
+    const field = await screen.findByRole("spinbutton", { name: "Git fetch interval" });
+    await user.clear(field);
+    await user.type(field, "9");
+    mock.fail("/api/settings/preferences", 1, 503, "unavailable", "Temporarily offline.", "PUT");
+    await user.tab();
+    const row = within(rowOf("Git fetch interval"));
+    expect(await row.findByRole("alert")).toHaveTextContent("Temporarily offline.");
+    expect(field).toHaveValue(9);
+    expect(storedValue("automatic_git_fetch_minutes")).toBe(5);
+    await user.click(row.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(row.getByRole("status")).toHaveTextContent("Saved"));
+    expect(storedValue("automatic_git_fetch_minutes")).toBe(9);
+    expect(sentEdits()).toHaveLength(2);
+    expect(sentEdits()[1]).toEqual(sentEdits()[0]);
+  });
+
+  it("offers a read after a revision conflict without replaying the write", async () => {
+    const user = userEvent.setup();
+    render(<PreferenceGroups groups={[{ title: "", rows: ROWS }]} />);
+    const toggle = await screen.findByRole("switch", { name: "Check providers for updates" });
+    mock.fail("/api/settings/preferences", 1, 409, "conflict", "Changed elsewhere.", "PUT");
+    await user.click(toggle);
+    const row = within(rowOf("Check providers for updates"));
+    await user.click(await row.findByRole("button", { name: "Reload" }));
+    await waitFor(() => expect(toggle).toBeEnabled());
+    expect(sentEdits()).toHaveLength(1);
+    expect(storedValue("enable_provider_update_checks")).toBe(true);
   });
 
   it("moves the message when the next failed save is a different row", async () => {

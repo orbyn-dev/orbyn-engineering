@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { render, screen, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { installMockFetch, setViewportWidth } from "../../test-support";
 import { SettingsPage } from "./SettingsPage";
@@ -26,15 +25,9 @@ function observeWidth(width: number) {
 
 describe("the phone settings chip row (pb-k55-chips)", () => {
   it("reveals the chip that keyboard focus reaches, not only the open page", async () => {
-    const user = userEvent.setup();
     render(<SettingsPage section="general" onClose={() => undefined} />);
     const nav = await screen.findByRole("navigation", { name: "Settings sections" });
-    const advanced = within(nav).getByRole("button", { name: "Advanced" });
-    expect(advanced).toHaveAttribute("aria-expanded", "false");
-    expect(within(nav).queryByRole("link", { name: "Archive" })).toBeNull();
-    await user.click(advanced);
-    expect(advanced).toHaveAttribute("aria-expanded", "true");
-    const last = within(nav).getByRole("link", { name: "Archive" });
+    const last = within(nav).getByRole("link", { name: "Labs" });
     vi.mocked(Element.prototype.scrollIntoView).mockClear();
     last.focus();
     // The browser scrolls a focused chip only when it is wholly outside the row; a chip the end of the row
@@ -43,10 +36,20 @@ describe("the phone settings chip row (pb-k55-chips)", () => {
     expect(Element.prototype.scrollIntoView).toHaveBeenLastCalledWith({ block: "nearest", inline: "nearest" });
   });
 
-  it("auto-expands Advanced when rendered on an Advanced section", async () => {
+  it("shows every available destination once without a navigation disclosure", async () => {
     render(<SettingsPage section="archive" onClose={() => undefined} />);
     const nav = await screen.findByRole("navigation", { name: "Settings sections" });
-    expect(within(nav).getByRole("button", { name: "Advanced" })).toHaveAttribute("aria-expanded", "true");
+    expect(within(nav).queryByRole("button", { name: "Advanced" })).toBeNull();
+    expect(within(nav).getAllByRole("group").map((group) => group.getAttribute("aria-label"))).toEqual([
+      "App & account", "Chat & history", "Projects & code review", "Agents & automation", "Connections & access", "Maintenance & experiments",
+    ]);
+    const links = within(nav).getAllByRole("link").map((link) => link.textContent);
+    expect(new Set(links).size).toBe(links.length);
+    expect(links.filter((label) => label !== "Account" && label !== "Crew")).toEqual([
+      "General", "Appearance", "Keybindings", "About", "Chat", "Threads", "Archive", "Projects", "Source control",
+      "Diffs & pull requests", "Worktrees", "Providers", "Scheduled tasks", "Connections", "Tools and connectors",
+      "Browser", "Secrets", "Maintenance", "Labs",
+    ]);
     expect(within(nav).getByRole("link", { name: "Archive" })).toHaveAttribute("aria-current", "page");
   });
 

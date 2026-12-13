@@ -19,6 +19,14 @@ function displayValue(row: PreferenceRow, value: unknown): string {
   return "Custom";
 }
 
+/** Equal values may still come from different layers on different checkouts. */
+export function preferenceSource(view: PreferenceView, mixed?: boolean, members?: ScopedPreferenceMember[]): string {
+  if (mixed) return "Mixed";
+  if (members?.some((member) => member.view.source !== view.source ||
+    (view.source === "file" && member.view.project_file?.path !== view.project_file?.path))) return "Multiple sources";
+  return view.source === "project" ? "Set for this project" : view.source === "global" ? "From this device" : view.source === "file" ? `From ${view.project_file?.path ?? "project file"}` : "Default";
+}
+
 /** A reference-style provenance popover, kept inside the owning modal's top layer. */
 export function PreferenceInheritance({ row, view, global, members, overrides, mixed, disabled, onResetOverrides, onOpenOverride, portal = false }: {
   row: PreferenceRow; view: PreferenceView; global: PreferenceView;
@@ -34,7 +42,7 @@ export function PreferenceInheritance({ row, view, global, members, overrides, m
   const trigger = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const popover = usePopover({ kind: "fields", root: panel, active: open, trigger: () => trigger.current, onClose: () => setOpen(false) });
-  const summary = mixed ? "Mixed" : view.source === "project" ? "Set for this project" : view.source === "global" ? "From this device" : view.source === "file" ? `From ${view.project_file?.path ?? "project file"}` : "Default";
+  const summary = preferenceSource(view, mixed, members);
   useLayoutEffect(() => {
     if (!open || !panel.current) return;
     const element = panel.current;
