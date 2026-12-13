@@ -43,7 +43,7 @@ import { ProjectMemoryPanel } from "../memory";
 import { ReposChip } from "../repos";
 import { PullChip } from "./PullChip";
 import { composerSettled, useComposerDock } from "./heroTransition";
-import { runningTools } from "../../product/timeline/timeline";
+import { liveRunTools } from "../../product/timeline/liveRunTools";
 import { SideChatPanel } from "./SideChatPanel";
 import { openSideChat } from "./sideChat";
 import { QuestionCard } from "./QuestionCard";
@@ -205,7 +205,7 @@ function RunStatusLine({
   const state = threadRunState(thread);
   const active = thread.active_run;
   const log = useThreadLogs((store) => store.logs[thread.id]);
-  const tools = useMemo(() => (active ? runningTools(log?.items ?? []) : []), [log, active]);
+  const tools = useMemo(() => liveRunTools(log, active, thread.id), [log, active, thread.id]);
   const putThread = useWorkspace((store) => store.putThread);
 
   if (!active && activeBots.length > 0) {

@@ -696,6 +696,34 @@ export function invoiceLog(withReceipt = false): WireThreadEvent[] {
   ]);
 }
 
+/** Isolate the long Activity preview from the small session, receipt and Crew fixtures. */
+export function invoiceOutcomeLog() {
+  const at = (seconds: number, events: AgUiEvent[]) => logOf("t-done", seconds >= 16230 ? "r-check" : "r-done", 0, events)
+    .map((event, i) => ({ ...event, ts: new Date(Date.UTC(2026, 11, 13, 9, 0, seconds + 2 * i)).toISOString() }));
+  const failed = (id: string, reason: string): AgUiEvent[] => [
+    ...tool(id, "Edit", '{"file_path":"invoices.csv"}', reason),
+    { type: "CUSTOM", name: "tool.outcome", value: { toolCallId: id, outcome: "failure" } },
+  ];
+  return sequence([
+    ...at(-8, [{ type: "RUN_STARTED", threadId: "t-done", runId: "r-done" },
+      ...user("request", "Check the invoice dates and verify the exported CSV.")]),
+    ...Array.from({ length: 529 }, (_, index) => {
+      const id = `check-${index}`;
+      return at(index * 30, [...tool(id, "Bash", '{"command":"npm test -- invoices"}', "Done"), exited(id, 0)]);
+    }).flat(),
+    ...at(16080, failed("dates-1", "The selected date occurs twice.")),
+    ...at(16140, failed("dates-2", "The export changed after the file was read.")),
+    ...at(16220, [{ type: "RUN_FINISHED", threadId: "t-done", runId: "r-done", outcome: { type: "success" } }]),
+    ...at(16230, [{ type: "RUN_STARTED", threadId: "t-done", runId: "r-check" },
+      ...user("verify", "Inspect the invoice file again.")]),
+    ...["first", "second", "third"].flatMap((id, i) => at(16240 + i * 10, [
+      ...tool(id, "Read", '{"path":"invoices.csv"}', "invoice,date,total"), succeeded(id),
+    ])),
+    ...at(16270, [...assistant("report", "Two edits failed. Review the invoice dates before changing the export."),
+      { type: "RUN_FINISHED", threadId: "t-done", runId: "r-check", outcome: { type: "success" } }]),
+  ]);
+}
+
 export function logs(): Record<string, WireThreadEvent[]> {
   const pending = pendingApprovals();
   const [ap1, ap2, ap3] = pending as [Approval, Approval, Approval];

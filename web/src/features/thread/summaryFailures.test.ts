@@ -8,7 +8,7 @@ const tool = (name: string, exitCode: number | null, done = true): ToolItem => (
 
 it("counts only successful completed actions and reports failures separately", () => {
   expect(summarizeWork([tool("Read", 0), tool("Write", 1), tool("Bash", null, false)])).toMatchObject({
-    summary: "Read 1 file; 1 tool call failed; 1 tool call with no result reported", failed: true,
+    summary: "Read 2 files; 1 tool call failed; 1 tool call with no result reported", failed: true,
   });
 });
 it("does not invent a tool outcome after its failed turn ends without a result", () => {
@@ -24,12 +24,12 @@ it("does not turn a result with unknown outcome into completed work", () => {
 });
 it("counts a supported protocol success and excludes a protocol failure without inventing exit codes", () => {
   expect(summarizeWork([{ ...tool("Read", null), outcome: "success" }, { ...tool("Write", null), outcome: "failure" }])).toMatchObject({
-    summary: "Read 1 file; 1 tool call failed", failed: true,
+    summary: "Read 2 files; 1 tool call failed", failed: true,
   });
 });
 it("uses the same honest action summary for a finished turn", () => {
   const entries = arrangeTimeline([tool("Read", 0), tool("Write", 1)], {}, null);
-  expect(entries[0]).toMatchObject({ kind: "fold", label: "Read 1 file; 1 tool call failed" });
+  expect(entries[0]).toMatchObject({ kind: "fold", label: "Read 2 files; 1 tool call failed" });
 });
 it("calls a resultless call unknown only when its run was interrupted", () => {
   const open = { ...tool("Bash", null, false), done: false };

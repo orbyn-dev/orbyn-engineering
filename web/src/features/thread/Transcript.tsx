@@ -11,7 +11,8 @@ import { TimelineThread } from "./timelineThread";
 import { Minimap, type MinimapItem } from "./Minimap";
 import type { MessageItem, ThreadItem } from "../../product/timeline/types";
 import { rowOfItems, rowWhere } from "./threadSearch";
-import { arrangeTimeline, entryForMessage, entryIndexOf, firstUnread, runningTools, type TimelineEntry } from "../../product/timeline/timeline";
+import { liveRunTools } from "../../product/timeline/liveRunTools";
+import { arrangeTimeline, entryForMessage, entryIndexOf, firstUnread, type TimelineEntry } from "../../product/timeline/timeline";
 import { registerTranscript } from "./transcriptRegistry";
 import { registerTimelineScroll, runIdOf } from "../codemode";
 import { OpenStateScope } from "../../ui/openState";
@@ -162,7 +163,9 @@ export function Transcript({
     if (items.some((item) => item.kind === "notice" && item.key.endsWith(":unmanaged"))) return null;
     return entries.find((entry) => entryHasTool(entry))?.key ?? null;
   }, [engine, items, entries]);
-  const tools = useMemo(() => (active ? runningTools(items) : []), [items, active]);
+  const run = thread?.id === threadId ? thread.active_run : null;
+  const tools = useMemo(() => active && run?.id === activeRunId ? liveRunTools(log, run, threadId) : [],
+    [active, activeRunId, log, run, threadId]);
   const turnPrompts = useMemo(() => cachedTurnPrompts(items), [items]);
 
   const [arrivedAt] = useState(() => new Date().toISOString());

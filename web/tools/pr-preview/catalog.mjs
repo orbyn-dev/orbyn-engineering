@@ -234,6 +234,9 @@ export const FRAMES = {
   "eng2-run-gate": { route: "#/threads/t-invoice-fixture", scenario: "crew-invoice",
     steps: [click("button", "Open gate", { exact: true })] },
   "eng2-activity": invoiceActivity(),
+  "eng2-activity-outcome": {
+    ...invoiceActivity([click("button", "Read · invoices.csv × 3", { exact: true })]), scenario: "invoice-outcome",
+  },
   "eng2-activity-failure": invoiceActivity([click("radio", "Failures", { exact: true })]),
   "eng2-session": sessionFrame([], "invoice-session"),
   "eng2-session-narrow": { ...sessionFrame(), width: 375, steps: [click("button", "Thread menu", { exact: true }), click("menuitem", "Session", { exact: true })] },

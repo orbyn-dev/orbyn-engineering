@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { arrangeTimeline, groupWork, type TimelineEntry } from "../../product/timeline/timeline";
 import { summarizeWork } from "../../product/timeline/toolTrace";
 import type { ThreadItem, ToolItem } from "../../product/timeline/types";
+import { runLabel } from "./toolCalls";
 
 const call = (n: number): ToolItem => ({ kind: "tool", key: `tool:${n}`, callId: `${n}`, seq: n,
   runId: "r", ts: "2026-11-04T00:00:00Z", name: "Read", args: JSON.stringify({ path: `file${n}` }),
@@ -73,4 +74,20 @@ describe("sentence tool row grouping", () => {
       ? flatten(entry.entries) : entry.kind === "work" ? entry.items.map((item) => item.key) : entry.kind === "working" ? [] : [entry.key]);
     expect(flatten(entries)).toEqual(items.map((item) => item.key));
   });
+});
+
+it.each<[Array<string | undefined>, string]>([
+  [["invoices.csv", "invoices.csv", "invoices.csv"], "Read 1 file 3 times"],
+  [["src/a.ts", "test/a.ts", "src/a.ts"], "Read 2 files"],
+  [["src/a.ts", undefined], "2 read operations"],
+])("counts reads consistently in the transcript and expanded trail for %j", (files, expected) => {
+  const items = files.map((path, i) => ({ ...call(i), args: JSON.stringify({ path }) }));
+  expect(summarizeWork(items).summary).toBe(expected);
+  expect(runLabel({ key: "reads", kind: "read", items }, false).verb).toBe(expected);
+});
+
+it("keeps failed attempts separate from successful repeats", () => {
+  const items = [call(1), { ...call(2), args: call(1).args, exitCode: 1 }];
+  expect(summarizeWork(items).summary).toBe("Read 1 file; 1 tool call failed");
+  expect(runLabel({ key: "reads", kind: "read", items }, false).verb).toBe("2 read operations");
 });
