@@ -244,3 +244,20 @@ it("pins file reads and viewed writes in the selected repo and preserves legacy 
     { paths: ["a.ts"], viewed: false },
   ]);
 });
+
+it("reads and changes Azure Boards links only on the selected pull and repository", async () => {
+  const calls = vi.fn(async (_url: string, _init: RequestInit) => new Response("{}"));
+  vi.stubGlobal("fetch", calls);
+  const selected = pullsIn("other repo");
+  const change = { id: 318, linked: true, head_sha: "head", scope: "selected" };
+  await selected.workItems("p 1", 42);
+  await selected.setWorkItem("p 1", 42, change);
+  await pullsIn().workItems("p 1", 42);
+  const path = "/api/projects/p%201/pulls/42/work-items";
+  expect(calls.mock.calls.map(([url, init]) => [url, init.method])).toEqual([
+    [path + "?repo_id=other%20repo", "GET"],
+    [path + "?repo_id=other%20repo", "POST"],
+    [path, "GET"],
+  ]);
+  expect(JSON.parse(calls.mock.calls[1]![1].body as string)).toEqual(change);
+});
