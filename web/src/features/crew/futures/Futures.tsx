@@ -199,8 +199,8 @@ function FuturesDialog({ projectId, threadId, onClose }: Scope & {onClose(): voi
   }, [selected, record?.status]);
 
   // A cancel can overtake a long-running start. A late start response must never undo it.
-  const perform = async <T,>(action: Pending, send: () => Promise<T>, apply: (result: T) => void) => {
-    if (active.current && !(active.current === "start" && action === "cancel")) return;
+  const perform = async <T,>(action: Pending, send: () => Promise<T>, apply: (result: T) => void): Promise<boolean> => {
+    if (active.current && !(active.current === "start" && action === "cancel")) return false;
     const ticket = Symbol(action);
     generation.current = ticket;
     active.current = action;
@@ -209,9 +209,14 @@ function FuturesDialog({ projectId, threadId, onClose }: Scope & {onClose(): voi
     setConfirmDelete(false);
     try {
       const result = await send();
-      if (ticket === generation.current) apply(result);
+      if (ticket === generation.current) {
+        apply(result);
+        return true;
+      }
+      return false;
     } catch (reason) {
       if (ticket === generation.current) setError(errorText(reason));
+      return false;
     } finally {
       if (ticket === generation.current) {
         active.current = null;
@@ -262,8 +267,8 @@ function FuturesDialog({ projectId, threadId, onClose }: Scope & {onClose(): voi
       if (nextDecisions) setDecisions(nextDecisions);
       if (nextError !== null) setDecisionsError(nextError);
     });
-  const supersedeRule = (decisionId: string, body: SupersedeDecisionRequest) =>
-    void perform("supersede", () => api.supersedeDecision(decisionId, body), (updated) => {
+  const supersedeRule = (decisionId: string, body: SupersedeDecisionRequest): Promise<boolean> =>
+    perform("supersede", () => api.supersedeDecision(decisionId, body), (updated) => {
       setDecisions((current) => [updated, ...current.filter((row) => row.id !== updated.id)]);
     });
   const deleteRule = (decisionId: string) =>

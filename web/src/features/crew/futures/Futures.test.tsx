@@ -450,6 +450,165 @@ describe("Futures in a Team thread", () => {
     expect(screen.queryByRole("status", { name: "Conflicting project rules" })).toBeNull();
   });
 
+  it("uses newest-first evidence ordering so revalidated rules show Verified and newer unknown results do not falsely show Verified", async () => {
+    const revalidated: CrewDecision = {
+      id: "dec-revalidated",
+      projectId: "p1",
+      domain: "theme",
+      settingKey: "workspace.theme",
+      title: "Revalidated rule",
+      currentVersionId: "v1-reval",
+      currentVersion: {
+        id: "v1-reval",
+        decisionId: "dec-revalidated",
+        versionNum: 1n,
+        ruleSummary: "Keep personal choices",
+        choiceKind: "preserve",
+        rationale: "",
+        assumptions: [],
+        invalidationConditions: [],
+        lifecycleState: "recorded",
+        sourceKind: "futures_experiment",
+        originRevision: "rev-head-111",
+        approvedBy: "person",
+        createdAt: "2026-12-13T01:00:00Z",
+        scopes: [],
+        evidence: [
+          {
+            id: "ev-pass-new",
+            decisionVersionId: "v1-reval",
+            checkId: "restart-check",
+            checkKind: "futures_replay",
+            testedRevision: "rev-head-111",
+            configDigest: "cfg-new",
+            result: "pass",
+            recordedAt: "2026-12-13T03:00:00Z",
+          },
+          {
+            id: "ev-fail-old",
+            decisionVersionId: "v1-reval",
+            checkId: "restart-check",
+            checkKind: "futures_replay",
+            testedRevision: "rev-head-111",
+            configDigest: "cfg-old",
+            result: "fail",
+            recordedAt: "2026-12-13T02:00:00Z",
+          },
+        ],
+      },
+      versions: [],
+      createdAt: "2026-12-13T01:00:00Z",
+      updatedAt: "2026-12-13T03:00:00Z",
+    };
+    const unknownLatest: CrewDecision = {
+      id: "dec-unknown",
+      projectId: "p1",
+      domain: "notifications",
+      settingKey: "workspace.notifications",
+      title: "Unverified latest check",
+      currentVersionId: "v1-unk",
+      currentVersion: {
+        id: "v1-unk",
+        decisionId: "dec-unknown",
+        versionNum: 1n,
+        ruleSummary: "Allow offline notifications",
+        choiceKind: "custom",
+        rationale: "",
+        assumptions: [],
+        invalidationConditions: [],
+        lifecycleState: "recorded",
+        sourceKind: "futures_experiment",
+        originRevision: "rev-head-222",
+        approvedBy: "person",
+        createdAt: "2026-12-13T01:00:00Z",
+        scopes: [],
+        evidence: [
+          {
+            id: "ev-unk-new",
+            decisionVersionId: "v1-unk",
+            checkId: "restart-check",
+            checkKind: "futures_replay",
+            testedRevision: "rev-head-222",
+            configDigest: "cfg-new",
+            result: "unknown",
+            recordedAt: "2026-12-13T03:00:00Z",
+          },
+          {
+            id: "ev-pass-old",
+            decisionVersionId: "v1-unk",
+            checkId: "restart-check",
+            checkKind: "futures_replay",
+            testedRevision: "rev-head-222",
+            configDigest: "cfg-old",
+            result: "pass",
+            recordedAt: "2026-12-13T02:00:00Z",
+          },
+        ],
+      },
+      versions: [],
+      createdAt: "2026-12-13T01:00:00Z",
+      updatedAt: "2026-12-13T03:00:00Z",
+    };
+
+    vi.spyOn(client, "request")
+      .mockResolvedValueOnce(empty)
+      .mockResolvedValueOnce({ projectId: "p1", decisions: [revalidated, unknownLatest] });
+
+    await mount();
+    const rulesSection = await screen.findByRole("region", { name: "Project rules" });
+    const revalCard = within(rulesSection).getByText("Revalidated rule").closest(".futures-decision-item") as HTMLElement;
+    const unkCard = within(rulesSection).getByText("Unverified latest check").closest(".futures-decision-item") as HTMLElement;
+    expect(within(revalCard).getByText("Evidence: Verified")).toBeVisible();
+    expect(within(unkCard).getByText("Evidence: Unknown")).toBeVisible();
+    expect(within(unkCard).queryByText("Evidence: Verified")).toBeNull();
+  });
+
+  it("preserves the revise-rule draft when superseding a project rule fails", async () => {
+    const existingRule: CrewDecision = {
+      id: "dec-keep-draft",
+      projectId: "p1",
+      domain: "theme",
+      settingKey: "workspace.theme",
+      title: "Workspace theme",
+      currentVersionId: "v1-keep",
+      currentVersion: {
+        id: "v1-keep",
+        decisionId: "dec-keep-draft",
+        versionNum: 1n,
+        ruleSummary: "Keep personal choices",
+        choiceKind: "preserve",
+        rationale: "",
+        assumptions: [],
+        invalidationConditions: [],
+        lifecycleState: "recorded",
+        sourceKind: "futures_experiment",
+        originRevision: "rev-1",
+        approvedBy: "person",
+        createdAt: "2026-12-13T01:00:00Z",
+        scopes: [],
+        evidence: [],
+      },
+      versions: [],
+      createdAt: "2026-12-13T01:00:00Z",
+      updatedAt: "2026-12-13T01:00:00Z",
+    };
+
+    vi.spyOn(client, "request")
+      .mockResolvedValueOnce(empty)
+      .mockResolvedValueOnce({ projectId: "p1", decisions: [existingRule] })
+      .mockRejectedValueOnce(new Error("Could not save revision."));
+
+    const user = await mount();
+    const rulesSection = await screen.findByRole("region", { name: "Project rules" });
+    await user.click(within(rulesSection).getByRole("button", { name: "Revise rule" }));
+    const input = screen.getByLabelText("Updated rule");
+    await user.clear(input);
+    await user.type(input, "Keep explicit choices even after policy sync");
+    await user.click(screen.getByRole("button", { name: "Save revision" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not save revision.");
+    expect(screen.getByLabelText("Updated rule")).toHaveValue("Keep explicit choices even after policy sync");
+  });
+
   it("renders observed skill read-proof badges for verified, unobserved and unavailable skills", async () => {
     const user = userEvent.setup();
     render(

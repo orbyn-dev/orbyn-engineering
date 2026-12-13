@@ -37,7 +37,7 @@ export function versionBadgeText(decision: CrewDecision, version?: CrewDecisionV
 
 export function evidenceSummary(version?: CrewDecisionVersion): EvidenceStatus {
   if (!version) return { label: "Unknown", tone: "amber", stale: false };
-  const latest = version.evidence[version.evidence.length - 1];
+  const latest = version.evidence[0];
   if (version.lifecycleState === "contradicted" || latest?.result === "fail") {
     return { label: "Contradicted", tone: "danger", stale: false };
   }
@@ -135,7 +135,7 @@ export function ProjectDecisions({ decisions, busy, error, onSupersede, onDelete
   decisions: CrewDecision[];
   busy: boolean;
   error?: string;
-  onSupersede(decisionId: string, body: SupersedeDecisionRequest): void;
+  onSupersede(decisionId: string, body: SupersedeDecisionRequest): Promise<boolean>;
   onDelete(decisionId: string): void;
 }) {
   const [revisingId, setRevisingId] = useState<string | null>(null);
@@ -153,17 +153,19 @@ export function ProjectDecisions({ decisions, busy, error, onSupersede, onDelete
     setDraftSummary(version?.ruleSummary ?? "");
   };
 
-  const submitRevise = (decision: CrewDecision, version?: CrewDecisionVersion) => {
+  const submitRevise = async (decision: CrewDecision, version?: CrewDecisionVersion) => {
     const trimmed = draftSummary.trim();
     if (!trimmed) return;
-    onSupersede(decision.id, {
+    const saved = await onSupersede(decision.id, {
       ruleSummary: trimmed,
       choiceKind: version?.choiceKind ?? "custom",
       rationale: version?.rationale,
       originRevision: version?.originRevision,
     });
-    setRevisingId(null);
-    setDraftSummary("");
+    if (saved) {
+      setRevisingId(null);
+      setDraftSummary("");
+    }
   };
 
   return (
@@ -246,7 +248,7 @@ export function ProjectDecisions({ decisions, busy, error, onSupersede, onDelete
                 <div className="futures-actions">
                   <Button small disabled={busy} onClick={() => setRevisingId(null)}>Cancel</Button>
                   <Button small tone="primary" disabled={busy || !draftSummary.trim()}
-                    onClick={() => submitRevise(decision, version)}>
+                    onClick={() => void submitRevise(decision, version)}>
                     Save revision
                   </Button>
                 </div>
