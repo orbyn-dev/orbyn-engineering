@@ -19,6 +19,10 @@ pub struct TerminalInfo {
     /// The project script this runs, if any.
     pub script: Option<String>,
     pub created_at: String,
+    /// Working directory the terminal started in, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cwd: Option<String>,
 }
 }
 

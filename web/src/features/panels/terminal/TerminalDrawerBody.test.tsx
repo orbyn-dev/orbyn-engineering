@@ -10,7 +10,7 @@ import type { TerminalInfo } from "../../../api/types";
 import { useConnection } from "../../../product/state/connection";
 import { useUi } from "../../../product/state/ui";
 import { useComposerChips } from "../../../product/state/composerChipStore";
-import { TerminalBar, TerminalDrawerBody } from "./TerminalDrawerBody";
+import { formatTerminalCwd, TerminalBar, TerminalDrawerBody } from "./TerminalDrawerBody";
 import { runHandlers } from "../../../product/shell/shortcuts";
 import { registerTerminal, terminalKey } from "./terminalControls";
 import { useAttention } from "./attention/store";
@@ -860,5 +860,73 @@ describe("terminal split and vertical split", () => {
     } finally {
       Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: priorWidth });
     }
+  });
+
+  it("formats working directories across POSIX and Windows paths and omits empty values", () => {
+    expect(formatTerminalCwd(undefined)).toBeNull();
+    expect(formatTerminalCwd("")).toBeNull();
+    expect(formatTerminalCwd("   ")).toBeNull();
+    expect(formatTerminalCwd("/Users/alice/repo/packages/web")).toBe("packages/web");
+    expect(formatTerminalCwd("/Users/alice/repo/packages/web/")).toBe("packages/web");
+    expect(formatTerminalCwd("C:\\Users\\alice\\repo\\packages\\api")).toBe("packages/api");
+    expect(formatTerminalCwd("C:\\Users\\alice\\repo\\packages\\api\\")).toBe("packages/api");
+    expect(formatTerminalCwd("/app")).toBe("app");
+    expect(formatTerminalCwd("/")).toBe("/");
+    expect(formatTerminalCwd("C:\\")).toBe("C:\\");
+  });
+
+  it("distinguishes same-named split panes by working-directory label and full-path tooltip", async () => {
+    serveSplits([
+      shell({ id: "t2", title: "dev", cwd: "/Users/alice/repo/packages/web" }),
+      shell({ id: "t3", title: "dev", direction: "horizontal", cwd: "C:\\Users\\alice\\repo\\packages\\api" }),
+    ]);
+    await mountSplits();
+    const cwds = [...document.querySelectorAll(".term-view-title .term-view-cwd")];
+    expect(cwds.map((el) => el.textContent)).toEqual(["packages/web", "packages/api"]);
+    expect(cwds.map((el) => el.getAttribute("title"))).toEqual([
+      "/Users/alice/repo/packages/web",
+      "C:\\Users\\alice\\repo\\packages\\api",
+    ]);
+    const names = [...document.querySelectorAll(".term-view-title .term-view-name")].map((el) => el.textContent);
+    expect(names).toEqual(["dev", "dev"]);
+
+    const panelTabsCss = readFileSync(join(process.cwd(), "src/styles/panelTabs.css"), "utf8");
+    expect(panelTabsCss).toMatch(/\.term-view-cwd\s*\{[^}]*min-width:\s*0;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;/s);
+  });
+
+  it("shows working directories in EndDialog for a single pane and for a split tab", async () => {
+    serveSplits([
+      shell({ id: "t2", title: "dev", cwd: "/Users/alice/repo/packages/web" }),
+      shell({ id: "t3", title: "dev", direction: "horizontal", cwd: "/Users/alice/repo/packages/api" }),
+    ]);
+    const user = await mountSplits();
+    const closeButtons = screen.getAllByRole("button", { name: "Close pane dev" });
+    await user.click(closeButtons[0]!);
+    const singleDialog = await screen.findByRole("dialog", { name: "End this terminal?" });
+    expect(singleDialog).toHaveTextContent("dev (packages/web) is still running. Ending the terminal stops it.");
+    expect(singleDialog).toHaveTextContent("/Users/alice/repo/packages/web");
+    await user.click(within(singleDialog).getByRole("button", { name: "Cancel" }));
+
+    await user.click(screen.getByRole("button", { name: "Close dev" }));
+    const tabDialog = await screen.findByRole("dialog", { name: "End this tab?" });
+    expect(tabDialog).toHaveTextContent("dev (packages/web) and dev (packages/api) are still running");
+    expect(tabDialog).toHaveTextContent("/Users/alice/repo/packages/web");
+    expect(tabDialog).toHaveTextContent("/Users/alice/repo/packages/api");
+  });
+
+  it("renders panes and EndDialog cleanly without cwd artifacts on older payloads", async () => {
+    serveSplits([
+      shell({ id: "t2", title: "dev" }),
+      shell({ id: "t3", title: "tests", direction: "horizontal" }),
+    ]);
+    const user = await mountSplits();
+    expect(document.querySelectorAll(".term-view-cwd")).toHaveLength(0);
+    expect([...document.querySelectorAll(".term-view-title")].map((row) => row.textContent)).toEqual(["dev", "tests"]);
+
+    await user.click(screen.getByRole("button", { name: "Close pane dev" }));
+    const dialog = await screen.findByRole("dialog", { name: "End this terminal?" });
+    expect(dialog).toHaveTextContent("dev is still running. Ending the terminal stops it.");
+    expect(dialog.querySelector(".term-end-cwd")).toBeNull();
+    expect(dialog.querySelector(".term-end-cwds")).toBeNull();
   });
 });
