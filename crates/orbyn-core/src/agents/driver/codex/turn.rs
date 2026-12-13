@@ -19,6 +19,8 @@ use crate::agents::driver::{
 };
 use crate::error::{CoreError, Result};
 
+const SESSION_BUSY_PREFIX: &str = "Codex session busy: ";
+
 pub(super) async fn run_protocol(
     mut process: EngineProcess,
     spec: RunSpec,
@@ -42,6 +44,13 @@ pub(super) async fn run_protocol(
                 || (spec.resume.is_some() && is_invalid_encrypted_content(&error.to_string()))
             {
                 EngineOutcome::SessionLost
+            } else if matches!(&error, CoreError::EngineUnavailable(message) if message.starts_with(SESSION_BUSY_PREFIX))
+            {
+                // A rejected resume is decisive. The child may exit before its status
+                // is collected, but that must not hide this actionable failure.
+                EngineOutcome::Failed(crate::agents::driver::diagnostics::outward(
+                    &error.to_string(),
+                ))
             } else {
                 let status = tokio::time::timeout(EXIT_WAIT, process.child.wait()).await;
                 let exited = status.ok().and_then(Result::ok);
@@ -54,6 +63,8 @@ pub(super) async fn run_protocol(
                     )),
                 }
             };
+            process.child.terminate();
+            let _ = tokio::time::timeout(INTERRUPT_GRACE, process.child.wait()).await;
             let _ = events.send(EngineEvent::Finished(outcome)).await;
             return;
         }
@@ -229,6 +240,8 @@ pub(super) async fn run_protocol(
     } else {
         outcome
     };
+    process.child.terminate();
+    let _ = tokio::time::timeout(INTERRUPT_GRACE, process.child.wait()).await;
     let _ = events.send(EngineEvent::Finished(outcome)).await;
 }
 
@@ -359,9 +372,10 @@ where
             Err(CoreError::EngineUnavailable(message))
                 if !session.is_empty() && message == conflict =>
             {
+                tracing::debug!("Codex session resume rejected because a writer is active");
                 let Some(delay) = waits.next() else {
                     return Err(CoreError::EngineUnavailable(
-                        "This Codex session is still in use by another writer. Wait for it to finish, then retry your message.".into(),
+                        "Codex session busy: This conversation is still in use by another writer. Wait for it to finish, then retry your message.".into(),
                     ));
                 };
                 tokio::time::sleep(*delay).await;
@@ -525,6 +539,10 @@ mod writer_retry_tests {
         .unwrap_err();
         assert_eq!(attempts, 4);
         let message = error.to_string();
+        assert!(message.starts_with("Codex session busy: "));
+        assert!(
+            crate::agents::driver::diagnostics::outward(&message).starts_with(SESSION_BUSY_PREFIX)
+        );
         assert!(message.contains("Wait"));
         assert!(message.contains("retry"));
     }

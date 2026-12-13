@@ -406,7 +406,11 @@ session record.
 If Codex rejects `thread/resume` because the saved thread already has an active
 writer, Orbyn retries that same resume after 250 ms, 500 ms and 1 s. This happens
 before turn submission. If the writer remains active, Orbyn keeps the session and
-asks the user to wait and retry. Cancellation also stops the wait.
+reports `Codex session busy: ` before asking the user to wait and retry. Within
+one Orbyn process, runs resuming the same saved session serialize through
+the previous run's bounded shutdown wait. Different sessions proceed independently.
+Cancelling a waiting run never starts its turn. External clients still own their
+sessions independently, and Orbyn never takes their writer lease.
 
 ## Timeline rendering
 
