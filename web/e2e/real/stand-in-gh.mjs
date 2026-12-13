@@ -463,14 +463,19 @@ switch (route) {
     out(issueView(entry, requested));
     break;
   }
-  case "pr list":
+  case "pr list": {
     // A project whose repository cannot be read fails the call the way real gh does: its own message on stderr and a
     // non-zero exit. The service reports that in the list's per-project `failed` rows instead of failing the whole
     // read. Off by default; set and cleared through the service's `ghEdit(0, …)` helper, like `delayMs`.
     if (state.pullListError) fail(state.pullListError);
     // A fixture marked `unlisted` is reachable by number (`pr view`) but not in the list, so it cannot be auto-linked by branch.
-    out(state.pulls.filter((entry) => !entry.unlisted && (flag("--state") === "all" ? true : entry.state.toLowerCase() === flag("--state"))));
+    // Branch discovery uses --head. Returning unrelated pulls here can revive a manually removed link.
+    const head = flag("--head");
+    const wanted = flag("--state");
+    out(state.pulls.filter((entry) => !entry.unlisted && (head === undefined || entry.headRefName === head) &&
+      (wanted === "all" || entry.state.toLowerCase() === wanted)));
     break;
+  }
   case "pr view": {
     // One repository's read can fail the way real gh does (its message on stderr, a non-zero exit) while the others answer:
     // `viewErrors` is a list of `{ repoDir, message }`, `repoDir` matched against the caller's folder like a fixture's. Off by

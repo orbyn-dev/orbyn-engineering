@@ -538,6 +538,9 @@ test("Work on this opens a thread on the pull request's branch", async ({ page }
   expect(current.worktree?.branch).toBe("feat-one");
   await expect.poll(async () => (await service.api<{ number: number }[]>("GET", `/api/threads/${thread}/pulls`)).map((pull) => pull.number)).toEqual([1]);
   expect(projectId).not.toBe("");
+  // A fresh scan can rediscover this worktree's own open pull request.
+  await service.api("DELETE", `/api/threads/${thread}/pulls/1`);
+  expect(await service.api("POST", `/api/threads/${thread}/pulls/refresh`)).toMatchObject([{ number: 1, head: "feat-one" }]);
 });
 
 // Kept apart from Work on this above: creating a worktree is forge work, and sharing one 30 s test budget
@@ -555,6 +558,9 @@ test("a thread links, watches and unlinks, and a missing number keeps its input 
   await expect.poll(async () => (await service.api<{ number: number }[]>("GET", `/api/threads/${thread.id}/watches`)).map((watch) => watch.number)).toEqual([1]);
   await popover.getByRole("button", { name: "Unlink #1" }).click();
   await expect(page.locator(".pr-chip")).toHaveCount(0);
+  // This checkout is on main. A branch scan must not restore feat-one or its watch.
+  expect(await service.api("POST", `/api/threads/${thread.id}/pulls/refresh`)).toEqual([]);
+  expect(await service.api("GET", `/api/threads/${thread.id}/watches`)).toEqual([]);
   // With none linked the details card still offers to link one.
   await openDetails(page);
   await page.getByRole("button", { name: "Link by number" }).click();
