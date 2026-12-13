@@ -97,6 +97,11 @@ describe("routes", () => {
     expect(CREW_HOME_TABS).toEqual(["team", "activity", "inbox"]);
     expect(parseRoute("#/crew")).toEqual({ name: "crew", tab: "team" });
     expect(parseRoute("#/crew/unknown")).toEqual({ name: "crew", tab: "team" });
+    for (const tab of ["team", "activity", "inbox"] as const) {
+      const route = { name: "crew", tab, repo: "p/app" } as const;
+      expect(routeHref(route)).toBe(`#/crew/${tab}?project=p%2Fapp`);
+      expect(parseRoute(routeHref(route))).toEqual(route);
+    }
     expect(routeHref({ name: "crew", tab: "team" })).toBe("#/crew/team");
     expect(routeHref({ name: "crew", tab: "inbox" })).toBe("#/crew/inbox");
     expect(routeHref({ name: "crew", tab: "activity" })).toBe("#/crew/activity");

@@ -1,0 +1,16 @@
+.dialog.run-diagram { width: min(720px, calc(100vw - 24px)); }
+.run-diagram .dialog-body > * { min-width: 0; flex: none; overflow-wrap: anywhere; }
+.run-diagram .run-drawing { overflow: auto; max-height: 42vh; border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-sunken); }
+.run-diagram .run-drawing svg { display: block; width: 100%; min-width: 540px; color: var(--color-text); font-size: 14px; }
+.run-diagram .run-drawing rect { fill: var(--color-surface); stroke: var(--color-muted); stroke-opacity: .75; }
+.run-diagram .run-drawing path { stroke: var(--color-muted); stroke-width: 1.5; }
+.run-diagram .run-drawing-fallback { padding: 12px; }
+.run-diagram .run-diagram-actions, .run-diagram .run-evidence {
+  display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+}
+.run-diagram .run-evidence { border-top: 1px solid var(--color-border); margin-top: 10px; padding-top: 10px; }
+.run-diagram .run-evidence small { display: block; color: var(--color-muted); }
+.run-diagram summary { cursor: pointer; padding-block: 6px; }
+.run-diagram label { display: grid; gap: 4px; margin-block: 8px; }
+.run-diagram input, .run-diagram details { min-width: 0; max-width: 100%; }
+.run-diagram pre { white-space: pre-wrap; overflow-wrap: anywhere; }

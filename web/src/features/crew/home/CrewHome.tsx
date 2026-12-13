@@ -100,6 +100,7 @@ function CrewHomeContent({
   }, [projectIdsKey, hydrateGlobal, hydrateProject]);
 
   const flowCrews = useFlowCrews();
+  const [backgroundAttempt, setBackgroundAttempt] = useState(0);
   const [bgData, setBgData] = useState<BackgroundRead | null>(null);
   const [bgError, setBgError] = useState<ApiFailure | null>(null);
   const effectiveBgData = selectedProject?.is_git ? bgData : null;
@@ -126,7 +127,7 @@ function CrewHomeContent({
     window.history.replaceState(
       window.history.state,
       "",
-      routeHref({ name: "crew", tab: next }),
+      routeHref({ name: "crew", tab: next, ...(pickedProjectId && selectedProjectId ? { repo: selectedProjectId } : {}) }),
     );
   };
 
@@ -190,6 +191,7 @@ function CrewHomeContent({
     <div className="ch-root">
       {selectedProject?.is_git ? (
         <BackgroundActivityReader
+          key={backgroundAttempt}
           projectId={selectedProject.id}
           onData={setBgData}
           onError={setBgError}
@@ -205,7 +207,14 @@ function CrewHomeContent({
               className="ch-project-select"
               value={selectedProjectId ?? ""}
               disabled={projects.length === 0}
-              onChange={(event) => setPickedProjectId(event.target.value)}
+              onChange={(event) => {
+                const repo = event.target.value;
+                setPickedProjectId(repo);
+                const filter = new URLSearchParams(window.location.hash.split("?")[1]).get("filter");
+                window.history.replaceState(window.history.state, "", routeHref({
+                  name: "crew", tab, repo, ...(tab === "activity" && filter === "reviewer" ? { filter } : {}),
+                }));
+              }}
             >
               {projects.length === 0 ? (
                 <option value="">No projects</option>
@@ -247,7 +256,7 @@ function CrewHomeContent({
                 >
                   <span>{entry.label}</span>
                   {count > 0 ? (
-                    <span className="ch-tab-pill">{count}</span>
+                    <span className="ch-tab-pill" title={entry.id === "activity" ? "Loaded activity only" : undefined}>{count}</span>
                   ) : null}
                 </button>
               );
@@ -292,6 +301,7 @@ function CrewHomeContent({
             bgRead={effectiveBgData}
             bgError={effectiveBgError}
             activityData={activityData}
+            onRetryBackground={() => setBackgroundAttempt((value) => value + 1)}
             initialFilter={initialFilter}
             initialTaskId={initialTaskId}
           />

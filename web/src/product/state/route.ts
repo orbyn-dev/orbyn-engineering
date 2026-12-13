@@ -148,10 +148,10 @@ export function canonicalCrewRoute(
   switch (route.tab) {
     case "team":
     case "trust":
-      return { name: "crew", tab: "team" };
+      return { name: "crew", tab: "team", ...(route.repo ? { repo: route.repo } : {}) };
     case "inbox":
     case "approvals":
-      return { name: "crew", tab: "inbox" };
+      return { name: "crew", tab: "inbox", ...(route.repo ? { repo: route.repo } : {}) };
     case "setup":
       return { name: "crew", tab: "setup", ...(route.repo ? { repo: route.repo } : {}) };
     case "review":
@@ -214,9 +214,8 @@ export function routeHref(route: Route): string {
       const canonical = canonicalCrewRoute(route);
       switch (canonical.tab) {
         case "team":
-          return "#/crew/team";
         case "inbox":
-          return "#/crew/inbox";
+          return `#/crew/${canonical.tab}${canonical.repo ? `?project=${enc(canonical.repo)}` : ""}`;
         case "setup":
           return canonical.repo ? `#/crew/setup?project=${enc(canonical.repo)}` : "#/crew/setup";
         case "activity": {
@@ -363,7 +362,7 @@ export function parseRoute(hash: string): Route {
       return canonicalCrewRoute({
         name: "crew",
         tab,
-        ...(tab === "review" && repo ? { repo } : {}),
+        ...((tab === "review" || tab === "team" || tab === "inbox") && repo ? { repo } : {}),
       });
     }
     case "pulls": {

@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
@@ -14,6 +14,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import type { BackgroundRead } from "../autopilot/approvals/backgroundModel";
 import { useBotSessionFocus } from "../bot-faces";
+import { flowApi } from "../flow/live/api";
 import { useFlowCrews } from "../flow/live/useFlow";
 import { CrewActivityTab, buildActivityItems } from "./CrewActivityTab";
 import { CrewHome } from "./CrewHome";
@@ -384,6 +385,19 @@ describe("CrewHome", () => {
     expect(document.activeElement).toHaveTextContent(title);
   });
 
+  it("keeps a picked project in shareable links across all three tabs", async () => {
+    const user = userEvent.setup();
+    render(<CrewHome />);
+    const picker = screen.getByRole("combobox", { name: "Project" });
+    await user.selectOptions(picker, "p-notes");
+    expect(window.location.hash).toBe("#/crew/team?project=p-notes");
+    for (const tab of ["Activity", "Inbox", "Team"]) {
+      await user.click(screen.getByRole("tab", { name: new RegExp("^" + tab) }));
+      expect(window.location.hash).toBe(`#/crew/${tab.toLowerCase()}?project=p-notes`);
+      expect(picker).toHaveValue("p-notes");
+    }
+  });
+
   it("switches to Activity and Inbox tabs, displays plain status pills without raw IDs, and stops real tasks", async () => {
     const user = userEvent.setup();
     render(<CrewHome />);
@@ -503,7 +517,7 @@ describe("CrewHome", () => {
     expect(items).toHaveLength(1);
     expect(items[0]!.taskId).toBeNull();
     expect(items[0]!.title).toBe("Active team run");
-    expect(items[0]!.botName).toBe("Builder");
+    expect(items[0]!.botName).toBe("Team");
     expect(items[0]!.plainStatus).toBe("working");
 
     const flowCrews = {
@@ -548,7 +562,7 @@ describe("CrewHome", () => {
     expect(twoArg[0]).toMatchObject({
       taskId: null,
       title: "Active team run",
-      botName: "Builder",
+      botName: "Team",
       statusLabel: "Working",
     });
 
@@ -612,38 +626,91 @@ describe("CrewHome", () => {
       taskId: null,
       threadId: "thread-1",
       title: "Auth refactor v2",
-      botName: "Builder",
+      botName: "Reviewer",
       plainStatus: "working",
     });
   });
 
-  it("early-stops thread bot reads on a single 404", async () => {
-    const fetchSpy = vi.spyOn(globalThis, "fetch");
-    const t1 = makeThread("t-1", "p-app", "Thread One", {
-      updated_at: "2026-11-08T10:00:00Z",
+  it("reads past a missing channel, names partial coverage and opens the right same-role bot", async () => {
+    mock.reset("crew-empty");
+    const user = userEvent.setup();
+    const threads = Array.from({ length: 9 }, (_, i) => makeThread(`t-${i}`, "p-app", `Session ${i}`, {
+      updated_at: `2026-11-08T10:0${8 - i}:00Z`,
+    }));
+    useWorkspace.setState({ threads: Object.fromEntries(threads.map((t) => [t.id, t])) });
+    const original = globalThis.fetch;
+    const seen: string[] = [];
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const id = String(input).match(/crew\/threads\/(t-\d+)\/bots/)?.[1];
+      if (!id) return original(input, init);
+      seen.push(id);
+      if (id === "t-0") return new Response("{}", { status: 404 });
+      if (id === "t-2" && seen.filter((one) => one === id).length === 1) return new Response("{}", { status: 503 });
+      const bots = id === "t-1" || id === "t-8" ? ["b", "a"].map((bot) => ({
+        bot_id: bot, bot_name: "Reviewer", role: "reviewer", thread_id: id,
+        state: "dormant", status_label: id === "t-1" && bot === "a" ? "Failed" : "Done", queue_depth: 0, worker_thread_id: `worker-${bot}`,
+        active_task_id: `task-${id}`,
+        last_error: id === "t-1" && bot === "a" ? "Fixture mismatch" : null,
+        last_summary: `Reviewed ${id} with ${bot}`, face_shape: "arch", face_color: "green",
+      })) : [];
+      return new Response(JSON.stringify({ thread_id: id, state: "idle", bots }), { status: 200 });
     });
-    const t2 = makeThread("t-2", "p-app", "Thread Two", {
-      updated_at: "2026-11-07T10:00:00Z",
+    render(<CrewActivityTab project={project("p-app", "App")} bgRead={null} />);
+    expect(await screen.findByText("Recent activity · 1 source unavailable")).toBeVisible();
+    expect(seen).toContain("t-1");
+    expect(seen).not.toContain("t-8");
+    expect(screen.getByText("Reviewed t-1 with b")).toBeVisible();
+    expect(screen.getByText("Fixture mismatch")).toBeVisible();
+    expect(screen.getByText("Mixed outcomes")).toBeVisible();
+    expect(screen.getByText("Finished 1")).toBeVisible();
+    expect(screen.getByText("Blocked 1")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.queryByText(/1 source unavailable/)).toBeNull());
+    await user.click(screen.getByRole("button", { name: "Load older" }));
+    expect(await screen.findByText("Reviewed t-8 with a")).toBeVisible();
+    expect(seen.filter((id) => id === "t-1")).toHaveLength(1);
+    act(() => useWorkspace.setState({ threads: {
+      ...useWorkspace.getState().threads, "t-1": { ...threads[1]!, updated_at: "2026-11-08T10:09:00Z" },
+    } }));
+    expect(screen.getByText("Reviewed t-8 with a")).toBeVisible();
+    await waitFor(() => expect(seen.filter((id) => id === "t-8")).toHaveLength(2));
+    await waitFor(() => expect(screen.queryByText(/Updating activity/)).toBeNull());
+    expect(screen.getByText("Reviewed t-8 with a")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Load older" })).toBeNull();
+    await user.click(screen.getAllByRole("button", { name: "Open evidence for Reviewer 2" })[0]!);
+    expect(useBotSessionFocus.getState().focused).toMatchObject({ id: "b", workerThreadId: "worker-b", parentThreadId: "t-1" });
+    expect(window.location.hash).toBe("#/threads/t-1");
+  });
+
+  it("follows the reported offset, keeps previous assignments, and deduplicates overlapping task pages", async () => {
+    const user = userEvent.setup();
+    const crew = { id: "flow", label: "Test team", tasks: 2, finished: 1, updated_at: "2026-11-08T10:00:00Z" };
+
+    const task = (id: string): FlowTaskRow => ({
+      id, name: `Inspect ${id}`, kind: "review", owner: "Dana", state: "passed", could_not_start: false,
+      round: 1, resumed: false, cells: [], created_at: crew.updated_at, updated_at: crew.updated_at,
     });
-    useWorkspace.setState({ threads: { "t-1": t1, "t-2": t2 } });
-
-    mock.fail("/api/crew/threads/t-1/bots", 1, 404, "not_found", "No bots");
-
-    render(
-      <CrewActivityTab
-        project={project("p-app", "orbyn-engineering", true)}
-        bgRead={null}
-      />,
-    );
-
-    await waitFor(() =>
-      expect(
-        fetchSpy.mock.calls.filter(([url]) =>
-          String(url).includes("/api/crew/threads/"),
-        ),
-      ).toHaveLength(1),
-    );
-    fetchSpy.mockRestore();
+    const read = vi.spyOn(flowApi, "tasks").mockImplementation(async ({ offset }) => ({
+      crew: crew.id, counts: { all: 2, passed: 1, needs_you: 0, reviewing: 0, failed: 0 },
+      tasks: offset === 0 ? [task("new")] : [task("new"), task("older")],
+      next_offset: offset === 0 ? 17 : null, total: 2, truncated: false,
+    }));
+    const view = (updated_at: string) => <CrewActivityTab project={project("p-app", "App")} bgRead={null}
+      flowCrews={{ status: "ready", data: [{ ...crew, updated_at }], error: null, refreshing: false,
+        reload: vi.fn(), reloadNow: vi.fn(), refreshQuietly: vi.fn(), setData: vi.fn(),
+      } as unknown as ReturnType<typeof useFlowCrews>} />;
+    const { rerender } = render(view(crew.updated_at));
+    expect(await screen.findByText("Inspect new")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Load older" }));
+    expect(await screen.findByText("Inspect older")).toBeVisible();
+    expect(screen.getAllByText("Inspect new")).toHaveLength(1);
+    expect(read.mock.calls.map(([query]) => query.offset)).toEqual([0, 17]);
+    rerender(view("2026-11-08T10:10:00Z"));
+    expect(screen.getByText("Inspect older")).toBeVisible();
+    await waitFor(() => expect(read.mock.calls.map(([query]) => query.offset)).toEqual([0, 17, 0, 17]));
+    await waitFor(() => expect(screen.queryByText(/Updating activity/)).toBeNull());
+    expect(screen.getByText("Inspect older")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Load older" })).toBeNull();
   });
 
   it("renders honest API error state instead of empty state when flowCrews fails, and shows partial error alert when rows exist", async () => {
@@ -894,7 +961,7 @@ describe("CrewHome", () => {
     expect(within(dialog).queryByText("Use next when it points inside the app")).toBeNull();
   });
 
-  it("surfaces a partial failure alert when flowApi.tasks fails with 503 while still ignoring 404", async () => {
+  it("surfaces a partial failure for 503 and labels missing task sources without exposing raw 404s", async () => {
     mock.fail("/api/crew/flow/tasks", 2, 503, "unavailable", "Task service unavailable.");
     const first = render(
       <CrewActivityTab
@@ -918,6 +985,7 @@ describe("CrewHome", () => {
     );
     expect((await screen.findAllByText("Active team run")).length).toBeGreaterThan(0);
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.getByText(/sources? unavailable/)).toBeVisible();
   });
 
   it("disables Stop and Retry when remote === true with remote tooltip and aria-description", async () => {
