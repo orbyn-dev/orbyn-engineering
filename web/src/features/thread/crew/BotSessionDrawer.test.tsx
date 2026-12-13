@@ -1117,4 +1117,54 @@ describe("Interactive BotSessionPanel", () => {
       useModelStore.setState({ byEngine: prevByEngine });
     }
   });
+
+  it("renders ProviderLogo with data-provider='deepseek' when a bot is configured with DeepSeek", async () => {
+    const user = userEvent.setup();
+    const prevProjects = crewFeature.useCrewProfiles.getState().projects;
+    crewFeature.useCrewProfiles.setState((state) => ({
+      projects: {
+        ...state.projects,
+        "proj-deepseek": {
+          ...state.getProjectProfile("proj-deepseek"),
+          roles: [
+            {
+              id: "builder",
+              name: "Builder",
+              role: "build",
+              responsibility: "Implements assigned changes",
+              provider: "DeepSeek",
+              model: "deepseek-reasoner",
+              effort: "High",
+              isolatedWorktree: true,
+              enabled: true,
+            },
+          ],
+        },
+      },
+    }));
+    try {
+      const { container } = render(
+        <BotSessionPanel
+          bot={ACTIVE_BOT}
+          threadId="thread-main"
+          projectId="proj-deepseek"
+        />,
+      );
+
+      const stripLogo = container.querySelector(".crew-dstrip .crew-dstrip-model svg.provider-logo");
+      expect(stripLogo).toHaveAttribute("data-provider", "deepseek");
+      expect(stripLogo).toHaveAttribute("width", "14");
+      expect(stripLogo).toHaveAttribute("height", "14");
+      expect(container.querySelector(".crew-dstrip-model")).toHaveTextContent("deepseek-reasoner");
+
+      const panel = screen.getByRole("region", { name: "Builder bot session" });
+      await user.click(within(panel).getByRole("button", { name: "Toggle session details" }));
+
+      const detailLogo = container.querySelector(".crew-ddetails .crew-dmeta-model svg.provider-logo");
+      expect(detailLogo).toHaveAttribute("data-provider", "deepseek");
+      expect(container.querySelector(".crew-dmeta-model")).toHaveTextContent("deepseek-reasoner · DeepSeek");
+    } finally {
+      crewFeature.useCrewProfiles.setState({ projects: prevProjects });
+    }
+  });
 });

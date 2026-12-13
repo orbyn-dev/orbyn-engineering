@@ -199,6 +199,24 @@ export const engines: EngineStatus[] = [
     problem: null,
   },
   {
+    id: "deepseek",
+    name: "DeepSeek",
+    tier: "acp",
+    capabilities: caps({ permission_modes: ["supervised", "auto_edits", "full_access"], skill_delivery: [] }),
+    installed: true,
+    path: "/usr/local/bin/dsh",
+    version: null,
+    auth: "not_applicable",
+    installer: "npm",
+    latest: null,
+    support: "unknown",
+    update_command: "npm install -g @deepseek-ai/dsh",
+    manual_hint: "Install or update DeepSeek Harness with `npm i -g @deepseek-ai/dsh`, then refresh.",
+    sign_in_command: null,
+    updating: false,
+    problem: null,
+  },
+  {
     id: "kimi",
     name: "Kimi Code",
     tier: "acp",
@@ -1338,17 +1356,48 @@ const effort = {
   ],
 };
 
+const deepseekEffort = {
+  id: "config:reasoning_effort",
+  label: "Reasoning",
+  values: [
+    { id: "low", label: "Low", default: false },
+    { id: "medium", label: "Medium", default: true },
+    { id: "high", label: "High", default: false },
+    { id: "max", label: "Max", default: false },
+  ],
+};
+
 export const engineModels = (engine: string) => ({
   engine,
   source: "documented",
   error: null,
   fallback: false,
   checked_at: iso(0),
-  models: [
-    { id: "sonnet", label: "Claude Sonnet", description: null, is_default: true, custom: false, options: [effort] },
-    { id: "opus", label: "Claude Opus", description: null, is_default: false, custom: false, options: [effort] },
-    { id: "haiku", label: "Claude Haiku", description: null, is_default: false, custom: false, options: [] },
-  ],
+  models:
+    engine === "deepseek"
+      ? [
+          {
+            id: "deepseek-reasoner",
+            label: "DeepSeek Reasoner",
+            description: null,
+            is_default: true,
+            custom: false,
+            options: [deepseekEffort],
+          },
+          {
+            id: "deepseek-chat",
+            label: "DeepSeek Chat",
+            description: null,
+            is_default: false,
+            custom: false,
+            options: [deepseekEffort],
+          },
+        ]
+      : [
+          { id: "sonnet", label: "Claude Sonnet", description: null, is_default: true, custom: false, options: [effort] },
+          { id: "opus", label: "Claude Opus", description: null, is_default: false, custom: false, options: [effort] },
+          { id: "haiku", label: "Claude Haiku", description: null, is_default: false, custom: false, options: [] },
+        ],
 });
 
 /** The Pull requests page's rows in every data state, with the details the service adds. */

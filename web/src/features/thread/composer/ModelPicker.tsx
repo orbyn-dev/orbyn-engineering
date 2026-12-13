@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import type { EngineStatus } from "../../../api/types";
 import { useCommand } from "../../../product/shell/shortcuts";
 import { useUi } from "../../../product/state/ui";
-import { isOllamaProxyModel, ProviderLogo, resolveProviderBrand } from "../../../product/ui/ProviderLogo";
+import { isOllamaProxyModel, isPreviewProvider, ProviderLogo, resolveProviderBrand } from "../../../product/ui/ProviderLogo";
 import {
   ClaudeHostActions, claudeHostDown, claudeHostSentence, claudeHostWaiting, engineGap, pickerGap, PickerGapRow, useEngineHosts,
   type Gap, type HostRow,
@@ -427,6 +427,7 @@ function ModelPopover({
                 <span className="model-group-title">
                   <ProviderLogo engine={section.engine} size={16} decorative />
                   <span>{section.name}</span>
+                  {isPreviewProvider(section.engine) ? <span className="model-preview-pill">Preview</span> : null}
                 </span>
                 <UnmanagedLabel engine={section.engine} />
                 <NotVerifiedLabel show={showNotVerified(section)} id={notVerifiedId(section.engine.id)} />
@@ -449,6 +450,9 @@ function ModelPopover({
                 const at = indexOf.get(entry) ?? -1;
                 const on = isSelected(entry);
                 const viaOllama = resolveProviderBrand(section.engine) !== "ollama" && isOllamaProxyModel(entry.row.model);
+                const hasReasoningEffort =
+                  entry.row.model.options.some((option) => option.id === "config:reasoning_effort")
+                  || (byEngine[section.engine.id]?.options?.some((option) => option.id === "config:reasoning_effort") ?? false);
                 return (
                   <div
                     key={`${section.key}:${modelKey(entry.row.engine, entry.row.model.id)}`}
@@ -463,6 +467,7 @@ function ModelPopover({
                     <span className="model-row-text">
                       <span className="model-option-top">
                         <b>{entry.row.model.label}</b>
+                        {hasReasoningEffort ? <span className="model-option-tag">reasoning_effort</span> : null}
                         {viaOllama ? (
                           <span className="model-via-pill">
                             <ProviderLogo provider="ollama" size={12} decorative />

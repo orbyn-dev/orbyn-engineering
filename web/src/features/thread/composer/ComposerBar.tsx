@@ -122,6 +122,7 @@ export function ComposerBar({
       <EffortTrigger
         model={model}
         effort={thread.effort ?? null}
+        extras={thread.options}
         access={unmanaged ? null : access}
         accessLabel={accessView.label}
         disabled={busy}

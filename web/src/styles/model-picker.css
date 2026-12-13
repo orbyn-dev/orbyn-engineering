@@ -265,6 +265,21 @@ button.composer-control:hover:not(:disabled) {
   gap: 6px;
   min-width: 0;
 }
+.model-preview-pill {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: var(--radius-pill);
+  background: var(--sem-mod-bg);
+  color: var(--sem-mod);
+  box-shadow: inset 0 0 0 1px var(--sem-mod-bd);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  white-space: nowrap;
+}
 /* The word after an ACP engine's name when the service has not verified it: quiet, and it never wraps inside the word. */
 .model-heading .not-verified-label {
   white-space: nowrap;
@@ -299,6 +314,20 @@ button.composer-control:hover:not(:disabled) {
   align-items: center;
   gap: 6px;
   min-width: 0;
+}
+.model-option-tag {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xs);
+  background: var(--color-sunken);
+  color: var(--color-textSoft);
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+  font-size: 10.5px;
+  white-space: nowrap;
 }
 .model-via-pill {
   display: inline-flex;
