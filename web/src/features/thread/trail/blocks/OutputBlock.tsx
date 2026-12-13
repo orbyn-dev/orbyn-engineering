@@ -100,6 +100,7 @@ export function OutputBlock({ item, running }: { item: ToolItem; running: boolea
         <>
           <MoreBar
             icon={<ChevronDown size={14} aria-hidden className={all ? "up" : undefined} />}
+            expanded={all}
             label={all ? "Show less" : `Show all ${lines} lines`}
             note={all ? `${lines} lines · scrolls here` : `Fades after ${LINES_SHOWN} lines`}
             onClick={() => setAll(!all)}

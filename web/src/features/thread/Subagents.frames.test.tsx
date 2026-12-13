@@ -41,7 +41,7 @@ it("subagents: draws one chip per subagent with its name and status word, and qu
   expect(chips.map((chip) => [...chip.querySelectorAll("span")].map((part) => part.textContent).join(" "))).toEqual(["Explore running", "Test runner running", "Review completed"]);
   expect(chips.map((chip) => chip.getAttribute("data-state"))).toEqual(["running", "running", "done"]);
   const queue = screen.getByLabelText("Queued messages");
-  expect(within(queue).getAllByText("Queued · sends when this turn ends")).toHaveLength(2);
+  expect(within(queue).getByText("Queued · sends when this turn ends")).toBeVisible();
   for (const prompt of ["Also check the signup redirect", "Use the same rule for the OAuth callback"]) {
     expect(within(queue).getByText(prompt)).toBeVisible();
     for (const verb of ["Add to the running turn", "Edit", "Send now", "Remove"]) {

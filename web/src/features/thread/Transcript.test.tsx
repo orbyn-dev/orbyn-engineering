@@ -385,6 +385,25 @@ describe("Find in thread", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Find in thread" }), { target: { value: text } });
   };
 
+  it("returns focus to the draft when Escape is pressed from a Find control", async () => {
+    const onClose = vi.fn();
+    const { rerender } = render(<textarea aria-label="Draft" defaultValue="Keep this" />);
+    const draft = screen.getByRole("textbox", { name: "Draft" });
+    draft.focus();
+    rerender(
+      <>
+        <textarea aria-label="Draft" defaultValue="Keep this" />
+        <ThreadFind threadId="t-return" onClose={onClose} />
+      </>,
+    );
+    expect(screen.getByRole("textbox", { name: "Find in thread" })).toHaveFocus();
+    screen.getByRole("button", { name: "Close find" }).focus();
+    await userEvent.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(draft).toHaveFocus();
+    expect(draft).toHaveValue("Keep this");
+  });
+
   it("find: counts matches in rows that are not mounted and scrolls to each one", async () => {
     const items = turns(500);
     items[2] = message("a1", "assistant", "Answer 1 mentions zebra", "r1");
@@ -398,6 +417,15 @@ describe("Find in thread", () => {
     expect(await screen.findByText("2/2")).toBeInTheDocument();
     expect(await screen.findByText("Answer 499 also zebra")).toBeInTheDocument();
     expect(screen.queryByText("Answer 1 mentions zebra")).not.toBeInTheDocument();
+  });
+
+  it("find: opens the capped log containing a match beyond the first twelve lines", async () => {
+    const output = Array.from({ length: 30 }, (_, n) => n === 27 ? "needle" : `line ${n + 1}`).join("\n");
+    load("t-find-output", foldedTurns(1, () => output));
+    await find("t-find-output", "needle");
+    expect(await screen.findByText("1/1")).toBeVisible();
+    expect(await screen.findByRole("button", { name: /^Show less/ })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("textbox", { name: "Find in thread" })).toHaveFocus();
   });
 
   it("find: reports no matches for text that is nowhere in the thread", async () => {
