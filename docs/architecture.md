@@ -3066,6 +3066,22 @@ cannot start goals. Admission pins a clean starting commit and the exact configu
 A worker, a Codex Tester and an independent Codex Reviewer must be enabled. Currently only
 the Codex driver supplies the required checkout data. Background Crew keeps its own policy.
 
+The lead sees the enabled implementation bot IDs and the project's configured
+coding limit. A bot has one queue, so concurrent coding needs distinct identities
+with separate worktrees and disjoint owned paths. This limit describes the roster.
+The scheduler still decides which slots and leases are available. The lead assigns
+shared files and exclusive resources to one owner at a time. Tester (QA in setup)
+and Reviewer stay separate from implementation.
+
+A scoped isolated writer starts from a clean commit in the lead's history or
+a previously accepted contribution to the same goal. The service checks the
+resulting Git diff against the assignment, including both sides of a rename.
+A rejected checkout stays available for inspection. Reusing the bot does not
+accept the rejected commit. The service records each accepted writer tip in
+`writer_head` with the result. Checks, review and completion require the combined
+candidate to contain every current recorded tip. Preserve commit ancestry when
+integrating these branches. Earlier attempts without receipts remain readable.
+
 For a goal, the lead submits dependency steps through `crew_delegate` and assigns every ready
 step to an enabled specialist with a decision reason. A durable claim precedes queue admission.
 The project concurrency limit, FIFO ordering, lease and permission checks still apply. Each
@@ -3112,6 +3128,13 @@ a reply and reset `consecutive_wakes` on `admit`, `enqueue`, and `steer`. When a
 `depth = 0` Task Lead channel bot delegates a bounded `depth = 1` helper
 (`DelegationOrigin::Bot`), the helper's outcome and consolidated `crew_note` wake are
 routed back to that calling Task Lead bot's child thread rather than Chief of Staff.
+
+An active interactive goal can wake the lead earlier when a successful step
+unlocks an unclaimed work step while another bot is still running. The parent
+turn must have completed. The wake consumes the same budget and includes the
+settled results once. Outstanding tasks stay registered for their later results.
+Ordinary Team turns still wait for the entire batch.
+
 Human `@mention` and drawer replies (`DelegationOrigin::Human`) never auto-wake the
 parent, and parent `cancel`, `force_stop`, and `ThreadChannelService::stop_all` clear
 pending wake batches (including nested helper batches).

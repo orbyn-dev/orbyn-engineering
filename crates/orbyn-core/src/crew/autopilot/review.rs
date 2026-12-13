@@ -1381,6 +1381,17 @@ pub(crate) enum ValidatedChannelOwnedPath {
     Pattern(orbyn_contracts::CrewPathPattern),
 }
 
+impl ValidatedChannelOwnedPath {
+    /// Git reports repository-relative paths, including deletions that no longer
+    /// exist on disk. Match those names with the same patterns as file approvals.
+    pub(in crate::crew) fn covers_git_path(&self, path: &str) -> bool {
+        match self {
+            Self::WholeWorktree => true,
+            Self::Pattern(pattern) => crate::crew::checks::covers(pattern, path),
+        }
+    }
+}
+
 /// Validates a single `owned_paths` entry using the exact rules `parse_channel_write_lease`
 /// enforces at the approval gate, so `crew_delegate` rejects malformed globs upfront.
 pub(crate) fn validate_channel_owned_path(
