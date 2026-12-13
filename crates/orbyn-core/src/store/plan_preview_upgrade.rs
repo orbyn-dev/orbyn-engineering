@@ -143,7 +143,7 @@ pub(super) fn align(tx: &Transaction<'_>) -> Result<()> {
         || (parent_run && !futures)
         || (steps && !plans)
         || (links && !steps)
-        || (watches && !matches!((shipped, preview), (0, 2) | (1 | 2 | 3, 3)))
+        || (watches && !matches!((shipped, preview), (0, 2) | (1..=3, 3)))
         || shipped + preview + i64::from(watches) != recorded
     {
         return Err(inconsistent());
