@@ -4,11 +4,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoiceSkillsLog, projects, threads } from "../../../../mock/fixtures";
 import type { Thread, WireThreadEvent } from "../../../api/types";
 import { useConnection } from "../../../product/state/connection";
+import { parseRoute } from "../../../product/state/route";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { emptyLog } from "../../../product/timeline/projection";
-import type { TimelineEntry } from "../../../product/timeline/types";
+import type { TimelineEntry, ToolItem } from "../../../product/timeline/types";
 import { ActivityPanel } from "./ActivityPanel";
 
 const at = (seq: number, label: string, ts: string): TimelineEntry => ({ seq, ts, label, detail: null, tone: "neutral" });
@@ -290,4 +291,127 @@ it("keeps a same-day call range compact", () => {
     at(2, "Tool: Read", new Date(2026, 11, 13, 13, 31).toISOString())]);
   render(<ActivityPanel threadId="t" />);
   expect(screen.getByText("2").parentElement).toHaveTextContent("2 tool calls · 09:00–13:31");
+});
+
+describe("contextual links from Activity rows", () => {
+  beforeEach(() => {
+    window.history.replaceState(null, "", "#/");
+  });
+
+  const toolItem = (overrides: Partial<ToolItem> & Pick<ToolItem, "seq" | "name">): ToolItem => ({
+    kind: "tool",
+    key: `call-${overrides.seq}`,
+    callId: `call-${overrides.seq}`,
+    runId: "run-1",
+    ts: "2026-12-13T10:00:00Z",
+    endedAt: "2026-12-13T10:00:01Z",
+    args: "{}",
+    output: "",
+    result: "ok",
+    done: true,
+    exitCode: 0,
+    ...overrides,
+  });
+
+  it("offers Open in Skills for skill receipt rows and navigates to the matching Skills route", async () => {
+    const user = userEvent.setup();
+    trustedSkillThread();
+    const revision = "ab".repeat(20);
+    const digest = "cd".repeat(32);
+    useThreadLogs.setState({
+      logs: {
+        t: {
+          ...emptyLog,
+          events: [
+            { thread_id: "t", run_id: "run", seq: 1, ts: "2026-12-01T00:00:00Z", event: { type: "RUN_STARTED", threadId: "t", runId: "run" } },
+            {
+              thread_id: "t", run_id: "run", seq: 2, ts: "2026-12-01T00:00:01Z",
+              event: { type: "CUSTOM", name: "skill.loaded", value: { skill_id: "invoice-export", source: "library", digest, library_revision: revision } },
+            },
+            {
+              thread_id: "t", run_id: "run", seq: 3, ts: "2026-12-01T00:00:02Z",
+              event: { type: "CUSTOM", name: "skill.loaded", value: { skill_id: "csv-review", source: "device", digest, library_revision: null } },
+            },
+          ],
+        },
+      },
+    });
+    render(<ActivityPanel threadId="t" />);
+
+    const libraryItem = document.querySelector<HTMLElement>('[data-activity-seq="2"]')!;
+    await user.click(within(libraryItem).getByText("Skill details"));
+    expect(within(libraryItem).queryByRole("button", { name: "Tools & connectors" })).toBeNull();
+    expect(within(libraryItem).getByRole("button", { name: "Locate original event" })).toBeVisible();
+    await user.click(within(libraryItem).getByRole("button", { name: "Open in Skills" }));
+    expect(parseRoute(window.location.hash)).toEqual({ name: "skills", skill: "invoice-export" });
+
+    const deviceItem = document.querySelector<HTMLElement>('[data-activity-seq="3"]')!;
+    await user.click(within(deviceItem).getByText("Skill details"));
+    await user.click(within(deviceItem).getByRole("button", { name: "Open in Skills" }));
+    expect(parseRoute(window.location.hash)).toEqual({ name: "skills" });
+  });
+
+  it("offers Tools & connectors for failed tool calls and MCP/connector tool calls", async () => {
+    const user = userEvent.setup();
+    const failedBash = toolItem({ seq: 1, name: "Bash", args: '{"command":"npm test"}', result: "exit 1", exitCode: 1 });
+    const mcpCall = toolItem({ seq: 2, name: "mcp__linear__list_issues", args: '{"team":"ENG"}', result: "[]" });
+    useThreadLogs.setState({
+      logs: {
+        t: {
+          ...emptyLog,
+          items: [failedBash, mcpCall],
+          timeline: [
+            { seq: 1, ts: "2026-12-13T10:00:00Z", label: "Tool: Bash", detail: null, tone: "error", call: failedBash.key },
+            { seq: 2, ts: "2026-12-13T10:00:02Z", label: "Tool: mcp__linear__list_issues", detail: null, tone: "neutral", call: mcpCall.key },
+          ],
+        },
+      },
+    });
+    render(<ActivityPanel threadId="t" />);
+
+    const failedItem = document.querySelector<HTMLElement>('[data-activity-seq="1"]')!;
+    await user.click(within(failedItem).getByText("Show details"));
+    expect(within(failedItem).queryByRole("button", { name: "Open in Skills" })).toBeNull();
+    expect(within(failedItem).getByRole("button", { name: "Locate original event" })).toBeVisible();
+    await user.click(within(failedItem).getByRole("button", { name: "Tools & connectors" }));
+    expect(parseRoute(window.location.hash)).toEqual({ name: "settings", section: "tools" });
+
+    window.history.replaceState(null, "", "#/");
+    const mcpItem = document.querySelector<HTMLElement>('[data-activity-seq="2"]')!;
+    await user.click(within(mcpItem).getByText("Show details"));
+    await user.click(within(mcpItem).getByRole("button", { name: "Tools & connectors" }));
+    expect(parseRoute(window.location.hash)).toEqual({ name: "settings", section: "tools" });
+  });
+
+  it("omits contextual links on non-tool, non-skill, and ordinary successful built-in rows", async () => {
+    const user = userEvent.setup();
+    const okRead = toolItem({ seq: 1, name: "Read", args: '{"file_path":"src/app.ts"}', result: "ok" });
+    const longDetail = "Long assignment ".repeat(15);
+    useThreadLogs.setState({
+      logs: {
+        t: {
+          ...emptyLog,
+          items: [okRead],
+          timeline: [
+            { seq: 1, ts: "2026-12-13T10:00:00Z", label: "Tool: Read", detail: null, tone: "neutral", call: okRead.key },
+            { seq: 2, ts: "2026-12-13T10:00:05Z", label: "Assignment updated", detail: longDetail, tone: "neutral" },
+          ],
+        },
+      },
+    });
+    render(<ActivityPanel threadId="t" />);
+    await user.click(screen.getByRole("button", { name: "All events" }));
+
+    const readItem = document.querySelector<HTMLElement>('[data-activity-seq="1"]')!;
+    await user.click(within(readItem).getByText("Show details"));
+    expect(within(readItem).queryByRole("button", { name: "Open in Skills" })).toBeNull();
+    expect(within(readItem).queryByRole("button", { name: "Tools & connectors" })).toBeNull();
+    expect(within(readItem).getByRole("button", { name: "Locate original event" })).toBeVisible();
+
+    const longItem = document.querySelector<HTMLElement>('[data-activity-seq="2"]')!;
+    await user.click(within(longItem).getByText("Original assignment"));
+    expect(within(longItem).queryByRole("button", { name: "Open in Skills" })).toBeNull();
+    expect(within(longItem).queryByRole("button", { name: "Tools & connectors" })).toBeNull();
+    expect(within(longItem).getByRole("button", { name: "Locate original event" })).toBeVisible();
+  });
 });

@@ -28,11 +28,15 @@
   width: 100%;
   box-sizing: border-box;
 }
-.activity-scope, .activity-controls .segment, .activity-matches, .activity-view .activity-failed-acts {
+.activity-scope, .activity-controls .segment, .activity-matches, .activity-view .activity-failed-acts, .activity-view .activity-drawer-acts {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 4px;
+}
+.activity-view .activity-drawer-acts {
+  width: 100%;
+  gap: 6px;
 }
 .activity-controls .segment button {
   flex: 1 1 auto;

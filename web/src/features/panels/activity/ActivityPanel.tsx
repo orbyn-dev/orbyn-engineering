@@ -2,6 +2,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "rea
 import { clockTime, fullTime } from "../../../lib/format";
 import { useUi } from "../../../product/state/ui";
 import { useConnection } from "../../../product/state/connection";
+import { navigate, type Route } from "../../../product/state/route";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { useWorkspace } from "../../../product/state/workspace";
 import { emptyLog } from "../../../product/timeline/projection";
@@ -22,9 +23,27 @@ const BATCH = 60;
 const liveStatus = new Map([
   ["admitted", "Admitted"], ["starting", "Starting"], ["running", "Running"], ["awaiting_approval", "Awaiting approval"],
 ]);
+const UNSAFE_SKILL_ID = /[\\/:\p{Cc}\p{Cf}]|\[(?:redacted|masked|hidden)\]|•{4}/iu;
+
+function skillLinkRoute(skill: ActivityRow["skill"]): Route | null {
+  if (!skill) return null;
+  const id = skill.id.trim();
+  if (!id || id === "." || id === ".." || UNSAFE_SKILL_ID.test(id)) return null;
+  // SkillsPage matches route.skill against the Library catalog; Device-local skills open Skills directly.
+  return skill.source === "Library" ? { name: "skills", skill: id } : { name: "skills" };
+}
+
+function isToolsSettingsRelevant(row: Pick<ActivityRow, "failed" | "tool" | "action">): boolean {
+  if (!row.tool) return false;
+  if (row.failed) return true;
+  const name = row.tool.name.trim();
+  return /^(?:mcp|connector)[._:-]|__/i.test(name) || row.action === "other";
+}
 
 const Row = memo(function Row({ row, threadId, initialSeq }: { row: ActivityRow; threadId: string; initialSeq?: number }) {
-  const { entry, failed, tool, label, steps, skill, receipt } = row;
+  const { entry, failed, tool, action, label, steps, skill, receipt } = row;
+  const skillRoute = skillLinkRoute(skill);
+  const showToolsSettings = isToolsSettingsRelevant({ failed, tool, action });
   const format = useUi((state) => state.timestampFormat);
   const clock = clockTime(entry.ts, format);
   const details = useRef<HTMLDetailsElement>(null);
@@ -64,11 +83,19 @@ const Row = memo(function Row({ row, threadId, initialSeq }: { row: ActivityRow;
                 {long ? <p>{entry.detail}</p> : null}
                 {steps?.map((step, index) => <p key={index}>{index + 1}. {step.text}{step.status ? ` · ${step.status}` : ""}</p>)}
                 {tool ? <CallEvidence tool={tool} threadId={threadId} label={label} /> : null}
-                <Button small tone="quiet" onClick={() => {
-                  setOpen(false);
-                  original.current?.focus();
-                  original.current?.scrollIntoView?.({ block: "nearest" });
-                }}>Locate original event</Button>
+                <div className="activity-drawer-acts">
+                  {skillRoute ? (
+                    <Button small tone="quiet" onClick={() => navigate(skillRoute)}>Open in Skills</Button>
+                  ) : null}
+                  {showToolsSettings ? (
+                    <Button small tone="quiet" onClick={() => navigate({ name: "settings", section: "tools" })}>Tools &amp; connectors</Button>
+                  ) : null}
+                  <Button small tone="quiet" onClick={() => {
+                    setOpen(false);
+                    original.current?.focus();
+                    original.current?.scrollIntoView?.({ block: "nearest" });
+                  }}>Locate original event</Button>
+                </div>
               </div>
             ) : null}
           </details>
