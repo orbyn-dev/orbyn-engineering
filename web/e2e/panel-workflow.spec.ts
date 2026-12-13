@@ -11,7 +11,7 @@ async function openTool(page: Page, tool: string) {
 test("panel-workflow: review, edit, check Terminal and Browser, then recover the diff and unsaved file", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 900 });
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.addInitScript(() => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ panelOpen: true })));
+  await page.addInitScript(() => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ panelOpen: true, projectFolders: true })));
   const patch = ["@@ -0,0 +1,120 @@", ...Array.from({ length: 120 }, (_, index) => `+line ${index + 1}`), ""].join("\n");
   await page.route(/\/api\/threads\/t-done\/diff(?:\?|$)/, (route) => route.fulfill({
     json: [
@@ -79,7 +79,7 @@ for (const [name, theme] of themes) {
   test(`panel-workflow: labelled tabs and long paths across all panel widths (${name})`, async ({ page }, info) => {
     await page.setViewportSize({ width: 1600, height: 900 });
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await page.addInitScript((prefs) => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ ...prefs, panelOpen: true })), theme);
+    await page.addInitScript((prefs) => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ ...prefs, panelOpen: true, projectFolders: true })), theme);
     await page.route(/\/api\/threads\/t-done\/diff(?:\?|$)/, (route) => route.fulfill({
       json: ["src/auth/flows/redirect.ts", "tests/integration/fixtures/auth/redirect.ts"].map((path) => ({
         path, patch: "@@ -1 +1 @@\n-return next;\n+return safePath(next);\n", status: "modified", additions: 1, deletions: 1,
@@ -88,6 +88,7 @@ for (const [name, theme] of themes) {
     await page.goto("/__mock/scenario/default?to=/%23/threads/t-done");
     const context = panel(page);
     const capture = async (state: string) => {
+      await expect(page.getByRole("group", { name: "Threads grouped by project" })).toHaveCount(0);
       const path = info.outputPath(`${name}-${state}.png`);
       await context.screenshot({ path, animations: "disabled" });
       await info.attach(`${name}-${state}`, { path, contentType: "image/png" });
@@ -109,6 +110,10 @@ for (const [name, theme] of themes) {
       await expect.poll(() => context.evaluate((node) => Math.round(node.getBoundingClientRect().width))).toBe(width);
       await expect(context.getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "true");
       await expect.poll(() => context.locator(".ctx-tabs").evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+      if (width === 380) {
+        const label = context.getByRole("tab", { name: "Changes" }).locator(".ctx-tab-label");
+        await expect.poll(() => label.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
+      }
       await capture(String(width));
       if (width === 380) {
         for (const label of ["More tabs", "Open a tab"]) {
@@ -125,5 +130,58 @@ for (const [name, theme] of themes) {
     await page.context().setOffline(true);
     await expect(context.getByText("You’re offline", { exact: true })).toBeVisible();
     await capture("offline");
+  });
+}
+
+for (const [mode, width] of [["overlay", 1000], ["sheet", 390]] as const) {
+  test(`panel-workflow: ${mode} returns keyboard focus to the thread`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto("/__mock/scenario/default?to=/%23/threads/t-done");
+    const toggle = page.getByRole("button", { name: "Show side panel", exact: true });
+    await toggle.press("Enter");
+    await expect(panel(page)).toHaveAttribute("data-mode", mode);
+    const plus = panel(page).getByRole("button", { name: "Open a tab" });
+    await plus.press("Enter");
+    await expect(page.getByRole("menu", { name: "Open a tab" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(plus).toBeFocused();
+    if (mode === "sheet") {
+      await expect(panel(page).getByRole("separator", { name: "Resize panel" })).toHaveCount(0);
+      await panel(page).getByRole("button", { name: "Back to thread" }).press("Enter");
+    } else {
+      await page.keyboard.press("Escape");
+    }
+    await expect(panel(page)).toBeHidden();
+    await expect(toggle).toBeFocused();
+  });
+}
+
+for (const [platform, modifier, shortcut] of [["MacIntel", "Meta", "⌘D"], ["Win32", "Control", "Ctrl+D"]] as const) {
+  test(`panel-workflow: launcher and maximise shortcuts under ${platform} keyboard emulation`, async ({ page }) => {
+    await page.setViewportSize({ width: 1500, height: 900 });
+    await page.addInitScript((value) => Object.defineProperty(navigator, "platform", { value }), platform);
+    // The dev mock has only a subset of orbynd's built-in keymap. Use the panel rules from settings/keybindings.rs.
+    await page.route("**/api/keybindings", (route) => route.fulfill({ json: {
+      path: "keybindings.json", issues: [], conflicts: [],
+      rules: [
+        { key: "mod+t", command: "rightPanel.new", when: "rightPanelOpen && !terminalFocus", remove: false },
+        { key: "mod+alt+shift+b", command: "rightPanel.maximize", when: "rightPanelOpen && !terminalFocus", remove: false },
+        { key: "mod+d", command: "diff.toggle", when: "!terminalFocus", remove: false },
+      ],
+    } }));
+    await page.goto("/__mock/scenario/default?to=/%23/threads/t-done");
+    await page.getByRole("button", { name: "Show side panel" }).click();
+    await expect(panel(page)).toHaveAttribute("data-mode", "docked");
+    await page.keyboard.press(`${modifier}+t`);
+    const changes = page.getByRole("menuitem", { name: /^Changes/ });
+    await expect(changes.locator(".menu-shortcut")).toHaveText(shortcut);
+    await changes.press("Enter");
+    await expect(panel(page).getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "true");
+    await page.keyboard.press(`${modifier}+Alt+Shift+b`);
+    await expect(panel(page)).toHaveAttribute("data-maximized", "true");
+    await expect(panel(page).getByRole("button", { name: "Restore", exact: true })).toBeVisible();
+    await page.keyboard.press(`${modifier}+Alt+Shift+b`);
+    await expect(panel(page)).not.toHaveAttribute("data-maximized", "true");
+    await expect(panel(page).getByRole("separator", { name: "Resize panel" })).toBeVisible();
   });
 }
