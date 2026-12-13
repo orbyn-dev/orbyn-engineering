@@ -557,6 +557,34 @@ describe("Composer", () => {
     start.mockRestore();
   });
 
+  it.each(["send", "queue", "failure", "steer"])("keeps new attachments during a pending %s", async (mode) => {
+    let finish!: (value: never) => void;
+    let fail!: (reason: Error) => void;
+    const pending = new Promise<never>((resolve, reject) => { finish = resolve; fail = reject; });
+    const request = vi.spyOn(api, mode === "queue" ? "enqueue" : mode === "steer" ? "steer" : "startRun").mockReturnValue(pending);
+    const upload = vi.spyOn(api, "uploadAttachment")
+      .mockResolvedValueOnce({ id: "a1", name: "a.png" } as never)
+      .mockResolvedValueOnce({ id: "b1", name: "b.png" } as never);
+    useUi.setState({ followUpBehavior: mode === "steer" ? "steer" : "queue" });
+    setup(mode === "queue" || mode === "steer" ? { active_run: { ...run, state: "running" } as Run } : {});
+    const input = screen.getByLabelText("Attach files", { selector: "input" });
+    await userEvent.upload(input, new File(["a"], "a.png"));
+    await userEvent.type(box(), "look{Enter}");
+    await waitFor(() => expect(request).toHaveBeenCalled());
+    if (mode !== "steer") expect(request).toHaveBeenCalledWith("t1", "look", ["a1"]);
+    await userEvent.upload(input, new File(["b"], "b.png"));
+    await act(async () => {
+      if (mode === "failure") fail(new Error("Offline"));
+      else finish((mode === "steer" ? { state: "delivered" } : run) as never);
+    });
+    expect(screen.getByText("b.png")).toBeInTheDocument();
+    if (mode === "failure" || mode === "steer") expect(screen.getByText("a.png")).toBeInTheDocument();
+    else expect(screen.queryByText("a.png")).not.toBeInTheDocument();
+    request.mockRestore();
+    upload.mockRestore();
+    useUi.setState({ followUpBehavior: "queue" });
+  });
+
   it("sends attachments with the run and reports upload failure", async () => {
     const upload = vi
       .spyOn(api, "uploadAttachment")
