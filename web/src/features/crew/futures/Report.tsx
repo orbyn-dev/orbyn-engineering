@@ -112,15 +112,17 @@ function Combination({ report }: { report: Data }) {
   const previews = rows(report.previews);
   const combined = object(report.patch).result;
   const example = object(report.counterexample);
+  const checks = rows(report.checks);
+  const requirements = rows(example.requirements);
   return <>
     {!!previews.length && <Comparison label="Model comparison" columns={["Model", "After change", "Offline"]}
       data={[...previews, ...(combined ? [object(combined)] : [])].map((row, i) =>
         [i === previews.length ? "Combined" : `Model ${i + 1}`, friendly(row.afterChange), friendly(row.whileDisconnected)])} />}
     {example.steps ? <ol>{list(example.steps).map((step, i) => <li key={i}>{text(step)}</li>)}</ol> : null}
-    {rows(report.checks ?? example.requirements).map((row, i) =>
+    {(checks.length ? checks : requirements).map((row, i) =>
       <p key={i}>{friendly(row.behavior)} · {row.passed === true ? "Passed" : row.passed === false ? "Failed" : "Unknown"}</p>)}
     {example.requirements ? <Comparison label="Conflicting requirements" columns={["Requirement", "Needs", "Model 1"]}
-      data={rows(example.requirements).map((row) => [friendly(row.behavior), friendly(row.expected), friendly(row.actual)])} /> : null}
+      data={requirements.map((row) => [friendly(row.behavior), friendly(row.expected), friendly(row.actual)])} /> : null}
   </>;
 }
 

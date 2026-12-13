@@ -244,7 +244,7 @@ describe("Futures in a Team thread", () => {
     const typed = {...result, worker: "localA", locked: {resolved: "light", choice: "dark"}};
     const patch = {...result, worker: "localB", locked: {choice: "dark", resolved: "light"}};
     const mismatch = {...patch, locked: {choice: "light", resolved: "light"}};
-    const candidates = [
+    const candidates: Array<{ name: string; restoredChoice?: boolean | null; trials: typeof typed[] }> = [
       {name: "Confirmed", restoredChoice: true, trials: [typed, patch]},
       {name: "Inconclusive", restoredChoice: null, trials: [typed, patch]},
       {name: "Different rows", restoredChoice: null, trials: [typed, mismatch]},
@@ -262,12 +262,18 @@ describe("Futures in a Team thread", () => {
 
   it("shows contradictory requirements, both rehearsal trials and the first offline failure", () => {
     const {rerender} = render(<Report record={{...preview, operation: {kind: "combine", fixture: "theme", behaviors: ["offlineAccess","immediatePolicy"]},
-      report: {reason:"Offline conflict", counterexample: {steps:["Disconnect"], requirements:[
-        {behavior:"offlineAccess", expected:"dark", actual:"dark"},
-        {behavior:"immediatePolicy", expected:null, actual:"dark"},
-      ]}}}} />);
+      report: {outcome: "decision", reason: "Offline conflict", patch: null, checks: [], counterexample: {
+        steps: ["Save an explicit choice", "Disconnect", "Change the organization default", "Read the setting"],
+        requirements: [
+          {behavior: "offlineAccess", online: false, expected: "dark", actual: null, passed: false},
+          {behavior: "immediatePolicy", online: false, expected: null, actual: null, passed: true},
+        ],
+      }}}} />);
     expect(screen.getByText("Disconnect")).toBeVisible();
-    expect(screen.getByText("Unavailable")).toBeVisible();
+    expect(screen.getByText("Allow offline access · Failed")).toBeVisible();
+    expect(screen.getByText("Enforce policy immediately · Passed")).toBeVisible();
+    const conflict = within(screen.getByRole("table", {name: "Conflicting requirements"}));
+    expect(conflict.getByRole("row", {name: "Allow offline access Dark Unavailable"})).toBeVisible();
     rerender(<Report record={{...preview, operation: {kind: "rehearse", fixture: "theme"},
       report: {candidates: [{name:"Source flag", trials:[{worker:"localA",restored:"dark"},{worker:"localB",restored:"light"}]}]}}} />);
     expect(screen.getByText("Source flag")).toBeVisible();
