@@ -1189,6 +1189,11 @@ Moving or deleting a thread clears its setup and closes its old terminals/previe
 
 ## Settings and maintenance
 
+Rescanning a Crew project refreshes its proposed roster, stack and checks while
+preserving its work mode and nullable default thread mode. An absent thread mode
+follows the global setting. An explicit Team or Solo choice survives a change to
+that setting, even when the two values matched at the time of the choice.
+
 Animated disclosures clip their content without owning an internal scroll offset.
 The settings pane owns scrolling; focus and scroll-into-view during the 200 ms
 height transition must not move a control inside a hidden scroll container between
