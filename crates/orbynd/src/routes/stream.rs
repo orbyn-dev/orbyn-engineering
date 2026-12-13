@@ -24,6 +24,7 @@ use axum::routing::{get, post};
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/shell/events", get(shell_events))
+        .route("/api/shell/aux-events", get(shell_aux_events))
         .route("/api/updates/events", get(update_events))
         .route("/api/environment/events", get(environment_events))
         .route("/api/threads/{id}/events", get(thread_events))
@@ -210,8 +211,15 @@ pub async fn engine_update_events(
 
 /// What the shell sends the windows: the events held while no window was there, then each one. The counted watch lives as long as
 /// this stream.
-pub(super) fn shell_stream(core: &Core) -> impl Stream<Item = orbyn_contracts::ShellEvent> + use<> {
-    let mut watch = core.shell.watch();
+pub(super) fn shell_stream(
+    core: &Core,
+    auxiliary: bool,
+) -> impl Stream<Item = orbyn_contracts::ShellEvent> + use<> {
+    let mut watch = if auxiliary {
+        core.shell.watch_auxiliary()
+    } else {
+        core.shell.watch()
+    };
     let held = std::mem::take(&mut watch.held).into_iter();
     stream::unfold((watch, held), |(mut watch, mut held)| async move {
         let event = match held.next() {
@@ -232,7 +240,15 @@ pub(super) fn shell_stream(core: &Core) -> impl Stream<Item = orbyn_contracts::S
 pub async fn shell_events(
     State(state): State<AppState>,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
-    let frames = shell_stream(&state.core)
+    let frames = shell_stream(&state.core, false)
+        .filter_map(|event| async move { Event::default().json_data(&event).ok().map(Ok) });
+    Sse::new(frames).keep_alive(KeepAlive::new().interval(KEEP_ALIVE))
+}
+
+pub async fn shell_aux_events(
+    State(state): State<AppState>,
+) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    let frames = shell_stream(&state.core, true)
         .filter_map(|event| async move { Event::default().json_data(&event).ok().map(Ok) });
     Sse::new(frames).keep_alive(KeepAlive::new().interval(KEEP_ALIVE))
 }

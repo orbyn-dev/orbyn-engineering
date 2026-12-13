@@ -50,6 +50,7 @@ fn principal(state: &AppState, headers: &HeaderMap) -> Result<String, CoreError>
 enum Topic {
     Environment,
     Shell,
+    ShellAuxiliary,
     EngineUpdates,
     Thread(String),
     CrewChannel(String),
@@ -68,6 +69,7 @@ impl Topic {
         match raw {
             "environment" => Ok(Self::Environment),
             "shell" => Ok(Self::Shell),
+            "shell-auxiliary" => Ok(Self::ShellAuxiliary),
             "engine-updates" => Ok(Self::EngineUpdates),
             _ => match raw.split_once(':') {
                 Some(("thread", id)) if !id.is_empty() && id.len() <= 128 => {
@@ -342,8 +344,8 @@ async fn start(
                 }
             }
         }),
-        Topic::Shell => tokio::spawn(async move {
-            let mut shell = Box::pin(shell_stream(&core));
+        Topic::Shell | Topic::ShellAuxiliary => tokio::spawn(async move {
+            let mut shell = Box::pin(shell_stream(&core, matches!(topic, Topic::ShellAuxiliary)));
             while let Some(next) = shell.next().await {
                 let Some(out) = event(&key, None, &next) else {
                     continue;

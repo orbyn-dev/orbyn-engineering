@@ -168,10 +168,12 @@ function BootedApp() {
     if (!ready) return;
     void readShellStatus().catch(() => undefined);
     const preview = previewWindowRoute(window.location.hash);
+    const auxiliary = Boolean(preview || launcherWindowRoute(window.location.hash));
     return followShell((event) => {
+      if (auxiliary && event.type === "show_preview") return;
       if (!preview) onShellEvent(event);
       else if (event.type === "failed") useUi.getState().pushToast(event.message);
-    });
+    }, auxiliary);
   }, [ready]);
 
   switch (boot.state) {

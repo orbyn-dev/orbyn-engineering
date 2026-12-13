@@ -2505,7 +2505,7 @@ and subscribes topics with plain POSTs. The old routes stay.
   subscribe is refused with the topic's own answer (400 "That topic is not valid.", 404 for an unknown thread, 400 for bad
   explorer pairs, and the same for `vcs-branch:`, which also answers 400 for a folder outside Git); a second subscribe to a topic restarts it; unsubscribing a topic that is not subscribed is not an error.
   `GET /api/stream/connections` returns `{"open": n}`, so a test can assert one connection per window.
-- Topics: `environment`, `shell`, `engine-updates`, `thread:{id}`, `crew-channel:{thread_id}`,
+- Topics: `environment`, `shell`, `shell-auxiliary`, `engine-updates`, `thread:{id}`, `crew-channel:{thread_id}`,
   `explorer:{json [[project, worktree], ...]}` (the worktree filter belongs to that subscription) and
   `vcs-branch:{json [[project, worktree], ...]}` (the branch status stream, below). `crew-channel:` sends, first and on each
   change, `{kind: "snapshot"|"update", event}` with the same `ThreadChannelEvent` the separate
@@ -3416,7 +3416,8 @@ nothing. The service drops anything that isn't a short `http` or `https` URL, an
 at most eight waiting links. It opens a link only when `open_web_links_in_app` is on, which
 is off by default, and only in a preview tab of the live thread in a trusted project that
 changed last. The audit actor for that tab is `desktop_link`. The window is then told to
-show that tab. A refusal, such as no trusted thread or the setting being off, reaches the
+show that tab. A pending preview intent waits for a main window even if an auxiliary
+preview or launcher window subscribes first. A refusal, such as no trusted thread or the setting being off, reaches the
 window as a toast. A web link is never handed back to the system browser, because when
 this app is the default that would return it here.
 Windows declares no web links: a default browser there needs registered capabilities
@@ -4574,6 +4575,7 @@ every method, path and which routes need a credential.
 | `GET /api/storage/cleanup/preview` | `CleanupPreview`: counts and bytes per kind that a run now would remove, and what it would hold back (uncommitted or shared worktrees). Changes and records nothing |
 | `GET /api/shell` | `ShellStatus` |
 | `GET /api/shell/events` | SSE `ShellEvent`, with events held for the first window |
+| `GET /api/shell/aux-events` | SSE `ShellEvent` for an auxiliary window; held preview intents wait for a main window |
 | `POST /api/shell/actions` | `ShellRequest` (`202`, `422` with no shell) |
 | `GET /api/updates`, `POST /api/updates/check` | `UpdateStatus`; a check only reads |
 | `GET /api/updates/events` | SSE `UpdateStatus` on each change |

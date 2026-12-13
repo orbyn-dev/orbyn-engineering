@@ -56,6 +56,7 @@ pub struct ShellBridge {
     events: broadcast::Sender<ShellEvent>,
     held: Mutex<VecDeque<ShellEvent>>,
     windows: Arc<AtomicUsize>,
+    main_windows: Arc<AtomicUsize>,
     facts: Mutex<ShellFacts>,
     power: Mutex<PowerState>,
     pick: Mutex<Option<Pick>>,
@@ -74,11 +75,15 @@ pub struct ShellWatch {
     /// What arrived while no window was there.
     pub held: Vec<ShellEvent>,
     windows: Arc<AtomicUsize>,
+    main_windows: Option<Arc<AtomicUsize>>,
 }
 
 impl Drop for ShellWatch {
     fn drop(&mut self) {
         self.windows.fetch_sub(1, Ordering::SeqCst);
+        if let Some(main) = &self.main_windows {
+            main.fetch_sub(1, Ordering::SeqCst);
+        }
     }
 }
 
@@ -92,6 +97,7 @@ impl Default for ShellBridge {
             events: broadcast::channel(256).0,
             held: Mutex::new(VecDeque::new()),
             windows: Arc::default(),
+            main_windows: Arc::default(),
             facts: Mutex::default(),
             power: Mutex::default(),
             pick: Mutex::new(None),
@@ -229,13 +235,37 @@ impl ShellBridge {
         *lock(&self.power)
     }
     pub fn watch(&self) -> ShellWatch {
+        self.watch_for(true)
+    }
+
+    /// An auxiliary window receives shell events but cannot consume held preview intents.
+    pub fn watch_auxiliary(&self) -> ShellWatch {
+        self.watch_for(false)
+    }
+
+    fn watch_for(&self, main: bool) -> ShellWatch {
         // Under the same lock as `publish`, so an event is either held or received.
         let mut held = lock(&self.held);
         self.windows.fetch_add(1, Ordering::SeqCst);
+        if main {
+            self.main_windows.fetch_add(1, Ordering::SeqCst);
+        }
+        let events = self.events.subscribe();
+        let mut delivered = Vec::new();
+        let mut retained = VecDeque::new();
+        for event in held.drain(..) {
+            if !main && matches!(event, ShellEvent::ShowPreview { .. }) {
+                retained.push_back(event);
+            } else {
+                delivered.push(event);
+            }
+        }
+        *held = retained;
         ShellWatch {
-            events: self.events.subscribe(),
-            held: held.drain(..).collect(),
+            events,
+            held: delivered,
             windows: self.windows.clone(),
+            main_windows: main.then(|| self.main_windows.clone()),
         }
     }
 
@@ -261,6 +291,16 @@ impl ShellBridge {
 
     fn publish(&self, event: ShellEvent) {
         let mut held = lock(&self.held);
+        if matches!(event, ShellEvent::ShowPreview { .. }) {
+            if self.main_windows.load(Ordering::SeqCst) == 0 {
+                if held.len() == HELD_EVENTS {
+                    held.pop_front();
+                }
+                held.push_back(event.clone());
+            }
+            let _ = self.events.send(event);
+            return;
+        }
         if self.events.send(event.clone()).is_err() {
             if held.len() == HELD_EVENTS {
                 held.pop_front();
@@ -774,6 +814,49 @@ mod tests {
             rest += 1;
         }
         assert_eq!(rest, WAITING_WEB_LINKS - 1);
+    }
+
+    #[test]
+    fn preview_subscriber_does_not_consume_a_held_show_preview() {
+        let shell = ShellBridge::default();
+        let intent = ShellEvent::ShowPreview {
+            thread_id: "thread".into(),
+            tab_id: "tab".into(),
+        };
+        shell.publish(intent.clone());
+        let _preview = shell.watch_auxiliary();
+        let main = shell.watch();
+        assert_eq!(main.held, vec![intent]);
+        drop(main);
+        assert!(shell.watch().held.is_empty());
+    }
+
+    #[test]
+    fn preview_intent_waits_when_only_auxiliary_windows_are_listening() {
+        let shell = ShellBridge::default();
+        let _preview = shell.watch_auxiliary();
+        let intent = ShellEvent::ShowPreview {
+            thread_id: "thread".into(),
+            tab_id: "tab".into(),
+        };
+        shell.publish(intent.clone());
+        let main = shell.watch();
+        assert_eq!(main.held, vec![intent]);
+    }
+
+    #[test]
+    fn main_receives_live_preview_once_without_a_held_copy() {
+        let shell = ShellBridge::default();
+        let _auxiliary = shell.watch_auxiliary();
+        let mut main = shell.watch();
+        let intent = ShellEvent::ShowPreview {
+            thread_id: "thread".into(),
+            tab_id: "tab".into(),
+        };
+        shell.publish(intent.clone());
+        assert_eq!(main.events.try_recv().unwrap(), intent);
+        drop(main);
+        assert!(shell.watch().held.is_empty());
     }
 
     #[test]
