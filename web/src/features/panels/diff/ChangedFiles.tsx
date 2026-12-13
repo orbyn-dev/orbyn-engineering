@@ -82,6 +82,8 @@ export function ChangedFiles({ files, more, selected, filter, onFilter, onPick, 
     event.preventDefault();
     next.focus();
   };
+  // A filter can hide the file whose patch is still open. Keep one visible result in the tab sequence.
+  const focusKey = files.some((file) => fileKey(file) === selected) ? selected : files[0] ? fileKey(files[0]) : null;
   const row = (file: RepoFile) => {
     const numbers = fileNumbers(file);
     const summary = typeof numbers === "string" ? numbers : `${numbers.added} ${numbers.removed}`;
@@ -92,7 +94,7 @@ export function ChangedFiles({ files, more, selected, filter, onFilter, onPick, 
         className={`fli ${fileKey(file) === selected ? "on" : ""}`}
         data-diff-row={file.path}
         aria-current={fileKey(file) === selected || undefined}
-        tabIndex={fileKey(file) === (selected ?? (files[0] ? fileKey(files[0]) : null)) ? 0 : -1}
+        tabIndex={fileKey(file) === focusKey ? 0 : -1}
         title={fileName(file)}
         aria-label={`${KIND[changeOf(file)]} ${fileName(file)}${summary ? `, ${summary}` : ""}`}
         onClick={() => onPick(fileKey(file))}

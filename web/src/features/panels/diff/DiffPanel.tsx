@@ -80,7 +80,10 @@ export interface DiffBookmark {
   pickedRun: string | null;
   picked: string | null;
   pickedBase: string | null;
-  path: string;
+  path: string | null;
+  filter: string;
+  allFiles: boolean;
+  collapsed: boolean;
   scope: string | null;
   top: number;
   listTop: number;
@@ -232,10 +235,10 @@ export function DiffPanel({ threadId, bookmark }: { threadId: string; bookmark?:
   const resolved = useResolvedThreadPath(threadId, reveal ? { ...reveal, basis: "repository" } : null);
   const consume = useUi((state) => state.consumeDiffReveal);
   // The file on show is named by `fileKey` (repository and path), so two README.md files in different repositories are two files.
-  const [pickedPath, setPickedPath] = useState<string | null>(resume?.path ?? null);
-  const [filter, setFilter] = useState("");
-  const [shownFully, setShownFully] = useState<ReadonlySet<string>>(() => new Set(resume?.full ? [resume.path] : []));
-  const [allFiles, setAllFiles] = useState(false);
+  const [pickedPath, setPickedPath] = useState<string | null>(collapsed && !resume?.collapsed ? null : resume?.path ?? null);
+  const [filter, setFilter] = useState(resume?.filter ?? "");
+  const [shownFully, setShownFully] = useState<ReadonlySet<string>>(() => new Set(resume?.full && resume.path ? [resume.path] : []));
+  const [allFiles, setAllFiles] = useState(resume?.allFiles ?? false);
   const [findOpen, setFindOpen] = useState(false);
   const [needle, setNeedle] = useState("");
   const [hitAt, setHitAt] = useState(0);
@@ -305,7 +308,13 @@ export function DiffPanel({ threadId, bookmark }: { threadId: string; bookmark?:
   );
   const hit = hits.length > 0 ? hits[Math.min(hitAt, hits.length - 1)] ?? null : null;
   // Turning Collapse all files on closes the file that was open.
-  useEffect(() => { if (collapsed) setPickedPath(null); }, [collapsed]);
+  const previousList = useRef({ collapsed, source, filter });
+  useEffect(() => {
+    const previous = previousList.current;
+    if (collapsed && !previous.collapsed) setPickedPath(null);
+    if (previous.source !== source || previous.filter !== filter) setAllFiles(false);
+    previousList.current = { collapsed, source, filter };
+  }, [collapsed, source, filter]);
   // Stepping to a match in another file opens that file.
   // Only stepping to a match does this; picking another file in the list stays where the person put it.
   const hitKey = hit ? `${hit.path}:${hit.row}:${hit.start}` : "";
@@ -314,7 +323,6 @@ export function DiffPanel({ threadId, bookmark }: { threadId: string; bookmark?:
     if (hitPath) setPickedPath(hitPath);
   }, [hitKey, hitPath]);
   useEffect(() => setHitAt(0), [wanted]);
-  useEffect(() => setAllFiles(false), [source, filter]);
 
   useEffect(() => {
     if (!reveal) return;
@@ -363,7 +371,7 @@ export function DiffPanel({ threadId, bookmark }: { threadId: string; bookmark?:
   const failed = diff.status === "error";
   const untrusted = failed && toFailure(diff.error).code === "folder_untrusted";
   useLayoutEffect(() => {
-    if (!bookmark || !selectedPath || loading || failed) return;
+    if (!bookmark || loading || failed) return;
     const patch = root.current?.querySelector<HTMLElement>(".x2main");
     const list = root.current?.querySelector<HTMLElement>(".fl2");
     if (!patch || !list) return;
@@ -377,8 +385,8 @@ export function DiffPanel({ threadId, bookmark }: { threadId: string; bookmark?:
     // Scroll events only update the bookmark, never React state. A layout switch replaces both nodes.
     const remember = () => {
       bookmark.current = {
-        threadId, source, pickedRun, picked, pickedBase, path: selectedPath, scope,
-        top: patch.scrollTop, listTop: list.scrollTop, full: shownFully.has(selectedPath),
+        threadId, source, pickedRun, picked, pickedBase, path: selectedPath, scope, filter, allFiles, collapsed,
+        top: patch.scrollTop, listTop: list.scrollTop, full: selectedPath !== null && shownFully.has(selectedPath),
       };
     };
     remember();
@@ -388,7 +396,7 @@ export function DiffPanel({ threadId, bookmark }: { threadId: string; bookmark?:
       patch.removeEventListener("scroll", remember);
       list.removeEventListener("scroll", remember);
     };
-  }, [bookmark, threadId, scope, source, pickedRun, picked, pickedBase, selectedPath, loading, failed, wide, shownFully]);
+  }, [bookmark, threadId, scope, source, pickedRun, picked, pickedBase, selectedPath, loading, failed, wide, shownFully, filter, allFiles, collapsed]);
   const added = files.reduce((sum, file) => sum + file.additions, 0);
   const removed = files.reduce((sum, file) => sum + file.deletions, 0);
   // Nothing changed means nothing to open a pull request for. In the working-tree, turn and thread scopes the list holds
