@@ -111,7 +111,10 @@ export function CrewTeamTab({
         <div className="ch-team-grid" role="list" aria-label="Crew team">
           {roles.map((role) => {
             const card = cardPresence(role, team.presence);
-            const state = team.connection ? "idle" : card.state;
+            const unavailable = card.sessions.length === 0 && (team.connection || team.unavailable || team.pending);
+            const state = unavailable ? "idle" : card.state;
+            const label = team.connection === "offline" ? "Offline" : team.connection === "service-down" ? "Disconnected"
+              : team.connection === "refreshing" || team.pending ? "Refreshing…" : unavailable ? "Status unavailable" : card.pillLabel;
             const canonical = toCanonicalBotRole(role.role);
             return (
               <article
@@ -119,15 +122,15 @@ export function CrewTeamTab({
                 className="ch-bot-card"
                 role="listitem"
                 aria-label={role.name}
-                data-presence={state}
+                data-presence={unavailable ? "unknown" : state}
               >
                 <div className="ch-bot-avatar">
                   <BotStatusPill
                     className="ch-bot-floating-pill"
                     role={canonical}
                     state={state}
-                    label={team.connection ? "Disconnected" : card.pillLabel}
-                    animated={animated}
+                    label={label}
+                    animated={animated && !unavailable}
                     phaseSeed={role.id}
                   />
                   <BotFace
@@ -136,19 +139,19 @@ export function CrewTeamTab({
                     size={48}
                     reaction={team.reactions[canonical]}
                     halo
-                    animated={animated}
+                    animated={animated && !unavailable}
                     phaseSeed={role.id}
                   />
                 </div>
                 <h3 className="ch-card-title">{role.name}</h3>
                 <p className="ch-card-task">{BOT_ROLE_LABELS[role.role]}</p>
-                <div className="ch-card-actions">
+                {!unavailable ? <div className="ch-card-actions">
                   <CrewTeamSessionPicker
                     roleName={role.name}
                     sessions={card.sessions}
                     onOpenSession={(threadId) => onOpenSession(role, threadId)}
                   />
-                </div>
+                </div> : null}
                 <details className="ch-role-details">
                   <summary>Bot details</summary>
                   <span className="ch-model-pill">

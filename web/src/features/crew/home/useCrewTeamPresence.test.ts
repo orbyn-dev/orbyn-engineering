@@ -1,4 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { useConnection } from "../../../product/state/connection";
+import { useWorkspace } from "../../../product/state/workspace";
+import * as botApi from "../bot-faces";
 import type { Thread } from "../../../api/types";
 import type { BotSessionState } from "../../../generated/BotSessionState";
 import type { CrewBotRole } from "../../../generated/CrewBotRole";
@@ -11,6 +15,8 @@ import {
   presenceTaskLine,
   recentTeamResults,
   teamReactions,
+  useCrewTeamPresence,
+  workingSessions,
 } from "./useCrewTeamPresence";
 
 function thread(id: string, title: string, updatedAt = "2026-12-11T00:00:00Z"): Thread {
@@ -212,5 +218,57 @@ describe("Team overview evidence", () => {
     ] });
     expect(results.map((result) => result.label)).toEqual(["Done", "Failed", "Stopped"]);
     expect(results[1]?.reason).toBe("A check failed.");
+  });
+});
+
+describe("Team session availability", () => {
+  const first = thread("first", "No channel", "2026-12-12T02:00:00Z");
+  const second = thread("second", "Live assignment");
+  const active = bot("second", "builder-one", "builder", "executing", { active_task_id: "live" });
+  const read: botApi.ThreadBotsReadResult = {
+    status: "ok", data: { thread_id: "second", state: "dispatched", bots: [active] },
+  };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    useConnection.setState({ crewPreview: false, serviceDown: false, offline: false });
+    useWorkspace.setState({ threads: {} });
+  });
+
+  it("lists working bot IDs even when a waiting bot has the same role and parent", () => {
+    const bots = { second: [active, bot("second", "builder-two", "builder", "paused")] };
+    expect(buildTeamPresence([second], bots).builder?.state).toBe("waiting");
+    expect(workingSessions([second], bots).map((session) => session.botId)).toEqual(["builder-one"]);
+  });
+
+  it("continues after a missing first channel and withholds stale work until a successful reconnect", async () => {
+    useConnection.setState({ crewPreview: true, serviceDown: false, offline: false });
+    useWorkspace.setState({ threads: { first, second } });
+    const reader = vi.spyOn(botApi, "readCrewThreadBotsSafe").mockImplementation(async (id) =>
+      id === "first" ? { status: "not_found" } : read);
+    const { result } = renderHook(() => useCrewTeamPresence("p-app"));
+    await waitFor(() => expect(result.current.sessions[0]?.botId).toBe("builder-one"));
+    act(() => useConnection.setState({ offline: true }));
+    expect(result.current.sessions).toHaveLength(0);
+    expect(result.current.lastActivity[0]?.botId).toBe("builder-one");
+
+    let resolve!: (read: botApi.ThreadBotsReadResult) => void;
+    const deferred = new Promise<botApi.ThreadBotsReadResult>((done) => { resolve = done; });
+    reader.mockImplementation(async (id) => id === "first" ? { status: "not_found" } : deferred);
+    act(() => useConnection.setState({ offline: false }));
+    expect(result.current.connection).toBe("refreshing");
+    expect(result.current.sessions).toHaveLength(0);
+    expect(result.current.lastActivity[0]?.updatedAt).toBe(second.updated_at);
+    resolve({ status: "unavailable" });
+    await waitFor(() => expect(result.current.unavailable).toBe(true));
+    expect(result.current.sessions).toHaveLength(0);
+    expect(result.current.presence.builder).toBeUndefined();
+    expect(result.current.lastActivity[0]?.botId).toBe("builder-one");
+
+    reader.mockImplementation(async (id) => id === "first" ? { status: "not_found" } : read);
+    act(() => result.current.retry());
+    await waitFor(() => expect(result.current.sessions[0]?.botId).toBe("builder-one"));
+    expect(result.current.lastActivity).toHaveLength(0);
+    expect(result.current.reactions).toEqual({});
   });
 });

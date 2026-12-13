@@ -7,7 +7,7 @@ import { when } from "../flow/live/model";
 import { botRoleOf, scrubFrom, statusKeyOf } from "../needsyou/NeedsYou";
 import type { NeedsState } from "../needsyou/useNeedsYou";
 import { botStateForPlainStatus, friendlyBotName, friendlyTaskTitle } from "./crewFormat";
-import type { TeamSnapshot } from "./useCrewTeamPresence";
+import type { LiveTeamSession, TeamSnapshot } from "./useCrewTeamPresence";
 
 function openThread(id: string) {
   navigate({ name: "thread", id });
@@ -95,28 +95,42 @@ export function TeamRequests({ needs, onReview }: {
   );
 }
 
+function SessionRows({ sessions, stale = false }: { sessions: LiveTeamSession[]; stale?: boolean }) {
+  return sessions.map((session) => (
+    <div className="ch-summary-row" key={JSON.stringify([session.threadId, session.botId])}>
+      <BotFace role={session.role} size={32} state={stale ? "idle" : session.state} animated={stale ? false : undefined} />
+      <div className="ch-summary-copy">
+        <strong>{friendlyTaskTitle(session.threadTitle, "Untitled thread")}</strong>
+        <span>{friendlyBotName(session.botName, session.role)} · {stale ? "" : friendlyTaskTitle(session.label, "Working") + " · "}
+          Updated <time dateTime={session.updatedAt}>{when(session.updatedAt)}</time>
+        </span>
+      </div>
+      <Button small tone="quiet" onClick={() => openSession(session)}>Open session</Button>
+    </div>
+  ));
+}
+
 export function TeamWork({ team }: { team: TeamSnapshot }) {
-  const sessions = Object.values(team.presence).flatMap((entry) => entry.sessions)
-    .filter((session) => session.state === "working" || session.state === "thinking" || session.state === "compacting")
-    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
-  if (!sessions.length && !team.connection) return null;
   return (
-    <section className="ch-overview" aria-label={team.connection ? "Last activity" : "Working now"}>
-      <h2>{team.connection ? "Last activity" : "Working now"}</h2>
-      {team.connection ? <span role="status">{team.connection === "offline" ? "Offline" : "Disconnected"}</span> : null}
-      {sessions.map((session) => (
-        <div className="ch-summary-row" key={JSON.stringify([session.threadId, session.botId])}>
-          <BotFace role={session.role} size={32} state={team.connection ? "idle" : session.state} animated={team.connection ? false : undefined} />
-          <div className="ch-summary-copy">
-            <strong>{friendlyTaskTitle(session.threadTitle, "Untitled thread")}</strong>
-            <span>{friendlyBotName(session.botName, session.role)} · {team.connection ? "" : friendlyTaskTitle(session.label, "Working") + " · "}
-              Updated <time dateTime={session.updatedAt}>{when(session.updatedAt)}</time>
-            </span>
+    <>
+      {team.sessions.length > 0 ? (
+        <section className="ch-overview" aria-label="Working now">
+          <h2>Working now</h2>
+          <SessionRows sessions={team.sessions} />
+        </section>
+      ) : null}
+      {team.connection || team.unavailable ? (
+        <section className="ch-overview" aria-label="Last activity">
+          <h2>Last activity</h2>
+          <div role="status" className="ch-summary-row">
+            {team.connection === "offline" ? "Offline" : team.connection === "service-down" ? "Disconnected"
+              : team.connection === "refreshing" ? "Refreshing sessions…" : "Some sessions are unavailable."}
+            {!team.connection ? <Button small onClick={team.retry}>Retry</Button> : null}
           </div>
-          <Button small tone="quiet" onClick={() => openSession(session)}>Open session</Button>
-        </div>
-      ))}
-    </section>
+          <SessionRows sessions={team.lastActivity} stale />
+        </section>
+      ) : null}
+    </>
   );
 }
 
