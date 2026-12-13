@@ -31,7 +31,7 @@ it("counts slots from the room using 92px labelled tabs and 28px controls", () =
 
 it("adjusts slot and control pitch when given a wider strip gap such as 8px on phone/coarse", () => {
   // With gap = 8: tab pitch = 98px (90 + 8), control pitch = 34px (26 + 8).
-  // 3 tabs + "+" need 3 * 98 + 34 = 328px; 327px overflows one into "...": floor((327 - 68) / 98) = 2.
+  // 3 tabs + "+" need 3 * 98 + 34 = 328px; 327px overflows one into "...": floor((327 - 86) / 98) = 2.
   expect(tabSlots(328, 3, 8)).toBe(3);
   expect(tabSlots(327, 3, 8)).toBe(2);
   expect(tabSlots(304, 3, 8)).toBe(2);
@@ -53,8 +53,8 @@ it("matches slot math across 320, 380, and 536px widths: room is width less 2px 
   expect(tabSlots(room(380), 2)).toBe(2);
   expect(tabSlots(room(380), 4)).toBe(2);
   expect(tabSlots(room(536), 4)).toBe(4);
-  // 320px with 5 tabs overflows into "...": 244 - 56 = 188 -> 2 tab slots.
-  expect(tabSlots(room(320), 5)).toBe(2);
+  // 320px with 5 tabs overflows into "...": 244 - 74 = 170 -> one labelled tab.
+  expect(tabSlots(room(320), 5)).toBe(1);
   // Six tabs + "+" need 6 * 92 + 28 = 580px of room (+ 76px = 656px panel width).
   expect(tabSlots(room(655), 6)).toBe(5);
   expect(tabSlots(room(656), 6)).toBe(6);

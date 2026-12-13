@@ -145,6 +145,26 @@ export interface CrewProfileStoreState {
   ): Promise<ProjectCrewProfile>;
 }
 
+type CrewSaveStatus =
+  | { state: "saving" | "saved" }
+  | { state: "failed"; retry(): void };
+
+// Transient feedback is separate from the persisted profiles. A null key is the global scope.
+export const useCrewProfileWrites = create<ReadonlyMap<string | null, CrewSaveStatus>>(() => new Map());
+
+function reportWrite(project: string | null, status: CrewSaveStatus | null) {
+  if (!status && !useCrewProfileWrites.getState().has(project)) return;
+  const next = new Map(useCrewProfileWrites.getState());
+  if (status) next.set(project, status);
+  else next.delete(project);
+  useCrewProfileWrites.setState(next, true);
+  if (status?.state === "saved") {
+    window.setTimeout(() => {
+      if (useCrewProfileWrites.getState().get(project) === status) reportWrite(project, null);
+    }, 2500);
+  }
+}
+
 let globalSeq = 0;
 let globalWriteChain: Promise<void> = Promise.resolve();
 const projectSeq = new Map<string, number>();
@@ -180,13 +200,16 @@ function syncGlobal(
 ): void {
   const seq = ++globalSeq;
   const payload = toWireGlobalSettings(next);
+  reportWrite(null, { state: "saving" });
   enqueueGlobalWrite(async () => {
     if (seq !== globalSeq) return;
     try {
       const wire = await putCrewSettings(payload);
-      if (seq === globalSeq) reconcile(fromWireGlobalSettings(wire, next));
+      if (seq !== globalSeq) return;
+      reconcile(fromWireGlobalSettings(wire, next));
+      reportWrite(null, { state: "saved" });
     } catch {
-      // Offline or isolated test environment; keep optimistic local state.
+      if (seq === globalSeq) reportWrite(null, { state: "failed", retry: () => syncGlobal(next, reconcile) });
     }
   });
 }
@@ -195,9 +218,9 @@ function syncProject(
   profile: ProjectCrewProfile,
   global: CrewGlobalDefaults,
   reconcile: (next: ProjectCrewProfile) => void,
-  onError?: (error: unknown, seq: number) => void,
-): number {
+): void {
   const seq = nextProjectSeq(profile.projectId);
+  reportWrite(profile.projectId, { state: "saving" });
   const payload = toWireProjectProfile(profile, global);
   enqueueProjectWrite(profile.projectId, async () => {
     if (!isLatestProjectSeq(profile.projectId, seq)) return;
@@ -205,12 +228,14 @@ function syncProject(
       const wire = await putProjectCrewProfile(profile.projectId, payload);
       if (isLatestProjectSeq(profile.projectId, seq)) {
         reconcile(fromWireProjectProfile(wire, global, profile, true));
+        reportWrite(profile.projectId, { state: "saved" });
       }
-    } catch (error) {
-      onError?.(error, seq);
+    } catch {
+      if (isLatestProjectSeq(profile.projectId, seq)) {
+        reportWrite(profile.projectId, { state: "failed", retry: () => syncProject(profile, global, reconcile) });
+      }
     }
   });
-  return seq;
 }
 
 /** Deletes the server's stored profile so a reset survives a reload instead of saving defaults back. */
@@ -220,15 +245,19 @@ function syncProjectDelete(
   reconcile: (next: ProjectCrewProfile) => void,
 ): void {
   const seq = nextProjectSeq(profile.projectId);
+  reportWrite(profile.projectId, { state: "saving" });
   enqueueProjectWrite(profile.projectId, async () => {
     if (!isLatestProjectSeq(profile.projectId, seq)) return;
     try {
       const wire = await deleteProjectCrewProfile(profile.projectId);
       if (isLatestProjectSeq(profile.projectId, seq)) {
         reconcile(fromWireProjectProfile(wire, global, profile, true));
+        reportWrite(profile.projectId, { state: "saved" });
       }
     } catch {
-      // Offline or isolated test environment; keep the optimistic local reset.
+      if (isLatestProjectSeq(profile.projectId, seq)) {
+        reportWrite(profile.projectId, { state: "failed", retry: () => syncProjectDelete(profile, global, reconcile) });
+      }
     }
   });
 }
@@ -251,12 +280,16 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
       projects: {},
 
       async hydrateGlobal(signal) {
+        const beforeWait = globalSeq;
         await globalWriteChain;
-        if (signal?.aborted) return;
+        if (signal?.aborted || beforeWait !== globalSeq) return;
         const seq = ++globalSeq;
         try {
           const wire = await getCrewSettings(signal);
           if (signal?.aborted || seq !== globalSeq) return;
+          // A fresh read supersedes the previous write. Never offer to replay an old
+          // whole-profile edit or deletion against newly loaded settings.
+          reportWrite(null, null);
           const next = fromWireGlobalSettings(wire, get().global);
           set({ global: next });
           syncUiBotAnimations(next.botAnimations);
@@ -266,14 +299,16 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
       },
 
       async hydrateProject(projectId, signal) {
+        const beforeWait = projectSeq.get(projectId);
         await (projectWriteChains.get(projectId) ?? Promise.resolve());
-        if (signal?.aborted) return get().getProjectProfile(projectId);
+        if (signal?.aborted || beforeWait !== projectSeq.get(projectId)) return get().getProjectProfile(projectId);
         const seq = nextProjectSeq(projectId);
         try {
           const wire = await getProjectCrewProfile(projectId, signal);
           if (signal?.aborted || !isLatestProjectSeq(projectId, seq)) {
             return get().getProjectProfile(projectId);
           }
+          reportWrite(projectId, null);
           const next = fromWireProjectProfile(wire, get().global, get().projects[projectId], false);
           set((state) => ({
             projects: { ...state.projects, [projectId]: next },
@@ -424,6 +459,7 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
       },
 
       async probeProject(projectId, installedEngines, modelsByEngine, signal) {
+        reportWrite(projectId, null);
         const seq = nextProjectSeq(projectId);
         const before = get();
         const base =

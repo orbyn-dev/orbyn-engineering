@@ -1,5 +1,6 @@
 import { Check, ChevronRight, Plus, RefreshCw } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
+import { ApiFailure } from "../../../api/client";
 import { listProviders, queryPreferences, updatePreferences } from "../api";
 import type { ProviderEntry } from "../../../generated/ProviderEntry";
 import type { ProviderList } from "../../../generated/ProviderList";
@@ -8,8 +9,10 @@ import type { EngineStatus } from "../../../api/types";
 import type { PreferenceEdit } from "../../../generated/PreferenceEdit";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
+import { useWorkspace } from "../../../product/state/workspace";
 import { ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { Button } from "../../../ui/controls";
+import { ConfirmDialog } from "../../../ui/Dialog";
 import type { InstanceStore } from "./ProviderInstances";
 import { PreferenceInheritance } from "../rows/PreferenceInheritance";
 import { useSettingsScope } from "../rows/SettingsScopeContext";
@@ -102,6 +105,10 @@ export function ProviderTable({ engines, store, onOpen, onEdit, catalog = null }
   catalog?: ProviderList | null;
 }) {
   const inUse = useProvidersInUse();
+  const threads = useWorkspace((state) => state.threads);
+  const refreshEngines = useWorkspace((state) => state.refreshEngines);
+  const pushToast = useUi((state) => state.pushToast);
+  const [removing, setRemoving] = useState<EngineStatus | null>(null);
   const row = inUse.row;
   const all = inUse.scope?.catalog?.selection.kind === "all_projects";
   const head = (
@@ -125,6 +132,9 @@ export function ProviderTable({ engines, store, onOpen, onEdit, catalog = null }
     const accessibleName = engine.name;
     const instance = store.instances.find((candidate) => candidate.id === engine.id);
     const openable = hasProviderDetail(engine) && (entry?.openable ?? true);
+    const removableLocalAcp = instance?.driver === "_local_acp" && !openable;
+    const running = removableLocalAcp ? Object.values(threads).find((t) => t.engine === engine.id && t.active_run !== null) : undefined;
+    const runningReason = running ? `A thread is running on ${engine.name}: “${running.title}”. Stop it, then remove it.` : null;
     const signedOutCommand = engine.installed
       && (engine.auth === "logged_out" || engine.start_issue?.kind === "signed_out" || entry?.labels.includes("signed_out"))
       ? engine.sign_in_command
@@ -176,10 +186,26 @@ export function ProviderTable({ engines, store, onOpen, onEdit, catalog = null }
             : <span className="name">{title}</span>}
           {note ? <span className="sub">{note}</span> : null}
           {signedOutCommand ? <span className="sub mono">{signedOutCommand}</span> : null}
+          {runningReason ? <span className="sub">{runningReason}</span> : null}
         </span>
         <span role="cell" className="t3">{engine.version ?? ""}</span>
         <span role="cell" className="set-states">{statusNode}{labelsNode}</span>
-        <span role="cell">{instance ? <Button small aria-label={`Edit ${engine.name}`} onClick={(event) => { event.stopPropagation(); onEdit(engine.id); }}>Edit</Button> : null}</span>
+        <span role="cell" className={removableLocalAcp ? "row-actions" : undefined}>
+          {instance ? <Button small aria-label={`Edit ${engine.name}`} onClick={(event) => { event.stopPropagation(); onEdit(engine.id); }}>Edit</Button> : null}
+          {removableLocalAcp ? (
+            <Button
+              small
+              tone="quiet"
+              className="set-remove"
+              aria-label={`Remove ${engine.name}`}
+              disabled={store.disabled || running !== undefined}
+              title={runningReason ?? undefined}
+              onClick={(event) => { event.stopPropagation(); setRemoving(engine); }}
+            >
+              Remove…
+            </Button>
+          ) : null}
+        </span>
         <span role="cell" onClick={(event) => event.stopPropagation()}>{inUseSwitch}</span>
       </div>
     );
@@ -212,6 +238,9 @@ export function ProviderTable({ engines, store, onOpen, onEdit, catalog = null }
     }
     return rows;
   })();
+  const runningForRemoving = removing
+    ? Object.values(threads).find((t) => t.engine === removing.id && t.active_run !== null)
+    : undefined;
   return (
     <>
       <div className="set-tbl prov" role="table" aria-label="Providers">
@@ -225,6 +254,31 @@ export function ProviderTable({ engines, store, onOpen, onEdit, catalog = null }
         )) : engines.map((engine) => engineRow(engine))}
       </div>
       {inUse.error ? <p className="field-error" role="alert">{inUse.error} <Button small onClick={inUse.reload}>Reload</Button></p> : null}
+      {removing ? (
+        <ConfirmDialog
+          title={`Remove ${removing.name}?`}
+          confirmLabel="Remove"
+          tone="danger"
+          confirmDisabled={store.disabled || runningForRemoving !== undefined}
+          onClose={() => setRemoving(null)}
+          onConfirm={async () => {
+            if (runningForRemoving) {
+              throw new ApiFailure("engine_busy", `A thread is running on ${removing.name}: “${runningForRemoving.title}”. Stop it, then remove it.`, 0);
+            }
+            if (store.disabled) {
+              throw new ApiFailure("save_failed", "Provider instances cannot be changed right now.", 0);
+            }
+            const reason = await store.save(
+              store.raw.filter((value) => (value as { id?: string } | null)?.id !== removing.id),
+            );
+            if (reason) throw new ApiFailure("save_failed", reason, 0);
+            await refreshEngines();
+            pushToast(`${removing.name} removed`);
+          }}
+        >
+          <p>It leaves Orbyn’s list. Its sign-in and sessions stay with the engine.</p>
+        </ConfirmDialog>
+      ) : null}
     </>
   );
 }

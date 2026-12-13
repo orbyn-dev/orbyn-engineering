@@ -2009,3 +2009,118 @@ async fn read_only_tools_outside_worktree_or_via_symlink_require_lead_and_secret
 
     assert_eq!(lead.calls(), 0, "N2 must refuse before asking Lead");
 }
+
+#[tokio::test]
+async fn n4_denial_names_command_or_path_resolved_cwd_and_worktree_without_leaking_secrets() {
+    let (w, id) = running().await;
+    let lead = Scripted::yes("alpha", "alpha");
+    w.core.set_crew_approvers(approvers(&lead, &[]));
+    let wt = w
+        .core
+        .store
+        .crew_run(&id)
+        .unwrap()
+        .unwrap()
+        .worktree
+        .expect("running worker has a worktree");
+    let wt_path = std::path::PathBuf::from(&wt);
+    std::fs::create_dir_all(wt_path.join("subdir")).unwrap();
+
+    // 1. Shell redirect outside worktree.
+    let redirect_verdict = request(&w, &id, ActionKind::Command, "echo hi > /tmp/out.log").await;
+    let redirect_msg = words(&redirect_verdict);
+    assert!(
+        redirect_msg
+            .starts_with("Denied by Autopilot (N4): writing or deleting outside the worktree: "),
+        "unexpected prefix: {redirect_msg}"
+    );
+    assert!(
+        redirect_msg.ends_with(". No approval can change this."),
+        "unexpected suffix: {redirect_msg}"
+    );
+    assert!(redirect_msg.contains("`> /tmp/out.log`"), "{redirect_msg}");
+    assert!(redirect_msg.contains("resolved to "), "{redirect_msg}");
+    assert!(redirect_msg.contains("/out.log"), "{redirect_msg}");
+    assert!(
+        redirect_msg.contains(&format!("cwd {wt}")),
+        "{redirect_msg}"
+    );
+    assert!(
+        redirect_msg.contains(&format!("worktree {wt}")),
+        "{redirect_msg}"
+    );
+
+    // 2. Shell command with cd + rm outside worktree.
+    let cd_rm_verdict = request(
+        &w,
+        &id,
+        ActionKind::Command,
+        "cd subdir && rm ../../outside.txt",
+    )
+    .await;
+    let cd_rm_msg = words(&cd_rm_verdict);
+    assert!(
+        cd_rm_msg
+            .starts_with("Denied by Autopilot (N4): writing or deleting outside the worktree: "),
+        "unexpected prefix: {cd_rm_msg}"
+    );
+    assert!(cd_rm_msg.contains("`rm ../../outside.txt`"), "{cd_rm_msg}");
+    assert!(cd_rm_msg.contains("outside.txt"), "{cd_rm_msg}");
+    assert!(
+        cd_rm_msg.contains(&format!("cwd {}", wt_path.join("subdir").display())),
+        "{cd_rm_msg}"
+    );
+    assert!(cd_rm_msg.contains(&format!("worktree {wt}")), "{cd_rm_msg}");
+
+    // Fresh task so the 3-in-a-row denial tripwire doesn't stop the run.
+    let (w2, id2) = running().await;
+    w2.core.set_crew_approvers(approvers(&lead, &[]));
+    let wt2 = w2
+        .core
+        .store
+        .crew_run(&id2)
+        .unwrap()
+        .unwrap()
+        .worktree
+        .expect("running worker has a worktree");
+
+    // 3. ActionKind::FileChange outside worktree.
+    let fc_verdict = w2
+        .core
+        .gate
+        .request(
+            &scope(&w2, &id2),
+            ask(
+                ActionKind::FileChange,
+                "../outside.txt",
+                &["../outside.txt"],
+            ),
+        )
+        .await;
+    let fc_msg = words(&fc_verdict);
+    assert!(
+        fc_msg.starts_with("Denied by Autopilot (N4): writing or deleting outside the worktree: "),
+        "unexpected prefix: {fc_msg}"
+    );
+    assert!(fc_msg.contains("file change `../outside.txt`"), "{fc_msg}");
+    assert!(fc_msg.contains("outside.txt"), "{fc_msg}");
+    assert!(fc_msg.contains(&format!("worktree {wt2}")), "{fc_msg}");
+
+    // 4. Secret-safety: inline env var assignment must never leak into N4 refusal.
+    let secret_val = "opaque-session-secret-1234567890";
+    let env_cmd = format!("SESSION_COOKIE={secret_val} tee /tmp/out.log");
+    let env_verdict = request(&w2, &id2, ActionKind::Command, &env_cmd).await;
+    let env_msg = words(&env_verdict);
+    assert!(
+        env_msg.starts_with("Denied by Autopilot (N4): writing or deleting outside the worktree: "),
+        "unexpected prefix: {env_msg}"
+    );
+    assert!(env_msg.contains("`tee /tmp/out.log`"), "{env_msg}");
+    assert!(!env_msg.contains(secret_val), "secret leaked: {env_msg}");
+    assert!(
+        !env_msg.contains("SESSION_COOKIE"),
+        "env var leaked: {env_msg}"
+    );
+
+    assert_eq!(lead.calls(), 0, "N4 must refuse before asking Lead");
+}

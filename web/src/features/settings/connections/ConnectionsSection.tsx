@@ -222,7 +222,7 @@ export function ConnectionsView({
   return (
     <div className="conn-view">
       <div className="conn-bar" id="connections-view" tabIndex={-1}>
-        <p className="conn-lead">Read-only local connection status. Credentials stay hidden.</p>
+        <p className="conn-lead">Read-only local connection status. Credentials stay hidden. Manage integrations in Tools and connectors.</p>
       </div>
 
       {view === "defs" ? (

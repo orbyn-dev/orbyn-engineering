@@ -49,8 +49,17 @@ const FORCE_GRACE: Duration = Duration::from_secs(1);
 /// How long a forced stop waits for a run to close before closing it itself.
 const FORCE_WAIT: Duration = Duration::from_secs(4);
 const FORCE_POLL: Duration = Duration::from_millis(20);
-/// A delegated run this quiet is stuck: twice the longest a tool may take.
+/// A delegated run this quiet with no tool call in flight is stuck: twice the
+/// longest an MCP tool may take.
 const SILENCE_LIMIT: Duration = Duration::from_secs(2 * 240);
+/// Longest a delegated run may keep an in-flight tool call open without
+/// returning a result (such as a native shell build or test suite) before it is
+/// treated as hung.
+const TOOL_SILENCE_LIMIT: Duration = Duration::from_secs(30 * 60);
+/// How often a delegated run emits a `tool.heartbeat` event while a tool call
+/// is in flight, so the timeline shows active progress without resetting
+/// `TOOL_SILENCE_LIMIT`.
+const TOOL_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(60);
 const EVENT_BUFFER: usize = 1024;
 /// How long a process started for a thread's next turn waits to be adopted.
 const WARM_IDLE: Duration = Duration::from_secs(5 * 60);

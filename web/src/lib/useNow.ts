@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 /** One timer per cadence, shared by every clock on the page that ticks at it. */
 const tickers = new Map<number, { listeners: Set<() => void>; timer: ReturnType<typeof setInterval> }>();
 
-function subscribe(intervalMs: number, listener: () => void): () => void {
+export function subscribeInterval(intervalMs: number, listener: () => void): () => void {
   let ticker = tickers.get(intervalMs);
   if (!ticker) {
     const listeners = new Set<() => void>();
@@ -35,7 +35,7 @@ export function useNow(active: boolean, intervalMs = 1000): number {
   useEffect(() => {
     if (!active) return;
     setNow(Date.now());
-    return subscribe(intervalMs, () => setNow(Date.now()));
+    return subscribeInterval(intervalMs, () => setNow(Date.now()));
   }, [active, intervalMs]);
   return now;
 }

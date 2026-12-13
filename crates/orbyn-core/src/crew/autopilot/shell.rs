@@ -422,7 +422,7 @@ fn nested(word: &str, depth: u8, out: &mut Vec<Simple>) {
     }
 }
 
-fn lexical(path: &Path) -> PathBuf {
+pub(super) fn lexical(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for part in path.components() {
         match part {

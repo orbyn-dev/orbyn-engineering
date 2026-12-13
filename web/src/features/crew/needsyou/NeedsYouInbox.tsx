@@ -24,12 +24,12 @@ import { useSharedNeeds } from "./NeedsYouShared";
  * Review opens Autopilot by area and its Override… opens the page's own menu; both stay person-only. Other task/merge
  * items route to Thread or Crew Activity. Nothing here merges or reverts anything.
  */
-export function NeedsYouInbox() {
+export function NeedsYouInbox({ requestId }: { requestId?: string } = {}) {
   // A service with Crew Preview off answers 404, and so does one with no Crew routes: both read as off, and no other route is read.
   const shared = useSharedNeeds();
   const on = useCrewPreview();
   if (!on) return null;
-  return shared ? <Inbox project={shared.project} state={shared.state} /> : <Alone />;
+  return shared ? <Inbox project={shared.project} state={shared.state} requestId={requestId} /> : <Alone />;
 }
 
 /** Where no shared read is mounted (the Preview route), the inbox reads for itself. */
@@ -41,7 +41,7 @@ function Alone() {
   return <Inbox project={project} state={state} />;
 }
 
-function Inbox({ project, state }: { project: string | null; state: NeedsState }) {
+function Inbox({ project, state, requestId }: { project: string | null; state: NeedsState; requestId?: string }) {
   const repo = useRepo();
   const override = useAreaOverride({ project, reload: () => { if (state.status === "ready") void state.reloadAreas(); } });
   const [filter, setFilter] = useState<NeedsKind | "all">("all");
@@ -173,7 +173,7 @@ function Inbox({ project, state }: { project: string | null; state: NeedsState }
       ) : (
         <>
           <NeedsBar<NeedsKind | "all"> chips={kindChips(view, items.length)} active={view.filters.some((one) => one.kind === filter) ? filter : "all"} onPick={setFilter} rule={CHIP_NOTE} />
-          <NeedsList items={shown} narrow={narrow} handlers={handlers} errors={state.partial} onRetry={state.retry} />
+          <NeedsList items={shown} requestId={requestId} narrow={narrow} handlers={handlers} errors={state.partial} onRetry={state.retry} />
           {shown.some((item) => item.id.startsWith("twice:")) ? (
             <p className="ny-note">Resumed tasks are running again; see Activity.</p>
           ) : null}

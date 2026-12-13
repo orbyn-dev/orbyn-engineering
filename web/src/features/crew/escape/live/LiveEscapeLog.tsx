@@ -282,7 +282,7 @@ export function LiveEscapeLog({
             <b>Escape log</b>
           </div>
         ) : null}
-        <div className="cx-t14pg">
+        <div className="cx-t14pg cx-escape-log">
           <LogHead variant={variant} project={project} name={name} projects={projects} onPick={onPick} read={read} tab="all" coverage />
           {read.status === "loading" ? <Loading label="Reading escapes" rows={variant === "full" ? 4 : 2} /> : null}
           {read.status === "error" ? <LogError failure={read.error} onRetry={() => void read.reload()} dash={variant === "full" ? "tiles" : "card"} /> : null}

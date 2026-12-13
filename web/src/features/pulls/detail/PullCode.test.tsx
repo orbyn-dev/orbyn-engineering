@@ -81,7 +81,7 @@ describe("the changed files", () => {
   it("pr-detail-files: shows each file's diff and counts, the viewed marks and the files with no diff", async () => {
     render(<Shared load={async () => files()} />);
     expect(await screen.findByText("auth/login.ts")).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("Viewed 1 of 2");
+    expect(screen.getByRole("status")).toHaveTextContent("1 of 2 files viewed");
     const table = screen.getByRole("table", { name: "Changes in auth/login.ts" });
     expect(within(table).getByText("+new")).toBeInTheDocument();
     expect(within(table).getByText("-old")).toBeInTheDocument();
@@ -135,7 +135,7 @@ describe("the changed files", () => {
     expect(screen.getByRole("heading", { name: "No files match “migrations”" })).toBeInTheDocument();
     expect(screen.getByText("This pull request changes auth/login.ts and auth/logout.ts.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Clear filter" }));
-    expect(screen.getByRole("status")).toHaveTextContent("Viewed 1 of 2");
+    expect(screen.getByRole("status")).toHaveTextContent("1 of 2 files viewed");
     expect(screen.getByText("auth/logout.ts")).toBeInTheDocument();
   });
 
@@ -272,19 +272,25 @@ describe("reading the files", () => {
       .mockRejectedValueOnce(new ApiFailure("bad_gateway", "GitHub did not send the file list.", 502))
       .mockResolvedValue([file()]);
     const user = userEvent.setup();
-    render(<PullCode projectId="p" number={7} onReviewed={vi.fn()} />);
+    render(
+      <PullRepoScope repoId="r2">
+        <PullCode projectId="p" number={7} onReviewed={vi.fn()} />
+      </PullRepoScope>,
+    );
     expect(await screen.findByText("Couldn't load the files")).toBeInTheDocument();
     expect(screen.getByText("GitHub did not send the file list.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("auth/login.ts")).toBeInTheDocument();
     expect(read).toHaveBeenCalledTimes(2);
+    expect(read).toHaveBeenNthCalledWith(1, "p", 7, expect.anything(), "r2", undefined);
+    expect(read).toHaveBeenLastCalledWith("p", 7, expect.anything(), "r2", true);
   });
 
   it("treats a whitespace filter as no filter at all", async () => {
     render(<Shared load={async () => [file()]} />);
     await screen.findByText("auth/login.ts");
     fireEvent.change(screen.getByRole("textbox", { name: "Filter files" }), { target: { value: "   " } });
-    expect(screen.getByRole("status")).toHaveTextContent("Viewed 0 of 1");
+    expect(screen.getByRole("status")).toHaveTextContent("0 of 1 files viewed");
     expect(screen.getByText("auth/login.ts")).toBeInTheDocument();
     await flush();
   });
@@ -297,15 +303,15 @@ describe("reading the files", () => {
     const user = userEvent.setup();
     render(
       <PullRepoScope repoId="r2">
-        <PullCode projectId="p" number={7} onReviewed={vi.fn()} />
+        <PullCode projectId="p" number={7} head="first" onReviewed={vi.fn()} />
       </PullRepoScope>,
     );
     await screen.findByText("auth/login.ts");
-    expect(read).toHaveBeenCalledWith("p", 7, expect.anything(), "r2");
+    expect(read).toHaveBeenNthCalledWith(1, "p", 7, expect.anything(), "r2", true);
     await user.click(screen.getByRole("checkbox", { name: "Viewed auth/login.ts" }));
     expect(pullsApi.setViewed).toHaveBeenCalledWith("p", 7, ["auth/login.ts"], true, "r2");
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Viewed 1 of 1"));
-    expect(read).toHaveBeenLastCalledWith("p", 7, expect.anything(), "r2");
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("1 of 1 files viewed"));
+    expect(read).toHaveBeenNthCalledWith(2, "p", 7, expect.anything(), "r2", undefined);
   });
 });
 
@@ -439,5 +445,47 @@ describe("the unified and split diff layout switch", () => {
     expect(unified).toHaveAttribute("aria-checked", "true");
     expect(document.querySelector(".pull-patch-split")).toBeNull();
     expect(within(screen.getByRole("table", { name: "Changes in auth/login.ts" })).getByText("+const c = 4")).toBeInTheDocument();
+  });
+});
+
+describe("eng2-pr-detail", () => {
+  it("continues in filtered order, expands the destination and never marks a file on focus", async () => {
+    const user = userEvent.setup();
+    const list = [...files(), ...Array.from({ length: 5 }, (_, index) => file({ path: `other/${index}.ts` }))];
+    render(<Shared load={async () => list} />);
+    await user.type(await screen.findByLabelText("Filter files"), "other");
+    await user.click(screen.getByRole("button", { name: "Continue review" }));
+    const summary = screen.getByText("other/0.ts").closest("summary");
+    expect(summary).toHaveFocus();
+    expect(summary?.closest("details")).toHaveAttribute("open");
+    expect(pullsApi.setViewed).not.toHaveBeenCalled();
+    await user.clear(screen.getByLabelText("Filter files"));
+    await user.type(screen.getByLabelText("Filter files"), "logout");
+    expect(screen.getByText(/filter “logout” hides/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Show remaining files" }));
+    expect(screen.getByLabelText("Filter files")).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Continue review" })).toBeVisible();
+  });
+
+  it("never reports completion from a partial file list and reads the marks again on retry", async () => {
+    vi.mocked(pullsApi.files).mockResolvedValueOnce([file({ viewed: true })]).mockResolvedValue(files().map((one) => ({ ...one, viewed: true })));
+    render(<PullCode projectId="p" number={7} expected={2} onReviewed={vi.fn()} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("File list incomplete");
+    expect(screen.queryByText("All files viewed")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("All files viewed")).toBeVisible();
+    expect(pullsApi.files).toHaveBeenLastCalledWith("p", 7, expect.anything(), undefined, true);
+    expect(pullsApi.review).not.toHaveBeenCalled();
+  });
+
+  it("drops old progress while fetching a new head", async () => {
+    vi.mocked(pullsApi.files).mockResolvedValueOnce([file({ viewed: true })]).mockResolvedValue([file()]);
+    const page = (head: string) => <PullCode projectId="p" number={7} head={head} expected={1} onReviewed={vi.fn()} />;
+    const { rerender } = render(page("first"));
+    expect(await screen.findByText("All files viewed")).toBeVisible();
+    rerender(page("second"));
+    expect(pullsApi.files).toHaveBeenLastCalledWith("p", 7, expect.anything(), undefined, true);
+    expect(screen.queryByText("All files viewed")).toBeNull();
+    expect(await screen.findByRole("button", { name: "Start review" })).toBeVisible();
   });
 });

@@ -75,14 +75,14 @@ export const pullsApi = {
     request<GitActionResult>("POST", `/api/projects/${q(projectId)}/branches/action`, body, signal),
   detail: (projectId: string, number: number, signal?: AbortSignal, options?: RequestOptions, force = false, repoId?: string) =>
     request<PullRequestDetail>("GET", withQuery(base(projectId, number), repoId, ...(force ? ["refresh=1"] : [])), undefined, signal, options),
-  checks: (projectId: string, number: number, signal?: AbortSignal, repoId?: string) =>
-    request<PullCheck[]>("GET", withQuery(`${base(projectId, number)}/checks`, repoId), undefined, signal),
+  checks: (projectId: string, number: number, signal?: AbortSignal, repoId?: string, force = false) =>
+    request<PullCheck[]>("GET", withQuery(`${base(projectId, number)}/checks`, repoId, ...(force ? ["refresh=1"] : [])), undefined, signal),
   checkLog: (projectId: string, number: number, check: string, signal?: AbortSignal, repoId?: string) =>
     request<PullCheckLog>("GET", withQuery(`${base(projectId, number)}/checks/log`, repoId, `check=${q(check)}`), undefined, signal),
   timeline: (projectId: string, number: number, signal?: AbortSignal, repoId?: string) =>
     request<PullTimelineEvent[]>("GET", withQuery(`${base(projectId, number)}/timeline`, repoId), undefined, signal),
-  files: (projectId: string, number: number, signal?: AbortSignal, repoId?: string) =>
-    request<PullFile[]>("GET", withQuery(`${base(projectId, number)}/files`, repoId), undefined, signal),
+  files: (projectId: string, number: number, signal?: AbortSignal, repoId?: string, force = false) =>
+    request<PullFile[]>("GET", withQuery(`${base(projectId, number)}/files`, repoId, ...(force ? ["refresh=1"] : [])), undefined, signal),
   /** The files by change kind, with the lines added and deleted. */
   breakdown: (projectId: string, number: number, signal?: AbortSignal, repoId?: string) =>
     request<PullChangeBreakdown>("GET", withQuery(`${base(projectId, number)}/breakdown`, repoId), undefined, signal),
@@ -214,10 +214,10 @@ export const pullsIn = (repoId?: string): typeof pullsApi => {
   return {
     ...a,
     detail: (project, number, signal, options, force) => a.detail(project, number, signal, options, force, repoId),
-    checks: (project, number, signal) => a.checks(project, number, signal, repoId),
+    checks: (project, number, signal, _repo, force) => a.checks(project, number, signal, repoId, force),
     checkLog: (project, number, check, signal) => a.checkLog(project, number, check, signal, repoId),
     timeline: (project, number, signal) => a.timeline(project, number, signal, repoId),
-    files: (project, number, signal) => a.files(project, number, signal, repoId),
+    files: (project, number, signal, _repo, force) => a.files(project, number, signal, repoId, force),
     breakdown: (project, number, signal) => a.breakdown(project, number, signal, repoId),
     linkedThreads: (project, number, signal) => a.linkedThreads(project, number, signal, repoId),
     revisions: (project, number, signal) => a.revisions(project, number, signal, repoId),

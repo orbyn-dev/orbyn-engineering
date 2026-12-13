@@ -47,7 +47,7 @@ class Accepted(unittest.TestCase):
         self.assertEqual(len(REQUIRED), len(set(REQUIRED)))
 
     def test_the_required_set_is_the_light_pull_request_set(self):
-        self.assertEqual(set(REQUIRED), {"Cheap checks", "Rust (linux)", "Web"})
+        self.assertEqual(set(REQUIRED), {"Cheap checks", "Rust (linux)", "Web", "Engine host"})
         self.assertFalse(set(REQUIRED) & set(KEPT))
 
     def test_cheap_checks_need_no_always_condition(self):

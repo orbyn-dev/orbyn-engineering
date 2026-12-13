@@ -831,3 +831,31 @@ it("omits the title, description, labels and assignees edit controls while the s
   expect(screen.queryByRole("menu")).toBeNull();
   expect(mock.writes).toEqual([]);
 });
+
+it("eng2-investigation keeps the original draft and brief separate until a confirmed start", async () => {
+  const mock = createIssuesMock();
+  setIssuesApi(mock);
+  const user = userEvent.setup();
+  at("#/issues/github/orbyn-dev%2Forbyn-engineering/412");
+  await user.click(await screen.findByRole("button", { name: "Start a thread" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.getByRole("link", { name: "Open thread" })).toHaveAttribute("href", "#/threads/thread-1");
+  const toggle = dialog.getByRole("checkbox", { name: "Investigation brief" });
+  const message = dialog.getByRole("textbox", { name: "First message" }) as HTMLTextAreaElement;
+  await waitFor(() => expect(message).not.toHaveAttribute("readonly"));
+  await user.type(message, " Keep my draft");
+  await user.click(toggle);
+  expect(message.value).toContain("#412 Login sends people back to /home");
+  expect(message.value).toContain(issueFixtures()[0]!.url);
+  expect(message.value).toMatch(/Reproduction\s+Expected behavior\s+How to verify the fix/);
+  expect(message.value).not.toContain("After sign-in");
+  await user.type(message, " Check the redirect");
+  await user.click(toggle);
+  expect(message.value).toContain("Keep my draft");
+  await user.click(toggle);
+  expect(mock.writes).toEqual([]);
+  await user.click(dialog.getByRole("button", { name: "Start thread" }));
+  await waitFor(() => expect(mock.messages).toHaveLength(1));
+  expect(mock.messages[0]).toContain("Check the redirect");
+  expect(mock.messages[0]).not.toContain("Keep my draft");
+});

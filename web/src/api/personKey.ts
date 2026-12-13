@@ -103,6 +103,8 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["PUT", "/api/crew/projects/{id}/profile"],
   ["POST", "/api/crew/projects/{id}/profile/probe"],
   ["POST", "/api/crew/threads/{id}/channel/post"],
+  ["POST", "/api/crew/threads/{id}/bots/{bot_id}/stop"],
+  ["POST", "/api/crew/threads/{id}/stop-all"],
   ["POST", "/api/crew/flow/tasks/{id}/lanes"],
   ["POST", "/api/crew/flow/tasks/{id}/lanes/cancel"],
   ["POST", "/api/crew/review/{task_id}/consent"],

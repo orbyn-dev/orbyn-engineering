@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { useConnection } from "../../product/state/connection";
@@ -22,7 +22,7 @@ it("s-search: finds a specific label regardless of word order and excludes deskt
   expect(searchSettings("Accessibility", true, new Set(["accessibility"]))).toHaveLength(1);
   expect(searchSettings("App updates", true, new Set())).toEqual([]);
   expect(searchSettings("Worktree location", true)).toEqual([]);
-  expect(searchSettings("free disk space", false).map((item) => item.section)).toEqual(["crew"]);
+  expect(searchSettings("free disk space", false)).toEqual([]);
   expect(new Set(SETTINGS.map((item) => item.id)).size).toBe(SETTINGS.length);
 });
 
@@ -118,26 +118,45 @@ it("auto-expands the Advanced disclosure in General when navigating from search 
   });
 });
 
-it("auto-expands the Advanced toggle in .settings-nav when navigating from search to Branch prefix", async () => {
+it("matches PR as an initialism, shows the full path and highlights the selected row without editing it", async () => {
   const user = userEvent.setup();
   installMockFetch();
-  window.location.hash = "#/settings/general";
-  function Harness() {
-    const route = useRoute();
-    return <SettingsPage section={route.name === "settings" ? route.section : null} onClose={() => undefined} />;
-  }
-  render(<Harness />);
-  await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "Branch prefix");
-  await user.click(screen.getByRole("link", { name: "Branch prefix · Worktrees" }));
-  await waitFor(() => {
-    const navToggle = document.querySelector(".settings-nav button[aria-expanded]");
-    expect(navToggle).toHaveAttribute("aria-expanded", "true");
-  });
+  window.location.hash = "#/settings/diffs";
+  render(<SettingsPage section="diffs" onClose={() => undefined} />);
+  const search = screen.getByRole("searchbox", { name: "Search settings" });
+  await user.type(search, "PR");
+  const results = within(screen.getByLabelText("Search results"));
+  expect(results.queryByText("Project grouping")).toBeNull();
+  const link = results.getByRole("link", { name: "Open pull request links here · Diffs & pull requests" });
+  expect(link).toHaveTextContent("Projects & code review › Diffs & pull requests");
+  const row = document.getElementById("diffs-open-pull-request-links-here")!;
+  const original = row.querySelector('[aria-checked="true"]');
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(row).toHaveFocus());
+  expect(row).toHaveAttribute("data-anchored", "true");
+  expect(row.querySelector('[aria-checked="true"]')).toBe(original);
+  expect(search).toHaveValue("");
+  await user.keyboard("{Tab}");
+  expect(row).not.toHaveAttribute("data-anchored");
 });
 
-it("indexes all 9 Settings → Crew rows while keeping general-crew-turn-budget and crew-free-disk-space", () => {
+it("finds Keybindings by shortcut and only offers the bot destination when Crew is on", async () => {
+  const user = userEvent.setup();
+  installMockFetch();
+  useConnection.setState({ crewPreview: false });
+  render(<SettingsPage section="general" onClose={() => undefined} />);
+  const search = screen.getByRole("searchbox", { name: "Search settings" });
+  await user.type(search, "shortcut");
+  expect(within(screen.getByLabelText("Search results")).getByRole("link", { name: "Keybindings" })).toBeVisible();
+  await user.keyboard("{Escape}");
+  expect(search).toHaveValue("");
+  await user.type(search, "bot");
+  expect(within(screen.getByLabelText("Search results")).queryByRole("link", { name: "Crew" })).toBeNull();
+});
+
+it("indexes all 9 Settings → Crew rows while keeping general-crew-turn-budget and omitting retired crew-free-disk-space", () => {
   const expected: readonly [string, string][] = [
-    ["Default new thread mode", "crew-default-new-thread-mode"],
+    ["Default mode for new threads", "crew-default-new-thread-mode"],
     ["Auto-setup new projects", "crew-auto-setup-new-projects"],
     ["Bot face animations", "crew-bot-face-animations"],
     ["Default team template", "crew-default-team-template"],
@@ -152,7 +171,7 @@ it("indexes all 9 Settings → Crew rows while keeping general-crew-turn-budget 
     expect(matches.some((item) => item.id === id && item.section === "crew")).toBe(true);
   }
   expect(searchSettings("Crew turn budget", false).map((item) => item.id)).toContain("general-crew-turn-budget");
-  expect(searchSettings("Free disk space Crew needs", false).map((item) => item.id)).toEqual(["crew-free-disk-space"]);
+  expect(searchSettings("Free disk space Crew needs", false)).toEqual([]);
 });
 
 it("hides Crew settings search results in SettingsPage while Crew Preview is off", async () => {

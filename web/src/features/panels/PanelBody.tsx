@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import type { Thread } from "../../api/types";
 import { isFileTab, parseBotTab, type RightTab } from "../../product/state/ui";
 import { CrewPanelTab } from "../crew";
@@ -8,6 +8,7 @@ import { ProjectMemoryPanel } from "../memory";
 import { ToolsTab } from "../tools";
 import { ActivityPanel } from "./activity/ActivityPanel";
 import { BrowserPanel } from "./browser/BrowserPanel";
+import type { DiffBookmark } from "./diff/diffBookmark";
 import { DiffPanel } from "./diff/DiffPanel";
 import { FileTab } from "./files/FileTab";
 import { GatePanel } from "./gate";
@@ -32,14 +33,17 @@ export function PanelBody({
   repoName?: string;
   onCloseTab?(tab: RightTab): void;
 }) {
+  const preview = useRef<{ threadId: string; id: string } | null>(null);
+  const terminal = useRef<{ threadId: string; group: string } | null>(null);
+  const bookmark = useRef<DiffBookmark | null>(null);
   const botId = parseBotTab(tab);
   if (botId !== null) return renderBotTab?.(botId) ?? null;
-  if (tab === "browser") return <BrowserPanel threadId={thread.id} />;
-  if (tab === "diff") return <DiffPanel threadId={thread.id} />;
+  if (tab === "browser") return <BrowserPanel key={thread.id} threadId={thread.id} selection={preview} />;
+  if (tab === "diff") return <DiffPanel key={thread.id} threadId={thread.id} bookmark={bookmark} />;
   if (isFileTab(tab)) return <FileTab key={tab} id={tab} threadId={thread.id} {...(repoName === undefined ? {} : { repoName })} />;
   if (tab === "memory") return content.memory ?? <ProjectMemoryPanel projectId={thread.project_id} />;
   if (tab === "details") return content.details ?? null;
-  if (tab === "terminal") return <TerminalDrawerBody key={thread.id} threadId={thread.id} embedded onClose={() => onCloseTab?.("terminal")} />;
+  if (tab === "terminal") return <TerminalDrawerBody key={thread.id} threadId={thread.id} embedded selection={terminal} onClose={() => onCloseTab?.("terminal")} />;
   if (tab === "activity") return <ActivityPanel key={thread.id} threadId={thread.id} />;
   if (tab === "tools") return <ToolsTab key={thread.id} threadId={thread.id} engine={thread.engine} />;
   if (tab === "devices") return <DevicesPanel key={thread.id} threadId={thread.id} />;

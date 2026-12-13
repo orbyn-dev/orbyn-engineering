@@ -70,12 +70,28 @@ describe("which frames are drawn", () => {
 
 describe("the catalog", () => {
   it("only names routes the app has, and steps the shooter can run", () => {
-    const verbs = ["click", "hover", "fill", "press", "route", "offline", "wait", "contextmenu", "file", "drag", "drop"];
+    const verbs = ["click", "hover", "fill", "press", "route", "offline", "wait", "contextmenu", "file", "drag", "drop", "resizePanel"];
     for (const [id, frame] of Object.entries(catalog)) {
       expect(frame.route, id).toMatch(/^#\/(pulls|threads|settings|new)?/);
       for (const step of frame.steps ?? []) expect(verbs, id).toContain(step.do);
     }
     expect(Object.keys(catalog).length).toBeGreaterThan(20);
+  });
+
+  it("resizes the same edited thread inside a desktop window for each panel width", () => {
+    for (const width of [320, 380, 520, 720]) {
+      const frame = catalog[`panel-workflow-${width}`];
+      expect(frame?.route).toBe("#/threads/t-approval");
+      expect(frame?.width).toBe(1600);
+      expect(frame?.steps).toContainEqual(expect.objectContaining({ do: "fill", label: "Edit crates/orbyn-core/src/approvals.rs" }));
+      expect(frame?.steps?.at(-1)).toEqual({ do: "resizePanel", width });
+    }
+    for (const [id, name] of [["more", "More tabs"], ["add", "Open a tab"]]) {
+      const steps = catalog[`panel-workflow-${id}`]?.steps ?? [];
+      expect(steps.slice(0, -1)).toEqual(catalog["panel-workflow-380"]?.steps);
+      expect(steps.at(-1)).toMatchObject({ do: "click", role: "button", name });
+    }
+    expect(catalog["panel-workflow-changes-wide"]?.steps?.at(-1)).toEqual({ do: "resizePanel", width: 720 });
   });
 
   it("only uses mock scenarios that exist", () => {
