@@ -419,7 +419,7 @@ fn continuation_is_atomic_idempotent_and_copies_only_the_accepted_checkpoint() {
     for id in [&source.id, &target.id] {
         assert_eq!(
             store.session_plan_continuations(id).unwrap(),
-            [link.clone()]
+            std::slice::from_ref(&link)
         );
     }
     store
