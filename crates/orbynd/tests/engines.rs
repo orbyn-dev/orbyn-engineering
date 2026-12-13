@@ -516,16 +516,16 @@ async fn every_extra_acp_engine_launches_with_its_documented_args_and_permission
         .as_str()
         .unwrap()
         .to_owned();
-    // DeepSeek is not verified to ask before an edit (`asks: false` in known.rs), so it offers only no approvals.
     // fx asks through `acp --ask`, so it reports the Supervised, Auto and Full access matrix of `permission_modes::offered`.
-    let none = json!(["no_approvals"]);
+    // DeepSeek asks through `dsh --profile acp` + `DSH_PERMISSION_MODE`, offering Supervised, AutoEdits and Full access.
     let fx_modes = json!(["supervised", "auto", "full_access"]);
+    let deepseek_modes = json!(["supervised", "auto_edits", "full_access"]);
     let every_mode = json!(["supervised", "auto_edits", "auto", "full_access"]);
     for (id, expected_args, expected_modes) in [
         // A new thread is Supervised, and fx's own ask mode is a launch flag.
         ("fx", json!(["acp", "--ask"]), fx_modes),
         ("kimi", json!(["acp"]), every_mode.clone()),
-        ("deepseek", json!(["--profile", "acp"]), none.clone()),
+        ("deepseek", json!(["--profile", "acp"]), deepseek_modes),
         ("commandcode", json!(["acp"]), every_mode.clone()),
         ("cline", json!(["--acp"]), every_mode.clone()),
         ("kilo", json!(["acp"]), every_mode.clone()),
@@ -554,27 +554,12 @@ async fn every_extra_acp_engine_launches_with_its_documented_args_and_permission
         );
 
         // The fake agent answers `acp`, `--acp` (Cline), `--profile acp` (DeepSeek) and Grok's `--no-auto-update ... agent stdio`, so every
-        // listed engine runs. DeepSeek never asks, so its notice is accepted first.
+        // listed engine runs.
         let thread = service.thread(&project, id).await;
-        if id == "deepseek" {
-            let (code, ack) = service
-                .send(
-                    &format!("/api/projects/{project}/engines/deepseek/notice/acknowledge"),
-                    json!(null),
-                )
-                .await;
-            assert_eq!(code, 200, "{ack}");
-            // A thread saved Supervised is refused on a never-asks engine: it runs with No approvals.
-            let (code, saved) = service
-                .patch(&thread, json!({ "permission_mode": "no_approvals" }))
-                .await;
-            assert_eq!(code, 200, "{saved}");
-        } else {
-            let (code, saved) = service
-                .patch(&thread, json!({ "permission_mode": "supervised" }))
-                .await;
-            assert_eq!(code, 200, "{saved}");
-        }
+        let (code, saved) = service
+            .patch(&thread, json!({ "permission_mode": "supervised" }))
+            .await;
+        assert_eq!(code, 200, "{saved}");
         service.admit(&thread, "hello").await;
         assert_eq!(service.finished(&thread).await, "completed", "{id}");
 
