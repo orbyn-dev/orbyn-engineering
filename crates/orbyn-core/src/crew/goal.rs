@@ -216,6 +216,7 @@ pub(crate) fn claim(goal: &mut CrewGoal, claim: Claim<'_>) -> Result<()> {
         started_at: None,
         ended_at: None,
         evidence: None,
+        writer_head: None,
         superseded_at: None,
     });
     goal.updated_at = stamp;

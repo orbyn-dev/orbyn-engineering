@@ -210,6 +210,7 @@ fn codex_background_end(state: &CodexState, lines: &mut impl Iterator<Item = Val
     if has(prompt, "bg-agent-finish") {
         // The agent's result reaches the parent, which answers in a turn of its own.
         let follow = CodexState {
+            cwd: state.cwd.clone(),
             prompt: String::new(),
             mcp_url: None,
             thread: state.thread.clone(),
@@ -306,6 +307,7 @@ pub(super) fn codex_turn(state: &CodexState, lines: &mut impl Iterator<Item = Va
     // Words of an earlier turn on this thread that reach us after this prompt was sent.
     if has(prompt, "leftover-turn") {
         let earlier = CodexState {
+            cwd: state.cwd.clone(),
             prompt: String::new(),
             mcp_url: None,
             thread: state.thread.clone(),

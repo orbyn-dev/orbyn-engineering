@@ -20,7 +20,7 @@
 // - `defaultModelSentinel`: model id that means "keep the agent default" and skips model writes.
 // - `backendSeparator`: delimiter splitting `<provider><sep><model>` into sequential config writes.
 // - `defaultEffort`: effort level applied on open when an effort option exists and none was given.
-// - `modeAliases` / `modeMap`: fallback mode mappings when the exact mode slug is not listed.
+// - `modeAliases` / `modeMap` / `effortAliases`: fallback mode or effort mappings when the exact slug is not listed.
 // - `configIds`: exact ACP config ids for the host's model, effort, mode and autopilot selections.
 // - `autopilotOff`: Kiro's supervised value; the host writes it when the offered value is not
 //   already supervised and never writes the other value.
@@ -262,6 +262,19 @@ export const KIRO_CONFIG_IDS = Object.freeze({
   autopilot: KIRO_AUTOPILOT_CONFIG_ID,
 });
 
+// ---------------------------------------------------------------------------------------------
+// DeepSeek Harness (`dsh --profile acp`): ACP v1 agent with `model` and `reasoning_effort`
+// config options, `session/list`, and `session/resume`.
+// ---------------------------------------------------------------------------------------------
+
+export const DEEPSEEK_ACP_ARGS = Object.freeze(["--profile", "acp"]);
+export const DEEPSEEK_MODEL_CONFIG_ID = "model";
+export const DEEPSEEK_EFFORT_CONFIG_ID = "reasoning_effort";
+export const DEEPSEEK_CONFIG_IDS = Object.freeze({
+  model: DEEPSEEK_MODEL_CONFIG_ID,
+  effort: DEEPSEEK_EFFORT_CONFIG_ID,
+});
+
 export const ACP_AGENTS = Object.freeze({
   default: Object.freeze({
     extractElicitationForm: undefined,
@@ -330,6 +343,19 @@ export const ACP_AGENTS = Object.freeze({
     defaultModelSentinel: "default",
     stripAmbientEnv: Object.freeze(["GOOGLE_API_KEY", "GEMINI_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS"]),
     modeMap: Object.freeze({ supervised: "default", auto_edits: "auto_edit", full_access: "yolo" }),
+  }),
+  deepseek: Object.freeze({
+    extractElicitationForm: undefined,
+    normalizeToolCall: undefined,
+    launchArgs: DEEPSEEK_ACP_ARGS,
+    configIds: DEEPSEEK_CONFIG_IDS,
+    defaultModelSentinel: "default",
+    effortAliases: Object.freeze({
+      none: Object.freeze(["off", "none"]),
+      minimal: Object.freeze(["low", "minimal"]),
+      xhigh: Object.freeze(["xhigh", "max", "high"]),
+      max: Object.freeze(["max", "xhigh", "high"]),
+    }),
   }),
 });
 

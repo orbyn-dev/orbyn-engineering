@@ -165,6 +165,47 @@ impl PipeNonDefault for String {
     }
 }
 
+fn append_writer_guidance(
+    text: &mut String,
+    profile: &ProjectCrewProfile,
+    worktrees_enabled: bool,
+) {
+    let ready = super::profile::goal_roster_readiness(profile);
+    let capacity = ready.writer_capacity(profile.max_parallel_bots, worktrees_enabled);
+    let ids = ready
+        .writers
+        .iter()
+        .map(|bot| bot.id.as_str())
+        .collect::<Vec<_>>();
+    text.push_str(&format!(
+        "\nImplementation bot IDs: {}. Project limit: {} bots total. Coding concurrency ceiling: {capacity}. \
+         These are configured limits, not free slots. Respect active work, leases and remaining budget.\n",
+        if ids.is_empty() { "none".into() } else { ids.join(", ") },
+        profile.max_parallel_bots,
+    ));
+    if capacity == 0 {
+        text.push_str("No implementation writer is configured. Do not assign coding to a read-only bot or verifier.\n");
+        return;
+    }
+    text.push_str(
+        "Map prerequisites before dispatch. Give each task a named owner, expected output, \
+         explicit owned_paths and acceptance check. Settle shared contracts first. Give shared \
+         generated files, migrations and exclusive resources one owner at a time. Keep Tester and \
+         Reviewer separate from implementation. Each bot ID has one serial queue.\n",
+    );
+    if capacity > 1 {
+        text.push_str(
+            "Split independent changes across distinct available bot IDs with isolated worktrees \
+             and disjoint owned_paths. Dispatch ready tasks in the same turn, prioritizing tasks \
+             that unblock others. Keep small or coupled changes with one writer.\n",
+        );
+    } else {
+        text.push_str(
+            "Use one writer at a time. Independent research can proceed alongside coding.\n",
+        );
+    }
+}
+
 fn role_delegation_guidance(role: CrewBotRole) -> &'static str {
     match role {
         CrewBotRole::Reviewer => "code reviews, PR/diff reviews, bug and security audits",
@@ -581,7 +622,9 @@ impl Core {
              - **Auto-wake (do NOT poll):** After dispatching all ready workers via `crew_delegate`, briefly tell the user what you \
              delegated and **end your turn immediately**. Do **NOT** poll or block with `orbyn_thread_wait`, \
              `sleep`, or repeated status reads — Orbyn automatically wakes you in a follow-up turn with a \
-             consolidated `<crew-bot-results>` summary once every bot delegated in this turn settles.\n\
+             consolidated `<crew-bot-results>` summary once every bot delegated in this turn settles. \
+             An active Crew goal can wake earlier when a prerequisite unlocks more work. \
+             Check current attempts before assigning new work. Leave running siblings alone.\n\
              - **Structural scoping (`sem_*`):** Before splitting work across parallel `Builder` bots \
              alongside `SingleWriteLease`, use `sem_impact` / `sem_find` when available to map entity \
              boundaries and affected tests; instruct delegated `Researcher`, `Builder`, and `Reviewer` \
@@ -620,6 +663,8 @@ impl Core {
                 ));
             }
         }
+
+        append_writer_guidance(&mut text, &profile, self.config.crew_writer_worktrees);
 
         let channel = self.crew_channels.thread_bots(&thread.id);
         if channel.state == ThreadChannelState::Reviewing {
@@ -2349,7 +2394,9 @@ impl Core {
                     ));
                     goal.state != "active"
                 }
-                Ok(_) => false,
+                // A partial batch belongs only to the goal that unlocked it. A
+                // replacement goal must never inherit an ordinary untagged wake.
+                Ok(_) => ready.partial,
                 Err(error) => {
                     tracing::warn!(%error, parent = %parent_thread_id, "could not confirm lead eligibility for a Crew wake");
                     true
@@ -2358,6 +2405,11 @@ impl Core {
             if paused {
                 self.persist_crew_wake_state();
                 return;
+            }
+            // Save consumed results before enqueue. If this process stops between
+            // these writes, the pending sibling still wakes the lead with goal status.
+            if ready.partial {
+                self.persist_crew_wake_state();
             }
             if let Err(err) = self.runs.enqueue_crew_note(
                 parent_thread_id,
@@ -2378,10 +2430,28 @@ impl Core {
                     .rollback_failed_wake(parent_thread_id, ready, keep_batch);
                 drop(reg);
                 self.pause_current_goal(parent_thread_id, "The lead could not receive the worker results. Resume after checking the thread.");
+            } else if ready.partial {
+                return;
             }
             self.persist_crew_wake_state();
         } else if transition.changed {
             self.persist_crew_wake_state();
+        }
+    }
+
+    // A worker can finish before or after its parent turn. Recheck readiness from
+    // durable goal evidence after either transition, outside the channel lock.
+    fn release_ready_goal_work(&self, thread: &str, transition: &mut WakeTransition, cap: u32) {
+        if transition.changed
+            && transition.ready.is_none()
+            && let Ok(Some(goal)) = self.store.crew_goal(thread)
+        {
+            transition.ready = self
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .wake
+                .take_goal_progress(thread, &goal, cap);
         }
     }
 
@@ -2406,13 +2476,14 @@ impl Core {
             self.crew_channels.notify_goal(parent_thread_id);
         }
         let cap = self.max_consecutive_wakes_for_project(project_id);
-        let transition = {
+        let mut transition = {
             let mut reg = self
                 .crew_channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             reg.wake.on_bot_settled(parent_thread_id, outcome, cap)
         };
+        self.release_ready_goal_work(parent_thread_id, &mut transition, cap);
         let no_wake = transition.changed && transition.ready.is_none();
         self.enqueue_cos_wake_if_ready(parent_thread_id, transition);
         if no_wake {
@@ -2443,13 +2514,16 @@ impl Core {
         }
         let state = self.store.run(run_id).map_or(RunState::Failed, |r| r.state);
         let cap = self.max_consecutive_wakes_for_project(&thread.project_id);
-        let transition = {
+        let mut transition = {
             let mut reg = self
                 .crew_channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             reg.wake.on_parent_run_ended(thread_id, run_id, state, cap)
         };
+        if state == RunState::Completed {
+            self.release_ready_goal_work(thread_id, &mut transition, cap);
+        }
         let had_wake = transition.ready.is_some();
         self.enqueue_cos_wake_if_ready(thread_id, transition);
         if state != RunState::Completed {
@@ -3717,8 +3791,77 @@ mod tests {
                 && ctx.contains("SingleWriteLease"),
             "{ctx}"
         );
+        assert!(ctx.contains("Implementation bot IDs: build."), "{ctx}");
+        assert!(ctx.contains("Use one writer at a time"), "{ctx}");
         assert!(!ctx.contains("Hidden Bot"), "{ctx}");
         core.runs.shutdown().await;
+    }
+
+    #[test]
+    fn goal_roster_separates_workers_from_verifiers_and_ignores_disabled_bots_and_chief() {
+        let bot = |id: &str, role: CrewBotRole| CrewBotConfig {
+            id: id.into(),
+            role,
+            provider: "codex".into(),
+            worktree_isolated: true,
+            ..test_bot(BotEffort::Default)
+        };
+        let mut profile = test_profile("project", bot("CHIEF", CrewBotRole::Builder));
+        profile.roster.extend([
+            bot("research", CrewBotRole::Researcher),
+            bot("qa", CrewBotRole::Tester),
+            CrewBotConfig {
+                enabled: false,
+                ..bot("hidden", CrewBotRole::Reviewer)
+            },
+            CrewBotConfig {
+                provider: "alpha".into(),
+                ..bot("review", CrewBotRole::Reviewer)
+            },
+        ]);
+        let ready = crate::crew::profile::goal_roster_readiness(&profile);
+        assert_eq!(ready.workers, 1);
+        assert_eq!(ready.writer_capacity(4, true), 0);
+        assert!(ready.has_codex_tester);
+        assert!(!ready.has_codex_reviewer);
+        let mut text = String::new();
+        super::append_writer_guidance(&mut text, &profile, true);
+        assert!(text.contains("No implementation writer is configured"));
+        profile.roster[2].enabled = false;
+        profile.roster[3].enabled = true;
+        let ready = crate::crew::profile::goal_roster_readiness(&profile);
+        assert!(!ready.has_codex_tester);
+        assert!(ready.has_codex_reviewer);
+    }
+
+    #[test]
+    fn parallel_guidance_requires_distinct_isolated_writers_and_project_capacity() {
+        let mut first = test_bot(BotEffort::Default);
+        first.worktree_isolated = true;
+        let mut profile = test_profile("project", first.clone());
+        profile.roster.push(CrewBotConfig {
+            id: "ui".into(),
+            role: CrewBotRole::Designer,
+            ..first
+        });
+        let guidance = |profile: &ProjectCrewProfile, worktrees| {
+            let mut text = String::new();
+            super::append_writer_guidance(&mut text, profile, worktrees);
+            text
+        };
+        let text = guidance(&profile, true);
+        assert!(text.contains("Implementation bot IDs: builder, ui."));
+        assert!(text.contains("Coding concurrency ceiling: 2."));
+        assert!(text.contains("disjoint owned_paths"));
+        assert!(text.contains("one serial queue"));
+        assert!(guidance(&profile, false).contains("Use one writer at a time"));
+        profile.max_parallel_bots = 1;
+        assert!(guidance(&profile, true).contains("Use one writer at a time"));
+        profile.max_parallel_bots = 4;
+        profile.roster[1].worktree_isolated = false;
+        let text = guidance(&profile, true);
+        assert!(text.contains("Implementation bot IDs: builder."));
+        assert!(text.contains("Use one writer at a time"));
     }
 
     #[test]

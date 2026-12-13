@@ -7,6 +7,7 @@ import { useModelStore } from "../../../product/state/modelStore";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { auditA11y } from "../shared/a11yAudit.test-support";
+import * as channel from "./crewChannelApi";
 import { CrewProjectSetup } from "./CrewProjectSetup";
 import { toWireProjectProfile } from "./crewProfileCodec";
 import {
@@ -35,7 +36,7 @@ const engine = (id: string, name: string, installed = true): EngineStatus =>
     installed,
     path: installed ? `/usr/local/bin/${id}` : null,
     version: installed ? "1.0.0" : null,
-    auth: "signed_in",
+    auth: "logged_in",
     installer: "npm",
     latest: null,
     support: "supported",
@@ -113,6 +114,157 @@ describe("CrewProjectSetup", () => {
     expect(within(rules).getByText("cargo test")).toBeVisible();
   });
 
+  it("locks setup until a delayed profile read preserves server-only roles, checks and limit", async () => {
+    const user = userEvent.setup();
+    const profile = toWireProjectProfile({
+      projectId: "p-app", status: "ready", useGlobalDefaults: false, workMode: "parallel",
+      maxParallelBots: 1, checks: ["server-only check"],
+      roles: [...DEFAULT_CREW_ROLES, { ...DEFAULT_CREW_ROLES[1]!, id: "custom-api", role: "custom", name: "Server API" }],
+    }, DEFAULT_CREW_GLOBAL);
+    let release!: (value: typeof profile) => void;
+    const delayed = new Promise<typeof profile>((resolve) => { release = resolve; });
+    const read = vi.spyOn(channel, "getProjectCrewProfile").mockReturnValueOnce(delayed);
+    const put = vi.spyOn(channel, "putProjectCrewProfile");
+    render(<CrewProjectSetup projectId="p-app" />);
+    const save = screen.getByRole("button", { name: "Save team setup" });
+    expect(save).toBeDisabled();
+    await waitFor(() => expect(read).toHaveBeenCalled());
+    const add = screen.getByRole("button", { name: "Add missing roles" });
+    expect(add).toBeDisabled();
+    expect(screen.getByRole("button", { name: "+ Add role" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Re-scan" })).toBeDisabled();
+    expect(screen.getByLabelText("Enable Builder")).toBeDisabled();
+    expect(screen.getByLabelText("Increase max parallel bots")).toBeDisabled();
+    await user.click(add);
+    await user.click(save);
+    expect(put).not.toHaveBeenCalled();
+    release(profile);
+    await screen.findByLabelText("Role name for Server API");
+    await user.click(add);
+    await user.click(save);
+    await waitFor(() => expect(put).toHaveBeenCalledOnce());
+    const payload = put.mock.calls[0]![1];
+    expect(payload.max_parallel_bots).toBe(1);
+    expect(payload.checks).toEqual(["server-only check"]);
+    expect(payload.roster).toContainEqual(expect.objectContaining({ id: "custom-api", name: "Server API" }));
+    expect(payload.roster).toContainEqual(expect.objectContaining({ name: "Builder 2" }));
+    read.mockRestore();
+    put.mockRestore();
+  });
+
+  it.each(["getCrewSettings", "getProjectCrewProfile"] as const)(
+    "requires a successful retry when %s fails instead of offering a guessed draft",
+    async (method) => {
+      const user = userEvent.setup();
+      const read = vi.spyOn(channel, method).mockRejectedValueOnce(new Error("offline"));
+      const probe = vi.spyOn(channel, "probeProjectCrewProfile");
+      render(<CrewProjectSetup projectId="p-app" />);
+      await screen.findByRole("alert");
+      expect(screen.getByRole("button", { name: "Save team setup" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Add missing roles" })).toBeDisabled();
+      expect(probe).not.toHaveBeenCalled();
+      await user.click(screen.getByRole("button", { name: "Retry" }));
+      await waitFor(() => expect(screen.getByRole("button", { name: "Save team setup" })).toBeEnabled());
+      expect(probe).toHaveBeenCalledOnce();
+      read.mockRestore();
+      probe.mockRestore();
+    },
+  );
+
+  it("keeps a stale saved roster intact until the person explicitly requests a new proposal", async () => {
+    const profile = toWireProjectProfile({
+      projectId: "p-app", status: "stale", useGlobalDefaults: false, workMode: "parallel",
+      maxParallelBots: 1, checks: ["local check"],
+      roles: DEFAULT_CREW_ROLES.map((role) => role.id === "build" ? { ...role, provider: "custom engine" } : role),
+    }, DEFAULT_CREW_GLOBAL);
+    const read = vi.spyOn(channel, "getProjectCrewProfile").mockResolvedValueOnce(profile);
+    const probe = vi.spyOn(channel, "probeProjectCrewProfile");
+    render(<CrewProjectSetup projectId="p-app" />);
+    await screen.findByText(/Review unavailable providers/);
+    expect(screen.getByLabelText("Builder provider")).toHaveValue("custom engine");
+    expect(screen.getByRole("button", { name: "Re-scan" })).toBeEnabled();
+    expect(probe).not.toHaveBeenCalled();
+    read.mockRestore();
+    probe.mockRestore();
+  });
+
+  it("adds only missing roles to the draft, focuses the first and keeps the original choices", async () => {
+    const user = userEvent.setup();
+    render(<CrewProjectSetup projectId="p-app" />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save team setup" })).toBeEnabled());
+    await user.selectOptions(screen.getByLabelText("Reviewer provider"), "Codex");
+    await user.click(screen.getByLabelText("Decrease max parallel bots"));
+    await user.click(screen.getByLabelText("Decrease max parallel bots"));
+    await user.click(screen.getByRole("button", { name: "Remove cargo test" }));
+    await user.click(screen.getByRole("button", { name: "Remove npm test" }));
+    expect(screen.getByText("1 isolated Builder · Codex Reviewer configured")).toBeVisible();
+    expect(screen.getByText("Add 1 Builder and Codex QA for parallel goals.")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Add missing roles" }));
+    expect(screen.getByLabelText("Role name for Builder 2")).toHaveFocus();
+    expect(screen.getByText("Added Builder 2 and QA. Review the roles, then save team setup.")).toBeVisible();
+    expect(screen.getByLabelText("QA provider")).toHaveValue("Codex");
+    expect(screen.getByLabelText("Isolated worktree for QA")).not.toBeChecked();
+    expect(screen.getByLabelText("Isolated worktree for Builder 2")).toBeChecked();
+    expect(screen.queryByRole("button", { name: "Add missing roles" })).toBeNull();
+    expect(screen.getByText(/Set Max parallel bots/)).toBeVisible();
+    expect(screen.getByText("Add project checks in Workspace rules.")).toBeVisible();
+    expect(useCrewProfiles.getState().getProjectProfile("p-app").roles).toHaveLength(4);
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(useCrewProfiles.getState().getProjectProfile("p-app").roles).toHaveLength(4);
+  });
+
+  it("retains disabled roles, preserves the draft on failure and saves verified changes on retry", async () => {
+    const user = userEvent.setup();
+    const put = vi.spyOn(channel, "putProjectCrewProfile").mockRejectedValueOnce(new Error("offline"));
+    render(<CrewProjectSetup projectId="p-app" />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save team setup" })).toBeEnabled());
+    await user.click(screen.getByLabelText("Enable Builder"));
+    await user.click(screen.getByRole("button", { name: "Add missing roles" }));
+    expect(screen.getByLabelText("Enable Builder")).not.toBeChecked();
+    expect(screen.getByLabelText("Enable Builder 3")).toBeChecked();
+    expect(screen.getByLabelText("Reviewer provider")).toHaveValue("Claude SDK");
+    expect(screen.getByLabelText("Reviewer 2 provider")).toHaveValue("Codex");
+    expect(put).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Save team setup" }));
+    await screen.findByRole("alert");
+    expect(window.location.hash).toContain("/crew/setup");
+    expect(screen.getByLabelText("Enable Builder 3")).toBeChecked();
+    expect(useCrewProfiles.getState().getProjectProfile("p-app").roles).toHaveLength(4);
+    await user.click(screen.getByRole("button", { name: "Save team setup" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/crew/team"));
+    expect(put).toHaveBeenCalledTimes(2);
+    const roster = put.mock.calls[1]![1].roster;
+    expect(roster.find((bot) => bot.name === "Reviewer 2")).toMatchObject({ worktree_isolated: false, provider: "codex" });
+    expect(new Set(roster.map((bot) => bot.id)).size).toBe(roster.length);
+    expect(useCrewProfiles.getState().getProjectProfile("p-app").roles).toHaveLength(8);
+    put.mockRestore();
+  });
+
+  it("keeps additions disabled until the latest scan finishes", async () => {
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    const probe = channel.probeProjectCrewProfile;
+    const spy = vi.spyOn(channel, "probeProjectCrewProfile").mockImplementationOnce(async (...args) => {
+      await pending;
+      return probe(...args);
+    });
+    render(<CrewProjectSetup projectId="p-app" />);
+    await screen.findByRole("button", { name: "Scanning…" });
+    expect(screen.getByRole("button", { name: "Add missing roles" })).toBeDisabled();
+    finish();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add missing roles" })).toBeEnabled());
+    spy.mockRestore();
+  });
+
+  it("does not silently add an alternative provider when Codex is signed out", async () => {
+    useWorkspace.setState({
+      engines: { data: [{ ...engine("codex", "Codex"), auth: "logged_out" }], loading: false, error: null },
+    });
+    render(<CrewProjectSetup projectId="p-app" />);
+    expect(screen.getByText("Connect Codex to add QA and Reviewer.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Add missing roles" })).toBeDisabled();
+  });
+
   it("allows editing roles, adding a role, keyboard work-mode nav, stepper, checks, and saving", async () => {
     const user = userEvent.setup();
     const claudeEffortOption = {
@@ -150,6 +302,7 @@ describe("CrewProjectSetup", () => {
       ["claude", "codex", "opencode"].map((id) => useModelStore.getState().reload(id)),
     );
     render(<CrewProjectSetup projectId="p-app" />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save team setup" })).toBeEnabled());
 
     const researcherEffort = screen.getByLabelText("Researcher effort");
     expect(within(researcherEffort).getAllByRole("option").map((o) => o.textContent)).toEqual(["Default"]);
@@ -291,6 +444,7 @@ describe("CrewProjectSetup", () => {
     });
 
     render(<CrewProjectSetup projectId="p-app" />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save team setup" })).toBeEnabled());
 
     const chiefModelSelect = screen.getByLabelText("Chief of Staff model");
     expect(chiefModelSelect).toHaveValue("legacy-fake-model");
@@ -379,6 +533,7 @@ describe("CrewProjectSetup", () => {
     });
 
     render(<CrewProjectSetup projectId="p-app" />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save team setup" })).toBeEnabled());
 
     const researcherEffort = screen.getByLabelText("Researcher effort");
     expect(researcherEffort).toHaveValue("High");
@@ -408,6 +563,7 @@ describe("CrewProjectSetup", () => {
   it("supports editing role names, picking custom role types, toggling isolated/enabled, and removing custom roles", async () => {
     const user = userEvent.setup();
     const { container } = render(<CrewProjectSetup projectId="p-app" />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save team setup" })).toBeEnabled());
 
     const table = screen.getByRole("table");
     expect(table).not.toHaveAttribute("data-has-removable");

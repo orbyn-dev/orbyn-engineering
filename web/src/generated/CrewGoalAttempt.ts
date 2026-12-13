@@ -16,4 +16,4 @@ state: string, queued_at: string, started_at?: string | null, ended_at?: string 
 /**
  * Retain historical results, but never count a superseded pass toward completion.
  */
-superseded_at?: string | null, };
+superseded_at?: string | null, writer_head?: string | null, };

@@ -320,6 +320,36 @@ impl Store {
         })
     }
 
+    /// Only the Git proof path can attach a commit to a successful attempt. Persist
+    /// both in one transaction, so a stale result cannot relabel a stopped worker.
+    pub(crate) fn finish_crew_goal_writer(
+        &self,
+        thread: &str,
+        task_id: &str,
+        tip: &str,
+        evidence: &str,
+    ) -> Result<()> {
+        if !crate::source_control::forge::crew::is_commit(tip) {
+            return Err(CoreError::Invalid("Invalid worker commit.".into()));
+        }
+        self.commit(|tx, _| {
+            let mut goal =
+                latest(tx, thread)?.ok_or_else(|| CoreError::NotFound("Crew goal".into()))?;
+            if !goal::mark(&mut goal, task_id, "succeeded", Some(evidence))? {
+                return Err(CoreError::CrewTaskBusy(
+                    "The writer attempt is no longer running.".into(),
+                ));
+            }
+            let attempt = goal
+                .attempts
+                .iter_mut()
+                .find(|a| a.task_id == task_id && a.superseded_at.is_none())
+                .ok_or_else(|| CoreError::CrewTaskBusy("The writer attempt is outdated.".into()))?;
+            attempt.writer_head = Some(tip.to_owned());
+            save(tx, thread, &goal)
+        })
+    }
+
     /// Ordinary channel tasks share this lifecycle and have no goal, so unmatched events are ignored.
     pub fn mark_crew_goal_attempt(
         &self,

@@ -1,0 +1,66 @@
+import type { EngineStatus } from "../../../api/types";
+import { Button } from "../../../ui/controls";
+import { buildCustomCrewRole, toWireProvider } from "./crewProfileCodec";
+import { DEFAULT_CREW_MODEL, type CrewRoleConfig, type ProjectCrewProfile } from "./crewProfileStore";
+
+const list = new Intl.ListFormat("en", { type: "conjunction" });
+
+export function CrewGoalSetup({
+  draft, engines, disabled, onAdd, announcement,
+}: {
+  draft: ProjectCrewProfile;
+  engines: readonly EngineStatus[] | null | undefined;
+  disabled: boolean;
+  onAdd: (roles: CrewRoleConfig[], announcement: string) => void;
+  announcement: string;
+}) {
+  const enabled = draft.roles.filter((bot) => bot.enabled && bot.id.toLowerCase() !== "chief");
+  const builders = enabled.filter((bot) => bot.role === "build" && bot.isolatedWorktree);
+  const needed = Math.max(0, 2 - builders.length);
+  const verifiers = [
+    { role: "qa", name: "Codex QA" },
+    { role: "review", name: "Codex Reviewer" },
+  ] as const;
+  const configured = verifiers.filter(({ role }) =>
+    enabled.some((bot) => bot.role === role && toWireProvider(bot.provider) === "codex"),
+  );
+  const missing = verifiers.filter((entry) => !configured.includes(entry));
+  const additions = [
+    ...(needed ? [needed === 1 ? "1 Builder" : "2 Builders"] : []),
+    ...missing.map(({ name }) => name),
+  ];
+  const codex = engines?.find((engine) => engine.id === "codex");
+  const connected = codex?.installed && codex.auth === "logged_in"
+    && !codex.problem && !codex.start_issue && codex.compatibility?.status !== "broken";
+  const template = builders[0] ?? enabled.find((bot) => bot.role === "build");
+  const unavailable = (missing.length > 0 || (needed > 0 && !template)) && !connected;
+  const add = () => {
+    const roles: CrewRoleConfig[] = [];
+    const append = (role: "build" | "qa" | "review") => {
+      const source = role === "build" ? template : undefined;
+      const next = buildCustomCrewRole(role, [...draft.roles, ...roles],
+        source?.provider ?? "Codex", source?.model ?? DEFAULT_CREW_MODEL, source?.effort ?? "Default");
+      roles.push({ ...next, isolatedWorktree: role === "build" });
+    };
+    for (let index = 0; index < needed; index++) append("build");
+    for (const { role } of missing) append(role);
+    onAdd(roles, `Added ${list.format(roles.map((role) => role.name))}. Review the roles, then save team setup.`);
+  };
+
+  return (
+    <div className="ch-goal-setup">
+      <div>
+        {builders.length} isolated Builder{builders.length === 1 ? "" : "s"}
+        {configured.length > 0 && ` · ${list.format(configured.map(({ name }) => name))} configured`}
+        {additions.length > 0 && <small>Add {list.format(additions)} for parallel goals.</small>}
+        {unavailable && <small>{missing.length ? "Connect Codex to add QA and Reviewer." : "Connect Codex to add Builders."}</small>}
+        {(!draft.checks.length || draft.checks.some((check) => !check.trim())) && <small>Add project checks in Workspace rules.</small>}
+        {draft.maxParallelBots < 2 && <small>Set Max parallel bots to at least 2 to run Builders together.</small>}
+        <small role="status">{announcement}</small>
+      </div>
+      {additions.length > 0 && (
+        <Button small tone="secondary" disabled={disabled || unavailable} onClick={add}>Add missing roles</Button>
+      )}
+    </div>
+  );
+}
