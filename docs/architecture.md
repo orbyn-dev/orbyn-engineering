@@ -2889,7 +2889,11 @@ the Codex driver supplies the required checkout data. Background Crew keeps its 
 
 The lead sees the enabled implementation bot IDs and the project's configured
 coding limit. A bot has one queue, so concurrent coding needs distinct identities
-with separate worktrees and disjoint owned paths. This limit describes the roster.
+with separate worktrees and disjoint owned paths. In Parallel mode the
+lead may request `parallel: true` for independent assignments to the same
+enabled, isolated Builder. When that Builder is busy, Crew can allocate a
+thread-local identity with the same provider, model and effort. The project
+limit is a ceiling. Temporary identities never change the saved roster.
 The scheduler still decides which slots and leases are available. The lead assigns
 shared files and exclusive resources to one owner at a time. Tester (QA in setup)
 and Reviewer stay separate from implementation.
@@ -2902,6 +2906,14 @@ accept the rejected commit. The service records each accepted writer tip in
 `writer_head` with the result. Checks, review and completion require the combined
 candidate to contain every current recorded tip. Preserve commit ancestry when
 integrating these branches. Earlier attempts without receipts remain readable.
+
+When a scoped goal writer finishes with unstaged edits in its dedicated
+worktree, the service can commit verified changes under the active lease.
+This handoff supports up to 128 regular UTF-8 files of at most 1 MiB each.
+Deletions, staged changes and protected paths require a separate handoff.
+The goal lead can call `action=integrate` to combine accepted tips before
+verification. The service builds a candidate first and fast-forwards a clean
+parent checkout. Conflicts stop integration. This action has no remote effects.
 
 For a goal, the lead submits dependency steps through `crew_delegate` and assigns every ready
 step to an enabled specialist with a decision reason. A durable claim precedes queue admission.

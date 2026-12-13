@@ -590,11 +590,7 @@ impl ThreadChannelService {
             });
             let rec = threads.entry(item.thread_id.clone()).or_default();
             rec.sync_roles_from(profile);
-            let cfg = profile
-                .roster
-                .iter()
-                .find(|b| b.id == item.bot_id)
-                .cloned()
+            let cfg = super::channel_runner::parallel::queued_config(profile, &item)
                 .unwrap_or_else(|| CrewBotConfig {
                     id: item.bot_id.clone(),
                     name: item.bot_id.clone(),

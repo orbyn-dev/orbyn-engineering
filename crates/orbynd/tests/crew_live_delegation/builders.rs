@@ -19,6 +19,9 @@ const PROMPT: &str = "Run as a Crew goal\nObjective: Build paired export\nAccept
 struct Fixture {
     service: Service,
     lead: String,
+    project: String,
+    saved_roster: Value,
+    automatic: bool,
     root: PathBuf,
     baseline: String,
     barrier: TcpListener,
@@ -59,13 +62,23 @@ impl Fixture {
         if mode != "missing-tester" {
             roster.push(bot_json("tester", "Tester", "tester", "codex", false));
         }
-        if mode != "one-builder" {
+        if mode != "one-builder" && !mode.starts_with("auto-") {
             roster.push(bot_json("builder-b", "Builder B", "builder", "codex", true));
         }
-        let slots = if mode == "one-slot" { 1 } else { 2 };
+        let slots = if matches!(mode, "one-slot" | "auto-one-slot") {
+            1
+        } else {
+            2
+        };
         let mut profile = ready_profile_json(&project, "team", slots, json!(roster));
         profile["work_mode"] = json!("parallel");
-        profile["checks"] = json!(["git ls-files --error-unmatch server.txt client.txt"]);
+        // Paths named directly by a configured check are protected from service commits.
+        // The automatic Tester also reads each exact file from the integrated commit.
+        profile["checks"] = if mode.starts_with("auto-") {
+            json!(["git grep -q ready HEAD"])
+        } else {
+            json!(["git ls-files --error-unmatch server.txt client.txt"])
+        };
         let (code, saved) = put_json(
             &service,
             &format!("/api/crew/projects/{project}/profile"),
@@ -76,6 +89,9 @@ impl Fixture {
         Self {
             service,
             lead,
+            project,
+            saved_roster: saved["roster"].clone(),
+            automatic: mode.starts_with("auto-"),
             root,
             baseline,
             barrier,
@@ -94,7 +110,7 @@ impl Fixture {
 
     async fn start(mode: &str) -> Self {
         let fixture = Self::configured(mode).await;
-        if mode == "team" {
+        if matches!(mode, "team" | "auto-team") {
             fixture
                 .service
                 .admit(&fixture.lead, "Build paired export")
@@ -113,6 +129,23 @@ impl Fixture {
             .await
     }
 
+    async fn assert_roster_unchanged(&self) {
+        let current = self
+            .service
+            .json(&format!("/api/crew/projects/{}/profile", self.project))
+            .await;
+        assert_eq!(current["roster"], self.saved_roster);
+        assert_eq!(
+            self.saved_roster
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|b| b["role"] == "builder")
+                .count(),
+            1
+        );
+    }
+
     async fn writer(&self) -> (u8, TcpStream) {
         match timeout(Duration::from_secs(35), async {
             let (mut worker, _) = self.barrier.accept().await.unwrap();
@@ -129,7 +162,7 @@ impl Fixture {
         }
     }
 
-    async fn overlap(&self) -> [TcpStream; 2] {
+    async fn overlap(&self, automatic: bool) -> ([TcpStream; 2], String) {
         let mut writers = [self.writer().await, self.writer().await];
         writers.sort_by_key(|(label, _)| *label);
         let [(b'c', client), (b's', server)] = writers else {
@@ -137,13 +170,21 @@ impl Fixture {
         };
         let snapshot = self.snapshot().await;
         let mut branches = Vec::new();
-        for (id, file) in [("builder-a", "server.txt"), ("builder-b", "client.txt")] {
-            let bot = snapshot["bots"]
-                .as_array()
-                .unwrap()
+        let bots = snapshot["bots"].as_array().unwrap();
+        let second = if automatic {
+            let ids: Vec<_> = bots
                 .iter()
-                .find(|b| b["bot_id"] == id)
-                .unwrap();
+                .filter_map(|b| b["bot_id"].as_str())
+                .filter(|id| id.starts_with("auto-builder-"))
+                .collect();
+            assert_eq!(ids.len(), 1, "{snapshot}");
+            self.assert_roster_unchanged().await;
+            ids[0]
+        } else {
+            "builder-b"
+        };
+        for (id, file) in [("builder-a", "server.txt"), (second, "client.txt")] {
+            let bot = bots.iter().find(|b| b["bot_id"] == id).unwrap();
             assert_eq!(bot["state"], "executing", "{snapshot}");
             assert_eq!(bot["owned_paths"], json!([file]), "{snapshot}");
             let path = PathBuf::from(bot["worktree"].as_str().expect("isolated checkout"));
@@ -155,7 +196,7 @@ impl Fixture {
         assert_ne!(branches[0], branches[1]);
         assert_eq!(git(&self.root, &["status", "--porcelain"]), "");
         assert_eq!(git(&self.root, &["rev-parse", "HEAD"]), self.baseline);
-        [server, client]
+        ([server, client], second.to_owned())
     }
 
     async fn finish(&self, workers: impl IntoIterator<Item = TcpStream>) -> Value {
@@ -191,14 +232,20 @@ impl Fixture {
         assert_eq!(git(&self.root, &["status", "--porcelain"]), "");
         let head = git(&self.root, &["rev-parse", "HEAD"]);
         for (i, file) in files.iter().enumerate() {
-            let tip = attempts[i]["evidence"]
-                .as_str()
-                .unwrap()
+            let evidence = attempts[i]["evidence"].as_str().unwrap();
+            let tip = evidence
                 .lines()
                 .next()
                 .unwrap()
                 .strip_prefix("Commit ")
                 .unwrap();
+            if self.automatic {
+                assert_eq!(attempts[i]["writer_head"], tip, "{goal}");
+                assert!(
+                    evidence.ends_with(&format!("Edited {file}\nRESULT: DONE")),
+                    "{goal}"
+                );
+            }
             git(&self.root, &["merge-base", "--is-ancestor", tip, &head]);
             assert_eq!(
                 git(
@@ -237,7 +284,7 @@ impl Fixture {
 #[tokio::test]
 async fn two_builders_edit_concurrently_then_verify_the_combined_goal_commit() {
     let fixture = Fixture::start("parallel").await;
-    let workers = fixture.overlap().await;
+    let (workers, _) = fixture.overlap(false).await;
     let snapshot = fixture.snapshot().await;
     let attempts = snapshot["goal"]["attempts"].as_array().unwrap();
     assert_eq!(attempts.len(), 2);
@@ -251,20 +298,62 @@ async fn two_builders_edit_concurrently_then_verify_the_combined_goal_commit() {
 }
 
 #[tokio::test]
-async fn two_builders_edit_concurrently_in_ordinary_team_mode() {
-    let fixture = Fixture::start("team").await;
-    let workers = fixture.overlap().await;
+async fn one_preset_supplies_two_concurrent_goal_builders_without_changing_the_roster() {
+    let fixture = Fixture::start("auto-goal").await;
+    let (workers, second) = fixture.overlap(true).await;
+    let goal = fixture.finish(workers).await;
+    let attempts = goal["attempts"].as_array().unwrap();
+    assert_eq!(attempts[0]["bot_id"], "builder-a");
+    assert_eq!(attempts[1]["bot_id"], second);
+    assert_ne!(attempts[0]["writer_head"], attempts[1]["writer_head"]);
+    let heads: Vec<_> = fixture
+        .service
+        .launches()
+        .into_iter()
+        .filter(|launch| launch["mode"] == "crew-goal-call")
+        .filter_map(|launch| {
+            let args = &launch["args"];
+            let request: Value = serde_json::from_str(args[0].as_str().unwrap()).unwrap();
+            if request["action"] != "integrate" {
+                return None;
+            }
+            assert_eq!(request["goal_id"], goal["id"]);
+            let reply: Value = serde_json::from_str(args[2].as_str().unwrap()).unwrap();
+            Some(reply["head"].clone())
+        })
+        .collect();
+    let head = git(&fixture.root, &["rev-parse", "HEAD"]);
+    assert_eq!(heads, [json!(head), json!(head)]);
+    fixture.assert_roster_unchanged().await;
+}
+
+async fn team_pair(mode: &str, automatic: bool) {
+    let fixture = Fixture::start(mode).await;
+    let (workers, second) = fixture.overlap(automatic).await;
     assert!(fixture.snapshot().await["goal"].is_null());
     for mut worker in workers {
         worker.write_all(&[1]).await.unwrap();
     }
-    for id in ["builder-a", "builder-b"] {
+    for id in ["builder-a", &second] {
         wait_for_bot(&fixture.service, &fixture.lead, id, |b| {
             b["status_label"] == "Done"
         })
         .await;
     }
     assert_eq!(git(&fixture.root, &["rev-parse", "HEAD"]), fixture.baseline);
+    if automatic {
+        fixture.assert_roster_unchanged().await;
+    }
+}
+
+#[tokio::test]
+async fn two_builders_edit_concurrently_in_ordinary_team_mode() {
+    team_pair("team", false).await;
+}
+
+#[tokio::test]
+async fn ordinary_team_can_request_a_temporary_builder_from_one_preset() {
+    team_pair("auto-team", true).await;
 }
 
 async fn serial(mode: &str, reason: &str) {
@@ -309,6 +398,13 @@ async fn serial(mode: &str, reason: &str) {
         .unwrap_or_else(|| panic!("{snapshot}"));
     assert_eq!(waiting["wait_reason"], reason, "{snapshot}");
     assert!(waiting["started_at"].is_null());
+    if mode.starts_with("auto-") || mode == "one-builder" {
+        assert!(
+            attempts.iter().all(|a| a["bot_id"] == "builder-a"),
+            "{snapshot}"
+        );
+        fixture.assert_roster_unchanged().await;
+    }
     worker.write_all(&[1]).await.unwrap();
     let (_, next) = fixture.writer().await;
     let goal = fixture.finish([next]).await;
@@ -334,6 +430,24 @@ async fn one_builder_queues_the_second_goal_step() {
 }
 
 #[tokio::test]
+async fn automatic_builders_respect_the_project_slot_limit() {
+    serial(
+        "auto-one-slot",
+        "Waiting for this worker to finish its current task.",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn automatic_builders_serialize_overlapping_assignments_on_the_preset() {
+    serial(
+        "auto-overlap",
+        "Waiting for this worker to finish its current task.",
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn one_project_slot_serializes_two_builders() {
     serial("one-slot", "Waiting for a project worker slot.").await;
 }
@@ -351,7 +465,7 @@ async fn unscoped_writer_holds_the_project() {
 #[tokio::test]
 async fn successor_starts_on_the_finished_builder_before_the_other_one_returns() {
     let fixture = Fixture::start("successor").await;
-    let [mut server, client] = fixture.overlap().await;
+    let ([mut server, client], _) = fixture.overlap(false).await;
     server.write_all(&[1]).await.unwrap();
     let (label, docs) = fixture.writer().await;
     assert_eq!(label, b'd');

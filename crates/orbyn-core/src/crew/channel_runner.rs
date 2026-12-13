@@ -9,6 +9,7 @@
 //!   surfaced back onto `parent_thread_id` (`crew.bot_result` + assistant message + SSE)
 
 mod goals;
+pub(super) mod parallel;
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -171,7 +172,14 @@ fn append_writer_guidance(
     worktrees_enabled: bool,
 ) {
     let ready = super::profile::goal_roster_readiness(profile);
-    let capacity = ready.writer_capacity(profile.max_parallel_bots, worktrees_enabled);
+    let expandable = worktrees_enabled
+        && profile.work_mode == orbyn_contracts::CrewWorkMode::Parallel
+        && ready.writers.iter().any(|b| parallel::eligible(b));
+    let capacity = if expandable {
+        profile.max_parallel_bots as usize
+    } else {
+        ready.writer_capacity(profile.max_parallel_bots, worktrees_enabled)
+    };
     let ids = ready
         .writers
         .iter()
@@ -193,7 +201,16 @@ fn append_writer_guidance(
          generated files, migrations and exclusive resources one owner at a time. Keep Tester and \
          Reviewer separate from implementation. Each bot ID has one serial queue.\n",
     );
-    if capacity > 1 {
+    if expandable && capacity > 1 {
+        text.push_str(
+            "Choose how many Builders the task needs. For independent coding tasks in this Git project, \
+             call crew_delegate once per ready task in the same turn with parallel=true, disjoint owned_paths \
+             and the same enabled isolated Builder ID. Orbyn assigns temporary copies as needed up to the \
+             project limit, preserving that Builder's provider, model and effort. Never invent IDs or ask \
+             the user to size the team. Use one writer for small changes, shared files and coupled work. \
+             Omit parallel for other roles, nested repositories and sequential follow-ups.\n",
+        );
+    } else if capacity > 1 {
         text.push_str(
             "Split independent changes across distinct available bot IDs with isolated worktrees \
              and disjoint owned_paths. Dispatch ready tasks in the same turn, prioritizing tasks \
@@ -244,7 +261,7 @@ fn role_sem_guidance(role: CrewBotRole) -> &'static str {
 }
 
 fn build_worker_prompt(bot: &CrewBotConfig, task_id: &str, depth: u8, prompt: &str) -> String {
-    let depth_note = if depth >= CREW_MAX_DEPTH {
+    let depth_note = if depth >= CREW_MAX_DEPTH || parallel::temporary(task_id) {
         format!(
             "Execution depth: {depth} (StrictDepthOne max_depth = {CREW_MAX_DEPTH}). \
              Do NOT spawn or delegate to any further sub-workers."
@@ -557,9 +574,9 @@ impl Core {
                     .crew_channel_runs
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                reg.active_by_child
-                    .get(thread_id)
-                    .is_some_and(|run| run.depth < CREW_MAX_DEPTH)
+                reg.active_by_child.get(thread_id).is_some_and(|run| {
+                    run.depth < CREW_MAX_DEPTH && !parallel::temporary(&run.task_id)
+                })
             };
             return if can_delegate_helper {
                 vec![super::delegate_tool_spec()]
@@ -569,14 +586,29 @@ impl Core {
         }
         let include_legacy_route = !self.should_hide_legacy_crew_route(thread_id);
         let mut tools = super::tool_specs_for_thread(include_legacy_route);
-        if !include_legacy_route
-            && let Ok(thread) = self.store.thread(thread_id)
-            && self.goal_lead_allowed(&thread)
-        {
+        if !include_legacy_route && let Ok(thread) = self.store.thread(thread_id) {
+            let goals = self.goal_lead_allowed(&thread);
+            let parallel = self.config.crew_writer_worktrees
+                && self
+                    .ready_team_profile_for_thread(&thread)
+                    .is_some_and(|profile| {
+                        profile.work_mode == orbyn_contracts::CrewWorkMode::Parallel
+                            && profile.roster.iter().any(parallel::eligible)
+                    });
             for spec in &mut tools {
                 match spec["name"].as_str() {
-                    Some(super::DELEGATE_TOOL) => super::tool::enable_goal_actions(spec),
-                    Some(super::START_TOOL) => super::tool::enable_goal_start(spec),
+                    Some(super::DELEGATE_TOOL) => {
+                        if goals {
+                            super::tool::enable_goal_actions(spec);
+                        }
+                        if parallel {
+                            spec["inputSchema"]["properties"]["parallel"] = json!({
+                                "type":"boolean",
+                                "description":"For independent scoped coding tasks, reuse one isolated Builder ID with parallel=true on each call. The service allocates temporary slots within project limits."
+                            });
+                        }
+                    }
+                    Some(super::START_TOOL) if goals => super::tool::enable_goal_start(spec),
                     _ => {}
                 }
             }
@@ -999,11 +1031,8 @@ impl Core {
                 continue;
             }
 
-            let Some(bot_cfg) = profile
-                .roster
-                .iter()
-                .find(|b| b.id == bot_id && b.enabled && !is_chief_bot(b))
-            else {
+            let resolved = parallel::queued_config(&profile, &item);
+            let Some(bot_cfg) = resolved.as_ref() else {
                 self.fail_acquiring(
                     &thread_id,
                     project_id,
@@ -1081,8 +1110,23 @@ impl Core {
                     continue;
                 }
             };
+            let isolated_dispatch = parallel::requires_isolation(&item.task_id);
             match self.store.project(project_id) {
-                Ok(project) if project.trusted => {}
+                Ok(project) if project.trusted => {
+                    if isolated_dispatch
+                        && (!self.config.crew_writer_worktrees
+                            || self.ready_team_profile_for_thread(&parent_thread).is_none()
+                            || super::worktree::resolve_nested_target_repo(
+                                std::path::Path::new(&project.path),
+                                &item.owned_paths,
+                            )
+                            .is_some())
+                    {
+                        self.fail_acquiring(&thread_id, project_id, &bot_id, &item.task_id, Some(bot_cfg),
+                            "Parallel Builders require isolated worktrees in the current Team project.");
+                        continue;
+                    }
+                }
                 Ok(_) => {
                     self.fail_acquiring(
                         &thread_id,
@@ -1134,6 +1178,25 @@ impl Core {
                     .await
                 {
                     Ok(Some((wt, scoped_paths))) => {
+                        // Git may already have the bot branch checked out in the lead's folder.
+                        if isolated_dispatch
+                            && !std::fs::canonicalize(&wt.path)
+                                .and_then(|worker| {
+                                    std::fs::canonicalize(&parent_thread.cwd)
+                                        .map(|lead| !lead.starts_with(worker))
+                                })
+                                .unwrap_or(false)
+                        {
+                            self.fail_acquiring(
+                                &thread_id,
+                                project_id,
+                                &bot_id,
+                                &item.task_id,
+                                Some(bot_cfg),
+                                "A parallel Builder must run outside the lead's checkout.",
+                            );
+                            continue;
+                        }
                         if let Err(err) = self.crew_bot_drain.set_active_worktree(
                             &thread_id,
                             &bot_id,
@@ -1152,6 +1215,17 @@ impl Core {
                         worktree_path = Some(wt.path.clone());
                         bot_worktree = Some(wt);
                         effective_owned_paths = scoped_paths;
+                    }
+                    Ok(None) if isolated_dispatch => {
+                        self.fail_acquiring(
+                            &thread_id,
+                            project_id,
+                            &bot_id,
+                            &item.task_id,
+                            Some(bot_cfg),
+                            "Could not isolate this parallel Builder in a Git worktree.",
+                        );
+                        continue;
                     }
                     Ok(None) => {}
                     Err(msg) => {
@@ -2921,6 +2995,7 @@ impl Core {
                 "bot",
                 "prompt",
                 "owned_paths",
+                "parallel",
                 "target_repo",
                 "goal_id",
                 "step_id",
@@ -2932,6 +3007,11 @@ impl Core {
                 "{extra}: not an argument of crew_delegate"
             )));
         }
+        let parallel = match fields.get("parallel") {
+            None | Some(Value::Null) => false,
+            Some(Value::Bool(value)) => *value,
+            Some(_) => return Err(invalid("parallel: must be a boolean")),
+        };
         let bot_arg = fields
             .get("bot")
             .and_then(Value::as_str)
@@ -2997,7 +3077,7 @@ impl Core {
         };
         let (target_parent_thread_id, caller_bot_id, caller_child_thread_id, next_depth) =
             if let Some(active) = caller_active {
-                if active.depth >= CREW_MAX_DEPTH {
+                if active.depth >= CREW_MAX_DEPTH || parallel::temporary(&active.task_id) {
                     return Err(orbyn_contracts::CrewError::new(
                         orbyn_contracts::ErrorCode::DepthExceeded,
                         format!(
@@ -3122,7 +3202,62 @@ impl Core {
             ),
         };
 
-        let task_id = format!("task-{}", new_id());
+        if parallel {
+            if next_depth != 0
+                || self.ready_team_profile_for_thread(&thread).is_none()
+                || thread
+                    .lifecycle
+                    .as_ref()
+                    .is_some_and(|l| l.relation.as_deref() == Some("subagent"))
+                || thread
+                    .active_run
+                    .as_ref()
+                    .is_none_or(|r| r.id != binding.scope.run_id)
+                || profile.work_mode != orbyn_contracts::CrewWorkMode::Parallel
+            {
+                return Err(invalid(
+                    "Only the active Team lead can request parallel Builders in Parallel work mode.",
+                ));
+            }
+            if !parallel::eligible(bot_cfg)
+                || !self.config.crew_writer_worktrees
+                || target_repo.is_some()
+                || super::worktree::resolve_nested_target_repo(
+                    std::path::Path::new(&project.path),
+                    &owned_paths,
+                )
+                .is_some()
+                || super::bot_drain::BotDrainScheduler::is_unscoped_write_lease(&owned_paths)
+            {
+                return Err(invalid(
+                    "Use parallel=true only for an isolated Builder with specific owned_paths in the current Git project.",
+                ));
+            }
+        }
+        // No await between slot selection and insertion. Concurrent tool calls must
+        // see each other's queued identities before they claim a goal step.
+        let dispatch_guard = self
+            .crew_bot_drain
+            .dispatch_guard
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let allocated = if parallel {
+            parallel::allocate(
+                &self.crew_bot_drain,
+                &profile,
+                &thread.id,
+                bot_cfg,
+                &owned_paths,
+            )
+        } else {
+            None
+        };
+        let task_id = if parallel {
+            parallel::task_id(allocated.is_some())
+        } else {
+            format!("task-{}", new_id())
+        };
+        let bot_cfg = allocated.as_ref().unwrap_or(bot_cfg);
         let goal_step = self.claim_goal_dispatch(binding, args, &thread, bot_cfg, &task_id)?;
         // Register before enqueuing into BotDrainScheduler so an in-flight drain pass that
         // immediately settles or fails this task never races ahead of wake registration.
@@ -3186,12 +3321,13 @@ impl Core {
                 return Err(invalid(err.public_message()));
             }
         };
+        drop(dispatch_guard);
         self.kick_channel_drain(thread.project_id.clone());
 
         let next_step = if goal_step {
             "Dispatch any other independent ready steps now. End this turn once the batch is queued. Wait for the consolidated result without polling."
         } else if auto_wake {
-            "Orbyn will automatically wake you in a follow-up turn with <crew-bot-results> once all bots delegated in this turn settle. Briefly tell the user what you delegated and end this turn now; do NOT poll with orbyn_thread_wait."
+            "Dispatch any other independent ready tasks now. Orbyn will automatically wake you in a follow-up turn with <crew-bot-results> once all bots delegated in this turn settle. Briefly tell the user what you delegated and end this turn; do NOT poll with orbyn_thread_wait."
         } else {
             "Delegated helper task queued."
         };
@@ -3213,6 +3349,7 @@ impl Core {
 #[cfg(test)]
 mod tests {
     mod goals;
+    mod parallel;
 
     use std::sync::Arc;
     use std::time::Duration;

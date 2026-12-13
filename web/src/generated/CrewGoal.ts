@@ -2,7 +2,7 @@
 import type { CrewGoalAttempt } from "./CrewGoalAttempt";
 import type { CrewGoalPlan } from "./CrewGoalPlan";
 
-export type CrewGoal = { id: string, plan: CrewGoalPlan, baseline_head: string, checks: Array<string>, 
+export type CrewGoal = { id: string, plan: CrewGoalPlan, baseline_head: string, baseline_branch?: string | null, checks: Array<string>, 
 /**
  * Sanitized forge selector and default branch pinned before work. Absent for a local patch.
  */
