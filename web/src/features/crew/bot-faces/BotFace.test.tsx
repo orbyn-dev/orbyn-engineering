@@ -276,7 +276,13 @@ describe("BotStatusPill", () => {
 describe("botFaces.css animation and token rules", () => {
   it("defines only GPU-composited transform and opacity inside @keyframes", () => {
     const keyframeBlocks = [...cssText.matchAll(/@keyframes\s+([a-z0-9-]+)\s*\{([\s\S]*?\})\s*\}/gi)];
-    expect(keyframeBlocks.length).toBe(19);
+    // Check the exact motion inventory, including the replacement for the old waiting loops.
+    const expected = [
+      "blink", "look", "halo-think", "bob", "halo-work", "dot-pulse", "compact", "spin",
+      "breathe", "float", "tilt", "sheen", "crown", "visor", "accent", "eye-focus", "halo-compact",
+      "attend", "focus", "nod", "smile", "send", "glance",
+    ];
+    expect(keyframeBlocks.map((match) => match[1]).sort()).toEqual(expected.map((name) => `bf-${name}`).sort());
     for (const [, name, body = ""] of keyframeBlocks) {
       const properties = [...body.matchAll(/([a-z-]+)\s*:/gi)].map((m) => m[1]!.toLowerCase());
       expect(properties.length, name).toBeGreaterThan(0);
