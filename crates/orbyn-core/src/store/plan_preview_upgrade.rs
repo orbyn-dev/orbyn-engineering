@@ -1,9 +1,11 @@
 //! Local Solo previews numbered their three migrations 119–121 before Crew goals
-//! shipped at 119. Only the ledger moves. The caller installs goals in the same
-//! IMMEDIATE transaction, so concurrent opens see either complete numbering.
+//! shipped at 119. Only the ledger moves. The caller installs every missing migration
+//! through 122 in the same IMMEDIATE transaction as the ledger change.
 use rusqlite::{Transaction, params};
 
 use super::{CoreError, Result};
+
+pub(super) const WINDOW: std::ops::RangeInclusive<i64> = 119..=122;
 
 pub(super) fn align(tx: &Transaction<'_>) -> Result<()> {
     let latest: i64 = tx.query_row(

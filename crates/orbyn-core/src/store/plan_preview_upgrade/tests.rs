@@ -167,7 +167,7 @@ fn preview_history_claims_and_revoked_links_survive_upgrade_and_reopen() {
 }
 
 #[test]
-fn inconsistent_preview_or_failed_goal_install_leaves_ledger_untouched() {
+fn inconsistent_preview_leaves_ledger_untouched() {
     for anomaly in [
         "DROP INDEX crew_plan_steps_by_source",
         "DELETE FROM schema_migrations WHERE version=120",
@@ -243,4 +243,124 @@ fn preview_ddl_can_cross_checkouts_without_accepting_schema_drift() {
         number(&conn, "SELECT MAX(version) FROM schema_migrations"),
         119
     );
+}
+
+#[test]
+fn a_failure_after_renumbering_rolls_back_goals_and_restores_the_preview_ledger() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    preview(&conn, 121);
+    // Fire only after the preview rows have actually shifted and the new
+    // goals tables exist, rather than failing the schema preflight.
+    conn.execute_batch(
+        "CREATE TRIGGER fail_goal_record BEFORE INSERT ON schema_migrations
+         WHEN NEW.version=119 AND EXISTS(
+             SELECT 1 FROM schema_migrations WHERE version=122 AND applied_at='original-121')
+         BEGIN SELECT RAISE(ABORT, 'injected failure after renumbering'); END;",
+    )
+    .unwrap();
+    let error = migrate(&mut conn).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("injected failure after renumbering")
+    );
+    assert_eq!(
+        number(
+            &conn,
+            "SELECT COUNT(*) FROM schema_migrations
+        WHERE version>=119 AND applied_at='original-'||version"
+        ),
+        3
+    );
+    assert_eq!(
+        number(&conn, "SELECT MAX(version) FROM schema_migrations"),
+        121
+    );
+    assert_eq!(
+        number(
+            &conn,
+            "SELECT COUNT(*) FROM sqlite_schema WHERE name IN
+        ('crew_goals','crew_goal_candidates')"
+        ),
+        0
+    );
+    assert_eq!(
+        number(
+            &conn,
+            "SELECT COUNT(*) FROM crew_plan_steps WHERE claimed_run_id='r'"
+        ),
+        1
+    );
+    assert_eq!(
+        number(
+            &conn,
+            "SELECT COUNT(*) FROM session_plan_continuations WHERE revoked=1"
+        ),
+        1
+    );
+    conn.execute_batch("DROP TRIGGER fail_goal_record").unwrap();
+    assert_eq!(migrate(&mut conn).unwrap().unwrap().from, 121);
+    check_schema(&mut conn);
+}
+
+#[test]
+fn a_failure_recording_122_rolls_back_the_whole_window_and_retries_after_reopen() {
+    for initial in [118, 119] {
+        let dir = crate::testing::TempDir::new();
+        let path = dir.path().join("late.db");
+        let mut conn = Connection::open(&path).unwrap();
+        if initial == 118 {
+            at_118(&conn);
+        } else {
+            preview(&conn, initial);
+        }
+        conn.execute_batch(
+            "CREATE TRIGGER fail_last_record BEFORE INSERT ON schema_migrations
+             WHEN NEW.version=122
+             BEGIN SELECT RAISE(ABORT, 'injected failure at 122'); END;",
+        )
+        .unwrap();
+        let error = migrate(&mut conn).unwrap_err();
+        assert!(error.to_string().contains("injected failure at 122"));
+        drop(conn);
+        let mut conn = Connection::open(&path).unwrap();
+        assert_eq!(
+            number(&conn, "SELECT MAX(version) FROM schema_migrations"),
+            initial
+        );
+        assert_eq!(
+            number(
+                &conn,
+                "SELECT COUNT(*) FROM schema_migrations
+            WHERE version>=119 AND applied_at='original-'||version"
+            ),
+            initial - 118
+        );
+        assert_eq!(
+            number(
+                &conn,
+                "SELECT COUNT(*) FROM sqlite_schema WHERE name IN
+            ('crew_goals','crew_goal_candidates','crew_plan_steps','session_plan_continuations')"
+            ),
+            0
+        );
+        assert_eq!(
+            number(
+                &conn,
+                "SELECT COUNT(*) FROM sqlite_schema WHERE name='session_plan_revisions'"
+            ),
+            initial - 118
+        );
+        conn.execute_batch("DROP TRIGGER fail_last_record").unwrap();
+        let upgrade = migrate(&mut conn).unwrap().unwrap();
+        assert_eq!(
+            (upgrade.from, upgrade.to),
+            (initial, MIGRATIONS.last().unwrap().0)
+        );
+        check_schema(&mut conn);
+        assert_eq!(
+            number(&conn, "SELECT COUNT(*) FROM session_plan_revisions"),
+            (initial - 118) * 2
+        );
+    }
 }
