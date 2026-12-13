@@ -110,6 +110,9 @@ async function run(page, step) {
       await (step.selector ? page.locator(step.selector, step.text ? { hasText: step.text } : {}) : page.getByRole(step.role, { name: nameOf(step), exact: step.exact })).first().hover();
       await page.waitForTimeout(700);
       return;
+    case "select":
+      await page.getByRole("combobox", { name: step.label, exact: true }).selectOption(step.value);
+      return;
     case "fill":
       await page.getByLabel(step.label, { exact: step.exact }).fill(step.value);
       return;

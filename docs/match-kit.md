@@ -48,6 +48,8 @@ The invoice example opens the real Activity tab, Session dialog and folder menu.
 
 **Resume and triage.** `eng2-pr-list`, `eng2-pr-detail`, `eng2-issues`, `eng2-investigation`, `eng2-settings`, `eng2-settings-search`, `eng2-crew`, `eng2-bot-motion`, `eng2-states` (offline example)
 
+**Watch this step (Engineer designs, Pass 612).** `crew-step-watch-setup`, `crew-step-watch-checks-only`, `crew-step-watch-conflict`, `crew-step-watch-error`, `crew-step-watch-waiting`, `crew-step-watch-pending`, `crew-step-watch-paused`, `crew-step-watch-failed`, `crew-step-watch-handoff`, `crew-step-watch-recovered`, `crew-step-watch-stale`, `crew-step-watch-limited`, `crew-step-watch-offline`, `crew-step-watch-degraded`, `crew-step-watch-revoked`, `crew-step-watch-superseded`, `crew-step-watch-closed`, `crew-step-watch-stopped`, `crew-step-watch-activity`, `crew-step-watch-narrow`, `crew-step-watch-secondary`
+
 **The shell.** `shell-home`, `shell-new-thread`, `shell-ledger`, `shell-thread-row-actions`, `shell-project-controls`, `update-sources`
 
 **The engine picker.** `engine-picker-closed`, `engine-picker-new-thread`, `engine-picker-crew-tiers`, `engine-picker-crew-tiers-narrow`

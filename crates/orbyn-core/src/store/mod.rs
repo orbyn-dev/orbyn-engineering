@@ -176,6 +176,7 @@ pub(crate) use account_sync::is_old_tombstone;
 pub use account_sync::{MergeReport, SyncConflict};
 mod session_plan;
 mod setup;
+pub(crate) mod step_watches;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -735,6 +736,10 @@ impl Store {
                 ));
             }
             session_plan::detach_for_move(tx, id, &target.id)?;
+            tx.execute(
+                "DELETE FROM step_watches WHERE thread_id = ?1 AND project_id <> ?2",
+                params![id, target.id],
+            )?;
             let moved = tx.execute(
                 "UPDATE threads SET project_id = ?2, cwd = ?3, scratch = ?4,
                     worktree_path = NULL, worktree_branch = NULL, worktree_base = NULL
@@ -1406,6 +1411,7 @@ fn tombstone_project(
     }
     for thread in &ids {
         tx.execute("DELETE FROM pull_watches WHERE thread_id = ?1", [thread])?;
+        tx.execute("DELETE FROM step_watches WHERE thread_id = ?1", [thread])?;
         tx.execute("DELETE FROM issue_watches WHERE thread_id = ?1", [thread])?;
         device_grants::delete_thread_grants(tx, thread)?;
         threads::clear_limit(tx, thread)?;

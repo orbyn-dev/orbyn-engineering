@@ -12,6 +12,7 @@ import { useBackground } from "../autopilot/approvals/useBackground";
 import { BotFace, useBotSessionFocus } from "../bot-faces";
 import { useFlowCrews } from "../flow/live/useFlow";
 import { runWrite, useWrites } from "../writes/store";
+import { StepWatchHistory } from "../stepWatch/StepWatches";
 import { RunDiagramAction } from "./RunDiagram";
 import { CrewTaskDetailDrawer } from "./CrewTaskDetailDrawer";
 import {
@@ -273,6 +274,7 @@ function CrewActivityContent({
         <button type="button" className="ch-filter-pill" aria-pressed={filter === "reviewer"} onClick={() => pickFilter("reviewer")}>Reviewer</button>
       </div>
 
+      {project?.is_git && filter === "all" && !remote && <StepWatchHistory key={project.id} project={project.id} />}
       <section className="ch-reviewer-ledger" aria-label="Reviewer ledger">
         <div className="ch-ledger-head">
           <BotFace role="reviewer" state={attentionCount > 0 ? "waiting" : "idle"} size={24} halo animated={animated} />

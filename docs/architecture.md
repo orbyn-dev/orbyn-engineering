@@ -970,6 +970,26 @@ check fails, all checks pass, the branch starts to conflict, or someone else com
 or reviews; the viewer's own comments are not news. It ends at a merge or close, after
 10 wakes in a row that bring only comments, after 8 failed reads in a row, on an
 unlink, or when the thread settles or archives. A subagent thread cannot watch.
+
+**Watch this step.** A person can instead opt into observation of checks on a
+linked pull request, optionally binding one open step of the originating thread's
+accepted plan. This shares the two-minute poll and its preference. It cannot
+enqueue a turn, including when comments arrive. Each card belongs to one thread,
+repository, pull request and head. A read error cannot clear a failure. Only
+current evidence can authorize opening the review flow, and starting a task
+still requires a separate human action. Closing the main window leaves the
+service running. A sleeping or stopped host cannot observe intermediate changes.
+
+Migration 121 stores a pending card and its observation together. A local read
+publishes pending snapshots by card ID under the SQLite writer lock. A restart
+can repeat delivery without duplicating a card. A newer head supersedes the old
+card. On the same head, outstanding failures remain until matching passes cover
+each source and check identity. Redacted labels are for display only. Three
+unavailable reads mark coverage degraded and eight stop the watch. Revising the
+attached plan pauses the binding until the person selects a current step or
+checks only. Closing or merging a PR retires even a paused binding. Secondary
+repositories show evidence without starting a task in the primary checkout.
+
 Viewed-file marks are GitHub's own on a GitHub pull request. The files read asks GitHub's
 GraphQL `files` connection for every changed file's `viewerViewedState`, so GitHub's state is
 what it shows; a mark or unmark made here runs GitHub's `markFileAsViewed` or
@@ -4528,6 +4548,9 @@ every method, path and which routes need a credential.
 | `POST /api/clones/:id/cancel`, `/retry` | Stop a running clone; run a failed or cancelled one again |
 | `GET, POST /api/threads/:id/pulls`, `POST .../pulls/refresh` | Linked pull requests; refresh also links the branch's own |
 | `GET /api/threads/:id/watches?repo_id=`, `POST /api/threads/:id/pulls/:number/watch?repo_id=` | The read answers `PullWatch[]`; the start answers `201` and the stored `PullWatch` (`400` on a settled, archived or subagent thread); `repo_id` names one repository of a multi-repository thread, absent is its primary |
+| `GET /api/threads/:id/step-watches?repo_id=`, `GET /api/projects/:id/step-watches`, `GET /api/step-watches/needs-you` | Local reads of observation cards for the thread and repository, the project history, or unresolved items respectively. Reads do not contact the forge. |
+| `POST` or `DELETE /api/threads/:id/pulls/:number/step-watch?repo_id=` | Person starts or rebinds with an explicit `step` reference or null for checks only (201), or stops the observation (204). |
+| `POST /api/threads/:id/pulls/:number/step-watch/review?repo_id=` | Person submits the card ID and expected head for a fresh evidence check. This launches no task. |
 | `DELETE /api/threads/:id/pulls/:number/watch?repo_id=` | `204` with no body; a watch that is not there is no error; `repo_id` names one repository of a multi-repository thread, absent is its primary |
 | `POST /api/watches/check` | One watch pass now (`204`) |
 | `GET, DELETE /api/threads/:id/pulls/:number` | `PullRequestDetail`; unlink |

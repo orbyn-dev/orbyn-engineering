@@ -31,15 +31,24 @@ interface PlanHandoff {
   onCreated(task: { taskId: string; state: "assigned" | "running" | "failed" }): void;
 }
 
+interface CheckReview {
+  number: number;
+  head: string;
+  verify(): Promise<void>;
+}
+
 type StartProps = { project: CrewBriefProject; onClose(): void } & (
-  | { block: CrewBriefBlock; handoff?: never }
-  | { block?: never; handoff: PlanHandoff }
+  | { block: CrewBriefBlock; handoff?: never; review?: never }
+  | { block?: never; handoff: PlanHandoff; review?: CheckReview }
+  | { block?: never; handoff?: never; review: CheckReview }
 );
 
-export function StartCrewDialog({ project, block, handoff, onClose }: StartProps) {
+export function StartCrewDialog({ project, block, handoff, review, onClose }: StartProps) {
   const pushToast = useUi((state) => state.pushToast);
-  const [goal, setGoal] = useState(() => block ? goalFor(block) : "Complete the selected session plan step");
-  const [brief, setBrief] = useState(() => block ? briefFor(block, project.name) : "Work on the selected step within the plan constraints. Report what you verified.");
+  const [goal, setGoal] = useState(() => block ? goalFor(block) : review ? `Investigate failing checks on PR #${review.number}` : "Complete the selected session plan step");
+  const [brief, setBrief] = useState(() => block ? briefFor(block, project.name) : review
+    ? `Inspect the checks for PR #${review.number} at ${review.head}. Verify the affected revision before making changes. Report what you verified.`
+    : "Work on the selected step within the plan constraints. Report what you verified.");
   const [attach, setAttach] = useState(Boolean(block));
   const [stale, setStale] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -68,6 +77,7 @@ export function StartCrewDialog({ project, block, handoff, onClose }: StartProps
     setBusy(true);
     setError(null);
     try {
+      await review?.verify();
       const answer = await startCrewFromBrief(startBody({
         project: project.id,
         goal: goal.trim(),
@@ -125,6 +135,7 @@ export function StartCrewDialog({ project, block, handoff, onClose }: StartProps
         </>
       }
     >
+      {review && !handoff && <p className="field-hint">{project.name} · PR #{review.number} · {review.head.slice(0, 7)}</p>}
       {handoff && <>
         <p><strong>{project.name}</strong> · Revision {handoff.reference.revision}</p>
         <p className="field-hint">Crew receives the goal and brief below. Only this step and its constraints go to the first worker. The checklist stays unchanged.</p>

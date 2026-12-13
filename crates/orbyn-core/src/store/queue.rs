@@ -518,6 +518,9 @@ impl Store {
                     repo_id
                 ],
             )?;
+            if matches!(pull.state.as_str(), "closed" | "merged") {
+                super::step_watches::close_linked(tx, thread_id, repo_id, pull.number)?;
+            }
             Ok(())
         })
     }
@@ -568,6 +571,17 @@ impl Store {
     pub fn watch_pull(&self, thread_id: &str, repo_id: &str, number: u64) -> Result<PullWatch> {
         let created_at = now();
         self.commit(|tx, _| {
+            let observing: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM step_watches
+                 WHERE thread_id=?1 AND repo_id=?2 AND number=?3 AND active)",
+                params![thread_id, repo_id, number as i64],
+                |r| r.get(0),
+            )?;
+            if observing {
+                return Err(CoreError::Invalid(
+                    "Stop watching this step before enabling agent notifications.".into(),
+                ));
+            }
             tx.execute(
                 "INSERT INTO pull_watches (thread_id, repo_id, number, created_at)
                  VALUES (?1, ?2, ?3, ?4)
@@ -582,6 +596,20 @@ impl Store {
             number,
             created_at,
         })
+    }
+
+    pub(crate) fn prompt_watch_current(&self, row: &WatchRow) -> Result<bool> {
+        Ok(self.reader().query_row(
+            "SELECT EXISTS(SELECT 1 FROM pull_watches
+             WHERE thread_id=?1 AND repo_id=?2 AND number=?3 AND created_at=?4)",
+            params![
+                row.thread_id,
+                row.repo_id,
+                row.number as i64,
+                row.created_at
+            ],
+            |r| r.get(0),
+        )?)
     }
 
     pub fn unwatch_pull(&self, thread_id: &str, repo_id: &str, number: u64) -> Result<()> {
@@ -743,6 +771,7 @@ impl Store {
                 "DELETE FROM pull_watches WHERE thread_id = ?1 AND repo_id = ?2 AND number = ?3",
                 params![thread_id, repo_id, number as i64],
             )?;
+            super::step_watches::stop(tx, thread_id, Some(repo_id), Some(number as i64))?;
             let changed = tx.execute(
                 "DELETE FROM thread_pull_requests WHERE thread_id = ?1 AND repo_id = ?2 AND number = ?3",
                 params![thread_id, repo_id, number as i64],

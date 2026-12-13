@@ -256,6 +256,21 @@ function apiCall() {
   // same fixture: the assignable people, one PATCH of the issue's own fields or state, and one comment POST.
   const named = /^repos\/[^/]+\/[^/]+\/(.*)$/.exec(path)?.[1] ?? "";
   const [namedRoute] = named.split("?");
+  // Step watches read only the PR head and the checks for that exact commit.
+  if (method === "GET" && (match = /^pulls\/(\d+)$/.exec(namedRoute)) && findPull(match[1])?.stepChecks) {
+    const entry = pull(match[1]);
+    return out({ number: entry.number, state: entry.state.toLowerCase(), head: { sha: entry.headRefOid }, base: { repo: { full_name: "o/r" } } });
+  }
+  if (method === "GET" && (match = /^commits\/([a-f0-9]{40})\/(check-runs|status)$/.exec(namedRoute))) {
+    const entry = state.pulls.find((item) => item.stepChecks && item.headRefOid === match[1]);
+    if (!entry) return fail("Unknown commit");
+    if (entry.checksError) return fail("Could not read checks");
+    if (match[2] === "status") return out({ sha: match[1], statuses: [], total_count: 0 });
+    const runs = entry.stepChecks.map((check, index) => ({
+      id: index + 1, head_sha: match[1], status: "completed", ...check,
+    }));
+    return out({ total_count: runs.length, check_runs: runs });
+  }
   if (namedRoute === "assignees") return out(state.people.map((login) => ({ login })));
   // The repository's issue events feed (`repos/o/r/issues/events`, one page, newest first, as GitHub answers it) and its open
   // Dependabot alerts, both read from the fixture (`issueEvents`, `dependabotAlerts`) so a spec can grow them between passes of a

@@ -5,6 +5,21 @@ from the design HTML and the code on `main`. A phase fills the Proof column for 
 it finishes: the design section and the app at the same 1160x700 frame in Light, Dark and
 Dim, and for motion rows a timing check and a filmed reduced-motion fallback.
 
+## Watch this step · Pass 612
+
+[Orbyn Designs](https://github.com/orbyn-dev/orbyn-designs) tracks these states at `bfa8c7c1` in `artifacts/engineer-designs.html` and `briefs/engineering-design-match`. The match kit uses each frame ID to open the matching app view in Light, Dark and Dim.
+
+| Surface | Frame IDs |
+| --- | --- |
+| Linked pull request and setup | `crew-step-watch-setup`, `crew-step-watch-checks-only`, `crew-step-watch-conflict`, `crew-step-watch-error` |
+| Waiting for checks | `crew-step-watch-waiting`, `crew-step-watch-pending`, `crew-step-watch-paused` |
+| Needs you, handoff and recovery | `crew-step-watch-failed`, `crew-step-watch-handoff`, `crew-step-watch-recovered` |
+| Binding and coverage | `crew-step-watch-stale`, `crew-step-watch-limited`, `crew-step-watch-offline`, `crew-step-watch-degraded`, `crew-step-watch-revoked` |
+| Revision history and stop | `crew-step-watch-superseded`, `crew-step-watch-closed`, `crew-step-watch-stopped` |
+| Activity, compact layout and secondary repositories | `crew-step-watch-activity`, `crew-step-watch-narrow`, `crew-step-watch-secondary` |
+
+## Historical inventory
+
 **Recount, 2026-11-20.** The screen table was re-checked against `origin/main`
 (`38ece38f`) and the published designs ([`orbyn-designs`](https://github.com/orbyn-dev/orbyn-designs) `main`, read from `artifacts/`).
 Each row's status now says whether the screen is built, preview-only, missing or
