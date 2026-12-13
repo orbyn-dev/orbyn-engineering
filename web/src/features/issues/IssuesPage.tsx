@@ -2,7 +2,7 @@ import { RefreshCw } from "lucide-react";
 import "./issues.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { relativeTime } from "../../lib/format";
-import { useQueueReturn, type QueueBookmark } from "../../lib/useQueueReturn";
+import { useQueuePlace, useQueueReturn, type QueueBookmark } from "../../lib/useQueueReturn";
 import { useWaited } from "../../lib/motion";
 import { useAsync } from "../../lib/useAsync";
 import { useLayoutWidth } from "../../lib/useLayout";
@@ -265,9 +265,11 @@ function IssuesList({ trackers, place }: { trackers: TrackerRow[]; place: QueueP
   );
 }
 
+const createIssuePlace = (): QueuePlace => ({ row: { current: null }, pages: 0 });
+
 export function IssuesPage() {
   const route = useRoute();
-  const place = useRef<QueuePlace>({ row: { current: null }, pages: 0 });
+  const place = useQueuePlace(createIssuePlace);
   const { rows, settled } = useTrackers();
   const detail = route.name === "issues" && route.tracker !== undefined && route.scope !== undefined && route.key !== undefined ? { tracker: route.tracker, scope: route.scope, key: route.key } : null;
   // The Facts show the host the service reports for this issue's tracker, from the rows this page already reads.
@@ -285,7 +287,7 @@ export function IssuesPage() {
   ) : detail ? (
     <IssueDetail key={`${detail.tracker}:${detail.scope}:${detail.key}`} tracker={detail.tracker} scope={detail.scope} issueKey={detail.key} host={host} />
   ) : (
-    <IssuesList trackers={rows} place={place.current} />
+    <IssuesList trackers={rows} place={place} />
   );
   return <div className="iss-page">{body}</div>;
 }

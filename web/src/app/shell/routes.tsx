@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect } from "react";
+import { QueueScope } from "../../lib/useQueueReturn";
 import { WithFilePanel } from "../../features/panels";
 import { useConnection } from "../../product/state/connection";
 import { useUi } from "../../product/state/ui";
@@ -85,7 +86,9 @@ export function RouteView({
       </Suspense>
     </ScreenBoundary>
   );
-  return route.name === "home" || route.name === "new" || route.name === "project" || route.name === "pulls" ? (
+  if (route.name === "issues") return <QueueScope key="issues">{page}</QueueScope>;
+  if (route.name === "pulls") return <WithFilePanel><QueueScope key="pulls">{page}</QueueScope></WithFilePanel>;
+  return route.name === "home" || route.name === "new" || route.name === "project" ? (
     <WithFilePanel>{page}</WithFilePanel>
   ) : (
     page

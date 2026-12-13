@@ -3,7 +3,7 @@ import "../pulls.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { PullList } from "../../../api/types";
 import { agoWords, relativeTime } from "../../../lib/format";
-import { useQueueReturn } from "../../../lib/useQueueReturn";
+import { useQueuePlace, useQueueReturn, type QueueBookmark } from "../../../lib/useQueueReturn";
 import { useWaited } from "../../../lib/motion";
 import { deriveProjectIdentity } from "../../../product/projects/projectIdentity";
 import { ApiFailure } from "../api";
@@ -64,12 +64,20 @@ async function loadPulls(states: readonly string[], query: string, signal: Abort
 
 const sentence = (parts: string[]) => (parts.length < 2 ? (parts[0] ?? "") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`);
 
+interface PullPlace {
+  row: { current: QueueBookmark | null };
+  query?: { text: string; tokens: string[]; submitted: string; sort: PullSort; filters: PullFilters; repoByProject: Record<string, string | null> };
+}
+
+const createPullPlace = (): PullPlace => ({ row: { current: null } });
+
 export function PullsPage() {
-  const [text, setText] = useState("");
-  const [tokens, setTokens] = useState<string[]>([]);
-  const [submitted, setSubmitted] = useState("");
-  const [sort, setSort] = useState<PullSort>(defaultSort);
-  const [filters, setFilters] = useState<PullFilters>(noFilters);
+  const place = useQueuePlace(createPullPlace);
+  const [text, setText] = useState(place.query?.text ?? "");
+  const [tokens, setTokens] = useState<string[]>(place.query?.tokens ?? []);
+  const [submitted, setSubmitted] = useState(place.query?.submitted ?? "");
+  const [sort, setSort] = useState<PullSort>(place.query?.sort ?? defaultSort);
+  const [filters, setFilters] = useState<PullFilters>(place.query?.filters ?? noFilters);
   const route = useRoute();
   const selected = route.name === "pulls" && route.project !== undefined && route.number !== undefined ? { project: route.project, number: route.number, repo: route.repo } : null;
   // A row's Crew run marker names the Run tab in the address, because the shell keys the page by that address and the
@@ -81,7 +89,7 @@ export function PullsPage() {
   const [picked, setPicked] = useState<PullRowEntry[]>([]);
   const [merging, setMerging] = useState<PullRowEntry | null>(null);
   const [closing, setClosing] = useState<PullRowEntry | null>(null);
-  const [repoByProject, setRepoByProject] = useState<Record<string, string | null>>({});
+  const [repoByProject, setRepoByProject] = useState<Record<string, string | null>>(place.query?.repoByProject ?? {});
   const pushToast = useUi((state) => state.pushToast);
   const projects = useVisibleProjects();
   const phone = useLayoutWidth() === "phone";
@@ -191,8 +199,9 @@ export function PullsPage() {
   const loading = repoPulls.active ? repoPulls.loading : list.status === "loading";
   const partialLoading = repoPulls.active && repoPulls.anyReady && repoPulls.loadingRepos > 0;
   const refreshing = repoPulls.active ? repoPulls.refreshing : list.status === "ready" && list.refreshing;
-  const rememberRow = useQueueReturn(".pull-rows .pull-open", !open && !loading && !refreshing && !filterWaiting && !partialLoading);
+  const rememberRow = useQueueReturn(".pull-rows .pull-open", !open && !loading && !refreshing && !filterWaiting && !partialLoading, place.row);
   const openRow = (entry: PullRowEntry, run = false) => {
+    place.query = { text, tokens, submitted, sort, filters, repoByProject };
     rememberRow(detailsKey(entry.project_id, entry.pull.number, entry.repo_id));
     setSelected({ project: entry.project_id, number: entry.pull.number, repo: entry.repo_id, run });
   };
