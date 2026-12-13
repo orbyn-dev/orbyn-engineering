@@ -180,7 +180,7 @@ impl Core {
         if remote != intent.remote {
             return Err(CoreError::Invalid("the forge remote changed".into()));
         }
-        let selected = CrewRepository::from_remote(&remote)?;
+        let selected = CrewRepository::for_checkout(&target.repo, &remote).await?;
         let base = crew_base(&selected, &target.repo, &target.branch).await?;
         git(&target.repo, &["fetch", "--no-tags", &remote, &base]).await?;
         git(

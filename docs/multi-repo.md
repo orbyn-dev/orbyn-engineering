@@ -38,7 +38,7 @@ write is, and goes in `ENFORCED` and `PERSON_ROUTES` (`personKey.ts`).
 | `POST /api/projects/{id}/repos/add-folder` | **yes** | `RepoRow`. Body `{ path }`. In place; nothing is copied |
 | `POST /api/projects/{id}/repos/create` | **yes** | `RepoRow`. Body `{ name }`. A new folder under `clone_directory`, then `git init` |
 | `POST /api/projects/{id}/repos/clone` | **yes** | `RepoRow` with `clone.state: "cloning"`. Body `{ source }`; runs in the background |
-| `POST /api/projects/{id}/repos/{repo_id}/publish` | **yes** | `RepoRow`. Body `PublishInput` |
+| `POST /api/projects/{id}/repos/{repo_id}/publish` | **yes** | `RepoRow`. Body `PublishLinkedRepository` with an explicit Azure DevOps or Forgejo provider |
 | `POST /api/projects/{id}/repos/{repo_id}/trust` | **yes** | `RepoRow` |
 | `POST /api/projects/{id}/repos/{repo_id}/setup-git` | **yes** | `RepoRow`. `git init` in a folder that has none |
 | `POST /api/projects/{id}/repos/{repo_id}/remove` | **yes** | `204` |
@@ -83,7 +83,10 @@ type RepoRow = { id; name; path; is_git; trusted; branch: string | null; branche
                  primary: boolean;
                  clone: { state: "cloning" | "failed"; percent: number | null; message?: string | null } | null };
 type ReposView = { repositories: RepoRow[]; clone_directory: string | null; max_per_thread: number };
-type PublishInput = { name: string /* owner/name */; visibility: "private" | "public" };
+type PublishLinkedRepository = { expected_branch: string; name?: string; private: boolean; host_url: string } & (
+  | { forge: "azure"; project: string }
+  | { forge: "forgejo"; owner: string }
+);
 type StartThreadInput = { repos: { repo_id: string; base_branch: string }[]; engine: string;
                           model: string | null; permission_mode: PermissionMode; message?: string };
 type ThreadRepo = { repo_id; name; branch; base_branch?: string | null; added: number; deleted: number;
@@ -200,8 +203,7 @@ whatever the page checked.
 Behind `CoreConfig::multi_repo` (on by default; `ORBYN_MULTI_REPO=0` or `=false` opts out): with it off every route below answers `404`. Built: the repository list,
 `add-folder`, `create`, `clone`, `cancel`, `trust`, `setup-git`, `remove` and the folder scan with `.code-workspace` import. The
 repository threads, the thread's repository routes, the task folder and `repo_id` on the Git and file routes are built too (see the
-sections below). **Not built:** `publish` (it checks the repository is trusted and then answers `422 unsupported`: "Publishing a
-repository arrives in a later update.").
+sections below). Publishing a linked repository supports Azure DevOps and Forgejo.
 
 - **Storage.** Table `project_repos` (migration 64): id, project, name, path (unique), trusted, is_git, managed, clone state and message.
   The project's own folder is not a row; it is the first row of the list (`primary`, `id` the project id), and `trust` and `setup-git` on it
@@ -237,8 +239,13 @@ The web client for the project repository routes (`web/src/features/repos/`) use
   folder (`409 repo_untrusted`) and `trust` while a clone is running, so the row's state is trust first: a folder that is not trusted
   is shown as Not trusted (with Trust…) whether or not it holds Git, and only a trusted folder with no Git offers Set up Git. A cloning or
   failed row offers no Trust. The Create dialog says it starts trusted; the Add a folder and Clone dialogs say they do not.
-- **Publish** answers `422 unsupported` ("Publishing a repository arrives in a later update.") after the trust check, and takes no body.
-  The dialog shows the Planned pill with the service's message on the repository step, leaves Publish off and shows no success.
+- **Publish** requires a trusted project and trusted linked repository with its own Git checkout, a committed branch and no `origin`.
+  The repository id must belong to the project and identify a linked folder. The primary project keeps its own publish route.
+  The dialog sends the displayed branch as `expected_branch`. A changed branch stops publication before a remote is created.
+  The person chooses Azure DevOps or Forgejo explicitly. Sending only `name` and `visibility` fails validation. A missing
+  or unsupported provider cannot fall back to GitHub. The service checks the host switch, creates a repository through
+  the selected CLI, pushes only the pinned commit and verifies the tracking branch before returning the updated `RepoRow`.
+  If the remote was created but the push was not confirmed, inspect the host and local origin before retrying.
 - **Answers and codes.** `remove` is `204` with no body. A `404` on the list is "not offered": nothing is drawn, no error is shown and
   no other call is made. Error codes pass through as `{ code, message }`: `repo_exists`, `repo_limit`, `repo_untrusted` (409),
   `clone_refused`, `invalid_input` (400), `not_found` (404), `unsupported` (422).
@@ -336,8 +343,9 @@ Thread repositories and `repo_id` on Git and file calls, real against the first 
   acts on. The offer also follows the chosen repository's Git availability: a primary checkout that cannot answer Git questions no
   longer hides Create pull request for another repository that can, and a chosen repository that cannot answer hides the offer. An
   ordinary thread has no choice and no call changes.
-- **Still primary only.** Publish repository (a quiet disabled item with a title when another repository is
-  chosen) acts on the primary repository (while Pull requests, Review, Merge, and Watch now scope by repository via `repo_id`; see "As built: pull requests and removal" below).
+- **Publish repository.** Settings → Repositories uses the linked repository's own route for Azure DevOps and Forgejo.
+  The primary publish route always acts on the project's own folder. Pull requests, Review, Merge and Watch scope by
+  repository via `repo_id` (see "As built: pull requests and removal" below).
 - **Verified against a live service.** The project repository screens and the thread's repository routes ran against a real
   `orbynd` with `ORBYN_MULTI_REPO=1`: `web/e2e/real/multi-repo.spec.ts`, 3 passed @ app 7734e4991 + spec 3152baf7;
   `web/e2e/real/multi-repo-repositories.spec.ts`, 7 passed @ app f2b539677 + spec f2b539677, 26 Nov 2026; and
@@ -572,7 +580,7 @@ repositories at once, and moving a thread between repositories. Each is a later 
 - `trust` on a repository is the only way an untrusted one becomes usable; `add-folder` does not trust.
 - `threadRepos` answering `null` is a `404` from the route.
 - The Changes list and Git actions gain `repo_id`.
-- Web side, adopted as the document defines it: `publish` takes `name` and `visibility` only and answers the `RepoRow`; the `provider`, `remote`, `protocol` and `pushed` the web side had guessed are dropped. The Git actions in ONE repository (commit, push, pull request, merge, review) send the routes in "Per-repository Git routes" with `repo_id`, and removing a non-primary repository from a thread (`DELETE /api/threads/{id}/repos/{repo_id}`) plus `ThreadRepo.pull_request` are now built (see "As built: pull requests and removal"). A git pull stays unbuilt, and no call spans repositories.
+- Linked publication uses the provider-specific `PublishLinkedRepository` shape above and returns the updated `RepoRow`. The Git actions in ONE repository (commit, push, pull request, merge, review) send the routes in "Per-repository Git routes" with `repo_id`, and removing a non-primary repository from a thread (`DELETE /api/threads/{id}/repos/{repo_id}`) plus `ThreadRepo.pull_request` are now built (see "As built: pull requests and removal"). A git pull stays unbuilt, and no call spans repositories.
 
 ## Tests
 

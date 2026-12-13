@@ -216,7 +216,7 @@ impl Core {
             ));
         }
         let dest = Destination {
-            repo: CrewRepository::from_remote(&intent.remote)?,
+            repo: CrewRepository::for_checkout(&target.repo, &intent.remote).await?,
             root: target.repo.clone(),
             target: target.branch.clone(),
         };

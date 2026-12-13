@@ -186,6 +186,16 @@ pub struct PublishProject {
 }
 
 wire! {
+/// Publish the branch the person reviewed in Settings for this linked checkout.
+pub struct PublishLinkedRepository {
+    pub expected_branch: String,
+    #[serde(flatten)]
+    #[ts(flatten)]
+    pub publication: PublishProject,
+}
+}
+
+wire! {
 pub struct Worktree {
     pub path: String,
     pub branch: String,

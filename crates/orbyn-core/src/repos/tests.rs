@@ -310,9 +310,14 @@ async fn git_is_started_only_in_a_trusted_folder_that_has_none() {
         core.setup_repo_git(&id, &row.id).await,
         Err(CoreError::Invalid(_))
     ));
+    core.store.trust_project(&id, "user").unwrap();
+    let request = serde_json::from_value(
+        serde_json::json!({"forge":"azure","private":true,"expected_branch":"main"}),
+    )
+    .unwrap();
     assert!(matches!(
-        core.publish_repo(&id, &row.id).await,
-        Err(CoreError::Unsupported(_))
+        core.publish_repo(&id, &row.id, &request, "user").await,
+        Err(CoreError::Invalid(message)) if message.contains("first change")
     ));
 }
 
@@ -1994,3 +1999,4 @@ async fn repositories_whose_names_differ_only_by_case_get_distinct_folders() {
 }
 
 mod multi_repo_support;
+mod publish;

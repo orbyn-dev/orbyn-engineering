@@ -86,7 +86,8 @@ impl Core {
                     "the PR is closed or its head changed; reject this merge instead".into(),
                 ));
             }
-            let context = CrewRepository::from_remote(&intent.remote)?;
+            let context =
+                CrewRepository::for_checkout(Path::new(&intent.repo), &intent.remote).await?;
             if crew_base(&context, Path::new(&intent.repo), &intent.branch).await? != intent.base {
                 return Err(CoreError::Invalid(
                     "the base moved: reject this merge and queue the task again".into(),
@@ -122,7 +123,7 @@ impl Core {
             // Nothing was ever published: there is no PR to look for, and no forge is read.
             return Ok(None);
         }
-        let context = CrewRepository::from_remote(&intent.remote)?;
+        let context = CrewRepository::for_checkout(Path::new(&intent.repo), &intent.remote).await?;
         let repo = std::path::PathBuf::from(&intent.repo);
         let repo = repo.as_path();
         if intent.pull.is_none()
@@ -195,7 +196,7 @@ impl Core {
         let Some(number) = intent.pull else {
             return Ok(None);
         };
-        let context = CrewRepository::from_remote(&intent.remote)?;
+        let context = CrewRepository::for_checkout(Path::new(&intent.repo), &intent.remote).await?;
         let receipt = crew_pull(&context, Path::new(&intent.repo), number).await?;
         if !identity_matches(intent, &receipt) {
             // The request named the pinned head (`--match-head-commit`), so a PR that is no longer that one cannot be merged by it.

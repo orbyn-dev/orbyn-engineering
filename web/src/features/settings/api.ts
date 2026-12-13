@@ -162,6 +162,8 @@ export function listForges(signal?: AbortSignal) {
   return request<ForgeStatus[]>("GET", "/api/forges?rescan=true", undefined, signal);
 }
 
+export { checkRepositoryAccess, setRepositoryForge } from "../../api/forgeAccess";
+
 export function nativeSessionCapabilities(engineId: string, signal?: AbortSignal) {
   return request<AcpSessionCapabilities>("GET", `/api/engines/${q(engineId)}/native-sessions/capabilities`, undefined, signal);
 }
