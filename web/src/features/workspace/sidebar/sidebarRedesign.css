@@ -19,7 +19,7 @@
   .search-trigger > svg {
     display: none;
   }
-  .search-trigger {
+  .sidebar-search.sidebar-toprow .search-trigger {
     padding-inline: 4px;
   }
 }
