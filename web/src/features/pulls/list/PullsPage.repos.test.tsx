@@ -180,7 +180,7 @@ describe("per-repository pull requests (#2735)", () => {
     expect(menu.querySelector(".pulls-repo-scroll")).not.toBeNull();
     // 0 count renders with data-zero muted flag.
     const emptyItem = within(menu).getByRole("menuitemradio", { name: /^orbyn-repo-8/ });
-    expect(emptyItem.querySelector(".pulls-k[data-zero]")).toHaveTextContent("0");
+    await waitFor(() => expect(emptyItem.querySelector(".pulls-k[data-zero]")).toHaveTextContent("0"));
 
     fireEvent.change(search, { target: { value: "repo-8" } });
     // All repositories stays pinned first even while filtering.
