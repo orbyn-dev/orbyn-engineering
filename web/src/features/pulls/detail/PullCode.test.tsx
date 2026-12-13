@@ -272,12 +272,18 @@ describe("reading the files", () => {
       .mockRejectedValueOnce(new ApiFailure("bad_gateway", "GitHub did not send the file list.", 502))
       .mockResolvedValue([file()]);
     const user = userEvent.setup();
-    render(<PullCode projectId="p" number={7} onReviewed={vi.fn()} />);
+    render(
+      <PullRepoScope repoId="r2">
+        <PullCode projectId="p" number={7} onReviewed={vi.fn()} />
+      </PullRepoScope>,
+    );
     expect(await screen.findByText("Couldn't load the files")).toBeInTheDocument();
     expect(screen.getByText("GitHub did not send the file list.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("auth/login.ts")).toBeInTheDocument();
     expect(read).toHaveBeenCalledTimes(2);
+    expect(read).toHaveBeenNthCalledWith(1, "p", 7, expect.anything(), "r2", undefined);
+    expect(read).toHaveBeenLastCalledWith("p", 7, expect.anything(), "r2", true);
   });
 
   it("treats a whitespace filter as no filter at all", async () => {
@@ -297,15 +303,15 @@ describe("reading the files", () => {
     const user = userEvent.setup();
     render(
       <PullRepoScope repoId="r2">
-        <PullCode projectId="p" number={7} onReviewed={vi.fn()} />
+        <PullCode projectId="p" number={7} head="first" onReviewed={vi.fn()} />
       </PullRepoScope>,
     );
     await screen.findByText("auth/login.ts");
-    expect(read).toHaveBeenCalledWith("p", 7, expect.anything(), "r2");
+    expect(read).toHaveBeenNthCalledWith(1, "p", 7, expect.anything(), "r2", true);
     await user.click(screen.getByRole("checkbox", { name: "Viewed auth/login.ts" }));
     expect(pullsApi.setViewed).toHaveBeenCalledWith("p", 7, ["auth/login.ts"], true, "r2");
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("1 of 1 files viewed"));
-    expect(read).toHaveBeenLastCalledWith("p", 7, expect.anything(), "r2");
+    expect(read).toHaveBeenNthCalledWith(2, "p", 7, expect.anything(), "r2", undefined);
   });
 });
 
