@@ -193,6 +193,41 @@ it("s-projects-all: All projects renders a clickable list of workspace projects 
   expect(await screen.findByText("Project icon")).toBeVisible();
 });
 
+it("keeps automatic pull usable when the service rejects attribution and retries only that read", async () => {
+  const user = userEvent.setup();
+  serveForges([]);
+  const service = fetch;
+  const reads: string[][] = [];
+  let supported = false;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === "/api/settings/preferences/query") {
+      const { keys } = JSON.parse(String(init?.body)) as { keys: string[] };
+      reads.push(keys);
+      if (!supported && keys.includes("orbyn_coauthor_attribution")) {
+        return new Response(JSON.stringify({ code: "invalid_input", message: "Unknown setting orbyn_coauthor_attribution" }),
+          { status: 400, headers: { "content-type": "application/json" } });
+      }
+    }
+    return service(url, init);
+  }));
+  render(<SettingsScopeProvider section="source-control"><SourceControlSection /></SettingsScopeProvider>);
+  const failure = await screen.findByText("Unknown setting orbyn_coauthor_attribution");
+  expect(screen.queryByRole("switch", { name: "Co-authored attribution" })).toBeNull();
+  expect(sentEdits()).toEqual([]);
+  const row = (await screen.findByText("Automatically pull")).closest(".setting-line") as HTMLElement;
+  const toggle = within(row).getByRole("switch");
+  const next = !(toggle as HTMLInputElement).checked;
+  await user.click(toggle);
+  await waitFor(() => expect(sentEdits()).toEqual([{ auto_pull: { op: "set", value: next } }]));
+  await waitFor(() => expect(within(row).getByRole("switch")).toBeEnabled());
+  supported = true;
+  reads.length = 0;
+  await user.click(within(failure.closest('[role="alert"]') as HTMLElement).getByRole("button", { name: "Retry" }));
+  expect(await screen.findByRole("switch", { name: "Co-authored attribution" })).toBeVisible();
+  expect(reads).toEqual([["orbyn_coauthor_attribution"]]);
+  expect(sentEdits()).toHaveLength(1);
+});
+
 it("s-source-coauthor: Source control renders Co-authored attribution switch in All projects scope and Default/On/Off segmented control in Project scope", async () => {
   const user = userEvent.setup();
   serveForges([]);

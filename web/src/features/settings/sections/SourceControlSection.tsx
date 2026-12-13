@@ -34,6 +34,7 @@ export function SourceControlSection() {
   return (
     <>
       <SourceControlWriting />
+      {/* Older services reject the entire query when attribution is unknown. Keep its read and retry independent. */}
       <PreferenceGroups groups={[{ title: "", rows: [
         {
           key: "orbyn_coauthor_attribution",
@@ -77,6 +78,8 @@ export function SourceControlSection() {
             );
           },
         },
+      ] }]} />
+      <PreferenceGroups groups={[{ title: "", rows: [
         {
           key: "auto_pull", title: settingsLabel("source-control-automatic-pull"),
           description: "Keep tracked branches up to date in the background",
