@@ -20,10 +20,10 @@ const SEARCH_MS = 150;
  * or a pasted issue link), the latest issues at first. An issue this thread already has is not offered. Choosing a row writes nothing;
  * Link is the one write, and a second press while it is in flight is not a second write.
  */
-export function LinkIssueDialog({ thread, onClose }: { thread: Thread; onClose(): void }) {
+export function LinkIssueDialog({ thread, initialQuery = "", onClose }: { thread: Thread; initialQuery?: string; onClose(): void }) {
   const { rows, settled } = useTrackers();
   const { issues: linked, reload } = useThreadIssues(thread.id);
-  const [value, setValue] = useState("");
+  const [value, setValue] = useState(initialQuery);
   const [found, setFound] = useState<IssueRef[] | null>(null);
   // Trackers that did not answer while others did; one line each above the rows.
   const [unreached, setUnreached] = useState<IssueListFailure[]>([]);

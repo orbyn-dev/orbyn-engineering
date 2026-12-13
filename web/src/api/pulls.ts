@@ -32,6 +32,8 @@ import type { PullChangeBreakdown } from "../generated/PullChangeBreakdown";
 import type { RepoRow } from "../generated/RepoRow";
 import type { ReposView } from "../generated/ReposView";
 import type { ExplorerWorktrees } from "../generated/ExplorerWorktrees";
+import type { DismissLinkSuggestion } from "../generated/DismissLinkSuggestion";
+import type { ThreadLinkSuggestion } from "../generated/ThreadLinkSuggestion";
 
 const q = encodeURIComponent;
 /** `?repo_id=` for a repository other than the primary; nothing when there is none, so single-repository calls are unchanged. */
@@ -194,6 +196,11 @@ export const pullsApi = {
     request<void>("POST", `/api/threads/${q(threadId)}/pulls/${number}/watch${repoQuery(repoId)}`),
   unwatch: (threadId: string, number: number, repoId?: string) =>
     request<void>("DELETE", `/api/threads/${q(threadId)}/pulls/${number}/watch${repoQuery(repoId)}`),
+  /** Unlinked pull requests and issues observed during the thread's runs. */
+  linkSuggestions: (threadId: string, signal?: AbortSignal) =>
+    request<ThreadLinkSuggestion[]>("GET", `/api/threads/${q(threadId)}/link-suggestions`, undefined, signal),
+  dismissLinkSuggestion: (threadId: string, body: DismissLinkSuggestion) =>
+    request<void>("POST", `/api/threads/${q(threadId)}/link-suggestions/dismiss`, body),
 };
 
 /**

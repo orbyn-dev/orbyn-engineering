@@ -17,6 +17,7 @@ mod linear;
 mod query;
 mod scopes_read;
 mod template;
+mod watch;
 #[cfg(test)]
 pub(crate) use azure::Azure;
 #[cfg(test)]
@@ -1665,7 +1666,9 @@ impl Core {
             thread_id,
             &Self::issue_ref(&detail.summary),
             &crate::util::now(),
-        )
+        )?;
+        self.clear_issue_link_suggestion(thread_id, &detail.summary);
+        Ok(())
     }
 
     /// Removes the link from this thread only. The issue is untouched.

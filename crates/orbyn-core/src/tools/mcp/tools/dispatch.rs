@@ -1025,6 +1025,12 @@ impl Core {
                         template: optional_text(args, "template")?,
                     })
                     .await?;
+                let created_key = IssueKey {
+                    tracker: detail.summary.tracker,
+                    scope: detail.summary.scope.clone(),
+                    key: detail.summary.key.clone(),
+                };
+                let _ = self.link_issue(&own.id, &created_key).await;
                 let mut issue = issue_summary_value(&detail.summary);
                 issue["body"] = json!(self.issue_body_for_tool(&detail.body));
                 issue["note"] = json!(ISSUE_NOTE);
@@ -1077,6 +1083,17 @@ impl Core {
                 let key = issue_key(args, &reader)?;
                 self.unlink_issue(&own.id, &key)?;
                 json!({ "unlinked": true })
+            }
+            "orbyn_issue_watch" => {
+                let reader = self.issue_reader(&own).await?;
+                let key = issue_key(args, &reader)?;
+                json!(self.watch_issue(&own.id, &key).await?)
+            }
+            "orbyn_issue_unwatch" => {
+                let reader = self.issue_reader(&own).await?;
+                let key = issue_key(args, &reader)?;
+                self.unwatch_issue(&own.id, &key)?;
+                json!({ "unwatched": true })
             }
             "orbyn_issue_thread_list" => {
                 // Stored links only: a tracker that was disconnected later does not hide what this thread linked.

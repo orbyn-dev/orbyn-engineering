@@ -2,6 +2,7 @@ import { ApiFailure, request } from "../../api/client";
 import type { CommentIssue } from "../../generated/CommentIssue";
 import type { CreateIssue } from "../../generated/CreateIssue";
 import type { IssueKey } from "../../generated/IssueKey";
+import type { IssueWatch } from "../../generated/IssueWatch";
 import type { IssueSetStateInput } from "../../generated/IssueSetStateInput";
 import type { IssueUpdateInput as WireUpdate } from "../../generated/IssueUpdateInput";
 import type { ProjectIssueBindingRead } from "../../generated/ProjectIssueBindingRead";
@@ -97,6 +98,10 @@ export function createHttpIssuesApi(): IssuesApi {
     draft: (issue, signal) => request<ThreadDraft>("GET", `/api/issues/draft?${target(issue)}`, undefined, signal),
     link: (threadId, issue) => request<void>("POST", `/api/threads/${segment(threadId)}/issue-links`, named(issue)),
     unlink: (threadId, issue) => request<void>("POST", `/api/threads/${segment(threadId)}/issue-links/remove`, named(issue)),
+    listIssueWatches: async (threadId, signal) =>
+      asArray<IssueWatch>(await request<unknown>("GET", `/api/threads/${segment(threadId)}/issue-watches`, undefined, signal)),
+    watchIssue: (threadId, issue) => request<void>("POST", `/api/threads/${segment(threadId)}/issue-watches`, named(issue)),
+    unwatchIssue: (threadId, issue) => request<void>("POST", `/api/threads/${segment(threadId)}/issue-watches/remove`, named(issue)),
     connect: (tracker: TrackerKind, input) => request<TrackerRow>("POST", `/api/issues/trackers/${segment(tracker)}/connect`, input),
     disconnect: (tracker: TrackerKind) => request<TrackerRow>("POST", `/api/issues/trackers/${segment(tracker)}/disconnect`),
     binding: async (projectId, signal) => {
@@ -215,6 +220,9 @@ export function createLiveIssuesApi(http: IssuesApi = createHttpIssuesApi()): Is
     draft: strict(http.draft),
     link: strict(http.link),
     unlink: strict(http.unlink),
+    listIssueWatches: quiet(http.listIssueWatches, []),
+    watchIssue: strict(http.watchIssue),
+    unwatchIssue: strict(http.unwatchIssue),
     connect: strict(http.connect),
     disconnect: strict(http.disconnect),
     startThread: strict(http.startThread),

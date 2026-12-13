@@ -2,6 +2,7 @@
 //! before any process exists. The event loop is the single writer of a run's
 //! progress, and cleanup runs on every path out of it.
 
+pub(crate) mod link_scan;
 mod shape;
 
 use std::collections::{HashMap, HashSet};
@@ -203,6 +204,13 @@ fn run_context(context: &RunContext<'_>) -> String {
         }
     }
     text.push_str(&skills_line(context));
+    if context.skill_tools {
+        text.push_str(
+            "When you create or open a pull request or issue, call orbyn_pull_link or \
+             orbyn_issue_link to link it to this thread (and orbyn_pull_watch or \
+             orbyn_issue_watch when waiting on CI, reviews, or replies).\n",
+        );
+    }
     if !context.files.is_empty() {
         text.push_str("Attached files:\n");
         for file in context.files {

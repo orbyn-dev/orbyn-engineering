@@ -42,6 +42,9 @@ pub fn routes() -> Router<AppState> {
         .route("/api/issues/start-thread", post(start_thread))
         .route("/api/threads/{id}/issue-links", post(link))
         .route("/api/threads/{id}/issue-links/remove", post(unlink))
+        .route("/api/threads/{id}/issue-watches", get(watches).post(watch))
+        .route("/api/threads/{id}/issue-watches/remove", post(unwatch))
+        .route("/api/issue-watches/check", post(check_watches))
 }
 
 pub(crate) fn on(state: &AppState) -> Result<(), CoreError> {
@@ -266,5 +269,41 @@ async fn unlink(
 ) -> ApiResult<impl IntoResponse> {
     on(&state)?;
     state.core.unlink_issue(&id, &body)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn watches(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    on(&state)?;
+    Ok(Json(state.core.thread_issue_watches(&id)?))
+}
+
+async fn watch(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    ApiJson(body): ApiJson<IssueKey>,
+) -> ApiResult<impl IntoResponse> {
+    on(&state)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(state.core.watch_issue(&id, &body).await?),
+    ))
+}
+
+async fn unwatch(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    ApiJson(body): ApiJson<IssueKey>,
+) -> ApiResult<StatusCode> {
+    on(&state)?;
+    state.core.unwatch_issue(&id, &body)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn check_watches(State(state): State<AppState>) -> ApiResult<StatusCode> {
+    on(&state)?;
+    state.core.watch_issues().await;
     Ok(StatusCode::NO_CONTENT)
 }

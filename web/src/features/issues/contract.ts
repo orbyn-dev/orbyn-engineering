@@ -28,9 +28,10 @@ import type { IssueFind } from "../../generated/IssueFind";
 import type { IssueListFailure } from "../../generated/IssueListFailure";
 import type { ProjectIssueBinding } from "../../generated/ProjectIssueBinding";
 import type { TrackerScopes } from "../../generated/TrackerScopes";
+import type { IssueWatch } from "../../generated/IssueWatch";
 
 // Where the generated type is the same type (the drift test keeps it so), the contract re-exports it rather than declaring it again.
-export type { IssueActor, IssueCandidates, IssueComment, IssueLabel, IssueList, IssueReaction, IssueReactionCount, IssueRef, IssueState, IssueSummary, IssueTemplate, TrackerRow, LinkedPullRequest, ThreadDraft };
+export type { IssueActor, IssueCandidates, IssueComment, IssueLabel, IssueList, IssueReaction, IssueReactionCount, IssueRef, IssueState, IssueSummary, IssueTemplate, IssueWatch, TrackerRow, LinkedPullRequest, ThreadDraft };
 export type { IssueFind, IssueListFailure };
 export const TRACKER_KINDS = ["github", "gitlab", "azure_devops", "forgejo", "linear"] as const;
 export type TrackerKind = (typeof TRACKER_KINDS)[number];
@@ -165,6 +166,12 @@ export interface IssuesApi {
   link(threadId: string, issue: IssueTarget): Promise<void>;
   /** One write per call: removes the link from this thread only. The issue is untouched. */
   unlink(threadId: string, issue: IssueTarget): Promise<void>;
+  /** Active issue watches on this thread (`GET /api/threads/{id}/issue-watches`). */
+  listIssueWatches(threadId: string, signal?: AbortSignal): Promise<IssueWatch[]>;
+  /** Start watching an issue on this thread (`POST /api/threads/{id}/issue-watches`). */
+  watchIssue(threadId: string, issue: IssueTarget): Promise<void>;
+  /** Stop watching an issue on this thread (`POST /api/threads/{id}/issue-watches/remove`). */
+  unwatchIssue(threadId: string, issue: IssueTarget): Promise<void>;
   /**
    * WRITE-ONLY. One write per call: connects the tracker (the service keeps the token in the keychain) and answers with its row, which
    * has no token in it. No call reads a token back. GitHub takes none. This is the one place a secret crosses the contract, and only

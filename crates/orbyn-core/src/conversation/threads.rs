@@ -186,6 +186,7 @@ impl Core {
                         && polling.is_ok_and(|on| on != serde_json::json!(false))
                     {
                         self.watch_pulls().await;
+                        self.watch_issues().await;
                     }
                     self.resume_limited();
                     self.run_due_tasks().await;
