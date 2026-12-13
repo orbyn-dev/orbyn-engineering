@@ -1230,20 +1230,10 @@ mod tests {
             script: None,
         };
         let first = manager
-            .open_named(
-                "th",
-                "t1",
-                label("dev"),
-                make_spec(dir_a.path().to_owned()),
-            )
+            .open_named("th", "t1", label("dev"), make_spec(dir_a.path().to_owned()))
             .unwrap();
         let second = manager
-            .open_named(
-                "th",
-                "t2",
-                label("dev"),
-                make_spec(dir_b.path().to_owned()),
-            )
+            .open_named("th", "t2", label("dev"), make_spec(dir_b.path().to_owned()))
             .unwrap();
         let expected_a = Some(dir_a.path().to_string_lossy().into_owned());
         let expected_b = Some(dir_b.path().to_string_lossy().into_owned());
