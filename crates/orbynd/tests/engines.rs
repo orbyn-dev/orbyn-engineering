@@ -909,10 +909,9 @@ async fn cline_thinking_is_a_launch_flag_chosen_per_thread() {
     };
     let (service, _) = setup(&dir, options, "codex").await;
     service.post("/api/engines/refresh").send().await.unwrap();
-    let project = service.json("/api/projects").await[0]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let projects = service.json("/api/projects").await;
+    let project = projects[0]["id"].as_str().unwrap().to_owned();
+    let checkout = canonical(projects[0]["path"].as_str().unwrap());
 
     let catalog = service.json("/api/engines/cline/models").await;
     let effort = catalog["options"]
@@ -939,7 +938,6 @@ async fn cline_thinking_is_a_launch_flag_chosen_per_thread() {
 
     // Catalog probes may run alongside a turn. Count only launches in this project and
     // reject unexpected directories, even if a valid project launch also occurred.
-    let checkout = canonical(dir.path().join("project"));
     let acp_launches_since = |before: usize| -> Vec<Value> {
         launches(&launch)
             .into_iter()
