@@ -8,7 +8,8 @@ import type { FileDiff } from "../../../api/types";
 import { useComposerChips } from "../../../product/state/composerChipStore";
 import { fileTabId, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
-import { DiffPanel, type DiffBookmark } from "./DiffPanel";
+import type { DiffBookmark } from "./diffBookmark";
+import { DiffPanel } from "./DiffPanel";
 
 const GIT_HEADER = "diff --git a/auth/redirect.ts b/auth/redirect.ts\nindex 1111111..2222222 100644\n--- a/auth/redirect.ts\n+++ b/auth/redirect.ts\n";
 const HUNK = "@@ -14,3 +14,4 @@ after(req)\n export function after(req) {\n-  return \"/home\"\n+  const next = req.query.next\n+  return inside(next) ? next : \"/\"\n }\n";

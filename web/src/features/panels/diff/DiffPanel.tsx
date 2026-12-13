@@ -21,6 +21,7 @@ import { openInEditor } from "../files/openInEditor";
 import { ChangedFiles, fileKey, type RepoFile } from "./ChangedFiles";
 import { useHunkActions } from "./useHunkActions";
 import { ChangesHeader, DIFF_SOURCES, NARROW, WIDE, type ComparePair, type DiffSource } from "./ChangesHeader";
+import type { DiffBookmark } from "./diffBookmark";
 import { FileView } from "./FileView";
 import { FindBar } from "./FindBar";
 import { commitItems, turnItems, type TurnTotals } from "./pickers";
@@ -73,31 +74,30 @@ const linesOf = (file: FileDiff, ignoreSpace: boolean): DiffLine[] => {
   return ignoreSpace ? withoutWhitespaceChanges(lines) : lines;
 };
 
-/** The panel owns one reading position. Keep no patch content or background readers alive behind other tabs. */
-export interface DiffBookmark {
-  threadId: string;
-  source: DiffSource;
-  pickedRun: string | null;
-  picked: string | null;
-  pickedBase: string | null;
-  path: string | null;
-  filter: string;
-  allFiles: boolean;
-  collapsed: boolean;
-  scope: string | null;
-  top: number;
-  listTop: number;
-  full: boolean;
-}
+type DiffPanelProps = { threadId: string; bookmark?: RefObject<DiffBookmark | null> };
 
-export function DiffPanel({ threadId, bookmark }: { threadId: string; bookmark?: RefObject<DiffBookmark | null> }) {
-  const [resume] = useState(() => bookmark?.current?.threadId === threadId ? bookmark.current : null);
+export function DiffPanel({ threadId, bookmark }: DiffPanelProps) {
   const version = useThreadLogs((state) => state.diffVersion[threadId] ?? 0);
   // A thread in several repositories groups its files; any other thread gets nothing here and keeps one flat list.
   const threadRepos = useThreadRepos(threadId, version);
   // The repository the branch and commit pickers act on: the primary until another is chosen. An ordinary thread has no choice.
   const choice = usePickedRepo(threadId, threadRepos.repos, threadRepos.reload);
+  // A saved branch or commit must never be read against a guessed primary while the repository list loads.
+  const [restoringPosition] = useState(() => bookmark?.current?.threadId === threadId);
+  if (restoringPosition && !threadRepos.settled) return <Placeholders />;
+  return <DiffContent key={threadId} {...{ threadId, bookmark, version, threadRepos, choice }} />;
+}
+
+function DiffContent({ threadId, bookmark, version, threadRepos, choice }: DiffPanelProps & {
+  version: number;
+  threadRepos: ReturnType<typeof useThreadRepos>;
+  choice: ReturnType<typeof usePickedRepo>;
+}) {
   const repoId = choice.repoId;
+  const [resume] = useState(() => {
+    const saved = bookmark?.current;
+    return saved?.threadId === threadId && saved.repoId === repoId ? saved : null;
+  });
   const repoSuffix = repoId === undefined ? "" : `:${repoId}`;
   const [source, setSource] = useState<DiffSource>(resume?.source ?? "worktree");
   const checkpoints = useAsync(`checkpoints:${threadId}:${source === "turn" ? version : "off"}`, (signal) =>
@@ -371,12 +371,12 @@ export function DiffPanel({ threadId, bookmark }: { threadId: string; bookmark?:
   const failed = diff.status === "error";
   const untrusted = failed && toFailure(diff.error).code === "folder_untrusted";
   useLayoutEffect(() => {
-    if (!bookmark || loading || failed) return;
+    if (!bookmark || !threadRepos.settled || loading || failed) return;
     const patch = root.current?.querySelector<HTMLElement>(".x2main");
     const list = root.current?.querySelector<HTMLElement>(".fl2");
     if (!patch || !list) return;
     const previous = bookmark.current;
-    if (previous?.threadId === threadId && previous.scope === scope && previous.path === selectedPath) {
+    if (previous?.threadId === threadId && previous.repoId === repoId && previous.scope === scope && previous.path === selectedPath) {
       patch.scrollTop = previous.top;
       list.scrollTop = previous.listTop;
     } else {
@@ -385,7 +385,7 @@ export function DiffPanel({ threadId, bookmark }: { threadId: string; bookmark?:
     // Scroll events only update the bookmark, never React state. A layout switch replaces both nodes.
     const remember = () => {
       bookmark.current = {
-        threadId, source, pickedRun, picked, pickedBase, path: selectedPath, scope, filter, allFiles, collapsed,
+        threadId, repoId, source, pickedRun, picked, pickedBase, path: selectedPath, scope, filter, allFiles, collapsed,
         top: patch.scrollTop, listTop: list.scrollTop, full: selectedPath !== null && shownFully.has(selectedPath),
       };
     };
@@ -396,7 +396,7 @@ export function DiffPanel({ threadId, bookmark }: { threadId: string; bookmark?:
       patch.removeEventListener("scroll", remember);
       list.removeEventListener("scroll", remember);
     };
-  }, [bookmark, threadId, scope, source, pickedRun, picked, pickedBase, selectedPath, loading, failed, wide, shownFully, filter, allFiles, collapsed]);
+  }, [bookmark, threadRepos.settled, threadId, repoId, scope, source, pickedRun, picked, pickedBase, selectedPath, loading, failed, wide, shownFully, filter, allFiles, collapsed]);
   const added = files.reduce((sum, file) => sum + file.additions, 0);
   const removed = files.reduce((sum, file) => sum + file.deletions, 0);
   // Nothing changed means nothing to open a pull request for. In the working-tree, turn and thread scopes the list holds

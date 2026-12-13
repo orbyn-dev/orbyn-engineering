@@ -14,7 +14,10 @@ test("panel-workflow: review, edit, check Terminal and Browser, then recover the
   await page.addInitScript(() => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ panelOpen: true })));
   const patch = ["@@ -0,0 +1,120 @@", ...Array.from({ length: 120 }, (_, index) => `+line ${index + 1}`), ""].join("\n");
   await page.route(/\/api\/threads\/t-done\/diff(?:\?|$)/, (route) => route.fulfill({
-    json: ["src/first.ts", "src/second.ts"].map((path) => ({ path, patch, status: "added", additions: 120, deletions: 0 })),
+    json: [
+      { path: "src/first.ts", patch: "@@ -0,0 +1 @@\n+first\n", status: "added", additions: 1, deletions: 0 },
+      { path: "src/second.ts", patch, status: "added", additions: 120, deletions: 0 },
+    ],
   }));
   await page.goto("/__mock/scenario/default?to=/%23/threads/t-done");
   await openTool(page, "Changes");
@@ -37,6 +40,21 @@ test("panel-workflow: review, edit, check Terminal and Browser, then recover the
   await openTool(page, "Changes");
   await expect(changed).toHaveAttribute("aria-current", "true");
   await expect.poll(() => main.evaluate((element) => element.scrollTop)).toBe(300);
+  // Jump from the last match back to the first. The sticky toolbar must not cover it.
+  const filter = panel(page).getByRole("searchbox", { name: "Filter files" });
+  await filter.press("Control+f");
+  const find = panel(page).getByRole("searchbox", { name: "Find in diff" });
+  await find.fill("line ");
+  await find.press("ArrowUp");
+  await expect(panel(page).locator("mark[aria-current]")).toHaveText("line");
+  await expect.poll(() => main.evaluate((node) => node.scrollTop)).toBeGreaterThan(300);
+  await find.press("ArrowDown");
+  await expect.poll(() => main.evaluate((node) => {
+    const match = node.querySelector("mark[aria-current]")?.getBoundingClientRect();
+    const header = node.querySelector(".fh2")?.getBoundingClientRect();
+    return match && header ? match.top - header.bottom : -1;
+  })).toBeGreaterThanOrEqual(0);
+  await find.press("Escape");
   const more = panel(page).getByRole("button", { name: "More tabs" });
   await expect(more).toHaveAccessibleDescription(/attention needed/);
   await more.press("Enter");
