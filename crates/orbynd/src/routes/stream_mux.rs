@@ -604,7 +604,6 @@ mod tests {
     #[tokio::test]
     async fn crew_channel_topic_delivers_a_snapshot_then_an_update_and_refuses_a_blank_id() {
         use orbyn_contracts::{CrewThreadMode, ThreadPostRequest};
-        use orbyn_core::store::NewProject;
         use orbyn_core::{Core, CoreConfig};
 
         let folder = crate::routes::fixture::TempDir::new("stream-mux-crew");
@@ -612,16 +611,8 @@ mod tests {
         let mut config = CoreConfig::new(dir.join("data"), "http://127.0.0.1:1".into());
         config.crew_preview = true;
         let core = Arc::new(Core::open(config).unwrap());
-        let project = core
-            .store
-            .add_project(NewProject {
-                path: &dir.to_string_lossy(),
-                name: "p",
-                is_git: false,
-                managed: false,
-                scratch: false,
-            })
-            .unwrap();
+        let project =
+            orbyn_core::crew::fixtures::project(&core, &dir.to_string_lossy(), "p", false);
 
         let hub = Arc::new(Hub::with_patience(Duration::from_secs(1)));
         let (id, mut rx, _lease) = hub.open("alice").unwrap();
