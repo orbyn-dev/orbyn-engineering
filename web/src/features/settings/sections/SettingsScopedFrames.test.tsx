@@ -62,7 +62,8 @@ it("s-source: Source control draws Writing style, Automatically pull and the Hos
   expect(within(gitlab).getByText("Not signed in")).toBeVisible();
   const azure = within(table).getByText("Azure DevOps").closest("[role=row]") as HTMLElement;
   expect(within(azure).getByText("Install az and sign in to it to use this.")).toBeVisible();
-  expect(within(azure).getByText("Can’t reach Azure DevOps")).toBeVisible();
+  expect(within(azure).getByText("Setup required")).toBeVisible();
+  expect(within(azure).queryByText("Can’t reach Azure DevOps")).toBeNull();
 });
 
 it("s-x-source-more: a host with two accounts lists both, and a custom writing style opens its instructions", async () => {

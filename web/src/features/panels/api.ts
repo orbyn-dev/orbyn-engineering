@@ -3,6 +3,7 @@
 import { request, request as clientRequest } from "../../api/client";
 import type {
   BrowserProfile,
+  ForgeStatus,
   FileContent,
   LocalServer,
   PickedElement,
@@ -160,3 +161,7 @@ export { inDesktopApp } from "../../api/shell";
 export { readToken } from "../../api/token";
 export { semDiff, semImpact } from "../../api/sem";
 export type { SemDiffParams, SemImpactParams } from "../../api/sem";
+
+export function publicationHosts(signal: AbortSignal) {
+  return request<ForgeStatus[]>("GET", "/api/forges?rescan=true", undefined, signal);
+}

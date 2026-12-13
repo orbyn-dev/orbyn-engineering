@@ -1,6 +1,8 @@
 //! Uncached, commit-bound forge receipts for the Core-owned Crew queue.
 //! All CLI calls use the forge process owner; credentials stay with the CLI.
 
+pub(crate) mod goals;
+
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};

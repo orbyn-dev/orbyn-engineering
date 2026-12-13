@@ -62,6 +62,48 @@ pub(crate) async fn with_crew_fixture_if<T>(
     }
 }
 
+#[cfg(test)]
+tokio::task_local! { pub(super) static GT_AVAILABLE: bool; }
+
+/// A binary named gt may also belong to another tool. Check the actual CLI
+/// identity before probing an unknown origin or switching away from tea.
+pub(super) fn use_gt() -> bool {
+    #[cfg(test)]
+    if let Ok(available) = GT_AVAILABLE.try_with(|available| *available) {
+        return available;
+    }
+    resolve("gt").is_some()
+}
+
+pub(super) fn gt_version_supported(version: &str) -> bool {
+    version
+        .trim_start()
+        .strip_prefix("gt version ")
+        .and_then(|version| version.split('.').next())
+        .and_then(|major| major.parse::<u32>().ok())
+        .is_some_and(|major| major >= 2)
+}
+
+pub(super) async fn gt_ready(cwd: &Path) -> bool {
+    use_gt()
+        && spawn(Forge::Forgejo, cwd, &["--version"], None)
+            .await
+            .is_ok_and(|output| output.success && gt_version_supported(&output.stdout))
+}
+
+/// Legacy operations use tea's argument syntax. Never retry a failed write
+/// through a second program, even when both CLIs are installed.
+pub(super) fn command_for(forge: Forge, args: &[&str]) -> Option<&'static str> {
+    match (forge, args) {
+        // The legacy head check uses tea's repository placeholder syntax.
+        (Forge::Forgejo, ["api", endpoint]) if endpoint.starts_with("repos/") => Some("tea"),
+        (Forge::Forgejo, ["api", ..] | ["auth", ..]) => Some("gt"),
+        (Forge::Forgejo, ["--version"]) if use_gt() => Some("gt"),
+        (Forge::Forgejo, _) => Some("tea"),
+        _ => forge.program(),
+    }
+}
+
 /// What one CLI call produced. Some commands report through their exit code.
 pub(super) struct Output {
     pub(super) success: bool,
@@ -91,7 +133,7 @@ pub(super) async fn spawn(
             stderr: String::new(),
         });
     }
-    let program = forge.program().ok_or_else(|| {
+    let program = command_for(forge, args).ok_or_else(|| {
         CoreError::Unsupported(format!(
             "{} has no command line tool, and Orbyn does not hold forge tokens.",
             forge.name()
@@ -116,6 +158,10 @@ pub(super) async fn spawn(
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     crate::host::child_env::for_tool(builder.as_std_mut());
+    if program == "az" {
+        // Probing or calling the extension must never trigger an install.
+        builder.env("AZURE_EXTENSION_USE_DYNAMIC_INSTALL", "no");
+    }
     let output = tokio::time::timeout(FORGE_TIMEOUT, run_owned(builder, input))
         .await
         .map_err(|_| CoreError::Git(format!("{program} did not finish in time.")))?

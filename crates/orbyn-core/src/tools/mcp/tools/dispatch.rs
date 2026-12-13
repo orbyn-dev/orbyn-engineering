@@ -541,6 +541,7 @@ impl Core {
             "orbyn_pull_request_comment" => {
                 let number = pull_number(args)?;
                 let request = AddPullComment {
+                    expected_head: None,
                     body: pull_comment_body(args)?.to_owned(),
                     path: None,
                     line: None,

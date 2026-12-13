@@ -1,5 +1,7 @@
+import { ProviderNotice } from "./ProviderNotice";
+import { allows, PullHost, reviewHead } from "./pullHost";
 import { FileDiff, MessageSquarePlus, Search, SquarePen, X } from "lucide-react";
-import { useRef, useState } from "react";
+import { useContext, useRef, useState } from "react";
 import type { PullFile, ReviewLineComment } from "../../../api/types";
 import { pullChanged } from "../model/pullTopics";
 import { numberRows, parsePatch, splitRows, type Row, type SplitPair } from "../../../lib/diffPatch";
@@ -241,6 +243,12 @@ export function PullCode({
   const [revision, setRevision] = useState("");
   const changed = pullChanged(projectId, number);
   const repoId = usePullRepo(), api = pullsIn(repoId);
+  const detail = useContext(PullHost);
+  const canReview = allows(detail, "review");
+  const currentHead = reviewHead(detail);
+  const [draftHead, setDraftHead] = useState<string>();
+  const [uncertain, setUncertain] = useState(false);
+  const stale = !!draftHead && draftHead !== currentHead;
   const revisions = useAsync(`pull-revisions:${projectId}${repoPart(repoId)}:${number}`, (signal) => api.revisions(projectId, number, signal), { refreshOn: changed });
   const readFiles = useFileReader(projectId, number, head);
   const own = useAsync(`pull-files:${projectId}${repoPart(repoId)}:${number}:${revision || head || ""}`, (signal, how) =>
@@ -322,15 +330,25 @@ export function PullCode({
       pushToast(`Couldn't open the file. ${toFailure(failure).message}`);
     }
   };
+  const discard = () => {
+    setDrafts([]);
+    setBody("");
+    setDraftHead(undefined);
+    setUncertain(false);
+  };
   const submit = async (event: string) => {
+    if (stale || uncertain || !canReview || busy) return;
     setBusy(true);
     try {
-      await api.review(projectId, number, event, body, drafts);
-      setDrafts([]);
-      setBody("");
+      await pullsIn(repoId, draftHead).review(projectId, number, event, body, drafts);
+      discard();
       pushToast("Review submitted");
       onReviewed();
     } catch (failure) {
+      // Several host requests can make up one review. Never replay a partially delivered batch.
+      const problem = toFailure(failure);
+      if (draftHead && (problem.code === "review_incomplete" || problem.code === "pull_head_changed"
+        || !problem.status || problem.status === 408 || problem.status >= 500)) setUncertain(true);
       pushToast(`Couldn't submit the review. ${toFailure(failure).message}`);
     } finally {
       setBusy(false);
@@ -412,18 +430,20 @@ export function PullCode({
         const openDisabledReason = repoUntrusted ? "Repository is untrusted" : deleted ? "File was deleted" : undefined;
         return (
           <FileRow
-            key={file.path}
+            key={currentHead ? currentHead + ":" + file.path : file.path}
             file={file}
             open={files.data.length <= 5}
             layout={layout}
-            drafts={drafts.filter((draft) => draft.path === file.path)}
-            readOnly={revision !== ""}
+            drafts={stale || uncertain ? [] : drafts.filter((draft) => draft.path === file.path)}
+            readOnly={revision !== "" || !canReview || stale || uncertain || busy}
             openDisabledReason={openDisabledReason}
             onOpen={() => void openFile(file.path)}
             onViewed={(next) => mark(file, next)}
             onDraft={(comment) => {
               const rest = drafts.filter((draft) => !(draft.path === comment.path && draft.line === comment.line));
-              setDrafts(comment.body === null ? rest : [...rest, comment as ReviewLineComment]);
+              const next = comment.body === null ? rest : [...rest, comment as ReviewLineComment];
+              setDraftHead(next.length ? draftHead ?? currentHead : undefined);
+              setDrafts(next);
             }}
           />
         );
@@ -433,6 +453,16 @@ export function PullCode({
           <h3>
             Review, {drafts.length} {drafts.length === 1 ? "comment" : "comments"}
           </h3>
+          {stale || uncertain || !canReview ? (
+            <>
+              <ProviderNotice message={uncertain
+                ? "Some comments may already be on the host. Check the discussion before starting a new review."
+                : "The pull request changed. Review the latest changes before starting a new review."} />
+              {drafts.map((draft) => <p key={draft.path + ":" + draft.line}>{draft.path}:{draft.line} · {draft.body}</p>)}
+              {body ? <p>{body}</p> : null}
+              <Button small onClick={discard}>Discard local review</Button>
+            </>
+          ) : <>
           <textarea aria-label="Review summary" placeholder="Summary" rows={2} value={body} onChange={(event) => setBody(event.target.value)} />
           <div className="pull-form-actions">
             <Button small disabled={busy} onClick={() => void submit("comment")}>
@@ -445,6 +475,7 @@ export function PullCode({
               Request changes
             </Button>
           </div>
+          </>}
         </section>
       ) : null}
     </div>

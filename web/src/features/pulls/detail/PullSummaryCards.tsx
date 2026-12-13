@@ -1,5 +1,8 @@
+import type { usePullChecks } from "./usePullChecks";
+import { allows, PullHost, scopedHost } from "./pullHost";
+import { ProviderNotice } from "./ProviderNotice";
 import { Check, CircleDashed, ExternalLink, Pencil, Plus, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import type { PullCheck, PullRequest, PullRequestDetail } from "../../../api/types";
 import { topics } from "../../../lib/dataRefresh";
 import { pullChanged } from "../model/pullTopics";
@@ -36,9 +39,13 @@ export const actionRunId = (check: PullCheck): number | null => {
 const waitingRun = (check: PullCheck): number | null =>
   check.state === "pending" && /approv/i.test(check.description ?? "") ? actionRunId(check) : null;
 
-export function Checks({ projectId, number, pull }: { projectId: string; number: number; pull?: PullRequest }) {
+export function Checks({ projectId, number, pull, shared }: {
+  projectId: string; number: number; pull?: PullRequest; shared?: ReturnType<typeof usePullChecks>;
+}) {
+  const detail = useContext(PullHost);
   const repoId = usePullRepo(), api = pullsIn(repoId);
-  const checks = useAsync(`pull-checks:${projectId}${repoPart(repoId)}:${number}`, (signal) => api.checks(projectId, number, signal), { keep: true, refreshOn: pullChanged(projectId, number) });
+  const own = useAsync(`pull-checks:${projectId}${repoPart(repoId)}:${number}`, (signal) => api.checks(projectId, number, signal), { enabled: !shared, keep: true, refreshOn: pullChanged(projectId, number) });
+  const checks = shared ?? own;
   const forges = useAsync("pulls:forges", (signal) => pullsApi.forges(signal), { refreshOn: topics("forges") });
   const pushToast = useUi((state) => state.pushToast);
   const engines = useWorkspace((state) => state.engines.data);
@@ -63,8 +70,15 @@ export function Checks({ projectId, number, pull }: { projectId: string; number:
     setLogState(null);
   }, [projectId, number, repoId]);
   useEffect(() => () => logAbortRef.current?.abort(), []);
-  if (checks.status !== "ready" || checks.data.length === 0) return null;
-  const checkKey = (check: PullCheck) => `${check.workflow ?? ""}:${check.name}`;
+  if (scopedHost(detail)) {
+    if (checks.error) return <ProviderNotice section="Checks" error={checks.error} retry={checks.reload} />;
+    if (!checks.data) return <Loading label="Loading checks" />;
+    if (!checks.data.length) return <section className="pull-section"><h3>Checks</h3>No checks</section>;
+  }
+  if (checks.status !== "ready" || !checks.data?.length) return null;
+  const canViewLog = (check: PullCheck) => check.state === "fail" && (scopedHost(detail)
+    ? !!check.action_selector && check.can_view_log === true : actionRunId(check) !== null);
+  const checkKey = (check: PullCheck) => check.action_selector ?? `${check.workflow ?? ""}:${check.name}`;
   const loadLog = async (check: PullCheck, key: string) => {
     logAbortRef.current?.abort();
     const controller = new AbortController();
@@ -73,7 +87,7 @@ export function Checks({ projectId, number, pull }: { projectId: string; number:
     setOpenCheck(key);
     setLogState({ key, status: "loading" });
     try {
-      const result = await api.checkLog(projectId, number, check.name, controller.signal);
+      const result = await api.checkLog(projectId, number, check.action_selector ?? check.name, controller.signal);
       if (controller.signal.aborted || logSeqRef.current !== seq) return;
       setLogState({ key, status: "ready", log: result.log });
     } catch (failure) {
@@ -93,7 +107,7 @@ export function Checks({ projectId, number, pull }: { projectId: string; number:
     void loadLog(check, key);
   };
   const openLogCheck = openCheck
-    ? checks.data.find((check) => checkKey(check) === openCheck && check.state === "fail" && actionRunId(check) !== null) ?? null
+    ? checks.data.find((check) => checkKey(check) === openCheck && canViewLog(check)) ?? null
     : null;
   const withoutForgeToken = forges.status === "ready" && !forges.data.some((one) => one.signed_in);
   const approve = (run: number) => {
@@ -108,7 +122,7 @@ export function Checks({ projectId, number, pull }: { projectId: string; number:
   const rerun = async (check: PullCheck) => {
     setRerunning(check.name);
     try {
-      await api.rerunCheck(projectId, number, check.name);
+      await api.rerunCheck(projectId, number, check.action_selector ?? check.name);
       pushToast("Re-run started");
       checks.reload();
     } catch (failure) {
@@ -131,15 +145,17 @@ export function Checks({ projectId, number, pull }: { projectId: string; number:
       <ul className="pull-checks">
         {checks.data.map((check) => {
           const key = checkKey(check);
-          const run = waitingRun(check);
-          const canRerun = check.state === "fail" && actionRunId(check) !== null;
+          const run = scopedHost(detail) ? null : waitingRun(check);
+          const canRerun = scopedHost(detail)
+            ? detail?.forge === "forgejo" && !!check.action_selector && check.can_rerun === true && check.state === "fail"
+            : canViewLog(check);
           const isLogOpen = openCheck === key;
           return (
             <li key={key}>
               {checkIcon(check)}
-              <span>{check.name}</span>
+              <span>{check.name}{check.blocking === false ? " (optional)" : ""}</span>
               {check.description ? <small className="muted">{check.description}</small> : null}
-              {check.url ? (
+              {check.url && (!scopedHost(detail) || /^https:\/\//i.test(check.url)) ? (
                 <a href={check.url} target="_blank" rel="noreferrer" aria-label={`Open ${check.name}`}>
                   <ExternalLink size={12} aria-hidden />
                 </a>
@@ -149,7 +165,7 @@ export function Checks({ projectId, number, pull }: { projectId: string; number:
                   Approve workflow
                 </Button>
               ) : null}
-              {canRerun ? (
+              {canViewLog(check) ? (
                 <Button small aria-expanded={isLogOpen} onClick={() => toggleLog(check, key)}>
                   {isLogOpen ? "Hide log" : "View log"}
                 </Button>
@@ -210,7 +226,8 @@ export function Checks({ projectId, number, pull }: { projectId: string; number:
           onClose={() => setConfirmRerun(null)}
           onConfirm={() => rerun(confirmRerun)}
         >
-          <p>Re-run the failed jobs of {confirmRerun.name} on the forge?</p>
+          {detail?.forge === "forgejo" ? <p>Forgejo will also re-run jobs that depend on {confirmRerun.name}.</p>
+            : <p>Re-run the failed jobs of {confirmRerun.name} on the forge?</p>}
         </ConfirmDialog>
       ) : null}
     </section>
@@ -218,6 +235,31 @@ export function Checks({ projectId, number, pull }: { projectId: string; number:
 }
 
 /** Reviewers or labels: what's set, and a search over what the forge offers. */
+export function PullPeople({ projectId, current, reload }: {
+  projectId: string; current: PullRequestDetail; reload(): void;
+}) {
+  const api = pullsIn(usePullRepo());
+  const { pull } = current;
+  const number = pull.number;
+  return <>
+    <People
+      title="Reviewers"
+      chosen={current.reviewers}
+      refreshTopic={`pull-people:${projectId}`}
+      load={(signal) => api.reviewerCandidates(projectId, signal)}
+      save={(add, remove) => api.setReviewers(projectId, number, add, remove).then(reload)}
+    />
+
+    <People
+      title="Labels"
+      chosen={pull.labels}
+      refreshTopic={`pull-people:${projectId}`}
+      load={(signal) => api.labelCandidates(projectId, signal)}
+      save={(add, remove) => api.setLabels(projectId, number, add, remove).then(reload)}
+    />
+  </>;
+}
+
 export function People({
   title,
   chosen,
@@ -233,7 +275,8 @@ export function People({
   save(add: string[], remove: string[]): Promise<void>;
 }) {
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const candidates = useAsync(`pull-${title}${repoPart(usePullRepo())}:${refreshTopic ?? ""}`, load, { refreshOn: refreshTopic ? topics(refreshTopic) : undefined });
+  const editable = allows(useContext(PullHost), title.toLowerCase());
+  const candidates = useAsync(`pull-${title}${repoPart(usePullRepo())}:${refreshTopic ?? ""}`, load, { enabled: editable, refreshOn: refreshTopic ? topics(refreshTopic) : undefined });
   const pushToast = useUi((state) => state.pushToast);
   const change = (add: string[], remove: string[]) => {
     save(add, remove).catch((failure: unknown) => pushToast(`Couldn't change that. ${toFailure(failure).message}`));
@@ -252,7 +295,7 @@ export function People({
       {chosen.map((name) => (
         <Pill key={name}>{name}</Pill>
       ))}
-      <IconButton
+      {editable ? <IconButton
         label={`Change ${title.toLowerCase()}`}
         onClick={(event) => {
           const rect = event.currentTarget.getBoundingClientRect();
@@ -260,7 +303,7 @@ export function People({
         }}
       >
         <Plus size={14} aria-hidden />
-      </IconButton>
+      </IconButton> : null}
       <Presence>{menu ? <Menu x={menu.x} y={menu.y} label={title} items={items} onClose={() => setMenu(null)} /> : null}</Presence>
     </div>
   );

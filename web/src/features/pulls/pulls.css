@@ -1486,3 +1486,14 @@
 .pull-files > details > summary { scroll-margin-block-start: 12px; }
 .pull-files > details > summary:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .pull-filter-count progress { display: block; width: 100%; height: 4px; margin-top: 4px; accent-color: var(--color-text); }
+
+.pull-provider-notice {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pull-provider-notice .pull-form-actions {
+  align-items: center;
+  margin-top: 4px;
+}
