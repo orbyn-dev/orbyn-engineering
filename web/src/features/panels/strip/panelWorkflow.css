@@ -160,6 +160,11 @@
   overflow-wrap: anywhere;
 }
 
+/* Limit scroll preparation to the mounted patch viewport, even for thousands of lines. */
+.context .x2main {
+  will-change: scroll-position;
+}
+
 /* panel-workflow-file-menu. Opening a file should not require scrolling back to the first hunk. */
 .context .x2main .fh2 {
   position: sticky;
