@@ -9,7 +9,8 @@ by `store::crew` ([Crew Protocol](../../../../docs/crew/protocol/SPEC.md)).
 
 | Module | Owns |
 | --- | --- |
-| `futures` | Local, opt-in setting experiments, skill selection, bounded replays and recorded decisions. State lives in `store::crew_futures`. See [Explore consequences](../../../../docs/architecture.md#workspace) |
+| `futures` | Local Team setting experiments, skill selection, bounded replays and recorded decisions. State lives in `store::crew_futures`. See [Explore consequences](../../../../docs/architecture.md#workspace) |
+| `channel_runner/planning` | Selects checks from the current task, active worker role and owned paths. Compares built-in settings models for relevant Team plans. |
 | `channel_runner/checkout` | Binds a read-only Team verification task to a recorded builder checkout and pre-builder base |
 | `channel_runner/verification` | Validates the independent Team review verdict, builder revisions and linked protocol evidence before closing a batch |
 | `router` | Router v0: filters, scores from seeded defaults, an explicit engine honoured and still checked, and the `RouteDecision`. Pure: no model, no process, no file |

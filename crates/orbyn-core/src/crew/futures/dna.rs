@@ -11,7 +11,7 @@ use crate::{
 };
 
 /// Each obligation names the check that remains available without the skill.
-fn obligations(operation: &FuturesOperation) -> Vec<(&'static str, &'static str)> {
+pub(crate) fn obligations(operation: &FuturesOperation) -> Vec<(&'static str, &'static str)> {
     let mut rows = vec![
         ("orbyn-plan", "Identify the policy decision"),
         ("how", "Trace the saved state through restart"),
@@ -59,7 +59,7 @@ fn obligations(operation: &FuturesOperation) -> Vec<(&'static str, &'static str)
 
 /// A thread can share its checkout with other work. Only enrich the guidance when
 /// its own recorded edits are known, never from another thread's last commit.
-fn changed_obligations(paths: &[String]) -> BTreeMap<&'static str, &'static str> {
+pub(crate) fn changed_obligations(paths: &[String]) -> BTreeMap<&'static str, &'static str> {
     let mut rows = BTreeMap::new();
     for name in paths {
         let path = name.replace('\\', "/").to_ascii_lowercase();

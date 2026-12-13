@@ -178,16 +178,11 @@ fn replay_decision(record: &mut Experiment, choice: Choice) -> Result<()> {
 }
 
 impl Core {
-    fn futures_access(&self, project: &str, require_enabled: bool) -> Result<Project> {
+    fn futures_access(&self, project: &str) -> Result<Project> {
         self.crew_preview_only()?;
         let owner = self.store.project(project)?;
         if !owner.trusted {
             return Err(CoreError::FolderUntrusted);
-        }
-        if require_enabled && !self.store.futures_enabled(project)? {
-            return Err(CoreError::PolicyDenied(
-                "Enable Futures for this project first.".into(),
-            ));
         }
         Ok(owner)
     }
@@ -199,7 +194,7 @@ impl Core {
         thread_id: Option<&str>,
         model: Option<&FuturesModel>,
     ) -> Result<Inputs> {
-        let mut owner = self.futures_access(project, true)?;
+        let mut owner = self.futures_access(project)?;
         if let Some(thread_id) = thread_id {
             let thread = self.store.thread(thread_id)?;
             if thread.project_id != project {
@@ -226,7 +221,7 @@ impl Core {
         .await
         .map_err(|_| CoreError::Internal("Could not resolve project skills.".into()))?;
         // Skill discovery can overlap a permission change. Check again before reading Git.
-        self.futures_access(project, true)?;
+        self.futures_access(project)?;
         let revision = revision(&owner).await?;
         let fixture_kind = match operation {
             Operation::Paradox { fixture }
@@ -258,14 +253,19 @@ impl Core {
     }
 
     pub fn crew_futures_project(&self, project: &str) -> Result<FuturesProject> {
-        self.futures_access(project, false)?;
+        self.futures_access(project)?;
         self.store.futures_project(project)
     }
 
+    /// Older clients can still request access, but cannot disable built-in Crew behavior.
     pub fn crew_futures_configure(&self, project: &str, enabled: bool) -> Result<FuturesProject> {
-        self.futures_access(project, false)?;
-        self.store.futures_configure(project, enabled)?;
-        self.crew_futures_project(project)
+        self.futures_access(project)?;
+        if !enabled {
+            return Err(CoreError::Invalid(
+                "Futures is built into Crew. Cancel individual experiments instead.".into(),
+            ));
+        }
+        self.store.futures_project(project)
     }
 
     pub async fn crew_futures_preview(
@@ -310,7 +310,7 @@ impl Core {
     }
 
     pub fn crew_futures_inspect(&self, project: &str, id: &str) -> Result<Experiment> {
-        self.futures_access(project, false)?;
+        self.futures_access(project)?;
         self.store.futures_get(project, id)
     }
 
@@ -410,7 +410,7 @@ impl Core {
             if Instant::now() >= deadline {
                 return Ok(incomplete(TIMEOUT));
             }
-            self.futures_access(&current.project_id, true)?;
+            self.futures_access(&current.project_id)?;
             let output = tokio::task::spawn_blocking(move || replay(&operation, model.as_ref()))
                 .await
                 .map_err(|_| CoreError::Internal("The local replay failed.".into()))??;
@@ -502,7 +502,7 @@ impl Core {
     }
 
     pub fn crew_futures_cancel(&self, project: &str, id: &str) -> Result<Experiment> {
-        self.futures_access(project, false)?;
+        self.futures_access(project)?;
         self.store.futures_transition(project, id, "cancel", |row| {
             match row.status {
                 Status::Running
@@ -517,7 +517,7 @@ impl Core {
     }
 
     pub fn crew_futures_delete(&self, project: &str, id: &str) -> Result<()> {
-        self.futures_access(project, false)?;
+        self.futures_access(project)?;
         self.store.futures_delete(project, id)
     }
 }

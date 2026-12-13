@@ -37,22 +37,23 @@ beforeEach(() => useConnection.setState({remote: false}));
 afterEach(() => { vi.restoreAllMocks(); act(() => useConnection.setState({remote: false})); });
 
 describe("Futures in a Team thread", () => {
-  it("waits for a person, previews against this thread and replays only the selected decision", async () => {
+  it("opens directly in setup and waits for a person to preview and replay", async () => {
     const calls = vi.spyOn(client, "request")
-      .mockResolvedValueOnce({enabled: false, experiments: []})
       .mockResolvedValueOnce(empty)
       .mockResolvedValueOnce(preview)
       .mockResolvedValueOnce(waiting)
       .mockResolvedValueOnce({...waiting, status: "recorded", decision: {choice: "preserve", digest: "proof1"},
         report: {...report, decisionReplay: {reason: "Matched the agreed rule.", pair}}});
     const user = await mount();
+    const submit = await screen.findByRole("button", {name: "Preview experiment"});
+    expect(screen.getByLabelText("Example")).toHaveValue("theme");
+    expect(screen.getByText("Replays and decisions stay on this device.")).toBeVisible();
+    expect(screen.queryByRole("button", {name: /enable|disable/i})).toBeNull();
     expect(calls).toHaveBeenCalledTimes(1);
-    expect(screen.queryByText("Preview experiment")).toBeNull();
-    await user.click(await screen.findByRole("button", {name: "Enable for this project"}));
-    expect(calls).toHaveBeenCalledWith("PUT", base, {enabled: true});
-    await user.click(await screen.findByRole("button", {name: "Preview experiment"}));
+    expect(calls).toHaveBeenCalledWith("GET", base, undefined, expect.any(AbortSignal));
+    await user.click(submit);
     expect(calls).toHaveBeenCalledWith("POST", `${base}/preview`, {threadId: "t1", operation: preview.operation});
-    expect(calls).toHaveBeenCalledTimes(3);
+    expect(calls).toHaveBeenCalledTimes(2);
     await user.click(screen.getByText("Skills · 1 selected"));
     expect(screen.getByText("Excluded by the active profile")).toBeVisible();
     await user.click(screen.getByRole("button", {name: "Run replay"}));
@@ -104,10 +105,10 @@ describe("Futures in a Team thread", () => {
     expect(screen.queryByText("Decision needed")).toBeNull();
   });
 
-  it("requests only selected behaviors and asks for confirmation before deletion and disablement", async () => {
+  it("requests only selected behaviors and asks for confirmation before deletion", async () => {
     const operation = {kind: "combine", fixture: "notifications", behaviors: ["offlineAccess", "immediatePolicy"]};
     const calls = vi.spyOn(client, "request").mockResolvedValueOnce(empty).mockResolvedValueOnce({...preview, operation})
-      .mockResolvedValueOnce(null).mockResolvedValueOnce({...empty, enabled: false});
+      .mockResolvedValueOnce(null);
     const user = await mount();
     await user.selectOptions(await screen.findByLabelText("Example"), "notifications");
     await user.selectOptions(screen.getByLabelText("Experiment"), "combine");
@@ -120,11 +121,20 @@ describe("Futures in a Team thread", () => {
     expect(calls).toHaveBeenCalledTimes(2);
     await user.click(screen.getByRole("button", {name: "Delete permanently"}));
     expect(calls).toHaveBeenCalledWith("DELETE", `${base}/ex1`);
-    await user.click(screen.getByRole("button", {name: "Disable for this project"}));
+    expect(await screen.findByText("No saved experiments yet.")).toBeVisible();
+    expect(screen.getByRole("button", {name: "Preview experiment"})).toBeEnabled();
     expect(calls).toHaveBeenCalledTimes(3);
-    await user.click(screen.getByRole("button", {name: "Disable Futures"}));
-    expect(calls).toHaveBeenCalledWith("PUT", base, {enabled: false});
-    expect(await screen.findByText("Enable for this project")).toBeVisible();
+  });
+
+  it("withholds setup when the service refuses access and lets a person retry", async () => {
+    const calls = vi.spyOn(client, "request").mockRejectedValueOnce(new Error("Trust this project first."))
+      .mockResolvedValueOnce(empty);
+    const user = await mount();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Trust this project first.");
+    expect(screen.queryByLabelText("Example")).toBeNull();
+    await user.click(screen.getByRole("button", {name: "Refresh"}));
+    expect(await screen.findByLabelText("Example")).toHaveValue("theme");
+    expect(calls.mock.calls.map(([method]) => method)).toEqual(["GET", "GET"]);
   });
 
   it("does not expose local experiments on remote connections or accept unsafe path segments", () => {

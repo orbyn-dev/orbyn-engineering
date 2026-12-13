@@ -73,7 +73,6 @@
   border-radius: var(--radius-lg);
   padding: 14px;
 }
-.futures-note .btn { justify-self: start; }
 .futures-heading { gap: 3px; }
 .futures-decision, .futures-history { padding-top: 12px; border-top: 1px solid var(--color-divider); }
 .futures-result { color: var(--color-text); font-size: var(--text-lead); }

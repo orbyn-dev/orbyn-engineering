@@ -3037,13 +3037,27 @@ for every required check at the reviewed commit.
 A missing reviewer, free-form response or completed tester turn supplies
 no approval. An unverified result conveys no merge authority.
 
-**Explore consequences.** In a local Team thread, a person may opt a trusted
-project into Futures. The service owns the opt-in, previews, runs, cancellation,
-decisions and deletion under `/api/crew/projects/{id}/futures`. Reads are local
-and writes require a person. The project starts disabled. Disabling cancels
-proposed and running work while preserving the local history. Migration 120
-adds a settings row and at most 100 experiment records per project. A person
-can delete a stopped record. Restart marks interrupted runs inconclusive.
+**Team planning.** The coordinator and its active workers use the masked
+task, worker role and assigned paths to select checks. The current skill
+profile determines which skills Crew can name. Missing skills leave the
+underlying checks in place. For supported changes to theme, notification
+or permission defaults, Crew replays two histories and compares storage
+designs through a policy change, restart and unlock. Offline scenarios can
+also test a missed update. Automatic comparisons stay in memory and add
+advice to the turn. They create no experiment records, start no extra
+engine and never satisfy the independent review gate. Write leases still
+prevent overlapping assignments.
+
+**Explore consequences.** In a local Team thread, a person can open a
+trusted project's experiments directly. The service owns previews, runs,
+cancellation, decisions and deletion under `/api/crew/projects/{id}/futures`.
+Reads are local and writes require a person. Migration 120 retains up to
+100 experiment records per project. Existing records remain available
+regardless of the old project switch. For older clients, the service
+reports `enabled: true` and accepts enabling as a no-op. Disabling is
+unsupported. Cancel an individual pending or running experiment to stop it.
+A person can delete a stopped record. Restart marks interrupted runs
+inconclusive.
 
 Each preview freezes a synthetic setting, operation, optional thread and
 declarative settings model, revision, budget and guidance inventory. A Git

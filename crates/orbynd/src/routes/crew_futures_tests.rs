@@ -3,7 +3,7 @@ use super::{fixtures, serve};
 use serde_json::json;
 
 #[tokio::test]
-async fn futures_person_opt_in_bound_replay_and_idempotent_decision() {
+async fn futures_native_access_person_bound_replay_and_idempotent_decision() {
     let served = serve(false).await;
     let project = fixtures::project(
         &served.core,
@@ -12,6 +12,7 @@ async fn futures_person_opt_in_bound_replay_and_idempotent_decision() {
         false,
     );
     let path = format!("/api/crew/projects/{}/futures", project.id);
+    assert_eq!(served.call("GET", &path, None, true).await.0, 403);
     let enable = Some(json!({"enabled":true}));
     assert_eq!(served.call("PUT", &path, enable.clone(), true).await.0, 403);
     served
@@ -25,22 +26,24 @@ async fn futures_person_opt_in_bound_replay_and_idempotent_decision() {
     );
     let (status, list) = served.call("GET", &path, None, false).await;
     assert_eq!(status, 200);
-    assert_eq!(list, json!({"enabled":false,"experiments":[]}));
+    assert_eq!(list, json!({"enabled":true,"experiments":[]}));
     let input =
         Some(json!({"operation":{"kind":"paradox","fixture":"theme"},"threadId":thread.id}));
     let preview = format!("{path}/preview");
     assert_eq!(
-        served.call("POST", &preview, input.clone(), true).await.0,
+        served.call("POST", &preview, input.clone(), false).await.0,
         403
     );
     assert_eq!(
         served.call("PUT", &path, enable.clone(), false).await.0,
         403
     );
-    assert_eq!(served.call("PUT", &path, enable, true).await.0, 200);
     let (status, frozen) = served.call("POST", &preview, input.clone(), true).await;
     assert_eq!(status, 200, "{frozen}");
     assert_eq!(frozen["status"], "proposed");
+    let (status, legacy) = served.call("PUT", &path, enable, true).await;
+    assert_eq!(status, 200);
+    assert_eq!(legacy, json!({"enabled":true,"experiments":[frozen]}));
     assert_eq!(frozen["threadId"], thread.id);
     let experiment = format!("{path}/{}", frozen["id"].as_str().unwrap());
     let run = format!("{experiment}/start");
@@ -88,7 +91,7 @@ async fn futures_person_opt_in_bound_replay_and_idempotent_decision() {
             .call("PUT", &path, Some(json!({"enabled":false})), true)
             .await
             .0,
-        200
+        400
     );
     assert_eq!(
         served.call("GET", &experiment, None, true).await.1,
@@ -113,13 +116,6 @@ async fn futures_custom_models_control_the_replay_without_supplying_code() {
         .trust_project(&project.id, "test")
         .unwrap();
     let path = format!("/api/crew/projects/{}/futures", project.id);
-    assert_eq!(
-        served
-            .call("PUT", &path, Some(json!({"enabled":true})), true)
-            .await
-            .0,
-        200
-    );
     let preview = format!("{path}/preview");
     let base = json!({
         "operation":{"kind":"paradox","fixture":"permissions"},

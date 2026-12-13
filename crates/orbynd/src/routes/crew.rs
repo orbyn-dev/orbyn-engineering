@@ -451,7 +451,7 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
     (
         "PUT",
         "/api/crew/projects/{id}/futures",
-        "Crew Futures: person key, local only, Preview, change the project opt-in and cancel active experiments on disable",
+        "Crew Futures: person key, local only, Preview, acknowledge legacy enable requests and reject disable requests",
     ),
     (
         "POST",

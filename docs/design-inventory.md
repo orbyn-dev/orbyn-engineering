@@ -46,18 +46,18 @@ re-verifies its rows. Sources of truth and the token file are in
 The [Engineering gallery](https://github.com/orbyn-dev/orbyn-designs/blob/main/artifacts/engineer-designs.html)
 owns the visual reference. These additions are separate from the Phase 0 counts.
 Review results appear in the Team timeline. Open the other frames through
-**Team → Explore consequences** in a trusted local project. The design and
-implementation are under review.
+**Team → Explore consequences** in a trusted local project. Setup opens directly.
+Opening the dialog reads history without starting or saving a replay.
 
 | Frame ID | App surface | Verification |
 | --- | --- | --- |
 | `crew-futures-review` | Team result, review warnings, decisions and original summary | Independent review state stays separate from turn completion |
-| `crew-futures-entry` | Team composer action and project opt-in | Hidden in Solo and remote sessions |
+| `crew-futures-entry` | Team composer action and immediate setup | Hidden in Solo and remote sessions |
 | `crew-futures-setup` | Example, experiment and optional model | Storage, read behavior and policy |
 | `crew-futures-preview` | Frozen revision and replay controls | Stale input, cancellation and errors |
 | `crew-futures-paradox` | Two histories before and after the default changes | Keyboard toggle and choice |
 | `crew-futures-recorded` | Saved rule and second replay | Personal choice survives |
-| `crew-futures-history` | Project history, disabled state and recovery | Reopen after reload |
+| `crew-futures-history` | Project history and confirmed deletion | Reopen after reload |
 | `crew-futures-skills` | Guidance and evidence limits | Selected, restricted and missing skills |
 | `crew-futures-rehearse` | Policy lock comparison | Restored choices for both candidates |
 | `crew-futures-combine` | Selected behaviors and combined result | All selected examples pass |

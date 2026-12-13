@@ -44,7 +44,7 @@ pub fn run(operation: &FuturesOperation) -> Result<Value, String> {
     Ok(report)
 }
 
-fn model(fixture: FuturesFixture) -> Fixture {
+pub(crate) fn model(fixture: FuturesFixture) -> Fixture {
     match fixture {
         FuturesFixture::Theme => Fixture::theme(),
         FuturesFixture::Notifications => Fixture::notifications(),

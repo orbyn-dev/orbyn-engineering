@@ -24,13 +24,51 @@ fn body() -> FuturesPreview {
 }
 
 #[tokio::test]
-async fn futures_recovery_and_disable_never_turn_interrupted_work_green() {
+async fn futures_preserve_history_and_ignore_legacy_project_settings_after_restart() {
     let dir = TempDir::new();
     let core = open(dir.path());
     let project = fixtures::project(&core, &dir.path().to_string_lossy(), "Local", false);
     let id = &project.id;
     core.store.trust_project(id, "test").unwrap();
-    core.crew_futures_configure(id, true).unwrap();
+    let preview = core.crew_futures_preview(id, body()).await.unwrap();
+    let cancelled = core.crew_futures_cancel(id, &preview.id).unwrap();
+    core.store
+        .writer_for_test()
+        .execute(
+            "INSERT INTO crew_futures_settings(project_id, enabled) VALUES (?1, 0)",
+            [id],
+        )
+        .unwrap();
+    drop(core);
+
+    let core = open(dir.path());
+    let history = core.crew_futures_project(id).unwrap();
+    assert!(history.enabled);
+    assert_eq!(history.experiments, vec![cancelled]);
+    let pending = core.crew_futures_preview(id, body()).await.unwrap();
+    assert!(matches!(
+        core.crew_futures_configure(id, false),
+        Err(CoreError::Invalid(_))
+    ));
+    assert_eq!(core.crew_futures_inspect(id, &pending.id).unwrap(), pending);
+    core.store.untrust_project_for_test(id);
+    assert!(matches!(
+        core.crew_futures_configure(id, true),
+        Err(CoreError::FolderUntrusted)
+    ));
+    assert!(matches!(
+        core.crew_futures_project(id),
+        Err(CoreError::FolderUntrusted)
+    ));
+}
+
+#[tokio::test]
+async fn futures_recovery_and_cancellation_never_turn_interrupted_work_green() {
+    let dir = TempDir::new();
+    let core = open(dir.path());
+    let project = fixtures::project(&core, &dir.path().to_string_lossy(), "Local", false);
+    let id = &project.id;
+    core.store.trust_project(id, "test").unwrap();
     let lost = core.crew_futures_preview(id, body()).await.unwrap();
     core.store
         .futures_transition(id, &lost.id, "start", |row| {
@@ -43,19 +81,14 @@ async fn futures_recovery_and_disable_never_turn_interrupted_work_green() {
     let after = core.crew_futures_inspect(id, &lost.id).unwrap();
     assert_eq!(after.status, FuturesStatus::Inconclusive);
     assert_eq!(after.report.unwrap()["outcome"], "inconclusive");
-    let disabled = core.crew_futures_preview(id, body()).await.unwrap();
-    core.crew_futures_configure(id, false).unwrap();
-    assert_eq!(
-        core.crew_futures_inspect(id, &disabled.id).unwrap().status,
-        FuturesStatus::Cancelled
-    );
-    core.crew_futures_configure(id, true).unwrap();
+    let pending = core.crew_futures_preview(id, body()).await.unwrap();
+    core.crew_futures_cancel(id, &pending.id).unwrap();
     let prior = core
         .crew_futures_start(
             id,
-            &disabled.id,
+            &pending.id,
             FuturesStart {
-                digest: disabled.digest,
+                digest: pending.digest,
             },
         )
         .await
@@ -75,7 +108,6 @@ async fn futures_reject_cross_project_thread_and_stale_checkout() {
     let other = fixtures::project(&core, &dir.path().to_string_lossy(), "Other", false);
     for id in [&project.id, &other.id] {
         core.store.trust_project(id, "test").unwrap();
-        core.crew_futures_configure(id, true).unwrap();
     }
     let thread = fixtures::thread(
         &core,
@@ -131,7 +163,6 @@ async fn futures_decisions_recheck_revision_after_successful_replay() {
     let project = fixtures::project(&core, &repo.path().to_string_lossy(), "Git", true);
     let id = &project.id;
     core.store.trust_project(id, "test").unwrap();
-    core.crew_futures_configure(id, true).unwrap();
     let record = core.crew_futures_preview(id, body()).await.unwrap();
     let start = FuturesStart {
         digest: record.digest.clone(),
@@ -181,7 +212,6 @@ async fn futures_custom_decision_masks_person_patterns_and_retries_the_masked_ch
     let project = fixtures::project(&core, &dir.path().to_string_lossy(), "Local", false);
     let id = &project.id;
     core.store.trust_project(id, "test").unwrap();
-    core.crew_futures_configure(id, true).unwrap();
     core.save_redaction_pattern(
         "local",
         None,
@@ -267,7 +297,6 @@ async fn futures_deadline_bounds_both_admission_and_finish_and_cancellation_wins
     let project = fixtures::project(&core, &dir.path().to_string_lossy(), "Local", false);
     let id = &project.id;
     core.store.trust_project(id, "test").unwrap();
-    core.crew_futures_configure(id, true).unwrap();
     let expired = Instant::now();
     let preview = core.crew_futures_preview(id, body()).await.unwrap();
     let result = core
@@ -317,7 +346,6 @@ async fn futures_revoked_trust_refuses_finish_and_leaves_no_running_record() {
     let project = fixtures::project(&core, &dir.path().to_string_lossy(), "Local", false);
     let id = &project.id;
     core.store.trust_project(id, "test").unwrap();
-    core.crew_futures_configure(id, true).unwrap();
     let preview = core.crew_futures_preview(id, body()).await.unwrap();
     let running = core
         .store
