@@ -7,7 +7,7 @@ Dim, and for motion rows a timing check and a filmed reduced-motion fallback.
 
 ## Watch this step · Pass 613
 
-[Orbyn Designs](https://github.com/orbyn-dev/orbyn-designs) tracks these states in [Pass 613](https://github.com/orbyn-dev/orbyn-designs/tree/d0e6269607d832f26c7370eeba5240b3297fe7be) in `artifacts/engineer-designs.html` and `briefs/engineering-design-match`. The match kit uses each frame ID to open the matching app view in Light, Dark and Dim.
+[Orbyn Designs](https://github.com/orbyn-dev/orbyn-designs) tracks these states in [Pass 613](https://github.com/orbyn-dev/orbyn-designs/tree/2d75a20b07fe1bcf5999095a0fa45c8bf2a62869) in `artifacts/engineer-designs.html` and `briefs/engineering-design-match`. The match kit uses each frame ID to open the matching app view in Light, Dark and Dim.
 
 | Surface | Frame IDs |
 | --- | --- |

@@ -18,7 +18,7 @@ use super::watch::MAX_WATCH_FAILURES;
 
 async fn repository(cwd: &Path) -> Result<CrewRepository> {
     let remote = git_hardened(cwd, &["remote", "get-url", "origin"]).await?;
-    CrewRepository::from_remote(&text(&remote))
+    CrewRepository::for_checkout(cwd, &text(&remote)).await
 }
 
 fn changed() -> CoreError {

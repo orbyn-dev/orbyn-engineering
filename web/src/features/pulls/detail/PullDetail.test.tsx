@@ -1112,3 +1112,9 @@ it("keeps the legacy GitHub checks request and file review progress when a daemo
   expect(screen.getByRole("status")).toHaveTextContent("0 of 1 files viewed");
   expect(screen.getByRole("checkbox", { name: "Viewed auth/redirect.ts" })).toBeEnabled();
 });
+
+it("omits Review on the forge in the review revision notice when a scoped host link fails validation", async () => {
+  await show({ ...detail({ url: "http://evil.example/pullrequest/142" }), forge: "azure", head_sha: null });
+  const notice = screen.getByRole("region", { name: "Review revision" });
+  expect(within(notice).queryByRole("link", { name: "Review on the forge" })).toBeNull();
+});
