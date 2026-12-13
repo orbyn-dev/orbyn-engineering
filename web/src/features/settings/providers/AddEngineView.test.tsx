@@ -159,13 +159,14 @@ describe("engine-new-list: Settings › Providers › Add provider", () => {
     const glmRow = rowOf("GLM");
     expect(within(glmRow).getByText("Not found", { selector: ".set-pill" })).toBeVisible();
 
-    for (const family of ["Claude", "Codex", "OpenCode", "Cursor", "Pi", "Kiro", "Muse", "FX", "Custom local ACP command", "Antigravity", "Grok", "Gemini"]) {
+    for (const family of ["Claude", "Codex", "OpenCode", "Cursor", "Pi", "Kiro", "Muse", "FX", "Custom local ACP command", "Antigravity", "Grok", "Gemini", "DeepSeek"]) {
       expect(within(providersGroup).getByText(family, { selector: ".name" })).toBeVisible();
     }
     const geminiRow = rowOf("Gemini");
     expect(geminiRow.querySelector("svg.provider-logo")).toHaveAttribute("data-provider", "gemini");
     expect(within(geminiRow).getByText("brew install gemini-cli")).toBeVisible();
     expect(within(geminiRow).getByText(/Run gemini to sign in with Google; Orbyn never stores Google credentials\./)).toBeVisible();
+    expect(within(rowOf("DeepSeek")).getByText("Preview", { selector: ".prov-preview-pill" })).toBeVisible();
     expect(within(rowOf("Pi")).getByText("Not installed", { selector: ".set-pill" })).toBeVisible();
     expect(within(rowOf("Pi")).queryByText(/brew install gemini-cli/)).toBeNull();
     expect(within(rowOf("Muse")).getByText("Not installed", { selector: ".set-pill" })).toBeVisible();

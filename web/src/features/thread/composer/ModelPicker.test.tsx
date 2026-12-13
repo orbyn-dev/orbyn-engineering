@@ -406,3 +406,119 @@ it("renders ProviderLogo on trigger (14px), provider chips (14px), group headers
   const standardOption = within(codexGroup).getByRole("option", { name: /Small model/ });
   expect(standardOption.querySelector(".model-via-pill")).toBeNull();
 });
+
+it("renders DeepSeek Preview pill, deepseek ProviderLogo, and reasoning_effort tag for models exposing config:reasoning_effort", async () => {
+  const deepseekEngine = {
+    id: "deepseek",
+    name: "DeepSeek",
+    tier: "acp",
+    installed: true,
+    capabilities: { managed: true },
+  } as EngineStatus;
+  const deepseekModels: EngineModels = {
+    ...catalog,
+    engine: "deepseek",
+    models: [
+      {
+        id: "deepseek-reasoner",
+        label: "DeepSeek Reasoner",
+        description: "Multi-step reasoning configured via dsh ACP options.",
+        is_default: true,
+        custom: false,
+        options: [
+          {
+            id: "config:reasoning_effort",
+            label: "Reasoning effort",
+            values: [
+              { id: "low", label: "Low", default: false },
+              { id: "high", label: "High", default: true },
+            ],
+          },
+        ],
+      },
+      {
+        id: "deepseek-plain",
+        label: "DeepSeek Plain",
+        description: null,
+        is_default: false,
+        custom: false,
+        options: [],
+      },
+    ],
+  };
+  lists({ codex, deepseek: deepseekModels });
+  const user = userEvent.setup();
+  render(
+    <ModelPickerTrigger
+      engines={[engines[0]!, deepseekEngine]}
+      selected={{ engine: "deepseek", model: "deepseek-reasoner" }}
+      onPick={vi.fn()}
+    />,
+  );
+
+  const trigger = screen.getByRole("button", { name: "DeepSeek Reasoner" });
+  expect(trigger.querySelector("svg.provider-logo")).toHaveAttribute("data-provider", "deepseek");
+
+  await user.click(trigger);
+  const picker = await screen.findByRole("dialog", { name: "Choose a model" });
+
+  const deepseekGroup = within(picker).getByRole("group", { name: "DeepSeek" });
+  const groupLogo = deepseekGroup.querySelector(".model-group-title svg.provider-logo");
+  expect(groupLogo).toHaveAttribute("data-provider", "deepseek");
+  expect(deepseekGroup.querySelector(".model-preview-pill")).toHaveTextContent("Preview");
+
+  const reasonerOption = within(deepseekGroup).getByRole("option", { name: /DeepSeek Reasoner/ });
+  expect(reasonerOption.querySelector(".model-option-tag")).toHaveTextContent("reasoning_effort");
+
+  const plainOption = within(deepseekGroup).getByRole("option", { name: /DeepSeek Plain/ });
+  expect(plainOption.querySelector(".model-option-tag")).toBeNull();
+});
+
+it("renders reasoning_effort tag when config:reasoning_effort is exposed at the catalog level", async () => {
+  const deepseekEngine = {
+    id: "deepseek",
+    name: "DeepSeek",
+    tier: "acp",
+    installed: true,
+    capabilities: { managed: true },
+  } as EngineStatus;
+  const catalogLevelModels: EngineModels = {
+    ...catalog,
+    engine: "deepseek",
+    models: [
+      {
+        id: "deepseek-chat",
+        label: "DeepSeek Chat",
+        description: null,
+        is_default: true,
+        custom: false,
+        options: [],
+      },
+    ],
+    options: [
+      {
+        id: "config:reasoning_effort",
+        label: "Reasoning effort",
+        values: [
+          { id: "low", label: "Low", default: false },
+          { id: "high", label: "High", default: true },
+        ],
+      },
+    ],
+  };
+  lists({ codex, deepseek: catalogLevelModels });
+  const user = userEvent.setup();
+  render(
+    <ModelPickerTrigger
+      engines={[engines[0]!, deepseekEngine]}
+      selected={{ engine: "deepseek", model: "deepseek-chat" }}
+      onPick={vi.fn()}
+    />,
+  );
+
+  await user.click(screen.getByRole("button", { name: "DeepSeek Chat" }));
+  const picker = await screen.findByRole("dialog", { name: "Choose a model" });
+  const deepseekGroup = within(picker).getByRole("group", { name: "DeepSeek" });
+  const chatOption = within(deepseekGroup).getByRole("option", { name: /DeepSeek Chat/ });
+  expect(chatOption.querySelector(".model-option-tag")).toHaveTextContent("reasoning_effort");
+});

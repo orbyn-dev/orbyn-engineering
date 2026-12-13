@@ -54,7 +54,18 @@ it("opens the first-class families the page is built for, not only the three the
   // The mock used to answer the old three-family beta cut, so the dev app refused the pages the app
   // builds: Cursor, Pi, Kiro, Muse, fx, Antigravity and Grok. The service answers every first-class
   // family, installed or not (provider_list.rs, BETA_DETAIL).
-  for (const id of ["cursor", "pi", "kiro", "muse", "fx", "antigravity", "grok", "gemini"]) {
+  for (const id of ["cursor", "pi", "kiro", "muse", "fx", "antigravity", "grok", "gemini", "deepseek"]) {
     expect(providerList([acp(id, id, false)]).providers.find((entry) => entry.id === id)?.openable, id).toBe(true);
   }
+});
+
+it("lists DeepSeek in Found with its preview note and marks it openable", () => {
+  const row = providerList([acp("deepseek", "DeepSeek", true, true)]).providers.find((entry) => entry.id === "deepseek");
+  expect(row).toMatchObject({
+    group: "found",
+    labels: ["not_verified"],
+    note: "Starts over ACP via dsh. Preview.",
+    registered: true,
+    openable: true,
+  });
 });

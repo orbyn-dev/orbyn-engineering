@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ModelInfo, ModelOption, PermissionMode } from "../../../api/types";
 import { ACCESS, MODES, oneModeLabel, oneModeReason, refusalModeName } from "../../../product/composer/access";
-import { effortOption, effortValue } from "../../../product/state/modelStore";
+import { effortOption, effortSelectedValue, effortValue } from "../../../product/state/modelStore";
 import { useUi } from "../../../product/state/ui";
 import { Presence } from "../../../ui/Presence";
 import { usePopover } from "../../../ui/usePopover";
@@ -185,6 +185,7 @@ export function useTraitsMenu(input: {
 export function EffortTrigger({
   model,
   effort,
+  extras,
   access,
   accessLabel,
   disabled,
@@ -192,6 +193,7 @@ export function EffortTrigger({
 }: {
   model: ModelInfo | null;
   effort: string | null;
+  extras?: Record<string, string | undefined>;
   access: PermissionMode | null;
   /** The access label the pill names, when it is not the mode's own. */
   accessLabel?: string;
@@ -200,7 +202,7 @@ export function EffortTrigger({
 }) {
   const display = useUi((state) => state.effortDisplay);
   const option = effortOption(model);
-  const current = effortValue(model, effort);
+  const current = effortSelectedValue(model, effort, extras);
   // No effort setting: nothing is drawn. With one, the pill names the level, or "Default" when none is chosen:
   // never a bare "Effort", and the way to pick one never disappears.
   if (!option) return null;

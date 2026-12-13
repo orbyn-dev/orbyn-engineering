@@ -53,6 +53,7 @@ export function InstallProviderButton({
 export function MissingProviderRow({
   id,
   name,
+  preview,
   note,
   isCantStart,
   emptyLabel,
@@ -65,6 +66,7 @@ export function MissingProviderRow({
 }: {
   id: string;
   name: string;
+  preview?: boolean;
   note: string | null;
   isCantStart: boolean;
   emptyLabel: string;
@@ -83,7 +85,14 @@ export function MissingProviderRow({
         </span>
       </span>
       <span role="cell">
-        <span className="name">{name}</span>
+        {preview ? (
+          <span className="prov-name-row">
+            <span className="name">{name}</span>
+            <span className="prov-preview-pill">Preview</span>
+          </span>
+        ) : (
+          <span className="name">{name}</span>
+        )}
         {installError ? (
           <>
             <br />

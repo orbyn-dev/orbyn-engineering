@@ -29,12 +29,14 @@ const BETA_DETAIL: &[&str] = &[
     "antigravity",
     "grok",
     "gemini",
+    "deepseek",
 ];
 
 /// Known engines with a frame of their own. The other unverified ones are listed together.
 const OWN_ROW: &[&str] = &[
     "antigravity",
     "cursor",
+    "deepseek",
     "fx",
     "gemini",
     "grok",
@@ -143,6 +145,7 @@ fn note(status: &EngineStatus, facts: &ProviderFacts, labels: &[ProviderLabel]) 
     if OWN_ROW.contains(&family) {
         return Some(
             match family {
+                "deepseek" => "Starts over ACP via dsh. Preview.",
                 "fx" => "Starts over ACP. Supervised asks through its own ask mode; its Auto and Full access modes write without asking.",
                 "gemini" => "Starts over ACP (--acp). Sign in directly with Gemini CLI if prompted.",
                 "muse" => "Starts through the engine host. Only tried with a test agent.",
