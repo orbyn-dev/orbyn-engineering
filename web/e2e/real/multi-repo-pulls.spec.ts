@@ -513,7 +513,7 @@ test("non-GitHub pull requests keep viewed marks per repository across reloads",
   const secondArticle = page.getByRole("article", { name: "Lab second PR" });
   await expect(secondArticle).toBeVisible({ timeout: 30_000 });
   await secondArticle.getByRole("tab", { name: /^Files changed/ }).click();
-  await expect(secondArticle.getByRole("status")).toHaveText("Viewed 0 of 2");
+  await expect(secondArticle.getByRole("status")).toHaveText("0 of 2 files viewed");
 
   const markSecondReq = page.waitForRequest(
     (request) => request.method() === "POST" && new URL(request.url()).pathname === `/api/projects/${labProject.id}/pulls/7/viewed`,
@@ -526,13 +526,13 @@ test("non-GitHub pull requests keep viewed marks per repository across reloads",
   expect(new URL(secondReq.url()).searchParams.get("repo_id")).toBe(labSecond.id);
   expect(secondReq.postDataJSON()).toEqual({ paths: ["src/shared.ts"], viewed: true });
   expect((await markSecondRes).status()).toBe(204);
-  await expect(secondArticle.getByRole("status")).toHaveText("Viewed 1 of 2");
+  await expect(secondArticle.getByRole("status")).toHaveText("1 of 2 files viewed");
 
   await page.reload();
   const reloadedSecond = page.getByRole("article", { name: "Lab second PR" });
   await expect(reloadedSecond).toBeVisible({ timeout: 30_000 });
   await reloadedSecond.getByRole("tab", { name: /^Files changed/ }).click();
-  await expect(reloadedSecond.getByRole("status")).toHaveText("Viewed 1 of 2");
+  await expect(reloadedSecond.getByRole("status")).toHaveText("1 of 2 files viewed");
   await expect(reloadedSecond.getByRole("checkbox", { name: "Viewed src/shared.ts" })).toBeChecked();
 
   // Primary repository's #7 has no viewed marks yet; marking src/other.ts omits repo_id and leaves the second repo alone.
@@ -540,7 +540,7 @@ test("non-GitHub pull requests keep viewed marks per repository across reloads",
   const primaryArticle = page.getByRole("article", { name: "Lab primary PR" });
   await expect(primaryArticle).toBeVisible({ timeout: 30_000 });
   await primaryArticle.getByRole("tab", { name: /^Files changed/ }).click();
-  await expect(primaryArticle.getByRole("status")).toHaveText("Viewed 0 of 2");
+  await expect(primaryArticle.getByRole("status")).toHaveText("0 of 2 files viewed");
   await expect(primaryArticle.getByRole("checkbox", { name: "Viewed src/shared.ts" })).not.toBeChecked();
 
   const markPrimaryReq = page.waitForRequest(
@@ -554,14 +554,14 @@ test("non-GitHub pull requests keep viewed marks per repository across reloads",
   expect(new URL(primaryReq.url()).searchParams.get("repo_id")).toBeNull();
   expect(primaryReq.postDataJSON()).toEqual({ paths: ["src/other.ts"], viewed: true });
   expect((await markPrimaryRes).status()).toBe(204);
-  await expect(primaryArticle.getByRole("status")).toHaveText("Viewed 1 of 2");
+  await expect(primaryArticle.getByRole("status")).toHaveText("1 of 2 files viewed");
 
   // Reopening the second repository's #7 shows only its own mark and unmarking leaves the primary's mark intact.
   await page.goto(`${service.page}#/pulls/${encodeURIComponent(labProject.id)}/7?repo=${encodeURIComponent(labSecond.id)}`);
   const secondAgain = page.getByRole("article", { name: "Lab second PR" });
   await expect(secondAgain).toBeVisible({ timeout: 30_000 });
   await secondAgain.getByRole("tab", { name: /^Files changed/ }).click();
-  await expect(secondAgain.getByRole("status")).toHaveText("Viewed 1 of 2");
+  await expect(secondAgain.getByRole("status")).toHaveText("1 of 2 files viewed");
   await expect(secondAgain.getByRole("checkbox", { name: "Viewed src/shared.ts" })).toBeChecked();
   await expect(secondAgain.getByRole("checkbox", { name: "Viewed src/other.ts" })).not.toBeChecked();
 
@@ -570,12 +570,12 @@ test("non-GitHub pull requests keep viewed marks per repository across reloads",
   );
   await secondAgain.getByRole("checkbox", { name: "Viewed src/shared.ts" }).click();
   expect((await unmarkSecondRes).status()).toBe(204);
-  await expect(secondAgain.getByRole("status")).toHaveText("Viewed 0 of 2");
+  await expect(secondAgain.getByRole("status")).toHaveText("0 of 2 files viewed");
 
   await page.goto(`${service.page}#/pulls/${encodeURIComponent(labProject.id)}/7`);
   const primaryAgain = page.getByRole("article", { name: "Lab primary PR" });
   await expect(primaryAgain).toBeVisible({ timeout: 30_000 });
   await primaryAgain.getByRole("tab", { name: /^Files changed/ }).click();
-  await expect(primaryAgain.getByRole("status")).toHaveText("Viewed 1 of 2");
+  await expect(primaryAgain.getByRole("status")).toHaveText("1 of 2 files viewed");
   await expect(primaryAgain.getByRole("checkbox", { name: "Viewed src/other.ts" })).toBeChecked();
 });

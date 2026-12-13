@@ -1,0 +1,396 @@
+use super::*;
+use crate::source_control::forge;
+use orbyn_contracts::{AddPullComment, ReviewLineComment, SubmitReview, UpdatePull};
+use serde_json::json;
+use std::sync::Arc;
+
+const BASE: &str = "https://forgejo.example:8443/forge";
+const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
+
+fn repo() -> Repository<'static> {
+    Repository {
+        cwd: Path::new("."),
+        base: BASE.into(),
+        repo: "org/invoice".into(),
+        user: "ada".into(),
+    }
+}
+
+#[test]
+fn origin_preserves_mount_and_only_https_api_port() {
+    for (url, host) in [
+        ("https://forgejo.example:8443/forge/org/invoice.git", BASE),
+        ("git@codeberg.org:org/invoice.git", "https://codeberg.org"),
+        (
+            "ssh://git@codeberg.org:2222/org/invoice",
+            "https://codeberg.org",
+        ),
+    ] {
+        assert_eq!(
+            origin(url).unwrap(),
+            (host.to_owned(), "org/invoice".to_owned())
+        );
+    }
+    for bad in [
+        "https://user@host/org/invoice",
+        "https://host/org/../repo",
+        "https://host/org/%2e%2e/repo",
+        "https://host/org/repo#other",
+        "https://host/org/repo?user=foo",
+        "file:///org/invoice",
+        "https://host//org/repo",
+        "http://host/org/repo",
+        "/tmp/path/to/project",
+    ] {
+        assert!(origin(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn login_requires_a_unique_active_identity_on_the_exact_instance() {
+    let active = json!({"host":BASE,"user":"ada","active":true,"credential_available":true});
+    let accounts = json!([active,{"host":BASE,"user":"sam","active":false}]);
+    assert_eq!(login(&accounts, BASE).unwrap(), "ada");
+    assert!(login(&accounts, "https://forgejo.example:8443").is_err());
+    assert!(login(&json!([active, active]), BASE).is_err());
+    assert!(
+        login(
+            &json!([{"host":BASE,"user":"ada","active":true,"credential_available":false}]),
+            BASE
+        )
+        .is_err()
+    );
+}
+
+#[tokio::test]
+async fn mounts_and_reviews_stay_bound_to_the_selected_account_and_commit() {
+    let payload = review::review_body(
+        &SubmitReview {
+            expected_head: Some(SHA.into()),
+            event: "request_changes".into(),
+            body: "Check totals".into(),
+            comments: vec![ReviewLineComment {
+                path: "export.py".into(),
+                line: 4,
+                body: "Keep decimals".into(),
+            }],
+        },
+        SHA,
+    )
+    .unwrap();
+    process::with_crew_input_fixture(
+        Arc::new(|forge, _, args, input| {
+            assert_eq!(forge, Forge::Forgejo);
+            assert_eq!(
+                args,
+                [
+                    "api",
+                    "--include",
+                    "--host",
+                    BASE,
+                    "--user",
+                    "ada",
+                    "--method",
+                    "POST",
+                    "--input",
+                    "-",
+                    "https://forgejo.example:8443/forge/api/v1/repos/org/invoice/pulls/8/reviews"
+                ]
+            );
+            let body: Value = serde_json::from_str(input.unwrap()).unwrap();
+            assert_eq!(body["event"], "REQUEST_CHANGES");
+            assert_eq!(body["commit_id"], SHA);
+            assert_eq!(body["comments"][0]["new_position"], 4);
+            Ok("{}".into())
+        }),
+        async {
+            repo()
+                .send("POST", "pulls/8/reviews", &payload)
+                .await
+                .unwrap();
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn pages_preserve_filters_and_reject_repeated_or_malformed_data() {
+    for mode in ["complete", "repeat", "malformed"] {
+        process::with_crew_fixture(
+            Arc::new(move |_, _, args| {
+                let url = args.last().unwrap();
+                assert!(url.contains("/pulls?state=closed&limit=50&page="));
+                if url.ends_with("page=1") || mode == "repeat" {
+                    return Ok(json!(vec![1; 50]).to_string());
+                }
+                assert!(url.ends_with("page=2"));
+                Ok(if mode == "complete" { "[2]" } else { "{}" }.into())
+            }),
+            async {
+                let result = repo().pages("pulls?state=closed").await;
+                if mode == "complete" {
+                    assert_eq!(result.unwrap().len(), 51);
+                } else {
+                    assert!(result.is_err());
+                }
+            },
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn a_response_for_another_repository_or_pull_is_rejected() {
+    for (owner, number) in [("other", 1), ("org", 2)] {
+        process::with_crew_fixture(
+            Arc::new(move |_, _, _| {
+                Ok(json!({
+                    "number":number,"html_url":format!("{BASE}/{owner}/invoice/pulls/{number}")
+                })
+                .to_string())
+            }),
+            async {
+                assert!(repo().pull(1).await.is_err());
+            },
+        )
+        .await;
+    }
+}
+
+#[test]
+fn files_match_exact_paths_and_count_only_hunk_edits() {
+    let diff = "diff --git a/b b/b\n--- a/b\n+++ b/b\n@@ -1 +1 @@\n-old\n+new\ndiff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -0,0 +1 @@\n+added\n";
+    let files = reads::files(
+        &[
+            json!({"filename":"a","status":"added"}),
+            json!({"filename":"b","status":"modified"}),
+            json!({"filename":"bin","status":"added"}),
+        ],
+        diff,
+    )
+    .unwrap();
+    assert_eq!(files[0].additions, 1);
+    assert_eq!(files[0].deletions, 0);
+    assert!(files[0].patch.as_deref().unwrap().contains("+added"));
+    assert_eq!(files[1].deletions, 1);
+    assert!(files[2].patch.is_none());
+}
+
+#[tokio::test]
+async fn unsupported_operations_never_mutate_the_pull() {
+    let cwd = Path::new(".");
+    assert!(matches!(
+        update_pull(
+            cwd,
+            1,
+            &UpdatePull {
+                draft: Some(true),
+                title: Some("Title".into()),
+                ..Default::default()
+            }
+        )
+        .await,
+        Err(CoreError::Unsupported(_))
+    ));
+    assert!(matches!(
+        reply_to_thread(cwd, 1, "1", "reply").await,
+        Err(CoreError::Unsupported(_))
+    ));
+    assert!(matches!(
+        set_thread_resolved(cwd, 1, "1", true).await,
+        Err(CoreError::Unsupported(_))
+    ));
+}
+
+/// Explicit opt-in only. This creates and updates one comment on a disposable
+/// loopback Forgejo instance and checks the write through the public routes.
+#[tokio::test]
+#[ignore = "requires ORBYN_FORGEJO_FIXTURE_CWD and the isolated loopback fixture"]
+async fn live_loopback_forgejo() {
+    let path = std::env::var_os("ORBYN_FORGEJO_FIXTURE_CWD")
+        .expect("provide the disposable fixture checkout");
+    let cwd = Path::new(&path);
+    let remote = git(cwd, &["remote", "get-url", "origin"]).await.unwrap();
+    assert!(matches!(
+        text(&remote).as_str(),
+        "https://127.0.0.1:39421/devfixture/invoice.git"
+            | "https://127.0.0.1:39422/devfixture/invoice.git"
+    ));
+    let forge = forge::forge_of(cwd).await.unwrap();
+    assert_eq!(forge, Forge::Forgejo);
+    assert_eq!(viewer(cwd).await.as_deref(), Some("devfixture"));
+    let list = forge::list_pulls(
+        forge,
+        cwd,
+        &forge::PullFilter {
+            state: "all".into(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert!(
+        list.iter()
+            .any(|p| p.number == 1 && p.title == "Add CSV export")
+    );
+    let detail = forge::pull_detail(forge, cwd, 1).await.unwrap();
+    assert_eq!(detail.body, "Export invoices by date");
+    let sha = detail.head_sha.unwrap();
+    assert!(
+        forge::pull_checks(forge, cwd, 1)
+            .await
+            .unwrap()
+            .iter()
+            .any(|c| c.name == "build" && c.state == "pass")
+    );
+    assert!(
+        forge::timeline(forge, cwd, 1)
+            .await
+            .unwrap()
+            .iter()
+            .any(|event| event.kind == "comment")
+    );
+    assert!(
+        forge::pull_revisions(forge, cwd, 1)
+            .await
+            .unwrap()
+            .iter()
+            .any(|c| c.sha == sha)
+    );
+    for files in [
+        forge::pull_files(forge, cwd, 1).await.unwrap(),
+        forge::revision_files(forge, cwd, &sha).await.unwrap(),
+    ] {
+        assert!(files.iter().any(|f| {
+            f.path == "export.py"
+                && f.patch
+                    .as_deref()
+                    .is_some_and(|p| p.contains("+def export"))
+        }));
+    }
+    let before = forge::conversation(forge, cwd, 1).await.unwrap();
+    assert!(
+        before
+            .comments
+            .iter()
+            .any(|c| c.body == "Please add tests.")
+    );
+    let body = format!("Loopback fixture {}", crate::util::new_id());
+    forge::add_comment(
+        forge,
+        cwd,
+        1,
+        &AddPullComment {
+            expected_head: None,
+            body: body.clone(),
+            path: None,
+            line: None,
+            reply_to: None,
+        },
+    )
+    .await
+    .unwrap();
+    let created = forge::conversation(forge, cwd, 1)
+        .await
+        .unwrap()
+        .comments
+        .into_iter()
+        .find(|c| c.body == body)
+        .unwrap();
+    let edited = format!("{body} edited");
+    forge::edit_comment(forge, cwd, 1, &created.id, "issue", &edited)
+        .await
+        .unwrap();
+    forge::react(forge, cwd, 1, &created.id, "issue", "heart")
+        .await
+        .unwrap();
+    let after = forge::conversation(forge, cwd, 1).await.unwrap();
+    assert!(
+        after
+            .comments
+            .iter()
+            .any(|c| c.id == created.id && c.body == edited)
+    );
+    let repo = Repository::open(cwd).await.unwrap();
+    let reactions = repo
+        .array(&format!("issues/comments/{}/reactions", created.id))
+        .await
+        .unwrap();
+    assert!(
+        reactions
+            .iter()
+            .any(|r| r["content"] == "heart" && r["user"]["login"] == "devfixture")
+    );
+}
+
+#[test]
+fn review_payload_requires_the_displayed_commit() {
+    for expected_head in [None, Some("a".repeat(40))] {
+        let review = SubmitReview {
+            expected_head,
+            event: "approve".into(),
+            body: String::new(),
+            comments: vec![],
+        };
+        assert!(matches!(
+            review::review_body(&review, SHA),
+            Err(CoreError::PullHeadChanged)
+        ));
+    }
+}
+
+#[tokio::test]
+async fn pinned_checks_reject_a_different_head_before_or_during_an_empty_read() {
+    use crate::testing::{TempDir, run_git};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let dir = TempDir::new();
+    run_git(dir.path(), &["init", "-q"]);
+    run_git(
+        dir.path(),
+        &[
+            "remote",
+            "add",
+            "origin",
+            &format!("{BASE}/org/invoice.git"),
+        ],
+    );
+    for change_at in [0, 1, 2] {
+        let pulls = AtomicUsize::new(0);
+        let fixture = Arc::new(move |_: forge::Forge, _: &Path, args: &[&str]| {
+            if args == ["--version"] {
+                return Ok("gt version 2.1.0".into());
+            }
+            if args.starts_with(&["auth", "status"]) {
+                return Ok(
+                    json!([{"host":BASE,"user":"ada","active":true,"credential_available":true}])
+                        .to_string(),
+                );
+            }
+            let url = args.last().unwrap();
+            if url.ends_with("/pulls/5") {
+                let sha = if pulls.fetch_add(1, Ordering::SeqCst) >= change_at {
+                    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                } else {
+                    SHA
+                };
+                return Ok(json!({"number":5,"html_url":format!("{BASE}/org/invoice/pulls/5"),"head":{"sha":sha}}).to_string());
+            }
+            assert!(url.contains(&format!("/statuses/{SHA}?")));
+            Ok("[]".to_owned())
+        });
+        let result = forge::process::GT_AVAILABLE
+            .scope(
+                true,
+                forge::with_crew_fixture(fixture, pull_checks(dir.path(), 5, Some(SHA))),
+            )
+            .await;
+        if change_at == 2 {
+            assert!(result.unwrap().is_empty());
+        } else {
+            assert!(matches!(
+                result,
+                Err(crate::error::CoreError::PullHeadChanged)
+            ));
+        }
+    }
+}

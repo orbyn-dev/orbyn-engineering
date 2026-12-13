@@ -308,16 +308,16 @@ test("the code tab marks files viewed and submits line comments as one review", 
   const article = await openPull(page, "First layer");
   await article.getByRole("tab", { name: /^Files changed/ }).click();
   // src/a.ts was marked viewed on GitHub itself, so its mark is read from there.
-  await expect(article.getByRole("status")).toHaveText("Viewed 1 of 2");
+  await expect(article.getByRole("status")).toHaveText("1 of 2 files viewed");
   await article.getByRole("checkbox", { name: "Viewed src/b.ts" }).click();
-  await expect(article.getByRole("status")).toHaveText("Viewed 2 of 2");
+  await expect(article.getByRole("status")).toHaveText("2 of 2 files viewed");
   await expect.poll(() => service.ghPull(1).viewed).toEqual(["src/a.ts", "src/b.ts"]);
   // The pull request is in the address, so a reload stays on it, back on its Summary tab.
   await page.reload();
   await expect(page).toHaveURL(/#\/pulls\/[^/]+\/1$/);
   await page.getByRole("article", { name: "First layer" }).getByRole("tab", { name: /^Files changed/ }).click();
   const again = page.getByRole("article", { name: "First layer" });
-  await expect(again.getByRole("status")).toHaveText("Viewed 2 of 2");
+  await expect(again.getByRole("status")).toHaveText("2 of 2 files viewed");
 
   // Both rows are marked viewed, so both diffs start folded; open the one to comment on.
   await again.getByText("src/a.ts", { exact: true }).click();
@@ -340,9 +340,9 @@ test("a viewed mark removed here is removed on GitHub too", async ({ page }) => 
   service.ghEdit(1, { viewed: ["src/a.ts", "src/b.ts"] });
   const article = await openPull(page, "First layer");
   await article.getByRole("tab", { name: /^Files changed/ }).click();
-  await expect(article.getByRole("status")).toHaveText("Viewed 2 of 2");
+  await expect(article.getByRole("status")).toHaveText("2 of 2 files viewed");
   await article.getByRole("checkbox", { name: "Viewed src/a.ts" }).click();
-  await expect(article.getByRole("status")).toHaveText("Viewed 1 of 2");
+  await expect(article.getByRole("status")).toHaveText("1 of 2 files viewed");
   await expect.poll(() => service.ghPull(1).viewed).toEqual(["src/b.ts"]);
 });
 
@@ -369,7 +369,7 @@ test("the code tab shows one commit at a time, then every change again", async (
   await expect(article.getByText("src/a.ts")).toBeHidden();
   await expect(article.getByRole("button", { name: /^Comment on line/ })).toHaveCount(0);
   await article.getByRole("combobox", { name: "Revision" }).selectOption({ label: "All changes" });
-  await expect(article.getByRole("status")).toHaveText(/^Viewed \d of 2$/);
+  await expect(article.getByRole("status")).toHaveText(/^\d of 2 files viewed$/);
 });
 
 test("the actions menu changes draft state, updates the branch and allows maintainer edits", async ({ page }) => {

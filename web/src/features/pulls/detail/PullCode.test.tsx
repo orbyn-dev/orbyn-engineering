@@ -1,9 +1,10 @@
+import { PullHost } from "./pullHost";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiFailure } from "../../../api/client";
 import { pullsApi } from "../../../api/pulls";
-import type { PullFile } from "../../../api/types";
+import type { PullFile, PullRequestDetail } from "../../../api/types";
 import { useAsync } from "../../../lib/useAsync";
 import { fileTabId, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
@@ -488,4 +489,39 @@ describe("eng2-pr-detail", () => {
     expect(screen.queryByText("All files viewed")).toBeNull();
     expect(await screen.findByRole("button", { name: "Start review" })).toBeVisible();
   });
+});
+
+const inlineReview = (head: string) => (
+  <PullHost.Provider value={{ forge: "azure", capabilities: ["review"], head_sha: head,
+    pull: { number: 7, url: "https://dev.azure.com/acme/tools/_git/app/pullrequest/7" } } as PullRequestDetail}>
+    <Shared load={async () => files()} />
+  </PullHost.Provider>
+);
+
+async function draftComment() {
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Comment on line 1 of auth/login.ts" }));
+  await user.type(screen.getByRole("textbox", { name: "Comment for line 1" }), "Needs a guard.");
+  await user.click(screen.getByRole("button", { name: "Add to review" }));
+}
+
+it("does not submit inline drafts against a newer commit after refresh", async () => {
+  const view = render(inlineReview("old"));
+  await draftComment();
+  view.rerender(inlineReview("new"));
+  expect(screen.getByText(/Review the latest changes/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Submit comments" })).toBeNull();
+  expect(pullsApi.review).not.toHaveBeenCalled();
+});
+
+it("pins the displayed commit and blocks replay after a partially delivered review", async () => {
+  vi.mocked(pullsApi.review).mockRejectedValue(new ApiFailure("review_incomplete", "Check the discussion.", 409));
+  render(inlineReview("original"));
+  await draftComment();
+  fireEvent.click(screen.getByRole("button", { name: "Submit comments" }));
+  expect(await screen.findByText(/Some comments may already be on the host/)).toBeVisible();
+  expect(pullsApi.review).toHaveBeenCalledWith("p", 7, "comment", "", [expect.objectContaining({ line: 1 })], undefined, "original");
+  expect(screen.getByRole("link", { name: "Open in Azure DevOps" })).toHaveAttribute("href", "https://dev.azure.com/acme/tools/_git/app/pullrequest/7");
+  expect(screen.queryByRole("button", { name: "Submit comments" })).toBeNull();
+  expect(screen.getByText(/Needs a guard/)).toBeVisible();
 });

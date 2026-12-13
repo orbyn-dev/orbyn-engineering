@@ -441,6 +441,9 @@ async fn publishing_through_a_host_turned_off_is_refused() {
     )
     .unwrap();
     let request = PublishProject {
+        host_url: None,
+        project: None,
+        owner: None,
         name: Some("app".into()),
         private: true,
         forge: None,

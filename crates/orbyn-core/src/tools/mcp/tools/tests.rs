@@ -1351,6 +1351,10 @@ async fn a_pull_detail_cleans_and_cuts_the_body_and_keeps_no_raw_blobs() {
 fn pull_checks_drop_the_forges_description() {
     let checks = vec![
         PullCheck {
+            blocking: None,
+            action_selector: None,
+            can_view_log: None,
+            can_rerun: None,
             name: "ci".into(),
             state: "pass".into(),
             workflow: Some("build".into()),
@@ -1358,6 +1362,10 @@ fn pull_checks_drop_the_forges_description() {
             description: Some("forge-only text".into()),
         },
         PullCheck {
+            blocking: Some(false),
+            action_selector: Some("forgejo-job-opaque".into()),
+            can_view_log: Some(true),
+            can_rerun: Some(false),
             name: "lint".into(),
             state: "fail".into(),
             workflow: None,
@@ -1379,6 +1387,10 @@ fn pull_checks_drop_the_forges_description() {
                 },
                 {
                     "name": "lint",
+                    "blocking": false,
+                    "action_selector": "forgejo-job-opaque",
+                    "can_view_log": true,
+                    "can_rerun": false,
                     "state": "fail",
                     "workflow": null,
                     "url": null,
@@ -1503,6 +1515,7 @@ async fn tools_list_names_the_two_pull_review_merge_tools_with_effect() {
         &[
             ("number", "number"),
             ("event", "string"),
+            ("head_sha", "string"),
             ("body", "string"),
         ]
     );
@@ -1571,6 +1584,8 @@ async fn tools_list_names_the_ci_tools_with_only_the_rerun_gated() {
         .iter()
         .find(|tool| tool.name == "orbyn_pull_request_ci_rerun")
         .unwrap();
+    assert!(logs.description.contains("action_selector"));
+    assert!(rerun.description.contains("action_selector"));
     assert!(
         rerun.description.contains("failed jobs"),
         "{}",

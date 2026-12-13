@@ -24,6 +24,9 @@ import type {
   UpdatePull,
   Thread,
 } from "./types";
+import type { SubmitReview } from "../generated/SubmitReview";
+import type { AddPullComment } from "../generated/AddPullComment";
+import type { Wired } from "./types";
 import type { PullRevision } from "../generated/PullRevision";
 import type { BranchAction } from "../generated/BranchAction";
 import type { BranchDetail } from "../generated/BranchDetail";
@@ -75,8 +78,9 @@ export const pullsApi = {
     request<GitActionResult>("POST", `/api/projects/${q(projectId)}/branches/action`, body, signal),
   detail: (projectId: string, number: number, signal?: AbortSignal, options?: RequestOptions, force = false, repoId?: string) =>
     request<PullRequestDetail>("GET", withQuery(base(projectId, number), repoId, ...(force ? ["refresh=1"] : [])), undefined, signal, options),
-  checks: (projectId: string, number: number, signal?: AbortSignal, repoId?: string, force = false) =>
-    request<PullCheck[]>("GET", withQuery(`${base(projectId, number)}/checks`, repoId, ...(force ? ["refresh=1"] : [])), undefined, signal),
+  checks: (projectId: string, number: number, signal?: AbortSignal, repoId?: string, force = false, expectedHead?: string) =>
+    request<PullCheck[]>("GET", withQuery(`${base(projectId, number)}/checks`, repoId,
+      ...(force ? ["refresh=1"] : []), ...(expectedHead ? [`expected_head=${q(expectedHead)}`] : [])), undefined, signal),
   checkLog: (projectId: string, number: number, check: string, signal?: AbortSignal, repoId?: string) =>
     request<PullCheckLog>("GET", withQuery(`${base(projectId, number)}/checks/log`, repoId, `check=${q(check)}`), undefined, signal),
   timeline: (projectId: string, number: number, signal?: AbortSignal, repoId?: string) =>
@@ -95,16 +99,16 @@ export const pullsApi = {
     request<PullFile[]>("GET", withQuery(`/api/projects/${q(projectId)}/commits/${q(sha)}/files`, repoId), undefined, signal),
   conversation: (projectId: string, number: number, signal?: AbortSignal, repoId?: string) =>
     request<PullConversation>("GET", withQuery(`${base(projectId, number)}/comments`, repoId), undefined, signal),
-  comment: (projectId: string, number: number, body: string, replyTo?: string, repoId?: string) =>
-    request<void>("POST", withQuery(`${base(projectId, number)}/comments`, repoId), { body, ...(replyTo ? { reply_to: replyTo } : {}) }),
+  comment: (projectId: string, number: number, body: string, replyTo?: string, repoId?: string, expectedHead?: string) =>
+    request<void>("POST", withQuery(`${base(projectId, number)}/comments`, repoId), { body, ...(replyTo ? { reply_to: replyTo } : {}), ...(expectedHead ? { expected_head: expectedHead } : {}) } satisfies Wired<AddPullComment>),
   editComment: (projectId: string, number: number, comment: string, kind: string, body: string, repoId?: string) =>
     request<void>("PATCH", withQuery(`${base(projectId, number)}/comments/${q(comment)}`, repoId), { kind, body }),
   react: (projectId: string, number: number, comment: string, kind: string, content: string, repoId?: string) =>
     request<void>("POST", withQuery(`${base(projectId, number)}/comments/${q(comment)}/react`, repoId), { kind, content }),
   resolve: (projectId: string, number: number, thread: string, resolved: boolean, repoId?: string) =>
     request<void>("POST", withQuery(`${base(projectId, number)}/threads/${q(thread)}/resolve`, repoId), { resolved }),
-  review: (projectId: string, number: number, event: string, body: string, comments: ReviewLineComment[] = [], repoId?: string) =>
-    request<void>("POST", withQuery(`${base(projectId, number)}/review`, repoId), { event, body, comments }),
+  review: (projectId: string, number: number, event: string, body: string, comments: ReviewLineComment[] = [], repoId?: string, expectedHead?: string) =>
+    request<void>("POST", withQuery(`${base(projectId, number)}/review`, repoId), { event, body, comments, ...(expectedHead ? { expected_head: expectedHead } : {}) } satisfies Wired<SubmitReview>),
   update: (projectId: string, number: number, change: UpdatePull, repoId?: string) =>
     request<void>("PATCH", withQuery(base(projectId, number), repoId), change),
   /** The account setting Remove agent credits on merge as it applies to the project; null where the service does not say. */
@@ -208,13 +212,13 @@ export const pullsApi = {
  * number belongs to one repository, so a page about a second repository's pull request reads and writes through
  * this. With no repository it is `pullsApi` itself, so a project's own repository sends exactly what it always did.
  */
-export const pullsIn = (repoId?: string): typeof pullsApi => {
-  if (!repoId) return pullsApi;
+export const pullsIn = (repoId?: string, expectedHead?: string): typeof pullsApi => {
+  if (!repoId && !expectedHead) return pullsApi;
   const a = pullsApi;
   return {
     ...a,
     detail: (project, number, signal, options, force) => a.detail(project, number, signal, options, force, repoId),
-    checks: (project, number, signal, _repo, force) => a.checks(project, number, signal, repoId, force),
+    checks: (project, number, signal, _repo, ...options) => a.checks(project, number, signal, repoId, ...options),
     checkLog: (project, number, check, signal) => a.checkLog(project, number, check, signal, repoId),
     timeline: (project, number, signal) => a.timeline(project, number, signal, repoId),
     files: (project, number, signal, _repo, force) => a.files(project, number, signal, repoId, force),
@@ -223,11 +227,11 @@ export const pullsIn = (repoId?: string): typeof pullsApi => {
     revisions: (project, number, signal) => a.revisions(project, number, signal, repoId),
     commitFiles: (project, sha, signal) => a.commitFiles(project, sha, signal, repoId),
     conversation: (project, number, signal) => a.conversation(project, number, signal, repoId),
-    comment: (project, number, body, replyTo) => a.comment(project, number, body, replyTo, repoId),
+    comment: (project, number, body, replyTo) => a.comment(project, number, body, replyTo, repoId, expectedHead),
     editComment: (project, number, comment, kind, body) => a.editComment(project, number, comment, kind, body, repoId),
     react: (project, number, comment, kind, content) => a.react(project, number, comment, kind, content, repoId),
     resolve: (project, number, thread, resolved) => a.resolve(project, number, thread, resolved, repoId),
-    review: (project, number, event, body, comments) => a.review(project, number, event, body, comments, repoId),
+    review: (project, number, event, body, comments) => a.review(project, number, event, body, comments, repoId, expectedHead),
     update: (project, number, change) => a.update(project, number, change, repoId),
     merge: (project, number, options) => a.merge(project, number, options, repoId),
     action: (project, number, action) => a.action(project, number, action, repoId),

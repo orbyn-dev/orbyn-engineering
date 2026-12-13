@@ -69,15 +69,22 @@ impl Core {
         let forge = match request.forge.as_deref() {
             None | Some("github") => Forge::GitHub,
             Some("gitlab") => Forge::GitLab,
+            Some("azure") => Forge::Azure,
+            Some("forgejo") => Forge::Forgejo,
             Some(_) => {
                 return Err(CoreError::Unsupported(
-                    "Only GitHub and GitLab can publish from Orbyn.".into(),
+                    "Choose GitHub, GitLab, Azure DevOps or Forgejo to publish.".into(),
                 ));
             }
         };
         self.ensure_host_enabled(forge)?;
         self.scm_audit(actor, "git.publish", name, None)?;
-        forge::publish(forge, cwd, name, request.private).await
+        match forge {
+            Forge::Azure | Forge::Forgejo => {
+                forge::publish::create_and_push(forge, cwd, name, request).await
+            }
+            _ => forge::publish(forge, cwd, name, request.private).await,
+        }
     }
 
     /// Every forge and what its CLI says about itself. The last answer is served at once

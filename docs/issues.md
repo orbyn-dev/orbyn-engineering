@@ -21,6 +21,13 @@ the last section. The Rust types live in `orbyn-contracts` and generate the web 
 | `forgejo` | the REST API | token in the OS keychain | stored with the connection, no default |
 | `linear` | the GraphQL API | token in the OS keychain | `https://api.linear.app`, fixed |
 
+Azure DevOps and Forgejo issue connections are separate from Source Control.
+Connecting a tracker leaves the forge CLI login unchanged. Pull requests and
+publishing use `az` with the Azure DevOps extension or `gt` 2 or later for
+Forgejo. Legacy `tea` supports basic Forgejo pull request operations only.
+Check the CLI account and target instance separately when a tracker works but
+a pull request or publish action fails.
+
 - A token goes through `orbyn_core::credentials` (an allowlist entry per tracker: `gitlab`, `azure_devops`,
   `forgejo`, `linear`), never plaintext, never logged, never sent anywhere but the connection's host, and
   never returned by any route. No OAuth.

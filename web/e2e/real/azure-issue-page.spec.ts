@@ -416,7 +416,7 @@ test("New issue creates one work item with a label and an assignee, and opens it
   expect(azure.bodies.slice(bodiesFrom).filter((sent) => sent.method === "POST").map((sent) => sent.body)).toEqual([
     [
       { op: "add", path: "/fields/System.Title", value: title },
-      { op: "add", path: "/fields/System.Description", value: "Steps: sleep the machine.<br>Then wake it." },
+      { op: "add", path: "/fields/System.Description", value: "Steps: sleep the machine.<br>Then wake it.<br><br>Co-authored with [Orbyn Engineering](https://orbyn.dev/) (@OrbynEngineering)" },
       { op: "add", path: "/fields/System.Tags", value: "ui" },
       { op: "add", path: "/fields/System.AssignedTo", value: ANN },
     ],
