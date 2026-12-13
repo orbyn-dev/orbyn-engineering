@@ -189,22 +189,37 @@ fn a_not_found_engine_keeps_saying_only_that_even_with_a_leftover_issue() {
 }
 
 #[test]
+fn deepseek_is_a_found_openable_engine_with_its_own_note() {
+    let found = list(&[status("deepseek", "DeepSeek", "acp", true, None)], &[]);
+    let deepseek = row(&found, "deepseek");
+    assert_eq!(deepseek.group, ProviderGroup::Found);
+    assert_eq!(deepseek.labels, [ProviderLabel::NotVerified]);
+    assert_eq!(
+        deepseek.note.as_deref(),
+        Some("Starts over ACP via dsh. Preview.")
+    );
+    assert!(deepseek.registered);
+    assert!(deepseek.openable);
+}
+
+#[test]
 fn the_other_unverified_engines_read_as_their_program() {
     let found = list(
         &[
             status("kimi", "Kimi Code", "acp", true, None),
-            status("deepseek", "DeepSeek", "acp", false, None),
+            status("droid", "Factory Droid", "acp", false, None),
         ],
         &[],
     );
     assert_eq!(row(&found, "kimi").group, ProviderGroup::More);
     assert_eq!(row(&found, "kimi").note.as_deref(), Some("kimi"));
-    let deepseek = row(&found, "deepseek");
+    let droid = row(&found, "droid");
+    assert_eq!(droid.group, ProviderGroup::More);
     assert_eq!(
-        deepseek.labels,
+        droid.labels,
         [ProviderLabel::Unmanaged, ProviderLabel::NotVerified]
     );
-    assert_eq!(deepseek.note.as_deref(), Some("dsh"));
+    assert_eq!(droid.note.as_deref(), Some("droid"));
 }
 
 #[test]
@@ -225,6 +240,7 @@ fn all_registered_engines_are_openable_including_named_instances() {
             status("fx", "fx", "acp", true, None),
             status("antigravity", "Antigravity", "acp", true, None),
             status("grok", "Grok", "acp", true, None),
+            status("deepseek", "DeepSeek", "acp", true, None),
             status("kimi", "Kimi Code", "acp", true, None),
             instance,
             other_instance,
@@ -246,6 +262,7 @@ fn all_registered_engines_are_openable_including_named_instances() {
         "fx",
         "antigravity",
         "grok",
+        "deepseek",
         "kimi",
         "my-open",
         "my-kimi",
@@ -256,6 +273,7 @@ fn all_registered_engines_are_openable_including_named_instances() {
     assert_eq!(row(&found, "kiro").group, ProviderGroup::Found);
     assert_eq!(row(&found, "antigravity").group, ProviderGroup::Found);
     assert_eq!(row(&found, "grok").group, ProviderGroup::Found);
+    assert_eq!(row(&found, "deepseek").group, ProviderGroup::Found);
 }
 
 #[test]

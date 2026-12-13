@@ -8,6 +8,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { wireWrites } from "../../../wire.test-support";
 import { AcpRegistryView } from "./AcpRegistry";
+import { ProviderDetail } from "./ProviderDetail";
 import { ProviderTable } from "./ProviderTable";
 import { HistoryImportView } from "./ProviderViews";
 
@@ -184,6 +185,7 @@ it("renders canonical 16px ProviderLogo marks in the Providers table for every b
     ["ollama", "Ollama", "ollama"],
     ["aider", "Aider", "aider"],
     ["kimi", "Kimi", "kimi"],
+    ["deepseek", "DeepSeek", "deepseek"],
     ["mystery-acp", "Mystery ACP", "custom"],
   ];
   render(
@@ -204,4 +206,85 @@ it("renders canonical 16px ProviderLogo marks in the Providers table for every b
     expect(logo).toHaveAttribute("width", "16");
     expect(logo).toHaveAttribute("height", "16");
   }
+  const deepseekRow = within(table).getByText("DeepSeek", { selector: ".name" }).closest("[role=row]") as HTMLElement;
+  expect(within(deepseekRow).getByText("Preview", { selector: ".prov-preview-pill" })).toBeVisible();
+});
+
+it("shows DeepSeek Preview pill, install hint when uninstalled, and zero-key ProviderDetail without KeyStorageRow", async () => {
+  const uninstalledDeepSeek: EngineStatus = {
+    ...stubEngine("deepseek", "DeepSeek"),
+    tier: "acp",
+    installed: false,
+    path: null,
+    version: null,
+    auth: "not_applicable",
+    install_command: "npm i -g @deepseek-ai/dsh",
+  };
+  const emptyStore = { raw: [], instances: [], disabled: false, error: null, conflict: false, reload: () => undefined, save: async () => null };
+  const { unmount } = render(
+    <ProviderTable
+      engines={[uninstalledDeepSeek]}
+      store={emptyStore}
+      onOpen={() => undefined}
+      onEdit={() => undefined}
+    />,
+  );
+  const table = await screen.findByRole("table", { name: "Providers" });
+  const row = within(table).getByText("DeepSeek", { selector: ".name" }).closest("[role=row]") as HTMLElement;
+  expect(within(row).getByText("Preview", { selector: ".prov-preview-pill" })).toBeVisible();
+  expect(within(row).getByText("npm i -g @deepseek-ai/dsh")).toBeVisible();
+  unmount();
+
+  render(
+    <ProviderDetail
+      engine={uninstalledDeepSeek}
+      store={emptyStore}
+      onBack={() => undefined}
+      onEdit={() => undefined}
+    />,
+  );
+  expect(screen.getByRole("heading", { name: "DeepSeek" })).toBeVisible();
+  expect(screen.getByText("Preview", { selector: ".prov-preview-pill" })).toBeVisible();
+  expect(screen.getByText(/zero keys stored in Orbyn/i)).toBeVisible();
+  expect(screen.getByText("DSH_PERMISSION_MODE")).toBeVisible();
+  expect(screen.getByText("npm i -g @deepseek-ai/dsh")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Copy install command" })).toBeVisible();
+  expect(screen.queryByText(/API key/i)).toBeNull();
+  expect(screen.queryByText(/keychain/i)).toBeNull();
+});
+
+it("does not show @deepseek-ai/dsh install hint or zero-key DSH_PERMISSION_MODE on a custom non-deepseek engine named DeepSeek via Ollama", async () => {
+  const customEngine: EngineStatus = {
+    ...stubEngine("deepseek-ollama", "DeepSeek via Ollama"),
+    tier: "acp",
+    installed: false,
+    path: null,
+    version: null,
+    auth: "not_applicable",
+    install_command: null,
+  };
+  const emptyStore = { raw: [], instances: [], disabled: false, error: null, conflict: false, reload: () => undefined, save: async () => null };
+  const { unmount } = render(
+    <ProviderTable
+      engines={[customEngine]}
+      store={emptyStore}
+      onOpen={() => undefined}
+      onEdit={() => undefined}
+    />,
+  );
+  const table = await screen.findByRole("table", { name: "Providers" });
+  const row = within(table).getByText("DeepSeek via Ollama", { selector: ".name" }).closest("[role=row]") as HTMLElement;
+  expect(within(row).queryByText("npm i -g @deepseek-ai/dsh")).toBeNull();
+  unmount();
+
+  render(
+    <ProviderDetail
+      engine={customEngine}
+      store={emptyStore}
+      onBack={() => undefined}
+      onEdit={() => undefined}
+    />,
+  );
+  expect(screen.queryByText("DSH_PERMISSION_MODE")).toBeNull();
+  expect(screen.queryByText("npm i -g @deepseek-ai/dsh")).toBeNull();
 });

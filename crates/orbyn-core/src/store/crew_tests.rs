@@ -438,6 +438,8 @@ fn a_database_without_crew_tables_gets_them_in_30_to_39() {
             "crew_fixes",
             "crew_forge_corrections",
             "crew_forge_merges",
+            "crew_futures_experiments",
+            "crew_futures_settings",
             "crew_gates",
             "crew_goal_candidates",
             "crew_goals",

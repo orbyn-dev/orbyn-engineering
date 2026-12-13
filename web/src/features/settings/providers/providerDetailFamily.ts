@@ -12,6 +12,7 @@ export const SUPPORTED_PROVIDER_FAMILIES: readonly { id: string; name: string; d
   { id: "acp", name: "ACP", description: "Custom Agent Client Protocol command" },
   { id: "antigravity", name: "Antigravity", description: "Antigravity agent runtime" },
   { id: "grok", name: "Grok", description: "Grok CLI agent" },
+  { id: "deepseek", name: "DeepSeek", description: "DeepSeek Harness (dsh) over ACP · Preview" },
 ];
 
 const DETAIL_FAMILIES = new Set([
@@ -25,6 +26,7 @@ const DETAIL_FAMILIES = new Set([
   "fx",
   "antigravity",
   "grok",
+  "deepseek",
 ]);
 
 /** Detail pages exist for all supported provider families except custom ACP commands and unknown drivers. */

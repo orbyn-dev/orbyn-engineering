@@ -24,7 +24,7 @@ async fn goal_admission_requires_the_person_and_claims_each_ready_step_once() {
     let core = stub_core(&dir, Vec::new());
     let repo = dir.path().join("goal-repo");
     std::fs::create_dir(&repo).unwrap();
-    crate::testing::run_git(&repo, &["init", "-q"]);
+    crate::testing::run_git(&repo, &["init", "-q", "-b", "lead"]);
     crate::testing::run_git(
         &repo,
         &[
@@ -130,7 +130,12 @@ async fn goal_admission_requires_the_person_and_claims_each_ready_step_once() {
     core.store
         .record_planning_goal(&thread.id, &lead.scope.run_id, &pending)
         .unwrap();
+    assert_eq!(pending.baseline_branch.as_deref(), Some("lead"));
+    crate::testing::run_git(&repo, &["checkout", "-qb", "personal"]);
+    assert!(core.crew_delegate_tool(&lead, &plan()).await.is_err());
+    crate::testing::run_git(&repo, &["checkout", "-q", "lead"]);
     let response = core.crew_delegate_tool(&lead, &plan()).await.unwrap();
+    assert_eq!(response["goal"]["baseline_branch"], "lead");
     assert_eq!(response["goal"]["plan"]["delivery"], "patch");
     assert_eq!(response["goal"]["plan"]["objective"], "Correct CSV dates");
     let id = response["goal"]["id"].as_str().unwrap();
@@ -271,6 +276,7 @@ fn idle_recovery_draws_from_the_real_wake_budget() {
             task_id: "work".into(),
             status: "Done".into(),
             summary: Some("Finished".into()),
+            review_notice: None,
             error: None,
         },
         1,

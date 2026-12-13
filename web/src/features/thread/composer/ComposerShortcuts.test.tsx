@@ -104,6 +104,42 @@ describe("composer menu shortcuts (K41)", () => {
     expect(mock.threads.find((t) => t.id === "t-done")?.effort).toBe("medium");
   });
 
+  it("steps config:reasoning_effort via thread.options without mutating thread.effort", async () => {
+    const user = userEvent.setup();
+    const target = mock.threads.find((t) => t.id === "t-done")!;
+    target.engine = "deepseek";
+    target.model = "deepseek-reasoner";
+    target.effort = undefined;
+    target.options = {};
+    mock.setEngineModels("deepseek", [
+      {
+        id: "deepseek-reasoner",
+        label: "DeepSeek Reasoner",
+        description: null,
+        is_default: true,
+        custom: false,
+        options: [
+          {
+            id: "config:reasoning_effort",
+            label: "Reasoning effort",
+            values: [
+              { id: "low", label: "Low", default: false },
+              { id: "medium", label: "Medium", default: true },
+              { id: "high", label: "High", default: false },
+            ],
+          },
+        ],
+      },
+    ]);
+    await openThread("t-done");
+    expect(effortLabel()).toContain("Effort: Medium");
+    await chord(user, "y");
+    await waitFor(() => expect(effortLabel()).toContain("Effort: High"));
+    const updated = mock.threads.find((t) => t.id === "t-done");
+    expect(updated?.options?.["config:reasoning_effort"]).toBe("high");
+    expect(updated?.effort).toBeUndefined();
+  });
+
   it("composer.focus puts the caret in the composer", async () => {
     const box = await openThread("t-done");
     box.blur();

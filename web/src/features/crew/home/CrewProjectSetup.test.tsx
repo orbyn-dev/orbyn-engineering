@@ -147,7 +147,9 @@ describe("CrewProjectSetup", () => {
     expect(payload.max_parallel_bots).toBe(1);
     expect(payload.checks).toEqual(["server-only check"]);
     expect(payload.roster).toContainEqual(expect.objectContaining({ id: "custom-api", name: "Server API" }));
-    expect(payload.roster).toContainEqual(expect.objectContaining({ name: "Builder 2" }));
+    expect(payload.roster.filter((bot) => bot.role === "builder")).toHaveLength(1);
+    expect(payload.roster).toContainEqual(expect.objectContaining({ name: "QA", provider: "codex" }));
+    expect(payload.work_mode).toBe("parallel");
     read.mockRestore();
     put.mockRestore();
   });
@@ -198,19 +200,41 @@ describe("CrewProjectSetup", () => {
     await user.click(screen.getByRole("button", { name: "Remove cargo test" }));
     await user.click(screen.getByRole("button", { name: "Remove npm test" }));
     expect(screen.getByText("1 isolated Builder · Codex Reviewer configured")).toBeVisible();
-    expect(screen.getByText("Add 1 Builder and Codex QA for parallel goals.")).toBeVisible();
+    expect(screen.getByText("Add Codex QA for Crew goals.")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Add missing roles" }));
-    expect(screen.getByLabelText("Role name for Builder 2")).toHaveFocus();
-    expect(screen.getByText("Added Builder 2 and QA. Review the roles, then save team setup.")).toBeVisible();
+    expect(screen.getByLabelText("Role name for QA")).toHaveFocus();
+    expect(screen.getByText("Added QA. Review the roles, then save team setup.")).toBeVisible();
     expect(screen.getByLabelText("QA provider")).toHaveValue("Codex");
     expect(screen.getByLabelText("Isolated worktree for QA")).not.toBeChecked();
-    expect(screen.getByLabelText("Isolated worktree for Builder 2")).toBeChecked();
+    expect(screen.queryByLabelText("Role name for Builder 2")).toBeNull();
     expect(screen.queryByRole("button", { name: "Add missing roles" })).toBeNull();
     expect(screen.getByText(/Set Max parallel bots/)).toBeVisible();
     expect(screen.getByText("Add project checks in Workspace rules.")).toBeVisible();
     expect(useCrewProfiles.getState().getProjectProfile("p-app").roles).toHaveLength(4);
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(useCrewProfiles.getState().getProjectProfile("p-app").roles).toHaveLength(4);
+  });
+
+  it("describes temporary Builders only in Parallel and uses the actual shared cap", async () => {
+    const user = userEvent.setup();
+    render(<CrewProjectSetup projectId="p-app" />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save team setup" })).toBeEnabled());
+    const isolated = "Only configured bots run. Choose Parallel in Workspace rules for temporary Builders.";
+    expect(screen.getByText(isolated)).toBeVisible();
+    expect(screen.getByText("Parallel lets the lead add temporary Builders for independent tasks.")).toBeVisible();
+    expect(screen.getByText("Includes Builders, reviewers and other active bots.")).toBeVisible();
+    await user.click(screen.getByRole("radio", { name: "Parallel" }));
+    expect(screen.queryByText(isolated)).toBeNull();
+    expect(screen.getByText("The lead adds temporary Builders as needed, up to 3 bots total.")).toBeVisible();
+    await user.click(screen.getByLabelText("Decrease max parallel bots"));
+    expect(screen.getByText(/up to 2 bots total/)).toBeVisible();
+    await user.click(screen.getByLabelText("Decrease max parallel bots"));
+    expect(screen.queryByText(/The lead adds temporary Builders/)).toBeNull();
+    expect(screen.getByText("Set Max parallel bots to at least 2 to run Builders together.")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Add missing roles" }));
+    expect(screen.queryByLabelText("Role name for Builder 2")).toBeNull();
+    expect(screen.getByRole("radio", { name: "Parallel" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByLabelText("Decrease max parallel bots")).toBeDisabled();
   });
 
   it("retains disabled roles, preserves the draft on failure and saves verified changes on retry", async () => {
@@ -221,14 +245,14 @@ describe("CrewProjectSetup", () => {
     await user.click(screen.getByLabelText("Enable Builder"));
     await user.click(screen.getByRole("button", { name: "Add missing roles" }));
     expect(screen.getByLabelText("Enable Builder")).not.toBeChecked();
-    expect(screen.getByLabelText("Enable Builder 3")).toBeChecked();
+    expect(screen.getByLabelText("Enable Builder 2")).toBeChecked();
     expect(screen.getByLabelText("Reviewer provider")).toHaveValue("Claude SDK");
     expect(screen.getByLabelText("Reviewer 2 provider")).toHaveValue("Codex");
     expect(put).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Save team setup" }));
     await screen.findByRole("alert");
     expect(window.location.hash).toContain("/crew/setup");
-    expect(screen.getByLabelText("Enable Builder 3")).toBeChecked();
+    expect(screen.getByLabelText("Enable Builder 2")).toBeChecked();
     expect(useCrewProfiles.getState().getProjectProfile("p-app").roles).toHaveLength(4);
     await user.click(screen.getByRole("button", { name: "Save team setup" }));
     await waitFor(() => expect(window.location.hash).toBe("#/crew/team"));
@@ -236,7 +260,9 @@ describe("CrewProjectSetup", () => {
     const roster = put.mock.calls[1]![1].roster;
     expect(roster.find((bot) => bot.name === "Reviewer 2")).toMatchObject({ worktree_isolated: false, provider: "codex" });
     expect(new Set(roster.map((bot) => bot.id)).size).toBe(roster.length);
-    expect(useCrewProfiles.getState().getProjectProfile("p-app").roles).toHaveLength(8);
+    expect(roster.filter((bot) => bot.role === "builder" && bot.enabled)).toHaveLength(1);
+    expect(roster.find((bot) => bot.name === "Builder 2")).toMatchObject({ worktree_isolated: true });
+    expect(useCrewProfiles.getState().getProjectProfile("p-app").roles).toHaveLength(7);
     put.mockRestore();
   });
 

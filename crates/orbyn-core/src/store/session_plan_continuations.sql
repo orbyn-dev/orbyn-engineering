@@ -1,4 +1,4 @@
--- Migration 121. A deleted destination must not make a replay create another session.
+-- Migration 123. A deleted destination must not make a replay create another session.
 -- Keep only its opaque identifiers until the source revision itself is deleted.
 CREATE TABLE session_plan_continuations (
     source_thread_id TEXT NOT NULL,

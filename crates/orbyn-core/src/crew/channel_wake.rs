@@ -30,6 +30,8 @@ pub(crate) struct BotWakeOutcome {
     pub bot_name: String,
     pub task_id: String,
     pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_notice: Option<String>,
     pub summary: Option<String>,
     pub error: Option<String>,
 }
@@ -194,6 +196,10 @@ impl ChannelWakeCoordinator {
                     .outcomes
                     .iter()
                     .map(|outcome| BotWakeOutcome {
+                        review_notice: outcome
+                            .review_notice
+                            .as_deref()
+                            .map(|s| truncate_chars(&redact(s), MAX_WAKE_SUMMARY_CHARS)),
                         bot_id: outcome.bot_id.clone(),
                         bot_name: outcome.bot_name.clone(),
                         task_id: outcome.task_id.clone(),
@@ -686,6 +692,10 @@ pub(crate) fn format_wake_prompt(batch_run_id: &str, outcomes: &[BotWakeOutcome]
         body.push_str(&format!(
             "\n- {bot_name} (`@{bot_id}`, `{task_id}`, status={status}):\n"
         ));
+        if let Some(notice) = outcome.review_notice.as_deref() {
+            let safe = sanitize_data(notice, MAX_WAKE_SUMMARY_CHARS);
+            body.push_str(&format!("  Review: {safe}\n"));
+        }
         if let Some(err) = outcome.error.as_deref().filter(|s| !s.trim().is_empty()) {
             let safe = sanitize_data(err, MAX_WAKE_SUMMARY_CHARS);
             body.push_str(&format!("  Error: {safe}\n"));
@@ -711,6 +721,7 @@ mod tests {
 
     fn outcome(bot: &str, task: &str, status: &str, summary: Option<&str>) -> BotWakeOutcome {
         BotWakeOutcome {
+            review_notice: None,
             bot_id: bot.to_owned(),
             bot_name: bot.to_owned(),
             task_id: task.to_owned(),
@@ -866,6 +877,7 @@ mod tests {
         coord.register_delegation("th-1", "run-p1", "t-sec");
         coord.on_parent_run_ended("th-1", "run-p1", RunState::Completed, 2);
         let hostile = BotWakeOutcome {
+            review_notice: None,
             bot_id: "review".into(),
             bot_name: "Reviewer".into(),
             task_id: "t-sec".into(),
@@ -1000,6 +1012,7 @@ mod tests {
         coord.on_bot_settled(
             "th-1",
             BotWakeOutcome {
+                review_notice: Some("Unverified. sk-ant-api03-abcdefghijklmnop123456".into()),
                 bot_id: "review".into(),
                 bot_name: "Reviewer".into(),
                 task_id: "t-a".into(),
@@ -1028,6 +1041,7 @@ mod tests {
         assert!(wake.contains("count=\"2\""));
         assert!(wake.contains("t-a") && wake.contains("t-b"));
         assert!(wake.contains("After restart."));
+        assert!(wake.contains("Review: Unverified."));
         assert!(!wake.contains("sk-ant-api03-abcdefghijklmnop123456"));
     }
 }

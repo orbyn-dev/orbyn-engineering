@@ -21,6 +21,7 @@ fn provider_service(family: &str) -> Option<&'static str> {
         "codex" => Some("https://api.openai.com/"),
         "cursor" => Some("https://api.cursor.com/"),
         "grok" => Some("https://api.x.ai/"),
+        "deepseek" => Some("https://api.deepseek.com/"),
         "antigravity" => Some("https://generativelanguage.googleapis.com/"),
         _ => None,
     }
@@ -199,6 +200,10 @@ mod tests {
         assert_eq!(provider_service("codex"), Some("https://api.openai.com/"));
         assert_eq!(provider_service("cursor"), Some("https://api.cursor.com/"));
         assert_eq!(provider_service("grok"), Some("https://api.x.ai/"));
+        assert_eq!(
+            provider_service("deepseek"),
+            Some("https://api.deepseek.com/")
+        );
         assert_eq!(
             provider_service("antigravity"),
             Some("https://generativelanguage.googleapis.com/")

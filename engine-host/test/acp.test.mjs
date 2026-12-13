@@ -117,7 +117,7 @@ test("hello names the family, the ACP protocol version and the requests it imple
   assert.equal(hello.family, "acp");
   assert.equal(hello.sdk.name, "agent-client-protocol");
   assert.equal(hello.sdk.version, String(ACP_PROTOCOL_VERSION));
-  assert.deepEqual(hello.capabilities, ["steer", "models"]);
+  assert.deepEqual(hello.capabilities, ["steer", "models", "listSessions"]);
   h.send({ id: 1, type: "init", protocol: 1 });
   await h.next((frame) => frame.id === 1);
   await open(h);

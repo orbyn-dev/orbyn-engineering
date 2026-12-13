@@ -12,6 +12,9 @@ pub fn offered(family: &str) -> Vec<PermissionMode> {
     match family {
         // OpenCode has no classifier of its own, so its Auto would be Supervised.
         "opencode" => vec![Supervised, AutoEdits, FullAccess],
+        // DeepSeek Harness `PermissionPresetService` maps `workspace-write` (`ask`) to Supervised/AutoEdits
+        // and `danger-full-access` (`never`) to FullAccess; Auto falls back to Supervised.
+        "deepseek" => vec![Supervised, AutoEdits, FullAccess],
         "fx" => vec![Supervised, Auto, FullAccess],
         "muse" => vec![Supervised, FullAccess],
         "pi" => vec![Supervised, AutoEdits, FullAccess],
@@ -50,6 +53,7 @@ mod tests {
         assert_eq!(offered("muse"), [Supervised, FullAccess]);
         assert_eq!(offered("pi"), [Supervised, AutoEdits, FullAccess]);
         assert_eq!(offered("opencode"), [Supervised, AutoEdits, FullAccess]);
+        assert_eq!(offered("deepseek"), [Supervised, AutoEdits, FullAccess]);
         assert_eq!(offered("antigravity"), [Supervised, AutoEdits, FullAccess]);
         assert_eq!(offered("grok"), PermissionMode::ALL);
         assert_eq!(offered("kiro"), [NoApprovals]);
@@ -63,6 +67,8 @@ mod tests {
         // Pi's stored Auto shows Supervised, not the nearer Auto-accept edits.
         assert_eq!(effective(&offered("pi"), Auto), Supervised);
         assert_eq!(effective(&offered("opencode"), Auto), Supervised);
+        assert_eq!(effective(&offered("deepseek"), Auto), Supervised);
+        assert_eq!(effective(&offered("deepseek"), FullAccess), FullAccess);
         assert_eq!(effective(&offered("antigravity"), Auto), Supervised);
         assert_eq!(effective(&offered("muse"), AutoEdits), Supervised);
         assert_eq!(effective(&offered("fx"), AutoEdits), Supervised);

@@ -104,3 +104,38 @@ fn pi_options_validate_launch_arguments() {
         assert!(super::pi(&spec, "pi", &bad).is_err(), "{bad:?}");
     }
 }
+
+#[test]
+fn deepseek_acp_options_emit_permission_mode_env_model_effort_and_mcp_servers() {
+    let known = crate::agents::engines::known::known_engine("deepseek").unwrap();
+    let mut custom = known.as_custom();
+    custom.target = std::env::current_exe()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let agent = crate::agents::driver::host::acp::HostAcpAgent::for_engine(&custom, Some(known));
+    let mut spec = run_spec();
+    spec.model = Some("deepseek-reasoner".into());
+    spec.effort = Some("xhigh".into());
+
+    for (mode, expected_env) in [
+        (PermissionMode::Supervised, "workspace-write"),
+        (PermissionMode::AutoEdits, "workspace-write"),
+        (PermissionMode::Auto, "workspace-write"),
+        (PermissionMode::FullAccess, "danger-full-access"),
+    ] {
+        spec.mode = mode;
+        let options = super::acp(&spec, &agent).unwrap();
+        assert_eq!(options["agent"]["id"], "deepseek");
+        assert_eq!(options["agent"]["args"], json!(["--profile", "acp"]));
+        assert_eq!(
+            options["agent"]["env"]["DSH_PERMISSION_MODE"], expected_env,
+            "{mode:?}"
+        );
+        assert_eq!(options["model"], "deepseek-reasoner");
+        assert_eq!(options["effort"], "xhigh");
+        let mcp = options["mcpServers"].as_array().unwrap();
+        assert_eq!(mcp.len(), 1);
+        assert_eq!(mcp[0]["name"], "orbyn_engineering");
+    }
+}

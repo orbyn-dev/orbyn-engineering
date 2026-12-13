@@ -821,16 +821,21 @@ A person chooses **Continue in new session** for an attached plan. The checkpoin
 | `POST /api/threads/{id}/session-plan/continue` | Person only. `ContinueSessionPlan` takes `plan_id` and `expected_revision`. Returns a `SessionPlanContinuation` containing the source thread, plan and revision, target thread and plan, and creation time. |
 | `GET /api/threads/{id}/session-plan/continuations` | Local. Lists inbound and outbound checkpoints newest first. Links include only identifiers and time, scoped to both endpoints in the same trusted project. |
 
-**Upgrade from the session preview.** Migration 119 belongs to Crew goals.
-The combined schema assigns 120 to plan revisions, 121 to Crew handoffs and
-122 to linked continuations. An earlier local preview used 119 through 121
-for those three plan tables. Recognize that layout inside the migration
-transaction and move its version markers together with installing Crew goals.
-Keep the existing plans, assignments, links and original application times.
-An upstream database with Crew goals already installed uses the regular
-migration path. Reopening an upgraded store must make no further changes.
+**Upgrade from the session preview.** Crew goals and Crew Futures retain
+their shipped migrations 119 and 120. Plan revisions, Crew handoffs and linked
+continuations use 121, 122 and 123. Local previews began that sequence at
+119 before goals shipped, or 120 after goals shipped. On open, the store
+checks the contiguous version ledger and the table and index definitions for
+each installed prefix. An unrecognized combination stops the upgrade.
 
-Migration 122 records one destination for each source thread and revision. An immediate transaction checks the saved revision, plan identity, engine, project and trust before inserting the new thread, revision 1 under a new plan ID, and the checkpoint together. A repeat returns the same link while the source remains current and eligible. A changed or detached source returns `409 session_plan_conflict`. Moving either endpoint revokes the link. Deleting the target consumes that checkpoint permanently, so a retry cannot recreate it. Deleting the source removes the link. Neither operation deletes the other session. Later edits and detachments are independent.
+Inside one immediate SQLite transaction, the store moves only the preview
+version markers, highest first, and installs the missing migrations. Existing
+rows and application times stay intact. A failure rolls back the entire
+119–123 window. Reopen with the same compatible build after correcting the
+failure. A completed upgrade makes no further ledger changes on reopen.
+An older build refuses a database newer than its supported version.
+
+Migration 123 records one destination for each source thread and revision. An immediate transaction checks the saved revision, plan identity, engine, project and trust before inserting the new thread, revision 1 under a new plan ID, and the checkpoint together. A repeat returns the same link while the source remains current and eligible. A changed or detached source returns `409 session_plan_conflict`. Moving either endpoint revokes the link. Deleting the target consumes that checkpoint permanently, so a retry cannot recreate it. Deleting the source removes the link. Neither operation deletes the other session. Later edits and detachments are independent.
 
 Only active root project sessions qualify. Scratch, archived, Crew worker, removed, untrusted and terminal-only sources are excluded. The engine must be registered and enabled. The new Supervised session opens in the project root using the source engine. It receives no worktree, branch, transcript, engine session, model options, profile, approvals, assignments or queued work. Creation starts no turn or setup script and leaves an active source run untouched. The creating client refreshes the project’s thread list. Opening a link rechecks its scope before navigation.
 
@@ -3097,7 +3102,11 @@ the Codex driver supplies the required checkout data. Background Crew keeps its 
 
 The lead sees the enabled implementation bot IDs and the project's configured
 coding limit. A bot has one queue, so concurrent coding needs distinct identities
-with separate worktrees and disjoint owned paths. This limit describes the roster.
+with separate worktrees and disjoint owned paths. In Parallel mode the
+lead may request `parallel: true` for independent assignments to the same
+enabled, isolated Builder. When that Builder is busy, Crew can allocate a
+thread-local identity with the same provider, model and effort. The project
+limit is a ceiling. Temporary identities never change the saved roster.
 The scheduler still decides which slots and leases are available. The lead assigns
 shared files and exclusive resources to one owner at a time. Tester (QA in setup)
 and Reviewer stay separate from implementation.
@@ -3110,6 +3119,14 @@ accept the rejected commit. The service records each accepted writer tip in
 `writer_head` with the result. Checks, review and completion require the combined
 candidate to contain every current recorded tip. Preserve commit ancestry when
 integrating these branches. Earlier attempts without receipts remain readable.
+
+When a scoped goal writer finishes with unstaged edits in its dedicated
+worktree, the service can commit verified changes under the active lease.
+This handoff supports up to 128 regular UTF-8 files of at most 1 MiB each.
+Deletions, staged changes and protected paths require a separate handoff.
+The goal lead can call `action=integrate` to combine accepted tips before
+verification. The service builds a candidate first and fast-forwards a clean
+parent checkout. Conflicts stop integration. This action has no remote effects.
 
 For a goal, the lead submits dependency steps through `crew_delegate` and assigns every ready
 step to an enabled specialist with a decision reason. A durable claim precedes queue admission.
@@ -3215,6 +3232,50 @@ advancing `Reviewing -> Verifying -> Idle` once an independent Reviewer approves
 and verification passes; `CoSDirect` settles to `Idle` when the parent run finishes
 with no live bots, and saving a `Ready` profile transitions waiting `SetupGate`
 threads out to `Routing`.
+
+**Team review evidence.** A substantial builder batch has its own review ID.
+The independent reviewer returns one JSON object with `reviewId`, `summary`
+and `verdict`. A verdict of `request_changes` sends the findings back.
+An `approve` verdict also names the full `commit` and the protocol `task`.
+The lead links that verification task with the exact brief input
+`team-review:<reviewId>`. The service resolves a read-only Test brief to the recorded builder
+checkout containing both the recorded completion commits and the current
+heads of all successful builders. Missing commits block verification.
+Retries keep their original baseline unless they move to another checkout.
+Divergent heads require integration first. The worker borrows that checkout without owning it and
+returns the candidate commit and pre-builder base. The comparison must have
+a nonempty tree delta. The core checks the lead, project, current review
+batch, clean checkouts, answer key, latest code gate and passing evidence
+for every required check at the reviewed commit.
+A missing reviewer, free-form response or completed tester turn supplies
+no approval. An unverified result conveys no merge authority.
+
+**Explore consequences.** In a local Team thread, a person may opt a trusted
+project into Futures. The service owns the opt-in, previews, runs, cancellation,
+decisions and deletion under `/api/crew/projects/{id}/futures`. Reads are local
+and writes require a person. The project starts disabled. Disabling cancels
+proposed and running work while preserving the local history. Migration 120
+adds a settings row and at most 100 experiment records per project. A person
+can delete a stopped record. Restart marks interrupted runs inconclusive.
+
+Each preview freezes a synthetic setting, operation, optional thread and
+declarative settings model, revision, budget and guidance inventory. A Git
+candidate needs a clean, stable checkout. A non-Git project can explore only
+the versioned synthetic model. The service rechecks the digest on start,
+completion and decision. A stale result requires a new preview. Retrying an
+identical decision is harmless. A conflicting final choice cannot overwrite
+the recorded rule. A deferral may be revisited.
+
+The local runner explores at most 16 histories of up to two actions each.
+It can also rehearse a policy lock on two frozen storage designs, combine
+selected behaviors or probe an offline restart. It uses fresh in-memory
+state, never executes target or skill code, and starts no provider. Its
+60-second replay limit and incomplete observations yield inconclusive
+results. The stored report describes a supplied model. It cannot certify
+the application or infer lost intent from old records. Skill selection
+reflects the active profile and available thread change records. A skill
+digest establishes content identity only. Copying a brief or recording a
+rule never dispatches work or grants permission.
 
 A run writes only inside its selected checkout. The gate denies a file change
 outside it before policy runs, comparing canonical absolute paths after resolving

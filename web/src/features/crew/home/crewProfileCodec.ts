@@ -155,6 +155,9 @@ const UI_TO_WIRE_PROVIDER: Record<string, string> = {
   opencode: "opencode",
   "gemini cli": "gemini",
   gemini: "gemini",
+  deepseek: "deepseek",
+  "deepseek harness": "deepseek",
+  dsh: "deepseek",
   cursor: "cursor",
   antigravity: "antigravity",
   kiro: "kiro",
@@ -167,6 +170,7 @@ const WIRE_TO_UI_PROVIDER: Record<string, string> = {
   codex: "Codex",
   opencode: "OpenCode",
   gemini: "Gemini CLI",
+  deepseek: "DeepSeek",
   cursor: "Cursor",
   antigravity: "Antigravity",
   kiro: "Kiro",
@@ -294,6 +298,7 @@ const FALLBACK_EFFORTS_BY_PROVIDER: Record<string, readonly CrewEffort[]> = {
   claude: ["Default", "Low", "Medium", "High", "Extra high", "Max"],
   codex: ["Default", "Low", "Medium", "High", "Extra high"],
   opencode: ["Default"],
+  deepseek: ["Default", "Low", "Medium", "High", "Extra high", "Max"],
 };
 
 export function isDefaultCrewModel(model?: string | null): boolean {
@@ -324,9 +329,13 @@ function resolveEffortOption(modelId: string | undefined, entry: EngineModels) {
   const matched = isDefaultCrewModel(trimmed)
     ? defaultModel(entry.models)
     : (entry.models.find((m) => m.id === trimmed) ?? null);
-  return matched
-    ? (effortOption(matched) ?? entry.options?.find((o) => o.id === "effort") ?? null)
-    : (entry.options?.find((o) => o.id === "effort") ?? null);
+  const fromModel = effortOption(matched);
+  if (fromModel) return fromModel;
+  return (
+    entry.options?.find((option) => option.id === "effort") ??
+    entry.options?.find((option) => option.id === "config:reasoning_effort") ??
+    null
+  );
 }
 
 export function effortOptionsForModel(

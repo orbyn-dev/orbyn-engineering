@@ -1029,6 +1029,11 @@
   overflow-wrap: anywhere;
 }
 
+/* Review notices have no action buttons. Keep the icon beside the text. */
+.crew-rbody > .crew-setup-banner .crew-setup-banner-copy {
+  flex: 1 1 0;
+}
+
 .crew-rlead p:first-child {
   margin-top: 0;
 }

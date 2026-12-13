@@ -8,12 +8,12 @@ use orbyn_contracts::{AgUiEvent, CrewGoal, ProjectCrewProfile, Thread};
 use serde_json::Value;
 
 use crate::app::Core;
-use crate::crew::channel_router::ReviewVerdict;
-use crate::crew::channel_runner::{ActiveChannelBotRun, parse_review_verdict};
+use crate::crew::channel_runner::ActiveChannelBotRun;
 use crate::crew::tool::invalid;
 use crate::error::{CoreError, Result};
 use crate::source_control::git::{git_hardened, git_hardened_capped, text};
 
+mod handoff;
 #[cfg(test)]
 mod tests;
 
@@ -149,12 +149,7 @@ impl GoalProof {
             return Err("Verification requires one unambiguous final verdict.");
         }
         if self.kind == "review" {
-            if verdict != "VERDICT: APPROVE"
-                || matches!(
-                    parse_review_verdict(Some(summary)),
-                    ReviewVerdict::RequestChanges
-                )
-            {
+            if verdict != "VERDICT: APPROVE" || requests_changes(summary) {
                 return Err("The reviewer did not approve this revision.");
             }
             if !self
@@ -182,6 +177,26 @@ impl GoalProof {
         }
         Ok(())
     }
+}
+
+// Goal reviews require an explicit verdict and observed inspection. Also
+// reject a contradictory request for changes elsewhere in the response.
+fn requests_changes(summary: &str) -> bool {
+    summary.lines().any(|line| {
+        let upper = line.trim().to_ascii_uppercase();
+        if upper.contains("NO CHANGES REQUESTED")
+            || upper.contains("NO REQUEST_CHANGES")
+            || upper.contains("0 CHANGES REQUESTED")
+            || upper.contains("WITHOUT REQUEST_CHANGES")
+        {
+            return false;
+        }
+        upper.contains("REQUEST_CHANGES")
+            || upper.contains("CHANGES_REQUESTED")
+            || upper.contains("VERDICT: REQUEST CHANGES")
+            || upper.contains("VERDICT: CHANGES REQUESTED")
+            || upper.contains("VERDICT: REJECT")
+    })
 }
 
 fn in_checkout(data: &Value, cwd: &str) -> bool {
@@ -265,6 +280,32 @@ fn matches_check(args: &str, check: &str, cwd: &str) -> bool {
         && (inner == format!("'{check}'") || inner == format!("\"{check}\""))
 }
 
+pub(super) async fn require_visible_index(root: &Path) -> Result<()> {
+    // A clean status can still be mid-merge or mid-rebase. Never bypass Git's
+    // normal sequencer by advancing the branch under such an operation.
+    let admin = text(&git_hardened(root, &["rev-parse", "--absolute-git-dir"]).await?);
+    for marker in [
+        "MERGE_HEAD",
+        "CHERRY_PICK_HEAD",
+        "REVERT_HEAD",
+        "rebase-apply",
+        "rebase-merge",
+        "sequencer",
+    ] {
+        if tokio::fs::try_exists(Path::new(&admin).join(marker)).await? {
+            return Err(CoreError::Invalid(
+                "Finish the current Git operation before proceeding with Crew work.".into(),
+            ));
+        }
+    }
+    if !crate::crew::index_flags::flagged(root).await?.is_empty() {
+        return Err(CoreError::Invalid(
+            "Inspect hidden Git index entries before proceeding with Crew work.".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub(super) async fn clean_head(cwd: &str) -> std::result::Result<String, &'static str> {
     let path = Path::new(cwd);
     let status = git_hardened_capped(
@@ -306,16 +347,12 @@ async fn ancestor(cwd: &str, base: &str, head: &str) -> bool {
             .is_ok()
 }
 
-/// A persisted writer branch can lag behind a later goal after the lead merged
-/// it. Update only this bot's unique linked checkout, never the lead or primary
-/// checkout. The hardened command disables hooks, filters and external helpers.
-async fn advance_writer(
+async fn dedicated_writer(
     parent: &str,
     worker: &str,
     branch: &str,
     base: &str,
-    baseline: &str,
-) -> Result<()> {
+) -> Result<std::path::PathBuf> {
     use crate::source_control::git::{checkout_root, worktree_records_hardened};
     let lead = checkout_root(Path::new(parent)).await?;
     let root = crate::util::canonicalize(Path::new(worker))?;
@@ -334,7 +371,26 @@ async fn advance_writer(
             && entry.revision == base
             && crate::util::canonicalize(&entry.path).is_ok_and(|path| path == root)
     }) && holders.next().is_none();
-    if !dedicated || clean_head(worker).await.as_deref() != Ok(base) {
+    if !dedicated {
+        return Err(CoreError::Invalid(
+            "Cannot confirm the dedicated writer checkout and branch.".into(),
+        ));
+    }
+    Ok(root)
+}
+
+/// A persisted writer branch can lag behind a later goal after the lead merged
+/// it. Update only this bot's unique linked checkout, never the lead or primary
+/// checkout. The hardened command disables hooks, filters and external helpers.
+async fn advance_writer(
+    parent: &str,
+    worker: &str,
+    branch: &str,
+    base: &str,
+    baseline: &str,
+) -> Result<()> {
+    let root = dedicated_writer(parent, worker, branch, base).await?;
+    if clean_head(worker).await.as_deref() != Ok(base) {
         return Err(CoreError::Invalid(
             "Cannot confirm the clean, dedicated writer checkout. Preserve it and inspect the branch before retrying.".into()
         ));
@@ -584,7 +640,12 @@ impl Core {
         {
             let branch = crate::crew::worktree::bot_worktree_purpose(&parent.id, &active.bot_id)
                 .map_err(CoreError::Invalid)?;
-            Some(writer_start(&parent.cwd, cwd, &goal, &branch).await?)
+            let base = writer_start(&parent.cwd, cwd, &goal, &branch).await?;
+            if selection.0 == "codex" && handoff::eligible(active, cwd) {
+                dedicated_writer(&parent.cwd, cwd, &branch, &base).await?;
+                handoff::require_clean_start(Path::new(cwd)).await?;
+            }
+            Some(base)
         } else {
             None
         };
@@ -626,6 +687,9 @@ impl Core {
         let instruction = match step.kind.as_str() {
             "check" => format!("Run each configured check separately and exactly as listed here: {}. End with VERDICT: PASS only when all passed, otherwise VERDICT: FAIL.", serde_json::json!(profile.checks)),
             "review" => format!("Run exactly git diff {}...HEAD from the worker checkout. Inspect the entire goal diff. Name any issues. End with VERDICT: APPROVE or VERDICT: REQUEST_CHANGES.",goal.baseline_head),
+            "work" if selection.0 == "codex" && writer_base.is_some() && handoff::eligible(active, cwd) => {
+                "Do not run git add or git commit. Leave only your assigned changes unstaged in this checkout. Run focused tests without leaving generated files (use python3 -B for Python). Report the test results. Orbyn will validate and commit your edits locally. End with RESULT: DONE only if the work and tests succeeded, otherwise RESULT: BLOCKED.".into()
+            }
             _ => "Report evidence and your local commit for integration. End with RESULT: DONE only if the work succeeded, otherwise RESULT: BLOCKED.".into(),
         };
         prompt.push_str(&format!(
@@ -684,6 +748,10 @@ impl Core {
             require_writer_history(&parent.cwd, &goal, head).await?;
             format!("Verified HEAD {head}\n{summary}")
         } else if let Some(base) = &proof.writer_base {
+            if handoff::eligible(active, &proof.cwd) {
+                handoff::commit_if_pending(self, active, child_thread_id, proof, base, summary)
+                    .await?;
+            }
             let receipt = writer_evidence(&proof.cwd, base, &active.owned_paths, summary).await?;
             if let Some(tip) = receipt.tip {
                 self.store.finish_crew_goal_writer(

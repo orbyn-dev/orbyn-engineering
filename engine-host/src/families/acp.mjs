@@ -307,10 +307,14 @@ function flattenSelectChoices(options) {
   });
 }
 
-function findModelConfigOption(configOptions) {
-  return Array.isArray(configOptions)
-    ? configOptions.find((option) => option?.category === "model" && option.type === "select" && typeof option.id === "string" && option.id.trim().length > 0)
-    : undefined;
+function findModelConfigOption(configOptions, hooks) {
+  if (!Array.isArray(configOptions)) return undefined;
+  const preferredId = text(hooks?.configIds?.model);
+  if (preferredId !== undefined) {
+    const byId = configOptions.find((option) => option?.id === preferredId && option.type === "select");
+    if (byId !== undefined) return byId;
+  }
+  return configOptions.find((option) => option?.category === "model" && option.type === "select" && typeof option.id === "string" && option.id.trim().length > 0);
 }
 
 function findProviderConfigOption(configOptions) {
@@ -336,12 +340,19 @@ function normalizeConfigOptions(options) {
 }
 
 /** Mistral Vibe 3.1 sends its reasoning level under `thinking`, which ACP never defined. */
-function findThoughtLevelConfigOption(configOptions) {
+function findThoughtLevelConfigOption(configOptions, hooks) {
   if (!Array.isArray(configOptions)) return undefined;
+  const preferredId = text(hooks?.configIds?.effort);
+  if (preferredId !== undefined) {
+    const byId = configOptions.find((option) => option?.id === preferredId && option.type === "select");
+    if (byId !== undefined) return byId;
+  }
   return (
     configOptions.find((option) => option?.category === "thought_level" && option.type === "select") ??
     configOptions.find((option) => option?.category === "reasoning" && option.type === "select") ??
-    configOptions.find((option) => option?.category === "thinking" && option.type === "select")
+    configOptions.find((option) => option?.category === "reasoning_effort" && option.type === "select") ??
+    configOptions.find((option) => option?.category === "thinking" && option.type === "select") ??
+    configOptions.find((option) => option?.id === "reasoning_effort" && option.type === "select")
   );
 }
 
@@ -370,12 +381,12 @@ export function acpModelCatalog(setup = {}, agentId = "default") {
   const hooks = acpAgentHooks(agentId);
   const configOptions = Array.isArray(setup.configOptions) ? setup.configOptions : [];
   const modelState = isRecord(setup.models) ? setup.models : null;
-  const modelOption = findModelConfigOption(configOptions);
+  const modelOption = findModelConfigOption(configOptions, hooks);
   const currentModelId = modelOption !== undefined ? text(modelOption.currentValue) : text(modelState?.currentModelId);
   const candidates = modelOption !== undefined
     ? flattenSelectChoices(modelOption.options).map((choice) => ({ id: choice.value, name: choice.name, description: choice.description, meta: choice._meta }))
     : (Array.isArray(modelState?.availableModels) ? modelState.availableModels : []).map((model) => ({ id: model?.modelId, name: model?.name, description: model?.description, meta: model?._meta }));
-  const effortOption = findThoughtLevelConfigOption(configOptions);
+  const effortOption = findThoughtLevelConfigOption(configOptions, hooks);
   const sessionEfforts = effortOption === undefined ? [] : flattenSelectChoices(effortOption.options).map((choice) => ({ id: choice.value, label: text(choice.name) ?? choice.value, ...(text(choice.description) ? { description: text(choice.description) } : {}) }));
   const sessionEffort = text(effortOption?.currentValue);
   const seen = new Set();
@@ -886,7 +897,7 @@ function acpMcpServers(session, servers, log) {
         ...(server.type === undefined && session.generation !== 2 ? {} : { type: "http" }),
         name: server.name,
         url: server.url,
-        ...(headers.length > 0 ? { headers } : {}),
+        headers,
       });
     } else if (kind === "acp") {
       if (capabilities.acp !== true || typeof server.serverId !== "string") {
@@ -902,8 +913,8 @@ function acpMcpServers(session, servers, log) {
         ...(server.type === undefined && session.generation !== 2 ? {} : { type: "stdio" }),
         name: server.name,
         command: server.command,
-        ...(args.length > 0 ? { args } : {}),
-        ...(env.length > 0 ? { env } : {}),
+        args,
+        env,
       });
     } else {
       log({ type: "mcpServerSkipped", name: server.name, transport: "unknown" });
@@ -979,7 +990,7 @@ export function acpFamily({
   return {
     name: "acp",
     sdk: { name: "agent-client-protocol", version: String(ACP_PROTOCOL_VERSION) },
-    capabilities: ["steer", "models"],
+    capabilities: ["steer", "models", "listSessions"],
     create(ctx) {
       const sessions = new Map();
       const pending = new Map(); // host requestId -> {session, kind, jsonrpcId, run, form, generation}
@@ -1243,10 +1254,21 @@ export function acpFamily({
         return modeId;
       };
 
+      const resolveEffortValue = (session, effort, availableValues) => {
+        if (availableValues.length === 0 || availableValues.includes(effort)) return effort;
+        const aliases = session.hooks.effortAliases?.[effort];
+        if (Array.isArray(aliases)) {
+          for (const alias of aliases) {
+            if (typeof alias === "string" && availableValues.includes(alias)) return alias;
+          }
+        }
+        return effort;
+      };
+
       const setModel = async (session, modelId) => {
         if (isSentinelModel(session, modelId)) return;
         if (isKiro(session)) {
-          const option = session.configOptions.find((candidate) => candidate.id === KIRO_MODEL_CONFIG_ID) ?? findModelConfigOption(session.configOptions);
+          const option = session.configOptions.find((candidate) => candidate.id === KIRO_MODEL_CONFIG_ID) ?? findModelConfigOption(session.configOptions, session.hooks);
           if (option?.type === "select" && option.currentValue === modelId) return;
           // Kiro writes the model even before it advertises the option and for unlisted ids; it
           // fails the next prompt on a model it cannot run (T3's applyKiroModel).
@@ -1267,7 +1289,7 @@ export function acpFamily({
             targetModel = model;
           }
         }
-        const option = findModelConfigOption(session.configOptions);
+        const option = findModelConfigOption(session.configOptions, session.hooks);
         if (option !== undefined) {
           const values = collectConfigOptionValues(option);
           const valueToWrite =
@@ -1304,9 +1326,10 @@ export function acpFamily({
           await setConfigOption(session, KIRO_EFFORT_CONFIG_ID, effort);
           return;
         }
-        const option = findThoughtLevelConfigOption(session.configOptions);
+        const option = findThoughtLevelConfigOption(session.configOptions, session.hooks);
         if (option === undefined) return;
-        await setConfigOption(session, option.id, effort);
+        const resolved = resolveEffortValue(session, effort, collectConfigOptionValues(option));
+        await setConfigOption(session, option.id, resolved);
       };
 
       const setMode = async (session, modeId) => {
@@ -1384,7 +1407,7 @@ export function acpFamily({
         if (typeof selection.effort === "string" && selection.effort.trim() !== "") {
           await setEffort(session, selection.effort.trim());
         } else if (applyDefaultEffort && typeof session.hooks.defaultEffort === "string" && session.hooks.defaultEffort.trim() !== "") {
-          const effortOption = findThoughtLevelConfigOption(session.configOptions);
+          const effortOption = findThoughtLevelConfigOption(session.configOptions, session.hooks);
           if (effortOption !== undefined) {
             const values = collectConfigOptionValues(effortOption);
             if (values.length === 0 || values.includes(session.hooks.defaultEffort)) {
@@ -1465,17 +1488,31 @@ export function acpFamily({
           else session.broken = true;
         });
 
-        const initialize = await session.connection.request(
-          "initialize",
-          {
-            protocolVersion: ACP_PROTOCOL_VERSION,
-            info: { name: "Orbyn", version: "1" },
-            capabilities: { elicitation: { form: {} } },
-            clientCapabilities: { elicitation: { form: {} } },
-            clientInfo: { name: "Orbyn", version: "1" },
-          },
-          { timeoutMs: startTimeoutMs },
-        );
+        let initialize;
+        try {
+          initialize = await session.connection.request(
+            "initialize",
+            {
+              protocolVersion: ACP_PROTOCOL_VERSION,
+              info: { name: "Orbyn", version: "1" },
+              capabilities: { elicitation: { form: {} } },
+              clientCapabilities: { elicitation: { form: {} } },
+              clientInfo: { name: "Orbyn", version: "1" },
+            },
+            { timeoutMs: startTimeoutMs },
+          );
+        } catch (cause) {
+          if (typeof cause?.code !== "number") throw cause;
+          initialize = await session.connection.request(
+            "initialize",
+            {
+              protocolVersion: 1,
+              clientInfo: { name: "Orbyn", version: "1" },
+              clientCapabilities: {},
+            },
+            { timeoutMs: startTimeoutMs },
+          );
+        }
         const normalized = normalizeInitialize(initialize);
         if (normalized.protocolVersion !== 1 && normalized.protocolVersion !== 2) {
           throw hostError("AcpProtocol", "The agent speaks a protocol this app does not know.", "unsupported");
@@ -1496,7 +1533,15 @@ export function acpFamily({
         };
         const setupCall = async () => {
           if (operand === "resume") {
-            return session.connection.request("session/load", { sessionId: request.engineSessionId, cwd, mcpServers }, { timeoutMs: requestTimeoutMs });
+            const method = session.caps?.loadSession === true ? "session/load" : "session/resume";
+            try {
+              return await session.connection.request(method, { sessionId: request.engineSessionId, cwd, mcpServers }, { timeoutMs: requestTimeoutMs });
+            } catch (cause) {
+              if (cause?.code === -32002) {
+                throw hostError("AcpSessionLost", cause.message || "Session not found.", "session_lost");
+              }
+              throw cause;
+            }
           }
           if (operand === "fork") {
             return session.connection.request("session/fork", { sessionId: request.engineSessionId, cwd, mcpServers }, { timeoutMs: requestTimeoutMs });
@@ -1563,7 +1608,7 @@ export function acpFamily({
           if (engineSessionId === undefined) throw hostError("AcpSession", "The agent returned no session id.", "engine");
           adoptSetup(result, engineSessionId);
         } else {
-          adoptSetup(result, request.engineSessionId);
+          adoptSetup(result, text(result?.sessionId) ?? request.engineSessionId);
         }
       };
 
@@ -1887,6 +1932,36 @@ export function acpFamily({
         return blocks;
       };
 
+      const makeSessionState = (id, request, agent, spawn) => ({
+        id,
+        cwd: spawn.cwd,
+        options: request.options ?? {},
+        agent,
+        hooks: acpAgentHooks(agent.id),
+        spawn,
+        child: undefined,
+        connection: undefined,
+        engineSessionId: undefined,
+        init: undefined,
+        caps: {},
+        generation: 1,
+        modelState: null,
+        configOptions: [],
+        configWaiters: new Map(),
+        availableCommands: null,
+        commandsWaiters: new Set(),
+        autopilotWrite: false,
+        modelEfforts: new Map(),
+        models: { models: [] },
+        modes: undefined,
+        run: null,
+        tools: new Map(),
+        stderrTail: "",
+        closing: false,
+        broken: false,
+        processGone: false,
+      });
+
       const open = async (request) => {
         if (sessions.has(request.sessionId)) throw hostError("SessionOpen", "this session is already open", "invalid_request");
         const operation = request.operation;
@@ -1898,39 +1973,11 @@ export function acpFamily({
           throw hostError("InvalidOpen", `${operation} needs engineSessionId.`, "invalid_request");
         }
         const spawn = spawnSession(request, agent);
-        const session = {
-          id: request.sessionId,
-          cwd: spawn.cwd,
-          options: request.options ?? {},
-          agent,
-          hooks: acpAgentHooks(agent.id),
-          spawn,
-          child: undefined,
-          connection: undefined,
-          engineSessionId: undefined,
-          init: undefined,
-          caps: {},
-          generation: 1,
-          modelState: null,
-          configOptions: [],
-          configWaiters: new Map(),
-          availableCommands: null,
-          commandsWaiters: new Set(),
-          autopilotWrite: false,
-          modelEfforts: new Map(),
-          models: { models: [] },
-          modes: undefined,
-          run: null,
-          tools: new Map(),
-          stderrTail: "",
-          closing: false,
-          broken: false,
-          processGone: false,
-        };
+        const session = makeSessionState(request.sessionId, request, agent, spawn);
         try {
           await startSession(request, session);
-          if (operation === "resume" && session.caps?.loadSession !== true) {
-            throw hostError("AcpResume", "The agent cannot load a saved session.", "unsupported");
+          if (operation === "resume" && session.caps?.loadSession !== true && !isRecord(session.caps?.sessionCapabilities?.resume)) {
+            throw hostError("AcpResume", "The agent cannot load or resume a saved session.", "unsupported");
           }
           if (operation === "fork" && session.caps?.sessionCapabilities?.fork == null) {
             throw hostError("AcpFork", "The agent cannot fork a session.", "unsupported");
@@ -2264,6 +2311,15 @@ export function acpFamily({
         return null;
       };
 
+      const teardownThrowaway = async (session) => {
+        session.closing = true;
+        if (session.engineSessionId !== undefined && session.caps?.sessionCapabilities?.close != null) {
+          await session.connection?.request("session/close", { sessionId: session.engineSessionId }, { timeoutMs: CLOSE_REQUEST_TIMEOUT_MS }).catch(() => {});
+        }
+        session.connection?.failAll(hostError("AcpClosed", "The session is closed.", "engine"));
+        await Promise.resolve(session.child?.close()).catch(() => {});
+      };
+
       const models = async (request) => {
         if (request.sessionId !== undefined) {
           const session = sessionOf(request.sessionId);
@@ -2272,34 +2328,7 @@ export function acpFamily({
         if (request.agent === undefined) throw hostError("InvalidModels", "models needs an agent or an open session.", "invalid_request");
         const agent = validateAgent(request.agent);
         const spawn = spawnSession({ cwd: request.cwd ?? process.cwd(), options: {}, confinement: request.confinement }, agent);
-        const session = {
-          id: `models-${request.id}`,
-          cwd: spawn.cwd,
-          options: {},
-          agent,
-          hooks: acpAgentHooks(agent.id),
-          spawn,
-          child: undefined,
-          connection: undefined,
-          engineSessionId: undefined,
-          init: undefined,
-          caps: {},
-          generation: 1,
-          modelState: null,
-          configOptions: [],
-          configWaiters: new Map(),
-          availableCommands: null,
-          commandsWaiters: new Set(),
-          autopilotWrite: false,
-          modelEfforts: new Map(),
-          modes: undefined,
-          run: null,
-          tools: new Map(),
-          stderrTail: "",
-          closing: false,
-          broken: false,
-          processGone: false,
-        };
+        const session = makeSessionState(`models-${request.id}`, {}, agent, spawn);
         try {
           await startSession(request, session);
           const sessionNewMeta = mergeSessionMeta(request.options?._meta, session.hooks.sessionMeta);
@@ -2318,12 +2347,45 @@ export function acpFamily({
         } catch (cause) {
           throw acpError(cause);
         } finally {
-          session.closing = true;
-          if (session.engineSessionId !== undefined && session.caps?.sessionCapabilities?.close != null) {
-            await session.connection?.request("session/close", { sessionId: session.engineSessionId }, { timeoutMs: CLOSE_REQUEST_TIMEOUT_MS }).catch(() => {});
-          }
-          session.connection?.failAll(hostError("AcpClosed", "The session is closed.", "engine"));
-          await Promise.resolve(session.child?.close()).catch(() => {});
+          await teardownThrowaway(session);
+        }
+      };
+
+      const listSessionsFor = async (session, request) => {
+        if (!isRecord(session.caps?.sessionCapabilities?.list)) {
+          throw hostError("AcpSessionList", "The agent cannot list saved sessions.", "unsupported");
+        }
+        const result = await session.connection.request(
+          "session/list",
+          {
+            cwd: request.cwd ?? session.spawn.cwd,
+            ...(typeof request.cursor === "string" && request.cursor.length > 0 ? { cursor: request.cursor } : {}),
+          },
+          { timeoutMs: requestTimeoutMs },
+        );
+        return {
+          sessions: Array.isArray(result?.sessions) ? result.sessions : [],
+          ...(typeof result?.nextCursor === "string" ? { nextCursor: result.nextCursor } : {}),
+        };
+      };
+
+      const listSessions = async (request) => {
+        if (request.sessionId !== undefined) {
+          return listSessionsFor(sessionOf(request.sessionId), request);
+        }
+        if (request.agent === undefined) {
+          throw hostError("InvalidListSessions", "listSessions needs an agent or an open session.", "invalid_request");
+        }
+        const agent = validateAgent(request.agent);
+        const spawn = spawnSession({ cwd: request.cwd ?? process.cwd(), options: {}, confinement: request.confinement }, agent);
+        const session = makeSessionState(`listSessions-${request.id}`, {}, agent, spawn);
+        try {
+          await startSession(request, session);
+          return await listSessionsFor(session, request);
+        } catch (cause) {
+          throw acpError(cause);
+        } finally {
+          await teardownThrowaway(session);
         }
       };
 
@@ -2344,6 +2406,8 @@ export function acpFamily({
               return closeSession(request);
             case "models":
               return models(request);
+            case "listSessions":
+              return listSessions(request);
             default:
               throw hostError("UnsupportedRequest", `unsupported request ${request.type}`, "unsupported");
           }

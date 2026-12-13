@@ -1,71 +1,112 @@
-//! Local Solo previews numbered their three migrations 119–121 before Crew goals
-//! shipped at 119. Only the ledger moves. The caller installs every missing migration
-//! through 122 in the same IMMEDIATE transaction as the ledger change.
+//! The Solo preview's plan sequence started at 119, then 120 after Crew goals.
+//! Goals and Futures now own 119 and 120. Move only recognized preview markers.
+//! The caller installs missing versions in this same IMMEDIATE transaction.
 use rusqlite::{Transaction, params};
 
 use super::{CoreError, Result};
 
-pub(super) const WINDOW: std::ops::RangeInclusive<i64> = 119..=122;
+pub(super) const WINDOW: std::ops::RangeInclusive<i64> = 119..=123;
 
-pub(super) fn align(tx: &Transaction<'_>) -> Result<()> {
-    let latest: i64 = tx.query_row(
-        "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
-        [],
-        |row| row.get(0),
-    )?;
-    if !(119..=121).contains(&latest) {
-        return Ok(());
-    }
-    let inconsistent =
-        || CoreError::Internal("Unrecognized session plan migration history.".into());
-    let recorded: i64 = tx.query_row(
-        "SELECT COUNT(*) FROM schema_migrations WHERE version >= 119",
-        [],
-        |row| row.get(0),
-    )?;
-    if recorded != latest - 118 {
-        return Err(inconsistent());
-    }
-    let goals: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = 'crew_goals')",
-        [],
-        |row| row.get(0),
-    )?;
-    // SQLite retains the originating checkout's line endings. Normalize only
-    // CRLF on both sides and require the original DDL, including indexes.
-    let plans = include_str!("session_plan_revisions.sql");
-    let steps = include_str!("crew_plan_steps.sql");
-    let links = include_str!("session_plan_continuations.sql");
-    let upstream = include_str!("crew_goals.sql");
-    let offset = i64::from(goals);
-    for (name, sql, expected) in [
-        ("crew_goals", upstream, goals),
-        ("crew_goals_by_thread", upstream, goals),
-        ("crew_goals_one_open", upstream, goals),
-        ("crew_goal_candidates", upstream, goals),
-        ("crew_goal_candidates_by_goal", upstream, goals),
-        ("session_plan_revisions", plans, latest >= 119 + offset),
-        ("crew_plan_steps", steps, latest >= 120 + offset),
-        ("crew_plan_steps_by_source", steps, latest >= 120 + offset),
-        ("session_plan_continuations", links, latest >= 121 + offset),
-    ] {
-        let (present, matches): (bool, bool) = tx.query_row(
-            "SELECT COUNT(*), COALESCE(MAX(instr(?2,
-                 replace(sql, char(13, 10), char(10)) || ';') > 0), 0)
-             FROM sqlite_schema WHERE name = ?1",
-            params![name, sql.replace("\r\n", "\n")],
+fn inconsistent() -> CoreError {
+    CoreError::Internal("Unrecognized session plan migration history.".into())
+}
+
+// A version owns its entire set of tables and named indexes, or none of them.
+// sqlite_schema retains internal comments and the originating checkout's line
+// endings. Normalize only CRLF and compare the complete stored CREATE statement.
+fn installed(tx: &Transaction<'_>, ddl: &str, names: &[&str]) -> Result<bool> {
+    let ddl = ddl.replace("\r\n", "\n");
+    let mut found = 0;
+    for name in names {
+        let (count, definition): (i64, Option<String>) = tx.query_row(
+            "SELECT COUNT(*), MAX(sql) FROM sqlite_schema WHERE name = ?1 COLLATE NOCASE",
+            [name],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
-        if present != expected || (present && !matches) {
+        if count == 0 {
+            continue;
+        }
+        let sql = definition.ok_or_else(inconsistent)?.replace("\r\n", "\n");
+        if count != 1 || !ddl.contains(&format!("{sql};")) {
             return Err(inconsistent());
         }
+        found += 1;
     }
-    if !goals {
-        for version in (119..=latest).rev() {
-            tx.execute(
-                "UPDATE schema_migrations SET version = version + 1 WHERE version = ?1",
-                [version],
+    if found != 0 && found != names.len() {
+        return Err(inconsistent());
+    }
+    Ok(found != 0)
+}
+
+pub(super) fn align(tx: &Transaction<'_>) -> Result<()> {
+    let (latest, recorded): (i64, i64) = tx.query_row(
+        "SELECT COALESCE(MAX(version), ?1 - 1), COUNT(*) FILTER (WHERE version <= ?2)
+         FROM schema_migrations WHERE version >= ?1",
+        params![WINDOW.start(), WINDOW.end()],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    if recorded != latest.min(*WINDOW.end()) - WINDOW.start() + 1 {
+        return Err(inconsistent());
+    }
+    // A later migration may legitimately change this DDL. Never align its ledger.
+    // Store::open independently refuses versions newer than the running binary.
+    if latest > *WINDOW.end() {
+        return Ok(());
+    }
+    let goals = installed(
+        tx,
+        include_str!("crew_goals.sql"),
+        &[
+            "crew_goals",
+            "crew_goals_by_thread",
+            "crew_goals_one_open",
+            "crew_goal_candidates",
+            "crew_goal_candidates_by_goal",
+        ],
+    )?;
+    let futures = installed(
+        tx,
+        include_str!("crew_futures.sql"),
+        &[
+            "crew_futures_settings",
+            "crew_futures_experiments",
+            "crew_futures_by_project",
+        ],
+    )?;
+    let plans = installed(
+        tx,
+        include_str!("session_plan_revisions.sql"),
+        &["session_plan_revisions"],
+    )?;
+    let steps = installed(
+        tx,
+        include_str!("crew_plan_steps.sql"),
+        &["crew_plan_steps", "crew_plan_steps_by_source"],
+    )?;
+    let links = installed(
+        tx,
+        include_str!("session_plan_continuations.sql"),
+        &["session_plan_continuations"],
+    )?;
+    // Only prefixes of [goals, futures] followed by prefixes of [plans, steps, links] existed.
+    let shipped = i64::from(goals) + i64::from(futures);
+    let preview = i64::from(plans) + i64::from(steps) + i64::from(links);
+    if (futures && !goals)
+        || (steps && !plans)
+        || (links && !steps)
+        || shipped + preview != recorded
+    {
+        return Err(inconsistent());
+    }
+    if shipped < 2 {
+        for version in (119 + shipped..=latest).rev() {
+            let changed = tx.execute(
+                "UPDATE schema_migrations SET version = ?2 WHERE version = ?1",
+                params![version, version + 2 - shipped],
             )?;
+            if changed != 1 {
+                return Err(inconsistent());
+            }
         }
     }
     Ok(())

@@ -16,7 +16,7 @@ export function CrewGoalSetup({
 }) {
   const enabled = draft.roles.filter((bot) => bot.enabled && bot.id.toLowerCase() !== "chief");
   const builders = enabled.filter((bot) => bot.role === "build" && bot.isolatedWorktree);
-  const needed = Math.max(0, 2 - builders.length);
+  const needsBuilder = builders.length === 0;
   const verifiers = [
     { role: "qa", name: "Codex QA" },
     { role: "review", name: "Codex Reviewer" },
@@ -26,14 +26,14 @@ export function CrewGoalSetup({
   );
   const missing = verifiers.filter((entry) => !configured.includes(entry));
   const additions = [
-    ...(needed ? [needed === 1 ? "1 Builder" : "2 Builders"] : []),
+    ...(needsBuilder ? ["1 Builder"] : []),
     ...missing.map(({ name }) => name),
   ];
   const codex = engines?.find((engine) => engine.id === "codex");
   const connected = codex?.installed && codex.auth === "logged_in"
     && !codex.problem && !codex.start_issue && codex.compatibility?.status !== "broken";
-  const template = builders[0] ?? enabled.find((bot) => bot.role === "build");
-  const unavailable = (missing.length > 0 || (needed > 0 && !template)) && !connected;
+  const template = enabled.find((bot) => bot.role === "build");
+  const unavailable = (missing.length > 0 || (needsBuilder && !template)) && !connected;
   const add = () => {
     const roles: CrewRoleConfig[] = [];
     const append = (role: "build" | "qa" | "review") => {
@@ -42,7 +42,7 @@ export function CrewGoalSetup({
         source?.provider ?? "Codex", source?.model ?? DEFAULT_CREW_MODEL, source?.effort ?? "Default");
       roles.push({ ...next, isolatedWorktree: role === "build" });
     };
-    for (let index = 0; index < needed; index++) append("build");
+    if (needsBuilder) append("build");
     for (const { role } of missing) append(role);
     onAdd(roles, `Added ${list.format(roles.map((role) => role.name))}. Review the roles, then save team setup.`);
   };
@@ -52,9 +52,15 @@ export function CrewGoalSetup({
       <div>
         {builders.length} isolated Builder{builders.length === 1 ? "" : "s"}
         {configured.length > 0 && ` · ${list.format(configured.map(({ name }) => name))} configured`}
-        {additions.length > 0 && <small>Add {list.format(additions)} for parallel goals.</small>}
+        {additions.length > 0 && <small>Add {list.format(additions)} for Crew goals.</small>}
         {unavailable && <small>{missing.length ? "Connect Codex to add QA and Reviewer." : "Connect Codex to add Builders."}</small>}
         {(!draft.checks.length || draft.checks.some((check) => !check.trim())) && <small>Add project checks in Workspace rules.</small>}
+        {draft.workMode === "isolated" && (
+          <small>Only configured bots run. Choose Parallel in Workspace rules for temporary Builders.</small>
+        )}
+        {draft.workMode === "parallel" && draft.maxParallelBots >= 2 && (
+          <small>The lead adds temporary Builders as needed, up to {draft.maxParallelBots} bots total.</small>
+        )}
         {draft.maxParallelBots < 2 && <small>Set Max parallel bots to at least 2 to run Builders together.</small>}
         <small role="status">{announcement}</small>
       </div>

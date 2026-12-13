@@ -145,7 +145,7 @@ export const SETTINGS: readonly SettingSearchItem[] = [
   { id: "connections-device-network", title: "Device network", section: "connections" },
   { id: "connections-orbyn-service", title: "Orbyn service", section: "connections" },
   { id: "connections-engine-hosts", title: "Engine hosts", section: "connections" },
-  { id: "connections-installed-providers", title: "Installed providers", section: "connections", keywords: "agents claude codex gemini cli" },
+  { id: "connections-installed-providers", title: "Installed providers", section: "connections", keywords: "agents claude codex gemini cli deepseek dsh" },
   ...THEME_TOKENS.map(([token, title]) => ({ id: `appearance-color-${token.replace(/^--/, "")}`, title, section: "appearance" as const })),
 ];
 

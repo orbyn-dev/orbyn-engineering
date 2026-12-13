@@ -694,4 +694,65 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     expect(within(table).getAllByRole("row").slice(1)).toHaveLength(4);
     expect(table).not.toHaveAttribute("data-has-removable");
   });
+
+  it("supports selecting DeepSeek as a Crew provider with its ProviderLogo and config:reasoning_effort options", async () => {
+    const user = userEvent.setup();
+    const deepseekCatalog: EngineModels = {
+      engine: "deepseek",
+      source: "engine",
+      fallback: false,
+      error: null,
+      checked_at: "2026-12-13T00:00:00Z",
+      models: [
+        {
+          id: "deepseek-reasoner",
+          label: "DeepSeek Reasoner",
+          description: null,
+          is_default: true,
+          custom: false,
+          options: [],
+        },
+      ],
+      options: [
+        {
+          id: "config:reasoning_effort",
+          label: "Reasoning effort",
+          values: [
+            { id: "low", label: "Low", default: false },
+            { id: "medium", label: "Medium", default: true },
+            { id: "high", label: "High", default: false },
+          ],
+        },
+      ],
+    };
+    mock.setEngineModels("deepseek", deepseekCatalog);
+    useModelStore.setState({
+      byEngine: { deepseek: deepseekCatalog },
+      loading: {},
+      errors: {},
+    });
+
+    render(<CrewSettingsPage />);
+
+    const table = screen.getByRole("table", { name: "Default team template" });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Provider for Researcher" }),
+      "DeepSeek",
+    );
+
+    expect(useCrewProfiles.getState().global.roles.find((r) => r.id === "research")).toMatchObject({
+      provider: "DeepSeek",
+      model: "deepseek-reasoner",
+    });
+    const logos = Array.from(table.querySelectorAll<SVGSVGElement>(".crew-model-combo svg.provider-logo"));
+    expect(logos[3]).toHaveAttribute("data-provider", "deepseek");
+
+    const researcherEffort = screen.getByRole("combobox", { name: "Effort for Researcher" });
+    expect(within(researcherEffort).getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Default",
+      "Low",
+      "Medium",
+      "High",
+    ]);
+  });
 });

@@ -666,17 +666,35 @@ async fn fifo_queue_and_max_parallel_bots_drain_sequentially_without_stranding()
         bot["state"] == "dormant" && bot["status_label"] == "Done" && bot["queue_depth"] == 0
     })
     .await;
-    wait_for_bot(&service, &thread, "reviewer", |bot| {
-        bot["state"] == "dormant" && bot["status_label"] == "Done" && bot["queue_depth"] == 0
+    // The fake reviewer returns prose. Its turn drains, but the batch remains unverified.
+    let reviewer = wait_for_bot(&service, &thread, "reviewer", |bot| {
+        bot["state"] == "dormant" && bot["status_label"] == "Failed" && bot["queue_depth"] == 0
     })
     .await;
+    assert!(reviewer["active_task_id"].is_null(), "{reviewer}");
+    assert!(reviewer["last_error"].is_null(), "{reviewer}");
+    assert!(
+        reviewer["last_summary"]
+            .as_str()
+            .is_some_and(|s| s.contains("unverified") && s.contains("structured review")),
+        "{reviewer}"
+    );
 
     let total_results = Cell::new(0usize);
+    let saw_review_warning = Cell::new(false);
     let all_text = RefCell::new(String::new());
     service
         .events_until(&thread, None, |event| {
             if event["event"]["type"] == "CUSTOM" && event["event"]["name"] == "crew.bot_result" {
                 total_results.set(total_results.get() + 1);
+                let result = &event["event"]["value"];
+                if result["botId"] == "reviewer" {
+                    assert_eq!(result["status"], "Failed", "{result}");
+                    assert_eq!(result["reviewRequired"], true, "{result}");
+                    assert_eq!(result["reviewWarning"], reviewer["last_summary"]);
+                    assert!(result["reviewDecision"].is_null(), "{result}");
+                    saw_review_warning.set(true);
+                }
             }
             if event["event"]["type"] == "TEXT_MESSAGE_CONTENT"
                 && !event["event"]["messageId"]
@@ -688,6 +706,7 @@ async fn fifo_queue_and_max_parallel_bots_drain_sequentially_without_stranding()
                 all_text.borrow_mut().push_str(delta);
             }
             total_results.get() >= 4
+                && saw_review_warning.get()
                 && all_text.borrow().contains("**Builder**")
                 && all_text.borrow().contains("**Reviewer**")
         })
@@ -2409,6 +2428,7 @@ async fn bot_effort_default_omits_override_and_extra_high_passes_xhigh() {
 
     // 3. On a stateless-override engine (claude/fable), switching from "low" to "default" on a
     //    reused worker thread omits `effort` from `engine.selection` completely.
+    // Use a researcher so the earlier builder batch does not request a review verdict.
     let (status, saved_fable_low) = put_json(
         &service,
         &format!("/api/crew/projects/{project}/profile"),
@@ -2419,7 +2439,7 @@ async fn bot_effort_default_omits_override_and_extra_high_passes_xhigh() {
             json!([{
                 "id": "fable_bot",
                 "name": "FableBot",
-                "role": "reviewer",
+                "role": "researcher",
                 "face_shape": "hex",
                 "face_color": "#4F8EF7",
                 "provider": "claude",
@@ -2463,7 +2483,7 @@ async fn bot_effort_default_omits_override_and_extra_high_passes_xhigh() {
             json!([{
                 "id": "fable_bot",
                 "name": "FableBot",
-                "role": "reviewer",
+                "role": "researcher",
                 "face_shape": "hex",
                 "face_color": "#4F8EF7",
                 "provider": "claude",
