@@ -1186,7 +1186,253 @@ async fn a_delegated_run_that_goes_silent_after_tool_result_is_ended_at_silence_
     assert_eq!(until_terminal(&f.core, &run.id).await, RunState::Failed);
     let error = f.core.store.run(&run.id).unwrap().error.unwrap();
     assert!(error.contains("stopped responding"), "{error}");
-    assert!(!error.contains("bash"), "{error}");
+    assert!(!error.contains("while running `bash`"), "{error}");
+    assert!(error.contains("Last step: bash"), "{error}");
+    f.core.runs.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_stalled_delegated_run_in_a_bot_worktree_reports_work_redacts_secrets_and_checkpoints() {
+    let secret = "sk-secret12345678901234567890";
+    let script: Script = Arc::new(move |_, events, _| {
+        tokio::spawn(async move {
+            let _ = events
+                .send(
+                    AgUiEvent::ToolCallStart {
+                        tool_call_id: "call-stall".into(),
+                        tool_call_name: "cargo_test".into(),
+                    }
+                    .into(),
+                )
+                .await;
+            let _ = events
+                .send(
+                    AgUiEvent::ToolCallArgs {
+                        tool_call_id: "call-stall".into(),
+                        delta: r#"{"command":"cargo test --workspace"}"#.into(),
+                    }
+                    .into(),
+                )
+                .await;
+            let _ = events
+                .send(
+                    AgUiEvent::ToolCallEnd {
+                        tool_call_id: "call-stall".into(),
+                    }
+                    .into(),
+                )
+                .await;
+            let _ = events
+                .send(
+                    AgUiEvent::ToolCallResult {
+                        message_id: "res-stall".into(),
+                        tool_call_id: "call-stall".into(),
+                        content: format!("test failed with token {secret} in stderr"),
+                        role: Some("tool".into()),
+                    }
+                    .into(),
+                )
+                .await;
+            let _held_open = events;
+            std::future::pending::<()>().await;
+        })
+    });
+    let f = fixture(script).await;
+    let parent = f.core.store.thread(&f.thread).unwrap();
+    let repo = std::path::PathBuf::from(&parent.cwd);
+    std::fs::write(repo.join("tracked.txt"), "initial\n").unwrap();
+    crate::source_control::git::git(&repo, &["add", "tracked.txt"])
+        .await
+        .unwrap();
+    crate::source_control::git::git(
+        &repo,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@localhost",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-m",
+            "initial commit",
+        ],
+    )
+    .await
+    .unwrap();
+
+    let worktree = crate::source_control::git::create_worktree(
+        &repo,
+        "bot-stall-test",
+        &crate::source_control::git::WorktreeOptions::default(),
+    )
+    .await
+    .unwrap();
+    let wt_path = std::path::PathBuf::from(&worktree.path);
+    assert!(
+        wt_path.join(".git").is_file(),
+        "linked bot worktree must have a .git file"
+    );
+    std::fs::write(wt_path.join("tracked.txt"), "edited by stalled bot\n").unwrap();
+    std::fs::write(wt_path.join("new_file.txt"), "brand new work\n").unwrap();
+
+    let task = orbyn_contracts::DelegateTask {
+        prompt: "work in bot worktree".into(),
+        title: None,
+        engine: None,
+        model: None,
+        effort: None,
+        options: std::collections::BTreeMap::new(),
+    };
+    let child = f
+        .core
+        .delegate_then_in_worktree(&f.thread, &task, "t", &worktree, |_| Ok(()))
+        .unwrap();
+    assert!(child.worktree.is_some());
+    let run = f.core.store.thread(&child.id).unwrap().active_run.unwrap();
+    until_state(&f.core, &run.id, RunState::Running).await;
+    until_event(
+        &f.core,
+        &child.id,
+        |event| matches!(event, AgUiEvent::ToolCallResult { tool_call_id, .. } if tool_call_id == "call-stall"),
+    )
+    .await;
+
+    tokio::time::pause();
+    tokio::time::advance(SILENCE_LIMIT + Duration::from_millis(50)).await;
+    tokio::time::resume();
+
+    assert_eq!(until_terminal(&f.core, &run.id).await, RunState::Failed);
+    let error = f.core.store.run(&run.id).unwrap().error.unwrap();
+    assert!(error.contains("stopped responding"), "{error}");
+    assert!(error.contains(&worktree.path), "{error}");
+    assert!(error.contains("tracked.txt"), "{error}");
+    assert!(error.contains("new_file.txt"), "{error}");
+    assert!(error.contains("Checkpoint:"), "{error}");
+    assert!(error.contains("cargo_test"), "{error}");
+    assert!(error.contains("test failed with token"), "{error}");
+    assert!(
+        !error.contains(secret),
+        "secret token must be redacted from stall failure message: {error}"
+    );
+
+    let head_sha = String::from_utf8_lossy(
+        &crate::source_control::git::git(&wt_path, &["rev-parse", "--short", "HEAD"])
+            .await
+            .unwrap(),
+    )
+    .trim()
+    .to_owned();
+    assert!(
+        error.contains(&format!("Checkpoint: {head_sha}")),
+        "expected checkpoint SHA {head_sha} in error: {error}"
+    );
+    let subject = String::from_utf8_lossy(
+        &crate::source_control::git::git(&wt_path, &["log", "-1", "--pretty=%s"])
+            .await
+            .unwrap(),
+    )
+    .trim()
+    .to_owned();
+    assert!(
+        subject.starts_with("wip: checkpoint"),
+        "expected wip checkpoint commit, got: {subject}"
+    );
+    let status = String::from_utf8_lossy(
+        &crate::source_control::git::git(&wt_path, &["status", "--short"])
+            .await
+            .unwrap(),
+    )
+    .trim()
+    .to_owned();
+    assert!(
+        status.is_empty(),
+        "expected clean worktree after wip checkpoint, got: {status}"
+    );
+    f.core.runs.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_stalled_delegated_run_in_a_primary_checkout_reports_dirty_files_without_checkpointing() {
+    let f = fixture(silent_engine()).await;
+    let parent = f.core.store.thread(&f.thread).unwrap();
+    let repo = std::path::PathBuf::from(&parent.cwd);
+    assert!(
+        repo.join(".git").is_dir(),
+        "primary checkout must have a .git directory"
+    );
+    std::fs::write(repo.join("tracked.txt"), "initial\n").unwrap();
+    crate::source_control::git::git(&repo, &["add", "tracked.txt"])
+        .await
+        .unwrap();
+    crate::source_control::git::git(
+        &repo,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@localhost",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-m",
+            "initial commit",
+        ],
+    )
+    .await
+    .unwrap();
+    std::fs::write(repo.join("tracked.txt"), "primary dirty edit\n").unwrap();
+    std::fs::write(repo.join("untracked.txt"), "primary new file\n").unwrap();
+
+    let task = orbyn_contracts::DelegateTask {
+        prompt: "work in primary checkout".into(),
+        title: None,
+        engine: None,
+        model: None,
+        effort: None,
+        options: std::collections::BTreeMap::new(),
+    };
+    let child = f.core.delegate(&f.thread, &task, "t").unwrap();
+    assert!(child.worktree.is_none());
+    let run = f.core.store.thread(&child.id).unwrap().active_run.unwrap();
+    until_state(&f.core, &run.id, RunState::Running).await;
+
+    tokio::time::pause();
+    tokio::time::advance(SILENCE_LIMIT + Duration::from_millis(50)).await;
+    tokio::time::resume();
+
+    assert_eq!(until_terminal(&f.core, &run.id).await, RunState::Failed);
+    let error = f.core.store.run(&run.id).unwrap().error.unwrap();
+    assert!(error.contains("stopped responding"), "{error}");
+    assert!(error.contains(&parent.cwd), "{error}");
+    assert!(error.contains("tracked.txt"), "{error}");
+    assert!(error.contains("untracked.txt"), "{error}");
+    assert!(
+        !error.contains("Checkpoint:"),
+        "primary checkout must never auto-checkpoint: {error}"
+    );
+    let subject = String::from_utf8_lossy(
+        &crate::source_control::git::git(&repo, &["log", "-1", "--pretty=%s"])
+            .await
+            .unwrap(),
+    )
+    .trim()
+    .to_owned();
+    assert_eq!(
+        subject, "initial commit",
+        "primary checkout must not receive a wip commit"
+    );
+    let status = String::from_utf8_lossy(
+        &crate::source_control::git::git(&repo, &["status", "--short"])
+            .await
+            .unwrap(),
+    )
+    .trim()
+    .to_owned();
+    assert!(
+        !status.is_empty(),
+        "primary checkout dirty files must remain untouched"
+    );
     f.core.runs.shutdown().await;
 }
 
