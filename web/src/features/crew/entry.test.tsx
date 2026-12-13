@@ -37,59 +37,17 @@ const open = (hash: string) => {
   return render(<SettingsPage section="crew" onClose={() => undefined} />);
 };
 
-describe("Settings › Crew: the four entry rows (settings-crew, entry-crew-settings-narrow-window)", () => {
-  it("draws Review capacity, Escapes, Independent oracle and Reviewer backtest in that order, and reads nothing", async () => {
+describe("Settings › Crew: retired legacy Advanced doors and Crew Preview gating", () => {
+  it("does not mount Review capacity, Escapes, Independent oracle, or Reviewer backtest rows under Settings › Crew › Advanced, and reads nothing", async () => {
     mock.reset("crew-escapes");
     const user = userEvent.setup();
     render(<SettingsPage section="crew" onClose={() => undefined} />);
     await user.click(await screen.findByRole("button", { name: "Advanced", description: /Concurrency, turn limits/ }));
-    const rows = await screen.findAllByRole("region", { name: /Review capacity|Escapes|Independent oracle|Reviewer backtest/ });
-    expect(rows.map((row) => within(row).getByRole("button").textContent)).toEqual(["Open Review capacity", "Open", "Open Independent oracle", "Open Reviewer backtest"]);
+    expect(screen.queryByRole("region", { name: /Review capacity|Escapes|Independent oracle|Reviewer backtest/ })).toBeNull();
     expect(reads("/api/crew/escapes")).toHaveLength(0);
+    expect(reads("/api/crew/oracle")).toHaveLength(0);
     expect(reads("/api/crew/backtest")).toHaveLength(0);
     expect(writes()).toEqual([]);
-  });
-
-  it("the Escapes row has no value chip and opens the escape log", async () => {
-    mock.reset("crew-escapes");
-    const user = userEvent.setup();
-    render(<SettingsPage section="crew" onClose={() => undefined} />);
-    await user.click(await screen.findByRole("button", { name: "Advanced", description: /Concurrency, turn limits/ }));
-    const row = await screen.findByRole("region", { name: "Escapes" });
-    expect(within(row).getByText(/Every revert, and every bug found after a merge that you don’t revert, is a possible escape/)).toBeInTheDocument();
-    expect(within(row).queryByText("Defaults")).toBeNull();
-    expect(within(row).queryByText("Reading")).toBeNull();
-    // The button says "Open"; its name for a screen reader keeps the page it opens.
-    const button = within(row).getByRole("button", { name: "Open Escapes" });
-    expect(button).toHaveTextContent(/^Open$/);
-    await user.click(button);
-    expect(window.location.hash).toBe("#/settings/crew/escapes");
-  });
-
-  it("the Independent oracle row opens its live settings page and reads nothing on Settings › Crew", async () => {
-    mock.reset("crew-oracle");
-    const user = userEvent.setup();
-    render(<SettingsPage section="crew" onClose={() => undefined} />);
-    await user.click(await screen.findByRole("button", { name: "Advanced", description: /Concurrency, turn limits/ }));
-    const row = await screen.findByRole("region", { name: "Independent oracle" });
-    expect(within(row).queryByText("Planned")).toBeNull();
-    const button = within(row).getByRole("button", { name: "Open Independent oracle" });
-    expect(button).toBeEnabled();
-    expect(reads("/api/crew/oracle")).toHaveLength(0);
-    await user.click(button);
-    expect(window.location.hash).toBe("#/settings/crew/oracle");
-  });
-
-  it("Reviewer backtest says the live runner is not approved, draws no budget value, and opens its page", async () => {
-    mock.reset("crew-backtest");
-    const user = userEvent.setup();
-    render(<SettingsPage section="crew" onClose={() => undefined} />);
-    await user.click(await screen.findByRole("button", { name: "Advanced", description: /Concurrency, turn limits/ }));
-    const row = await screen.findByRole("region", { name: "Reviewer backtest" });
-    expect(within(row).getByText(/The live runner is not approved, so a backtest can’t start yet\./)).toBeInTheDocument();
-    expect(within(row).queryByText("Budget not set")).toBeNull();
-    await user.click(within(row).getByRole("button", { name: "Open Reviewer backtest" }));
-    expect(window.location.hash).toBe("#/settings/crew/backtest");
   });
 
   it("with Crew Preview off, none of the pages is there and nothing is read", async () => {
