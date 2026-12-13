@@ -2,7 +2,7 @@
 //! person's `thread` answer stores one grant for one device. Kept in a
 //! `_tests.rs` file so the architecture guard's 1500-line source limit holds.
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use orbyn_contracts::{
@@ -380,4 +380,67 @@ async fn reusing_a_lead_grant_keeps_it_attributed_to_the_lead() {
     let reused = f.store.approval(&second.id).unwrap();
     assert_eq!(reused.state, ApprovalState::Allowed);
     assert_eq!(reused.detail["answer"], "thread");
+}
+
+#[tokio::test]
+async fn opening_a_pending_device_request_does_not_cycle_the_gate_or_store() {
+    let dir = crate::testing::TempDir::new();
+    let store = Arc::new(crate::store::Store::open(&dir.path().join("db"), "e").unwrap());
+    let project = store
+        .add_project(crate::store::NewProject {
+            path: "/r",
+            name: "r",
+            is_git: false,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    store.trust_project(&project.id, "t").unwrap();
+    let thread = store
+        .create_thread(crate::store::NewThread {
+            project_id: project.id,
+            title: "t".into(),
+            engine: "fake".into(),
+            model: None,
+            cwd: "/r".into(),
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: None,
+            relation: None,
+            scratch: false,
+        })
+        .unwrap();
+    let run = store
+        .admit_run(crate::store::Admission {
+            thread_id: &thread.id,
+            prompt: "p",
+            actor: "t",
+        })
+        .unwrap();
+    store.mark_starting(&run.id).unwrap();
+    store.mark_running(&run.id).unwrap();
+    let scope = RunScope {
+        run_id: run.id,
+        thread_id: thread.id,
+        project_id: thread.project_id,
+        engine: "fake".into(),
+        family: "fake".into(),
+        write_scope: None,
+        mode: PermissionMode::Supervised,
+    };
+
+    let gate = Arc::new(ApprovalGate::new(store.clone(), Duration::from_secs(60)));
+    let weak_store = Arc::downgrade(&store);
+    let weak_gate = Arc::downgrade(&gate);
+
+    let opened = gate
+        .open_device_request(&scope, &device_ask("sim-1"), None, false)
+        .await
+        .unwrap();
+    assert_eq!(opened.status, AgentDeviceStatus::Waiting);
+
+    drop(store);
+    drop(gate);
+    assert_eq!(Weak::strong_count(&weak_gate), 0);
+    assert_eq!(Weak::strong_count(&weak_store), 0);
 }
