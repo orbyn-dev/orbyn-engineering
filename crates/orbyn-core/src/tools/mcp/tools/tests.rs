@@ -2039,12 +2039,72 @@ fn pull_respond_replies_without_touching_the_thread_state() {
 }
 
 #[test]
-fn a_forge_without_review_threads_says_it_cannot_reply() {
+fn azure_respond_replies_to_the_root_comment_of_the_selected_thread() {
     let runtime = forge_runtime();
     let w = runtime.block_on(issue_world_at(
         false,
         "https://dev.azure.com/org/project/_git/app",
     ));
+    let calls: RecordedForgeCalls = Arc::new(Mutex::new(Vec::new()));
+    let recorded = calls.clone();
+    let fixture: ForgeFixture = Arc::new(move |_, _, args| {
+        let arg = |name: &str| {
+            args.windows(2)
+                .find(|pair| pair[0] == name)
+                .map(|pair| pair[1])
+                .unwrap()
+        };
+        recorded
+            .lock()
+            .unwrap()
+            .push(args.iter().map(|arg| (*arg).to_owned()).collect());
+        assert_eq!(arg("--organization"), "https://dev.azure.com/org");
+        if arg("--resource") == "repositories" {
+            return Ok(
+                json!({"id":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","name":"app",
+                "project":{"id":"11111111-2222-3333-4444-555555555555","name":"project"}})
+                .to_string(),
+            );
+        }
+        assert!(args.contains(&"pullRequestId=7"));
+        assert!(args.contains(&"threadId=19"));
+        match (arg("--http-method"), arg("--resource")) {
+            ("GET", "pullRequestThreads") => Ok(json!({"id":19,"comments":[
+                {"id":8,"parentCommentId":3},{"id":3,"parentCommentId":0}
+            ]})
+            .to_string()),
+            ("POST", "pullRequestThreadComments") => {
+                let body: Value =
+                    serde_json::from_slice(&std::fs::read(arg("--in-file")).unwrap()).unwrap();
+                assert_eq!(
+                    body,
+                    json!({"parentCommentId":3,"content":"Thanks","commentType":"text"})
+                );
+                Ok(json!({"id":9}).to_string())
+            }
+            _ => panic!("unexpected Azure request: {args:?}"),
+        }
+    });
+    let (answer, error) = run_with_fixture(&runtime, fixture, async {
+        w.call_json(
+            "orbyn_pull_request_respond",
+            json!({ "number": 7, "thread": "19", "body": "Thanks" }),
+        )
+        .await
+    });
+    assert!(!error, "{answer}");
+    assert_eq!(
+        answer,
+        json!({"number":7,"thread":"19","replied":true,"resolved":null})
+    );
+    assert_eq!(calls.lock().unwrap().len(), 3);
+    the_respond_was_gated_and_audited_once(&w, "19");
+}
+
+#[test]
+fn a_forge_without_review_threads_says_it_cannot_reply() {
+    let runtime = forge_runtime();
+    let w = runtime.block_on(issue_world_at(false, "https://bitbucket.org/org/app.git"));
     let calls: RecordedForgeCalls = Arc::new(Mutex::new(Vec::new()));
     let fixture = recording_forge(calls.clone(), json!(null));
     let (text, error) = run_with_fixture(&runtime, fixture, async {
@@ -2057,7 +2117,7 @@ fn a_forge_without_review_threads_says_it_cannot_reply() {
     assert!(error, "{text}");
     assert_eq!(
         text,
-        "Azure DevOps cannot reply to a review thread from Orbyn."
+        "Bitbucket cannot reply to a review thread from Orbyn."
     );
     assert!(calls.lock().unwrap().is_empty(), "the forge was reached");
 }
