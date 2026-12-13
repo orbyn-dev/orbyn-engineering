@@ -1,6 +1,8 @@
 import { ArrowLeft, ArrowRight, GitFork, History, Trash2 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type Ref } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from "react";
 import { createPortal } from "react-dom";
+import type { CrewDecision } from "../../../generated/CrewDecision";
+import type { DecisionSaveKind } from "../../../generated/DecisionSaveKind";
 import type { FuturesBehavior } from "../../../generated/FuturesBehavior";
 import type { FuturesChoice } from "../../../generated/FuturesChoice";
 import type { FuturesDecision } from "../../../generated/FuturesDecision";
@@ -9,18 +11,27 @@ import type { FuturesFixture } from "../../../generated/FuturesFixture";
 import type { FuturesModel } from "../../../generated/FuturesModel";
 import type { FuturesOperation } from "../../../generated/FuturesOperation";
 import type { FuturesProject } from "../../../generated/FuturesProject";
+import type { SupersedeDecisionRequest } from "../../../generated/SupersedeDecisionRequest";
 import { useConnection } from "../../../product/state/connection";
 import { Button, Field, IconButton, Pill } from "../../../ui/controls";
 import { Dialog } from "../../../ui/Dialog";
 import { futuresApi } from "./api";
 import { behaviors, choices, events, explanations, fixtures, modes, statuses } from "./labels";
 import { CopyBrief } from "./CopyBrief";
+import {
+  ProjectDecisions,
+  SaveKindSelector,
+  currentDecisionVersion,
+  evidenceSummary,
+  findLinkedDecision,
+  versionBadgeText,
+} from "./Decisions";
 import { blankModel, ModelFields, ModelSummary } from "./Model";
 import { Guidance, Report } from "./Report";
 import "./futures.css";
 
 type Scope = { projectId: string; threadId: string };
-type Pending = "load" | "preview" | "inspect" | "start" | "cancel" | "decide" | "delete";
+type Pending = "load" | "preview" | "inspect" | "start" | "cancel" | "decide" | "delete" | "supersede" | "deleteDecision";
 type Kind = FuturesOperation["kind"];
 
 export function FuturesAction({ projectId, threadId }: Scope) {
@@ -93,11 +104,18 @@ function Decision({ record, busy, decide }: {
 }) {
   const [selected, setSelected] = useState<FuturesChoice | "">("");
   const [rule, setRule] = useState("");
+  const [saveKind, setSaveKind] = useState<DecisionSaveKind>("project_rule");
   const options: FuturesChoice[] = record.operation.kind === "paradox"
     ? ["preserve", "policy", "custom", "defer", "dismiss"] : ["custom", "defer", "dismiss"];
+  const needsSaveKind = selected !== "defer" && selected !== "dismiss";
   const save = () => {
     if (!selected) return;
-    decide({ digest: record.digest, choice: selected, ...(selected === "custom" ? {rule: rule.trim()} : {}) });
+    decide({
+      digest: record.digest,
+      choice: selected,
+      ...(selected === "custom" ? { rule: rule.trim() } : {}),
+      ...(needsSaveKind ? { save_kind: saveKind } : {}),
+    });
   };
   return (
     <section className="futures-decision">
@@ -110,6 +128,7 @@ function Decision({ record, busy, decide }: {
       {selected === "custom" && <Field label="Your rule" hint="Use one line without secrets. Custom rules are recorded without replay.">
         {(props) => <input {...props} value={rule} maxLength={300} disabled={busy} onChange={(event) => setRule(event.target.value)} />}
       </Field>}
+      {needsSaveKind && <SaveKindSelector value={saveKind} disabled={busy} onChange={setSaveKind} />}
       <div className="futures-line">
         <span>Records intent on this device. No code changes.</span>
         <Button tone="primary" disabled={busy || !selected || (selected === "custom" && !rule.trim())} onClick={save}>
@@ -127,6 +146,8 @@ function errorText(reason: unknown) {
 function FuturesDialog({ projectId, threadId, onClose }: Scope & {onClose(): void}) {
   const api = useMemo(() => futuresApi(projectId), [projectId]);
   const [project, setProject] = useState<FuturesProject>();
+  const [decisions, setDecisions] = useState<CrewDecision[]>([]);
+  const [decisionsError, setDecisionsError] = useState("");
   const [selected, setSelected] = useState<string>();
   const [initial, setInitial] = useState<FuturesOperation>();
   const [initialModel, setInitialModel] = useState<FuturesModel>();
@@ -142,17 +163,34 @@ function FuturesDialog({ projectId, threadId, onClose }: Scope & {onClose(): voi
   const busy = pending !== null;
   const running = pending === "start" || record?.status === "running";
 
+  const loadAll = useCallback(async (signal?: AbortSignal) => {
+    const [futuresResult, decisionsResult] = await Promise.allSettled([
+      api.list(signal),
+      api.listDecisions(signal),
+    ]);
+    if (futuresResult.status === "rejected") throw futuresResult.reason;
+    return {
+      project: futuresResult.value,
+      decisions: decisionsResult.status === "fulfilled" ? decisionsResult.value.decisions : null,
+      decisionsError: decisionsResult.status === "rejected" ? errorText(decisionsResult.reason) : "",
+    };
+  }, [api]);
+
   useEffect(() => {
     const controller = new AbortController();
-    void api.list(controller.signal).then((data) => {
-      if (!controller.signal.aborted) setProject(data);
+    void loadAll(controller.signal).then((data) => {
+      if (!controller.signal.aborted) {
+        setProject(data.project);
+        if (data.decisions) setDecisions(data.decisions);
+        setDecisionsError(data.decisionsError);
+      }
     }).catch((reason: unknown) => {
       if (!controller.signal.aborted) setError(errorText(reason));
     }).finally(() => {
       if (!controller.signal.aborted) setPending(null);
     });
     return () => { controller.abort(); generation.current = null; };
-  }, [api]);
+  }, [loadAll]);
 
   useEffect(() => {
     if (revising.current && firstRequirement.current) firstRequirement.current.focus();
@@ -189,7 +227,11 @@ function FuturesDialog({ projectId, threadId, onClose }: Scope & {onClose(): voi
     }));
     setSelected(value.id);
   };
-  const refresh = () => void perform("load", () => api.list(), setProject);
+  const refresh = () => void perform("load", () => loadAll(), (data) => {
+    setProject(data.project);
+    if (data.decisions) setDecisions(data.decisions);
+    setDecisionsError(data.decisionsError);
+  });
   const history = project?.experiments.slice().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)) ?? [];
   const back = () => {
     setInitial(record?.operation);
@@ -203,6 +245,34 @@ function FuturesDialog({ projectId, threadId, onClose }: Scope & {onClose(): voi
     setProject((current) => current && ({...current, experiments: current.experiments.filter((row) => row.id !== id)}));
     back();
   });
+  const decideExperiment = (id: string, input: FuturesDecision) =>
+    void perform("decide", async () => {
+      const experiment = await api.decide(id, input);
+      if (input.save_kind === "project_rule") {
+        try {
+          const list = await api.listDecisions();
+          return { experiment, decisions: list.decisions, decisionsError: "" };
+        } catch (reason) {
+          return { experiment, decisions: null, decisionsError: errorText(reason) };
+        }
+      }
+      return { experiment, decisions: null, decisionsError: null };
+    }, ({ experiment, decisions: nextDecisions, decisionsError: nextError }) => {
+      update(experiment);
+      if (nextDecisions) setDecisions(nextDecisions);
+      if (nextError !== null) setDecisionsError(nextError);
+    });
+  const supersedeRule = (decisionId: string, body: SupersedeDecisionRequest) =>
+    void perform("supersede", () => api.supersedeDecision(decisionId, body), (updated) => {
+      setDecisions((current) => [updated, ...current.filter((row) => row.id !== updated.id)]);
+    });
+  const deleteRule = (decisionId: string) =>
+    void perform("deleteDecision", () => api.deleteDecision(decisionId), () => {
+      setDecisions((current) => current.filter((row) => row.id !== decisionId));
+    });
+
+  const linkedDecision = record ? findLinkedDecision(decisions, record.id) : undefined;
+  const linkedVersion = linkedDecision ? currentDecisionVersion(linkedDecision) : undefined;
 
   return (
     <Dialog className="futures-dialog" title="Explore consequences" onClose={onClose} showClose
@@ -214,6 +284,13 @@ function FuturesDialog({ projectId, threadId, onClose }: Scope & {onClose(): voi
       {project && !record && <>
         <Setup busy={busy} firstRequirement={firstRequirement} initial={initial} initialModel={initialModel} onPreview={(operation, model) =>
           void perform("preview", () => api.preview({operation, threadId, ...(model ? {model} : {})}), update)} />
+        <ProjectDecisions
+          decisions={decisions}
+          busy={busy}
+          error={decisionsError}
+          onSupersede={supersedeRule}
+          onDelete={deleteRule}
+        />
         <section className="futures-history">
           <div className="futures-line">
             <h3 tabIndex={-1} ref={marker}><History size={15} aria-hidden /> Project history</h3>
@@ -221,12 +298,33 @@ function FuturesDialog({ projectId, threadId, onClose }: Scope & {onClose(): voi
           </div>
           <p>Replays and decisions stay on this device.</p>
           {!history.length && <p>No saved experiments yet.</p>}
-          {history.map((row) => <button className="futures-row" type="button" key={row.id} disabled={busy}
-            onClick={() => void perform("inspect", () => api.inspect(row.id), update)}>
-            <span><strong>{row.model?.label ?? fixtures[row.operation.fixture]}</strong> · {modes[row.operation.kind]}
-              <small>{new Date(row.updatedAt).toLocaleString()}</small></span>
-            <span>{statuses[row.status]}</span>
-          </button>)}
+          {history.map((row) => {
+            const rowDecision = findLinkedDecision(decisions, row.id);
+            const rowVersion = rowDecision ? currentDecisionVersion(rowDecision) : undefined;
+            const rowEvidence = rowVersion ? evidenceSummary(rowVersion) : undefined;
+            return (
+              <button className="futures-row" type="button" key={row.id} disabled={busy}
+                onClick={() => void perform("inspect", () => api.inspect(row.id), update)}>
+                <span>
+                  <strong>{row.model?.label ?? fixtures[row.operation.fixture]}</strong> · {modes[row.operation.kind]}
+                  <small>{new Date(row.updatedAt).toLocaleString()}</small>
+                  {(row.decision?.save_kind || rowVersion) && (
+                    <span className="futures-tags">
+                      {row.decision?.save_kind === "project_rule" && <span className="futures-tag futures-tag-ink">Project rule</span>}
+                      {row.decision?.save_kind === "example" && <span className="futures-tag futures-tag-muted">Example</span>}
+                      {rowDecision && rowVersion && (
+                        <span className="futures-tag futures-tag-muted">{versionBadgeText(rowDecision, rowVersion)}</span>
+                      )}
+                      {rowEvidence && (
+                        <span className={`futures-tag futures-tag-${rowEvidence.tone}`}>Evidence: {rowEvidence.label}</span>
+                      )}
+                    </span>
+                  )}
+                </span>
+                <span>{statuses[row.status]}</span>
+              </button>
+            );
+          })}
         </section>
       </>}
       {project && record && <>
@@ -251,9 +349,33 @@ function FuturesDialog({ projectId, threadId, onClose }: Scope & {onClose(): voi
         <Report record={record} key={`report-${record.id}`} />
         {canDecide && record.operation.kind === "combine" &&
           <div><Button small disabled={busy} onClick={() => { revising.current = true; back(); }}>Revise requirements</Button></div>}
-        {record.decision && <p><strong>Saved choice</strong> · {record.decision.rule ?? choices[record.decision.choice]}</p>}
+        {record.decision && (
+          <section className="futures-recorded">
+            <div className="futures-line">
+              <p><strong>Saved choice</strong> · {record.decision.rule ?? choices[record.decision.choice]}</p>
+              <div className="futures-tags">
+                {record.decision.save_kind === "project_rule" && <span className="futures-tag futures-tag-ink">Project rule</span>}
+                {record.decision.save_kind === "example" && <span className="futures-tag futures-tag-muted">Example</span>}
+                {linkedDecision && linkedVersion && Number(linkedVersion.versionNum) > 1 && (
+                  <span className="futures-tag futures-tag-muted">{versionBadgeText(linkedDecision, linkedVersion)}</span>
+                )}
+              </div>
+            </div>
+            {record.decision.save_kind === "project_rule" && (
+              <small>
+                Binding for later Team work
+                {linkedDecision && linkedVersion && Number(linkedVersion.versionNum) > 1
+                  ? ` · ${versionBadgeText(linkedDecision, linkedVersion)}`
+                  : ""}
+              </small>
+            )}
+            {record.decision.save_kind === "example" && (
+              <small>Stays informational only. Does not bind later Team work.</small>
+            )}
+          </section>
+        )}
         {canDecide && <Decision key={`choice-${record.id}`} record={record} busy={busy}
-          decide={(input) => void perform("decide", () => api.decide(record.id, input), update)} />}
+          decide={(input) => decideExperiment(record.id, input)} />}
         <Guidance record={record} />
         {record.report != null && <CopyBrief key={`brief-${record.id}-${record.updatedAt}`} record={record} />}
         {record.status === "proposed" && !running && <div className="futures-actions">

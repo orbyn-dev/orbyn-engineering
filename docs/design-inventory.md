@@ -52,18 +52,18 @@ Opening the dialog reads history without starting or saving a replay.
 | Frame ID | App surface | Verification |
 | --- | --- | --- |
 | `crew-futures-review` | Team result, review warnings, decisions and original summary | Independent review state stays separate from turn completion |
-| `crew-futures-entry` | Team composer action and immediate setup | Hidden in Solo and remote sessions |
+| `crew-futures-entry` | Team composer action, affected-decision callout and immediate setup | Hidden in Solo and remote sessions |
 | `crew-futures-setup` | Example, experiment and optional model | Storage, read behavior and policy |
 | `crew-futures-preview` | Frozen revision and replay controls | Stale input, cancellation and errors |
 | `crew-futures-paradox` | Two histories before and after the default changes | Keyboard toggle and choice |
-| `crew-futures-recorded` | Saved rule and second replay | Personal choice survives |
-| `crew-futures-history` | Project history and confirmed deletion | Reopen after reload |
-| `crew-futures-skills` | Guidance and evidence limits | Selected, restricted and missing skills |
+| `crew-futures-recorded` | Saved choice (`Project rule` vs `Example`), `Supersedes v1` chain and second replay | Personal choice survives; binding rules stay distinct from examples |
+| `crew-futures-history` | Project history, active rules, side-by-side conflicts, stale/unknown evidence and confirmed deletion | Reopen after reload; conflicting rules shown without silent choice |
+| `crew-futures-skills` | Observed skill read-proof (`Verified read`, `Unobserved`, `Unavailable`) and verification check state | Selected, restricted and missing skills retain checks |
 | `crew-futures-rehearse` | Policy lock comparison | Restored choices for both candidates |
 | `crew-futures-combine` | Selected behaviors and combined result | All selected examples pass |
 | `crew-futures-conflict` | Incompatible choices and revision | Counterexample and focus return |
 | `crew-futures-stress` | Bounded offline restarts | First failure and independent repeats |
-| `crew-futures-narrow` | 390px decision and result | No page overflow in Light, Dark or Dim |
+| `crew-futures-narrow` | 390px decision, `Project rule` vs `Example` and `Supersedes v1` | No page overflow in Light, Dark or Dim |
 
 Implementation lives in [crew/futures](../web/src/features/crew/futures/) with
 [real-service coverage](../web/e2e/real/crew-futures.spec.ts) and
