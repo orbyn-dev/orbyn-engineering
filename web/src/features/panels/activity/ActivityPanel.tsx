@@ -5,6 +5,7 @@ import { useThreadLogs } from "../../../product/state/threadLogs";
 import type { ThreadLog, TimelineEntry, ToolItem } from "../../../product/timeline/types";
 import { Empty } from "../../../product/ui/states";
 import { toolFailed } from "../../../product/timeline/toolTrace";
+import { BackgroundTasks } from "./BackgroundTasks";
 import { FailedCall } from "./FailedCall";
 import { hasThreadLedger, RedactionLedgerView, useRedactionLedger } from "./RedactionLedger";
 import { ThisRun } from "./ThisRun";
@@ -19,6 +20,7 @@ const FILTERS: { id: ActivityFilter; label: string }[] = [
  *  store snapshot re-renders forever (the log stays unset until a thread's first event arrives). */
 const NO_TIMELINE: ThreadLog["timeline"] = [];
 const NO_ITEMS: ThreadLog["items"] = [];
+const NO_BACKGROUND_TASKS: ThreadLog["backgroundTasks"] = {};
 
 /** How many rows mount at first, and how many more each time the end of the list nears the view. */
 const BATCH = 60;
@@ -43,6 +45,9 @@ const Row = memo(function Row({ entry, failed, threadId, format }: { entry: Time
 export function ActivityPanel({ threadId }: { threadId: string }) {
   const timeline = useThreadLogs((state) => state.logs[threadId]?.timeline ?? NO_TIMELINE);
   const items = useThreadLogs((state) => state.logs[threadId]?.items ?? NO_ITEMS);
+  const backgroundTasks = useThreadLogs((state) => state.logs[threadId]?.backgroundTasks ?? NO_BACKGROUND_TASKS);
+  const hasHeartbeat = useThreadLogs((state) => (state.logs[threadId]?.toolHeartbeat ?? null) !== null);
+  const hasBackgroundTasks = Object.keys(backgroundTasks).length > 0;
   const ledger = useRedactionLedger(threadId);
   const showLedger = hasThreadLedger(ledger);
   const [filter, setFilter] = useState<ActivityFilter>("all");
@@ -60,10 +65,11 @@ export function ActivityPanel({ threadId }: { threadId: string }) {
     watch.observe(mark);
     return () => watch.disconnect();
   }, [more, limit]);
-  if (timeline.length === 0 && !showLedger) return <Empty title="No activity yet" />;
+  if (timeline.length === 0 && !hasBackgroundTasks && !hasHeartbeat && !showLedger) return <Empty title="No activity yet" />;
   return (
     <>
       <ThisRun threadId={threadId} />
+      <BackgroundTasks threadId={threadId} />
       {timeline.length > 0 ? (
         <>
           <div className="activity-head">

@@ -748,7 +748,12 @@ impl EngineDriver for HostDriver {
             .map_err(|unavailable| CoreError::EngineUnavailable(unavailable.0))?;
         let send_id = connection.next_id();
         let route = connection
-            .register(send_id, &spec.run_id, &spec.thread_id)
+            .register(
+                send_id,
+                &spec.run_id,
+                &spec.thread_id,
+                self.pool.background_sink(),
+            )
             .map_err(|_| {
                 CoreError::EngineUnavailable(
                     "The engine host is stopping. Send your message again.".into(),

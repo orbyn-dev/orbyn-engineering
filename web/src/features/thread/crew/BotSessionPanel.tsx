@@ -229,6 +229,7 @@ export function BotSessionPanel({
         entries={transcript.entries}
         runs={transcript.runs}
         runningTools={transcript.runningTools}
+        toolHeartbeat={transcript.toolHeartbeat}
         live={transcript.live}
         loading={transcript.loading}
         fallbackToolCalls={transcript.fallbackToolCalls}

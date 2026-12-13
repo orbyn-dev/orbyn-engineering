@@ -165,7 +165,7 @@ export function opencodeFamily({ loadSdk, launch = spawnServer, wakeGraceMs = WA
   return {
     name: "opencode",
     sdk: { name: "@opencode/client", version: SDK_VERSION },
-    capabilities: ["steer", "fork", "models", "usage", "readHistory", "stopTask", "background"],
+    capabilities: ["steer", "fork", "models", "usage", "readHistory", "stopTask", "background", "backgroundReport", "backgroundHold"],
     create(ctx) {
       const sessions = new Map(); // host sessionId -> session
       const servers = new Map(); // confinement key -> Promise<server>
@@ -201,12 +201,22 @@ export function opencodeFamily({ loadSdk, launch = spawnServer, wakeGraceMs = WA
         if (server.closing) return;
         server.closing = true;
         servers.delete(server.key);
+        const reason = cause?.message ?? String(cause ?? "OpenCode server lost");
+        for (const task of [...server.shells.values(), ...server.tree.values()]) {
+          if (task.ended) continue;
+          task.ended = true;
+          announce(task);
+          emitBackground(task.root, { type: "ended", id: task.id, kind: task.kind, status: "failed", reason });
+        }
         server.tree.clear();
         server.shells.clear();
-        for (const session of server.sessions.values()) {
+        for (const session of [...sessions.values()]) {
+          if (session.server !== server) continue;
           session.server = null;
           finish(session, failFrame(hostError("OpenCodeServerLost", "OpenCode stopped. Your work in the project is kept; send your message again.", "engine", cause), "engine", { threadDisposition: "broken" }));
+          if (session.closing) sessions.delete(session.id);
         }
+        server.sessions.clear();
         stopServer(server);
       };
 
@@ -250,13 +260,39 @@ export function opencodeFamily({ loadSdk, launch = spawnServer, wakeGraceMs = WA
         if (toolCallId !== undefined) task.toolCallId = toolCallId;
         return task;
       };
+      const hasOpenTasks = (session) => {
+        const server = session.server;
+        if (!server) return false;
+        for (const shell of server.shells.values()) if (shell.root === session && !shell.ended) return true;
+        for (const node of server.tree.values()) if (node.root === session && !node.ended) return true;
+        return false;
+      };
+      const finalizeCloseSession = (session) => {
+        if (sessions.get(session.id) === session) sessions.delete(session.id);
+        const server = session.server;
+        if (server?.sessions.get(session.engineSessionId) === session) server.sessions.delete(session.engineSessionId);
+        for (const map of [server?.tree, server?.shells]) for (const [id, task] of map ?? []) if (task.root === session) map.delete(id);
+        for (const [id, p] of pending) if (p.sessionId === session.id) pending.delete(id);
+        if (server && server.sessions.size === 0 && server.busy === 0) {
+          servers.delete(server.key);
+          stopServer(server);
+        }
+      };
       const endTask = (task, extra) => {
         if (task.ended) return;
         task.ended = true;
         announce(task);
         emitBackground(task.root, { type: "ended", id: task.id, kind: task.kind, ...extra });
+        if (task.root.closing && !hasOpenTasks(task.root)) finalizeCloseSession(task.root);
       };
-      const shellStarted = (shell) => ({ type: "started", id: shell.id, kind: "shell", ...(shell.toolCallId ? { toolCallId: shell.toolCallId } : {}), command: shell.command });
+      const shellStarted = (shell) => ({
+        type: "started",
+        id: shell.id,
+        kind: "shell",
+        ...(shell.toolCallId ? { toolCallId: shell.toolCallId } : {}),
+        command: shell.command,
+        ...(shell.cwd ? { cwd: shell.cwd } : {}),
+      });
       const agentStarted = (node, server) => ({
         type: "started",
         id: node.id,
@@ -704,19 +740,35 @@ export function opencodeFamily({ loadSdk, launch = spawnServer, wakeGraceMs = WA
             case "closeSession": {
               const session = sessions.get(request.sessionId);
               if (!session) return null;
-              sessions.delete(request.sessionId);
               const server = session.server;
+              const force = request.force === true;
               if (session.run && server) {
                 await server.client.session.interrupt({ sessionID: session.engineSessionId }).catch(() => {});
                 finish(session, { ok: true, result: { reason: "cancelled", threadDisposition: "reusable" } });
               }
-              server?.sessions.delete(session.engineSessionId);
-              for (const map of [server?.tree, server?.shells]) for (const [id, task] of map ?? []) if (task.root === session) map.delete(id);
-              for (const [id, p] of pending) if (p.sessionId === session.id) pending.delete(id);
-              if (server && server.sessions.size === 0 && server.busy === 0) {
-                servers.delete(server.key);
-                stopServer(server);
+              if (force) {
+                if (server) {
+                  const stops = [];
+                  for (const shell of server.shells.values()) {
+                    if (shell.root === session && !shell.ended) {
+                      stops.push(Promise.resolve().then(() => server.client.shell.remove({ id: shell.id, location: { directory: shell.cwd ?? session.cwd } })).catch(() => {}));
+                    }
+                  }
+                  for (const node of server.tree.values()) {
+                    if (node.root === session && !node.ended) {
+                      stops.push(Promise.resolve().then(() => server.client.session.interrupt({ sessionID: node.id })).catch(() => {}));
+                    }
+                  }
+                  if (stops.length > 0) await Promise.allSettled(stops);
+                }
+                finalizeCloseSession(session);
+                return null;
               }
+              if (hasOpenTasks(session)) {
+                session.closing = true;
+                return null;
+              }
+              finalizeCloseSession(session);
               return null;
             }
             case "models": {
