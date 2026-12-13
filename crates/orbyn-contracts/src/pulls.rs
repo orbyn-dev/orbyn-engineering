@@ -206,7 +206,7 @@ pub struct PullRequestDetail {
     /// The forge's own records, which differ by forge.
     pub checks: Value,
     pub comments: Value,
-    /// `mergeable`, `conflicting` or `unknown`.
+    /// `mergeable`, `conflicting`, `blocked` or `unknown`.
     #[serde(default)]
     pub mergeable: Option<String>,
     #[serde(default)]
@@ -468,6 +468,37 @@ pub struct PullBulkResult {
     pub number: u64,
     pub ok: bool,
     pub message: Option<String>,
+}
+}
+
+wire! {
+/// An Azure Boards item linked by the host to this pull request.
+pub struct PullWorkItem {
+    pub id: u32,
+    pub title: String,
+    pub state: String,
+    pub url: String,
+}
+}
+
+wire! {
+pub struct PullWorkItems {
+    pub items: Vec<PullWorkItem>,
+    pub head_sha: String,
+    /// Opaque identity for the organization, project, repository and pull request.
+    pub scope: String,
+    pub can_edit: bool,
+}
+}
+
+wire! {
+pub struct SetPullWorkItem {
+    pub id: u32,
+    /// Link when true, unlink when false. The work item itself is never deleted.
+    pub linked: bool,
+    /// Echo the displayed head and scope from the same work item list.
+    pub head_sha: String,
+    pub scope: String,
 }
 }
 

@@ -6,12 +6,38 @@ use crate::error::{CoreError, Result};
 use crate::source_control::forge::{self, fetch_pull};
 use orbyn_contracts::{
     AddPullComment, EditPullComment, MergePull, PullBulkResult, PullCandidate, PullRequestDetail,
-    ReactPullComment, SetFilesViewed, SetPullPeople, SubmitReview, UpdatePull,
+    PullWorkItems, ReactPullComment, SetFilesViewed, SetPullPeople, SetPullWorkItem, SubmitReview,
+    UpdatePull,
 };
 use serde_json::json;
 use std::path::Path;
 
 impl Core {
+    pub async fn pull_work_items(&self, project_id: &str, number: u64) -> Result<PullWorkItems> {
+        let (project, forge) = self.pull_site(project_id).await?;
+        forge::pull_work_items(forge, Path::new(&project.path), number).await
+    }
+
+    pub async fn set_pull_work_item(
+        &self,
+        project_id: &str,
+        number: u64,
+        change: &SetPullWorkItem,
+        actor: &str,
+    ) -> Result<PullWorkItems> {
+        let (project, forge) = self.pull_site(project_id).await?;
+        self.scm_audit(
+            actor,
+            "git.pull_work_item",
+            &format!("{number}/{}", change.id),
+            None,
+        )?;
+        let outcome =
+            forge::set_pull_work_item(forge, Path::new(&project.path), number, change).await;
+        self.scm_reads.pull_changed(project_id, number);
+        outcome
+    }
+
     pub async fn comment_pull(
         &self,
         project_id: &str,

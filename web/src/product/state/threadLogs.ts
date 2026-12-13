@@ -113,10 +113,21 @@ export const useThreadLogs = create<ThreadLogState>((set, get) => ({
 
 /** Follows one thread's log into the store: the held log resumes by seq. */
 function followLog(threadId: string): () => void {
+  const reconcile = async () => {
+    const workspace = useWorkspace.getState();
+    await Promise.all([
+      workspace.refreshThread(threadId),
+      workspace.refreshApprovals(),
+    ]);
+  };
   return followThread(threadId, {
     lastSeq: () => useThreadLogs.getState().logs[threadId]?.lastSeq ?? 0,
     onEvents: (events) => useThreadLogs.getState().ingest(threadId, events),
-    onResync: () => useThreadLogs.getState().forget(threadId),
+    onResync: () => {
+      useThreadLogs.getState().forget(threadId);
+      void reconcile();
+    },
+    onReconnect: reconcile,
     onStatus: (status, failure) => useThreadLogs.getState().setStream(threadId, status, failure),
   });
 }

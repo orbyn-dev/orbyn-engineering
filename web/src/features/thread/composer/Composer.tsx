@@ -160,6 +160,7 @@ export function Composer({
       (state.projects.data?.find((project) => project.id === thread.project_id)?.is_git ?? false),
   );
   const busy = thread.active_run !== null;
+  const canSteer = engine?.capabilities.steer === true;
   const crew = useComposerCrew(thread, side, busy, setError);
   const gate = useEngineGate(thread, engine, setError);
   const outbound = useMemo(() => promptWithChips(draft, chips), [draft, chips]);
@@ -262,7 +263,7 @@ export function Composer({
       return false;
     }
     const queued = followUpBehavior === "queue";
-    const steering = busy && (followUp === "default" ? !queued : queued);
+    const steering = busy && canSteer && (followUp === "default" ? !queued : queued);
     setSending(true);
     setError(null);
     if (!withoutApprovals) gate.clear();
@@ -424,6 +425,7 @@ export function Composer({
     thread,
     model,
     busy,
+    canSteer,
     unmanaged,
     canSend,
     field,
@@ -458,6 +460,7 @@ export function Composer({
         threadId={thread.id}
         items={queue.data ?? []}
         running={busy}
+        canSteer={canSteer}
         onChange={reloadQueue}
         onEdit={(prompt) => setDraft(thread.id, draft.trim() ? `${draft}\n\n${prompt}` : prompt)}
       />

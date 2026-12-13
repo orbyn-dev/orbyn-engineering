@@ -34,6 +34,8 @@ pub struct Recovery {
     pub returned_messages: usize,
     /// Threads whose run a dead process left mid-work.
     pub interrupted_threads: Vec<String>,
+    /// Threads whose interrupted run had an open tool call with uncertain side effects.
+    pub uncertain_threads: BTreeSet<String>,
 }
 
 /// The owner and state read inside the writing transaction.
@@ -686,7 +688,7 @@ impl Store {
             drop(statement);
             let mut recovery = Recovery::default();
             for (run_id, thread_id, state, stopped) in orphans {
-                close_open_tools(tx, appended, &run_id, &thread_id)?;
+                let uncertain = close_open_tools(tx, appended, &run_id, &thread_id)?;
                 let preparation: Option<String> = tx.query_row("SELECT name FROM thread_setup WHERE thread_id = ?1 AND run_id = ?2 AND (status = 'preparing' OR (status = 'running' AND wait_for_exit = 1))", params![thread_id, run_id], |row| row.get(0)).optional()?;
                 let preparation = preparation.filter(|_| !stopped);
                 if preparation.is_some() {
@@ -722,6 +724,9 @@ impl Store {
                     recovery.interrupted_runs += 1;
                     if !unsent {
                         recovery.interrupted_threads.push(thread_id.clone());
+                        if uncertain {
+                            recovery.uncertain_threads.insert(thread_id.clone());
+                        }
                     }
                 }
                 recovery.expired_approvals += expired.len();
@@ -810,40 +815,85 @@ fn events_of_run(tx: &Transaction<'_>, run_id: &str) -> Result<Vec<AgUiEvent>> {
     Ok(events)
 }
 
+/// Returns true when a tool name is known to be purely read-only.
+fn is_read_only_tool(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "read"
+            | "read_file"
+            | "view_file"
+            | "view_file_outline"
+            | "view_code_item"
+            | "get_file"
+            | "glob"
+            | "grep"
+            | "grep_search"
+            | "find_by_name"
+            | "list_dir"
+            | "ls"
+            | "search"
+            | "web_search"
+            | "fetch"
+            | "web_fetch"
+    )
+}
+
 /// A tool the dead process left open would show as running forever.
+/// Returns `true` if any tool call lacking a `ToolCallResult` had uncertain (non-read-only) side effects.
 fn close_open_tools(
     tx: &Transaction<'_>,
     appended: &mut Appended,
     run_id: &str,
     thread_id: &str,
-) -> Result<()> {
-    let mut open: Vec<String> = Vec::new();
+) -> Result<bool> {
+    let mut open: Vec<(String, String, bool)> = Vec::new();
     for event in events_of_run(tx, run_id)? {
         match event {
-            AgUiEvent::ToolCallStart { tool_call_id, .. } => open.push(tool_call_id),
-            AgUiEvent::ToolCallEnd { tool_call_id }
-            | AgUiEvent::ToolCallResult { tool_call_id, .. } => {
-                open.retain(|id| *id != tool_call_id);
+            AgUiEvent::ToolCallStart {
+                tool_call_id,
+                tool_call_name,
+                ..
+            } => open.push((tool_call_id, tool_call_name, false)),
+            AgUiEvent::ToolCallEnd { tool_call_id } => {
+                for (id, _, ended) in &mut open {
+                    if *id == tool_call_id {
+                        *ended = true;
+                    }
+                }
+            }
+            AgUiEvent::ToolCallResult { tool_call_id, .. } => {
+                open.retain(|(id, _, _)| *id != tool_call_id);
             }
             _ => {}
         }
     }
-    for tool_call_id in open {
-        for event in [
-            AgUiEvent::ToolCallEnd {
-                tool_call_id: tool_call_id.clone(),
-            },
-            AgUiEvent::ToolCallResult {
+    let uncertain = open.iter().any(|(_, name, _)| !is_read_only_tool(name));
+    for (tool_call_id, _, ended) in open {
+        if !ended {
+            insert_event(
+                tx,
+                appended,
+                thread_id,
+                Some(run_id),
+                &AgUiEvent::ToolCallEnd {
+                    tool_call_id: tool_call_id.clone(),
+                },
+            )?;
+        }
+        insert_event(
+            tx,
+            appended,
+            thread_id,
+            Some(run_id),
+            &AgUiEvent::ToolCallResult {
                 message_id: new_id(),
                 tool_call_id,
                 content: "Interrupted before a result.".to_owned(),
                 role: Some("tool".to_owned()),
             },
-        ] {
-            insert_event(tx, appended, thread_id, Some(run_id), &event)?;
-        }
+        )?;
     }
-    Ok(())
+    Ok(uncertain)
 }
 
 /// Puts a message that never reached an engine back at the front of a held queue, so
@@ -1007,6 +1057,17 @@ fn close_run(
     code: Option<&str>,
     actor: &str,
 ) -> Result<(Run, Vec<Approval>)> {
+    let target = wire_name(to)?;
+    let updated = tx.execute(
+        &format!(
+            "UPDATE runs SET state = ?2, error = ?3, ended_at = ?4 WHERE id = ?1 AND state IN {}",
+            super::ACTIVE_STATES
+        ),
+        params![run_id, target, error, now()],
+    )?;
+    if updated == 0 {
+        return Err(CoreError::RunClosed);
+    }
     let expired = expire_pending(tx, appended, run_id, thread_id, actor)?;
     super::questions::expire_questions(tx, appended, run_id, actor)?;
     // A stop, failure or crash keeps queued work from starting on its own, except
@@ -1021,7 +1082,6 @@ fn close_run(
     }
     // An answer or a failure ends a snooze early.
     super::threads::wake_early(tx, thread_id)?;
-    let target = wire_name(to)?;
     insert_audit(
         tx,
         &AuditRecord {
@@ -1034,10 +1094,6 @@ fn close_run(
             run_id: Some(run_id.to_owned()),
             detail: error.map_or(Value::Null, |message| json!({ "error": message })),
         },
-    )?;
-    tx.execute(
-        "UPDATE runs SET state = ?2, error = ?3, ended_at = ?4 WHERE id = ?1",
-        params![run_id, wire_name(to)?, error, now()],
     )?;
     super::crew_goal::finish_planning(tx, run_id, to == RunState::Cancelled)?;
     let event = match to {

@@ -103,11 +103,27 @@ pub async fn thread_events(
         .or_else(|| query.get("after").map(String::as_str))
         .and_then(|value| value.parse().ok())
         .unwrap_or(0);
-    let frames = stream::unfold(follower(&state.core, &id, cursor), |mut log| async move {
-        let batch = log.next_batch().await?;
-        Some((batch, log))
-    })
-    .flat_map(|batch| stream::iter(batch.iter().filter_map(log_frame).collect::<Vec<_>>()));
+    let newest = state.core.store.latest_seq(&id)?;
+    let stale_cursor = cursor > newest;
+    let resync = if stale_cursor {
+        Some(Ok(Event::default()
+            .event("resync")
+            .json_data(json!({ "reason": "cursor_ahead", "newest": newest }))
+            .expect("a resync event serializes")))
+    } else {
+        None
+    };
+    let start_cursor = if stale_cursor { 0 } else { cursor };
+    let frames = stream::iter(resync).chain(
+        stream::unfold(
+            follower(&state.core, &id, start_cursor),
+            |mut log| async move {
+                let batch = log.next_batch().await?;
+                Some((batch, log))
+            },
+        )
+        .flat_map(|batch| stream::iter(batch.iter().filter_map(log_frame).collect::<Vec<_>>())),
+    );
     Ok(Sse::new(frames).keep_alive(KeepAlive::new().interval(KEEP_ALIVE)))
 }
 
@@ -542,5 +558,58 @@ mod tests {
         assert!(projection.outgoing.is_empty(), "{:?}", projection.outgoing);
         projection.project(&custom("other.marker"));
         assert_eq!(projection.outgoing.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn thread_events_emits_resync_when_cursor_is_ahead_of_newest() {
+        let folder = super::super::fixture::TempDir::new("orbynd-stream-resync");
+        let dir = folder.path().to_owned();
+        let core = Arc::new(
+            Core::open(orbyn_core::CoreConfig::new(
+                dir.join("data"),
+                "http://127.0.0.1:1".into(),
+            ))
+            .unwrap(),
+        );
+        let dir_str = dir.to_string_lossy().into_owned();
+        let project = orbyn_core::crew::fixtures::project(&core, &dir_str, "p", false);
+        let thread = orbyn_core::crew::fixtures::thread(
+            &core,
+            orbyn_core::crew::fixtures::ThreadSeed::new(&project.id, "t", "codex", &dir_str),
+        );
+
+        let state = crate::http::AppState {
+            core,
+            access: Arc::new(crate::Access::new("token", vec![], None)),
+            remote: false,
+            ui_dir: None,
+            images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
+        };
+        let app = routes().with_state(state);
+        let served = super::super::fixture::Server::start(app, folder);
+        let mut response = reqwest::Client::new()
+            .get(format!(
+                "http://127.0.0.1:{}/api/threads/{}/events?after=99",
+                served.port(),
+                thread.id
+            ))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::OK);
+        let chunk = tokio::time::timeout(Duration::from_secs(2), response.chunk())
+            .await
+            .expect("first SSE chunk arrives")
+            .expect("chunk is ok")
+            .expect("stream yields bytes");
+        let text = String::from_utf8(chunk.to_vec()).unwrap();
+        assert!(
+            text.contains("event: resync"),
+            "expected resync event: {text}"
+        );
+        assert!(
+            text.contains("cursor_ahead"),
+            "expected cursor_ahead: {text}"
+        );
     }
 }

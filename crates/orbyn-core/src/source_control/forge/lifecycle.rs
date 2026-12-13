@@ -273,6 +273,32 @@ pub(super) async fn merge_forgejo(
     if row["state"] != "open" || row["merged"] != false || row["draft"] == true || base.is_empty() {
         return Err(invalid_source());
     }
+    match super::forgejo::open_dependencies(&repo, number).await {
+        Ok(open) if !open.is_empty() => {
+            let numbers: Vec<_> = open
+                .into_iter()
+                .flatten()
+                .map(|id| format!("#{id}"))
+                .collect();
+            let message = match numbers.as_slice() {
+                [] => "Merge is blocked by an open dependency. Close or remove the dependency before merging.".into(),
+                [one] => format!(
+                    "Merge is blocked by open dependency {one}. Close or remove the dependency before merging."
+                ),
+                many => format!(
+                    "Merge is blocked by open dependencies {}. Close or remove the dependencies before merging.",
+                    many.join(", ")
+                ),
+            };
+            return Err(CoreError::Invalid(message));
+        }
+        Ok(_) => {}
+        Err(_) => {
+            return Err(CoreError::Git(
+                "Could not verify pull request dependencies. Refresh before merging.".into(),
+            ));
+        }
+    }
     let mut request = json!({"Do":options.method,"head_commit_id":head,"force_merge":false,
         "merge_when_checks_succeed":false,"delete_branch_after_merge":options.delete_branch});
     if let Some(subject) = &options.subject {
@@ -286,10 +312,13 @@ pub(super) async fn merge_forgejo(
         .await;
     let observed = repo.pull(number).await;
     if let Err(error) = sent {
-        if let Ok(observed) = &observed
-            && head_in(Forge::Forgejo, observed).is_some_and(|sha| sha != head)
-        {
-            return Err(CoreError::PullHeadChanged);
+        if let Ok(current) = &observed {
+            if check_merged(current, &head, base, Forge::Forgejo).is_ok() {
+                return Ok(());
+            }
+            if head_in(Forge::Forgejo, current).is_some_and(|sha| is_commit(&sha) && sha != head) {
+                return Err(CoreError::PullHeadChanged);
+            }
         }
         return Err(error);
     }
@@ -360,10 +389,14 @@ pub(super) async fn merge_azure(
     let observed = target.pull(cwd, number).await;
     let confirmation = match sent {
         Err(error) => {
-            if let Ok(current) = &observed
-                && head_in(Forge::Azure, current).is_some_and(|sha| sha != head)
-            {
-                return Err(CoreError::PullHeadChanged);
+            if let Ok(current) = &observed {
+                if check_merged(current, &head, base, Forge::Azure).is_ok() {
+                    return Ok(());
+                }
+                if head_in(Forge::Azure, current).is_some_and(|sha| is_commit(&sha) && sha != head)
+                {
+                    return Err(CoreError::PullHeadChanged);
+                }
             }
             return Err(error);
         }

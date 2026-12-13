@@ -159,9 +159,9 @@ export function stopAllThreadBots(
 export type ThreadChannelEventKind = "snapshot" | "update";
 
 export interface ThreadChannelStreamHandlers {
-  onSnapshot?: (event: ThreadChannelEvent) => void;
-  onUpdate?: (event: ThreadChannelEvent) => void;
-  onEvent?: (event: ThreadChannelEvent, kind: ThreadChannelEventKind) => void;
+  onSnapshot?: (event: ThreadChannelEvent, seq?: number) => void;
+  onUpdate?: (event: ThreadChannelEvent, seq?: number) => void;
+  onEvent?: (event: ThreadChannelEvent, kind: ThreadChannelEventKind, seq?: number) => void;
   onError?: (error: unknown) => void;
 }
 
@@ -209,10 +209,11 @@ function deliverToHandler(
   handlers: ThreadChannelStreamHandlers,
   event: ThreadChannelEvent,
   kind: ThreadChannelEventKind,
+  seq?: number,
 ): void {
-  if (kind === "snapshot") handlers.onSnapshot?.(event);
-  else handlers.onUpdate?.(event);
-  handlers.onEvent?.(event, kind);
+  if (kind === "snapshot") handlers.onSnapshot?.(event, seq);
+  else handlers.onUpdate?.(event, seq);
+  handlers.onEvent?.(event, kind, seq);
 }
 
 function parseMuxPayload(
@@ -357,13 +358,15 @@ export function subscribeThreadChannel(
     stopActive = followTopic(
       `crew-channel:${threadId}`,
       {
-        frames: (payloads) => {
+        frames: (payloads, seqs) => {
           if (stopped) return;
-          for (const raw of payloads) {
-            const parsed = parseMuxPayload(raw);
+          for (let i = 0; i < payloads.length; i += 1) {
+            const parsed = parseMuxPayload(payloads[i]);
             if (!parsed) continue;
             attempt = 0;
-            deliverToHandler(handlers, parsed.event, parsed.kind);
+            const rawSeq = seqs?.[i];
+            const seq = typeof rawSeq === "number" ? rawSeq : undefined;
+            deliverToHandler(handlers, parsed.event, parsed.kind, seq);
           }
         },
         status: () => undefined,

@@ -531,3 +531,204 @@ async fn local_marks_follow_azure_target_and_iteration_even_with_the_same_source
     )
     .await;
 }
+
+fn boards_item() -> Value {
+    json!({"id":42,"url":"https://untrusted.invalid/",
+        "fields":{"System.TeamProject":"Project","System.Title":"Fix invoice","System.State":"In QA"}})
+}
+
+fn work_change() -> orbyn_contracts::SetPullWorkItem {
+    orbyn_contracts::SetPullWorkItem {
+        id: 42,
+        linked: true,
+        head_sha: SHA.into(),
+        scope: String::new(),
+    }
+}
+
+#[tokio::test]
+async fn boards_refuses_partial_or_foreign_lists_and_uses_only_the_verified_browser_route() {
+    let dir = fixture();
+    let mut foreign = boards_item();
+    foreign["fields"]["System.TeamProject"] = json!("Elsewhere");
+    let mut empty_state = boards_item();
+    empty_state["fields"]["System.State"] = json!(" ");
+    let lists = [
+        json!(null),
+        json!([boards_item(), boards_item()]),
+        json!([{"id":42}]),
+        json!([foreign]),
+        json!([empty_state]),
+        json!([boards_item()]),
+    ];
+    let rows = Mutex::new(lists.into_iter());
+    with_crew_fixture(
+        Arc::new(move |forge, _, args| {
+            assert_eq!(forge, Forge::Azure);
+            assert_eq!(arg(args, "--organization"), Some(ORG));
+            assert_eq!(arg(args, "--detect"), Some("false"));
+            if arg(args, "--resource") == Some("repositories") {
+                return Ok(repository().to_string());
+            }
+            if arg(args, "--creator") == Some("me") {
+                return Ok("[]".into());
+            }
+            assert_eq!(arg(args, "--id"), Some("10"));
+            if args.starts_with(&["repos", "pr", "show"]) {
+                let mut row = pr();
+                row["status"] = json!("completed");
+                return Ok(row.to_string());
+            }
+            assert!(args.starts_with(&["repos", "pr", "work-item", "list"]));
+            Ok(rows.lock().unwrap().next().unwrap().to_string())
+        }),
+        async {
+            for _ in 0..5 {
+                assert!(pull_work_items(Forge::Azure, dir.path(), 10).await.is_err());
+            }
+            let list = pull_work_items(Forge::Azure, dir.path(), 10).await.unwrap();
+            assert!(!list.can_edit);
+            assert_eq!(list.items[0].state, "In QA");
+            assert_eq!(
+                list.items[0].url,
+                format!("{ORG}/Project/_workitems/edit/42")
+            );
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn boards_rechecks_the_head_after_show_and_never_replays_unconfirmed_writes() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let dir = fixture();
+    for mode in [
+        "moved",
+        "wrong-item",
+        "unconfirmed",
+        "already-linked",
+        "switched",
+        "lost-viewer",
+        "switched-before-write",
+    ] {
+        let viewers = AtomicUsize::new(0);
+        let reads = AtomicUsize::new(0);
+        let writes = Arc::new(AtomicUsize::new(0));
+        let recorded = writes.clone();
+        with_crew_fixture(
+            Arc::new(move |_, _, args| {
+                assert_eq!(arg(args, "--organization"), Some(ORG));
+                assert_eq!(arg(args, "--detect"), Some("false"));
+                if arg(args, "--resource") == Some("repositories") {
+                    return Ok(repository().to_string());
+                }
+                if arg(args, "--creator") == Some("me") {
+                    let count = viewers.fetch_add(1, Ordering::SeqCst);
+                    if mode == "lost-viewer" && count > 0 {
+                        return Ok("[]".into());
+                    }
+                    let switched = (mode == "switched" && count > 0)
+                        || (mode == "switched-before-write" && count > 1);
+                    let mut row = pr();
+                    row["createdBy"]["id"] = json!(if switched { REPO } else { PROJECT });
+                    return Ok(json!([row]).to_string());
+                }
+                if args.starts_with(&["boards", "work-item", "show"]) {
+                    assert_ne!(mode, "already-linked");
+                    assert_eq!(arg(args, "--id"), Some("42"));
+                    let mut row = boards_item();
+                    if mode == "wrong-item" {
+                        row["id"] = json!(43);
+                    }
+                    return Ok(row.to_string());
+                }
+                assert_eq!(arg(args, "--id"), Some("10"));
+                if args.starts_with(&["repos", "pr", "show"]) {
+                    let mut row = pr();
+                    if mode == "moved" && reads.fetch_add(1, Ordering::SeqCst) > 1 {
+                        row["lastMergeSourceCommit"]["commitId"] = json!(OTHER);
+                    }
+                    return Ok(row.to_string());
+                }
+                if args.starts_with(&["repos", "pr", "work-item", "list"]) {
+                    return Ok(if mode == "already-linked" {
+                        json!([boards_item()]).to_string()
+                    } else {
+                        "[]".into()
+                    });
+                }
+                assert!(args.starts_with(&["repos", "pr", "work-item", "add"]));
+                assert_eq!(arg(args, "--work-items"), Some("42"));
+                recorded.fetch_add(1, Ordering::SeqCst);
+                Ok(json!([boards_item()]).to_string())
+            }),
+            async {
+                let first = pull_work_items(Forge::Azure, dir.path(), 10).await.unwrap();
+                assert!(first.can_edit && !first.scope.contains(PROJECT));
+                let mut change = work_change();
+                change.scope = first.scope;
+                let result = set_pull_work_item(Forge::Azure, dir.path(), 10, &change).await;
+                match mode {
+                    "moved" => assert!(matches!(result, Err(CoreError::PullHeadChanged))),
+                    "already-linked" => assert_eq!(result.unwrap().items.len(), 1),
+                    "unconfirmed" => assert!(matches!(
+                        result,
+                        Err(CoreError::Refused {
+                            code: "work_item_unconfirmed",
+                            ..
+                        })
+                    )),
+                    "lost-viewer" => {
+                        assert!(result.is_err());
+                        let read = pull_work_items(Forge::Azure, dir.path(), 10).await.unwrap();
+                        assert!(!read.can_edit && read.scope.is_empty());
+                    }
+                    _ => assert!(result.is_err()),
+                }
+                assert_eq!(
+                    writes.load(Ordering::SeqCst),
+                    usize::from(mode == "unconfirmed")
+                );
+            },
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn boards_rejects_unsupported_forges_and_invalid_ids_before_running_any_command() {
+    let dir = fixture();
+    with_crew_fixture(
+        Arc::new(|_, _, _| panic!("no Azure command expected")),
+        async {
+            for forge in [
+                Forge::GitLab,
+                Forge::GitHub,
+                Forge::Forgejo,
+                Forge::Bitbucket,
+            ] {
+                assert!(pull_work_items(forge, dir.path(), 10).await.is_err());
+                assert!(
+                    set_pull_work_item(forge, dir.path(), 10, &work_change())
+                        .await
+                        .is_err()
+                );
+            }
+            for id in [0, u32::MAX] {
+                let mut change = work_change();
+                change.id = id;
+                assert!(
+                    set_pull_work_item(Forge::Azure, dir.path(), 10, &change)
+                        .await
+                        .is_err()
+                );
+                assert!(
+                    pull_work_items(Forge::Azure, dir.path(), id.into())
+                        .await
+                        .is_err()
+                );
+            }
+        },
+    )
+    .await;
+}

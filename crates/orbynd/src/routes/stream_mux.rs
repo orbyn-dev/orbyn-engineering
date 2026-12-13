@@ -102,7 +102,11 @@ async fn open(
     let (id, rx, lease) = state.access.streams.open(&principal(&state, &headers)?)?;
     let hello = Event::default()
         .event("hello")
-        .json_data(json!({ "stream_id": id, "version": VERSION }))
+        .json_data(json!({
+            "stream_id": id,
+            "version": VERSION,
+            "epoch": state.core.store.epoch(),
+        }))
         .expect("a hello serializes");
     let frames = stream::unfold((rx, lease, 0u64), |(mut rx, lease, count)| async move {
         let out = rx.recv().await?;
@@ -154,6 +158,8 @@ struct Subscribe {
     topic: String,
     #[serde(default)]
     last_seq: Option<i64>,
+    #[serde(default)]
+    epoch: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -181,6 +187,7 @@ async fn subscribe(
         body.topic.clone(),
         topic,
         body.last_seq.unwrap_or(0).max(0),
+        body.epoch,
     )
     .await?;
     hub.attach(&id, &principal, &body.topic, task.abort_handle())?;
@@ -229,6 +236,7 @@ fn control(topic: &str, word: &'static str, reason: Option<&'static str>) -> Out
 
 /// Checks what the topic's separate route checks, then feeds it from the same source. Refusals are answered by the subscribe; what
 /// goes wrong later is a control frame.
+#[allow(clippy::too_many_arguments)]
 async fn start(
     core: Arc<Core>,
     hub: Arc<Hub>,
@@ -237,7 +245,22 @@ async fn start(
     key: String,
     topic: Topic,
     last: i64,
+    epoch: Option<String>,
 ) -> Result<JoinHandle<()>, CoreError> {
+    if epoch
+        .as_deref()
+        .is_some_and(|client_epoch| client_epoch != core.store.epoch())
+    {
+        return Ok(tokio::spawn(async move {
+            put(
+                &hub,
+                &id,
+                &tx,
+                control(&key, "resync", Some("epoch_mismatch")),
+            )
+            .await;
+        }));
+    }
     Ok(match topic {
         Topic::Thread(thread) => {
             core.store.thread(&thread)?;
@@ -268,17 +291,21 @@ async fn start(
             let mut rx = core.crew_subscribe_thread_channel()?;
             let initial = core.crew_thread_channel_snapshot(&thread_id)?;
             tokio::spawn(async move {
-                if let Some(out) =
-                    event(&key, None, &json!({ "kind": "snapshot", "event": initial }))
-                    && !put(&hub, &id, &tx, out).await
+                let mut seq: i64 = 1;
+                if let Some(out) = event(
+                    &key,
+                    Some(seq),
+                    &json!({ "kind": "snapshot", "event": initial }),
+                ) && !put(&hub, &id, &tx, out).await
                 {
                     return;
                 }
                 loop {
                     match rx.recv().await {
                         Ok(ev) if ev.thread_id == thread_id => {
+                            seq += 1;
                             if let Some(out) =
-                                event(&key, None, &json!({ "kind": "update", "event": ev }))
+                                event(&key, Some(seq), &json!({ "kind": "update", "event": ev }))
                                 && !put(&hub, &id, &tx, out).await
                             {
                                 return;
@@ -286,12 +313,16 @@ async fn start(
                         }
                         Ok(_) => continue,
                         Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                            if let Ok(snap) = core.crew_thread_channel_snapshot(&thread_id)
-                                && let Some(out) =
-                                    event(&key, None, &json!({ "kind": "snapshot", "event": snap }))
-                                && !put(&hub, &id, &tx, out).await
-                            {
-                                return;
+                            if let Ok(snap) = core.crew_thread_channel_snapshot(&thread_id) {
+                                seq += 1;
+                                if let Some(out) = event(
+                                    &key,
+                                    Some(seq),
+                                    &json!({ "kind": "snapshot", "event": snap }),
+                                ) && !put(&hub, &id, &tx, out).await
+                                {
+                                    return;
+                                }
                             }
                         }
                         Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
@@ -625,12 +656,14 @@ mod tests {
             "crew-channel:th-mux".into(),
             Topic::CrewChannel("th-mux".into()),
             0,
+            None,
         )
         .await
         .unwrap();
 
         let first = rx.recv().await.unwrap();
         assert_eq!(first.topic, "crew-channel:th-mux");
+        assert_eq!(first.seq, Some(1));
         match first.body {
             Body::Event(value) => {
                 assert_eq!(value["kind"], "snapshot");
@@ -660,6 +693,7 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
+        assert_eq!(update.seq, Some(2));
         match update.body {
             Body::Event(value) => {
                 assert_eq!(value["kind"], "update");
@@ -679,9 +713,43 @@ mod tests {
             "crew-channel:   ".into(),
             Topic::CrewChannel("   ".into()),
             0,
+            None,
         )
         .await
         .unwrap_err();
         assert!(matches!(refused, CoreError::Invalid(_)), "{refused:?}");
+    }
+
+    #[tokio::test]
+    async fn epoch_mismatch_emits_resync_control_frame() {
+        use orbyn_core::{Core, CoreConfig};
+
+        let folder = crate::routes::fixture::TempDir::new("stream-mux-epoch");
+        let dir = folder.path().to_owned();
+        let config = CoreConfig::new(dir.join("data"), "http://127.0.0.1:1".into());
+        let core = Arc::new(Core::open(config).unwrap());
+
+        let hub = Arc::new(Hub::with_patience(Duration::from_secs(1)));
+        let (id, mut rx, _lease) = hub.open("alice").unwrap();
+        let tx = hub.sender(&id, "alice").unwrap();
+        start(
+            core,
+            hub,
+            id,
+            tx,
+            "thread:any-thread".into(),
+            Topic::Thread("any-thread".into()),
+            0,
+            Some("stale-epoch".into()),
+        )
+        .await
+        .unwrap();
+
+        let frame = rx.recv().await.expect("resync control frame");
+        assert_eq!(frame.topic, "thread:any-thread");
+        assert!(
+            matches!(frame.body, Body::Control("resync", Some("epoch_mismatch"))),
+            "expected epoch_mismatch resync"
+        );
     }
 }

@@ -4,9 +4,21 @@ import { describe, expect, it, vi } from "vitest";
 import { applyEvents, emptyLog } from "../../product/timeline/projection";
 import type { ToolItem } from "../../product/timeline/types";
 import { WorkflowControls } from "./WorkflowControls";
-import type { AgUiEvent, WireThreadEvent } from "../../api/types";
+import type { AgUiEvent, EngineStatus, Thread, WireThreadEvent } from "../../api/types";
+import { useWorkspace } from "../../product/state/workspace";
+import { engines as mockEngines } from "../../../mock/fixtures";
 
 const THREAD = "t-workflow";
+
+function seedWorkflowEngine(stopTask: boolean) {
+  const base = mockEngines[0]!;
+  const engine: EngineStatus = { ...base, capabilities: { ...base.capabilities, stop_task: stopTask } };
+  const thread = { id: THREAD, engine: engine.id } as Thread;
+  useWorkspace.setState({
+    threads: { [THREAD]: thread },
+    engines: { data: [engine], error: null, loading: false },
+  });
+}
 
 const tool = (workflow?: ToolItem["workflow"]): ToolItem => ({
   key: "tool:wf",
@@ -63,6 +75,7 @@ describe("workflow controls", () => {
 
   it("stops a running workflow and shows a refusal", async () => {
     const user = userEvent.setup();
+    seedWorkflowEngine(true);
     const calls = stubFetch(() =>
       new Response(JSON.stringify({ code: "invalid", message: "This workflow is no longer running." }), { status: 400 }),
     );
@@ -70,6 +83,13 @@ describe("workflow controls", () => {
     await user.click(screen.getByRole("button", { name: "Stop workflow" }));
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("no longer running"));
     expect(calls).toEqual([{ url: `/api/threads/${THREAD}/workflows/wf/stop`, method: "POST" }]);
+  });
+
+  it("hides Stop workflow when engine does not support stop_task", () => {
+    seedWorkflowEngine(false);
+    render(<WorkflowControls item={tool({ state: "running", name: "probe" })} threadId={THREAD} live />);
+    expect(screen.getByRole("button", { name: "View script" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Stop workflow" })).toBeNull();
   });
 });
 

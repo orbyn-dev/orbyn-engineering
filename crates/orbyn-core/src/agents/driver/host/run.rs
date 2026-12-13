@@ -57,7 +57,7 @@ pub(super) struct Run {
     pub events: mpsc::Sender<EngineEvent>,
     pub cancel: CancellationToken,
     pub steering: mpsc::UnboundedReceiver<SteerMessage>,
-    pub controls: mpsc::UnboundedReceiver<RunControl>,
+    pub controls: Option<mpsc::UnboundedReceiver<RunControl>>,
     pub cancel_grace: std::time::Duration,
     /// What the `send` response already said.
     pub accepted: Value,
@@ -347,7 +347,7 @@ impl Run {
                     }
                     self.respond(&resolution.request_id, resolution.decision);
                 }
-                Some(RunControl::StopWorkflow { tool_call_id }) = self.controls.recv() => {
+                Some(RunControl::StopWorkflow { tool_call_id }) = recv_control(&mut self.controls) => {
                     if let Some(task) = tasks.get(&tool_call_id) {
                         self.connection.fire(
                             "stopTask",
@@ -544,5 +544,14 @@ impl Run {
             ClosedReason::Shutdown | ClosedReason::Stopped => EngineOutcome::Cancelled,
             ClosedReason::Crash(_) | ClosedReason::Idle => host_stopped(),
         }
+    }
+}
+
+async fn recv_control(
+    controls: &mut Option<mpsc::UnboundedReceiver<RunControl>>,
+) -> Option<RunControl> {
+    match controls {
+        Some(rx) => rx.recv().await,
+        None => std::future::pending().await,
     }
 }

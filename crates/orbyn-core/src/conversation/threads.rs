@@ -143,6 +143,13 @@ impl Core {
     /// keeps dying stops after a few tries, and your own message resets the count.
     pub fn continue_interrupted(&self) {
         for id in &self.recovery.interrupted_threads {
+            if self.recovery.uncertain_threads.contains(id) {
+                tracing::info!(
+                    thread = %id,
+                    "skipping automatic restart continuation for thread with uncertain in-flight tool effects"
+                );
+                continue;
+            }
             let enabled = self.store.thread(id).ok().is_some_and(|thread| {
                 self.preference("continue_threads_after_update", Some(&thread.project_id))
                     .is_ok_and(|on| on == serde_json::json!(true))
@@ -255,9 +262,8 @@ mod tests {
             sandbox: false,
             managed: true,
             skill_delivery: Vec::new(),
-            goal_control: false,
-            decline_feedback: false,
             permission_modes: orbyn_contracts::PermissionMode::ALL.to_vec(),
+            ..Default::default()
         }
     }
 
@@ -561,6 +567,139 @@ mod tests {
                 .take_resume_try(&f.thread, MAX_RESUME_TRIES)
                 .unwrap(),
             "with a fresh budget"
+        );
+    }
+
+    #[tokio::test]
+    async fn continue_interrupted_skips_threads_with_uncertain_tool_effects() {
+        let dir = TempDir::new();
+        let data = dir.path().join("data");
+        let root = crate::testing::library(&dir.path().join("library"));
+        let make_config = || {
+            let mut config = CoreConfig::new(data.clone(), "http://127.0.0.1:1".into());
+            config.engines.lookup_latest = false;
+            config.engines.update_timeout = Duration::from_secs(30);
+            config
+        };
+
+        let first = Core::open(make_config()).unwrap();
+        first.engines.register(Arc::new(ScriptDriver {
+            script: Arc::new(|| vec![EngineEvent::Finished(EngineOutcome::Completed)]),
+        }));
+        first
+            .workspace
+            .setup(WorkspaceSetup {
+                url: None,
+                adopt_path: Some(root.to_string_lossy().into_owned()),
+            })
+            .await
+            .unwrap();
+        let project = first.new_project("project", false, None).await.unwrap();
+        first.store.trust_project(&project.id, "t").unwrap();
+        first
+            .set_preferences(
+                Some(&project.id),
+                &std::collections::BTreeMap::from([(
+                    "continue_threads_after_update".into(),
+                    serde_json::json!(true),
+                )]),
+            )
+            .unwrap();
+
+        let uncertain_thread = first
+            .create_thread(CreateThread {
+                project_id: Some(project.id.clone()),
+                engine: "script".into(),
+                model: None,
+                title: Some("uncertain".into()),
+                worktree: None,
+                skill_profile: None,
+                base_branch: None,
+                effort: None,
+                options: Default::default(),
+                branch_name_seed: None,
+            })
+            .await
+            .unwrap()
+            .id;
+        let clean_thread = first
+            .create_thread(CreateThread {
+                project_id: Some(project.id),
+                engine: "script".into(),
+                model: None,
+                title: Some("clean".into()),
+                worktree: None,
+                skill_profile: None,
+                base_branch: None,
+                effort: None,
+                options: Default::default(),
+                branch_name_seed: None,
+            })
+            .await
+            .unwrap()
+            .id;
+
+        // Simulate two active runs from a crashed process: one mid-Write tool call, one without.
+        let uncertain_run = first
+            .store
+            .admit_run(crate::store::Admission {
+                thread_id: &uncertain_thread,
+                prompt: "edit file",
+                actor: "tester",
+            })
+            .unwrap();
+        first.store.mark_starting(&uncertain_run.id).unwrap();
+        first.store.mark_running(&uncertain_run.id).unwrap();
+        first
+            .store
+            .append_run_event(
+                &uncertain_run.id,
+                &AgUiEvent::ToolCallStart {
+                    tool_call_id: "tc-write".into(),
+                    tool_call_name: "Write".into(),
+                },
+            )
+            .unwrap();
+
+        let clean_run = first
+            .store
+            .admit_run(crate::store::Admission {
+                thread_id: &clean_thread,
+                prompt: "answer question",
+                actor: "tester",
+            })
+            .unwrap();
+        first.store.mark_starting(&clean_run.id).unwrap();
+        first.store.mark_running(&clean_run.id).unwrap();
+        drop(first);
+
+        let restarted = Core::open(make_config()).unwrap();
+        restarted.engines.register(Arc::new(ScriptDriver {
+            script: Arc::new(|| vec![EngineEvent::Finished(EngineOutcome::Completed)]),
+        }));
+        assert!(
+            restarted
+                .recovery
+                .uncertain_threads
+                .contains(&uncertain_thread)
+        );
+        assert!(!restarted.recovery.uncertain_threads.contains(&clean_thread));
+
+        restarted.continue_interrupted();
+
+        assert_eq!(
+            restarted.store.run_count(&uncertain_thread).unwrap(),
+            1,
+            "uncertain thread must stay interrupted without auto-continuation"
+        );
+        assert_eq!(
+            restarted.store.run(&uncertain_run.id).unwrap().state,
+            RunState::Interrupted
+        );
+        assert_eq!(
+            restarted.store.run_count(&clean_thread).unwrap(),
+            2,
+            "clean interrupted thread should still auto-continue"
         );
     }
 }

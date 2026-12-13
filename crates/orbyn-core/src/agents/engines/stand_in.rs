@@ -52,6 +52,11 @@ impl EngineDriver for StandIn {
                 goal_control: false,
                 decline_feedback: false,
                 permission_modes: self.modes.clone(),
+                background_tasks: false,
+                stop_task: false,
+                steer: false,
+                fork: false,
+                revert: false,
             },
         }
     }

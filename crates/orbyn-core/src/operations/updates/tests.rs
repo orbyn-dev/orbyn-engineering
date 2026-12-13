@@ -39,9 +39,8 @@ impl EngineDriver for Fake {
                 sandbox: false,
                 managed: true,
                 skill_delivery: Vec::new(),
-                goal_control: false,
-                decline_feedback: false,
                 permission_modes: orbyn_contracts::PermissionMode::ALL.to_vec(),
+                ..Default::default()
             },
         }
     }

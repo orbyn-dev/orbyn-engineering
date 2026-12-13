@@ -1318,3 +1318,143 @@ fn last_session_model_resets_at_session_restarted_boundary() {
         .unwrap();
     assert_eq!(f.store.last_session_model(&f.thread).unwrap(), None);
 }
+
+#[test]
+fn terminal_run_cannot_be_mutated_by_late_event_or_second_close() {
+    let f = fixture();
+    let run = running(&f.store, &f.thread);
+    f.store.finish_run(&run, RunState::Cancelled, None).unwrap();
+    let count_after_cancel = f.store.events_after(&f.thread, 0, 100).unwrap().len();
+
+    assert!(matches!(
+        f.store.append_run_event(
+            &run,
+            &AgUiEvent::Custom {
+                name: "steer.state".into(),
+                value: json!({ "message_id": "m1", "state": "delivered" }),
+            },
+        ),
+        Err(CoreError::RunClosed)
+    ));
+    assert!(matches!(
+        f.store.finish_run(&run, RunState::Completed, None),
+        Err(CoreError::RunClosed)
+    ));
+    assert_eq!(f.store.run(&run).unwrap().state, RunState::Cancelled);
+    assert_eq!(
+        f.store.events_after(&f.thread, 0, 100).unwrap().len(),
+        count_after_cancel
+    );
+}
+
+#[test]
+fn recovery_marks_open_mutating_tool_call_uncertain_and_allows_read_only() {
+    let f = fixture();
+    let project_id = f.store.thread(&f.thread).unwrap().project_id;
+    let mutating_run = running(&f.store, &f.thread);
+    f.store
+        .append_run_event(
+            &mutating_run,
+            &AgUiEvent::ToolCallStart {
+                tool_call_id: "tc-bash".into(),
+                tool_call_name: "Bash".into(),
+            },
+        )
+        .unwrap();
+
+    // A mutating tool whose args finished streaming (`ToolCallEnd`) before crash, with no `ToolCallResult` yet.
+    let ended_no_result_thread = thread_in(&f.store, &project_id);
+    let ended_no_result_run = running(&f.store, &ended_no_result_thread);
+    f.store
+        .append_run_event(
+            &ended_no_result_run,
+            &AgUiEvent::ToolCallStart {
+                tool_call_id: "tc-edit".into(),
+                tool_call_name: "Edit".into(),
+            },
+        )
+        .unwrap();
+    f.store
+        .append_run_event(
+            &ended_no_result_run,
+            &AgUiEvent::ToolCallEnd {
+                tool_call_id: "tc-edit".into(),
+            },
+        )
+        .unwrap();
+
+    let clean_thread = thread_in(&f.store, &project_id);
+    let readonly_run = running(&f.store, &clean_thread);
+    f.store
+        .append_run_event(
+            &readonly_run,
+            &AgUiEvent::ToolCallStart {
+                tool_call_id: "tc-read".into(),
+                tool_call_name: "Read".into(),
+            },
+        )
+        .unwrap();
+
+    let successor = Store::open(&f.path, "epoch-c").unwrap();
+    let recovery = successor.recover().unwrap();
+    assert_eq!(recovery.interrupted_runs, 3);
+    assert!(recovery.interrupted_threads.contains(&f.thread));
+    assert!(
+        recovery
+            .interrupted_threads
+            .contains(&ended_no_result_thread)
+    );
+    assert!(recovery.interrupted_threads.contains(&clean_thread));
+    assert!(
+        recovery.uncertain_threads.contains(&f.thread),
+        "open Bash tool call must mark thread uncertain"
+    );
+    assert!(
+        recovery.uncertain_threads.contains(&ended_no_result_thread),
+        "Edit tool call with ToolCallEnd but no ToolCallResult must still mark thread uncertain"
+    );
+    assert!(
+        !recovery.uncertain_threads.contains(&clean_thread),
+        "open read-only Read tool call should not mark thread uncertain"
+    );
+    assert_eq!(
+        successor.run(&mutating_run).unwrap().state,
+        RunState::Interrupted
+    );
+    assert_eq!(
+        successor.run(&ended_no_result_run).unwrap().state,
+        RunState::Interrupted
+    );
+    assert_eq!(
+        successor.run(&readonly_run).unwrap().state,
+        RunState::Interrupted
+    );
+
+    // `tc-edit` already had `ToolCallEnd`, so recovery must synthesize only `ToolCallResult` (no duplicate `ToolCallEnd`).
+    let edit_events = successor
+        .events_after(&ended_no_result_thread, 0, 100)
+        .unwrap();
+    let edit_ends = edit_events
+        .iter()
+        .filter(|e| matches!(&e.event, AgUiEvent::ToolCallEnd { tool_call_id } if tool_call_id == "tc-edit"))
+        .count();
+    let edit_results = edit_events
+        .iter()
+        .filter(|e| matches!(&e.event, AgUiEvent::ToolCallResult { tool_call_id, .. } if tool_call_id == "tc-edit"))
+        .count();
+    assert_eq!(edit_ends, 1, "must not synthesize duplicate ToolCallEnd");
+    assert_eq!(edit_results, 1, "must synthesize ToolCallResult");
+
+    // `tc-bash` had neither `ToolCallEnd` nor `ToolCallResult`, so recovery synthesizes both.
+    let bash_events = successor.events_after(&f.thread, 0, 100).unwrap();
+    let bash_ends = bash_events
+        .iter()
+        .filter(|e| matches!(&e.event, AgUiEvent::ToolCallEnd { tool_call_id } if tool_call_id == "tc-bash"))
+        .count();
+    let bash_results = bash_events
+        .iter()
+        .filter(|e| matches!(&e.event, AgUiEvent::ToolCallResult { tool_call_id, .. } if tool_call_id == "tc-bash"))
+        .count();
+    assert_eq!(bash_ends, 1, "must synthesize ToolCallEnd");
+    assert_eq!(bash_results, 1, "must synthesize ToolCallResult");
+}

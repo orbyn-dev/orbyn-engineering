@@ -1064,9 +1064,8 @@ mod tests {
                 sandbox: true,
                 managed,
                 skill_delivery: Vec::new(),
-                goal_control: false,
-                decline_feedback: false,
                 permission_modes: Vec::new(),
+                ..Default::default()
             },
             installed,
             path: installed.then(|| format!("/usr/bin/{id}")),
