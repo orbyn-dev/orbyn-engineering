@@ -273,3 +273,116 @@ test("a saved prerequisite blocks stale completion and unlocks only after the re
     await service.stop();
   }
 });
+
+test("two desktop windows review a combined plan without saving until the latest revision is confirmed", async ({ page }, info) => {
+  test.setTimeout(90_000);
+  const service = await startFakeService(info.outputPath("combined-draft-launches.ndjson"));
+  try {
+    const { source, setup } = await trustedSolo(page, service);
+    const path = `/api/threads/${source.id}/session-plan`;
+    const read = () => service.api<SessionPlanState>("GET", path);
+    await setup(path, { expected_revision: 0, plan: {
+      id: "", title: "Invoice export", markdown: "Review the CSV.", constraints: "Sample data only.",
+      steps: [{ id: "check", title: "Check column order", completed: true }],
+    } });
+    const initial = await read();
+    const other = await page.context().newPage();
+    await desktopPerson(other, service.personKey ?? "");
+    const session = (tab: Page) => tab.getByRole("dialog", { name: "Session plan", exact: true });
+    const editor = (tab: Page) => tab.getByRole("dialog", { name: "Revise plan", exact: true });
+    const open = (tab: Page) => tab.getByRole("button", { name: "Session", exact: true }).click();
+    const revise = (tab: Page) => session(tab).getByRole("button", { name: "Revise plan", exact: true }).click();
+    const save = (tab: Page) => editor(tab).getByRole("button", { name: "Save revision", exact: true }).click();
+    for (const tab of [page, other]) {
+      await tab.setViewportSize({ width: 1280, height: 860 });
+      await tab.goto(`${service.page}#/threads/${source.id}`);
+      await open(tab);
+      await revise(tab);
+      await expect(editor(tab)).toContainText("Current revision 1");
+    }
+
+    const writes: number[] = [];
+    page.on("request", (request) => {
+      if (request.method() === "POST" && new URL(request.url()).pathname === path) {
+        writes.push(request.postDataJSON().expected_revision);
+      }
+    });
+    const localTitle = "Check invoice date ranges";
+    const localMarkdown = "Verify both date boundaries in the exported CSV.";
+    await editor(page).getByLabel("Title", { exact: true }).fill(localTitle);
+    await editor(page).getByLabel("Markdown", { exact: true }).fill(localMarkdown);
+    const remoteSave = async (revision: number, title: string, constraints: string) => {
+      await editor(other).getByLabel("Title", { exact: true }).fill(title);
+      await editor(other).getByLabel("Constraints", { exact: true }).fill(constraints);
+      await save(other);
+      await expect(session(other)).toContainText(`Revision ${revision} saved`);
+      return read();
+    };
+    const conflict = page.getByRole("dialog", { name: "Plan changed", exact: true });
+    const review = page.getByRole("dialog", { name: "Review combined draft", exact: true });
+    const combine = review.getByRole("button", { name: "Use combined draft", exact: true });
+    const reviewConflict = async (latest: SessionPlanState) => {
+      const response = page.waitForResponse((res) =>
+        res.request().method() === "POST" && new URL(res.url()).pathname === path);
+      await save(page);
+      expect((await response).status()).toBe(409);
+      await expect(conflict).toContainText("Nothing was saved");
+      await conflict.getByRole("button", { name: "Review combined draft", exact: true }).click();
+      await expect(review).toContainText(localTitle);
+      await expect(review).toContainText(latest.plan!.title);
+      await expect(combine).toBeDisabled();
+    };
+    const checkDraft = async (latest: SessionPlanState, title: string) => {
+      await combine.click();
+      await expect(editor(page)).toContainText(`Current revision ${latest.revision}`);
+      await expect(editor(page).getByLabel("Title", { exact: true })).toHaveValue(title);
+      await expect(editor(page).getByLabel("Markdown", { exact: true })).toHaveValue(localMarkdown);
+      await expect(editor(page).getByLabel("Constraints", { exact: true })).toHaveValue(latest.plan!.constraints);
+      expect(await read()).toEqual(latest);
+    };
+
+    const second = await remoteSave(2, "Review invoice downloads", "Keep column order.");
+    await reviewConflict(second);
+    await review.getByRole("button", { name: "Back", exact: true }).click();
+    const reopen = conflict.getByRole("button", { name: "Review combined draft", exact: true });
+    await expect(reopen).toBeFocused();
+    await reopen.click();
+    const yourDraft = review.getByRole("radio", { name: "Your draft", exact: true });
+    await yourDraft.check();
+    for (const width of [375, 1280]) {
+      await page.setViewportSize({ width, height: 860 });
+      await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      await expect(review).toBeVisible();
+      await expect(yourDraft).toBeChecked();
+      await expect.poll(() => review.evaluate((dialog) =>
+        dialog.scrollWidth <= dialog.clientWidth + 1 && dialog.getBoundingClientRect().left >= -1 &&
+        dialog.getBoundingClientRect().right <= window.innerWidth + 1)).toBe(true);
+    }
+    await checkDraft(second, localTitle);
+    expect(writes).toEqual([1]);
+
+    // The other window advances again while the reviewed draft is still unsaved.
+    await revise(other);
+    const third = await remoteSave(3, "Verify invoice exports", "Keep column order and quoting.");
+    await reviewConflict(third);
+    await review.getByRole("radio", { name: "Revision 3", exact: true }).check();
+    await checkDraft(third, third.plan!.title);
+    expect(writes).toEqual([1, 2]);
+    await save(page);
+    await expect(session(page)).toContainText("Revision 4 saved");
+    expect(writes).toEqual([1, 2, 3]);
+    expect(await read()).toEqual({ revision: 4, plan: { ...third.plan, markdown: localMarkdown } });
+    expect(third.plan!.id).toBe(initial.plan!.id);
+    await other.reload();
+    await open(other);
+    await expect(session(other)).toContainText("Current revision 4");
+    await expect(session(other)).toContainText(third.plan!.title);
+    await expect(session(other)).toContainText("1 of 1 complete");
+    await session(other).getByText("Read plan", { exact: true }).click();
+    await expect(session(other)).toContainText(localMarkdown);
+    await expect(session(other)).toContainText(third.plan!.constraints);
+    await other.close();
+  } finally {
+    await service.stop();
+  }
+});

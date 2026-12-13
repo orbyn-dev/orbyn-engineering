@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { SessionPlan } from "../../generated/SessionPlan";
 import { installMockFetch } from "../../test-support";
 import { SessionFollowTitle, useSessionFollow } from "./SessionFollow";
-import { ThreadHeaderMenu } from "./ThreadHeaderMenu";
+import { SessionButton, ThreadHeaderMenu } from "./ThreadHeaderMenu";
 import * as operations from "./api";
 
 const path = "/api/threads/t-done/session-plan";
@@ -106,4 +106,43 @@ it("re-reads only the affected thread after another editor wins a save", async (
   });
   expect(await screen.findByText("Invoice exports · 1/2 · Verify download")).toBeVisible();
   expect(reads()).toHaveLength(2);
+});
+
+it.each(["toolbar", "menu", "follow"])("keeps a draft and its conflict choice across layout changes from the %s", async (entry) => {
+  const user = userEvent.setup();
+  mock.handle("POST", path, { expected_revision: 0, plan });
+  const thread = mock.threads.find((item) => item.id === "t-done")!;
+  const header = (narrow: boolean) => <>
+    <SessionFollowTitle thread={thread} summary={plan.title} narrow={narrow} />
+    <SessionButton threadId={thread.id} showButton={!narrow} />
+    <ThreadHeaderMenu thread={thread} sessionHint={narrow ? plan.title : null} />
+  </>;
+  const startsNarrow = entry === "menu";
+  const view = render(header(startsNarrow));
+  if (startsNarrow) {
+    expect(screen.queryByRole("button", { name: "Session" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Thread menu" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Session" }));
+  } else {
+    await user.click(screen.getByRole("button", { name: entry === "follow" ? "Open Session · Invoice exports" : "Session" }));
+  }
+  await user.click(await screen.findByRole("button", { name: "Revise plan" }));
+  const title = screen.getByLabelText("Title");
+  await user.type(title, " draft");
+  view.rerender(header(!startsNarrow));
+  expect(screen.getByLabelText("Title")).toBe(title);
+  expect(title).toHaveValue("Invoice exports draft");
+  const saved = mock.handle("GET", path).body as { plan: SessionPlan };
+  mock.handle("POST", path, { expected_revision: 1, plan: { ...saved.plan, title: "Other version" } });
+  await user.click(screen.getByRole("button", { name: "Save revision" }));
+  await user.click(await screen.findByRole("button", { name: "Review combined draft" }));
+  const choice = screen.getByRole("radio", { name: "Your draft" });
+  await user.click(choice);
+  view.rerender(header(startsNarrow));
+  view.rerender(header(!startsNarrow));
+  expect(screen.getByRole("radio", { name: "Your draft" })).toBe(choice);
+  expect(choice).toBeChecked();
+  await user.click(screen.getByRole("button", { name: "Use combined draft" }));
+  expect(screen.getByLabelText("Title")).toHaveValue("Invoice exports draft");
+  expect(mock.handle("GET", path).body).toMatchObject({ revision: 2, plan: { title: "Other version" } });
 });

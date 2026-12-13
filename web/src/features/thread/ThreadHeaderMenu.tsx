@@ -137,13 +137,15 @@ export function ThreadHeaderMenu({
   );
 }
 
-/** Sits beside Layout on wide screens. The menu entry remains available at every width. */
-export function SessionButton({ threadId, bots }: { threadId: string; bots?: readonly DelegatedBotSummary[] }) {
+/** Only the trigger is width-dependent. Keep an open editor mounted while the toolbar changes. */
+export function SessionButton({ threadId, bots, showButton = true }: {
+  threadId: string; bots?: readonly DelegatedBotSummary[]; showButton?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   return <>
-    <IconButton label="Session" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+    {showButton && <IconButton label="Session" aria-haspopup="dialog" onClick={() => setOpen(true)}>
       <ListChecks size={16} aria-hidden />
-    </IconButton>
+    </IconButton>}
     {open && <SessionPlanDialog key={threadId} threadId={threadId} bots={bots} onClose={() => setOpen(false)} />}
   </>;
 }

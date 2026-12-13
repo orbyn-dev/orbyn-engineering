@@ -46,6 +46,12 @@ or fail on the network, and what to click first. Use the design's frame id for a
 
 The invoice example opens the real Activity tab, Session dialog and folder menu. The session preview starts unattached. The narrow preview shows the saved checklist at 375 px. Both comparison revisions belong to the same thread. The Crew example shows two reports for one assignment and an unavailable channel. These scenarios use the development mock only.
 
+The `eng2-plan-conflict` frame uses two desktop windows in the real-service
+`session-continuity.spec.ts` test. Save competing titles and separate Markdown
+and constraint edits. Open **Review combined draft**, choose a title, resize the
+window and confirm the preview before saving. A second conflict must preserve
+the reviewed draft. This scenario needs two writers and runs outside the mock catalog.
+
 **Resume and triage.** `eng2-pr-list`, `eng2-pr-detail`, `eng2-issues`, `eng2-investigation`, `eng2-settings`, `eng2-settings-search`, `eng2-crew`, `eng2-bot-motion`, `eng2-states` (offline example)
 
 **The shell.** `shell-home`, `shell-new-thread`, `shell-ledger`, `shell-thread-row-actions`, `shell-project-controls`, `update-sources`

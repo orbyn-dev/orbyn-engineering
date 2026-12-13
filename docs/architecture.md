@@ -726,6 +726,11 @@ desktop service returns `403 person_required`. Neither changes history.
 The request includes the expected revision. The service assigns the identity on attachment.
 It checks identity and revision in the same transaction as the append. A stale
 write returns 409 so the editor can keep its draft and compare changes.
+For the same attached plan, the editor can prepare a new draft from the original,
+local and latest revisions. It compares each text field and each step by ID.
+Overlapping edits require an explicit choice. Review never writes to the service.
+Saving checks the latest reviewed revision again. Replacing or detaching a plan
+prevents combining it with the old draft.
 `GET /api/threads/{id}/session-plan/history` reads revisions newest first.
 Attaching a plan never starts a run, grants permissions or writes a project file.
 

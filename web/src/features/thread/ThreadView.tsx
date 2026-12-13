@@ -135,7 +135,7 @@ export function TopBar({
       ) : null}
       <GitActions thread={thread} />
       {branch ? <BranchShortcut thread={thread} /> : null}
-      {isWide(layout) && <SessionButton threadId={thread.id} bots={bots} />}
+      <SessionButton threadId={thread.id} bots={bots} showButton={isWide(layout)} />
       <div className="layout-toggles" role="group" aria-label="Layout">
         {/* A plain button on the phone: the sheet replaces the whole thread, header included, so it is never shown pressed. */}
         <IconButton label="Show side panel" data-panel-toggle pressed={narrow ? undefined : panelShown} onClick={onTogglePanel}>
