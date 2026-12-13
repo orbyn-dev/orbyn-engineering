@@ -219,6 +219,12 @@ const readingLayout = (width) => ({
 });
 
 export const FRAMES = {
+  "eng2-save-memory": { route: "#/threads/t-done", scenario: "invoice-plan", steps: [
+    { do: "moveFocus", selector: '.msg-user [aria-label="Save as memory"]', key: "Enter", target: '.mem-dialog [data-dialog-focus]' },
+  ] },
+  "eng2-turn-skills": { route: "#/threads/t-done", scenario: "invoice-skills", steps: [
+    { do: "moveFocus", selector: ".turn-skills > summary", text: "Skills loaded · 1", key: "Enter", target: ".turn-skills[open] > summary" },
+  ] },
   "eng2-plan-receipt": {
     ...invoiceActivity([
       { do: "fill", label: "Search activity", value: "Plan revision" },

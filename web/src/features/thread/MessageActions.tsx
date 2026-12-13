@@ -75,8 +75,6 @@ export function MessageActions({ text, runId, role, done }: { done?: boolean; te
       <IconButton label="Copy message" onClick={copy}>
         {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
       </IconButton>
-      {done && scoped === null && text.trim() &&
-        <SavedMessageActions text={text} role={role} />}
       {role === "assistant" && threadId ? (
         <IconButton
           label="Cite in your message"
@@ -96,6 +94,8 @@ export function MessageActions({ text, runId, role, done }: { done?: boolean; te
           <Undo2 size={14} aria-hidden />
         </IconButton>
       ) : null}
+      {done && scoped === null && text.trim() &&
+        <SavedMessageActions text={text} role={role} />}
       {restoring && threadId && runId ? <RestoreFilesDialog threadId={threadId} runId={runId} onClose={() => setRestoring(false)} /> : null}
       {rewinding ? (
         <ConfirmDialog

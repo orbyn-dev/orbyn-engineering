@@ -691,6 +691,12 @@ the read, the library Git revision. Provider events cannot author this receipt.
 Search, native discovery and Memory records do not establish retrieval or use.
 No Memory context is loaded by this feature.
 
+Chat shows **Skills loaded** only for recorded loads in the displayed turn.
+Open a receipt in Activity to inspect its source, revision when known and
+response digest. A load proves which bytes the service supplied. It cannot
+establish that the engine followed the skill. Chat never infers a load from
+a mention, search result or installed skill.
+
 The local Crew Preview read `GET /api/threads/{id}/runs/{run}/gate` reports
 automated checks only. It requires an exact worker report on a single attempt,
 one code-decided checks Gate and its matching Evidence for a single commit.

@@ -714,6 +714,33 @@ export function invoiceLog(withReceipt = false): WireThreadEvent[] {
   ]);
 }
 
+/** One mention, one repeated Library receipt, then distinct Device loads in a later turn. */
+export function invoiceSkillsLog(): WireThreadEvent[] {
+  const receipt = (skill_id: string, source: "library" | "device"): AgUiEvent => ({
+    type: "CUSTOM", name: "skill.loaded", value: {
+      skill_id, source, digest: (source === "library" ? "7a" : "8b").repeat(32),
+      library_revision: source === "library" ? "a41c9e2c0ffee0123456789abcdef0123456789a" : null,
+    },
+  });
+  const turn = (runId: string, start: number, request: string, loads: AgUiEvent[], report: string) =>
+    logOf("t-done", runId, start, [
+      { type: "RUN_STARTED", threadId: "t-done", runId },
+      ...user(runId + "-request", request),
+      ...loads,
+      ...assistant(runId + "-reply", report),
+      { type: "RUN_FINISHED", threadId: "t-done", runId, outcome: { type: "success" } },
+    ]);
+  return sequence([
+    ...turn("r-mention", -350, "What does invoice-export cover?", [], "It covers invoice dates and CSV output."),
+    ...turn("r-export", -240, "Check the invoice dates and verify the exported CSV.",
+      [receipt("invoice-export", "library"), receipt("invoice-export", "library")],
+      "The export contains two dates that need review."),
+    ...turn("r-done", -120, "Compare the local checks.",
+      [receipt("invoice-export", "device"), receipt("csv-review", "device")],
+      "Both local checks flagged the date format."),
+  ]);
+}
+
 /** Isolate the long Activity preview from the small session, receipt and Crew fixtures. */
 export function invoiceOutcomeLog() {
   const at = (seconds: number, events: AgUiEvent[]) => logOf("t-done", seconds >= 16230 ? "r-check" : "r-done", 0, events)

@@ -1,0 +1,25 @@
+.turn-skills {
+  margin-block: 6px 12px;
+  font-size: var(--text-caption);
+  color: var(--color-muted);
+  overflow-wrap: anywhere;
+}
+.turn-skills summary { cursor: pointer; width: fit-content; padding-block: 5px; }
+.turn-skills ul { margin: 0; padding: 0; list-style: none; }
+.turn-skills li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: var(--color-text);
+  padding-block: 5px;
+}
+.turn-skills li > span { min-width: 0; flex: 1 1 130px; }
+.turn-skills small { display: block; font-size: inherit; color: var(--color-muted); }
+.turn-skills button { border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; padding: 6px; }
+.turn-skills :is(summary, button):hover { color: var(--color-text); text-decoration: underline; }
+.turn-skills :is(summary, button):focus-visible { outline: 2px solid var(--color-focus); border-radius: var(--radius-md); }
+@media (max-width: 640px) {
+  .turn-skills :is(summary, button) { min-height: 44px; box-sizing: border-box; padding-block: 12px; }
+}

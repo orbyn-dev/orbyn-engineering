@@ -106,6 +106,14 @@ describe("the catalog", () => {
       width: 375, scenario: "invoice-plan",
       steps: [{ role: "button", name: "Thread menu" }, { role: "menuitem", name: "Session" }],
     });
+    expect(catalog["eng2-save-memory"]).toMatchObject({
+      scenario: "invoice-plan", route: "#/threads/t-done",
+      steps: [{ do: "moveFocus", selector: '.msg-user [aria-label="Save as memory"]', key: "Enter" }],
+    });
+    expect(catalog["eng2-turn-skills"]).toMatchObject({
+      scenario: "invoice-skills", route: "#/threads/t-done",
+      steps: [{ do: "moveFocus", text: "Skills loaded · 1", key: "Enter", target: ".turn-skills[open] > summary" }],
+    });
     expect(catalog["eng2-activity-outcome"]?.scenario).toBe("invoice-outcome");
     expect(catalog["eng2-activity-outcome"]?.steps?.at(-1)).toMatchObject({ role: "button", name: "Read · invoices.csv × 3" });
     expect(catalog["eng2-activity-failure"]?.steps?.slice(0, -1)).toEqual(catalog["eng2-activity"]?.steps);
