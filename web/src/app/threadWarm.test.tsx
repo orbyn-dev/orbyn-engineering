@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { setReposApi } from "../features/repos";
+import { reposApi, setReposApi } from "../features/repos";
 import { coolAllThreads, useThreadLogs } from "../product/state/threadLogs";
 import { useUi } from "../product/state/ui";
 import { installMockFetch } from "../test-support";
@@ -18,7 +18,10 @@ beforeEach(() => {
   useUi.getState().setPrefs({ welcomeDone: true });
   window.location.hash = "#/threads/t-approval";
 });
-afterEach(() => coolAllThreads());
+afterEach(() => {
+  coolAllThreads();
+  setReposApi(null);
+});
 
 describe("thread-switch: the first switch finds the thread already read", () => {
   it("thread-switch: hovering a sidebar row starts its log read once, however often the pointer comes back", async () => {
@@ -66,16 +69,9 @@ describe("thread-switch: the first switch finds the thread already read", () => 
   });
 
   it("thread-switch: keeps document panel-motion steady and deduplicates /repos across thread-header readers", async () => {
-    // The general mock returns 404 for thread repositories, which caches a feature-off
-    // answer. Exercise the real shared HTTP reader against a service offering the route.
-    setReposApi(null);
-    const through = vi.mocked(fetch).getMockImplementation()!;
-    vi.mocked(fetch).mockImplementation(async (input, init) => {
-      if (input === "/api/threads/t-approval/repos" || input === "/api/threads/t-done/repos") {
-        return Response.json([]);
-      }
-      return through(input, init);
-    });
+    // Both ordinary threads return 404 for /repos. Establish that the project offers repositories
+    // first, so this exercises overlapping header reads rather than the feature-off shortcut.
+    expect(await reposApi().list("p-app")).not.toBeNull();
     const user = userEvent.setup();
     render(<App />);
     const nav = await screen.findByRole("navigation", { name: "Workspace" });

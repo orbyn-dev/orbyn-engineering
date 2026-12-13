@@ -2,12 +2,12 @@ import { Maximize2, X } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { listPreviewTabs } from "../api";
 import type { PreviewTab } from "../../../api/types";
+import { subscribeInterval } from "../../../lib/useNow";
 import { useAsync } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
 import { IconButton } from "../../../ui/controls";
 import { PageView } from "../browser/PageView";
-
-const POLL_MS = 3000;
+import { TAB_POLL_MS } from "../browser/browserModel";
 
 /** A tab an agent opened since the last look, if the Browser panel isn't showing. */
 export function newAgentTab(tabs: PreviewTab[], seen: Set<string>): PreviewTab | null {
@@ -34,8 +34,11 @@ function FloatHost({ threadId }: { threadId: string }) {
   );
   const reload = tabs.reload;
   useEffect(() => {
-    const timer = setInterval(reload, POLL_MS);
-    return () => clearInterval(timer);
+    // On every third panel tick, both readers join the same in-flight tab list.
+    let ticks = 0;
+    return subscribeInterval(TAB_POLL_MS, () => {
+      if (++ticks % 3 === 0) void reload();
+    });
   }, [reload]);
 
   const seen = useRef(new Set<string>());

@@ -61,21 +61,14 @@ export function refreshCodeRun(runId: string): Promise<void> {
  */
 export function useCodeRun(runId: string | null, keepWatching = false): CodeRunRecord | null {
   const record = useRuns((state) => (runId ? state.records.get(runId) : undefined));
+  const missing = useRuns((state) => !!runId && state.missing.has(runId));
+  const watching = !missing && (keepWatching || !settled(record));
   useEffect(() => {
-    if (!runId) return;
-    let stopped = false;
-    const tick = () => {
-      const now = useRuns.getState();
-      if (stopped || now.missing.has(runId)) return;
-      if (settled(now.records.get(runId)) && !keepWatching) return;
-      void refresh(runId);
-    };
+    if (!runId || !watching) return;
+    const tick = () => void refresh(runId);
     tick();
     const timer = setInterval(tick, POLL_MS);
-    return () => {
-      stopped = true;
-      clearInterval(timer);
-    };
-  }, [runId, keepWatching]);
+    return () => clearInterval(timer);
+  }, [runId, watching]);
   return record ?? null;
 }

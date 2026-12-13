@@ -12,6 +12,7 @@ import { fileTabId, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { chooseRepo, setReposApi, type RepoRow, type ThreadRepo } from "../../repos";
 import * as panelsApi from "../api";
+import type { DiffBookmark } from "./diffBookmark";
 import { DiffPanel } from "./DiffPanel";
 
 // F70: the commit and branch pickers act on the repository chosen for the thread, and a refused hunk write offers the trust prompt.
@@ -70,6 +71,27 @@ it("the commit picker of a multi-repository thread lists the primary's commits f
   // A commit is one repository's: its diff is read in that repository only, with that repository's repo_id.
   await waitFor(() => expect(diff.mock.calls.some((call) => call[2] === "commit&sha=bbb2222" && call[3] === "planner")).toBe(true));
   expect(diff.mock.calls.some((call) => call[2] === "commit&sha=bbb2222" && call[3] !== "planner")).toBe(false);
+});
+
+it("waits for the chosen repository before restoring its commit and patch offset", async () => {
+  let release!: (value: ThreadRepo[]) => void;
+  const pending = new Promise<ThreadRepo[]>((resolve) => { release = resolve; });
+  setReposApi({ ...createReposMock(), threadRepos: () => pending });
+  chooseRepo("t", "planner");
+  const { diff } = setup();
+  const bookmark: { current: DiffBookmark | null } = { current: {
+    threadId: "t", repoId: "planner", source: "commit", scope: "commit&sha=ccc3333",
+    pickedRun: null, picked: "ccc3333", pickedBase: null, path: "planner\u0000auth/redirect.ts",
+    top: 185, listTop: 0, full: false, collapsed: false, allFiles: false, filter: "",
+  } };
+  render(<DiffPanel threadId="t" bookmark={bookmark} />);
+  expect(screen.getByText("Loading changes")).toBeInTheDocument();
+  expect(diff).not.toHaveBeenCalled();
+  expect(bookmark.current?.top).toBe(185);
+  await act(async () => { release(repos); });
+  const patch = await screen.findByRole("group", { name: "Patch" });
+  expect(patch.closest(".x2main")?.scrollTop).toBe(185);
+  expect(diff.mock.calls.filter((call) => call[2] === "commit&sha=ccc3333").map((call) => call[3])).toEqual(["planner"]);
 });
 
 it("the base picker of the branch comparison offers the chosen repository's branches", async () => {
