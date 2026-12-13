@@ -593,6 +593,11 @@ impl EngineDriver for HostDriver {
             descriptor.capabilities.permission_modes =
                 vec![orbyn_contracts::PermissionMode::NoApprovals];
         }
+        // When configured for the CLI path, the wrapped Rust driver runs and owns its capabilities.
+        let cli_path = (self.path)().is_ok_and(|path| path == EnginePath::Cli);
+        if !cli_path {
+            apply_host_family_capabilities(&self.pool.family, &mut descriptor.capabilities);
+        }
         // Pi reaches Orbyn's MCP tools (skill tools included) through Orbyn's own extension (`pi_extension`).
         descriptor
     }
@@ -844,7 +849,13 @@ impl EngineDriver for HostDriver {
         }
         let cancel = CancellationToken::new();
         let (input, steering) = mpsc::unbounded_channel();
-        let (control, controls) = mpsc::unbounded_channel();
+        let can_stop_task = connection.has_capability("stopTask");
+        let (control, controls) = if can_stop_task {
+            let (tx, rx) = mpsc::unbounded_channel();
+            (Some(tx), Some(rx))
+        } else {
+            (None, None)
+        };
         let run = Run {
             pool: self.pool.clone(),
             connection,
@@ -869,7 +880,7 @@ impl EngineDriver for HostDriver {
             cancel,
             task: tokio::spawn(run.drive()),
             input: Some(input),
-            control: Some(control),
+            control,
         })
     }
 
@@ -1111,5 +1122,51 @@ impl EngineDriver for HostDriver {
 
     async fn write_text(&self, prompt: &str, model: Option<&str>) -> Result<String> {
         self.inner.write_text(prompt, model).await
+    }
+}
+
+/// Maps each engine-host family's advertised capabilities (`engine-host/src/families/*.mjs`)
+/// onto `EngineCapabilities`.
+fn apply_host_family_capabilities(
+    family: &str,
+    capabilities: &mut orbyn_contracts::EngineCapabilities,
+) {
+    match family {
+        "claude" => {
+            capabilities.background_tasks = true;
+            capabilities.stop_task = true;
+            capabilities.steer = true;
+            capabilities.fork = true;
+            capabilities.revert = true;
+        }
+        "codex" => {
+            capabilities.background_tasks = true;
+            capabilities.stop_task = false;
+            capabilities.steer = true;
+            capabilities.fork = true;
+            capabilities.revert = true;
+        }
+        "opencode" => {
+            capabilities.background_tasks = true;
+            capabilities.stop_task = true;
+            capabilities.steer = true;
+            capabilities.fork = true;
+            capabilities.revert = false;
+        }
+        "pi" => {
+            capabilities.background_tasks = false;
+            capabilities.stop_task = false;
+            capabilities.steer = true;
+            capabilities.fork = true;
+            capabilities.revert = true;
+        }
+        "cursor" | "muse" | "acp" => {
+            capabilities.background_tasks = false;
+            capabilities.stop_task = false;
+            capabilities.steer = true;
+            capabilities.fork = false;
+            capabilities.revert = false;
+        }
+        _ => {}
     }
 }

@@ -5,6 +5,7 @@ import { useAsync } from "../../lib/useAsync";
 import { Dialog } from "../../ui/Dialog";
 import { Button } from "../../ui/controls";
 import { CodeBlock } from "../content";
+import { engineById, useWorkspace } from "../../product/state/workspace";
 import type { ReasoningItem, ToolItem, WorkflowState } from "../../product/timeline/types";
 
 /** True inside a folded group whose workflow cards are drawn outside it. */
@@ -37,6 +38,11 @@ export function WorkflowControls({ item, threadId, live }: { item: ToolItem; thr
   const [viewing, setViewing] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const canStop = useWorkspace((state) => {
+    if (!threadId) return false;
+    const thread = state.threads[threadId];
+    return thread ? engineById(state.engines.data, thread.engine)?.capabilities.stop_task === true : false;
+  });
   const workflow = item.workflow;
   if (!workflow || !threadId) return null;
   // A workflow the engine never reported ending went with its run.
@@ -62,7 +68,7 @@ export function WorkflowControls({ item, threadId, live }: { item: ToolItem; thr
       <Button small tone="quiet" icon={<FileCode size={14} aria-hidden />} onClick={() => setViewing(true)}>
         View script
       </Button>
-      {running ? (
+      {running && canStop ? (
         <Button small tone="danger" busy={stopping} icon={<Square size={14} aria-hidden />} onClick={stop}>
           Stop workflow
         </Button>

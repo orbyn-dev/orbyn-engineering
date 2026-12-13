@@ -20,9 +20,8 @@ pub fn caps() -> EngineCapabilities {
         sandbox: true,
         managed: true,
         skill_delivery: Vec::new(),
-        goal_control: false,
-        decline_feedback: false,
         permission_modes: PermissionMode::ALL.to_vec(),
+        ..Default::default()
     }
 }
 

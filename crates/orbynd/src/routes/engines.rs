@@ -714,9 +714,8 @@ mod tests {
                 sandbox: false,
                 managed: true,
                 skill_delivery: Vec::new(),
-                goal_control: false,
-                decline_feedback: false,
                 permission_modes: vec![PermissionMode::Supervised],
+                ..Default::default()
             },
             "installed": false,
             "path": null,

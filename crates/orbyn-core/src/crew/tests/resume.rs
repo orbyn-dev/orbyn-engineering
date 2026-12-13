@@ -623,3 +623,160 @@ async fn the_task_ledger_reads_the_resume_then_the_second_death_oldest_first() {
         Err(crate::error::CoreError::NotFound(_))
     ));
 }
+
+#[tokio::test]
+async fn recover_crew_tasks_skips_worker_with_uncertain_in_flight_tool_effects() {
+    use crate::crew::tests::fake::stamper;
+    use orbyn_contracts::{AgUiEvent, WorkspaceSetup};
+
+    let dir = crate::testing::TempDir::new();
+    let data = dir.path().join("data");
+    let root = crate::testing::library(&dir.path().join("library"));
+    let make_config = || {
+        let mut config = crate::CoreConfig::new(data.clone(), "http://127.0.0.1:1".into());
+        config.crew_preview = true;
+        config.crew_confine_workers = false;
+        config.engines.lookup_latest = false;
+        config.engines.update_timeout = std::time::Duration::from_secs(30);
+        config
+    };
+
+    let first = crate::app::Core::open(make_config()).unwrap();
+    first
+        .workspace
+        .setup(WorkspaceSetup {
+            url: None,
+            adopt_path: Some(root.to_string_lossy().into_owned()),
+        })
+        .await
+        .unwrap();
+    let project = first.new_project("project", false, None).await.unwrap();
+    first.store.trust_project(&project.id, "t").unwrap();
+
+    let lead = first
+        .create_thread(CreateThread {
+            project_id: Some(project.id.clone()),
+            engine: "codex".into(),
+            model: None,
+            title: Some("lead".into()),
+            worktree: None,
+            skill_profile: None,
+            base_branch: None,
+            effort: None,
+            options: Default::default(),
+            branch_name_seed: None,
+        })
+        .await
+        .unwrap();
+    let worker = first
+        .create_thread(CreateThread {
+            project_id: Some(project.id),
+            engine: "codex".into(),
+            model: None,
+            title: Some("worker".into()),
+            worktree: None,
+            skill_profile: None,
+            base_branch: None,
+            effort: None,
+            options: Default::default(),
+            branch_name_seed: None,
+        })
+        .await
+        .unwrap();
+
+    let s = stamper();
+    let draft = brief(json!({
+        "outcome": "Resume after a restart.",
+        "files": [],
+        "budget": { "turns": 20, "minutes": 30 },
+    }));
+    let b = s.brief(&draft).unwrap();
+    let answer_key = s.answer_key(&key(), &b.id).unwrap();
+    let task = first
+        .store
+        .create_crew_task(&b, &answer_key, &crate::util::new_id())
+        .unwrap();
+    first
+        .store
+        .add_crew_run(&task.id, &lead.id, "worker-uncertain")
+        .unwrap();
+    first
+        .store
+        .set_crew_worker(&task.id, &worker.id, &lead.cwd, None)
+        .unwrap();
+    for step in ["routed", "running"] {
+        first.store.move_crew_task(&task.id, step, None).unwrap();
+    }
+
+    // Simulate a crash mid-Bash tool call on the worker thread.
+    let active_run = first
+        .store
+        .admit_run(crate::store::Admission {
+            thread_id: &worker.id,
+            prompt: "push changes",
+            actor: "system:crew",
+        })
+        .unwrap();
+    first.store.mark_starting(&active_run.id).unwrap();
+    first.store.mark_running(&active_run.id).unwrap();
+    first
+        .store
+        .append_run_event(
+            &active_run.id,
+            &AgUiEvent::ToolCallStart {
+                tool_call_id: "tc-bash".into(),
+                tool_call_name: "Bash".into(),
+            },
+        )
+        .unwrap();
+    drop(first);
+
+    // Reopen Core (triggers Store::recover()) and run Crew restart recovery.
+    let restarted = Arc::new(crate::app::Core::open(make_config()).unwrap());
+    assert!(
+        restarted.recovery.uncertain_threads.contains(&worker.id),
+        "startup recovery must flag the worker thread as uncertain"
+    );
+    restarted.recover_crew_tasks().await;
+
+    let reloaded = restarted
+        .store
+        .crew_task(&task.id)
+        .unwrap()
+        .expect("task still exists");
+    assert_eq!(
+        reloaded.state, "stopped",
+        "uncertain crew task must transition out of running cleanly"
+    );
+    assert_eq!(reloaded.stop_reason.as_deref(), Some("engine_error"));
+    assert_eq!(
+        restarted.store.run_count(&worker.id).unwrap(),
+        1,
+        "no new run may be admitted on a worker with uncertain in-flight tool effects"
+    );
+    let stop_audits: Vec<_> = restarted
+        .store
+        .list_audit(None, 1000)
+        .unwrap()
+        .into_iter()
+        .filter(|row| row.target == task.id && row.action == "crew.task.restart_stopped")
+        .collect();
+    assert_eq!(stop_audits.len(), 1);
+    assert_eq!(
+        stop_audits[0].detail,
+        json!({ "why": "uncertain_tool_effects" })
+    );
+    drop(restarted);
+
+    // A second restart (when `uncertain_threads` is empty) must still never auto-resume the stopped task.
+    let second_restart = Arc::new(crate::app::Core::open(make_config()).unwrap());
+    assert!(second_restart.recovery.uncertain_threads.is_empty());
+    second_restart.recover_crew_tasks().await;
+    let reloaded_again = second_restart
+        .store
+        .crew_task(&task.id)
+        .unwrap()
+        .expect("task still exists");
+    assert_eq!(reloaded_again.state, "stopped");
+    assert_eq!(second_restart.store.run_count(&worker.id).unwrap(), 1);
+}

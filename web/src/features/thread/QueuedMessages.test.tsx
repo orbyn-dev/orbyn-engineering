@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
@@ -52,6 +52,7 @@ describe("QueuedMessages", () => {
       <QueuedMessages
         threadId="th-crew-1"
         running
+        canSteer
         items={[
           queued("q-wake", WAKE_XML),
           queued("q-human", "Also update the changelog"),
@@ -81,5 +82,67 @@ describe("QueuedMessages", () => {
     for (const verb of ["Add to the running turn", "Edit", "Send now", "Remove"]) {
       expect(within(queue).getByRole("button", { name: `${verb}: Also update the changelog` })).toBeEnabled();
     }
+  });
+
+  it("hides the steer button when canSteer is false even while running", () => {
+    render(
+      <QueuedMessages
+        threadId="t1"
+        items={[queued("q1", "check edge cases")]}
+        running
+        canSteer={false}
+        onChange={vi.fn()}
+        onEdit={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /^Add to the running turn/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /^Send now/ })).toBeInTheDocument();
+  });
+
+  it("removes the queued item only when steer is delivered", async () => {
+    const steer = vi.spyOn(api, "steer").mockResolvedValue({ message_id: "m1", state: "delivered" });
+    const remove = vi.spyOn(api, "removeQueued").mockResolvedValue();
+    const onChange = vi.fn();
+
+    render(
+      <QueuedMessages
+        threadId="t1"
+        items={[queued("q1", "check edge cases")]}
+        running
+        canSteer
+        onChange={onChange}
+        onEdit={vi.fn()}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: /^Add to the running turn/ }));
+    await waitFor(() => expect(steer).toHaveBeenCalledWith("t1", "check edge cases", expect.any(String)));
+    await waitFor(() => expect(remove).toHaveBeenCalledWith("q1"));
+    expect(onChange).toHaveBeenCalledTimes(1);
+  });
+
+  it("removes the newly enqueued duplicate and preserves the original row when steer falls back to queued", async () => {
+    const steer = vi
+      .spyOn(api, "steer")
+      .mockResolvedValue({ message_id: "m2", state: "queued", queued_message_id: "new-dup-id" });
+    const remove = vi.spyOn(api, "removeQueued").mockResolvedValue();
+    const onChange = vi.fn();
+
+    render(
+      <QueuedMessages
+        threadId="t1"
+        items={[queued("q1", "check edge cases")]}
+        running
+        canSteer
+        onChange={onChange}
+        onEdit={vi.fn()}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: /^Add to the running turn/ }));
+    await waitFor(() => expect(steer).toHaveBeenCalledWith("t1", "check edge cases", expect.any(String)));
+    await waitFor(() => expect(remove).toHaveBeenCalledWith("new-dup-id"));
+    expect(remove).not.toHaveBeenCalledWith("q1");
+    await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1));
   });
 });
