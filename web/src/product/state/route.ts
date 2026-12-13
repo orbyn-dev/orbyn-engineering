@@ -104,7 +104,7 @@ export type Route =
   | { name: "memory" }
   | { name: "gate" }
   /** Crew Preview: drawn only while the service says Crew is on. `view` is a sub-view of the tab it sits in, `repo` the project a sub-view or setup opens for, and `filter` narrows Activity (e.g. `reviewer`). */
-  | { name: "crew"; tab: CrewTab; task?: string; view?: CrewReviewView; repo?: string; days?: 30 | 60 | 90; filter?: "reviewer" }
+  | { name: "crew"; tab: CrewTab; goal?: string; task?: string; view?: CrewReviewView; repo?: string; days?: 30 | 60 | 90; filter?: "reviewer" }
   /** The list, or one pull request of one project, or a branch that has no pull request yet (the `pr-detail-none` page of issue 506, read through `GET /api/projects/{id}/branches/detail`). `number` and `branch` are mutually exclusive. `run` names the tab the way in asked for (`?run=1`): the list's Crew run marker opens the pull request on its Run page. */
   /** A pull request is a project's and a number's; `repo` names which of the project's repositories it is in, absent for the project's own. */
   | { name: "pulls"; project?: string; number?: number; branch?: string; run?: boolean; repo?: string }
@@ -177,6 +177,7 @@ export function canonicalCrewRoute(
         name: "crew",
         tab: "activity",
         ...(route.filter === "reviewer" ? { filter: "reviewer" } : {}),
+        ...(route.goal ? { goal: route.goal } : {}),
         ...(validTask !== undefined ? { task: validTask } : {}),
         ...(route.repo ? { repo: route.repo } : {}),
       };
@@ -230,6 +231,7 @@ export function routeHref(route: Route): string {
           if (canonical.filter === "reviewer") params.set("filter", "reviewer");
           if (canonical.task !== undefined) params.set("task", canonical.task);
           if (canonical.repo) params.set("project", canonical.repo);
+          if (canonical.goal) params.set("goal", canonical.goal);
           return params.size ? `#/crew/activity?${params}` : "#/crew/activity";
         }
         default:
@@ -355,6 +357,7 @@ export function parseRoute(hash: string): Route {
       }
       if (tab === "activity") {
         const filterParam = params.get("filter") ?? params.get("role");
+        const goal = params.get("goal")?.trim();
         const rawTask = params.get("task");
         const task = rawTask !== null && isCrewTaskId(rawTask) ? rawTask : undefined;
         const repo = params.get("project")?.trim() || params.get("repo")?.trim() || "";
@@ -362,6 +365,7 @@ export function parseRoute(hash: string): Route {
           name: "crew",
           tab: "activity",
           ...(filterParam === "reviewer" ? { filter: "reviewer" } : {}),
+          ...(goal ? { goal } : {}),
           ...(task !== undefined ? { task } : {}),
           ...(repo ? { repo } : {}),
         };

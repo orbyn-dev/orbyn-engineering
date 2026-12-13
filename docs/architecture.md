@@ -768,7 +768,16 @@ A person chooses **Continue in new session** for an attached plan. The checkpoin
 | `POST /api/threads/{id}/session-plan/continue` | Person only. `ContinueSessionPlan` takes `plan_id` and `expected_revision`. Returns a `SessionPlanContinuation` containing the source thread, plan and revision, target thread and plan, and creation time. |
 | `GET /api/threads/{id}/session-plan/continuations` | Local. Lists inbound and outbound checkpoints newest first. Links include only identifiers and time, scoped to both endpoints in the same trusted project. |
 
-Migration 121 records one destination for each source thread and revision. An immediate transaction checks the saved revision, plan identity, engine, project and trust before inserting the new thread, revision 1 under a new plan ID, and the checkpoint together. A repeat returns the same link while the source remains current and eligible. A changed or detached source returns `409 session_plan_conflict`. Moving either endpoint revokes the link. Deleting the target consumes that checkpoint permanently, so a retry cannot recreate it. Deleting the source removes the link. Neither operation deletes the other session. Later edits and detachments are independent.
+**Upgrade from the session preview.** Migration 119 belongs to Crew goals.
+The combined schema assigns 120 to plan revisions, 121 to Crew handoffs and
+122 to linked continuations. An earlier local preview used 119 through 121
+for those three plan tables. Recognize that layout inside the migration
+transaction and move its version markers together with installing Crew goals.
+Keep the existing plans, assignments, links and original application times.
+An upstream database with Crew goals already installed uses the regular
+migration path. Reopening an upgraded store must make no further changes.
+
+Migration 122 records one destination for each source thread and revision. An immediate transaction checks the saved revision, plan identity, engine, project and trust before inserting the new thread, revision 1 under a new plan ID, and the checkpoint together. A repeat returns the same link while the source remains current and eligible. A changed or detached source returns `409 session_plan_conflict`. Moving either endpoint revokes the link. Deleting the target consumes that checkpoint permanently, so a retry cannot recreate it. Deleting the source removes the link. Neither operation deletes the other session. Later edits and detachments are independent.
 
 Only active root project sessions qualify. Scratch, archived, Crew worker, removed, untrusted and terminal-only sources are excluded. The engine must be registered and enabled. The new Supervised session opens in the project root using the source engine. It receives no worktree, branch, transcript, engine session, model options, profile, approvals, assignments or queued work. Creation starts no turn or setup script and leaves an active source run untouched. The creating client refreshes the project’s thread list. Opening a link rechecks its scope before navigation.
 
@@ -2999,6 +3008,42 @@ and drivers whose native `FullAccess` skips the gate (`codex`, `fx`) receive `Au
 (or `Supervised`) so mutations stay gated while `RunScope.mode` preserves `FullAccess`
 for allowed coordinator actions. Solo-mode threads, non-Ready profiles, rosters with
 no enabled writer bot, Crew worker threads, and Orbyn/Crew MCP tools are unaffected.
+
+A person can start an interactive Crew goal from a trusted Git project with a Ready Team
+profile and Full Autopilot. The admitted run has the actor `person:crew_goal`. Only that live
+parent run may create its plan, once. The service reads the objective, acceptance criteria and
+delivery choice from the original prompt. Worker messages, ordinary chat and automated wakes
+cannot start goals. Admission pins a clean starting commit and the exact configured checks.
+A worker, a Codex Tester and an independent Codex Reviewer must be enabled. Currently only
+the Codex driver supplies the required checkout data. Background Crew keeps its own policy.
+
+For a goal, the lead submits dependency steps through `crew_delegate` and assigns every ready
+step to an enabled specialist with a decision reason. A durable claim precedes queue admission.
+The project concurrency limit, FIFO ordering, lease and permission checks still apply. Each
+attempt keeps its own queue, start and end times. A stopped or failed turn cannot pass a gate.
+A Tester must report a pass and produce a successful driver result for each configured check.
+A Reviewer must run the full diff from the pinned baseline and explicitly approve. The service
+checks the command, working directory and outcome. Both gates require a clean checkout
+at the same integrated commit as the lead, in the same Git repository, before and after the
+run. Reopening work invalidates dependent evidence. If the commit changes, a former pass
+cannot complete or deliver the goal. Patch delivery stays local. A requested pull request
+or merge needs a matching service-side forge receipt and never changes permission policy.
+
+For a merge, the lead requests a formal candidate with `crew_start({goal_id, head})` after
+the channel gates pass. The service binds that task to the goal and baseline. The lead uses
+the passed task ID for `crew_review` and checks findings through `crew_review_status`.
+While verification, review lanes or fixes are running, the lead waits for their normal result
+notices. These notices carry the goal ID so a stop can remove them and cancel just the
+associated formal work. A stopped or superseded candidate cannot wake the lead.
+
+Pause prevents the next claims while existing workers settle. Resume queues one lead message.
+Stop cancels only the goal's attempts, tagged wakes and originating turn. A human turn and
+unrelated queue entries survive. Transient CI can wake the interactive lead after 30, 60 and
+120 seconds within the project's turn budget. Each wake requires a new authorized delivery
+call for the same candidate. A hold or exhausted budget pauses the goal. No timer persists
+across restart. Restart can continue queued tasks with durable queue entries. A worker whose effects are uncertain is
+marked interrupted and the goal pauses for reconciliation. Thread channel events invalidate
+the live view, which reads the latest plan and attempts from the existing bots snapshot.
 
 When Chief of Staff delegates one or more channel bots via `crew_delegate` during a
 parent turn (`DelegationOrigin::ChiefOfStaff`), `ChannelWakeCoordinator` registers

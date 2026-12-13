@@ -909,10 +909,9 @@ async fn cline_thinking_is_a_launch_flag_chosen_per_thread() {
     };
     let (service, _) = setup(&dir, options, "codex").await;
     service.post("/api/engines/refresh").send().await.unwrap();
-    let project = service.json("/api/projects").await[0]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let projects = service.json("/api/projects").await;
+    let project = projects[0]["id"].as_str().unwrap().to_owned();
+    let checkout = canonical(projects[0]["path"].as_str().unwrap());
 
     let catalog = service.json("/api/engines/cline/models").await;
     let effort = catalog["options"]
@@ -937,13 +936,25 @@ async fn cline_thinking_is_a_launch_flag_chosen_per_thread() {
         "Cline keeps the level the person last chose, so Orbyn names no default"
     );
 
-    // Each thread's own launch is what the launch file gained while it ran, so the catalog request's
-    // launch above cannot stand in for either of them.
+    // Catalog probes may run alongside a turn. Count only launches in this project and
+    // reject unexpected directories, even if a valid project launch also occurred.
     let acp_launches_since = |before: usize| -> Vec<Value> {
         launches(&launch)
             .into_iter()
             .skip(before)
             .filter(|entry| entry["mode"] == "acp")
+            .filter(|entry| {
+                let cwd = std::path::Path::new(entry["cwd"].as_str().expect("ACP launch cwd"));
+                if cwd
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("orbyn-probe-"))
+                {
+                    return false;
+                }
+                assert_eq!(canonical(cwd), checkout, "unexpected ACP launch: {entry}");
+                true
+            })
             .collect()
     };
     let before = launches(&launch).len();

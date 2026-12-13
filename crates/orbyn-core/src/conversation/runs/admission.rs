@@ -33,7 +33,7 @@ impl RunManager {
         attachments: &[String],
         actor: &str,
     ) -> Result<Run> {
-        self.admit_asked(thread_id, prompt, attachments, actor, false, None)
+        self.admit_asked(thread_id, prompt, attachments, actor, false, None, None)
     }
 
     /// `admit_with`, for a send that asks for a typed result (M20).
@@ -45,7 +45,7 @@ impl RunManager {
         actor: &str,
         result: Option<result::ResultRequest>,
     ) -> Result<Run> {
-        self.admit_asked(thread_id, prompt, attachments, actor, false, result)
+        self.admit_asked(thread_id, prompt, attachments, actor, false, result, None)
     }
 
     /// The person's one turn without approvals on an engine that never asks: the thread's saved mode is not read and not
@@ -77,7 +77,7 @@ impl RunManager {
             run_id: None,
             detail: json!({ "engine": thread.engine, "project_id": thread.project_id }),
         })?;
-        self.admit_asked(thread_id, prompt, attachments, actor, true, None)
+        self.admit_asked(thread_id, prompt, attachments, actor, true, None, None)
     }
 
     /// The refusals of an engine that never asks (docs/cursor-thread-contract.md), at run start only. The notice comes
@@ -122,6 +122,26 @@ impl RunManager {
         })
     }
 
+    /// The plan request and the lead run share a transaction and a single person-authorized actor.
+    pub fn admit_crew_goal(
+        self: &Arc<Self>,
+        thread: &str,
+        prompt: &str,
+        goal: &orbyn_contracts::CrewGoal,
+        expected: Option<&str>,
+    ) -> Result<Run> {
+        self.admit_asked(
+            thread,
+            prompt,
+            &[],
+            "person:crew_goal",
+            false,
+            None,
+            Some((goal, expected)),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn admit_asked(
         self: &Arc<Self>,
         thread_id: &str,
@@ -130,6 +150,7 @@ impl RunManager {
         actor: &str,
         once_without_approvals: bool,
         result: Option<result::ResultRequest>,
+        goal: Option<(&orbyn_contracts::CrewGoal, Option<&str>)>,
     ) -> Result<Run> {
         check_prompt(prompt)?;
         self.refuse_background_lead(thread_id)?;
@@ -151,6 +172,7 @@ impl RunManager {
                         actor,
                     },
                     attachments,
+                    goal,
                 )
             })
         })?;

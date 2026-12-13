@@ -12,6 +12,7 @@ import { useBackground } from "../autopilot/approvals/useBackground";
 import { BotFace, useBotSessionFocus } from "../bot-faces";
 import { useFlowCrews } from "../flow/live/useFlow";
 import { runWrite, useWrites } from "../writes/store";
+import { CrewGoalActivity } from "./CrewGoalActivity";
 import { RunDiagramAction } from "./RunDiagram";
 import { CrewTaskDetailDrawer } from "./CrewTaskDetailDrawer";
 import {
@@ -76,14 +77,13 @@ function readHashTaskId(): string | null {
 }
 
 function buildActivityHash(nextFilter: ActivityFilter, taskId: string | null): string {
-  const params = new URLSearchParams();
   const old = new URLSearchParams(window.location.hash.split("?")[1]);
-  const project = old.get("project") ?? old.get("repo");
-  if (project) params.set("project", project);
-  if (nextFilter === "reviewer") params.set("filter", "reviewer");
-  if (taskId) params.set("task", taskId);
-  const qs = params.toString();
-  return qs ? `#/crew/activity?${qs}` : "#/crew/activity";
+  const repo = old.get("project") ?? old.get("repo") ?? undefined;
+  const goal = old.get("goal")?.trim() || undefined;
+  return routeHref({
+    name: "crew", tab: "activity", repo, goal, task: taskId ?? undefined,
+    filter: nextFilter === "reviewer" ? "reviewer" : undefined,
+  });
 }
 
 function OwnFlowCrewsActivity(props: Omit<CrewActivityTabProps, "flowCrews">): JSX.Element {
@@ -276,6 +276,14 @@ function CrewActivityContent({
         <button type="button" className="ch-filter-pill" aria-pressed={filter === "all"} onClick={() => pickFilter("all")}>All</button>
         <button type="button" className="ch-filter-pill" aria-pressed={filter === "reviewer"} onClick={() => pickFilter("reviewer")}>Reviewer</button>
       </div>
+
+      {filter === "all" && project && (
+        <CrewGoalActivity
+          projectId={project.id}
+          goals={activityData.goals}
+          requested={route.name === "crew" && route.tab === "activity" ? route.goal : undefined}
+        />
+      )}
 
       <section className="ch-reviewer-ledger" aria-label="Reviewer ledger">
         <div className="ch-ledger-head">

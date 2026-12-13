@@ -84,6 +84,9 @@ export async function loadSuggestions(
     const commands = await api.commands(thread.id, signal);
     const needle = trigger.query.toLowerCase();
     const local = LOCAL_COMMANDS.filter((command) => command.value.includes(needle));
+    if (crewBots?.length && "crew-goal".includes(needle)) {
+      local.unshift({ value: "crew-goal", detail: "Plan and run a goal with your team" });
+    }
     const skills = skillsInSlash ? (await api.mentions(thread.id, trigger.query, signal)).skills : [];
     return [
       ...local,

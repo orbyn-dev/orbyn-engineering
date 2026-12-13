@@ -3,6 +3,8 @@
 //! without silent model swap, FIFO / `max_parallel_bots` draining, and `crew_delegate`
 //! depth-1 enforcement against the real `orbynd` service and `orbyn-fake-engine`.
 
+#[path = "crew_live_delegation/goals.rs"]
+mod goals;
 mod support;
 
 use std::cell::{Cell, RefCell};

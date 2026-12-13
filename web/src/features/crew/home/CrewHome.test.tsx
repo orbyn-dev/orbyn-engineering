@@ -2,6 +2,8 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
+import { invoiceGoal } from "../../../../mock/crewGoal";
+import * as channel from "./crewChannelApi";
 import { ApiFailure } from "../../../api/client";
 import * as semApi from "../../../api/sem";
 import type { Project, Thread } from "../../../api/types";
@@ -681,6 +683,53 @@ describe("CrewHome", () => {
     await user.click(screen.getAllByRole("button", { name: "Open evidence for Reviewer 2" })[0]!);
     expect(useBotSessionFocus.getState().focused).toMatchObject({ id: "b", workerThreadId: "worker-b", parentThreadId: "t-1" });
     expect(window.location.hash).toBe("#/threads/t-1");
+  });
+
+  it("discovers an older goal past a missing channel and keeps its project and goal through reviewer filtering", async () => {
+    mock.reset("crew-empty");
+    const user = userEvent.setup();
+    const threads = Array.from({ length: 9 }, (_, index) => makeThread(`lead-${index}`, "p-app", `Lead ${index}`, {
+      updated_at: `2026-11-08T10:0${8 - index}:00Z`,
+    }));
+    useWorkspace.setState({ threads: Object.fromEntries(threads.map((thread) => [thread.id, thread])) });
+    const goal = invoiceGoal();
+    const original = globalThis.fetch;
+    const read: string[] = [];
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const id = String(input).match(/crew\/threads\/(lead-\d+)\/bots/)?.[1];
+      if (!id) return original(input, init);
+      read.push(id);
+      if (id === "lead-0") return new Response("{}", { status: 404 });
+      if (id === "lead-1") return new Response("{}", { status: 503 });
+      const bots = id === "lead-2" ? [{
+        bot_id: "review-dates", bot_name: "Reviewer", role: "reviewer", thread_id: id, state: "dormant",
+        status_label: "Done", queue_depth: 0, active_task_id: "review-task", worker_thread_id: "review-worker",
+        last_summary: "Checked the export dates", face_shape: "arch", face_color: "green",
+      }] : [];
+      return new Response(JSON.stringify({ thread_id: id, state: "idle", bots, goal: id === "lead-8" ? goal : null }));
+    });
+    vi.spyOn(channel, "subscribeThreadChannel").mockReturnValue(() => {});
+    window.history.replaceState(null, "", "#/crew/activity?project=p-app");
+    const view = render(<CrewActivityTab project={project("p-app", "App")} bgRead={null} />);
+    const older = await screen.findByRole("button", { name: "Load older" });
+    await waitFor(() => expect(older).toBeEnabled());
+    expect(screen.getByText("Recent activity · 1 source unavailable")).toBeVisible();
+    expect(read).not.toContain("lead-8");
+    expect(screen.queryByRole("region", { name: "Parallel runs" })).toBeNull();
+    await user.click(older);
+    expect(await screen.findByRole("heading", { name: "Improve invoice exports" })).toBeVisible();
+    expect(read.filter((id) => id === "lead-1")).toHaveLength(1);
+    window.history.replaceState(null, "", "#/crew/activity?repo=p-app&goal=lead-8");
+    await user.click(screen.getByRole("button", { name: "Reviewer" }));
+    expect(window.location.hash).toBe("#/crew/activity?filter=reviewer&project=p-app&goal=lead-8");
+    expect(screen.getByRole("button", { name: "Open evidence for Reviewer" })).toBeVisible();
+    expect(screen.getByText("Finished 1")).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Parallel runs" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "All" }));
+    expect(window.location.hash).toBe("#/crew/activity?project=p-app&goal=lead-8");
+    expect(await screen.findByRole("heading", { name: "Improve invoice exports" })).toBeVisible();
+    view.rerender(<CrewActivityTab project={project("p-notes", "Notes", false)} bgRead={null} />);
+    expect(screen.queryByRole("region", { name: "Parallel runs" })).toBeNull();
   });
 
   it("follows the reported offset, keeps previous assignments, and deduplicates overlapping task pages", async () => {

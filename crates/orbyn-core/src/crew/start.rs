@@ -3,6 +3,8 @@
 //! routes the brief, stores the task, grants the leases and runs the worker through
 //! `delegate`. The worker is sent only what `WorkerObject` allows (H1).
 
+mod candidate;
+
 use std::sync::Arc;
 
 use orbyn_contracts::{
@@ -51,6 +53,14 @@ pub(super) struct Links {
     pub trigger: Option<PausedTrigger>,
     /// Only a recorded correction review may select its retained candidate checkout.
     pub correction_subject: Option<String>,
+}
+
+/// A person-selected plan step and a lead's formal goal candidate are
+/// separate authorities. A launch cannot silently combine or discard either.
+enum TaskBinding<'a> {
+    Unbound,
+    PlanStep(&'a orbyn_contracts::CrewPlanStepRef),
+    Goal(&'a candidate::Candidate<'a>),
 }
 
 /// One task to start. `prompt` is the whole first prompt when the caller writes it (a reviewer's);
@@ -240,6 +250,22 @@ impl Core {
         let Some(fields) = args.as_object() else {
             return Err(invalid("arguments: an object"));
         };
+        let thread = self
+            .store
+            .thread(&binding.scope.thread_id)
+            .map_err(|e| invalid(e.public_message()))?;
+        let stamper = Stamper {
+            crew_id: CrewId::new(thread.id.clone()).map_err(invalid)?,
+            engine: CrewToken::new(binding.scope.family.clone())
+                .map_err(|why| invalid(format!("engine: {why}")))?,
+            member: CrewMember::new(LEAD_MEMBER).map_err(invalid)?,
+            now: stamp_now()?,
+        };
+        if fields.contains_key("goal_id") || fields.contains_key("head") {
+            return self
+                .start_goal_candidate(binding, &thread, &stamper, args)
+                .await;
+        }
         if let Some(extra) = fields
             .keys()
             .find(|key| !["brief", "answer_key"].contains(&key.as_str()))
@@ -252,17 +278,16 @@ impl Core {
         let key_draft = fields
             .get("answer_key")
             .ok_or_else(|| invalid("answer_key: required"))?;
-        let thread = self
+        if self
             .store
-            .thread(&binding.scope.thread_id)
-            .map_err(|e| invalid(e.public_message()))?;
-        let stamper = Stamper {
-            crew_id: CrewId::new(thread.id.clone()).map_err(invalid)?,
-            engine: CrewToken::new(binding.scope.family.clone())
-                .map_err(|why| invalid(format!("engine: {why}")))?,
-            member: CrewMember::new(LEAD_MEMBER).map_err(invalid)?,
-            now: stamp_now()?,
-        };
+            .crew_goal(&thread.id)
+            .map_err(internal)?
+            .is_some_and(|goal| matches!(goal.state.as_str(), "active" | "planning" | "paused"))
+        {
+            return Err(invalid(
+                "Use the current Crew goal's steps or its formal verification task.",
+            ));
+        }
         let (brief, key) = self.crew_drafts(&stamper, brief_draft, key_draft)?;
         // H2, after the shape: nothing the lead sent holds a secret.
         refuse_secret(args)?;
@@ -319,7 +344,7 @@ impl Core {
         self: &Arc<Self>,
         launch: Launch<'_>,
     ) -> Result<Value, CrewError> {
-        self.launch_crew_task_with_plan(launch, None).await
+        self.launch_bound_task(launch, TaskBinding::Unbound).await
     }
 
     pub(super) async fn launch_crew_task_with_plan(
@@ -327,6 +352,20 @@ impl Core {
         launch: Launch<'_>,
         plan_step: Option<&orbyn_contracts::CrewPlanStepRef>,
     ) -> Result<Value, CrewError> {
+        let binding = plan_step.map_or(TaskBinding::Unbound, TaskBinding::PlanStep);
+        self.launch_bound_task(launch, binding).await
+    }
+
+    async fn launch_bound_task(
+        self: &Arc<Self>,
+        launch: Launch<'_>,
+        binding: TaskBinding<'_>,
+    ) -> Result<Value, CrewError> {
+        let (candidate, plan_step) = match binding {
+            TaskBinding::Unbound => (None, None),
+            TaskBinding::PlanStep(step) => (None, Some(step)),
+            TaskBinding::Goal(candidate) => (Some(candidate), None),
+        };
         let Launch {
             lead: thread,
             now: created_at,
@@ -462,11 +501,19 @@ impl Core {
         // grant, so a member's request cannot slip between them.
         let _lease_granting = self.crew_lease_grants.lock().await;
         self.refuse_lease_conflict(&brief, &member, now)?;
-        // The commit the worker starts from is read once, before anything is stored, and the repository's data classes are
-        // read at it: the classes and the worker's base are one commit, and an edit made after this has no effect on the
-        // task. They are read before the task exists so a refusal that needs the router's answer (the daily budget) sees
-        // exactly the route the task would get.
-        let (base, classes) = self.crew_path_classes(thread, &brief, true).await;
+        // A goal's formal task and its review lanes trust the pre-integration rules,
+        // while classification still covers every path in the integrated tree.
+        let reviewed = self.goal_review_base(thread, links.review.as_ref()).await?;
+        let subject = candidate
+            .map(|c| (c.goal.baseline_head.as_str(), c.head))
+            .or_else(|| {
+                reviewed
+                    .as_ref()
+                    .map(|(base, head)| (base.as_str(), head.as_str()))
+            });
+        let (base, classes) = self
+            .crew_path_classes_at(thread, &brief, true, subject)
+            .await;
         // Issue #795: the repository's own checks join the key of every task that writes, read at the commit
         // this task starts from. It is added here, after H1, H2 and H11 above, and before anything is stored:
         // the check holds fixed text and none of the file's lines, so no text from the repository can reach
@@ -525,6 +572,9 @@ impl Core {
             links.crew_started.then_some((Priority::Low, true)),
             trigger.as_ref(),
         )?;
+        if let Some(c) = candidate {
+            self.validate_goal_candidate_start(thread, c).await?;
+        }
         let task = self
             .store
             .create_crew_task_with_plan(
@@ -541,6 +591,14 @@ impl Core {
         self.store
             .add_crew_run(&task.id, &thread.id, member.as_str())
             .map_err(internal)?;
+        if let Some(c) = candidate
+            && let Err(error) = self
+                .store
+                .bind_crew_goal_subject(&thread.id, &task.id, &c.goal, c.head)
+        {
+            self.crew_needs_person(&task.id, &error.public_message(), false);
+            return Err(internal(error));
+        }
         if let Some(review) = &links.review {
             self.store.add_crew_review(review).map_err(internal)?;
         }
@@ -674,6 +732,19 @@ impl Core {
         if let Some(fix) = &links.fix {
             self.store.add_crew_fix(fix).map_err(internal)?;
         }
+        if let Some((_, head)) = subject
+            && self.clean_goal_delivery_head(thread).await.ok().as_deref() != Some(head)
+        {
+            let why = "The goal checkout changed before the worker could start.";
+            self.crew_needs_person(&task.id, why, false);
+            return Err(invalid(why));
+        }
+        // The reviewer receives the subject's original policy and diff, but its own
+        // zero-write check measures edits since the exact integrated commit.
+        let worker_base = reviewed
+            .as_ref()
+            .map(|(_, head)| head.as_str())
+            .or(base.as_deref());
         match self
             .start_crew_worker(
                 thread,
@@ -681,7 +752,7 @@ impl Core {
                 &decision,
                 &member,
                 prompt,
-                base.as_deref(),
+                worker_base,
                 lessons.block.as_deref(),
                 correction_subject.as_deref(),
                 &key.protected_paths,

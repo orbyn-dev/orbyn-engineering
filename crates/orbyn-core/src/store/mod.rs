@@ -61,6 +61,8 @@ mod crew_finding_dismissals;
 mod crew_flow;
 #[cfg(test)]
 mod crew_formats_tests;
+mod crew_goal;
+mod crew_goal_candidate;
 mod crew_guard;
 mod crew_head_proofs;
 #[cfg(test)]
@@ -144,6 +146,7 @@ pub use migrations::MIGRATIONS;
 mod native_sessions;
 #[cfg(test)]
 mod plan_mode_drop_tests;
+mod plan_preview_upgrade;
 mod profiles;
 #[cfg(test)]
 mod pull_guide_repos_tests;
@@ -1122,6 +1125,9 @@ fn migrate(conn: &mut Connection) -> Result<Option<orbyn_contracts::DatabaseUpgr
     let before = version(conn)?;
     for (version, sql) in migrations::MIGRATIONS {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if *version == 119 {
+            plan_preview_upgrade::align(&tx)?;
+        }
         let applied: bool = tx.query_row(
             "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = ?1)",
             [version],

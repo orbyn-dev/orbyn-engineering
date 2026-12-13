@@ -207,6 +207,14 @@ impl Core {
         {
             notice.push_str(&self.ended_worker_held_summary(&task, run));
         }
+        let notice = match self.formal_goal_notice(&run.lead_thread_id, &run.task_id, notice) {
+            Ok(Some(text)) => text,
+            Ok(None) => return,
+            Err(error) => {
+                tracing::warn!(%error, "could not confirm goal ownership of the Crew result");
+                return;
+            }
+        };
         let full = format!("{notice}{}", held.text());
         match self.runs.enqueue_crew_note(&run.lead_thread_id, &full, &[]) {
             Ok(_) => self.commit_held(&held),

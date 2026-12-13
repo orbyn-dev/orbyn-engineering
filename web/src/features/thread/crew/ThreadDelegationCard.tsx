@@ -1,5 +1,8 @@
-import { Square } from "lucide-react";
+import { Square, Target } from "lucide-react";
 import { useState } from "react";
+import type { Thread } from "../../../api/types";
+import { routeHref } from "../../../product/state/route";
+import { LinkButton } from "../../../ui/controls";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import { BotFace, useCrewProfiles } from "../../crew";
 import {
@@ -11,6 +14,19 @@ import {
   isDelegatedBotLive,
 } from "./botMapping";
 import "./crewThread.css";
+
+export function CrewGoalLink({ thread, state }: { thread: Thread; state: string }) {
+  return (
+    <LinkButton
+      small
+      tone="quiet"
+      href={routeHref({ name: "crew", tab: "activity", repo: thread.project_id, goal: thread.id })}
+      icon={<Target size={14} aria-hidden />}
+    >
+      See parallel runs · {state === "plan_failed" ? "planning failed" : state}
+    </LinkButton>
+  );
+}
 
 /** Inline delegation card showing each active delegated bot row; clicking opens its Bot Session drawer. */
 export function ThreadDelegationCard({

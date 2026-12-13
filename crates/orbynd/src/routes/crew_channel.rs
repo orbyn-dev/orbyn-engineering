@@ -14,6 +14,8 @@
 //! - `POST /api/crew/projects/{id}/profile/probe`
 //! - `POST /api/crew/threads/{id}/channel/post`
 //! - `POST /api/crew/threads/{id}/bots/{bot_id}/stop`
+//! - `POST /api/crew/threads/{id}/goal`
+//! - `POST /api/crew/threads/{id}/goal/start`
 //! - `POST /api/crew/threads/{id}/stop-all`
 
 use std::convert::Infallible;
@@ -63,6 +65,8 @@ pub fn writes() -> Router<AppState> {
             "/api/crew/threads/{id}/bots/{bot_id}/stop",
             post(stop_thread_bot),
         )
+        .route("/api/crew/threads/{id}/goal", post(control_goal))
+        .route("/api/crew/threads/{id}/goal/start", post(start_goal))
         .route(
             "/api/crew/threads/{id}/stop-all",
             post(stop_all_thread_bots),
@@ -122,6 +126,54 @@ async fn post_thread_channel(
     ApiJson(body): ApiJson<wire::ThreadPostRequest>,
 ) -> ApiResult<impl IntoResponse> {
     Ok(Json(state.core.crew_post_thread_channel(&id, &body).await?))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GoalStart {
+    prompt: String,
+    expected_goal_id: Option<String>,
+}
+
+async fn start_goal(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    ApiJson(body): ApiJson<GoalStart>,
+) -> ApiResult<impl IntoResponse> {
+    state.core.validate_crew_goal_start(&id, &body.prompt)?;
+    state
+        .core
+        .check_turn(&id, &wire::ModelSelection::default())
+        .await?;
+    // A normal user message, automation or imported transcript cannot authorize a goal.
+    let goal = state.core.prepare_crew_goal(&id, &body.prompt).await?;
+    let run = state.core.runs.admit_crew_goal(
+        &id,
+        &body.prompt,
+        &goal,
+        body.expected_goal_id.as_deref(),
+    )?;
+    Ok((axum::http::StatusCode::ACCEPTED, Json(run)))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GoalControl {
+    goal_id: String,
+    action: String,
+}
+
+async fn control_goal(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    ApiJson(body): ApiJson<GoalControl>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(
+        state
+            .core
+            .crew_control_goal(&id, &body.goal_id, &body.action)
+            .await?,
+    ))
 }
 
 async fn stop_thread_bot(

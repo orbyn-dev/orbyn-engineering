@@ -501,9 +501,11 @@ impl Core {
         self.crew_preview_only()?;
         require_non_empty_id("thread_id", thread_id)?;
         let persisted = self.persisted_channel_bots(thread_id);
-        Ok(self
+        let mut snapshot = self
             .crew_channels
-            .merge_persisted_bots(thread_id, persisted))
+            .merge_persisted_bots(thread_id, persisted);
+        snapshot.goal = self.crew_goal_snapshot(thread_id)?;
+        Ok(snapshot)
     }
 
     pub fn crew_thread_channel_snapshot(&self, thread_id: &str) -> Result<ThreadChannelEvent> {
@@ -523,6 +525,56 @@ impl Core {
         Ok(self.crew_channels.subscribe())
     }
 
+    /// Only the person transport can pause, resume or stop a goal. A pause holds the
+    /// next wave, allowing already claimed workers to finish and retain their evidence.
+    pub async fn crew_control_goal(
+        self: &Arc<Self>,
+        thread_id: &str,
+        goal_id: &str,
+        action: &str,
+    ) -> Result<orbyn_contracts::CrewGoal> {
+        self.crew_preview_only()?;
+        require_non_empty_id("thread_id", thread_id)?;
+        require_non_empty_id("goal_id", goal_id)?;
+        if !matches!(action, "pause" | "resume" | "stop") {
+            return Err(CoreError::Invalid("Choose pause, resume or stop.".into()));
+        }
+        let thread = self.store.thread(thread_id)?;
+        if action == "resume"
+            && (!self.goal_lead_allowed(&thread)
+                || !self.store.project(&thread.project_id)?.trusted)
+        {
+            return Err(CoreError::Invalid(
+                "Resume requires a trusted Team project with Full Autopilot.".into(),
+            ));
+        }
+        let goal = self
+            .store
+            .control_crew_goal(thread_id, goal_id, action, None)?;
+        self.crew_channels.notify_goal(thread_id);
+        match action {
+            "stop" => {
+                let channel_stop = self.stop_goal_workers(&thread, &goal);
+                self.cancel_goal_verification(thread_id, &goal).await?;
+                channel_stop?;
+            }
+            "resume" => {
+                self.runs.ensure_crew_bound(self);
+                self.note_crew_human_message(thread_id);
+                self.kick_channel_drain(thread.project_id);
+                if let Err(err) = self.enqueue_for_lead(
+                    thread_id, &format!("<crew-goal-wake id=\"{goal_id}\"/>\nThe person resumed this Crew goal. Read crew_delegate(action=\"status\") and continue from its current evidence without repeating completed or active work.")
+                ) {
+                    self.store.control_crew_goal(thread_id, goal_id, "pause", None)?;
+                    self.crew_channels.notify_goal(thread_id);
+                    return Err(err);
+                }
+            }
+            _ => {}
+        }
+        Ok(goal)
+    }
+
     pub fn crew_stop_thread_bot(
         self: &Arc<Self>,
         thread_id: &str,
@@ -531,7 +583,8 @@ impl Core {
         self.crew_preview_only()?;
         require_non_empty_id("thread_id", thread_id)?;
         require_non_empty_id("bot_id", bot_id)?;
-        self.stop_channel_bot(thread_id, bot_id)
+        self.stop_channel_bot(thread_id, bot_id)?;
+        self.crew_thread_bots(thread_id)
     }
 
     pub fn crew_stop_all_thread_bots(
@@ -540,7 +593,8 @@ impl Core {
     ) -> Result<ThreadBotsResponse> {
         self.crew_preview_only()?;
         require_non_empty_id("thread_id", thread_id)?;
-        self.stop_all_channel_bots(thread_id)
+        self.stop_all_channel_bots(thread_id)?;
+        self.crew_thread_bots(thread_id)
     }
 
     /// Retries or reassigns the most recently failed task on `(thread_id, failed_bot_id)`
@@ -557,6 +611,14 @@ impl Core {
         require_non_empty_id("thread_id", thread_id)?;
         require_non_empty_id("project_id", project_id)?;
         require_non_empty_id("failed_bot_id", failed_bot_id)?;
+        if let Some(task_id) = self.crew_bot_drain.failed_task_id(thread_id, failed_bot_id)
+            && self
+                .store
+                .crew_goal(thread_id)?
+                .is_some_and(|g| g.attempts.iter().any(|a| a.task_id == task_id))
+        {
+            return Err(CoreError::Invalid("Retry this goal step through the lead to keep its dependencies and attempt budget.".into()));
+        }
         self.store.project(project_id)?;
         let statuses = self.engines.statuses(false).await?;
         let crew_store = self.project_crew_store();

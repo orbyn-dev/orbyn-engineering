@@ -62,7 +62,7 @@ import { CrewSummaryCard, isBotWaitingApproval } from "../crew";
 import type { DelegatedBotSummary } from "../../generated/DelegatedBotSummary";
 import { ThreadBotStrip } from "./crew/ThreadBotStrip";
 import { botStatusLabelOf, isDelegatedBotLive } from "./crew/botMapping";
-import { ThreadDelegationCard } from "./crew/ThreadDelegationCard";
+import { CrewGoalLink, ThreadDelegationCard } from "./crew/ThreadDelegationCard";
 import { useThreadBotPanelTabs } from "./crew/useThreadBotPanelTabs";
 import { useThreadCrewChannel } from "./crew/useThreadCrewChannel";
 import { useVisit } from "./useVisit";
@@ -520,16 +520,14 @@ export function ThreadView({ id }: { id: string }) {
               }
               footer={
                 <>
+                  {crewChannel.goal && <CrewGoalLink thread={thread} state={crewChannel.goal.state} />}
                   <ThreadDelegationCard
                     bots={crewChannel.bots}
                     onSelectBot={botPanelTabs.openBotTab}
                     onStopAll={crewChannel.stopAll}
                   />
                   <GoalLine thread={thread} canPause={engine?.capabilities.goal_control === true} />
-                  <RunStatusLine
-                    thread={thread}
-                    activeBots={crewChannel.bots.filter(isDelegatedBotLive)}
-                  />
+                  <RunStatusLine thread={thread} activeBots={crewChannel.bots.filter(isDelegatedBotLive)} />
                 </>
               }
             />
