@@ -4,10 +4,6 @@ import { useModelStore } from "../../../product/state/modelStore";
 import { routeHref } from "../../../product/state/route";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Button, LinkButton } from "../../../ui/controls";
-import { CrewDiskFloor } from "../autopilot/approvals/CrewDiskFloor";
-import { BacktestEntry, EscapesEntry } from "../autopilot/approvals/CrewEntries";
-import { CapacityEntry } from "../capacity/live/CapacityEntry";
-import { OracleEntry } from "../oracle/live/OracleEntry";
 import {
   CUSTOM_BOT_ROLE_OPTIONS,
   isCoreRoleId,
@@ -517,12 +513,6 @@ export function CrewSettingsPage() {
             </span>
           </SettingLine>
         </div>
-
-        <CrewDiskFloor />
-        <CapacityEntry />
-        <EscapesEntry />
-        <OracleEntry />
-        <BacktestEntry />
       </CrewAdvancedGroup>
     </div>
   );

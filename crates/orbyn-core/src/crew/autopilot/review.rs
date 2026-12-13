@@ -171,7 +171,7 @@ impl Core {
 
     fn account_only(&self, ask: &ActionAsk) -> Review {
         if hard::account_refused(ask.kind, &ask.target, &ask.paths) {
-            Review::Deny(denied_words("N1", hard::RULES[0].1))
+            Review::Deny(denied_words("N1", hard::RULES[0].1, None))
         } else {
             Review::Pass
         }
@@ -467,7 +467,11 @@ impl Core {
             if refusal.id == "N3" {
                 return Review::Pass;
             }
-            return Review::Deny(denied_words(refusal.id, refusal.rule));
+            return Review::Deny(denied_words(
+                refusal.id,
+                refusal.rule,
+                refusal.detail.as_deref(),
+            ));
         }
 
         if ask.kind == ActionKind::FileChange {
@@ -669,11 +673,14 @@ impl Core {
 
         // The always-denied list: before any approver, rule or mode.
         if let Some(refusal) = refuse_in(&ctx) {
-            let body = json!({ "action": action, "decided_by": "hard_rule", "rule": refusal.id, "name": refusal.rule, "mode": mode.name() });
+            let mut body = json!({ "action": action, "decided_by": "hard_rule", "rule": refusal.id, "name": refusal.rule, "mode": mode.name() });
+            if let Some(detail) = &refusal.detail {
+                body["detail"] = json!(detail);
+            }
             return self.autopilot_denied(
                 task,
                 &body,
-                &denied_words(refusal.id, refusal.rule),
+                &denied_words(refusal.id, refusal.rule, refusal.detail.as_deref()),
                 &needles,
             );
         }
@@ -1191,8 +1198,13 @@ fn is_inside_worktree(word: &str, lease_base: &Path, worktree: &Path) -> bool {
         .is_some_and(|resolved| resolved.starts_with(&canon_worktree))
 }
 
-fn denied_words(id: &str, rule: &str) -> String {
-    format!("Denied by Autopilot ({id}): {rule}. No approval can change this.")
+pub(super) fn denied_words(id: &str, rule: &str, detail: Option<&str>) -> String {
+    match detail {
+        Some(detail) if !detail.is_empty() => {
+            format!("Denied by Autopilot ({id}): {rule}: {detail}. No approval can change this.")
+        }
+        _ => format!("Denied by Autopilot ({id}): {rule}. No approval can change this."),
+    }
 }
 
 fn effect_name(effect: &BriefEffect) -> String {

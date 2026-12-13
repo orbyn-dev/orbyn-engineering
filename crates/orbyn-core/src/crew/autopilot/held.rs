@@ -875,15 +875,16 @@ impl Core {
         if let Some(refusal) = self.refuse_now(&task, &run, &held).await? {
             let closed = self.held_book().close(id, Stage::Denied);
             if let Some(closed) = closed {
-                self.held_row(
-                    &closed,
-                    "denied_by_person",
-                    &json!({ "decided_by": "hard_rule", "actor": "user", "rule": refusal.0, "name": refusal.1, "why": "always_denied_at_approval" }),
-                );
+                let mut body = json!({ "decided_by": "hard_rule", "actor": "user", "rule": refusal.id, "name": refusal.rule, "why": "always_denied_at_approval" });
+                if let Some(detail) = &refusal.detail {
+                    body["detail"] = json!(detail);
+                }
+                self.held_row(&closed, "denied_by_person", &body);
             }
-            return Err(CoreError::PolicyDenied(format!(
-                "Denied by Autopilot ({}): {}. No approval can change this.",
-                refusal.0, refusal.1
+            return Err(CoreError::PolicyDenied(super::review::denied_words(
+                refusal.id,
+                refusal.rule,
+                refusal.detail.as_deref(),
             )));
         }
         if self.targets_changed(&task, &run, &held).await? {
@@ -938,7 +939,7 @@ impl Core {
         task: &CrewTask,
         run: &CrewRun,
         held: &Held,
-    ) -> Result<Option<(&'static str, &'static str)>> {
+    ) -> Result<Option<hard::Refusal>> {
         let (Some(ask), Some(key), Some(worktree)) = (
             held.ask.as_ref(),
             self.store.crew_answer_key(&task.id)?,
@@ -950,7 +951,7 @@ impl Core {
         };
         let ground = super::review::Ground::read(self, &worktree, run.base_commit.as_deref()).await;
         let scene: Scene<'_> = ground.scene(&key.protected_paths);
-        Ok(hard::refuse(ask.kind, &ask.target, &ask.paths, &scene).map(|r| (r.id, r.rule)))
+        Ok(hard::refuse(ask.kind, &ask.target, &ask.paths, &scene))
     }
 
     /// Denies a held command: the worker is not told to retry, and the same command is not held again for the rest of the hold's

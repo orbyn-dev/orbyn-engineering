@@ -302,6 +302,27 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     expect(document.getElementById("crew-advanced")).not.toBeNull();
   });
 
+  it("shows only the 4 active Advanced controls and does not mount retired legacy doors", async () => {
+    const user = userEvent.setup();
+    render(<CrewSettingsPage />);
+
+    await user.click(screen.getByRole("button", { name: "Advanced" }));
+
+    expect(screen.getByRole("group", { name: "Max parallel bots" })).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "Turn limit per task" })).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "Clean up bot worktrees" })).toBeVisible();
+    expect(screen.getByText("1 level (Chief of Staff only)")).toBeVisible();
+
+    expect(screen.queryByRole("region", { name: "Review capacity" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Escapes" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Independent oracle" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Reviewer backtest" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Free disk space Crew needs" })).toBeNull();
+    expect(screen.queryByText(/Review capacity|Independent oracle|Reviewer backtest|Free disk space Crew needs/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Open Review capacity|Open Escapes|Open Independent oracle|Open Reviewer backtest/ })).toBeNull();
+    expect(document.getElementById("crew-free-disk-space")).toBeNull();
+  });
+
   it("renders Provider default, live engine model IDs, unrecognized options, and selects live default on provider change", async () => {
     const user = userEvent.setup();
     const claudeCatalog: EngineModels = {
