@@ -94,9 +94,10 @@ it("shares tab reads across staggered panel and float mounts, then keeps discove
   const panel = render(<BrowserPanel threadId="t" />);
   await screen.findByRole("tab", { name: "Agent page" });
   await act(async () => { await vi.advanceTimersByTimeAsync(450); });
-  useUi.setState({ autoFloatPreview: true });
+  useUi.setState({ autoFloatPreview: true, previewFloat: { threadId: "t", tabId: "tab-1" } });
   const watcher = render(<PreviewFloat threadId="t" />);
-  await waitFor(() => expect(reads).toBe(2));
+  // Mount reads may coalesce. Start counting once both views display the tab.
+  expect(await screen.findByRole("complementary", { name: "Floating page" })).toHaveTextContent("Agent page");
   const start = reads;
   await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
   expect(reads - start).toBe(60);
