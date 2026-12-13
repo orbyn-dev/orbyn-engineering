@@ -1,4 +1,4 @@
-import { carryChecks, checkProblem, continuationSteps } from "../src/lib/planChecks.ts";
+import { carryChecks, checkProblem, clearStaleOpenNotes, continuationSteps } from "../src/lib/planChecks.ts";
 import { carryDependencies, ready, validDependencies } from "../src/lib/sessionPlanSteps.ts";
 import type { SessionPlanAssignment } from "../src/generated/SessionPlanAssignment.ts";
 import type { CrewTaskFromBrief } from "../src/generated/CrewTaskFromBrief.ts";
@@ -137,6 +137,7 @@ export function createSessionPlansMock() {
         const previous = current.plan?.steps ?? [];
         plan.steps = carryChecks(previous, carryDependencies(previous, plan.steps));
         if (!validDependencies(plan.steps) || checkProblem(plan.steps, previous)) return invalid;
+        plan.steps = clearStaleOpenNotes(previous, plan.steps);
         if (!plan.id) plan.id = `plan-${thread}-${current.revision + 1}`;
       }
       const next = { revision: current.revision + 1, plan };

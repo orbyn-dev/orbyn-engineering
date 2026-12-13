@@ -738,10 +738,14 @@ Attaching a plan never starts a run, grants permissions or writes a project file
 strings each have a 2 KiB UTF-8 limit per step and a separate 16 KiB limit
 across the plan. On retained IDs, omitted and null values keep the prior
 text. An explicit empty string clears it. Checking a step with nonblank
-criteria requires a nonblank evidence note. Changing a checked step’s title,
+criteria requires a nonblank evidence note. Changing any step’s title,
 trimmed criteria or set of prerequisite IDs also affects every downstream
 step. Previously checked steps must reopen or receive a different nonblank
-note in that revision. Whitespace around a note does not make it fresh.
+note in that revision. An affected step cannot reuse its prior nonblank
+note when checked, even if it was previously open. Saving it open clears
+the unchanged note from the new revision so a later check cannot reuse
+it automatically. Earlier revisions retain their notes. Whitespace around
+a note does not make it fresh.
 
 Evidence is a person’s note, not independent verification. It stays in
 the source plan and its revision history. It never enters Solo or Crew
