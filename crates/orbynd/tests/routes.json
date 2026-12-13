@@ -5,6 +5,7 @@
     ["DELETE","/api/attachments/{id}","local"],
     ["DELETE","/api/browser-profiles/{id}","local"],
     ["DELETE","/api/crew/lessons/{id}","person"],
+    ["DELETE","/api/crew/projects/{id}/profile","person"],
     ["DELETE","/api/devices/agent-access/grant","person"],
     ["DELETE","/api/engines/custom/{id}","person"],
     ["DELETE","/api/library/env-sets/{id}","person"],
