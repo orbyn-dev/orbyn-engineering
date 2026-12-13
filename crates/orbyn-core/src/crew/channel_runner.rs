@@ -23,8 +23,8 @@ use std::sync::Arc;
 use orbyn_contracts::{
     AgUiEvent, BotSessionState, CREW_MAX_DEPTH, CrewBotConfig, CrewBotRole, CrewGlobalSettings,
     CrewThreadMode, DelegateTask, DelegationOrigin, EngineStartIssueKind, EngineStatus,
-    ModelSelection, PermissionMode, ProjectCrewProfile, ProjectCrewProfileState, RunState, Thread,
-    ThreadBotsResponse, ThreadChannelState, ThreadUsage, UpdateThread,
+    FlowSubagents, ModelSelection, PermissionMode, ProjectCrewProfile, ProjectCrewProfileState,
+    RunState, Thread, ThreadBotsResponse, ThreadChannelState, ThreadUsage, UpdateThread,
 };
 use serde_json::{Value, json};
 
@@ -68,12 +68,14 @@ pub(crate) struct ActiveChannelBotRun {
     pub task_id: String,
     pub depth: u8,
     pub origin: DelegationOrigin,
-    #[allow(dead_code)]
     pub batch_run_id: Option<String>,
     /// Calling `depth = 0` Task Lead bot's child thread ID when `origin` is `DelegationOrigin::Bot`.
     pub caller_thread_id: Option<String>,
     pub worktree: Option<String>,
     pub owned_paths: Vec<String>,
+    pub engine: String,
+    pub reports_subagents: bool,
+    pub native_subagents: crate::crew::flow::helpers::NativeSubagentTracker,
     pub waiting_approval: bool,
     pub turn_budget: u32,
     pub turns_used: u32,
@@ -1302,8 +1304,13 @@ impl Core {
                     None,
                     Some(budget_msg.clone()),
                 );
-                self.post_bot_outcome_to_parent(
+                let outcome_target = self.resolve_bot_outcome_target(
                     &thread_id,
+                    &item.origin,
+                    caller_thread_id.as_deref(),
+                );
+                self.post_bot_outcome_to_parent(
+                    &outcome_target,
                     &bot_id,
                     &bot_cfg.name,
                     bot_cfg.role,
@@ -1314,9 +1321,10 @@ impl Core {
                     None,
                     Some(&budget_msg),
                     None,
+                    item.batch_run_id.as_deref(),
                 );
                 self.record_cos_wake_outcome(
-                    &thread_id,
+                    &outcome_target,
                     project_id,
                     BotWakeOutcome {
                         review_notice: None,
@@ -1384,6 +1392,12 @@ impl Core {
                 self.crew_channels
                     .record_builder_start(&thread_id, &item.task_id, start);
             }
+            let reports_subagents =
+                self.engines
+                    .engine_tier_and_family(provider)
+                    .is_some_and(|(tier, family)| {
+                        crate::crew::flow::map::reports_subagents(tier, &family)
+                    });
             let active_entry = ActiveChannelBotRun {
                 parent_thread_id: thread_id.clone(),
                 project_id: project_id.to_owned(),
@@ -1398,6 +1412,9 @@ impl Core {
                 caller_thread_id,
                 worktree: worktree_path.clone(),
                 owned_paths: effective_owned_paths.clone(),
+                engine: provider.to_owned(),
+                reports_subagents,
+                native_subagents: crate::crew::flow::helpers::NativeSubagentTracker::default(),
                 waiting_approval: false,
                 turn_budget: profile.turn_budget,
                 turns_used,
@@ -1475,6 +1492,11 @@ impl Core {
                             &child_id,
                             worktree_path.clone(),
                             item.owned_paths.clone(),
+                            Some(if active_entry.reports_subagents {
+                                FlowSubagents::Reported
+                            } else {
+                                FlowSubagents::NotReported
+                            }),
                         );
                         match self
                             .runs
@@ -1537,6 +1559,11 @@ impl Core {
                         &child.id,
                         worktree_path.clone(),
                         item.owned_paths.clone(),
+                        Some(if active_entry.reports_subagents {
+                            FlowSubagents::Reported
+                        } else {
+                            FlowSubagents::NotReported
+                        }),
                     );
                     Ok(())
                 };
@@ -1632,6 +1659,7 @@ impl Core {
                     None,
                     Some(&scrubbed),
                     None,
+                    active_entry.batch_run_id.as_deref(),
                 );
                 self.record_cos_wake_outcome(
                     &outcome_target,
@@ -1787,6 +1815,10 @@ impl Core {
         reason: &str,
     ) {
         let scrubbed = redact(reason);
+        let caller_run_id = self
+            .crew_bot_drain
+            .peek_active_item(thread_id, bot_id)
+            .and_then(|item| item.batch_run_id);
         let caller_thread_id = {
             let mut reg = self
                 .crew_channel_runs
@@ -1827,6 +1859,7 @@ impl Core {
             None,
             Some(&scrubbed),
             None,
+            caller_run_id.as_deref(),
         );
         self.record_cos_wake_outcome(
             outcome_target,
@@ -1860,6 +1893,7 @@ impl Core {
         summary: Option<&str>,
         error: Option<&str>,
         review_gate: Option<&ReviewGateMeta>,
+        caller_run_id: Option<&str>,
     ) {
         let message_id = format!("crew-bot-{}", new_id());
         let mut payload = json!({
@@ -1874,6 +1908,11 @@ impl Core {
             "error": error,
             "messageId": message_id,
         });
+        if let Some(run_id) = caller_run_id.filter(|r| !r.trim().is_empty())
+            && let Some(obj) = payload.as_object_mut()
+        {
+            obj.insert("callerRunId".to_owned(), json!(run_id));
+        }
         match review_gate {
             Some(ReviewGateMeta::Required { reviewer, .. }) => {
                 payload["reviewRequired"] = json!(true);
@@ -1937,7 +1976,13 @@ impl Core {
         let Some((parent_thread_id, bot_id)) = self.active_channel_bot_key(child_thread_id) else {
             return;
         };
-        {
+        let is_helper_event = matches!(event, AgUiEvent::ToolCallResult { .. })
+            || matches!(
+                event,
+                AgUiEvent::Custom { name, .. }
+                    if matches!(name.as_str(), "subagent.activity" | "tool.outcome")
+            );
+        let live_helpers = {
             let mut reg = self
                 .crew_channel_runs
                 .lock()
@@ -1947,11 +1992,37 @@ impl Core {
                 goal_proofs,
                 ..
             } = &mut *reg;
-            if let Some(active) = active_by_child.get(child_thread_id)
-                && let Some(proof) = goal_proofs.get_mut(&active.task_id)
-            {
-                proof.observe(event);
+            if let Some(active) = active_by_child.get_mut(child_thread_id) {
+                if let Some(proof) = goal_proofs.get_mut(&active.task_id) {
+                    proof.observe(event);
+                }
+                if is_helper_event
+                    && active.reports_subagents
+                    && active.native_subagents.observe_event(event)
+                {
+                    Some((active.engine.clone(), active.native_subagents.clone()))
+                } else {
+                    None
+                }
+            } else {
+                None
             }
+        };
+        if let Some((engine, tracker)) = live_helpers {
+            let person = self.display_redactor().ok();
+            let scrub_title = |raw: &str| {
+                crate::crew::flow::helpers::scrub_display_text(person.as_deref(), raw, 160)
+            };
+            let scrub_engine = |raw: &str| {
+                crate::crew::flow::helpers::scrub_display_text(person.as_deref(), raw, 60)
+            };
+            let rows = tracker.to_rows(&engine, &scrub_title, &scrub_engine);
+            self.crew_channels.record_bot_helpers(
+                &parent_thread_id,
+                &bot_id,
+                Some(FlowSubagents::Reported),
+                rows,
+            );
         }
         match event {
             AgUiEvent::ToolCallStart {
@@ -2226,8 +2297,13 @@ impl Core {
                 summary_text.clone(),
                 err.clone(),
             );
-            self.post_bot_outcome_to_parent(
+            let outcome_target = self.resolve_bot_outcome_target(
                 &active.parent_thread_id,
+                &active.origin,
+                active.caller_thread_id.as_deref(),
+            );
+            self.post_bot_outcome_to_parent(
+                &outcome_target,
                 &active.bot_id,
                 &active.bot_name,
                 active.role,
@@ -2238,9 +2314,10 @@ impl Core {
                 summary_text.as_deref(),
                 err.as_deref(),
                 None,
+                active.batch_run_id.as_deref(),
             );
             self.record_cos_wake_outcome(
-                &active.parent_thread_id,
+                &outcome_target,
                 &active.project_id,
                 BotWakeOutcome {
                     review_notice: None,
@@ -2472,6 +2549,7 @@ impl Core {
             summary.as_deref(),
             error.as_deref(),
             review_gate_meta.as_ref(),
+            active.batch_run_id.as_deref(),
         );
         self.record_cos_wake_outcome(
             &outcome_target,
@@ -2846,8 +2924,13 @@ impl Core {
         );
 
         if let Some(active) = stopped_active {
-            self.post_bot_outcome_to_parent(
+            let outcome_target = self.resolve_bot_outcome_target(
                 thread_id,
+                &active.origin,
+                active.caller_thread_id.as_deref(),
+            );
+            self.post_bot_outcome_to_parent(
+                &outcome_target,
                 &active.bot_id,
                 &active.bot_name,
                 active.role,
@@ -2858,9 +2941,10 @@ impl Core {
                 handoff.as_deref(),
                 None,
                 None,
+                active.batch_run_id.as_deref(),
             );
             self.record_cos_wake_outcome(
-                thread_id,
+                &outcome_target,
                 &active.project_id,
                 BotWakeOutcome {
                     review_notice: None,
@@ -2953,8 +3037,13 @@ impl Core {
                 .map(|text| redact(&text))
                 .map(|text| text.trim().to_owned())
                 .filter(|text| !text.is_empty());
-            self.post_bot_outcome_to_parent(
+            let outcome_target = self.resolve_bot_outcome_target(
                 thread_id,
+                &active.origin,
+                active.caller_thread_id.as_deref(),
+            );
+            self.post_bot_outcome_to_parent(
+                &outcome_target,
                 &active.bot_id,
                 &active.bot_name,
                 active.role,
@@ -2965,6 +3054,7 @@ impl Core {
                 handoff.as_deref(),
                 None,
                 None,
+                active.batch_run_id.as_deref(),
             );
         }
 
@@ -5564,6 +5654,9 @@ mod tests {
                     caller_thread_id: None,
                     worktree: None,
                     owned_paths: Vec::new(),
+                    engine: "claude".into(),
+                    reports_subagents: true,
+                    native_subagents: Default::default(),
                     waiting_approval: false,
                     turn_budget: 20,
                     turns_used: 0,
@@ -6398,6 +6491,7 @@ mod tests {
             &child.id,
             Some(wt_unshared.to_string_lossy().into_owned()),
             Vec::new(),
+            None,
         );
         core.crew_channels
             .dispatch_bot_delegation(&parent.id, &profile, &reviewer, "review", Vec::new(), 0)
@@ -6416,6 +6510,7 @@ mod tests {
             "child-rev",
             Some(wt_shared.to_string_lossy().into_owned()),
             Vec::new(),
+            None,
         );
 
         {
@@ -6438,6 +6533,9 @@ mod tests {
                     caller_thread_id: None,
                     worktree: Some(wt_unshared.to_string_lossy().into_owned()),
                     owned_paths: Vec::new(),
+                    engine: "claude".into(),
+                    reports_subagents: true,
+                    native_subagents: Default::default(),
                     waiting_approval: false,
                     turn_budget: 20,
                     turns_used: 0,
@@ -6570,6 +6668,7 @@ mod tests {
             "child-keep",
             Some(wt_keep.to_string_lossy().into_owned()),
             Vec::new(),
+            None,
         );
         core.retire_crew_channel_thread(&keep_parent.id, &project.id);
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -7229,6 +7328,9 @@ mod tests {
                     caller_thread_id: None,
                     worktree: None,
                     owned_paths: Vec::new(),
+                    engine: "claude".to_owned(),
+                    reports_subagents: true,
+                    native_subagents: Default::default(),
                     waiting_approval: false,
                     turn_budget: 20,
                     turns_used: 0,
@@ -7254,6 +7356,9 @@ mod tests {
                     caller_thread_id: Some(builder_child.id.clone()),
                     worktree: None,
                     owned_paths: Vec::new(),
+                    engine: "claude".to_owned(),
+                    reports_subagents: true,
+                    native_subagents: Default::default(),
                     waiting_approval: false,
                     turn_budget: 20,
                     turns_used: 0,
@@ -7760,6 +7865,7 @@ mod tests {
             &builder_child.id,
             None,
             vec!["src/a.rs".into()],
+            None,
         );
         {
             let mut reg = core.crew_channel_runs.lock().unwrap();
@@ -7779,6 +7885,9 @@ mod tests {
                     caller_thread_id: None,
                     worktree: None,
                     owned_paths: vec!["src/a.rs".into()],
+                    engine: "claude".into(),
+                    reports_subagents: true,
+                    native_subagents: Default::default(),
                     waiting_approval: false,
                     turn_budget: 1,
                     turns_used: 1,
@@ -7837,6 +7946,7 @@ mod tests {
             &reviewer_child.id,
             None,
             vec![],
+            None,
         );
         {
             let mut reg = core.crew_channel_runs.lock().unwrap();
@@ -7856,6 +7966,9 @@ mod tests {
                     caller_thread_id: None,
                     worktree: None,
                     owned_paths: vec![],
+                    engine: "claude".into(),
+                    reports_subagents: true,
+                    native_subagents: Default::default(),
                     waiting_approval: false,
                     turn_budget: 1,
                     turns_used: 1,

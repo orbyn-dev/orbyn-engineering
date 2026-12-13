@@ -10,6 +10,7 @@ pub const INSTALLABLE_IDS: &[&str] = &[
     "pi",
     "fx",
     "cursor",
+    "gemini",
     "deepseek",
 ];
 
@@ -113,6 +114,12 @@ pub fn install_plan_for(id: &str, windows: bool) -> Option<InstallPlan> {
             "cursor",
             "curl -fsSL https://cursor.com/install | bash",
         )),
+        ("gemini", _) => Some(npm_global(&[
+            "install",
+            "-g",
+            "--ignore-scripts",
+            "@google/gemini-cli",
+        ])),
         ("deepseek", _) => Some(npm_global(&["install", "-g", "@deepseek-ai/dsh"])),
         _ => None,
     }
@@ -170,6 +177,11 @@ mod tests {
                 "cursor",
                 "/bin/sh",
                 "curl -fsSL https://cursor.com/install | bash",
+            ),
+            (
+                "gemini",
+                "npm",
+                "npm install -g --ignore-scripts @google/gemini-cli",
             ),
             ("deepseek", "npm", "npm install -g @deepseek-ai/dsh"),
         ];
@@ -236,6 +248,17 @@ mod tests {
         assert_eq!(
             pi.display_command,
             "npm install -g --ignore-scripts @earendil-works/pi-coding-agent"
+        );
+
+        let gemini = install_plan_for("gemini", true).unwrap();
+        assert_eq!(gemini.program, "npm");
+        assert_eq!(
+            gemini.args,
+            ["install", "-g", "--ignore-scripts", "@google/gemini-cli"]
+        );
+        assert_eq!(
+            gemini.display_command,
+            "npm install -g --ignore-scripts @google/gemini-cli"
         );
 
         let deepseek = install_plan_for("deepseek", true).unwrap();

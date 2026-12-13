@@ -337,6 +337,13 @@ export const ACP_AGENTS = Object.freeze({
     normalizeToolCall: undefined,
     bareModelNames: true,
   }),
+  gemini: Object.freeze({
+    extractElicitationForm: undefined,
+    normalizeToolCall: undefined,
+    defaultModelSentinel: "default",
+    stripAmbientEnv: Object.freeze(["GOOGLE_API_KEY", "GEMINI_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS"]),
+    modeMap: Object.freeze({ supervised: "default", auto_edits: "auto_edit", full_access: "yolo" }),
+  }),
   deepseek: Object.freeze({
     extractElicitationForm: undefined,
     normalizeToolCall: undefined,

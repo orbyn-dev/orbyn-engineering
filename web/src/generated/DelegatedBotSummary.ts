@@ -3,8 +3,10 @@ import type { BotFaceShape } from "./BotFaceShape";
 import type { BotSessionState } from "./BotSessionState";
 import type { BotToolCallSummary } from "./BotToolCallSummary";
 import type { CrewBotRole } from "./CrewBotRole";
+import type { FlowSubagentRow } from "./FlowSubagentRow";
+import type { FlowSubagents } from "./FlowSubagents";
 
 /**
  * Nested sidebar & strip summary of one delegated bot session under its parent thread (`NoSidebarSpam`).
  */
-export type DelegatedBotSummary = { thread_id: string, bot_id: string, bot_name: string, role: CrewBotRole, face_shape: BotFaceShape, face_color: string, state: BotSessionState, status_label: string, active_task_id?: string | null, queue_depth: number, worker_thread_id?: string | null, worktree?: string | null, owned_paths?: Array<string>, context_percent?: number | null, active_tool_calls?: Array<BotToolCallSummary>, last_error?: string | null, last_summary?: string | null, };
+export type DelegatedBotSummary = { thread_id: string, bot_id: string, bot_name: string, role: CrewBotRole, face_shape: BotFaceShape, face_color: string, state: BotSessionState, status_label: string, active_task_id?: string | null, queue_depth: number, worker_thread_id?: string | null, worktree?: string | null, owned_paths?: Array<string>, context_percent?: number | null, active_tool_calls?: Array<BotToolCallSummary>, last_error?: string | null, last_summary?: string | null, subagents?: FlowSubagents | null, helpers?: Array<FlowSubagentRow>, };

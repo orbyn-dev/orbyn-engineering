@@ -10,6 +10,7 @@ import { Button, LinkButton } from "../../../ui/controls";
 import { SettingRow } from "../rows/SettingRow";
 import { SettingsBanner } from "../rows/SettingsBanner";
 import { useEngineUpdates } from "./engineUpdates";
+import { GEMINI_HOMEBREW_COMMAND, GEMINI_LOGIN_NOTE } from "./providerDetailFamily";
 
 /** A finished update is announced for this long; a failed one stays until the next attempt. */
 const DONE_SHOWN_MS = 10 * 60 * 1000;
@@ -114,6 +115,7 @@ export function InstallBody({ view }: { view: InstallView }) {
 export function VendorInstall({ engine, view, checking, onCheck }: { engine: EngineStatus; view: InstallView; checking: boolean; onCheck(): void }) {
   const page = view.vendorPage;
   const installCommand = engine.install_command ?? view.installCommand;
+  const isGemini = (engine.instance_of ?? engine.id) === "gemini";
   const offline = useConnection((state) => state.offline);
   const remote = useConnection((state) => state.remote);
   const refreshEngines = useWorkspace((state) => state.refreshEngines);
@@ -154,7 +156,12 @@ export function VendorInstall({ engine, view, checking, onCheck }: { engine: Eng
       <SettingRow title="Install"
         description={page
           ? `Install using ${engine.name}’s instructions (${page.domain}).`
-          : `Install using ${engine.name}’s own instructions.`}>
+          : `Install using ${engine.name}’s own instructions.`}
+        note={isGemini ? (
+          <>
+            Or with Homebrew: <code>{GEMINI_HOMEBREW_COMMAND}</code>. {GEMINI_LOGIN_NOTE}
+          </>
+        ) : undefined}>
         {page ? <LinkButton small href={page.url} target="_blank" rel="noreferrer noopener">Open {engine.name}’s instructions · {page.domain}</LinkButton> : null}
       </SettingRow>
       <SettingRow

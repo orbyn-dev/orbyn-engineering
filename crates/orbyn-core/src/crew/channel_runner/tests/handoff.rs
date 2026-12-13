@@ -75,6 +75,7 @@ async fn channel_handoff_requires_the_current_bound_task_lead_and_one_recipient(
         &worker.id,
         None,
         vec![],
+        None,
     );
     let run = core
         .store
@@ -122,6 +123,9 @@ async fn channel_handoff_requires_the_current_bound_task_lead_and_one_recipient(
                 caller_thread_id: None,
                 worktree: None,
                 owned_paths: vec![],
+                engine: "alpha".into(),
+                reports_subagents: false,
+                native_subagents: Default::default(),
                 waiting_approval: false,
                 turn_budget: 20,
                 turns_used: 0,

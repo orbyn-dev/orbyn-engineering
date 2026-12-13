@@ -189,6 +189,7 @@ export const CANONICAL_USAGE_PROVIDERS = [
   { id: "acp", label: "ACP" },
   { id: "antigravity", label: "Antigravity" },
   { id: "grok", label: "Grok" },
+  { id: "gemini", label: "Gemini" },
 ] as const;
 
 export const USAGE_CHART_COLORS = [

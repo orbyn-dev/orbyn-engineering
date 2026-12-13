@@ -1,11 +1,12 @@
-//! The Solo preview's plan sequence started at 119, then 120 after Crew goals.
-//! Goals and Futures now own 119 and 120. Move only recognized preview markers.
+//! The Solo preview began at 119, 120 or 121 as the shipped prefix grew.
+//! Goals, Futures and thread parent attribution own 119–121. Move only
+//! recognized plan markers, preserving their original application times.
 //! The caller installs missing versions in this same IMMEDIATE transaction.
 use rusqlite::{Transaction, params};
 
 use super::{CoreError, Result};
 
-pub(super) const WINDOW: std::ops::RangeInclusive<i64> = 119..=123;
+pub(super) const WINDOW: std::ops::RangeInclusive<i64> = 119..=124;
 
 fn inconsistent() -> CoreError {
     CoreError::Internal("Unrecognized session plan migration history.".into())
@@ -36,6 +37,40 @@ fn installed(tx: &Transaction<'_>, ddl: &str, names: &[&str]) -> Result<bool> {
         return Err(inconsistent());
     }
     Ok(found != 0)
+}
+
+// Migration 121 extends an existing table. Its index alone cannot attest the
+// column: SQLite also permits indexes on a different table or expression.
+fn parent_run_installed(tx: &Transaction<'_>) -> Result<bool> {
+    let index = installed(
+        tx,
+        include_str!("thread_parent_run.sql"),
+        &["threads_by_parent_run"],
+    )?;
+    let (present, valid): (bool, bool) = tx.query_row(
+        r#"SELECT COUNT(*) = 1,
+                  COUNT(*) FILTER (WHERE name = 'parent_run_id' AND type = 'TEXT'
+                    AND "notnull" = 0 AND dflt_value IS NULL AND pk = 0 AND hidden = 0) = 1
+           FROM pragma_table_xinfo('threads') WHERE name = 'parent_run_id' COLLATE NOCASE"#,
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    if present != index || present != valid {
+        return Err(inconsistent());
+    }
+    if present {
+        // xinfo omits CHECK, COLLATE and REFERENCES. Until the next migration
+        // this ALTER is the final column, so verify its entire declaration too.
+        let sql: String = tx.query_row(
+            "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'threads'",
+            [],
+            |row| row.get(0),
+        )?;
+        if sql.rsplit_once(',').map(|(_, tail)| tail.trim()) != Some("parent_run_id TEXT)") {
+            return Err(inconsistent());
+        }
+    }
+    Ok(present)
 }
 
 pub(super) fn align(tx: &Transaction<'_>) -> Result<()> {
@@ -73,6 +108,7 @@ pub(super) fn align(tx: &Transaction<'_>) -> Result<()> {
             "crew_futures_by_project",
         ],
     )?;
+    let parent_run = parent_run_installed(tx)?;
     let plans = installed(
         tx,
         include_str!("session_plan_revisions.sql"),
@@ -88,21 +124,22 @@ pub(super) fn align(tx: &Transaction<'_>) -> Result<()> {
         include_str!("session_plan_continuations.sql"),
         &["session_plan_continuations"],
     )?;
-    // Only prefixes of [goals, futures] followed by prefixes of [plans, steps, links] existed.
-    let shipped = i64::from(goals) + i64::from(futures);
+    // Only an ordered shipped prefix followed by an ordered plan prefix existed.
+    let shipped = i64::from(goals) + i64::from(futures) + i64::from(parent_run);
     let preview = i64::from(plans) + i64::from(steps) + i64::from(links);
     if (futures && !goals)
+        || (parent_run && !futures)
         || (steps && !plans)
         || (links && !steps)
         || shipped + preview != recorded
     {
         return Err(inconsistent());
     }
-    if shipped < 2 {
+    if shipped < 3 {
         for version in (119 + shipped..=latest).rev() {
             let changed = tx.execute(
                 "UPDATE schema_migrations SET version = ?2 WHERE version = ?1",
-                params![version, version + 2 - shipped],
+                params![version, version + 3 - shipped],
             )?;
             if changed != 1 {
                 return Err(inconsistent());

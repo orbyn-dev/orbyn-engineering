@@ -839,21 +839,21 @@ The Session plan summary counts each step once. Active Crew assignments take pri
 | `POST /api/threads/{id}/session-plan/continue` | Person only. `ContinueSessionPlan` takes `plan_id` and `expected_revision`. Returns a `SessionPlanContinuation` containing the source thread, plan and revision, target thread and plan, and creation time. |
 | `GET /api/threads/{id}/session-plan/continuations` | Local. Lists inbound and outbound checkpoints newest first. Links include only identifiers and time, scoped to both endpoints in the same trusted project. |
 
-**Upgrade from the session preview.** Crew goals and Crew Futures retain
-their shipped migrations 119 and 120. Plan revisions, Crew handoffs and linked
-continuations use 121, 122 and 123. Local previews began that sequence at
-119 before goals shipped, or 120 after goals shipped. On open, the store
-checks the contiguous version ledger and the table and index definitions for
-each installed prefix. An unrecognized combination stops the upgrade.
+**Upgrade from the session preview.** Crew goals, Crew Futures and parent
+run attribution retain their shipped migrations 119, 120 and 121. Plan
+revisions, Crew handoffs and linked continuations use 122, 123 and 124.
+Earlier previews began that sequence at 119, 120 or 121. On open, the store
+checks the version ledger and the schema for each installed prefix, including
+the parent run column and index. An unrecognized combination stops the upgrade.
 
 Inside one immediate SQLite transaction, the store moves only the preview
 version markers, highest first, and installs the missing migrations. Existing
 rows and application times stay intact. A failure rolls back the entire
-119–123 window. Reopen with the same compatible build after correcting the
+119–124 window. Reopen with the same compatible build after correcting the
 failure. A completed upgrade makes no further ledger changes on reopen.
 An older build refuses a database newer than its supported version.
 
-Migration 123 records one destination for each source thread and revision. An immediate transaction checks the saved revision, plan identity, engine, project and trust before inserting the new thread, revision 1 under a new plan ID, and the checkpoint together. A repeat returns the same link while the source remains current and eligible. A changed or detached source returns `409 session_plan_conflict`. Moving either endpoint revokes the link. Deleting the target consumes that checkpoint permanently, so a retry cannot recreate it. Deleting the source removes the link. Neither operation deletes the other session. Later edits and detachments are independent.
+Migration 124 records one destination for each source thread and revision. An immediate transaction checks the saved revision, plan identity, engine, project and trust before inserting the new thread, revision 1 under a new plan ID, and the checkpoint together. A repeat returns the same link while the source remains current and eligible. A changed or detached source returns `409 session_plan_conflict`. Moving either endpoint revokes the link. Deleting the target consumes that checkpoint permanently, so a retry cannot recreate it. Deleting the source removes the link. Neither operation deletes the other session. Later edits and detachments are independent.
 
 Only active root project sessions qualify. Scratch, archived, Crew worker, removed, untrusted and terminal-only sources are excluded. The engine must be registered and enabled. The new Supervised session opens in the project root using the source engine. It receives no worktree, branch, transcript, engine session, model options, profile, approvals, assignments or queued work. Creation starts no turn or setup script and leaves an active source run untouched. The creating client refreshes the project’s thread list. Opening a link rechecks its scope before navigation.
 

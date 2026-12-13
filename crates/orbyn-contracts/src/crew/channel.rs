@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::bot_drain::BotSessionState;
+use super::flow_map::{FlowSubagentRow, FlowSubagents};
 use super::profile::{BotFaceShape, CrewBotRole, CrewThreadMode};
 
 wire_enum! {
@@ -126,6 +127,12 @@ pub struct DelegatedBotSummary {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub last_summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub subagents: Option<FlowSubagents>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<FlowSubagentRow>>")]
+    pub helpers: Vec<FlowSubagentRow>,
 }
 }
 

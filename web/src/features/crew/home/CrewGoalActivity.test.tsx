@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { invoiceGoal } from "../../../../mock/crewGoal";
+import { invoiceGoal, parallelInvoiceGoal } from "../../../../mock/crewGoal";
 import { ApiFailure } from "../../../api/client";
 import type { Thread } from "../../../api/types";
 import { useConnection } from "../../../product/state/connection";
@@ -206,5 +206,107 @@ describe("Crew goal history", () => {
     render(<CrewGoalActivity projectId="other" requested={thread.id} />);
     expect(screen.getByRole("status")).toHaveTextContent("unavailable");
     expect(channel.getThreadBots).not.toHaveBeenCalled();
+  });
+
+  it("renders the Pass 610 writer-overlap summary, role bar, and expandable attempt history", async () => {
+    const user = userEvent.setup();
+    const parallel = parallelInvoiceGoal();
+    vi.mocked(channel.getThreadBots).mockResolvedValue({ ...snapshot, goal: parallel });
+    render(<CrewGoalActivity projectId="p-app" requested={thread.id} />);
+
+    expect(await screen.findByRole("heading", { level: 3, name: "2 Builders · 28.6 seconds working together" })).toBeInTheDocument();
+    const roleBar = screen.getByRole("group", { name: "Role counts" });
+    expect(within(roleBar).getByText("2 active writers")).toBeInTheDocument();
+    expect(within(roleBar).getByText("1 Reviewer")).toBeInTheDocument();
+    expect(within(roleBar).getByText("1 QA")).toBeInTheDocument();
+    expect(within(roleBar).getByText("Queue time excluded")).toBeInTheDocument();
+
+    const summaryToggle = screen.getByText("Attempts (3)");
+    const summaryEl = summaryToggle.closest("summary")!;
+    const detailsEl = summaryToggle.closest("details")!;
+    expect(detailsEl.open).toBe(false);
+    await user.click(summaryToggle);
+    expect(detailsEl.open).toBe(true);
+
+    expect(within(detailsEl).getByText("be63ec")).toBeInTheDocument();
+    expect(within(detailsEl).getByText("84949c")).toBeInTheDocument();
+    expect(within(detailsEl).getByText("Superseded")).toBeInTheDocument();
+    expect(within(detailsEl).getByText("Verification")).toBeInTheDocument();
+    expect(within(detailsEl).getByText("Counted separately from writers")).toBeInTheDocument();
+
+    // Deduplicated verification row labels: "QA" not "QA QA", "Reviewer" not "Reviewer Reviewer".
+    const verRows = detailsEl.querySelectorAll(".cg-ver-row");
+    expect(verRows).toHaveLength(2);
+    expect(verRows[0]?.textContent).not.toContain("QAQA");
+    expect(within(verRows[0] as HTMLElement).getAllByText("QA")).toHaveLength(1);
+    expect(within(verRows[1] as HTMLElement).getAllByText("Reviewer")).toHaveLength(1);
+
+    // Keyboard toggling on <summary> (Enter and Space).
+    summaryEl.focus();
+    expect(summaryEl).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(detailsEl.open).toBe(false);
+    await user.keyboard(" ");
+    expect(detailsEl.open).toBe(true);
+  });
+
+  it.each([
+    [
+      "single",
+      {
+        ...parallelInvoiceGoal(),
+        attempts: parallelInvoiceGoal().attempts.filter((a) => a.bot_id !== "auto-builder-e436339c1a8d1127-2"),
+      },
+      "1 Builder",
+      "1 active writer",
+    ],
+    [
+      "serial",
+      {
+        ...parallelInvoiceGoal(),
+        attempts: [
+          {
+            ...parallelInvoiceGoal().attempts[0]!,
+            superseded_at: null,
+            started_at: "2026-12-13T09:40:10.000Z",
+            ended_at: "2026-12-13T09:40:20.000Z",
+          },
+          {
+            ...parallelInvoiceGoal().attempts[1]!,
+            started_at: "2026-12-13T09:40:25.000Z",
+            ended_at: "2026-12-13T09:40:35.000Z",
+          },
+        ],
+      },
+      "2 Builders · Serial",
+      "No overlap",
+    ],
+    [
+      "interrupted",
+      {
+        ...parallelInvoiceGoal(),
+        state: "stopped",
+      },
+      "Pending reconciliation",
+      "Interrupted",
+    ],
+    [
+      "timing_omitted",
+      {
+        ...parallelInvoiceGoal(),
+        attempts: [
+          parallelInvoiceGoal().attempts[0]!,
+          { ...parallelInvoiceGoal().attempts[1]!, ended_at: null },
+        ],
+      },
+      "2 Builders",
+      "Timing omitted",
+    ],
+  ])("renders edge state %s cleanly in the summary box and preserves goal.summary", async (_name, variant, expectedHeadline, expectedBadge) => {
+    vi.mocked(channel.getThreadBots).mockResolvedValue({ ...snapshot, goal: variant });
+    render(<CrewGoalActivity projectId="p-app" requested={thread.id} />);
+    expect(await screen.findByRole("heading", { level: 3, name: expectedHeadline })).toBeInTheDocument();
+    expect(screen.getAllByText(expectedBadge).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(variant.summary!)).toBeInTheDocument();
   });
 });

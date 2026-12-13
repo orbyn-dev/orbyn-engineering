@@ -652,6 +652,8 @@ fn tool_list(permission_prompt: bool, devices_available: bool) -> Vec<Value> {
 }
 
 #[cfg(test)]
+mod schema_tests;
+#[cfg(test)]
 mod scope_tests;
 
 #[cfg(test)]
@@ -829,6 +831,9 @@ mod tests {
                     caller_thread_id: None,
                     worktree: None,
                     owned_paths: Vec::new(),
+                    engine: "claude".to_owned(),
+                    reports_subagents: true,
+                    native_subagents: Default::default(),
                     waiting_approval: false,
                     turn_budget: 20,
                     turns_used: 0,
@@ -854,6 +859,9 @@ mod tests {
                     caller_thread_id: Some("bot-depth-0".to_owned()),
                     worktree: None,
                     owned_paths: Vec::new(),
+                    engine: "claude".to_owned(),
+                    reports_subagents: true,
+                    native_subagents: Default::default(),
                     waiting_approval: false,
                     turn_budget: 20,
                     turns_used: 0,

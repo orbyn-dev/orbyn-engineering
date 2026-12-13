@@ -116,6 +116,15 @@ pub const KNOWN_ENGINES: &[KnownEngine] = &[
         not_from: &["node_modules/fx", "Cellar/fx"],
     },
     KnownEngine {
+        id: "gemini",
+        name: "Gemini",
+        programs: &["gemini"],
+        args: &["--acp"],
+        env: &[],
+        asks: true,
+        not_from: &[],
+    },
+    KnownEngine {
         id: "glm",
         name: "GLM",
         programs: &["glm-acp-agent"],

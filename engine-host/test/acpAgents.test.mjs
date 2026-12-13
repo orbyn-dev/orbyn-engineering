@@ -1091,3 +1091,72 @@ test("kiro: /compact without advertised extension is UnsupportedCompact; with ex
   assert.equal(updates.filter((u) => u.sessionUpdate === "compaction_update" && u.status === "completed").length, 0);
   assert.ok(updates.some((u) => u.sessionUpdate === "session_info_update" && u._meta?.kiro?.kind === "summarization_completed"));
 });
+
+test("gemini: strips ambient Google/Gemini env unless explicit, skips 'default' sentinel, and maps modes", async () => {
+  const hooks = acpAgentHooks("gemini");
+  assert.equal(hooks.defaultModelSentinel, "default");
+  assert.deepEqual(hooks.stripAmbientEnv, ["GOOGLE_API_KEY", "GEMINI_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS"]);
+  assert.deepEqual(hooks.modeMap, { supervised: "default", auto_edits: "auto_edit", full_access: "yolo" });
+
+  const agent = scriptedAcp({
+    onSessionNew: () => ({
+      sessionId: "gemini-1",
+      configOptions: [
+        { id: "model", category: "model", type: "select", currentValue: "gemini-2.5-pro", options: [{ value: "gemini-2.5-pro", name: "Gemini 2.5 Pro" }] },
+        {
+          id: "mode",
+          category: "mode",
+          type: "select",
+          currentValue: "default",
+          options: [
+            { value: "default", name: "Default" },
+            { value: "auto_edit", name: "Auto Edit" },
+            { value: "yolo", name: "YOLO" },
+          ],
+        },
+      ],
+    }),
+  });
+  const h = boot({ spawn: agent.spawn });
+  await handshake(h);
+  h.send({
+    id: 2,
+    type: "open",
+    operation: "create",
+    sessionId: "s-gemini",
+    cwd: WORKSPACE,
+    confinement: {
+      env: {
+        PATH: "/usr/bin",
+        GEMINI_HOME: "/home/user/.gemini",
+        GOOGLE_API_KEY: "ambient-google",
+        GEMINI_API_KEY: "ambient-gemini",
+        GOOGLE_APPLICATION_CREDENTIALS: "/ambient/creds.json",
+        KEEP_ME: "yes",
+      },
+    },
+    options: {
+      agent: {
+        command: "gemini",
+        args: ["--acp"],
+        env: { GEMINI_API_KEY: "explicit-gemini" },
+        id: "gemini",
+      },
+      model: "default",
+      mode: "auto_edits",
+    },
+  });
+  const opened = await h.next((frame) => frame.id === 2);
+  assert.equal(opened.ok, true, JSON.stringify(opened));
+  assert.deepEqual(agent.state.spawnOptions.args, ["--acp"]);
+  assert.deepEqual(agent.state.spawnOptions.env, {
+    PATH: "/usr/bin",
+    GEMINI_HOME: "/home/user/.gemini",
+    KEEP_ME: "yes",
+    GEMINI_API_KEY: "explicit-gemini",
+  });
+  assert.deepEqual(
+    agent.state.written.filter((frame) => frame.method === "session/set_config_option").map((frame) => [frame.params.configId, frame.params.value]),
+    [["mode", "auto_edit"]],
+  );
+});

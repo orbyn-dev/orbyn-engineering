@@ -184,7 +184,7 @@ describe("usage-env-narrow", () => {
     expectNoInlineWidthPast(container, 640);
   });
 
-  it("usage-env-narrow: renders multi-PC Connected computers and all 11 canonical providers at 640 px without inline overflow", async () => {
+  it("usage-env-narrow: renders multi-PC Connected computers and all 12 canonical providers at 640 px without inline overflow", async () => {
     setViewportWidth(640);
     const now = Date.now();
     const base = usageReport();
@@ -223,7 +223,7 @@ describe("usage-env-narrow", () => {
     expect(screen.getByRole("button", { name: "MacBook Pro" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Desktop PC" })).toBeVisible();
     expect(screen.getByText("Other supported providers with no usage in this period")).toBeVisible();
-    for (const label of ["Muse", "Pi", "OpenCode", "Cursor", "Kiro", "FX", "ACP", "Antigravity", "Grok"]) {
+    for (const label of ["Muse", "Pi", "OpenCode", "Cursor", "Kiro", "FX", "ACP", "Antigravity", "Grok", "Gemini"]) {
       expect(screen.getByRole("button", { name: new RegExp(`^${label}`) })).toBeVisible();
     }
     expectNoInlineWidthPast(container, 640);

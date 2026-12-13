@@ -12,7 +12,7 @@ fn sender() -> (ThreadChannelService, ProjectCrewProfile, DirectCaller) {
         .unwrap();
     scheduler.try_acquire("parent", "builder", 4).unwrap();
     let active = scheduler.grant_execution("parent", "builder").unwrap();
-    service.sync_bot_executing("parent", "builder", &active, "child", None, vec![]);
+    service.sync_bot_executing("parent", "builder", &active, "child", None, vec![], None);
     let proof = DirectCaller {
         channel: "parent".into(),
         worker: "child".into(),

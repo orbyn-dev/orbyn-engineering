@@ -77,7 +77,7 @@ function denseReport() {
         models: [model("composer-2", 5_000_000, false)],
         days: days(150_000, false),
       },
-      { engine: "gemini-acp", status: "no_history", files_scanned: 0, files_skipped: 0, models: [], days: [] },
+      { engine: "gemini", status: "no_history", files_scanned: 0, files_skipped: 0, models: [], days: [] },
     ],
   };
 }

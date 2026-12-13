@@ -44,6 +44,23 @@ pub enum FlowSubagents {
 }
 
 wire_enum! {
+/// Where a worker's helper came from: the engine's native subagent events, an Orbyn Crew bot delegation, or an ordinary linked child thread.
+pub enum FlowSubagentSource {
+    Native,
+    Crew,
+    Linked,
+}
+}
+
+wire_enum! {
+/// Attribution boundary of a helper row: exact to the worker's current run attempt, or only linked at the worker session/thread level.
+pub enum FlowSubagentScope {
+    Attempt,
+    Session,
+}
+}
+
+wire_enum! {
 /// How a message reached a recipient. An engine that cannot be steered mid-turn is never `live`. `tool_result` is a held message that
 /// went out with the recipient's next bus tool result.
 pub enum FlowDeliveryMode {
@@ -85,6 +102,12 @@ pub struct FlowSubagentRow {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub tokens: Option<FlowNodeTokens>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub source: Option<FlowSubagentSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub scope: Option<FlowSubagentScope>,
 }
 }
 

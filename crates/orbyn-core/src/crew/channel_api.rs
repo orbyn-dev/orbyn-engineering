@@ -1,15 +1,16 @@
 //! `Core` facade methods for Crew global settings, per-project profiles, SetupProber,
 //! ThreadChannelService routing, and per-thread delegated bot summaries / SSE subscriptions.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use orbyn_contracts::{
     BotFaceShape, BotSessionState, CrewBotConfig, CrewBotRole, CrewGlobalSettings, CrewThreadMode,
-    DelegatedBotSummary, EngineModels, EngineStatus, ProjectCrewProfile, ProjectCrewProfileState,
-    RunState, SetupProbeProposal, Thread, ThreadBotsResponse, ThreadChannelEvent,
-    ThreadChannelState, ThreadPostDecision, ThreadPostRequest, ThreadRouteTarget,
+    DelegatedBotSummary, EngineModels, EngineStatus, FlowSubagents, ProjectCrewProfile,
+    ProjectCrewProfileState, RunState, SetupProbeProposal, Thread, ThreadBotsResponse,
+    ThreadChannelEvent, ThreadChannelState, ThreadPostDecision, ThreadPostRequest,
+    ThreadRouteTarget,
 };
 use tokio::sync::broadcast;
 
@@ -32,7 +33,7 @@ fn require_non_empty_id(field: &str, value: &str) -> Result<()> {
 }
 
 /// Parses a persisted Crew subagent title (`"Crew @<bot_id>"`) into its non-chief `<bot_id>`.
-fn parse_crew_subagent_bot_id(title: &str) -> Option<String> {
+pub(in crate::crew) fn parse_crew_subagent_bot_id(title: &str) -> Option<String> {
     let trimmed = title.trim();
     let head = trimmed.get(..4)?;
     if !head.eq_ignore_ascii_case("crew") {
@@ -374,13 +375,7 @@ impl Core {
         &self.crew_bot_drain
     }
 
-    fn persisted_channel_bots(&self, thread_id: &str) -> Vec<DelegatedBotSummary> {
-        let Ok(child_ids) = self.store.child_threads(thread_id) else {
-            return Vec::new();
-        };
-        if child_ids.is_empty() {
-            return Vec::new();
-        }
+    fn rosters_for_thread(&self, thread_id: &str) -> (Vec<CrewBotConfig>, Vec<CrewBotConfig>) {
         let crew_store = self.project_crew_store();
         let parent_project_id = self.store.thread(thread_id).ok().map(|t| t.project_id);
         let project_roster = parent_project_id
@@ -393,6 +388,17 @@ impl Core {
             .ok()
             .map(|g| g.default_roster)
             .unwrap_or_default();
+        (project_roster, global_roster)
+    }
+
+    fn persisted_channel_bots(&self, thread_id: &str) -> Vec<DelegatedBotSummary> {
+        let Ok(child_ids) = self.store.child_threads(thread_id) else {
+            return Vec::new();
+        };
+        if child_ids.is_empty() {
+            return Vec::new();
+        }
+        let (project_roster, global_roster) = self.rosters_for_thread(thread_id);
 
         let mut best_by_key: HashMap<String, (String, Thread)> = HashMap::new();
         for child_id in child_ids {
@@ -490,9 +496,214 @@ impl Core {
                 active_tool_calls: Vec::new(),
                 last_error,
                 last_summary: None,
+                subagents: None,
+                helpers: Vec::new(),
             });
         }
         summaries
+    }
+
+    fn attach_bot_helpers(&self, thread_id: &str, bots: &mut [DelegatedBotSummary]) -> Result<()> {
+        use crate::crew::flow::helpers::{
+            ActiveCrewHelper, HELPERS_MAX, NativeSubagentTracker, project_crew_outcomes,
+            project_linked_subagents, scrub_display_text,
+        };
+        use crate::crew::flow::map::reports_subagents;
+
+        if bots.is_empty() {
+            return Ok(());
+        }
+        let (project_roster, global_roster) = self.rosters_for_thread(thread_id);
+        let mut engines = Vec::with_capacity(bots.len());
+        let mut reported = Vec::with_capacity(bots.len());
+        let mut all_worker_ids = Vec::new();
+        let mut reported_worker_ids = Vec::new();
+
+        for bot in bots.iter_mut() {
+            let engine = bot
+                .worker_thread_id
+                .as_deref()
+                .and_then(|wid| self.store.thread(wid).ok().map(|t| t.engine))
+                .or_else(|| {
+                    [&project_roster, &global_roster]
+                        .into_iter()
+                        .flatten()
+                        .find(|cfg| {
+                            cfg.id.eq_ignore_ascii_case(&bot.bot_id)
+                                || cfg.name.eq_ignore_ascii_case(&bot.bot_name)
+                        })
+                        .map(|cfg| cfg.provider.clone())
+                })
+                .unwrap_or_default();
+            let is_reported = !engine.is_empty()
+                && self
+                    .engines
+                    .engine_tier_and_family(&engine)
+                    .is_some_and(|(tier, family)| reports_subagents(tier, &family));
+            bot.subagents = Some(if is_reported {
+                FlowSubagents::Reported
+            } else {
+                FlowSubagents::NotReported
+            });
+            if let Some(wid) = bot.worker_thread_id.as_ref() {
+                all_worker_ids.push(wid.clone());
+                if is_reported {
+                    reported_worker_ids.push(wid.clone());
+                }
+            }
+            engines.push(engine);
+            reported.push(is_reported);
+        }
+
+        if all_worker_ids.is_empty() {
+            for bot in bots.iter_mut() {
+                bot.helpers.clear();
+            }
+            return Ok(());
+        }
+
+        let latest_runs = self.store.threads_latest_runs(&all_worker_ids)?;
+        let reported_thread_runs: Vec<(String, String)> = reported_worker_ids
+            .iter()
+            .filter_map(|wid| {
+                latest_runs
+                    .get(wid)
+                    .map(|run_id| (wid.clone(), run_id.clone()))
+            })
+            .collect();
+        let native_events = self
+            .store
+            .run_subagent_activity_events(&reported_thread_runs)?;
+        let subagents_by_parent = self.store.thread_subagents(&reported_worker_ids)?;
+        let mut token_threads = Vec::new();
+        for sub_rows in subagents_by_parent.values() {
+            for sub in sub_rows {
+                token_threads.push(sub.thread_id.clone());
+            }
+        }
+        let tokens = self.store.threads_cumulative_tokens(&token_threads)?;
+        let crew_outcomes = self.store.thread_crew_helper_outcomes(&all_worker_ids)?;
+
+        struct OwnedActiveHelper {
+            task_id: String,
+            bot_name: String,
+            engine: String,
+            state: &'static str,
+            caller_run_id: Option<String>,
+        }
+        let (live_trackers, active_by_caller) = {
+            let worker_set: HashSet<&str> = all_worker_ids.iter().map(String::as_str).collect();
+            let reg = self
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut trackers = HashMap::new();
+            for wid in &reported_worker_ids {
+                if let Some(active) = reg.active_by_child.get(wid)
+                    && active.reports_subagents
+                {
+                    trackers.insert(wid.clone(), active.native_subagents.clone());
+                }
+            }
+            let mut by_caller: HashMap<String, Vec<OwnedActiveHelper>> = HashMap::new();
+            for run in reg.active_by_child.values() {
+                if let Some(caller) = run.caller_thread_id.as_deref()
+                    && worker_set.contains(caller)
+                {
+                    by_caller
+                        .entry(caller.to_owned())
+                        .or_default()
+                        .push(OwnedActiveHelper {
+                            task_id: run.task_id.clone(),
+                            bot_name: run.bot_name.clone(),
+                            engine: run.engine.clone(),
+                            state: if run.waiting_approval {
+                                "waiting_approval"
+                            } else {
+                                "running"
+                            },
+                            caller_run_id: run.batch_run_id.clone(),
+                        });
+                }
+            }
+            (trackers, by_caller)
+        };
+
+        let person = self.display_redactor()?;
+        let scrub_title = |raw: &str| scrub_display_text(Some(&person), raw, 160);
+        let scrub_engine = |raw: &str| scrub_display_text(Some(&person), raw, 60);
+
+        for (idx, bot) in bots.iter_mut().enumerate() {
+            let Some(wid) = bot.worker_thread_id.as_deref() else {
+                bot.helpers.clear();
+                continue;
+            };
+            let latest_run_id = latest_runs.get(wid).map(String::as_str);
+            let mut seen_ids = BTreeSet::new();
+            let mut combined = Vec::new();
+            let engine = &engines[idx];
+
+            if reported[idx] {
+                let tracker = if let Some(raw_events) = native_events.get(wid)
+                    && !raw_events.is_empty()
+                {
+                    let mut parsed = NativeSubagentTracker::default();
+                    for raw in raw_events {
+                        parsed.observe_json(raw);
+                    }
+                    parsed
+                } else {
+                    live_trackers.get(wid).cloned().unwrap_or_default()
+                };
+                seen_ids.extend(tracker.agent_thread_ids().map(str::to_owned));
+                combined.extend(tracker.to_rows(engine, &scrub_title, &scrub_engine));
+            }
+
+            let active_refs: Vec<ActiveCrewHelper<'_>> = active_by_caller
+                .get(wid)
+                .map(|list| {
+                    list.iter()
+                        .map(|h| ActiveCrewHelper {
+                            task_id: &h.task_id,
+                            bot_name: &h.bot_name,
+                            engine: &h.engine,
+                            state: h.state,
+                            caller_run_id: h.caller_run_id.as_deref(),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let persisted_outcomes = crew_outcomes.get(wid).map(Vec::as_slice).unwrap_or(&[]);
+            if !persisted_outcomes.is_empty() || !active_refs.is_empty() {
+                combined.extend(project_crew_outcomes(
+                    persisted_outcomes,
+                    &active_refs,
+                    latest_run_id,
+                    &mut seen_ids,
+                    &scrub_title,
+                    &scrub_engine,
+                    engine,
+                ));
+            }
+
+            if reported[idx]
+                && let Some(sub_rows) = subagents_by_parent.get(wid)
+            {
+                combined.extend(project_linked_subagents(
+                    sub_rows,
+                    latest_run_id,
+                    &tokens,
+                    &mut seen_ids,
+                    &scrub_title,
+                    &scrub_engine,
+                    &|title| parse_crew_subagent_bot_id(title).is_some(),
+                ));
+            }
+
+            combined.truncate(HELPERS_MAX);
+            bot.helpers = combined;
+        }
+        Ok(())
     }
 
     pub fn crew_thread_bots(&self, thread_id: &str) -> Result<ThreadBotsResponse> {
@@ -502,6 +713,7 @@ impl Core {
         let mut snapshot = self
             .crew_channels
             .merge_persisted_bots(thread_id, persisted);
+        self.attach_bot_helpers(thread_id, &mut snapshot.bots)?;
         snapshot.goal = self.crew_goal_snapshot(thread_id)?;
         Ok(snapshot)
     }
