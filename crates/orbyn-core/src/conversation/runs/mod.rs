@@ -140,6 +140,7 @@ struct RunContext<'a> {
     route: &'a SkillRoute,
     /// The engine has the MCP server, and so `skill_search` and `skill_load`.
     skill_tools: bool,
+    coauthor_attribution: bool,
     files: &'a [PathBuf],
     handoff: Option<&'a str>,
     pub crew_coordinator: Option<&'a str>,
@@ -219,6 +220,16 @@ fn run_context(context: &RunContext<'_>) -> String {
              orbyn_issue_link to link it to this thread (and orbyn_pull_watch or \
              orbyn_issue_watch when waiting on CI, reviews, or replies).\n",
         );
+    }
+    if !context.library_thread {
+        let guidance =
+            crate::source_control::attribution::run_context_guidance(context.coauthor_attribution);
+        if !guidance.is_empty() {
+            text.push_str(&guidance);
+            if !guidance.ends_with('\n') {
+                text.push('\n');
+            }
+        }
     }
     if !context.files.is_empty() {
         text.push_str("Attached files:\n");
@@ -385,6 +396,20 @@ impl RunManager {
             Some(project_id),
         )?;
         Ok(redactor.labelled(text))
+    }
+
+    pub(super) fn coauthor_attribution_for(&self, project_id: &str) -> bool {
+        if let Some(core) = self.crew.get().and_then(Weak::upgrade) {
+            return core.orbyn_coauthor_attribution_enabled(Some(project_id));
+        }
+        crate::settings::preferences::stored_preference(
+            &self.store,
+            "orbyn_coauthor_attribution",
+            Some(project_id),
+        )
+        .ok()
+        .and_then(|value| value.as_bool())
+        .unwrap_or(true)
     }
 
     pub(crate) fn new(services: RunServices) -> Self {

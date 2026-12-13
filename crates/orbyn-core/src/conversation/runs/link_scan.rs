@@ -640,6 +640,7 @@ mod tests {
             library_thread: false,
             route: &route,
             skill_tools: true,
+            coauthor_attribution: true,
             files: &[],
             handoff: None,
             crew_coordinator: None,

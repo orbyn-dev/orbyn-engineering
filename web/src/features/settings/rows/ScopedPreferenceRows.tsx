@@ -129,7 +129,7 @@ export function ScopedRows({ groups, query, inheritance }: {
         }>
           <fieldset className="preference-control" disabled={disabled || (!all && !value.project_scoped)} aria-busy={status?.state === "saving" || undefined}>
             {/* Action dialogs own their drafts and return focus after the saved list refreshes. */}
-            <ValueControl key={row.key === "default_project_scripts" ? row.key : value.revision} row={row} value={displayed} control={{ disabled: disabled || (!all && !value.project_scoped), mixed: displayed.mixed, commit: (edit) => commit(value, edit) }} save={(next) => save(value, { op: "set", value: next as JsonValue })} />
+            <ValueControl key={row.key === "default_project_scripts" ? row.key : value.revision} row={row} value={displayed} control={{ disabled: disabled || (!all && !value.project_scoped), mixed: displayed.mixed, all, hasOverride, commit: (edit) => commit(value, edit) }} save={(next) => save(value, { op: "set", value: next as JsonValue })} />
           </fieldset>
 
         </SettingRow>;

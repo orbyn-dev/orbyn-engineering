@@ -198,13 +198,18 @@ impl Core {
             if message.trim().is_empty() {
                 return Err(CoreError::Invalid("Enter a commit message.".into()));
             }
-            self.scm_audit(actor, "git.commit", message, Some(id))?;
+            let message = if self.orbyn_coauthor_attribution_enabled(Some(&thread.project_id)) {
+                crate::source_control::attribution::append_commit_trailer(message)
+            } else {
+                message.clone()
+            };
+            self.scm_audit(actor, "git.commit", &message, Some(id))?;
             let outcome = async {
                 self.scm_idle(id)?;
                 git_user(cwd, &["add", "-A"], FORGE_TIMEOUT).await?;
                 prepared.check(cwd, Some(&self.config.data_dir)).await?;
                 self.scm_idle(id)?;
-                git_user(cwd, &["commit", "-q", "-m", message], FORGE_TIMEOUT).await?;
+                git_user(cwd, &["commit", "-q", "-m", &message], FORGE_TIMEOUT).await?;
                 Ok(None)
             }
             .await;
@@ -234,7 +239,10 @@ impl Core {
         }
         if let Some(draft) = &action.pull_request {
             self.scm_audit(actor, "git.pull_request", &draft.title, Some(id))?;
-            let outcome = self.open_pull(id, cwd, &branch, draft).await.map(Some);
+            let outcome = self
+                .open_pull(id, &thread.project_id, cwd, &branch, draft)
+                .await
+                .map(Some);
             self.record_phase(id, &mut phases, phase("pull_request", outcome))?;
         }
         Ok(GitActionResult {
@@ -246,18 +254,24 @@ impl Core {
     async fn open_pull(
         &self,
         id: &str,
+        project_id: &str,
         cwd: &Path,
         branch: &str,
         draft: &PullRequestDraft,
     ) -> Result<String> {
         let forge = forge_of(cwd).await?;
         self.ensure_host_enabled(forge)?;
+        let body = if self.orbyn_coauthor_attribution_enabled(Some(project_id)) {
+            crate::source_control::attribution::append_body_attribution(&draft.body)
+        } else {
+            draft.body.clone()
+        };
         let url = create_pull(
             forge,
             cwd,
             branch,
             &draft.title,
-            &draft.body,
+            &body,
             draft.base.as_deref(),
         )
         .await?;

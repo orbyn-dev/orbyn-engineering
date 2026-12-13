@@ -1057,6 +1057,7 @@ impl Core {
                         labels: strings(args, "labels")?,
                         assignees: strings(args, "assignees")?,
                         template: optional_text(args, "template")?,
+                        project_id: Some(own.project_id.clone()),
                     })
                     .await?;
                 let created_key = IssueKey {
