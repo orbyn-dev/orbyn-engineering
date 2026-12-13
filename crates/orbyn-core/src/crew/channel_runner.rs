@@ -1763,6 +1763,71 @@ impl Core {
                 self.crew_channels
                     .sync_bot_compacting(&parent_thread_id, &bot_id, false);
             }
+            AgUiEvent::Custom { name, value } if name == "background.task.started" => {
+                if let Some(task_id) = value.get("taskId").and_then(serde_json::Value::as_str) {
+                    let call_id = value
+                        .get("toolCallId")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| format!("bg:{task_id}"));
+                    let label = value
+                        .get("command")
+                        .and_then(serde_json::Value::as_str)
+                        .or_else(|| value.get("tool").and_then(serde_json::Value::as_str))
+                        .or_else(|| value.get("kind").and_then(serde_json::Value::as_str))
+                        .unwrap_or("background");
+                    self.crew_channels.record_bot_tool_start(
+                        &parent_thread_id,
+                        &bot_id,
+                        &call_id,
+                        label,
+                    );
+                }
+            }
+            AgUiEvent::Custom { name, value } if name == "background.task.progress" => {
+                let elapsed = value
+                    .get("elapsedSecs")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0);
+                let label = if elapsed >= 60 {
+                    format!("Background · {}m", elapsed / 60)
+                } else {
+                    format!("Background · {elapsed}s")
+                };
+                self.crew_channels
+                    .record_bot_status_progress(&parent_thread_id, &bot_id, &label);
+            }
+            AgUiEvent::Custom { name, value } if name == "background.task.ended" => {
+                if let Some(task_id) = value.get("taskId").and_then(serde_json::Value::as_str) {
+                    let call_id = value
+                        .get("toolCallId")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| format!("bg:{task_id}"));
+                    self.crew_channels
+                        .record_bot_tool_end(&parent_thread_id, &bot_id, &call_id);
+                }
+            }
+            AgUiEvent::Custom { name, value } if name == "tool.heartbeat" => {
+                let elapsed = value
+                    .get("elapsed_secs")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0);
+                let tool = value
+                    .get("tools")
+                    .and_then(serde_json::Value::as_array)
+                    .and_then(|tools| tools.first())
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("tool");
+                let duration = if elapsed >= 60 {
+                    format!("{}m", elapsed / 60)
+                } else {
+                    format!("{elapsed}s")
+                };
+                let label = format!("Working · {tool} ({duration})");
+                self.crew_channels
+                    .record_bot_status_progress(&parent_thread_id, &bot_id, &label);
+            }
             _ => {}
         }
     }

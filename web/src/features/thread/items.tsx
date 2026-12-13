@@ -249,6 +249,17 @@ function Notice({ item }: { item: NoticeItem }) {
   if (item.code === "context.compaction_failed") {
     return <CompactionDivider text={item.text} minimapKey={item.key} tone="error" />;
   }
+  if (item.code === "background.task.failed") {
+    return (
+      <div className="notice-error" role="alert" data-minimap={item.key}>
+        <OctagonAlert size={16} aria-hidden />
+        <div>
+          <strong>Background task failed</strong>
+          <p>{item.text}</p>
+        </div>
+      </div>
+    );
+  }
   if (item.tone === "neutral") {
     return <p className="notice">{item.text}</p>;
   }

@@ -1,10 +1,11 @@
+import { applyBackgroundTaskEvent, parseToolHeartbeat, readStoppedTask } from "./backgroundTasks";
 import { botReviewNotice, matchesLegacyBotResultMessage, readBotResult } from "./botResult";
 import { compactedUsage, compactingActivity, compactionSettledNotice, isRunningCompactionActivity } from "./compaction";
 import { readMcpAppMarker } from "./mcpAppBridge";
 import { readPiNotify } from "./piNotify";
 import { approvalFromContent, diffFiles, outcomeType, planSteps } from "./snapshots";
 import { applySubagentActivity, settleSubagentForTool } from "./subagent";
-import type { RunSpan, SentAttachment, SubagentActivity, ThreadItem, ThreadLog, TimelineEntry, WorkflowState } from "./types";
+import type { BackgroundTaskState, RunSpan, SentAttachment, SubagentActivity, ThreadItem, ThreadLog, TimelineEntry, ToolHeartbeat, WorkflowState } from "./types";
 import type { AgUiEvent, JsonValue, WireThreadEvent } from "../../api/types";
 
 export { approvalFromContent };
@@ -18,6 +19,8 @@ export const emptyLog: ThreadLog = {
   timeline: [],
   runs: {},
   subagents: [],
+  backgroundTasks: {},
+  toolHeartbeat: null,
   usage: null,
   sent: {},
 };
@@ -69,6 +72,8 @@ interface Fold {
   timeline: TimelineEntry[];
   runs: Record<string, RunSpan>;
   subagents: SubagentActivity[];
+  backgroundTasks: Record<string, BackgroundTaskState>;
+  toolHeartbeat: ToolHeartbeat | null;
   usage: JsonValue | null;
   /** What each run's message carried, by run id. */
   sent: Record<string, readonly SentAttachment[]>;
@@ -156,6 +161,7 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
       log("Run started", null);
       break;
     case "RUN_FINISHED": {
+      fold.toolHeartbeat = null;
       const outcome = outcomeType(event.outcome);
       endRun(outcome === "cancelled" ? "cancelled" : "success");
       if (outcome === "cancelled") {
@@ -172,6 +178,7 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
       break;
     }
     case "RUN_ERROR":
+      fold.toolHeartbeat = null;
       endRun("failed");
       put(fold, {
         ...base,
@@ -262,6 +269,9 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
         endedAt: item.endedAt ?? wire.ts,
       }));
       fold.subagents = settleSubagentForTool(fold.subagents, event.toolCallId, "completed");
+      if (!fold.items.some((item) => item.kind === "tool" && !item.done)) {
+        fold.toolHeartbeat = null;
+      }
       break;
     case "ACTIVITY_SNAPSHOT": {
       const key = scoped("act", event.messageId);
@@ -452,20 +462,19 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
         log(notice.text, null, notice.tone === "error" ? "error" : "neutral");
       } else if (event.name === "usage") {
         fold.usage = event.value;
+      } else if (event.name === "background.task.started" || event.name === "background.task.progress" || event.name === "background.task.ended") {
+        const res = applyBackgroundTaskEvent(fold.backgroundTasks, event.name, event.value, wire.ts);
+        if (res?.notice) put(fold, { ...base, key: `notice:${wire.seq}`, ...res.notice });
+        if (res?.timeline) log(res.timeline.label, res.timeline.detail, res.timeline.tone);
+      } else if (event.name === "tool.heartbeat") {
+        fold.toolHeartbeat = parseToolHeartbeat(event.value, wire.ts);
       } else if (event.name === "background.stopped") {
-        // A task the engine stopped when the run ended; one row per task, under its run.
-        const body = record(event.value);
-        const taskId = body?.taskId;
-        const taskType = typeof body?.taskType === "string" ? body.taskType : "";
-        const described = typeof body?.description === "string" && body.description !== "" ? body.description : null;
-        // A workflow keeps its own state (workflow item); it never gets a stopped row.
-        if (typeof taskId === "string" && taskId !== "" && taskType !== "local_workflow") {
+        const task = readStoppedTask(event.value);
+        if (task) {
           const key = "stopped:" + (wire.run_id ?? "");
           const at = fold.items.findIndex((item) => item.key === key);
-          const task = { taskId, taskType, description: described };
-          if (at === -1) {
-            put(fold, { ...base, key, kind: "stopped", tasks: [task] });
-          } else {
+          if (at === -1) put(fold, { ...base, key, kind: "stopped", tasks: [task] });
+          else {
             const item = fold.items[at];
             if (item?.kind === "stopped") fold.items[at] = { ...item, tasks: [...item.tasks, task] };
           }
@@ -511,7 +520,7 @@ function fold(
   events: readonly WireThreadEvent[],
   incremental: boolean,
   engineName: string | null,
-): Pick<ThreadLog, "items" | "timeline" | "runs" | "subagents" | "usage" | "sent"> {
+): Pick<ThreadLog, "items" | "timeline" | "runs" | "subagents" | "backgroundTasks" | "toolHeartbeat" | "usage" | "sent"> {
   const suppressedMessages = new Set<string>();
   const botResultTaskIds = new Set<string>();
   if (incremental) {
@@ -522,34 +531,24 @@ function fold(
       }
     }
   }
-  const working: Fold = incremental
-    ? {
-        threadId,
-        items: [...log.items],
-        index: new Map(log.items.map((item, at) => [item.key, at])),
-        timeline: [...log.timeline],
-        runs: { ...log.runs },
-        subagents: [...log.subagents],
-        usage: log.usage,
-        sent: { ...log.sent },
-        suppressedMessages,
-        botResultTaskIds,
-      }
-    : {
-        threadId,
-        items: [],
-        index: new Map(),
-        timeline: [],
-        runs: {},
-        subagents: [],
-        usage: null,
-        sent: {},
-        suppressedMessages,
-        botResultTaskIds,
-      };
+  const baseLog = incremental ? log : emptyLog;
+  const working: Fold = {
+    threadId,
+    items: [...baseLog.items],
+    index: new Map(baseLog.items.map((item, at) => [item.key, at])),
+    timeline: [...baseLog.timeline],
+    runs: { ...baseLog.runs },
+    subagents: [...baseLog.subagents],
+    backgroundTasks: { ...baseLog.backgroundTasks },
+    toolHeartbeat: baseLog.toolHeartbeat,
+    usage: baseLog.usage,
+    sent: { ...baseLog.sent },
+    suppressedMessages,
+    botResultTaskIds,
+  };
   for (const event of withoutRewound(events)) applyEvent(working, event, engineName);
-  const { items, timeline, runs, subagents, usage, sent } = working;
-  return { items, timeline, runs, subagents, usage, sent };
+  const { items, timeline, runs, subagents, backgroundTasks, toolHeartbeat, usage, sent } = working;
+  return { items, timeline, runs, subagents, backgroundTasks, toolHeartbeat, usage, sent };
 }
 
 /**

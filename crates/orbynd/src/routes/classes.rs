@@ -264,6 +264,7 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("GET", "/ws/terminal/{thread_id}/{terminal}"),
     // Threads: console, terminals, scripts, files, computer use, pull requests, permission mode.
     ("PATCH", "/api/threads/{id}"),
+    ("POST", "/api/threads/{id}/background-tasks/{task_id}/stop"),
     ("POST", "/api/threads/{id}/branches"),
     ("POST", "/api/threads/{id}/branches/switch"),
     ("POST", "/api/threads/{id}/computer"),
@@ -1285,6 +1286,11 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "PUT",
         "/api/attachments/{id}/source",
         "sets the app name, title and window text that go into the next prompt as untrusted text, so a service-token agent cannot rewrite a Snap Shot the person has already reviewed",
+    ),
+    (
+        "POST",
+        "/api/threads/{id}/background-tasks/{task_id}/stop",
+        "stops a running background task on the person's machine",
     ),
     (
         "POST",

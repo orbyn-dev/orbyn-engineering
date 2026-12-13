@@ -73,6 +73,64 @@ async function play(sendId, text) {
     done(sendId, { reason: "failed" });
     return;
   }
+  if (text.includes("[bg-hold-stop]")) {
+    const session = runs.get(sendId).session;
+    write({
+      type: "background",
+      sessionId: session,
+      event: {
+        type: "started",
+        id: "task-hold-stop",
+        kind: "shell",
+        toolCallId: "call-hold-stop",
+        command: "cargo test --watch",
+        cwd: "/repo",
+      },
+    });
+    write({ type: "delta", sendId, update: { text: "started stoppable task" } });
+    return done(sendId);
+  }
+  if (text.includes("[bg-hold]")) {
+    const session = runs.get(sendId).session;
+    write({
+      type: "background",
+      sessionId: session,
+      event: {
+        type: "started",
+        id: "task-hold-1",
+        kind: "shell",
+        toolCallId: "call-hold-1",
+        command: "cargo test -p orbyn-core",
+        cwd: "/repo",
+      },
+    });
+    write({ type: "delta", sendId, update: { text: "started held task" } });
+    done(sendId);
+    setTimeout(() => {
+      write({
+        type: "background",
+        sessionId: session,
+        event: { type: "ended", id: "task-hold-1", kind: "shell", status: "exited", exit: 0 },
+      });
+    }, 120);
+    return;
+  }
+  if (text.includes("[bg-crash]")) {
+    const session = runs.get(sendId).session;
+    write({
+      type: "background",
+      sessionId: session,
+      event: {
+        type: "started",
+        id: "task-crash-1",
+        kind: "shell",
+        toolCallId: "call-crash-1",
+        command: "cargo test -p orbyn-core",
+      },
+    });
+    setTimeout(() => process.exit(3), 60);
+    return;
+  }
   if (text.includes("[bg]")) {
     write({ type: "background", sessionId: runs.get(sendId).session, event: { type: "started", id: "task-1", kind: "agent", toolCallId: "call-1" } });
     write({ type: "delta", sendId, update: { text: "started a task" } });
@@ -682,7 +740,16 @@ const handlers = {
     return { engineSessionId: forked };
   },
   steer: (r) => ({ outcome: String(r.text).includes("reject") ? "rejected" : "accepted", messageId: r.messageId }),
-  stopTask: () => ({ stopped: true }),
+  stopTask: (r) => {
+    if (r.taskId === "task-hold-stop") {
+      write({
+        type: "background",
+        sessionId: r.sessionId,
+        event: { type: "ended", id: r.taskId, kind: "shell", status: "stopped" },
+      });
+    }
+    return { stopped: true };
+  },
   closeSession: () => null,
   ping: () => null,
   close: () => {
