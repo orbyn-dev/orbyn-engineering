@@ -44,6 +44,7 @@ const PAGES: &[(&str, &str, &str)] = &[
     ("fx", "https://fx.sh", "fx.sh"),
     ("grok", "https://docs.grok.com", "docs.grok.com"),
     ("muse", "https://dev.meta.ai/docs/muse-code", "dev.meta.ai"),
+    ("gemini", "https://geminicli.com/docs/", "geminicli.com"),
     (
         "deepseek",
         "https://github.com/deepseek-ai/deepseek-harness",
@@ -77,6 +78,7 @@ mod tests {
         "fx.sh",
         "docs.grok.com",
         "dev.meta.ai",
+        "geminicli.com",
         "github.com",
     ];
 

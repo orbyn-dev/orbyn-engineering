@@ -5,7 +5,7 @@ import type { EngineStatus } from "../src/api/types.ts";
 export const providerInstances: JsonValue[] = [
   { id: "claude_personal", driver: "claude", enabled: true, name: "Personal", accent: "#3b82f6", program: "/Users/dev/.local/bin/claude", auto_compact_window: "300000" },
   { id: "claude_work", driver: "claude", enabled: true, name: "Work", accent: "#f59e0b", program: "/Users/dev/work/bin/claude" },
-  { id: "gemini_acp_local", driver: "gemini-acp", enabled: true, name: "Local", accent: "#64748b", program: "/opt/homebrew/bin/gemini", args: ["--experimental-acp", "--add-dir", "~/Documents/Github"] },
+  { id: "gemini_acp_local", driver: "gemini", enabled: true, name: "Local", accent: "#64748b", program: "/opt/homebrew/bin/gemini", args: ["--experimental-acp", "--add-dir", "~/Documents/Github"] },
 ];
 
 /** Each instance is listed beside its provider, named `Provider · Name` and pointing back at it. */

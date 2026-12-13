@@ -28,6 +28,7 @@ const BETA_DETAIL: &[&str] = &[
     "fx",
     "antigravity",
     "grok",
+    "gemini",
     "deepseek",
 ];
 
@@ -37,6 +38,7 @@ const OWN_ROW: &[&str] = &[
     "cursor",
     "deepseek",
     "fx",
+    "gemini",
     "grok",
     "kiro",
     "muse",
@@ -145,6 +147,7 @@ fn note(status: &EngineStatus, facts: &ProviderFacts, labels: &[ProviderLabel]) 
             match family {
                 "deepseek" => "Starts over ACP via dsh. Preview.",
                 "fx" => "Starts over ACP. Supervised asks through its own ask mode; its Auto and Full access modes write without asking.",
+                "gemini" => "Starts over ACP (--acp). Sign in directly with Gemini CLI if prompted.",
                 "muse" => "Starts through the engine host. Only tried with a test agent.",
                 "pi" => {
                     "Starts through the engine host. Never run against a real Pi, and it never asks before it acts."

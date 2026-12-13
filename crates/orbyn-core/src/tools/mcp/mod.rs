@@ -647,6 +647,8 @@ fn tool_list(permission_prompt: bool, devices_available: bool) -> Vec<Value> {
 }
 
 #[cfg(test)]
+mod schema_tests;
+#[cfg(test)]
 mod scope_tests;
 
 #[cfg(test)]

@@ -143,7 +143,7 @@ describe("provider shares", () => {
 });
 
 describe("canonical usage providers and devices", () => {
-  it("keeps the 11 canonical providers in order and appends deduplicated extras alphabetically", () => {
+  it("keeps the 12 canonical providers in order and appends deduplicated extras alphabetically", () => {
     expect(CANONICAL_USAGE_PROVIDERS.map((p) => p.id)).toEqual([
       "claude",
       "codex",
@@ -156,6 +156,7 @@ describe("canonical usage providers and devices", () => {
       "acp",
       "antigravity",
       "grok",
+      "gemini",
     ]);
     expect(defaultProviderLabel("opencode")).toBe("OpenCode");
     expect(defaultProviderLabel("custom-cli")).toBe("custom-cli");
@@ -178,6 +179,7 @@ describe("canonical usage providers and devices", () => {
       "acp",
       "antigravity",
       "grok",
+      "gemini",
       "aider",
       "zed",
     ]);

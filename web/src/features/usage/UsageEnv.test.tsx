@@ -158,7 +158,7 @@ it("usage-env-filter: multi-PC relay shows All computers, switches Environment t
   }
 });
 
-it("usage-env-filter: the provider filter lists all 11 canonical providers plus custom ACP engines with No activity on inactive ones", async () => {
+it("usage-env-filter: the provider filter lists all 12 canonical providers plus custom ACP engines with No activity on inactive ones", async () => {
   const data = report();
   data.engines.push({ engine: "custom-acp", status: "no_history", files_scanned: 0, files_skipped: 0, history_path: null, models: [], days: [] });
   vi.mocked(api.usage).mockResolvedValue(data);
@@ -179,6 +179,7 @@ it("usage-env-filter: the provider filter lists all 11 canonical providers plus 
     "ACPNo activity",
     "AntigravityNo activity",
     "GrokNo activity",
+    "GeminiNo activity",
     "custom-acpNo activity",
   ]);
 });
@@ -243,7 +244,7 @@ it("usage-env-filter: Details expands one line per engine by display name, probl
   const lines = within(screen.getByRole("list", { name: "Scan details" })).getAllByRole("listitem").map((item) => item.textContent);
   expect(lines).toEqual([
     "Codex: 3 files could not be read.",
-    "gemini: 1 file could not be read.",
+    "Gemini: 1 file could not be read.",
     "Cursor: no history on this computer.",
     "Claude: 412 files read.",
   ]);
@@ -344,6 +345,7 @@ it("usage-env-details: Details lists each engine's folder, read count, unreadabl
     "ACPNo activity",
     "AntigravityNo activity",
     "GrokNo activity",
+    "GeminiNo activity",
   ]);
   await userEvent.keyboard("{Escape}");
 
