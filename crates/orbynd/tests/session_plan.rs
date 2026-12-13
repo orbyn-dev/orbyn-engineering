@@ -1,0 +1,73 @@
+//! Session plans have local reads, person-authorized writes and explicit null detach.
+mod support;
+
+use serde_json::json;
+use support::{Options, TempDir, setup};
+
+#[tokio::test]
+async fn session_plan_routes_keep_history_and_refuse_stale_writes() {
+    let dir = TempDir::new();
+    let options = Options {
+        args: vec!["--parent-stdin".into()],
+        env: vec![("ORBYN_DEV_DISABLE_PERSON_KEY".into(), "0".into())],
+    };
+    let (service, thread) = setup(&dir, options, "codex").await;
+    assert!(service.person_key.is_some());
+    let project = service.json(&format!("/api/threads/{thread}")).await["project_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let overview = format!("/api/projects/{project}/session-plans");
+    let path = format!("/api/threads/{thread}/session-plan");
+    let history = format!("{path}/history");
+    assert_eq!(service.json(&path).await, json!({"revision":0,"plan":null}));
+    assert_eq!(service.json(&history).await, json!([]));
+    let request = json!({
+        "expected_revision":0,
+        "plan":{"id":"","title":"Exports","markdown":"Test CSV","constraints":"","steps":[]}
+    });
+    // post() carries the service token alone. send() also carries the shell's person key.
+    let denied = service.post(&path).json(&request).send().await.unwrap();
+    assert_eq!(denied.status(), 403);
+    let error: serde_json::Value = denied.json().await.unwrap();
+    assert_eq!(error["code"], "person_required");
+    assert_eq!(service.json(&history).await, json!([]));
+    let (status, saved) = service.send(&path, request.clone()).await;
+    assert_eq!(status, 200);
+    assert_eq!(saved["revision"], 1);
+    let summaries = service.json(&overview).await;
+    let row = &summaries[0];
+    assert_eq!(row["thread_id"], thread);
+    assert_eq!(row["plan_id"], saved["plan"]["id"]);
+    assert_eq!(row["revision"], 1);
+    assert_eq!(row["title"], "Exports");
+    assert_eq!(row["total_steps"], 0);
+    assert_eq!(row["completed_steps"], 0);
+    assert!(row["updated_at"].is_string());
+    assert_eq!(row.as_object().unwrap().len(), 7);
+    assert!(!summaries.to_string().contains("Test CSV"));
+    assert!(!saved["plan"]["id"].as_str().unwrap().is_empty());
+    let (status, error) = service.send(&path, request).await;
+    assert_eq!(status, 409);
+    assert_eq!(error["code"], "session_plan_conflict");
+    assert_eq!(
+        service.send(&path, json!({"expected_revision":1})).await.0,
+        400
+    );
+    assert_eq!(service.json(&path).await, saved);
+    let detach = json!({"expected_revision":1,"plan":null});
+    let denied = service.post(&path).json(&detach).send().await.unwrap();
+    assert_eq!(denied.status(), 403);
+    assert_eq!(service.json(&path).await, saved);
+    let (status, detached) = service.send(&path, detach).await;
+    assert_eq!(status, 200);
+    assert_eq!(detached, json!({"revision":2,"plan":null}));
+    assert_eq!(service.json(&history).await, json!([detached, saved]));
+    assert_eq!(service.json(&overview).await, json!([]));
+    let missing = service
+        .get("/api/threads/missing/session-plan")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), 404);
+}

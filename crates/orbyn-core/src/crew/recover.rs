@@ -156,7 +156,11 @@ impl Core {
                 &task,
                 ResultState::Stopped,
                 Some(StopReason::EngineError),
-                "The worker's engine stopped with an error.",
+                if why == "plan_step" {
+                    "The assigned worker was interrupted. Check its work and explicitly assign the current plan step again."
+                } else {
+                    "The worker's engine stopped with an error."
+                },
                 None,
             ),
             Ok(None) => {}

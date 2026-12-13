@@ -14,6 +14,8 @@ pub enum CoreError {
     Invalid(String),
     #[error("Settings changed. Reload this scope before saving.")]
     SettingsConflict,
+    #[error("The session plan changed. Reload it before saving.")]
+    SessionPlanConflict,
     #[error("This settings scope is unavailable. Choose an available scope.")]
     SettingsScopeUnavailable,
     #[error("this thread already has an active run")]
@@ -229,6 +231,7 @@ impl CoreError {
             Self::NotFound(_) | Self::FileMissing => "not_found",
             Self::Invalid(_) => "invalid_input",
             Self::SettingsConflict => "settings_conflict",
+            Self::SessionPlanConflict => "session_plan_conflict",
             Self::SettingsScopeUnavailable => "settings_scope_unavailable",
             Self::ThreadBusy => "thread_busy",
             Self::ConsoleOpen => "console_open",
@@ -330,6 +333,7 @@ impl CoreError {
             },
             Self::CrewTaskBusy(_)
             | Self::SettingsConflict
+            | Self::SessionPlanConflict
             | Self::SettingsScopeUnavailable
             | Self::ThreadBusy
             | Self::ConsoleOpen
@@ -388,6 +392,7 @@ impl CoreError {
             Self::TaskEnded => Self::TaskEnded,
             Self::Invalid(s) => Self::Invalid(s.clone()),
             Self::SettingsConflict => Self::SettingsConflict,
+            Self::SessionPlanConflict => Self::SessionPlanConflict,
             Self::SettingsScopeUnavailable => Self::SettingsScopeUnavailable,
             Self::ThreadBusy => Self::ThreadBusy,
             Self::CrewTaskBusy(s) => Self::CrewTaskBusy(s.clone()),

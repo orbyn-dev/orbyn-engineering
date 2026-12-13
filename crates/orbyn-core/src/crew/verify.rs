@@ -23,7 +23,7 @@ use crate::app::Core;
 use crate::store::{CrewRun, CrewTask, ManualCheckState};
 
 const ZERO_COMMIT: &str = "0000000000000000000000000000000000000000";
-const NOT_PROVEN: &str = "Anything this check does not run.";
+pub(super) const NOT_PROVEN: &str = "Anything this check does not run.";
 const DIRTY: &str = "The checkout had uncommitted changes, so this commit is not exactly what ran.";
 
 /// What a failure names, in words a worker may read: a check's kind (never its id, its command or any other

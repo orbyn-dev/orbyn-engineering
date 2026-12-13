@@ -114,6 +114,10 @@ impl Core {
                 ),
             ));
         }
+        // A lead cannot renew a person's one-shot plan assignment.
+        self.store
+            .require_unbound_crew_retry(&task.id)
+            .map_err(internal)?;
         // A task whose worker never ran has no work to resume: its start was refused, so it is started again (or the person
         // retries it on another engine), rather than resumed as if it had run.
         if self

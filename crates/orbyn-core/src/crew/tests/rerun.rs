@@ -757,3 +757,49 @@ async fn a_background_crew_task_requires_a_trusted_project() {
     assert_eq!(done.gate, CrewRerunGate::Pass);
     assert!(dir.join("ran").exists());
 }
+
+#[tokio::test]
+async fn thread_checks_require_the_reporting_run_and_current_clean_checkout() {
+    use orbyn_contracts::ThreadGateStatus as Status;
+    let (w, id) = passed_with(
+        key_with(&["echo ok"]),
+        Arc::new(|_, root| {
+            std::fs::write(root.join("src/lib.txt"), "fn parse_duration() {}\n").unwrap();
+            super::review_support::commit_all(root, "worker change");
+            Turn::Report(report("done"))
+        }),
+    )
+    .await;
+    let worker = w.worker(&id);
+    let binding = w.core.store.crew_run(&id).unwrap().unwrap();
+    let run = binding.last_report_run.unwrap();
+    let read =
+        async |thread: &str, run: &str| w.core.thread_gate_evidence(thread, run).await.unwrap();
+    assert_eq!(read(&w.lead, &run).await.task_id, None);
+    assert_eq!(read(&worker, "another").await.task_id, None);
+    let checked = read(&worker, &run).await;
+    assert_eq!(checked.status, Status::Passed);
+    assert_eq!(checked.task_id.as_deref(), Some(id.as_str()));
+    assert!(checked.reviewed_commit.is_some());
+    assert_eq!(checked.current_commit, checked.reviewed_commit);
+    let path = std::path::PathBuf::from(binding.worktree.unwrap());
+    std::fs::write(path.join("src/new.txt"), "changed").unwrap();
+    assert_eq!(read(&worker, &run).await.status, Status::Stale);
+    super::review_support::commit_all(&path, "moved");
+    let moved = read(&worker, &run).await;
+    assert_eq!(moved.status, Status::Stale);
+    assert_ne!(moved.current_commit, moved.reviewed_commit);
+}
+
+#[tokio::test]
+async fn dirty_at_verification_never_becomes_a_clean_check_receipt() {
+    let (w, id) = passed_with(key_with(&["echo ok"]), good_script()).await;
+    let binding = w.core.store.crew_run(&id).unwrap().unwrap();
+    let result = w
+        .core
+        .thread_gate_evidence(&w.worker(&id), &binding.last_report_run.unwrap())
+        .await
+        .unwrap();
+    assert_eq!(result.status, orbyn_contracts::ThreadGateStatus::Unknown);
+    assert!(result.reviewed_commit.is_none());
+}

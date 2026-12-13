@@ -124,6 +124,10 @@ impl Store {
             if !matches!(task.state.as_str(), "running" | "changed_approach") {
                 return Ok(ResumeOutcome::NotInFlight);
             }
+            // A restart cannot replace the person's one-shot dispatch grant.
+            if super::crew_plan_steps::bound(tx, task_id)? {
+                return Ok(ResumeOutcome::Refused("plan_step"));
+            }
             let run = find_run(tx, task_id)?;
             if run.resume_count > 0 {
                 return Ok(ResumeOutcome::Refused("already_resumed"));

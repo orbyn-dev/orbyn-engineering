@@ -319,6 +319,14 @@ impl Core {
         self: &Arc<Self>,
         launch: Launch<'_>,
     ) -> Result<Value, CrewError> {
+        self.launch_crew_task_with_plan(launch, None).await
+    }
+
+    pub(super) async fn launch_crew_task_with_plan(
+        self: &Arc<Self>,
+        launch: Launch<'_>,
+        plan_step: Option<&orbyn_contracts::CrewPlanStepRef>,
+    ) -> Result<Value, CrewError> {
         let Launch {
             lead: thread,
             now: created_at,
@@ -519,12 +527,13 @@ impl Core {
         )?;
         let task = self
             .store
-            .create_crew_task_with_lessons(
+            .create_crew_task_with_plan(
                 &brief,
                 &key,
                 run_id.as_str(),
                 &lessons.used,
                 &lessons.left_out,
+                plan_step,
             )
             .map_err(internal)?;
         self.capacity_mark_started(&task.id, links.crew_started);

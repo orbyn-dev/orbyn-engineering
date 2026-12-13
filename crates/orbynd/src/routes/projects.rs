@@ -31,6 +31,10 @@ pub fn routes() -> Router<AppState> {
             "/api/projects/{id}",
             patch(rename_project).delete(remove_project),
         )
+        .route(
+            "/api/projects/{id}/session-plans",
+            get(project_session_plans),
+        )
         .route("/api/projects/{id}/trust", post(trust_project))
         .route("/api/projects/{id}/git/init", post(init_project_git))
         .route("/api/fs/browse", get(browse))
@@ -64,6 +68,13 @@ pub fn routes() -> Router<AppState> {
 
 async fn list_projects(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
     Ok(Json(state.core.projects()?))
+}
+
+async fn project_session_plans(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.store.project_session_plans(&id)?))
 }
 
 async fn project_icon(

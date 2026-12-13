@@ -322,9 +322,27 @@ impl Store {
         used: &[String],
         left_out: &[String],
     ) -> Result<CrewTask> {
+        self.create_crew_task_with_plan(brief, key, run_id, used, left_out, None)
+    }
+
+    pub(crate) fn create_crew_task_with_plan(
+        &self,
+        brief: &Brief,
+        key: &AnswerKey,
+        run_id: &str,
+        used: &[String],
+        left_out: &[String],
+        plan_step: Option<&orbyn_contracts::CrewPlanStepRef>,
+    ) -> Result<CrewTask> {
         let prepared = prepare_crew_task(brief, key)?;
         self.commit(|tx, _| {
             let (task, created) = insert_crew_task(tx, &prepared, run_id)?;
+            if let Some(reference) = plan_step {
+                if !created {
+                    return Err(CoreError::SessionPlanConflict);
+                }
+                super::crew_plan_steps::bind(tx, &task, reference)?;
+            }
             if created {
                 let at = now();
                 if !(used.is_empty() && left_out.is_empty()) {

@@ -237,5 +237,55 @@ async fn an_approved_local_skill_is_found_and_loaded_through_the_mcp_tools() {
         loaded.contains("- Dev seed lesson 1 for src/alpha."),
         "{loaded}"
     );
+    let receipts = async |thread: &str| {
+        service
+            .all_events(thread)
+            .await
+            .into_iter()
+            .filter(|row| row["event"]["name"] == "skill.loaded")
+            .collect::<Vec<_>>()
+    };
+    assert!(receipts(&thread).await.is_empty());
+    let rows = receipts(&second).await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["thread_id"], second);
+    let run = rows[0]["run_id"].as_str().unwrap();
+    let receipt = &rows[0]["event"]["value"];
+    assert_eq!(receipt.as_object().unwrap().len(), 4);
+    assert_eq!(receipt["skill_id"], name);
+    assert_eq!(receipt["source"], "device");
+    assert!(receipt["library_revision"].is_null());
+    assert_eq!(receipt["digest"].as_str().unwrap().len(), 64);
+    let gate = service
+        .json(&format!("/api/threads/{second}/runs/{run}/gate"))
+        .await;
+    assert_eq!(
+        gate,
+        json!({"status":"unknown","task_id":null,"reviewed_commit":null,"current_commit":null})
+    );
+    let denied = service.thread(&repo, "codex").await;
+    let result = call(
+        &denied,
+        "skill_load",
+        json!({"name": name,"file":"../outside"}),
+    )
+    .await;
+    assert!(result.contains("tool error=true"), "{result}");
+    assert!(receipts(&denied).await.is_empty());
+
+    let library_thread = service.thread(&repo, "codex").await;
+    let reply = call(&library_thread, "skill_load", json!({"name": "how"})).await;
+    assert!(reply.contains("tool error=false"), "{reply}");
+    let rows = receipts(&library_thread).await;
+    assert_eq!(rows.len(), 1);
+    let receipt = &rows[0]["event"]["value"];
+    let bytes = std::fs::read(dir.path().join("library/skills/how/SKILL.md")).unwrap();
+    assert_eq!(receipt["source"], "library");
+    assert_eq!(receipt["skill_id"], "how");
+    assert_eq!(receipt["digest"], orbyn_core::util::sha256_hex(&bytes));
+    assert!(matches!(
+        receipt["library_revision"].as_str().unwrap().len(),
+        40 | 64
+    ));
     service.stop().await;
 }

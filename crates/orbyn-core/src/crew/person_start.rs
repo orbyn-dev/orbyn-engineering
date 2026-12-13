@@ -183,6 +183,19 @@ impl Core {
         }
         let goal = one_line("goal", &body.goal, GOAL_MAX)?;
         let brief = brief_text(&body.brief)?;
+        let assignment = if let Some(reference) = &body.plan_step {
+            if actor != "user" {
+                return Err(CoreError::PolicyDenied(
+                    "Only a person can assign a plan step.".into(),
+                ));
+            }
+            let value = self.store.preview_crew_plan_step(&project.id, reference)?;
+            refuse_secret(&json!({"reference":reference, "fields":value}))
+                .map_err(|_| CoreError::Invalid(SECRET_REFUSED.into()))?;
+            Some(value)
+        } else {
+            None
+        };
         let reservation = self.reserve_start(&project.id, gap)?;
         // H2 before redaction: a secret is refused, never stored as a few dots. The guard's class is not shown either; the person
         // reads one plain sentence, so the answer cannot confirm what was found. The person's own words are checked before the
@@ -273,26 +286,34 @@ impl Core {
             return self.discard_lead(&thread.id, CoreError::Invalid(error.message));
         }
 
+        if let Some(value) = &assignment
+            && let Err(error) = refuse_leak_in(value, "plan_step", &key_labeled(&key))
+        {
+            return self.discard_lead(&thread.id, CoreError::Invalid(error.message));
+        }
         let launched = self
-            .launch_crew_task(Launch {
-                lead: &thread,
-                now: stamper.now.clone(),
-                brief: brief_object,
-                key,
-                role: None,
-                lane: None,
-                lane_keeps_lead: false,
-                author_engine: None,
-                prefix: "worker",
-                prompt: None,
-                links: Links {
-                    crew_started: false,
-                    trigger: None,
-                    review: None,
-                    fix: None,
-                    correction_subject: None,
+            .launch_crew_task_with_plan(
+                Launch {
+                    lead: &thread,
+                    now: stamper.now.clone(),
+                    brief: brief_object,
+                    key,
+                    role: None,
+                    lane: None,
+                    lane_keeps_lead: false,
+                    author_engine: None,
+                    prefix: "worker",
+                    prompt: None,
+                    links: Links {
+                        crew_started: false,
+                        trigger: None,
+                        review: None,
+                        fix: None,
+                        correction_subject: None,
+                    },
                 },
-            })
+                body.plan_step.as_ref(),
+            )
             .await;
         let (task_id, task) = match launched {
             Ok(answer) => {

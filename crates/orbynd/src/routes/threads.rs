@@ -15,7 +15,7 @@ use axum::routing::{get, post};
 use futures_util::{Stream, stream};
 use orbyn_contracts::{
     AdoptScratch, BatchThreads, CreateThread, DelegateTask, ForkThread, MessageSearchEvent,
-    MoveThread, ReorderThreads, RetryPreparation, SwitchEngine, UpdateThread,
+    MoveThread, ReorderThreads, RetryPreparation, SwitchEngine, UpdateSessionPlan, UpdateThread,
 };
 use orbyn_core::Core;
 use orbyn_core::conversation::search::{SearchCursor, SearchScope};
@@ -43,6 +43,14 @@ pub fn routes() -> Router<AppState> {
         .route("/api/threads/import", post(import_transcript))
         .route("/api/threads/{id}/transcripts", post(attach_transcript))
         .route("/api/threads/{id}/items/{item}", get(get_item))
+        .route(
+            "/api/threads/{id}/session-plan",
+            get(session_plan).post(update_session_plan),
+        )
+        .route(
+            "/api/threads/{id}/session-plan/history",
+            get(session_plan_history),
+        )
         .route("/api/threads/{id}/usage", get(thread_usage))
         .route("/api/threads/{id}/fork", post(fork_thread))
         .route("/api/threads/{id}/bring-back", post(bring_back))
@@ -183,6 +191,28 @@ async fn get_item(
     Path((id, item)): Path<(String, String)>,
 ) -> ApiResult<impl IntoResponse> {
     Ok(Json(state.core.store.item(&id, &item)?))
+}
+
+async fn session_plan(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.store.session_plan(&id)?))
+}
+
+async fn session_plan_history(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.store.session_plan_history(&id)?))
+}
+
+async fn update_session_plan(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    ApiJson(body): ApiJson<UpdateSessionPlan>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.store.update_session_plan(&id, &body)?))
 }
 
 async fn thread_usage(

@@ -144,7 +144,8 @@ impl Store {
                     from: wire_name(other)?,
                     to: wire_name(RunState::Running)?,
                 }),
-            }
+            }?;
+            super::crew_plan_steps::record_started(tx, &guard.thread_id, run_id)
         })
     }
 

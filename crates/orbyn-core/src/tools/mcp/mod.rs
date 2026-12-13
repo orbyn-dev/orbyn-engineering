@@ -288,7 +288,11 @@ impl McpService {
                     return Err((INVALID_PARAMS, "skill_load needs a name.".into()));
                 };
                 let file = text_arg("file");
-                match self.skills.load(&skill, file.as_deref(), &binding.skills) {
+                match self
+                    .skills
+                    .load_for_run(&binding.scope, &skill, file.as_deref(), &binding.skills)
+                    .await
+                {
                     Ok(text) => Ok(text_result(&text, false)),
                     Err(error) => Ok(text_result(&error.public_message(), true)),
                 }
@@ -466,7 +470,7 @@ async fn within(
 }
 
 /// Keeps a reply under the limit, on a character boundary, and says so.
-fn capped(text: &str) -> std::borrow::Cow<'_, str> {
+pub(super) fn capped(text: &str) -> std::borrow::Cow<'_, str> {
     if text.len() <= MAX_RESULT_BYTES {
         return text.into();
     }

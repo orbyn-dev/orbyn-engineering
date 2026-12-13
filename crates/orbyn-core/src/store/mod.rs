@@ -97,6 +97,7 @@ mod crew_paused_starts_tests;
 mod crew_person_commits;
 #[cfg(test)]
 mod crew_person_commits_tests;
+mod crew_plan_steps;
 mod crew_profile;
 mod crew_provenance;
 #[cfg(test)]
@@ -173,6 +174,7 @@ pub(crate) mod scoped_settings;
 #[cfg(feature = "engine-client")]
 pub(crate) use account_sync::is_old_tombstone;
 pub use account_sync::{MergeReport, SyncConflict};
+mod session_plan;
 mod setup;
 #[cfg(test)]
 mod tests;
@@ -732,6 +734,7 @@ impl Store {
                     "A thread can change project only before its first message.".into(),
                 ));
             }
+            session_plan::detach_for_move(tx, id, &target.id)?;
             let moved = tx.execute(
                 "UPDATE threads SET project_id = ?2, cwd = ?3, scratch = ?4,
                     worktree_path = NULL, worktree_branch = NULL, worktree_base = NULL

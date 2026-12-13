@@ -64,3 +64,24 @@ pub struct GateHistorySummary {
     pub error_notice: Option<GateHistoryErrorNotice>,
 }
 }
+
+wire_enum! {
+/// Automated checks only. Never a review or merge authorization.
+pub enum ThreadGateStatus {
+    Unknown,
+    Pending,
+    Passed,
+    Blocked,
+    Stale,
+}
+}
+
+wire! {
+/// Evidence for exactly one worker attempt. No checkout paths or check logs.
+pub struct ThreadGateEvidence {
+    pub status: ThreadGateStatus,
+    pub reviewed_commit: Option<String>,
+    pub current_commit: Option<String>,
+    pub task_id: Option<String>,
+}
+}

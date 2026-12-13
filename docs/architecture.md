@@ -674,6 +674,81 @@ the thread's next send, however late: a service restart before that send loses i
 run then resumes with the engine's full history while the view and the event still say the
 rewind was native.
 
+**Turn evidence.** A successful authenticated MCP `skill_load` appends
+`skill.loaded` to the active run and its owning thread before returning the
+result. The receipt contains only the allowed skill ID, device/library source,
+SHA-256 of the capped response text and, when observed clean and stable across
+the read, the library Git revision. Provider events cannot author this receipt.
+Search, native discovery and Memory records do not establish retrieval or use.
+No Memory context is loaded by this feature.
+
+The local Crew Preview read `GET /api/threads/{id}/runs/{run}/gate` reports
+automated checks only. It requires an exact worker report on a single attempt,
+one code-decided checks Gate and its matching Evidence for a single commit.
+The worker checkout and trusted project must share a Git repository. A changed
+HEAD or dirty checkout is stale. Missing, ambiguous or unverifiable proof stays
+unknown. The response includes no check text, logs or paths and grants no review
+or merge authority.
+
+**Interrupted first sends.** The draft view keeps a recovery marker in
+sessionStorage scoped to service origin and project. It records whether a send
+was in progress, whether files were attached and the created thread ID when
+known. This marker contains no message, filename or file content. After a reload,
+the person reviews the uncertain operation and replaces missing files or chooses
+to continue without them. Opening the draft never resends it. If browser storage
+is unavailable, the in-memory guard lasts only until the page closes or reloads.
+
+**Since you left.** Setting a Session checkpoint saves an event sequence
+number and timestamp in localStorage under the service origin and thread ID.
+It is device-local and independent of read receipts and step completion.
+The recap uses the loaded event history. A missing marker event, sequence gap
+or rewind prevents a recap. Clear checkpoint removes the marker without
+changing the thread. No message, path, result or attachment is copied into it.
+
+**Attached session plans.** A proposed answer and the engine's live step list remain
+independent of the plan a person attaches. The local thread endpoint
+`GET /api/threads/{id}/session-plan` returns revision zero and a null plan before
+the first attachment. Current, history and project summary reads are Local.
+Because attached plans supply future prompt context, the Person route
+`POST /api/threads/{id}/session-plan` requires the shell's person key as well
+as the service token to attach, revise or detach a plan. With no desktop shell
+the service returns `403 desktop_required`. A missing or wrong person key on a
+desktop service returns `403 person_required`. Neither changes history.
+The request includes the expected revision. The service assigns the identity on attachment.
+It checks identity and revision in the same transaction as the append. A stale
+write returns 409 so the editor can keep its draft and compare changes.
+`GET /api/threads/{id}/session-plan/history` reads revisions newest first.
+Attaching a plan never starts a run, grants permissions or writes a project file.
+
+An ordinary Solo turn reads the saved revision at dispatch, independently of
+the rolling transcript. The engine receives masked reference material alongside
+the current request. The stored message stays as typed. Slash commands keep
+their original transport, and worker threads do not implicitly inherit a
+parent's private plan. Detachment affects future dispatches. It cannot erase
+information already delivered to an engine or stop a running process.
+
+**Assigning a plan step to Crew.** The existing person-authorized
+`POST /api/crew/tasks` accepts an optional `plan_step` with source thread, plan
+ID, revision and step ID. Saving a plan alone never dispatches a worker.
+The service verifies an unfinished step in the same trusted project and binds
+its identifiers when inserting the task. Only one non-final task may hold a
+given step of that plan. Sibling steps can be assigned independently. Existing
+Crew grants, answer-key checks, routing, leases and cancellation still apply.
+
+A formal worker claims the assignment once, just before engine dispatch.
+The claim verifies the current revision, task and worker identities, live run,
+project and cancellation intent. An earlier revision change, detach, source
+deletion or cancel prevents delivery. The only plan content shared is the
+screened step title and constraints as user-level reference data. The worker
+gets no parent document or sibling checklist. Engine start records a separate
+receipt for that worker and run. Neither the claim nor the receipt means the
+worker accepted or completed the step. No progress is written to the parent.
+An interrupted assignment stops at restart without a resume prompt. Failed
+verification waits for a person before any automatic retry. The Crew lead
+cannot resume a held assignment or renew its authority. Use Crew cancellation
+to stop work already dispatched and explicitly assign any replacement task.
+Channel bots receive no implicit Solo plan.
+
 Each run keeps the engine session and the first turn id it spoke in; for the Claude host
 the turn it keeps is the prompt's message id, because the host's own turn id is a counter
 that never appears in the session file. No run is admitted while a rewind is under way.

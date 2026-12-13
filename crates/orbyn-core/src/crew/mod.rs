@@ -72,6 +72,7 @@ mod start;
 mod stop;
 mod task_checks;
 mod task_ledger;
+mod thread_gate;
 mod tier_settings;
 mod tiers;
 mod tool;

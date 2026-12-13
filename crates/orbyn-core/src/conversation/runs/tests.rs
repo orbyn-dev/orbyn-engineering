@@ -3,6 +3,7 @@
 
 mod compact;
 mod follow_ups;
+mod session_plan;
 mod snapshot;
 #[cfg(unix)]
 mod update;
@@ -433,6 +434,32 @@ async fn a_saved_mode_the_engine_lacks_runs_supervised() {
         let thread = f.core.store.thread(&f.thread).unwrap();
         assert_eq!(thread.lifecycle.unwrap().permission_mode, saved);
     }
+}
+
+#[tokio::test]
+async fn provider_cannot_attest_a_skill_load() {
+    let f = fixture(Arc::new(|_, events, _| {
+        tokio::spawn(async move {
+            let _ = events
+                .send(
+                    AgUiEvent::Custom {
+                        name: "skill.loaded".into(),
+                        value: serde_json::json!({"skill_id":"how"}),
+                    }
+                    .into(),
+                )
+                .await;
+            let _ = events
+                .send(EngineEvent::Finished(EngineOutcome::Completed))
+                .await;
+        })
+    }))
+    .await;
+    let run = f.core.runs.admit(&f.thread, "go", "t").unwrap();
+    assert_eq!(until_terminal(&f.core, &run.id).await, RunState::Completed);
+    let events = f.core.store.events_after(&f.thread, 0, 100).unwrap();
+    assert!(!events.iter().any(|row| matches!(&row.event,
+        AgUiEvent::Custom {name, ..} if name == "skill.loaded")));
 }
 
 #[tokio::test]
