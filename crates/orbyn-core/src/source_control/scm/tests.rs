@@ -37,6 +37,7 @@ fn a_change_breakdown_counts_kinds_and_lines() {
         patch: None,
         viewed: false,
         viewed_synced: false,
+        viewed_scope: None,
     };
     let breakdown = pulls::change_breakdown(&[
         file("added", 3, 0),
@@ -441,6 +442,9 @@ async fn publishing_through_a_host_turned_off_is_refused() {
     )
     .unwrap();
     let request = PublishProject {
+        host_url: None,
+        project: None,
+        owner: None,
         name: Some("app".into()),
         private: true,
         forge: None,
@@ -493,8 +497,7 @@ async fn an_untrusted_project_is_refused_even_when_its_pull_request_is_kept() {
     assert!(core.project_pull(&project.id, 12, false).await.is_ok());
 }
 
-#[tokio::test]
-async fn another_forges_kept_marks_are_this_services_own() {
+fn cached_gitlab_files() -> (crate::testing::TempDir, Core, orbyn_contracts::Project) {
     let dir = crate::testing::TempDir::new();
     let folder = dir.path().join("repo");
     std::fs::create_dir_all(&folder).unwrap();
@@ -528,6 +531,7 @@ async fn another_forges_kept_marks_are_this_services_own() {
         patch: Some("@@ -1 +1 @@\n-x\n+y".into()),
         viewed: false,
         viewed_synced: false,
+        viewed_scope: None,
     };
     let kept = super::read_cache::PullFilesRead {
         files: vec![file],
@@ -535,6 +539,52 @@ async fn another_forges_kept_marks_are_this_services_own() {
     };
     let key = crate::util::swr::key(&[&project.id, "12", &project.path]);
     core.scm_reads.files.put(&key, kept);
+    (dir, core, project)
+}
+
+#[tokio::test]
+async fn viewed_requests_cannot_fall_back_to_an_unscoped_forge() {
+    let (_dir, core, project) = cached_gitlab_files();
+    let head = "a".repeat(40);
+    for origin in ["https://gitlab.com/o/r.git", "https://github.com/o/r.git"] {
+        crate::testing::run_git(
+            std::path::Path::new(&project.path),
+            &["remote", "set-url", "origin", origin],
+        );
+        assert!(matches!(
+            core.pull_files_at(&project.id, 12, false, Some(&head))
+                .await,
+            Err(CoreError::PullHeadChanged)
+        ));
+        for (expected_head, viewed_scope) in [
+            (Some(head.clone()), None),
+            (None, Some("stale".into())),
+            (Some(head.clone()), Some("stale".into())),
+        ] {
+            let request = orbyn_contracts::SetFilesViewed {
+                paths: vec!["a.rs".into()],
+                viewed: true,
+                expected_head,
+                viewed_scope,
+            };
+            assert!(matches!(
+                core.set_files_viewed_at(&project.id, 12, &request, "t")
+                    .await,
+                Err(CoreError::PullHeadChanged)
+            ));
+        }
+        assert!(
+            core.store
+                .viewed_files(&project.id, &project.id, 12)
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
+#[tokio::test]
+async fn another_forges_kept_marks_are_this_services_own() {
+    let (_dir, core, project) = cached_gitlab_files();
     // A mark on a forge with no viewed state of its own stays this service's and reaches no forge:
     // marking it asks for the folder's forge only, which is a git read, and writes the store.
     core.set_files_viewed(&project.id, 12, &["a.rs".to_owned()], true, "t")
@@ -607,6 +657,7 @@ async fn another_forges_kept_marks_stay_per_repository() {
         patch: Some("@@ -1 +1 @@\n-x\n+y".into()),
         viewed: false,
         viewed_synced: false,
+        viewed_scope: None,
     };
     for repo_path in [&project.path, &second.path] {
         let kept = super::read_cache::PullFilesRead {

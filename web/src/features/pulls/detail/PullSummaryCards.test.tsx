@@ -1,3 +1,4 @@
+import { PullHost } from "./pullHost";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -348,4 +349,24 @@ describe("the description", () => {
     expect(onSave).not.toHaveBeenCalled();
     expect(screen.getByText("Old words.")).toBeInTheDocument();
   });
+});
+
+it("uses only verified Forgejo job selectors and explains dependent reruns", async () => {
+  vi.spyOn(pullsApi, "checks").mockResolvedValue([
+    check({ name: "unit", state: "fail", action_selector: "job-17", can_view_log: true, can_rerun: true }),
+    check({ name: "external", state: "fail", url: "https://code.example.org/other/actions/runs/22" }),
+    check({ name: "external approval", state: "pending", description: "awaiting approval", url: "https://code.example.org/other/actions/runs/23" }),
+  ]);
+  const log = vi.spyOn(pullsApi, "checkLog").mockResolvedValue({ check: "unit", log: "One failure" });
+  const rerun = vi.spyOn(pullsApi, "rerunCheck").mockResolvedValue(undefined);
+  const user = userEvent.setup();
+  render(<PullHost.Provider value={{ forge: "forgejo" } as PullRequestDetail}><Checks projectId="p" number={7} /></PullHost.Provider>);
+  await user.click(await screen.findByRole("button", { name: "View log" }));
+  expect(log).toHaveBeenCalledWith("p", 7, "job-17", expect.any(AbortSignal));
+  expect(screen.queryByRole("button", { name: "Approve workflow" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Re-run" }));
+  const dialog = screen.getByRole("dialog", { hidden: true });
+  expect(within(dialog).getByText(/jobs that depend on unit/)).toBeVisible();
+  await user.click(within(dialog).getByRole("button", { name: "Re-run" }));
+  expect(rerun).toHaveBeenCalledWith("p", 7, "job-17");
 });

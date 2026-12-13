@@ -1,10 +1,8 @@
 //! Opening a pull request and publishing a repository through the forge CLI.
 
 use super::Forge;
-use super::parse::id_of;
 use super::process::call;
 use crate::error::{CoreError, Result};
-use serde_json::Value;
 use std::path::Path;
 
 pub(super) fn check_branch_operand(name: &str) -> Result<()> {
@@ -57,6 +55,9 @@ pub(crate) async fn create_draft_in(
     body: &str,
     base: &str,
 ) -> Result<String> {
+    if repo.forge == Forge::Azure {
+        return super::crew::goals::draft(repo, cwd, branch, title, body, base).await;
+    }
     create_pull_selected(
         repo.forge,
         cwd,
@@ -85,6 +86,9 @@ async fn create_pull_selected(
     if let Some(base) = base {
         check_branch_operand(base)?;
     }
+    if repository.is_some() && !matches!(forge, Forge::GitHub | Forge::GitLab) {
+        return Err(forge.unsupported("select a Crew repository"));
+    }
     let mut args: Vec<&str> = match forge {
         Forge::GitHub => vec![
             "pr", "create", "--title", title, "--body", body, "--head", branch,
@@ -100,21 +104,12 @@ async fn create_pull_selected(
             branch,
             "--yes",
         ],
-        Forge::Azure => vec![
-            "repos",
-            "pr",
-            "create",
-            "--detect",
-            "true",
-            "--title",
-            title,
-            "--description",
-            body,
-            "--source-branch",
-            branch,
-            "--output",
-            "json",
-        ],
+        Forge::Azure => {
+            return super::lifecycle::create_azure(cwd, branch, title, body, base).await;
+        }
+        Forge::Forgejo if super::pulls::gt_for_origin(cwd).await? => {
+            return super::lifecycle::create_forgejo(cwd, branch, title, body, base).await;
+        }
         Forge::Forgejo => vec![
             "pulls",
             "create",
@@ -136,9 +131,6 @@ async fn create_pull_selected(
         args.push(base);
     }
     if let Some(repository) = repository {
-        if !matches!(forge, Forge::GitHub | Forge::GitLab) {
-            return Err(forge.unsupported("select a Crew repository"));
-        }
         if draft {
             args.push("--draft");
         }
@@ -149,10 +141,6 @@ async fn create_pull_selected(
         }
     }
     let output = call(forge, cwd, &args).await?;
-    if forge == Forge::Azure {
-        let value: Value = serde_json::from_str(&output)?;
-        return Ok(format!("azure:{}", id_of(&value, "pullRequestId")));
-    }
     Ok(output
         .lines()
         .rfind(|line| line.trim_start().starts_with("http"))

@@ -49,7 +49,7 @@ it("offers Publish only on a repository with no remote, and Trust only while it 
   expect(screen.getByRole("menuitem", { name: "Remove from project…" })).toBeVisible();
   await user.keyboard("{Escape}");
   await user.click(within(await rowOf("orbyn-planner")).getByRole("button", { name: "Actions for orbyn-planner" }));
-  expect(await screen.findByRole("menuitem", { name: "Publish to GitHub…" })).toBeVisible();
+  expect(await screen.findByRole("menuitem", { name: "Publish repository…" })).toBeVisible();
   expect(screen.queryByRole("menuitem", { name: "Trust this folder…" })).toBeNull();
   await user.keyboard("{Escape}");
   await user.click(within(await rowOf("orbyn-engine")).getByRole("button", { name: "Actions for orbyn-engine" }));
@@ -61,7 +61,7 @@ it("offers no Publish on a repository that is not trusted: publishing pushes", a
   const user = userEvent.setup();
   await user.click(within(await rowOf("orbyn-planner")).getByRole("button", { name: "Actions for orbyn-planner" }));
   expect(await screen.findByRole("menuitem", { name: "Trust this folder…" })).toBeVisible();
-  expect(screen.queryByRole("menuitem", { name: "Publish to GitHub…" })).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: "Publish repository…" })).toBeNull();
 });
 
 it("removes a repository only after the dialog's Remove, once, and says the files stay", async () => {

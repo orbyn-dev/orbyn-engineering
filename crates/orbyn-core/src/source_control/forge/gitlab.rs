@@ -85,6 +85,7 @@ pub(super) fn parse_gitlab_file(file: &Value) -> PullFile {
         patch,
         viewed: false,
         viewed_synced: false,
+        viewed_scope: None,
     }
 }
 

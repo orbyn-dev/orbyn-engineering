@@ -56,6 +56,7 @@ export function applySubagentActivity(
   const rawTool = readText(body, "tool");
   const rawStatus = readText(body, "status");
   const rawAgentPath = readText(body, "agentPath");
+  const rawAgentThreadId = readText(body, "agentThreadId");
   const rawModel = readText(body, "model");
   const rawEffort = readText(body, "effort") ?? readText(body, "reasoningEffort");
   const rawTranscriptPath = readText(body, "transcriptPath");
@@ -94,6 +95,7 @@ export function applySubagentActivity(
   }
 
   const mergedParent = parentToolCallId ?? prev?.parentToolCallId ?? null;
+  const mergedAgentThreadId = rawAgentThreadId ?? prev?.agentThreadId ?? null;
   const mergedModel = rawModel ?? prev?.model ?? null;
   const mergedEffort = rawEffort ?? prev?.effort ?? null;
   const mergedTranscript = rawTranscriptPath ?? prev?.transcriptPath ?? null;
@@ -104,6 +106,7 @@ export function applySubagentActivity(
     status: rawStatus ?? prev?.status ?? null,
     agentPath: rawAgentPath ?? prev?.agentPath ?? null,
     ...(mergedParent !== null ? { parentToolCallId: mergedParent } : {}),
+    ...(mergedAgentThreadId !== null ? { agentThreadId: mergedAgentThreadId } : {}),
     ...(mergedModel !== null ? { model: mergedModel } : {}),
     ...(mergedEffort !== null ? { effort: mergedEffort } : {}),
     ...(toolCount !== undefined && toolCount > 0 ? { toolCount } : {}),

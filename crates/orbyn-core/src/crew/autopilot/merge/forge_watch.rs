@@ -67,7 +67,7 @@ impl Core {
                 "the watched forge remote changed".into(),
             ));
         }
-        let selected = CrewRepository::from_remote(&intent.remote)?;
+        let selected = CrewRepository::for_checkout(&target.repo, &intent.remote).await?;
         let tip = crew_base(&selected, &target.repo, &target.branch).await?;
         // One claim per tip and caller scope, so another crew's earlier watch never uses up this crew's observation.
         let identity = format!(

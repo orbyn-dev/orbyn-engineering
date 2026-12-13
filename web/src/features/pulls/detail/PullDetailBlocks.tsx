@@ -1,3 +1,5 @@
+import { allows, PullHost, scopedHost } from "./pullHost";
+import { useContext } from "react";
 import { ChevronDown, CircleCheck, Clock, CloudOff, FileDiff, GitPullRequest, Lock, RefreshCw, SquareCheck, Trash2, TriangleAlert, X } from "lucide-react";
 import type { ReactNode } from "react";
 import type { PullCheck, PullFile, PullRequest } from "../../../api/types";
@@ -29,8 +31,9 @@ export function PullStateBanner({
   approvalCount?: number;
   actions: { reopen(): void; ready(): void; approve(): void; requestChanges(): void; deleteBranch(): void; fix?(check?: PullCheck): void };
 }) {
+  const detail = useContext(PullHost);
   // The person's own pull request: nobody reviews their own, and Request changes is only pressed while its card is open.
-  if (own && ["open", "running", "review", "approved"].includes(state)) {
+  if (allows(detail, "review") && own && ["open", "running", "review", "approved"].includes(state)) {
     return (
       <PullsBanner
         icon={<GitPullRequest size={14} aria-hidden />}
@@ -54,7 +57,7 @@ export function PullStateBanner({
       return (
         <PullsBanner
           icon={<GitPullRequest size={14} aria-hidden />}
-          actions={
+          actions={allows(detail, "delete_branch") &&
             <Button small onClick={actions.deleteBranch} icon={<Trash2 size={14} aria-hidden />}>
               Delete branch
             </Button>
@@ -80,7 +83,7 @@ export function PullStateBanner({
       return (
         <PullsBanner
           icon={<GitPullRequest size={14} aria-hidden />}
-          actions={
+          actions={allows(detail, "draft") &&
             <Button small tone="primary" icon={<CircleCheck size={14} aria-hidden />} onClick={actions.ready}>
               Ready for review
             </Button>
@@ -130,7 +133,7 @@ export function PullStateBanner({
         <PullsBanner
           tone="warn"
           icon={<TriangleAlert size={14} aria-hidden />}
-          actions={
+          actions={allows(detail, "review") &&
             <>
               <Button small tone="primary" disabled={own} icon={<SquareCheck size={14} aria-hidden />} onClick={actions.approve}>
                 Approve
@@ -147,7 +150,7 @@ export function PullStateBanner({
     case "approved":
       return (
         <PullsBanner icon={<SquareCheck size={14} aria-hidden />} actions={null}>
-          {approvalCount ? approvalWords(approvalCount) : "Approved"}. Checks passed and there are no conflicts.
+          {approvalCount ? approvalWords(approvalCount) : "Approved"}.{scopedHost(detail) ? null : " Checks passed and there are no conflicts."}
         </PullsBanner>
       );
     default:
@@ -207,7 +210,7 @@ export function ChecksCard({ pull, checks, collapsed }: { pull: PullRequest; che
               ) : check.state === "pending" ? (
                 <i className="pull-spin spin" aria-hidden />
               ) : null}
-              {check.name}
+              {check.name}{check.blocking === false ? " (optional)" : ""}
             </span>
           }
         >
@@ -289,10 +292,11 @@ export function MergeRow({
   /** The review card is open: the merge row waits, dimmed. */
   dim?: boolean;
 }) {
+  const detail = useContext(PullHost);
   const items: MenuItem[] = [
     ...METHODS.map((entry) => ({ label: entry.label, selected: method === entry.value, onSelect: () => onMethod(entry.value) })),
-    { label: "Merge when checks pass", icon: <Clock size={14} aria-hidden />, selected: auto, checkbox: true, separatorBefore: true, onSelect: () => onAuto(!auto) },
-    { label: "Delete branch after merge", icon: <Trash2 size={14} aria-hidden />, selected: deleteBranch, checkbox: true, onSelect: () => onDeleteBranch(!deleteBranch) },
+    ...(allows(detail, "auto_merge") ? [{ label: "Merge when checks pass", icon: <Clock size={14} aria-hidden />, selected: auto, checkbox: true, separatorBefore: true, onSelect: () => onAuto(!auto) }] : []),
+    ...(allows(detail, "delete_after_merge") ? [{ label: "Delete branch after merge", icon: <Trash2 size={14} aria-hidden />, selected: deleteBranch, checkbox: true, onSelect: () => onDeleteBranch(!deleteBranch) }] : []),
   ];
   const label = METHODS.find((entry) => entry.value === method)?.label ?? METHODS[0].label;
   return (

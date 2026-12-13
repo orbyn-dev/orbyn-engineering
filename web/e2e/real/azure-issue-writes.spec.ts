@@ -24,6 +24,7 @@ import { AZURE_STANDIN_TOKEN, startAzureStandIn, type AzureStandIn } from "./tra
  * Every test makes its own work item and compares against state it captured itself, so none depends on another having run.
  */
 
+const ATTRIBUTION = "Co-authored with [Orbyn Engineering](https://orbyn.dev/) (@OrbynEngineering)";
 const SCOPE = "acme/Orbyn";
 const TOKEN_LEAK = AZURE_STANDIN_TOKEN;
 const WORK_ITEMS = "/acme/Orbyn/_apis/wit/workitems";
@@ -131,7 +132,7 @@ test("a create sends one JSON patch with the title, description, tag and assigne
   expect(sent[0]?.contentType).toContain("application/json-patch+json");
   expect(sent[0]?.body).toEqual([
     { op: "add", path: "/fields/System.Title", value: "Dark mode for the tray" },
-    { op: "add", path: "/fields/System.Description", value: "Line one &amp; &lt;two&gt;<br>Line three" },
+    { op: "add", path: "/fields/System.Description", value: `Line one &amp; &lt;two&gt;<br>Line three<br><br>${ATTRIBUTION}` },
     { op: "add", path: "/fields/System.Tags", value: "ui; docs" },
     { op: "add", path: "/fields/System.AssignedTo", value: "bo@example.test" },
   ]);
@@ -154,7 +155,7 @@ test("a create sends one JSON patch with the title, description, tag and assigne
   expect(azure.state.issues).toHaveLength(itemsBefore + 1);
   expect(held(created.key)).toMatchObject({
     title: "Dark mode for the tray",
-    body: "Line one &amp; &lt;two&gt;<br>Line three",
+    body: `Line one &amp; &lt;two&gt;<br>Line three<br><br>${ATTRIBUTION}`,
     labels: ["ui", "docs"],
     assignee: "bo@example.test",
     workItemType: "Issue",
@@ -172,14 +173,17 @@ test("a create sends one JSON patch with the title, description, tag and assigne
   expect(JSON.stringify(azure.bodies)).not.toContain(TOKEN_LEAK);
 });
 
-test("a create with only a title sends only the title", async () => {
+test("a title-only create sends the title and the default attribution", async () => {
   const bodiesBefore = azure.bodies.length;
   const created = await createItem({ title: "Only a title" });
   const sent = bodiesSince(bodiesBefore);
   expect(sent).toHaveLength(1);
-  expect(sent[0]?.body).toEqual([{ op: "add", path: "/fields/System.Title", value: "Only a title" }]);
+  expect(sent[0]?.body).toEqual([
+    { op: "add", path: "/fields/System.Title", value: "Only a title" },
+    { op: "add", path: "/fields/System.Description", value: ATTRIBUTION },
+  ]);
   expect(created).toMatchObject({ title: "Only a title", labels: [], assignees: [], comments: [] });
-  expect(held(created.key)).toMatchObject({ title: "Only a title", labels: [], body: "" });
+  expect(held(created.key)).toMatchObject({ title: "Only a title", labels: [], body: ATTRIBUTION });
   expect(held(created.key)?.assignee ?? null).toBeNull();
 });
 

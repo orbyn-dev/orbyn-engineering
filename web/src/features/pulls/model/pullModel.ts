@@ -365,5 +365,8 @@ export function emptyColumns(
   };
 }
 
-/** Whether the service says the person can change this pull request's base branch. It reports no such permission yet, so this is false until it does (a `can_change_base` flag on the detail). */
-export const baseChangeAllowed = (detail: object): boolean => (detail as { can_change_base?: unknown }).can_change_base === true;
+/** Legacy services expose a flag, newer connections list the supported actions. */
+export const baseChangeAllowed = (detail: object): boolean => {
+  const host = detail as { capabilities?: string[]; can_change_base?: unknown };
+  return host.capabilities?.includes("base") ?? host.can_change_base === true;
+};

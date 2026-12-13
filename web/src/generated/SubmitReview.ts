@@ -3,6 +3,10 @@ import type { ReviewLineComment } from "./ReviewLineComment";
 
 export type SubmitReview = { 
 /**
+ * Displayed PR head. Required for Azure and Forgejo reviews and inline comments.
+ */
+expected_head?: string, 
+/**
  * `approve`, `request_changes` or `comment`.
  */
 event: string, body: string, 
