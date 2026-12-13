@@ -14,6 +14,102 @@ enum StartResult {
     Cancelled,
 }
 
+/// One tool call currently executing inside a run, tracked from `ToolCallStart`
+/// until its `ToolCallResult` arrives.
+struct InFlightTool {
+    name: String,
+    started_at: tokio::time::Instant,
+}
+
+/// Tracks tool calls that have started and not yet returned a `ToolCallResult`.
+/// `ToolCallEnd` is intentionally not treated as completion because Claude emits
+/// it as soon as tool arguments finish streaming, before execution begins.
+#[derive(Default)]
+struct InFlightTools {
+    tools: HashMap<String, InFlightTool>,
+}
+
+impl InFlightTools {
+    fn is_empty(&self) -> bool {
+        self.tools.is_empty()
+    }
+
+    fn observe(&mut self, event: &AgUiEvent, own_turn: bool, now: tokio::time::Instant) {
+        match event {
+            AgUiEvent::ToolCallStart {
+                tool_call_id,
+                tool_call_name,
+            } if own_turn => {
+                self.tools
+                    .entry(tool_call_id.clone())
+                    .or_insert_with(|| InFlightTool {
+                        name: tool_call_name.clone(),
+                        started_at: now,
+                    });
+            }
+            AgUiEvent::ToolCallResult { tool_call_id, .. } => {
+                self.tools.remove(tool_call_id);
+            }
+            _ => {}
+        }
+    }
+
+    fn oldest(&self) -> Option<(&str, &InFlightTool)> {
+        self.tools
+            .iter()
+            .min_by(|(id_a, tool_a), (id_b, tool_b)| {
+                tool_a
+                    .started_at
+                    .cmp(&tool_b.started_at)
+                    .then_with(|| id_a.cmp(id_b))
+            })
+            .map(|(id, tool)| (id.as_str(), tool))
+    }
+
+    fn oldest_started_at(&self) -> Option<tokio::time::Instant> {
+        self.oldest().map(|(_, tool)| tool.started_at)
+    }
+
+    fn heartbeat_event(&self, now: tokio::time::Instant) -> AgUiEvent {
+        let mut entries: Vec<(&str, &InFlightTool)> = self
+            .tools
+            .iter()
+            .map(|(id, tool)| (id.as_str(), tool))
+            .collect();
+        entries.sort_by(|(id_a, tool_a), (id_b, tool_b)| {
+            tool_a
+                .started_at
+                .cmp(&tool_b.started_at)
+                .then_with(|| id_a.cmp(id_b))
+        });
+        let elapsed_secs = entries.first().map_or(0, |(_, tool)| {
+            now.saturating_duration_since(tool.started_at).as_secs()
+        });
+        let tools: Vec<&str> = entries.iter().map(|(_, tool)| tool.name.as_str()).collect();
+        AgUiEvent::Custom {
+            name: "tool.heartbeat".into(),
+            value: json!({
+                "in_flight": entries.len(),
+                "elapsed_secs": elapsed_secs,
+                "tools": tools,
+            }),
+        }
+    }
+
+    fn stalled_message(&self) -> String {
+        match self
+            .oldest()
+            .map(|(_, tool)| tool.name.trim())
+            .filter(|name| !name.is_empty())
+        {
+            Some(name) => format!(
+                "This delegated run stopped responding while running `{name}`, so it was ended."
+            ),
+            None => "This delegated run stopped responding, so it was ended.".into(),
+        }
+    }
+}
+
 /// Tracks genuinely held human approvals and questions for one run, so a channel
 /// bot enters `WaitingApproval` only while at least one human decision is pending
 /// and exits as soon as the last one resolves.
@@ -636,6 +732,11 @@ impl RunManager {
             .is_some_and(|l| l.relation.as_deref() == Some("subagent"));
         let silence = tokio::time::sleep(SILENCE_LIMIT);
         tokio::pin!(silence);
+        let tool_deadline = tokio::time::sleep(Duration::MAX / 4);
+        tokio::pin!(tool_deadline);
+        let tool_heartbeat = tokio::time::sleep(Duration::MAX / 4);
+        tokio::pin!(tool_heartbeat);
+        let mut in_flight_tools = InFlightTools::default();
         let outcome = if let Some(early) = early_outcome {
             early
         } else {
@@ -662,7 +763,7 @@ impl RunManager {
                         handle.cancel.cancel();
                     }
                     () = &mut stop_deadline, if cancelling => break EngineOutcome::Cancelled,
-                    () = &mut silence, if delegated && !cancelling => {
+                    () = &mut silence, if delegated && !cancelling && in_flight_tools.is_empty() => {
                         // Waiting on a person is not silence.
                         // A turn held open for a quiet workflow is waiting, not stuck.
                         let waiting = self.store.run(&scope.run_id).is_ok_and(|run| {
@@ -673,6 +774,28 @@ impl RunManager {
                             break EngineOutcome::Failed(
                                 "This delegated run stopped responding, so it was ended.".into(),
                             );
+                        }
+                    }
+                    () = &mut tool_deadline, if delegated && !cancelling && !in_flight_tools.is_empty() => {
+                        let waiting = self.store.run(&scope.run_id).is_ok_and(|run| {
+                            run.state == RunState::AwaitingApproval
+                        }) || self.workflow_running(&thread.id, &scope.run_id);
+                        if waiting {
+                            tool_deadline
+                                .as_mut()
+                                .reset(tokio::time::Instant::now() + TOOL_SILENCE_LIMIT);
+                        } else {
+                            break EngineOutcome::Failed(in_flight_tools.stalled_message());
+                        }
+                    }
+                    () = &mut tool_heartbeat, if delegated && !cancelling && !in_flight_tools.is_empty() => {
+                        let now = tokio::time::Instant::now();
+                        tool_heartbeat
+                            .as_mut()
+                            .reset(now + TOOL_HEARTBEAT_INTERVAL);
+                        let heartbeat = in_flight_tools.heartbeat_event(now);
+                        if let Some(outcome) = self.write_events(scope, vec![heartbeat]) {
+                            break outcome;
                         }
                     }
                     () = sleep_until_due(text_due), if text_due.is_some() => {
@@ -700,6 +823,27 @@ impl RunManager {
                         replied |= shows_work(&event, &mut user_messages) && own_turn;
                         match event {
                             EngineEvent::Agui(event) => {
+                                let now = tokio::time::Instant::now();
+                                let was_empty = in_flight_tools.is_empty();
+                                let prev_oldest = in_flight_tools.oldest_started_at();
+                                in_flight_tools.observe(&event, own_turn, now);
+                                let next_oldest = in_flight_tools.oldest_started_at();
+                                if was_empty && !in_flight_tools.is_empty() {
+                                    tool_heartbeat
+                                        .as_mut()
+                                        .reset(now + TOOL_HEARTBEAT_INTERVAL);
+                                }
+                                if next_oldest != prev_oldest
+                                    && let Some(oldest) = next_oldest
+                                {
+                                    let target = oldest + TOOL_SILENCE_LIMIT;
+                                    let next_deadline = if prev_oldest.is_some() {
+                                        target.max(tool_deadline.deadline())
+                                    } else {
+                                        target
+                                    };
+                                    tool_deadline.as_mut().reset(next_deadline);
+                                }
                                 if own_turn && request.is_some() {
                                     answer.observe(&event);
                                 }
