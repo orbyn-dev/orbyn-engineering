@@ -108,6 +108,8 @@ describe("the catalog", () => {
     });
     expect(catalog["eng2-project-overview"]?.steps?.at(-1)).toMatchObject({ role: "menuitem", name: "Project overview" });
     expect(catalog["eng2-crew-activity"]).toMatchObject({ route: "#/crew/activity?project=p-app", scenario: "crew-invoice" });
+    expect(catalog["eng2-plan-receipt"]).toMatchObject({ route: "#/threads/t-done", scenario: "invoice-receipt" });
+    expect(catalog["eng2-plan-receipt"]?.steps).toContainEqual({ do: "fill", label: "Search activity", value: "Plan revision" });
     expect(catalog["eng2-run-diagram"]?.steps?.[0]).toMatchObject({ role: "button", name: "Diagram this run" });
   });
 

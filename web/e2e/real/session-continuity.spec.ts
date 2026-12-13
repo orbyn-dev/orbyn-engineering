@@ -1,38 +1,47 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Thread } from "../../src/api/types";
 import type { SessionPlanContinuation } from "../../src/generated/SessionPlanContinuation";
 import type { SessionPlanState } from "../../src/generated/SessionPlanState";
 import { desktopPerson } from "./desktop-person";
-import { startService } from "./service";
+import { openPanelTab, send, startService, type Service } from "./service";
+
+function startFakeService(log: string) {
+  mkdirSync(dirname(log), { recursive: true });
+  writeFileSync(log, "");
+  // startProject uses bearer-only setup and trust calls. Keep enforcement on throughout this fixture.
+  return startService({ fakeEngines: true, parentStdin: true, enforcePersonKey: true, crewPreview: false, engineLaunchLog: log });
+}
+
+async function trustedSolo(page: Page, service: Service) {
+  const person = await desktopPerson(page, service.personKey ?? "");
+  const token = new URL(service.page).searchParams.get("token");
+  const setup = async (path: string, body?: unknown) => {
+    const response = await fetch(service.url + path, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, ...person("POST", path), "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!response.ok) throw new Error(`Fixture setup failed for ${path} (${response.status})`);
+  };
+  const workspace = await service.api<{ library?: { snapshot?: boolean } }>("GET", "/api/workspace");
+  if (workspace.library?.snapshot) await setup("/api/workspace/setup", {});
+  const project = await service.api<{ id: string }>("POST", "/api/projects/add", { path: service.repo });
+  await setup(`/api/projects/${project.id}/trust`);
+  const source = await service.api<Thread>("POST", "/api/threads", {
+    project_id: project.id, title: "Review invoice dates", engine: "codex", model: null, worktree: null, skill_profile: null,
+  });
+  return { source, project, setup };
+}
 
 test("a person continues a saved checklist in an empty Solo session and can return to the original draft", async ({ page }, info) => {
   test.setTimeout(90_000);
   const log = info.outputPath("continuation-launches.ndjson");
-  mkdirSync(dirname(log), { recursive: true });
-  writeFileSync(log, "");
-  // startProject uses bearer-only setup and trust calls. Keep enforcement on throughout this fixture.
-  const service = await startService({ fakeEngines: true, parentStdin: true, enforcePersonKey: true, crewPreview: false, engineLaunchLog: log });
+  const service = await startFakeService(log);
   try {
-    const person = await desktopPerson(page, service.personKey ?? "");
-    const token = new URL(service.page).searchParams.get("token");
-    const setup = async (path: string, body?: unknown) => {
-      const response = await fetch(service.url + path, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}`, ...person("POST", path), "Content-Type": "application/json" },
-        body: body === undefined ? undefined : JSON.stringify(body),
-        signal: AbortSignal.timeout(10_000),
-      });
-      if (!response.ok) throw new Error(`Fixture setup failed for ${path} (${response.status})`);
-    };
-    const workspace = await service.api<{ library?: { snapshot?: boolean } }>("GET", "/api/workspace");
-    if (workspace.library?.snapshot) await setup("/api/workspace/setup", {});
-    const project = await service.api<{ id: string }>("POST", "/api/projects/add", { path: service.repo });
-    await setup(`/api/projects/${project.id}/trust`);
-    const source = await service.api<Thread>("POST", "/api/threads", {
-      project_id: project.id, title: "Review invoice dates", engine: "codex", model: null, worktree: null, skill_profile: null,
-    });
+    const { project, source } = await trustedSolo(page, service);
     const plan = (id: string) => service.api<SessionPlanState>("GET", `/api/threads/${id}/session-plan`);
     const links = (id: string) => service.api<SessionPlanContinuation[]>("GET", `/api/threads/${id}/session-plan/continuations`);
     const dispatches: string[] = [];
@@ -130,6 +139,49 @@ test("a person continues a saved checklist in an empty Solo session and can retu
     expect(dispatches).toEqual([`/api/threads/${source.id}/session-plan/continue`]);
     const launches = readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as { mode: string });
     expect(launches.filter((entry) => entry.mode === "codex-turn")).toHaveLength(0);
+  } finally {
+    await service.stop();
+  }
+});
+
+test("Activity matches a Solo plan receipt to the revision included at fake adapter start", async ({ page }, info) => {
+  test.setTimeout(90_000);
+  const log = info.outputPath("receipt-launches.ndjson");
+  const service = await startFakeService(log);
+  try {
+    const { source, setup } = await trustedSolo(page, service);
+    const path = `/api/threads/${source.id}/session-plan`;
+    const plan = { id: "", title: "Private objective", markdown: "Private document", constraints: "Only sample data", steps: [] };
+    await setup(path, { expected_revision: 0, plan });
+    const saved = await service.api<SessionPlanState>("GET", path);
+    expect(saved.revision).toBe(1);
+    expect(saved.plan?.id).toBeTruthy();
+    await page.setViewportSize({ width: 1500, height: 900 });
+    await page.goto(`${service.page}#/threads/${source.id}`);
+    await send(page, "Reply with a brief greeting.", source);
+    const frames = await service.events(source.id, ({ event }) => ["RUN_FINISHED", "RUN_ERROR"].includes(event.type));
+    const receipts = frames.filter(({ event }) => event.type === "CUSTOM" &&
+      (event.name === "session_plan.prepared" || event.name === "session_plan.included"));
+    const stamp = { plan_id: saved.plan!.id, revision: saved.revision, attempt: 1, constraints_masked: false };
+    expect(receipts.map(({ event }) => event)).toEqual([
+      { type: "CUSTOM", name: "session_plan.prepared", value: stamp },
+      { type: "CUSTOM", name: "session_plan.included", value: stamp },
+    ]);
+    expect(receipts[0]!.run_id).toBeTruthy();
+    expect(receipts[1]!.run_id).toBe(receipts[0]!.run_id);
+    expect(receipts[0]!.seq).toBeLessThan(receipts[1]!.seq);
+    const panel = await openPanelTab(page, "Activity");
+    await panel.getByLabel("Search activity").fill("Plan revision");
+    await expect(panel.getByText("Plan revision 1 · Included", { exact: true })).toBeVisible();
+    await expect(panel.getByText("Attempt 1 · No constraints masked")).toBeVisible();
+    await expect(panel.getByText("Plan revision 1 · Prepared")).toHaveCount(0);
+    await panel.getByText("Plan receipt", { exact: true }).click();
+    await expect(panel.getByText(/The adapter started with this plan revision/)).toContainText("does not confirm model understanding or verification");
+    for (const privateText of [saved.plan!.id, plan.title, plan.markdown, plan.constraints]) {
+      await expect(panel).not.toContainText(privateText);
+    }
+    const launches = readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as { mode: string });
+    expect(launches.filter((entry) => entry.mode === "codex-turn")).toHaveLength(1);
   } finally {
     await service.stop();
   }

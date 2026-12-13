@@ -41,3 +41,16 @@ it("keeps separate reviewer evidence on the same assignment while another channe
   }
   expect(api.handle("GET", "/api/crew/flow/tasks/task-invoice").body).toMatchObject({ row: { id: "task-invoice" } });
 });
+
+it("eng2-plan-receipt shows an unconfirmed first attempt and one confirmed retry only in the receipt fixture", () => {
+  const api = createMockApi();
+  const receipts = () => activityRows(applyEvents("t-done", emptyLog, api.events("t-done", 0)), "t-done")
+    .filter((row) => row.receipt).map((row) => [row.label, row.entry.detail]);
+  api.reset("invoice-receipt");
+  expect(receipts()).toEqual([
+    ["Plan revision 2 · Prepared", "Attempt 1 · Inclusion unconfirmed"],
+    ["Plan revision 2 · Included", "Attempt 2 · Constraints masked"],
+  ]);
+  api.reset("invoice-session");
+  expect(receipts()).toEqual([]);
+});

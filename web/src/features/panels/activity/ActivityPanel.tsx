@@ -18,7 +18,7 @@ const FILTERS = ["all", "commands", "edits", "failures"] as const;
 const BATCH = 60;
 
 const Row = memo(function Row({ row, threadId, initialSeq }: { row: ActivityRow; threadId: string; initialSeq?: number }) {
-  const { entry, failed, tool, label, steps, skill } = row;
+  const { entry, failed, tool, label, steps, skill, receipt } = row;
   const format = useUi((state) => state.timestampFormat);
   const clock = clockTime(entry.ts, format);
   const details = useRef<HTMLDetailsElement>(null);
@@ -34,14 +34,22 @@ const Row = memo(function Row({ row, threadId, initialSeq }: { row: ActivityRow;
       <div>
         <span className="timeline-label" ref={original} tabIndex={-1}>{label}</span>
         {entry.detail && !long ? <span className="timeline-detail">{entry.detail}</span> : null}
-        {tool || long || steps?.length || skill ? (
+        {tool || long || steps?.length || skill || receipt ? (
           <details ref={details} open={open} onToggle={(event) => setOpen(event.currentTarget.open)}
             onKeyDown={(event) => {
               if (open && event.key === "Escape") { event.stopPropagation(); event.preventDefault(); close(); }
             }}>
-            <summary>{skill ? "Skill details" : long ? "Original assignment" : "Show details"}</summary>
+            <summary>{receipt ? "Plan receipt" : skill ? "Skill details" : long ? "Original assignment" : "Show details"}</summary>
             {open ? (
               <div className="activity-drawer">
+                {receipt && <div className="activity-evidence">
+                  {receipt.status === "Incomplete receipt"
+                    ? <p>The preparation event is missing from the loaded activity. Inclusion is unconfirmed.</p>
+                    : receipt.status === "Included"
+                    ? <p>The adapter started with this plan revision. This does not confirm model understanding or verification.</p>
+                    : <><p>The service prepared this revision. No adapter start is confirmed for this attempt in the loaded events.</p>
+                      <p>{receipt.masking}</p></>}
+                </div>}
                 {skill && <div className="activity-evidence">
                   <p>Source · {skill.source}</p>
                   {skill.source === "Library" && <p>Library revision · <code>{skill.revision ?? "Unknown"}</code></p>}
@@ -131,7 +139,15 @@ export function ActivityPanel({ threadId, initialRunId, initialSeq }: { threadId
   const [overview, setOverview] = useState(initialSeq === undefined);
   const [limit, setLimit] = useState(BATCH);
   const end = useRef<HTMLLIElement>(null);
-  const rows = useMemo(() => activityRows(log).reverse(), [log]);
+  // Imported transcripts are not a source of service receipts. A run-bearing thread cannot move projects.
+  const receiptThread = useWorkspace((state) => {
+    const thread = state.threads[threadId];
+    if (!thread || thread.id !== threadId || thread.scratch || thread.project_removed || thread.source || thread.imported_at ||
+        state.projects.error || thread.lifecycle?.parent_thread_id) return undefined;
+    return state.projects.data?.some((project) => project.id === thread.project_id && project.trusted && !project.scratch && !project.library)
+      ? threadId : undefined;
+  });
+  const rows = useMemo(() => activityRows(log, receiptThread).reverse(), [log, receiptThread]);
   const { root, edge, resume } = useLiveEdge(rows[0]?.entry.seq ?? 0);
   const latestRun = run ?? initialRunId ?? activeRun ?? rows.find((row) => row.runId)?.runId;
   const scoped = useMemo(() => run ? rows.filter((row) => row.runId === run) : rows, [rows, run]);

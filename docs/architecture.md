@@ -736,6 +736,19 @@ their original transport, and worker threads do not implicitly inherit a
 parent's private plan. Detachment affects future dispatches. It cannot erase
 information already delivered to an engine or stop a running process.
 
+**Solo plan inclusion receipts.**
+
+For an ordinary Solo turn, the service reads the accepted attachment during prompt assembly. It masks the user message and the plan’s individual fields for the Agents surface before composing user-level reference JSON. The stamp uses the saved plan ID and revision. `constraints_masked` is true if redaction changed the constraints string. A false flag also covers an empty string. It says nothing about other fields, provider transformations or model understanding.
+
+The service writes two ordered custom events to the existing thread log, scoped by its run ID and sequence. Both values contain only `plan_id`, `revision`, `attempt` (1 or 2) and `constraints_masked`. Provider events with these names are discarded. No document, constraints, step text, prompt or digest is added to the receipt. Consumers should trust only service records from the scoped run, never arbitrary imported text.
+
+- `session_plan.prepared` records a final check of run ownership, current project trust and the exact still-attached revision in one immediate transaction before start or warm adoption. Preparation alone leaves inclusion unconfirmed.
+- `session_plan.included` records the same stamp in the guarded running-state transaction once the driver returns a start handle for that input. This identifies the input handed to the adapter. It cannot attest remote delivery, comprehension, acceptance or completion.
+
+The service never holds a database lock across an external driver call. An edit after preparation cannot recall an in-flight call. A later receipt identifies the actual prepared revision, even when the current attachment changed during startup. Failure or interruption before the running-state commit leaves preparation unconfirmed. Persistent receipts are historical evidence and grant no retry authority.
+
+A session-loss recovery uses the same run with attempt 2. A changed attachment, revision, attachment presence or masking flag blocks automatic resubmission. A planless turn performs an indexed revision check before dispatch, with no extra event or write. This catches a first attachment and an attach-then-detach race. Compact commands, formal Crew workers and channel-bot turns do not issue Solo receipts.
+
 **Quick Jump step search.**
 
 `POST /api/projects/{id}/session-plans/search` is a local read. `SessionPlanStepSearch` carries the query in the JSON body so private text stays out of URLs and route timing labels. Errors omit the supplied value. Successful responses set `Cache-Control: no-store`. This read skips the activity and checkout invalidation reserved for writes.

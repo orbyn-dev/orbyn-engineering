@@ -262,6 +262,7 @@ pub use approvals::{NewApproval, RememberRule};
 pub use hub::EventHub;
 pub use queue::{PullGuideWrite, WatchRow, WatchUpdate};
 pub use runs::{Admission, CumulativeTokens, Recovery, RunUsageTotal};
+pub(crate) use session_plan::receipt::SoloPlanStamp;
 pub(crate) use setup::{NewSetup, SetupState};
 use threads::thread_family_ids;
 pub use threads::{LifecycleRules, LimitStop, TickReport, default_settings};

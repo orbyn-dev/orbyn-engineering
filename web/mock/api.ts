@@ -138,6 +138,7 @@ export type Scenario =
   | "pulls-resume"
   | "issue-triage"
   | "invoice-session"
+  | "invoice-receipt"
   | "invoice-plan"
   | "invoice-jump"
   | "pulls-unreachable"
@@ -431,6 +432,13 @@ export function createMockApi(options: MockOptions = {}) {
         ]
       : [];
     logs = blank ? {} : fixtures.logs();
+    if (next === "invoice-receipt") {
+      seedInvoicePlan(sessionPlans);
+      logs["t-done"] = fixtures.invoiceLog(true);
+      threads = threads.map((thread) => thread.id === "t-done"
+        ? { ...thread, engine: "codex", model: null, title: "Check invoice dates", created_at: fixtures.iso(-16400), updated_at: fixtures.iso(-90) }
+        : thread);
+    }
     if (next === "invoice-jump") {
       seedInvoicePlan(sessionPlans);
       threads = threads.map((thread) => {

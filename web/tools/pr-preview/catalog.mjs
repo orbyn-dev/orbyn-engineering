@@ -219,6 +219,13 @@ const readingLayout = (width) => ({
 });
 
 export const FRAMES = {
+  "eng2-plan-receipt": {
+    ...invoiceActivity([
+      { do: "fill", label: "Search activity", value: "Plan revision" },
+      ...["Tab", "Tab", "Tab", "Enter"].map((key) => ({ do: "press", key })),
+    ]),
+    scenario: "invoice-receipt",
+  },
   "eng2-skill-loaded": invoiceActivity([
     { do: "fill", label: "Search activity", value: "invoice-export" },
     // From search, follow the selected radio and Clear filter to the receipt's native summary.

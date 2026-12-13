@@ -664,7 +664,13 @@ export function invoiceWorkers() {
 }
 
 /** A pair of unsuccessful edits with separate event IDs. A finished turn need not mean a successful edit. */
-export function invoiceLog(): WireThreadEvent[] {
+export function invoiceLog(withReceipt = false): WireThreadEvent[] {
+  const stamp = { plan_id: "plan-t-done-1", revision: 2, constraints_masked: true };
+  const receipts: AgUiEvent[] = withReceipt ? [
+    { type: "CUSTOM", name: "session_plan.prepared", value: { ...stamp, attempt: 1 } },
+    { type: "CUSTOM", name: "session_plan.prepared", value: { ...stamp, attempt: 2 } },
+    { type: "CUSTOM", name: "session_plan.included", value: { ...stamp, attempt: 2 } },
+  ] : [];
   const edit = (id: string, reason: string): AgUiEvent[] => [
     ...tool(id, "Edit", JSON.stringify({ file_path: "invoices.csv", old_string: "12/07", new_string: "2026-07-12" }), reason),
     { type: "CUSTOM", name: "tool.outcome", value: { toolCallId: id, outcome: "failure" } },
@@ -673,6 +679,7 @@ export function invoiceLog(): WireThreadEvent[] {
     ...logOf("t-done", "r-done", -16388, [
       { type: "RUN_STARTED", threadId: "t-done", runId: "r-done" },
       ...user("request", "Check the invoice dates and verify the exported CSV."),
+      ...receipts,
       ...tool("read", "Read", '{"file_path":"invoices.csv"}', "invoice,date,total"), succeeded("read"),
       ...tool("check", "Bash", '{"command":"npm test -- invoices"}', "Invoice export checks passed."), exited("check", 0),
     ]),
