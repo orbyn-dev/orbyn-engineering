@@ -31,7 +31,13 @@ async fn a_stop_ends_the_host_and_its_open_run_and_the_next_run_starts_it_again(
 
 #[tokio::test]
 async fn a_host_with_background_work_open_is_not_stopped_unless_the_stop_says_so() {
-    let Some(rig) = standin(&[], fast()) else {
+    let Some(rig) = standin(
+        &[(
+            "STANDIN_CAPS",
+            "steer,stopTask,background,backgroundReport,backgroundHold",
+        )],
+        fast(),
+    ) else {
         return;
     };
     let (_, outcome) = start(&rig.driver(), spec("[bg]"))
