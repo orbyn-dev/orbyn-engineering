@@ -596,3 +596,60 @@
     height: auto;
   }
 }
+
+/* Turn checklist (tc-plan). Keep the step count readable alongside long titles. */
+.turn-plan .tcr {
+  height: auto;
+  min-height: 26px;
+}
+.turn-plan .tcr .lb {
+  flex-wrap: wrap;
+  row-gap: 1px;
+}
+.turn-plan .plan-detail {
+  min-width: 0;
+  color: var(--color-textSoft);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.turn-plan .plan-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.turn-plan .plan-state {
+  margin-left: auto;
+  color: var(--color-muted);
+  font-size: var(--text-caption);
+  overflow-wrap: anywhere;
+}
+.turn-plan .plan-state[data-status="Failed"] {
+  color: var(--color-danger);
+}
+.turn-plan .plan-revision {
+  margin: 0;
+  padding: 6px 12px;
+  font-size: var(--text-caption);
+  color: var(--color-textSoft);
+}
+.turn-plan .plan-pages {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding-inline: 5px;
+}
+.turn-plan .plan-pages button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.turn-plan .plan-window {
+  position: relative;
+  max-height: calc(7 * 26px + 8px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.turn-plan .plan-window .t1r {
+  flex: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .turn-plan .spin { animation: none; }
+  .turn-plan .tcv svg, .turn-plan .collapsible-panel { transition: none; }
+}

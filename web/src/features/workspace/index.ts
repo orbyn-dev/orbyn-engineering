@@ -8,6 +8,7 @@ export { CloneJobs } from "./app-chrome/CloneJobs";
 export { EnvironmentIdentity } from "./app-chrome/EnvironmentIdentity";
 export { FoldersNotice } from "./app-chrome/FoldersNotice";
 export { QuitConfirmation } from "./app-chrome/QuitConfirmation";
+export { ProjectOverviewHost } from "./overview/ProjectOverview";
 export { CommandPalette } from "./palette/CommandPalette";
 export { attentionRank, arrangeThreads, threadsFlat } from "./sidebar/groups";
 export { Sidebar } from "./sidebar/Sidebar";

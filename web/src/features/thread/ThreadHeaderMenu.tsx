@@ -1,7 +1,9 @@
-import { Archive, ArchiveRestore, Brain, CircleCheck, Clock, Copy, Download, Ellipsis, Info, Pencil, SquareTerminal, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, Brain, CircleCheck, Clock, Copy, Download, Ellipsis, Info, ListChecks, Pencil, SquareTerminal, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
+import { SessionPlanDialog } from "./SessionPlanDialog";
 import { api } from "./api";
 import { useAsync } from "../../lib/useAsync";
+import type { DelegatedBotSummary } from "../../generated/DelegatedBotSummary";
 import type { Thread } from "../../api/types";
 import { useWorkspace } from "../../product/state/workspace";
 import { ConfirmDialog } from "../../ui/Dialog";
@@ -27,19 +29,22 @@ export function familyOf(thread: Thread, threads: Readonly<Record<string, Thread
 
 const MENU_WIDTH = 220;
 
-/** The thread's own menu at the right of its header: Details, Terminal, Memory (when provided), then Settle and Snooze, Rename, Copy folder path, Export transcript, Archive (or Unarchive) and Delete thread. */
+/** The thread's own menu at the right of its header: Session, Details, Terminal, Memory (when provided), then Settle and Snooze, Rename, Copy folder path, Export transcript, Archive (or Unarchive) and Delete thread. */
 export function ThreadHeaderMenu({
   thread,
+  bots,
   onToggleDetails,
   onToggleTerminal,
   onOpenMemory,
 }: {
   thread: Thread;
+  bots?: readonly DelegatedBotSummary[];
   onToggleDetails?(): void;
   onToggleTerminal?(): void;
   onOpenMemory?(): void;
 }) {
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [session, setSession] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const threads = useWorkspace((state) => state.threads);
@@ -57,6 +62,7 @@ export function ThreadHeaderMenu({
     const snoozed = Boolean(thread.lifecycle?.snoozed_until);
     const icon = (Glyph: typeof Pencil) => <Glyph size={14} aria-hidden />;
     const leading: MenuItem[] = [
+      { label: "Session", icon: icon(ListChecks), onSelect: () => setSession(true) },
       ...(onToggleDetails ? [{ label: "Details", icon: icon(Info), onSelect: onToggleDetails }] : []),
       ...(onToggleTerminal ? [{ label: "Terminal", icon: icon(SquareTerminal), onSelect: onToggleTerminal }] : []),
       ...(onOpenMemory ? [{ label: "Memory", icon: icon(Brain), onSelect: onOpenMemory }] : []),
@@ -110,6 +116,7 @@ export function ThreadHeaderMenu({
         <Ellipsis size={16} aria-hidden />
       </IconButton>
       <Presence>{menu ? <Menu {...menu} label="Thread menu" items={buildItems()} onClose={() => setMenu(null)} /> : null}</Presence>
+      {session ? <SessionPlanDialog key={thread.id} threadId={thread.id} bots={bots} onClose={() => setSession(false)} /> : null}
       {renaming ? <RenameThreadDialog thread={thread} onClose={() => setRenaming(false)} /> : null}
       {deleting ? (
         <ConfirmDialog
@@ -124,4 +131,15 @@ export function ThreadHeaderMenu({
       ) : null}
     </div>
   );
+}
+
+/** Sits beside Layout on wide screens. The menu entry remains available at every width. */
+export function SessionButton({ threadId, bots }: { threadId: string; bots?: readonly DelegatedBotSummary[] }) {
+  const [open, setOpen] = useState(false);
+  return <>
+    <IconButton label="Session" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+      <ListChecks size={16} aria-hidden />
+    </IconButton>
+    {open && <SessionPlanDialog key={threadId} threadId={threadId} bots={bots} onClose={() => setOpen(false)} />}
+  </>;
 }

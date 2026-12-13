@@ -1,0 +1,36 @@
+.dialog.session-plan { width: min(540px, calc(100vw - 24px)); }
+.session-plan .dialog-body { color: var(--color-text); }
+.session-plan .dialog-body > * { flex: none; min-width: 0; }
+.session-plan .sp-stack, .session-plan .sp-pair > div {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0;
+  border: 0;
+  margin: 0;
+  min-width: 0;
+}
+.session-plan .sp-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.session-plan .sp-step { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.session-plan .sp-source { white-space: pre-wrap; overflow-wrap: anywhere; }
+.session-plan .sp-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.session-plan .sp-pair > div { padding: 12px; border: 1px solid var(--color-borderStrong); border-radius: var(--radius-9); }
+.session-plan .sp-pair ol { padding-inline-start: 18px; }
+.session-plan .sp-note { font-size: var(--text-nav); color: var(--color-muted); }
+.session-plan .sp-line select, .session-plan .sp-step input[type=text], .session-plan textarea { min-width: 0; max-width: 100%; }
+.session-plan textarea { resize: vertical; width: 100%; }
+.session-plan .btn { white-space: normal; height: auto; min-height: 30px; }
+.session-plan .sp-progress { width: 100%; height: 5px; accent-color: var(--color-text); }
+@media (max-width: 640px) {
+  .session-plan .sp-pair { grid-template-columns: minmax(0, 1fr); }
+  .session-plan .dialog-foot .btn, .session-plan .dialog-body .btn { min-height: 44px; }
+  .session-plan .dialog-head, .session-plan .dialog-body, .session-plan .dialog-foot { padding-inline: 14px; }
+}
+.session-plan .dialog-body { overflow-wrap: anywhere; }
+.session-plan .sp-summary { display: grid; gap: 6px; border-bottom: 1px solid var(--color-border); padding-bottom: 12px; }
+.session-plan summary { cursor: pointer; padding-block: 4px; }
+.session-plan .sp-summary ul { padding-inline-start: 18px; margin-block: 4px; }
+.session-plan .sp-step { padding-block: 3px; }
+.session-plan .sp-stack > *, .session-plan .sp-step > * { min-width: 0; max-width: 100%; }
+.session-plan :is(input, textarea, select) { box-sizing: border-box; }
+.session-plan .sp-source { max-height: 36vh; overflow-y: auto; }

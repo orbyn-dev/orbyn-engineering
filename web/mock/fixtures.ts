@@ -643,6 +643,52 @@ export function importedLog(): WireThreadEvent[] {
   ]);
 }
 
+export function invoiceWorkers() {
+  return [
+    { id: "dates", title: "Review date validation", result: "Reviewed date validation." },
+    { id: "fixture", title: "Review CSV fixture", result: "CSV fixture mismatch." },
+  ].map(({ id, title, result }) => {
+    const threadId = `t-invoice-${id}`;
+    const runId = `r-invoice-${id}`;
+    const thread = baseThread(threadId, "p-app", title, "claude", -100, {
+      lifecycle: { ...lifecycle(), parent_thread_id: "t-done", relation: "subagent" },
+      last_run_state: "completed",
+    });
+    const events = sequence(logOf(threadId, runId, -118, [
+      { type: "RUN_STARTED", threadId, runId },
+      ...user("request", title), ...assistant("review", result),
+      { type: "RUN_FINISHED", threadId, runId, outcome: { type: "success" } },
+    ]));
+    return { thread, events };
+  });
+}
+
+/** A pair of unsuccessful edits with separate event IDs. A finished turn need not mean a successful edit. */
+export function invoiceLog(): WireThreadEvent[] {
+  const edit = (id: string, reason: string): AgUiEvent[] => [
+    ...tool(id, "Edit", JSON.stringify({ file_path: "invoices.csv", old_string: "12/07", new_string: "2026-07-12" }), reason),
+    { type: "CUSTOM", name: "tool.outcome", value: { toolCallId: id, outcome: "failure" } },
+  ];
+  return sequence([
+    ...logOf("t-done", "r-done", -16388, [
+      { type: "RUN_STARTED", threadId: "t-done", runId: "r-done" },
+      ...user("request", "Check the invoice dates and verify the exported CSV."),
+      ...tool("read", "Read", '{"file_path":"invoices.csv"}', "invoice,date,total"), succeeded("read"),
+      ...tool("check", "Bash", '{"command":"npm test -- invoices"}', "Invoice export checks passed."), exited("check", 0),
+    ]),
+    ...logOf("t-done", "r-done", -132, [
+      { type: "CUSTOM", name: "skill.loaded", value: {
+        skill_id: "invoice-export", source: "library", digest: "7a".repeat(32),
+        library_revision: "a41c9e2c0ffee0123456789abcdef0123456789a",
+      } },
+      ...edit("date-1", "The selected date occurs twice."),
+      ...edit("date-2", "The export changed after the file was read."),
+      ...assistant("report", "Two edits failed. Review the invoice dates before changing the export."),
+      { type: "RUN_FINISHED", threadId: "t-done", runId: "r-done", outcome: { type: "success" } },
+    ]),
+  ]);
+}
+
 export function logs(): Record<string, WireThreadEvent[]> {
   const pending = pendingApprovals();
   const [ap1, ap2, ap3] = pending as [Approval, Approval, Approval];

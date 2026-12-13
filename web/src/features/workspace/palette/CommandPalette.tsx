@@ -1,4 +1,5 @@
-import { Activity, File, FolderPlus, GitPullRequest, Inbox, MessageSquare, RotateCcw, Search, Settings, ShieldCheck, SlidersHorizontal, Sparkles, SquarePen, SunMoon, TextSearch, TriangleAlert, Users } from "lucide-react";
+import { openProjectOverview } from "../overview/overviewState";
+import { Activity, LayoutDashboard, File, FolderPlus, GitPullRequest, Inbox, MessageSquare, RotateCcw, Search, Settings, ShieldCheck, SlidersHorizontal, Sparkles, SquarePen, SunMoon, TextSearch, TriangleAlert, Users } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { api, pullsApi } from "../api";
 import { compactAge } from "../../../lib/format";
@@ -29,6 +30,8 @@ interface Entry {
     | Route
     | "add-project"
     | "new-in"
+    | "project-overview"
+    | { overview: string }
     | "toggle-theme"
     | "restart-session"
     | "welcome-steps"
@@ -177,7 +180,8 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
   const [adding, setAdding] = useState(start === "add-project" || start === "add-project-url" || start === "add-project-new");
   const [subdialog, setSubdialog] = useState(false);
   const ref = useRef<HTMLDialogElement>(null);
-  const [newIn, setNewIn] = useState(false);
+  const [picker, setPicker] = useState<"new-in" | "project-overview" | null>(null);
+  const pickingProject = picker !== null;
   const projects = useVisibleProjects();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
@@ -194,11 +198,11 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
   }, []);
 
   const { found: fileFound, retry: retrySearch } = useCheckoutSearch(start, query);
-  const messages = useMessageSearch(query, !searchTitle[start] && !newIn);
+  const messages = useMessageSearch(query, !searchTitle[start] && !pickingProject);
   const accountOn = useAccountAvailable();
   const crewPreview = useConnection((state) => state.crewPreview);
   const welcome = useWelcomeProgress();
-  const { pulls, status: pullStatus, retry: retryPulls } = usePullSearch(query, !searchTitle[start] && !newIn);
+  const { pulls, status: pullStatus, retry: retryPulls } = usePullSearch(query, !searchTitle[start] && !pickingProject);
   const [book, setBook] = useState(() => loadFrecency());
   const entries = useMemo<Entry[]>(() => {
     if (searchTitle[start]) {
@@ -223,6 +227,7 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
       { key: "theme", group: "Actions", label: "Toggle theme", icon: <SunMoon size={16} aria-hidden />, route: "toggle-theme" },
       { key: "new", group: "Actions", label: "New thread", icon: <SquarePen size={16} aria-hidden />, route: { name: "new", projectId: null } },
       { key: "new-in", group: "Actions", label: "New thread in...", icon: <SquarePen size={16} aria-hidden />, route: "new-in" },
+      ...(projects?.length ? [{ key: "project-overview", group: "Actions", label: "Project overview", icon: <LayoutDashboard size={16} aria-hidden />, route: "project-overview" as const }] : []),
       { key: "welcome", group: "Actions", label: "Welcome", icon: <Sparkles size={16} aria-hidden />, route: { name: "welcome" } as Route },
       { key: "welcome-steps", group: "Actions", label: "Welcome steps", icon: <Sparkles size={16} aria-hidden />, route: "welcome-steps" },
       { key: "add", group: "Actions", label: "Add project", icon: <FolderPlus size={16} aria-hidden />, route: "add-project" },
@@ -307,12 +312,13 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
     const needle = query.trim().toLowerCase();
     const inProjects: Entry[] = (projects ?? []).map((project) => ({
       key: `in:${project.id}`,
-      group: "Projects",
+      group: picker === "project-overview" ? "Project overview" : "Projects",
       label: project.name,
+      meta: picker === "project-overview" ? project.path : undefined,
       icon: <ProjectBadge name={project.name} project={project} />,
-      route: { name: "new", projectId: project.id },
+      route: picker === "project-overview" ? { overview: project.id } : { name: "new", projectId: project.id },
     }));
-    const all = newIn ? inProjects : [...actions, ...recent];
+    const all = pickingProject ? inProjects : [...actions, ...recent];
     const words = needle.split(/\s+/).filter(Boolean);
     const found = (entry: Entry) => {
       const text = `${entry.label} ${entry.search ?? ""}`.toLowerCase();
@@ -326,7 +332,7 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
       icon: <TextSearch size={16} aria-hidden />,
       route: { message: hit.message_id, thread: hit.thread_id },
     }));
-    const inPulls: Entry[] = newIn
+    const inPulls: Entry[] = pickingProject
       ? []
       : pulls.map(({ project_id, pull }) => ({
           key: `pull:${project_id}:${pull.number}`,
@@ -340,7 +346,7 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
         }));
     const matching = needle ? [...all, ...inPulls].filter(found) : all;
     return [...rankEntries(matching, query, book, Date.now()).slice(0, 50), ...inMessages];
-  }, [threads, query, newIn, projects, allProjects, fileFound, start, messages, accountOn, crewPreview, pulls, book]);
+  }, [threads, query, picker, pickingProject, projects, allProjects, fileFound, start, messages, accountOn, crewPreview, pulls, book]);
 
   const choose = (entry: Entry | undefined) => {
     if (!entry) return;
@@ -390,8 +396,13 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
       navigate({ name: "thread", id: entry.route.thread });
       return;
     }
-    if (entry.route === "new-in") {
-      setNewIn(true);
+    if (typeof entry.route === "object" && "overview" in entry.route) {
+      onClose();
+      openProjectOverview(entry.route.overview);
+      return;
+    }
+    if (entry.route === "new-in" || entry.route === "project-overview") {
+      setPicker(entry.route);
       setQuery("");
       setActive(0);
       return;
@@ -450,7 +461,7 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
             setActive(0);
           }}
           onKeyDown={(event) => {
-            if (event.key === "Backspace" && newIn && query === "") setNewIn(false);
+            if (event.key === "Backspace" && pickingProject && query === "") setPicker(null);
             onKeyDown(event);
           }}
         />

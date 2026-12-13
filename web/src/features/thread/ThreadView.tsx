@@ -17,7 +17,7 @@ import { relativeTime } from "../../lib/format";
 import { runStateLabels } from "../../product/runs/stateLabels";
 import { useLingering, useSettledAfter } from "../../lib/lingering";
 import { usePanelMotion } from "../../product/panels/panelAnimations";
-import { panelOverlays, useLayoutWidth } from "../../lib/useLayout";
+import { isWide, panelOverlays, useLayoutWidth } from "../../lib/useLayout";
 import { useEscapeClose } from "../../ui/useEscapeClose";
 import { useSidebarDrawer } from "../../product/shell/sidebarDrawer";
 import { markReachable, markUnreachable, useConnectionKind } from "../../product/state/connection";
@@ -34,7 +34,7 @@ import { openAttentionTerminal, PanelHost, TaskGateBar, TerminalAttention, Termi
 import { threadRunState, useThreadBranch } from "../workspace";
 import { Composer } from "./composer/Composer";
 import { DetailsPanel } from "./details/DetailsPanel";
-import { ThreadHeaderMenu } from "./ThreadHeaderMenu";
+import { SessionButton, ThreadHeaderMenu } from "./ThreadHeaderMenu";
 import { ArchivedBanner, CompactingStep, useThreadChip } from "./ThreadStates";
 import { FamilyChip, FamilyLine, FamilyPanel } from "../family";
 import { IssueChip } from "../issues";
@@ -136,12 +136,14 @@ export function TopBar({
       ) : null}
       <GitActions thread={thread} />
       {branch ? <BranchShortcut thread={thread} /> : null}
+      {isWide(layout) && <SessionButton threadId={thread.id} bots={bots} />}
       <div className="layout-toggles" role="group" aria-label="Layout">
         {/* A plain button on the phone: the sheet replaces the whole thread, header included, so it is never shown pressed. */}
         <IconButton label="Show side panel" data-panel-toggle pressed={narrow ? undefined : panelShown} onClick={onTogglePanel}>
           <PanelRight size={16} aria-hidden />
         </IconButton>
         <ThreadHeaderMenu
+          bots={bots}
           thread={thread}
           onToggleDetails={onToggleDetails}
           onToggleTerminal={() => togglePanel("terminal")}

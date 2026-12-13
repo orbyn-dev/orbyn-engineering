@@ -1,0 +1,191 @@
+import { canSendPersonKey } from "../../api/personKey";
+import { Check, Circle } from "lucide-react";
+import { useRef, useState } from "react";
+import type { DelegatedBotSummary } from "../../generated/DelegatedBotSummary";
+import type { SessionPlan } from "../../generated/SessionPlan";
+import type { SessionPlanState } from "../../generated/SessionPlanState";
+import { toFailure, useAsync } from "../../lib/useAsync";
+import { Button } from "../../ui/controls";
+import { Dialog } from "../../ui/Dialog";
+import { readSessionPlan, updateSessionPlan } from "./api";
+import { SessionSummary } from "./SessionSummary";
+import { PlanImport } from "./PlanImport";
+import { PlanHandoff } from "./PlanHandoff";
+import { planTitle } from "./proposedPlan";
+import { PlanExport, SessionPlanComparison, SessionPlanHistory } from "./SessionPlanComparison";
+import { SessionPlanFields, validPlan } from "./SessionPlanFields";
+import "./sessionPlan.css";
+
+interface Props {
+  threadId: string;
+  proposal?: string;
+  bots?: readonly DelegatedBotSummary[];
+  onClose(): void;
+  onNavigate?(): void;
+}
+
+export function SessionPlanDialog({ threadId, proposal, bots, onClose, onNavigate }: Props) {
+  const read = useAsync(`session-plan:${threadId}`, (signal) => readSessionPlan(threadId, signal));
+  if (read.status !== "ready") {
+    return <Dialog title="Session plan" onClose={onClose}>
+      {read.status === "error"
+        ? <p role="alert">{read.error.message} <Button onClick={read.reload}>Retry</Button></p>
+        : <p role="status">Reading session plan…</p>}
+    </Dialog>;
+  }
+  return <PlanView key={threadId} threadId={threadId} initial={read.data} onNavigate={onNavigate} bots={bots} proposal={proposal} onClose={onClose} />;
+}
+
+function blankPlan(proposal = ""): SessionPlan {
+  return { id: "", title: planTitle(proposal) ?? "", markdown: proposal, constraints: "", steps: [] };
+}
+
+type View = "summary" | "edit" | "detach" | "history" | "conflict";
+
+function PlanView({ threadId, initial, proposal, bots, onClose, onNavigate = onClose }: Props & { initial: SessionPlanState }) {
+  const canWrite = canSendPersonKey();
+  const [current, setCurrent] = useState(initial);
+  const [view, setView] = useState<View>(canWrite && proposal && !initial.plan ? "edit" : "summary");
+  const [draft, setDraft] = useState(() => initial.plan ?? blankPlan(proposal));
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [attempt, setAttempt] = useState<SessionPlan | null>(null);
+  const writing = useRef(false);
+  const plan = current.plan;
+  const editing = view === "edit";
+  const detaching = view === "detach";
+  const title = view === "history" ? "Compare revisions" : view === "conflict" ? "Plan changed" :
+    detaching ? "Detach plan?" : editing ? plan ? "Revise plan" : "Attach plan" : "Session plan";
+  const show = (next: View) => {
+    setError("");
+    setNotice("");
+    setView(next);
+  };
+  const edit = () => {
+    setDraft(plan ?? blankPlan(proposal));
+    show("edit");
+  };
+  const save = async () => {
+    if (writing.current || !canWrite) return;
+    writing.current = true;
+    setBusy(true);
+    setError("");
+    const next = detaching ? null : draft;
+    try {
+      const saved = await updateSessionPlan(threadId, { expected_revision: current.revision, plan: next });
+      setCurrent(saved);
+      show("summary");
+      setNotice(saved.plan ? `Revision ${saved.revision} saved` : "Plan detached");
+    } catch (cause) {
+      const failure = toFailure(cause);
+      if (failure.status === 409 && failure.code === "session_plan_conflict") {
+        setAttempt(next);
+        show("conflict");
+      } else if (failure.code === "desktop_required" || failure.code === "person_required") {
+        setError("Open this session in the desktop app to change its plan. Nothing was saved.");
+      } else setError(failure.message);
+    } finally {
+      writing.current = false;
+      setBusy(false);
+    }
+  };
+  const close = () => {
+    if (view === "summary") onClose();
+    else if (view === "conflict") show(attempt ? "edit" : "detach");
+    else show("summary");
+  };
+  const footer = editing || detaching ? <>
+    <Button disabled={busy} data-dialog-focus={detaching || undefined} onClick={close}>Cancel</Button>
+    <Button tone={detaching ? "danger" : "primary"} busy={busy} disabled={editing && !validPlan(draft)} onClick={() => void save()}>
+      {detaching ? "Detach plan" : plan ? "Save revision" : "Use as session plan"}
+    </Button>
+  </> : undefined;
+  return <Dialog title={title} onClose={close} busy={busy} className="session-plan" footer={footer}>
+    {view === "summary" && <SessionSummary threadId={threadId} bots={bots} onClose={onNavigate} />}
+    {notice && <p role="status">{notice}</p>}
+    {view !== "history" && view !== "conflict" && <p className="sp-note">Current revision {current.revision}</p>}
+    {editing && <fieldset className="sp-stack" disabled={busy}>
+      <p className="sp-note">Future Solo turns in this thread use the saved plan as context. Saving starts no work.</p>
+      <PlanImport draft={draft} pinned={plan?.markdown} onChange={setDraft} />
+      <SessionPlanFields plan={draft} onChange={setDraft} />
+    </fieldset>}
+    {detaching && plan && <>
+      <strong>{plan.title}</strong>
+      <p>This removes the plan from this session. Previous revisions stay in history. Running work continues.</p>
+    </>}
+    {view === "summary" && <>
+      {plan ? <>
+        <strong>{plan.title}</strong>
+        {plan.steps.length > 0 && <Checklist plan={plan} />}
+        {canWrite && plan.steps.some((step) => !step.completed) && <PlanHandoff onNavigate={onNavigate} threadId={threadId} plan={plan} revision={current.revision} onLatest={setCurrent} />}
+        <details><summary>Read plan</summary>
+          <div className="sp-source">{plan.markdown}</div>
+          {plan.constraints && <div className="sp-source"><strong>Constraints</strong><br />{plan.constraints}</div>}
+        </details>
+        {proposal && current.revision === initial.revision &&
+          <p className="sp-note">This session already has a plan. Detach it before attaching another proposal.</p>}
+      </> : <p>No plan attached</p>}
+      {(current.revision > 1 || (canWrite && plan)) && <div className="sp-line">
+        {current.revision > 1 && <Button onClick={() => show("history")}>Compare revisions</Button>}
+        {canWrite && plan && <PlanExport key={current.revision} plan={plan} revision={current.revision} />}
+      </div>}
+      {canWrite ? <div className="sp-line">
+        {plan && <Button tone="quiet" onClick={() => show("detach")}>Detach plan</Button>}
+        <Button tone="primary" onClick={edit}>{plan ? "Revise plan" : "Attach plan"}</Button>
+      </div> : <p className="sp-note">Open this session in the desktop app to attach, revise or detach a plan.</p>}
+    </>}
+    {view === "history" && <>
+      <SessionPlanHistory threadId={threadId} current={current} onRestore={canWrite ? (snapshot, revision) => {
+        setDraft(snapshot);
+        show("edit");
+        setNotice(`Draft from revision ${revision}. Nothing has been saved.`);
+      } : undefined} />
+      <div><Button onClick={close}>Back to plan</Button></div>
+    </>}
+    {view === "conflict" && <Conflict threadId={threadId} attempt={attempt} revision={current.revision} onCancel={close}
+      onUseLatest={(latest) => {
+        setCurrent(latest);
+        show("summary");
+      }} />}
+    {error && <p role="alert" className="field-error">{error}</p>}
+  </Dialog>;
+}
+
+function Checklist({ plan }: { plan: SessionPlan }) {
+  const next = plan.steps.find((step) => !step.completed);
+  const complete = plan.steps.filter((step) => step.completed).length;
+  return <>
+    <div className="sp-line"><strong>Active plan</strong><span>{complete} of {plan.steps.length} complete</span></div>
+    <progress className="sp-progress" aria-label="Completed steps" value={complete} max={plan.steps.length} />
+    {next && <p className="sp-note">Next step · {next.title}</p>}
+    <details open={plan.steps.length <= 6}><summary>Checklist</summary>
+    {plan.steps.map((step) => {
+      const Icon = step.completed ? Check : Circle;
+      return <div key={step.id} className="sp-step"><Icon size={14} aria-label={step.completed ? "Complete" : "Open"} /><span>{step.title}</span></div>;
+    })}
+    </details>
+  </>;
+}
+
+/** A conflict can be compared or cancelled. Only explicitly choosing latest discards the draft. */
+function Conflict({ threadId, attempt, revision, onCancel, onUseLatest }: {
+  threadId: string; attempt: SessionPlan | null; revision: number; onCancel(): void; onUseLatest(latest: SessionPlanState): void;
+}) {
+  const read = useAsync(`plan-conflict:${threadId}:${revision}`, (signal) => readSessionPlan(threadId, signal));
+  const [compare, setCompare] = useState(false);
+  return <>
+    <p role="alert">The plan changed since revision {revision}. Nothing was saved.</p>
+    {read.status === "error" && <p>{read.error.message} <Button onClick={read.reload}>Retry</Button></p>}
+    {read.status === "loading" && <p role="status">Reading session plan…</p>}
+    {read.status === "ready" && <>
+      <p>Revision {read.data.revision} is available. Using it discards {attempt ? "your draft" : "the pending detach request"}.</p>
+      {compare ? <SessionPlanComparison left={attempt} right={read.data.plan} leftLabel={attempt ? "Your draft" : "Detach request"} rightLabel={`Revision ${read.data.revision}`} />
+        : <div><Button onClick={() => setCompare(true)}>Compare revisions</Button></div>}
+    </>}
+    <div className="sp-line">
+      <Button onClick={onCancel}>Cancel</Button>
+      {read.status === "ready" && <Button tone="primary" onClick={() => onUseLatest(read.data)}>Use latest revision</Button>}
+    </div>
+  </>;
+}

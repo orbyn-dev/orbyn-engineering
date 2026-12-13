@@ -1,7 +1,9 @@
 // The Start a crew dialog (frames block-ask-crew and block-start-crew): one failed command block becomes the person's
 // goal and brief. Nothing starts until Start crew is pressed, evidence is ids only, and the service reads and redacts
 // the block itself. The success toast's link opens the new task on the Taskboard.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { CrewPlanStepRef } from "../../../generated/CrewPlanStepRef";
+import { toFailure } from "../../../lib/useAsync";
 import { X } from "lucide-react";
 import { navigate } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
@@ -21,16 +23,25 @@ import {
 } from "./model";
 import "./brief.css";
 
-/** The one start dialog: fields prefilled from the block, removable evidence, and the failure line. */
-export function StartCrewDialog({ project, block, onClose }: {
-  project: CrewBriefProject;
-  block: CrewBriefBlock;
-  onClose(): void;
-}) {
+interface PlanHandoff {
+  reference: CrewPlanStepRef;
+  title: string;
+  constraints: string;
+  conflict: ReactNode;
+  onCreated(task: { taskId: string; state: "assigned" | "running" | "failed" }): void;
+}
+
+type StartProps = { project: CrewBriefProject; onClose(): void } & (
+  | { block: CrewBriefBlock; handoff?: never }
+  | { block?: never; handoff: PlanHandoff }
+);
+
+export function StartCrewDialog({ project, block, handoff, onClose }: StartProps) {
   const pushToast = useUi((state) => state.pushToast);
-  const [goal, setGoal] = useState(() => goalFor(block));
-  const [brief, setBrief] = useState(() => briefFor(block, project.name));
-  const [attach, setAttach] = useState(true);
+  const [goal, setGoal] = useState(() => block ? goalFor(block) : "Complete the selected session plan step");
+  const [brief, setBrief] = useState(() => block ? briefFor(block, project.name) : "Work on the selected step within the plan constraints. Report what you verified.");
+  const [attach, setAttach] = useState(Boolean(block));
+  const [stale, setStale] = useState(false);
   const [busy, setBusy] = useState(false);
   const [tooSoon, setTooSoon] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -52,7 +63,7 @@ export function StartCrewDialog({ project, block, onClose }: {
   };
 
   const submit = async () => {
-    if (running.current || tooSoon || empty) return;
+    if (running.current || tooSoon || stale || empty) return;
     running.current = true;
     setBusy(true);
     setError(null);
@@ -61,7 +72,8 @@ export function StartCrewDialog({ project, block, onClose }: {
         project: project.id,
         goal: goal.trim(),
         brief: brief.trim(),
-        evidence: attach
+        planStep: handoff?.reference,
+        evidence: block && attach
           ? { kind: "terminal_block", thread: block.thread, terminal: block.terminal, block: block.block }
           : null,
         profile: null,
@@ -69,6 +81,11 @@ export function StartCrewDialog({ project, block, onClose }: {
         ackGrants: [],
       }));
       onClose();
+      if (handoff) {
+        handoff.onCreated({ taskId: answer.task_id, state: answer.card?.could_not_start ? "failed" :
+          answer.card?.state === "running" ? "running" : "assigned" });
+        return;
+      }
       pushToast(
         "Crew started.",
         "done",
@@ -76,6 +93,15 @@ export function StartCrewDialog({ project, block, onClose }: {
         { durationMs: 12_000 },
       );
     } catch (failure) {
+      const issue = toFailure(failure);
+      if (handoff && issue.status === 409 && issue.code === "session_plan_conflict") {
+        setStale(true);
+        return;
+      }
+      if (handoff && issue.code === "not_found") {
+        setError("This session plan is no longer available in this project.");
+        return;
+      }
       const mapped = failureOf(failure);
       if (mapped.tooSoon) armGap();
       setError(mapped.message);
@@ -93,12 +119,18 @@ export function StartCrewDialog({ project, block, onClose }: {
       footer={
         <>
           <Button onClick={onClose} disabled={busy}>Cancel</Button>
-          <Button tone="primary" busy={busy} disabled={busy || tooSoon || empty} onClick={() => void submit()}>
+          <Button tone="primary" busy={busy} disabled={busy || tooSoon || stale || empty} onClick={() => void submit()}>
             Start crew
           </Button>
         </>
       }
     >
+      {handoff && <>
+        <p><strong>{project.name}</strong> · Revision {handoff.reference.revision}</p>
+        <p className="field-hint">Crew receives the goal and brief below. Only this step and its constraints go to the first worker. The checklist stays unchanged.</p>
+        <div className="start-crew-step"><strong>Step</strong>{handoff.title}</div>
+        <div className="start-crew-step"><strong>Constraints</strong>{handoff.constraints || "None"}</div>
+      </>}
       <Field label="Goal">
         {(field) => (
           <input
@@ -126,7 +158,7 @@ export function StartCrewDialog({ project, block, onClose }: {
           />
         )}
       </Field>
-      {attach ? (
+      {block && attach ? (
         <div className="start-crew-evidence">
           <Pill tone="neutral">{evidenceLine(block)}</Pill>
           <IconButton
@@ -138,7 +170,8 @@ export function StartCrewDialog({ project, block, onClose }: {
           </IconButton>
         </div>
       ) : null}
-      <p className="field-hint">Secrets are hidden before this is sent.</p>
+      {block && <p className="field-hint">Secrets are hidden before this is sent.</p>}
+      {stale && handoff?.conflict}
       <p className="start-crew-note">
         <Pill tone="accent">Preview</Pill>
         Workers run as you, with your machine's permissions.

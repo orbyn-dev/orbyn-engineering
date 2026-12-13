@@ -65,6 +65,7 @@ import { createNeedsYouMock } from "./needsyou.ts";
 import { createExplorerMock } from "./explorer.ts";
 import { createSecretsMock } from "./secrets.ts";
 import { createFoldersMock } from "./folders.ts";
+import { createSessionPlansMock, seedInvoicePlan } from "./sessionPlans.ts";
 import { createQuestionsMock } from "./questions.ts";
 import { createTerminalsMock } from "./terminals.ts";
 import * as fixtures from "./fixtures.ts";
@@ -135,6 +136,8 @@ export type Scenario =
   | "pulls-ready"
   | "pulls-resume"
   | "issue-triage"
+  | "invoice-session"
+  | "invoice-plan"
   | "pulls-unreachable"
   /** The Usage page's Limits tab: Claude Code reads Not reported, Codex reports its windows, and the other providers have no route. */
   | "limits"
@@ -315,6 +318,7 @@ export function createMockApi(options: MockOptions = {}) {
   const flowStateMock = createFlowMock((sc, id) => boardCardState(sc, id));
   const terminalsMock = createTerminalsMock();
   const questionsMock = createQuestionsMock();
+  const sessionPlans = createSessionPlansMock();
   const foldersMock = createFoldersMock();
   /** What a test changes in the service's `/api/info` answer (the build channel, the version). */
   let infoPatch: Partial<ServerInfo> = {};
@@ -352,6 +356,7 @@ export function createMockApi(options: MockOptions = {}) {
   };
 
   function reset(next: Scenario = "default") {
+    sessionPlans.clear();
     for (const timer of timers) clearTimeout(timer);
     timers.clear();
     scenario = next;
@@ -423,6 +428,21 @@ export function createMockApi(options: MockOptions = {}) {
         ]
       : [];
     logs = blank ? {} : fixtures.logs();
+    if (next === "invoice-session" || next === "invoice-plan" || next === "crew-invoice") {
+      logs["t-done"] = fixtures.invoiceLog();
+      threads = threads.map((thread) => thread.id === "t-done"
+        ? { ...thread, title: "Check invoice dates", created_at: fixtures.iso(-16400), updated_at: fixtures.iso(-90) } : thread);
+      if (next === "invoice-plan") seedInvoicePlan(sessionPlans);
+      if (next === "crew-invoice") {
+        for (const { thread, events } of fixtures.invoiceWorkers()) {
+          threads.push(thread);
+          logs[thread.id] = events;
+        }
+        crewChannelMock.seedInvoice(threads.filter((thread) => thread.project_id === "p-app").map((thread) => thread.id));
+        failures.push({ path: "/api/crew/threads/t-approval/bots", remaining: 1, status: 503,
+          code: "unavailable", message: "Could not load this session.", method: "GET" });
+      }
+    }
     if (next === "transcript-imported") logs["t-imported"] = fixtures.importedLog();
     if (next === "reference") {
       const state = fixtures.referenceState(Date.now());
@@ -862,6 +882,14 @@ export function createMockApi(options: MockOptions = {}) {
     if (method === "GET" && path === "/api/devices/tools") {
       return { status: 200, body: deviceToolsMock.list() };
     }
+    if (method === "GET" && seg[1] === "threads" && seg[3] === "runs" && seg[5] === "gate" && seg.length === 6) {
+      if (scenario !== "crew-invoice") return err(404, "not_found", "No gate.");
+      const matched = seg[2] === "t-invoice-fixture" && seg[4] === "r-invoice-fixture";
+      const commit = "a41c9e2c0ffee0123456789abcdef0123456789a";
+      return { status: 200, body: matched
+        ? { status: "blocked", task_id: "task-invoice", reviewed_commit: commit, current_commit: commit }
+        : { status: "unknown", task_id: null, reviewed_commit: null, current_commit: null } };
+    }
     if (method === "GET" && path === "/api/gate/history") {
       return {
         status: 200,
@@ -881,6 +909,15 @@ export function createMockApi(options: MockOptions = {}) {
       }
     }
 
+    if (method === "GET" && seg[1] === "projects" && seg[3] === "session-plans" && seg.length === 4) {
+      const project = projects.find((entry) => entry.id === seg[2]);
+      return project ? { status: 200, body: sessionPlans.summaries(threads, project.id) } : err(404, "not_found", "Project not found.");
+    }
+    if (seg[1] === "threads" && seg[3] === "session-plan") {
+      const thread = threads.find((entry) => entry.id === seg[2]);
+      if (!thread) return err(404, "not_found", "Thread not found.");
+      return sessionPlans.handle(thread.id, method, seg.slice(4), body);
+    }
     const explored = explorerRoute(method, seg, query);
     if (explored) return explored;
     const terminal = terminalsMock.handle(method, seg, body);

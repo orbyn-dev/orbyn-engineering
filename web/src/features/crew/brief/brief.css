@@ -24,3 +24,9 @@
   color: var(--color-muted);
   font-size: var(--text-small);
 }
+.start-crew-step {
+  display: grid;
+  gap: 4px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

@@ -113,7 +113,45 @@ const engineThread = { title: TRANSCRIPT_TITLE, engine: "codex", model: "opus", 
 /** A transcript over the cap, so the page refuses it before sending; 3.4 MiB as the frame shows. */
 const TOO_LARGE = "x".repeat(Math.ceil(3.4 * 1024 * 1024));
 
+const sessionFrame = (steps = [], scenario = "invoice-plan") => ({
+  route: "#/threads/t-done", scenario, steps: [click("button", "Session", { exact: true }), ...steps],
+});
+const invoiceActivity = (steps = []) => ({
+  route: "#/threads/t-done", scenario: "invoice-plan", steps: [...openTabs(["Activity"]), ...steps],
+});
+
 export const FRAMES = {
+  "eng2-skill-loaded": invoiceActivity([
+    { do: "fill", label: "Search activity", value: "invoice-export" },
+    // From search, follow the selected radio and Clear filter to the receipt's native summary.
+    ...["Tab", "Tab", "Tab", "Enter"].map((key) => ({ do: "press", key })),
+  ]),
+  "eng2-run-gate": { route: "#/threads/t-invoice-fixture", scenario: "crew-invoice",
+    steps: [click("button", "Open gate", { exact: true })] },
+  "eng2-activity": invoiceActivity(),
+  "eng2-activity-failure": invoiceActivity([click("radio", "Failures", { exact: true })]),
+  "eng2-session": sessionFrame([], "invoice-session"),
+  "eng2-session-narrow": { ...sessionFrame(), width: 375, steps: [click("button", "Thread menu", { exact: true }), click("menuitem", "Session", { exact: true })] },
+  "eng2-plan-attach": sessionFrame([
+    click("button", "Attach plan", { exact: true }),
+    { do: "fill", label: "Title", exact: true, value: "Improve invoice exports" },
+    { do: "fill", label: "Markdown", exact: true, value: "Check invoice dates and verify the exported CSV." },
+    { do: "fill", label: "Constraints", exact: true, value: "Keep the current CSV column order." },
+    click("button", "Add step", { exact: true }),
+    { do: "fill", label: "Step 1", exact: true, value: "Check invoice dates" },
+  ], "invoice-session"),
+  "eng2-plan-active": sessionFrame(),
+  "eng2-plan-revise": sessionFrame([click("button", "Revise plan", { exact: true })]),
+  "eng2-plan-detach": sessionFrame([click("button", "Detach plan", { exact: true })]),
+  "eng2-plan-compare": sessionFrame([click("button", "Compare revisions", { exact: true })]),
+  "eng2-project-overview": { route: "#/threads/t-done", scenario: "invoice-plan", steps: [
+    { do: "contextmenu", selector: ".folder-toggle", text: "orbyn-engineering-app" },
+    click("menuitem", "Project overview", { exact: true }),
+  ] },
+  "eng2-run-diagram": { route: "#/crew/activity?project=p-app", scenario: "crew-invoice",
+    steps: [click("button", "Diagram this run", { exact: true })] },
+  "eng2-crew-activity": { route: "#/crew/activity?project=p-app", scenario: "crew-invoice",
+    pre: [{ route: "**/api/crew/threads/t-approval/bots", status: 503 }] },
   // Representative offline case from the cross-surface recovery matrix.
   "eng2-states": { route: "#/pulls", scenario: "pulls", steps: [{ do: "offline" }] },
   "eng2-pr-list": { route: "#/pulls", scenario: "pulls-resume", steps: [click("button", "View failed check", { exact: true })] },

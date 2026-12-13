@@ -3,7 +3,20 @@
 import { request } from "../../api/client";
 import type { LocalServer, ProjectFileView, QuestionRequest, ScheduledTask, TerminalInfo } from "../../api/types";
 
+import type { SessionPlanState } from "../../generated/SessionPlanState";
+import type { UpdateSessionPlan } from "../../generated/UpdateSessionPlan";
+
 const q = encodeURIComponent;
+const sessionPlanPath = (id: string) => `/api/threads/${q(id)}/session-plan`;
+
+export const readSessionPlan = (id: string, signal?: AbortSignal) =>
+  request<SessionPlanState>("GET", sessionPlanPath(id), undefined, signal);
+
+export const readPlanHistory = (id: string, signal?: AbortSignal) =>
+  request<SessionPlanState[]>("GET", `${sessionPlanPath(id)}/history`, undefined, signal);
+
+export const updateSessionPlan = (id: string, body: UpdateSessionPlan) =>
+  request<SessionPlanState>("POST", sessionPlanPath(id), body);
 
 export function listScheduledTasks(signal?: AbortSignal) {
   return request<ScheduledTask[]>("GET", "/api/tasks", undefined, signal);

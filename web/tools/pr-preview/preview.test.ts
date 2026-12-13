@@ -78,6 +78,28 @@ describe("the catalog", () => {
     expect(Object.keys(catalog).length).toBeGreaterThan(20);
   });
 
+  it("opens invoice previews using the app’s real controls", () => {
+    for (const [id, name] of [
+      ["attach", "Attach plan"], ["revise", "Revise plan"],
+      ["detach", "Detach plan"], ["compare", "Compare revisions"],
+    ]) {
+      const frame = catalog[`eng2-plan-${id}`]!;
+      expect(frame.steps?.[0]).toMatchObject({ do: "click", role: "button", name: "Session" });
+      expect(frame.steps?.[1]).toMatchObject({ do: "click", role: "button", name });
+      expect(frame.scenario).toBe(id === "attach" ? "invoice-session" : "invoice-plan");
+    }
+    expect(catalog["eng2-session"]?.scenario).toBe("invoice-session");
+    expect(catalog["eng2-session-narrow"]).toMatchObject({
+      width: 375, scenario: "invoice-plan",
+      steps: [{ role: "button", name: "Thread menu" }, { role: "menuitem", name: "Session" }],
+    });
+    expect(catalog["eng2-activity-failure"]?.steps?.slice(0, -1)).toEqual(catalog["eng2-activity"]?.steps);
+    expect(catalog["eng2-activity-failure"]?.steps?.at(-1)).toMatchObject({ role: "radio", name: "Failures" });
+    expect(catalog["eng2-project-overview"]?.steps?.at(-1)).toMatchObject({ role: "menuitem", name: "Project overview" });
+    expect(catalog["eng2-crew-activity"]).toMatchObject({ route: "#/crew/activity?project=p-app", scenario: "crew-invoice" });
+    expect(catalog["eng2-run-diagram"]?.steps?.[0]).toMatchObject({ role: "button", name: "Diagram this run" });
+  });
+
   it("resizes the same edited thread inside a desktop window for each panel width", () => {
     for (const width of [320, 380, 520, 720]) {
       const frame = catalog[`panel-workflow-${width}`];

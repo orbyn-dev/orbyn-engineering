@@ -25,6 +25,10 @@ describe("which requests carry the person key", () => {
     expect(sendsPersonKey("POST", "/api/projects/p/worktrees/w/file-actions")).toBe(true);
     expect(sendsPersonKey("post", "/api/approvals/a1/decide?x=1")).toBe(true);
     expect(sendsPersonKey("POST", "/api/threads/t1/console")).toBe(true);
+    expect(sendsPersonKey("POST", "/api/threads/t1/session-plan")).toBe(true);
+    expect(sendsPersonKey("GET", "/api/threads/t1/session-plan")).toBe(false);
+    expect(sendsPersonKey("GET", "/api/threads/t1/session-plan/history")).toBe(false);
+    expect(sendsPersonKey("GET", "/api/projects/p1/session-plans")).toBe(false);
     expect(sendsPersonKey("POST", "/api/threads/t1/background-tasks/bg1/stop")).toBe(true);
     expect(sendsPersonKey("GET", "/api/threads/t1/background-tasks/bg1/stop")).toBe(false);
     expect(sendsPersonKey("PATCH", "/api/threads/t1")).toBe(true);
