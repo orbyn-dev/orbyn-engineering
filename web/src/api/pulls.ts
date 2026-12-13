@@ -85,8 +85,9 @@ export const pullsApi = {
     request<PullCheckLog>("GET", withQuery(`${base(projectId, number)}/checks/log`, repoId, `check=${q(check)}`), undefined, signal),
   timeline: (projectId: string, number: number, signal?: AbortSignal, repoId?: string) =>
     request<PullTimelineEvent[]>("GET", withQuery(`${base(projectId, number)}/timeline`, repoId), undefined, signal),
-  files: (projectId: string, number: number, signal?: AbortSignal, repoId?: string, force = false) =>
-    request<PullFile[]>("GET", withQuery(`${base(projectId, number)}/files`, repoId, ...(force ? ["refresh=1"] : [])), undefined, signal),
+  files: (projectId: string, number: number, signal?: AbortSignal, repoId?: string, force = false, expectedHead?: string) =>
+    request<PullFile[]>("GET", withQuery(`${base(projectId, number)}/files`, repoId,
+      ...(force ? ["refresh=1"] : []), ...(expectedHead ? [`expected_head=${q(expectedHead)}`] : [])), undefined, signal),
   /** The files by change kind, with the lines added and deleted. */
   breakdown: (projectId: string, number: number, signal?: AbortSignal, repoId?: string) =>
     request<PullChangeBreakdown>("GET", withQuery(`${base(projectId, number)}/breakdown`, repoId), undefined, signal),
@@ -140,8 +141,8 @@ export const pullsApi = {
     request<AskedAboutStop>("POST", withQuery(`${base(projectId, number)}/guide/ask`, repoId), { engine, stop }),
   checkout: (projectId: string, number: number, worktree: boolean, repoId?: string) =>
     request<PullCheckout>("POST", withQuery(`${base(projectId, number)}/checkout`, repoId), { worktree }),
-  setViewed: (projectId: string, number: number, paths: string[], viewed: boolean, repoId?: string) =>
-    request<void>("POST", withQuery(`${base(projectId, number)}/viewed`, repoId), { paths, viewed }),
+  setViewed: (projectId: string, number: number, paths: string[], viewed: boolean, repoId?: string, scope?: { expected_head: string; viewed_scope: string }) =>
+    request<void>("POST", withQuery(`${base(projectId, number)}/viewed`, repoId), { paths, viewed, ...scope }),
   reviewerCandidates: (projectId: string, signal?: AbortSignal, repoId?: string) =>
     request<PullCandidate[]>("GET", withQuery(`/api/projects/${q(projectId)}/pulls/reviewers`, repoId), undefined, signal),
   labelCandidates: (projectId: string, signal?: AbortSignal, repoId?: string) =>
@@ -221,7 +222,7 @@ export const pullsIn = (repoId?: string, expectedHead?: string): typeof pullsApi
     checks: (project, number, signal, _repo, ...options) => a.checks(project, number, signal, repoId, ...options),
     checkLog: (project, number, check, signal) => a.checkLog(project, number, check, signal, repoId),
     timeline: (project, number, signal) => a.timeline(project, number, signal, repoId),
-    files: (project, number, signal, _repo, force) => a.files(project, number, signal, repoId, force),
+    files: (project, number, signal, _repo, force, ...options) => a.files(project, number, signal, repoId, force, ...options),
     breakdown: (project, number, signal) => a.breakdown(project, number, signal, repoId),
     linkedThreads: (project, number, signal) => a.linkedThreads(project, number, signal, repoId),
     revisions: (project, number, signal) => a.revisions(project, number, signal, repoId),
@@ -240,7 +241,7 @@ export const pullsIn = (repoId?: string, expectedHead?: string): typeof pullsApi
     writeGuide: (project, number, engine) => a.writeGuide(project, number, engine, repoId),
     askAboutStop: (project, number, engine, stop) => a.askAboutStop(project, number, engine, stop, repoId),
     checkout: (project, number, worktree) => a.checkout(project, number, worktree, repoId),
-    setViewed: (project, number, paths, viewed) => a.setViewed(project, number, paths, viewed, repoId),
+    setViewed: (project, number, paths, viewed, _repo, ...options) => a.setViewed(project, number, paths, viewed, repoId, ...options),
     reviewerCandidates: (project, signal) => a.reviewerCandidates(project, signal, repoId),
     labelCandidates: (project, signal) => a.labelCandidates(project, signal, repoId),
     setReviewers: (project, number, add, remove) => a.setReviewers(project, number, add, remove, repoId),

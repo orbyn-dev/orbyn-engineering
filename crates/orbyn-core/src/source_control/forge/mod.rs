@@ -21,6 +21,7 @@ pub(crate) mod publish;
 mod pulls;
 mod review;
 mod status;
+pub(crate) mod viewed;
 
 use std::path::Path;
 

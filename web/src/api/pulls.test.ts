@@ -223,3 +223,24 @@ it("binds forced and subsequent checks to the displayed head without changing le
     "/api/projects/p/pulls/7/checks?repo_id=second%20repo",
   ]);
 });
+
+it("pins file reads and viewed writes in the selected repo and preserves legacy writes", async () => {
+  const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => new Response("[]", { status: 200 }));
+  vi.stubGlobal("fetch", fetchMock);
+  const repo = pullsIn("second repo");
+  await repo.files("p", 7, undefined, undefined, true, "seen");
+  await repo.files("p", 7, undefined, undefined, false, "seen");
+  const scope = { expected_head: "seen", viewed_scope: "opaque" };
+  await repo.setViewed("p", 7, ["a.ts"], true, undefined, scope);
+  await pullsApi.setViewed("p", 7, ["a.ts"], false);
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+    "/api/projects/p/pulls/7/files?refresh=1&expected_head=seen&repo_id=second%20repo",
+    "/api/projects/p/pulls/7/files?expected_head=seen&repo_id=second%20repo",
+    "/api/projects/p/pulls/7/viewed?repo_id=second%20repo",
+    "/api/projects/p/pulls/7/viewed",
+  ]);
+  expect(fetchMock.mock.calls.slice(2).map(([, init]) => JSON.parse(init.body as string))).toEqual([
+    { paths: ["a.ts"], viewed: true, ...scope },
+    { paths: ["a.ts"], viewed: false },
+  ]);
+});
