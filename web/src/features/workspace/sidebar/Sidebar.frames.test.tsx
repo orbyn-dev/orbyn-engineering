@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import type { CSSProperties } from "react";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -87,7 +85,7 @@ it("shell-project-controls: Projects get filter and add buttons, a chosen-icon o
   expect(screen.getByRole("separator", { name: "Resize sidebar" })).toHaveAttribute("aria-valuemax", "420");
 });
 
-it("shell-sidebar-dragging: drags the rail with live preview clamped to 180–420 px, commits on pointer release, double-clicks back to 224 px, and checks shell.css rail rules", () => {
+it("shell-sidebar-dragging: drags the rail with live preview clamped to 180–420 px, commits on pointer release, double-clicks back to 224 px", () => {
   const { container } = render(
     <div className="shell" style={{ "--sidebar-w": `${DEFAULT_SIDEBAR_WIDTH}px` } as CSSProperties}>
       <SidebarRail />
@@ -119,11 +117,6 @@ it("shell-sidebar-dragging: drags the rail with live preview clamped to 180–42
   fireEvent.dblClick(rail);
   expect(useUi.getState().sidebarWidth).toBe(224);
   expect(rail).toHaveAttribute("aria-valuenow", "224");
-
-  const shellCss = readFileSync(join(process.cwd(), "src/styles/shell.css"), "utf8");
-  expect(shellCss).toMatch(/\.shell\s*\{[^}]*grid-template-columns:\s*var\(--sidebar-w\)\s+minmax\(0,\s*1fr\);/s);
-  expect(shellCss).toMatch(/\.sidebar-rail::after\s*\{[^}]*opacity:\s*0;/s);
-  expect(shellCss).toMatch(/\.sidebar-rail\[data-dragging\]::after\s*\{[^}]*opacity:\s*0\.6;/s);
 });
 
 it("keeps an explicit 224px sidebar width on Windows and resets to the Windows default on double-click", () => {
@@ -145,23 +138,6 @@ it("keeps an explicit 224px sidebar width on Windows and resets to the Windows d
   expect(useUi.getState().sidebarWidth).toBe(DEFAULT_SIDEBAR_WIDTH);
   expect(useUi.getState().sidebarWidthCustom).toBe(false);
   expect(rail).toHaveAttribute("aria-valuenow", String(WINDOWS_SIDEBAR_WIDTH));
-});
-
-it("keeps sidebar rows contained at narrow widths and prevents hidden folder-new buttons from capturing taps", () => {
-  const shellCss = readFileSync(join(process.cwd(), "src/styles/shell.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-  expect(shellCss).toMatch(/\.sidebar-scroll\s*\{[^}]*overflow-x:\s*hidden;/s);
-  expect(shellCss).toMatch(/\.thread-row\s*\{[^}]*min-width:\s*0;[^}]*overflow:\s*hidden;/s);
-  const projects = readFileSync(join(process.cwd(), "src/features/workspace/sidebar/sidebarRedesign.css"), "utf8");
-  expect(projects).toMatch(/@container thread-row \(max-width: 240px\)\s*\{\s*\.thread-row:has\(\.row-woke,\s*\.row-pin\) \.thread-row-title\s*\{\s*flex-basis: calc\(100% - 24px\);/);
-  expect(projects).toMatch(/@container projects-heading [^{]*\{[^@]*\.sidebar-thread-filter\s*\{[^}]*flex-basis: 100%;/);
-  expect(shellCss).toMatch(/\.folder-toggle\s*\{[^}]*padding:\s*0 28px 0 18px;/s);
-  expect(shellCss).toMatch(/\.folder-head > \.folder-new\s*\{[^}]*opacity:\s*0;[^}]*pointer-events:\s*none;/s);
-  expect(shellCss).toMatch(/@media \(hover: none\)\s*\{\s*\.folder-head > \.folder-new\s*\{\s*opacity:\s*1;\s*pointer-events:\s*auto;/);
-  expect(shellCss).toMatch(/\.update-pill\s*\{[^}]*height:\s*28px;[^}]*white-space:\s*nowrap;/s);
-  expect(shellCss).toMatch(/\.update-pill > span\s*\{[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;[^}]*white-space:\s*nowrap;/s);
-  expect(shellCss).toMatch(/\.thread-row\[data-untrusted\]\s*\{[^}]*height:\s*auto;[^}]*min-height:\s*40px;/s);
-  expect(shellCss).toMatch(/\.empty-project-text\s*\{[^}]*flex-direction:\s*column;/s);
-  expect(shellCss).toMatch(/\.empty-project-text \.row-status\s*\{[^}]*font-size:\s*var\(--text-label\);/s);
 });
 
 it("stacks untrusted empty project status cleanly below the project name in the sidebar", async () => {

@@ -114,6 +114,40 @@ test("a narrow sidebar row hides the project chip and keeps one line", async ({ 
   expect(Math.max(...heights)).toBeLessThanOrEqual(36);
 });
 
+test.describe("a narrow touch sidebar", () => {
+  test.use({ hasTouch: true, viewport: { width: 1280, height: 900 } });
+
+  test("keeps project controls tappable and the trust warning below its name", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ sidebarWidth: 180 })));
+    await page.goto("/__mock/scenario/default?to=/%23/threads/t-done");
+    const sidebar = page.locator(".sidebar");
+    await expect(sidebar).toHaveCSS("width", "180px");
+    const add = sidebar.getByRole("button", { name: "Add project", exact: true });
+    await add.tap({ trial: true });
+    const filter = sidebar.getByRole("tablist", { name: "Thread filter" });
+    expect((await filter.boundingBox())!.y).toBeGreaterThan((await add.boundingBox())!.y);
+    const plus = sidebar.locator(".folder-new").first();
+    await expect(plus).toHaveCSS("opacity", "1");
+    await plus.tap({ trial: true });
+    const trust = sidebar.getByRole("link", { name: /^Review trust for vendor-sdk/ });
+    const title = await trust.locator(".thread-row-title").boundingBox();
+    const warning = await trust.getByText("Not trusted").boundingBox();
+    expect(warning!.y).toBeGreaterThanOrEqual(title!.y + title!.height);
+    const row = sidebar.locator('[data-thread-item="t-done"]');
+    await row.locator(".thread-row-title").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Pin thread", exact: true }).click();
+    const pin = row.getByRole("button", { name: "Unpin thread" });
+    await pin.tap({ trial: true });
+    const pinnedTitle = await row.locator(".thread-row-title").boundingBox();
+    expect((await pin.boundingBox())!.y).toBeGreaterThanOrEqual(pinnedTitle!.y + pinnedTitle!.height);
+    const scroll = sidebar.locator(".sidebar-scroll");
+    expect(await scroll.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    const updates = sidebar.getByRole("button", { name: /^Updates available/ });
+    await expect(updates).toHaveCSS("height", "28px");
+    expect(await updates.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  });
+});
+
 /** A hovered project row's plus never covers the project name. */
 test("the hovered plus on a project row does not overlap the project name", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 820 });
@@ -121,8 +155,12 @@ test("the hovered plus on a project row does not overlap the project name", asyn
   await page.goto("/#/threads/t-done");
   const head = page.locator(".folder-head").first();
   await expect(head).toBeVisible();
+  const add = head.locator(".folder-new");
+  await expect(add).toHaveCSS("opacity", "0");
+  await expect(add).toHaveCSS("pointer-events", "none");
   await head.hover();
-  const plus = await head.locator(".folder-new").boundingBox();
+  await add.click({ trial: true });
+  const plus = await add.boundingBox();
   const name = await head.locator(".folder-name").evaluate((node) => {
     const box = node.getBoundingClientRect();
     return { right: box.right - parseFloat(getComputedStyle(node).paddingRight) };

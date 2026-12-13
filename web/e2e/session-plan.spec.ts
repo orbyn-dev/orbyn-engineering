@@ -1,45 +1,40 @@
 import { expect, test } from "@playwright/test";
 
-for (const width of [375, 1160]) {
-  test(`eng2-plan-active: a saved checklist survives reopening at ${width}px`, async ({ page }) => {
+test("eng2-plan-active: a saved checklist survives reopening across narrow and desktop layouts", async ({ page }) => {
+  await page.setViewportSize({ width: 1160, height: 780 });
+  await page.goto("/__mock/scenario/default");
+  await page.goto("/#/threads/t-done");
+  const dialog = page.getByRole("dialog");
+  await page.getByRole("button", { name: "Session", exact: true }).click();
+  await dialog.getByRole("button", { name: "Attach plan" }).click();
+  await dialog.getByLabel("Title", { exact: true }).fill("Improve invoice exports");
+  await dialog.getByLabel("Constraints").fill("Keep the current CSV column order.");
+  await dialog.getByRole("button", { name: "Add step" }).click();
+  await dialog.getByRole("textbox", { name: "Step 1" }).fill("Verify the download");
+  await dialog.getByRole("button", { name: "Use as session plan" }).click();
+  await expect(dialog).toContainText("0 of 1 complete");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await page.reload();
+  await page.setViewportSize({ width: 375, height: 780 });
+  await page.getByRole("button", { name: "Thread menu", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Session", exact: true }).click();
+  await expect(dialog).toContainText("Improve invoice exports");
+  await dialog.getByRole("button", { name: "Revise plan" }).click();
+  await dialog.getByRole("checkbox", { name: "Complete step 1" }).check();
+  await dialog.getByRole("button", { name: "Save revision" }).click();
+  await expect(dialog).toContainText("1 of 1 complete");
+  await dialog.getByRole("button", { name: "Compare revisions" }).click();
+  for (const width of [375, 1160]) {
     await page.setViewportSize({ width, height: 780 });
-    await page.goto("/__mock/scenario/default");
-    await page.goto("/#/threads/t-done");
-    const open = async () => {
-      if (width >= 1160) {
-        await page.getByRole("button", { name: "Session", exact: true }).click();
-        return;
-      }
-      await page.getByRole("button", { name: "Thread menu", exact: true }).click();
-      await page.getByRole("menuitem", { name: "Session", exact: true }).click();
-    };
-    const dialog = page.getByRole("dialog");
-    await open();
-    await dialog.getByRole("button", { name: "Attach plan" }).click();
-    await dialog.getByLabel("Title", { exact: true }).fill("Improve invoice exports");
-    await dialog.getByLabel("Constraints").fill("Keep the current CSV column order.");
-    await dialog.getByRole("button", { name: "Add step" }).click();
-    await dialog.getByRole("textbox", { name: "Step 1" }).fill("Verify the download");
-    await dialog.getByRole("button", { name: "Use as session plan" }).click();
-    await expect(dialog).toContainText("0 of 1 complete");
-    await page.keyboard.press("Escape");
-    await expect(dialog).toBeHidden();
-    await page.reload();
-    await open();
-    await expect(dialog).toContainText("Improve invoice exports");
-    await dialog.getByRole("button", { name: "Revise plan" }).click();
-    await dialog.getByRole("checkbox", { name: "Complete step 1" }).check();
-    await dialog.getByRole("button", { name: "Save revision" }).click();
-    await expect(dialog).toContainText("1 of 1 complete");
-    await dialog.getByRole("button", { name: "Compare revisions" }).click();
     await expect(dialog.getByLabel("From revision")).toBeVisible();
     expect(await dialog.locator(".dialog-body").evaluate((body) => body.scrollWidth - body.clientWidth)).toBe(0);
-    await dialog.getByRole("button", { name: "Back to plan" }).click();
-    await dialog.getByRole("button", { name: "Detach plan" }).click();
-    await dialog.getByRole("button", { name: "Cancel" }).click();
-    await expect(dialog).toContainText("Current revision 2");
-  });
-}
+  }
+  await dialog.getByRole("button", { name: "Back to plan" }).click();
+  await dialog.getByRole("button", { name: "Detach plan" }).click();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toContainText("Current revision 2");
+});
 
 test("eng2-session-narrow: long unbroken Markdown and steps wrap at 375px", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 740 });
