@@ -31,6 +31,7 @@ import type {
   PermissionMode,
   Project,
   ProjectFileView,
+  PullDetailsResponse,
   QueuedMessage,
   ScheduledTask,
   ServerInfo,
@@ -1438,7 +1439,7 @@ export function createMockApi(options: MockOptions = {}) {
         if (seg[2] !== "details") break;
         if (scenario === "pulls-details-failed") return err(502, "forge_unreachable", "GitHub did not answer.");
         const asked = ((data.pulls ?? []) as { project_id: string; number: number }[]).map((one) => `${one.project_id}:${one.number}`);
-        const all = scenario.startsWith("pulls") ? [...fixtures.pullDetails(), ...fixtures.pullDetails().map((one) => ({ ...one, number: one.number + 1000 }))] : [];
+        const all: PullDetailsResponse["details"] = scenario.startsWith("pulls") ? [...fixtures.pullDetails(), ...fixtures.pullDetails().map((one) => ({ ...one, number: one.number + 1000 }))] : [];
         if (scenario === "pulls-resume") all.push({ project_id: "p-app", number: 202, requested_reviewers: [{ kind: "user", name: "you" }], viewer_review_state: "none", comment_count: 2, approval_count: 2 });
         if ((scenario === "pulls-limited" || scenario === "pulls-limited-still") && detailsReads++ > 0) {
           // Like the service: every detail field is withheld, no row carries one, and the answer says when the pause ends.
