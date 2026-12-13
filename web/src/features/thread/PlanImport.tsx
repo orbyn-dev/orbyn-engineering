@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import type { SessionPlan } from "../../generated/SessionPlan";
 import { Button } from "../../ui/controls";
+import { parseFork } from "./planForkFormat";
 import { planTitle } from "./proposedPlan";
 
 const LIMIT = 65536;
@@ -40,6 +41,8 @@ export function PlanImport({ draft, pinned, onChange }: {
   const [preview, setPreview] = useState<{ name: string; text: string } | null>(null);
   const [error, setError] = useState("");
   const [reading, setReading] = useState(false);
+  const fork = preview && pinned === undefined && !draft.id && !draft.title && !draft.markdown && !draft.constraints && !draft.steps.length
+    ? parseFork(preview.text) : null;
   const choose = async (file: File) => {
     setPreview(null);
     setError("");
@@ -66,7 +69,17 @@ export function PlanImport({ draft, pinned, onChange }: {
         {pinned !== undefined && pinned !== draft.markdown && <details><summary>Compare with saved copy</summary>
           {pinned === preview.text ? <p>This file matches the saved copy.</p> : <ChangedRange before={pinned} after={preview.text} />}
         </details>}
-        <p className="sp-note">Only Markdown changes. The checklist and constraints stay as written.</p>
+        {fork && <section className="sp-stack" aria-label="Fork fields">
+          <strong>{fork.title}</strong>
+          <div className="sp-source">Constraints · {fork.constraints || "None"}</div>
+          <ol>{fork.steps.map((step, i) => <li key={i}>{step.title}</li>)}</ol>
+          <p className="sp-note">All steps start open. Review the draft before attaching it.</p>
+          <div><Button onClick={() => {
+            onChange({ ...fork, steps: fork.steps.map((step) => ({ ...step, id: crypto.randomUUID() })) });
+            setPreview(null);
+          }}>Use fork with checklist</Button></div>
+        </section>}
+        <p className="sp-note">{fork ? "Use file in draft copies only the Markdown." : "Only Markdown changes."} The checklist and constraints stay as written.</p>
         <div><Button onClick={() => {
           onChange({ ...draft, title: draft.title.trim() || planTitle(preview.text) || preview.name.replace(/\.[^.]+$/, ""), markdown: preview.text });
           setPreview(null);

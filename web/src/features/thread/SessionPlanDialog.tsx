@@ -9,6 +9,7 @@ import { Button } from "../../ui/controls";
 import { Dialog } from "../../ui/Dialog";
 import { readSessionPlan, updateSessionPlan } from "./api";
 import { SessionSummary } from "./SessionSummary";
+import { SessionPlanFork } from "./SessionPlanFork";
 import { PlanImport } from "./PlanImport";
 import { PlanHandoff } from "./PlanHandoff";
 import { planTitle } from "./proposedPlan";
@@ -40,7 +41,7 @@ function blankPlan(proposal = ""): SessionPlan {
   return { id: "", title: planTitle(proposal) ?? "", markdown: proposal, constraints: "", steps: [] };
 }
 
-type View = "summary" | "edit" | "detach" | "history" | "conflict";
+type View = "fork" | "summary" | "edit" | "detach" | "history" | "conflict";
 
 function PlanView({ threadId, initial, proposal, bots, onClose, onNavigate = onClose }: Props & { initial: SessionPlanState }) {
   const canWrite = canSendPersonKey();
@@ -55,7 +56,7 @@ function PlanView({ threadId, initial, proposal, bots, onClose, onNavigate = onC
   const plan = current.plan;
   const editing = view === "edit";
   const detaching = view === "detach";
-  const title = view === "history" ? "Compare revisions" : view === "conflict" ? "Plan changed" :
+  const title = view === "fork" ? "Review fork draft" : view === "history" ? "Compare revisions" : view === "conflict" ? "Plan changed" :
     detaching ? "Detach plan?" : editing ? plan ? "Revise plan" : "Attach plan" : "Session plan";
   const show = (next: View) => {
     setError("");
@@ -128,6 +129,7 @@ function PlanView({ threadId, initial, proposal, bots, onClose, onNavigate = onC
       </> : <p>No plan attached</p>}
       {(current.revision > 1 || (canWrite && plan)) && <div className="sp-line">
         {current.revision > 1 && <Button onClick={() => show("history")}>Compare revisions</Button>}
+        {canWrite && plan && <Button small onClick={() => show("fork")}>Fork plan…</Button>}
         {canWrite && plan && <PlanExport key={current.revision} plan={plan} revision={current.revision} />}
       </div>}
       {canWrite ? <div className="sp-line">
@@ -135,6 +137,7 @@ function PlanView({ threadId, initial, proposal, bots, onClose, onNavigate = onC
         <Button tone="primary" onClick={edit}>{plan ? "Revise plan" : "Attach plan"}</Button>
       </div> : <p className="sp-note">Open this session in the desktop app to attach, revise or detach a plan.</p>}
     </>}
+    {view === "fork" && canWrite && plan && <SessionPlanFork threadId={threadId} plan={plan} revision={current.revision} onCancel={close} />}
     {view === "history" && <>
       <SessionPlanHistory threadId={threadId} current={current} onRestore={canWrite ? (snapshot, revision) => {
         setDraft(snapshot);
