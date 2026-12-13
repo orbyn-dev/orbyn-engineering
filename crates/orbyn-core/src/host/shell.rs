@@ -992,6 +992,18 @@ mod tests {
     }
 
     #[test]
+    fn shell_failure_is_delivered_to_the_window() {
+        let shell = ShellBridge::default();
+        assert!(shell.on_line(r#"{"type":"shell_failed","message":"Couldn't open the link."}"#));
+        assert_eq!(
+            shell.watch().held,
+            vec![ShellEvent::Failed {
+                message: "Couldn't open the link.".into(),
+            }]
+        );
+    }
+
+    #[test]
     fn a_long_wait_keeps_the_newest_events() {
         let shell = ShellBridge::default();
         for _ in 0..HELD_EVENTS + 3 {

@@ -44,8 +44,16 @@ fn opens_outside(url: &Url) -> bool {
 /// Hands a link to the system. Any other scheme is dropped, since a page must not be
 /// able to start whatever program claims it.
 pub fn open_outside(app: &AppHandle, url: &Url) {
-    if opens_outside(url) {
-        let _ = app.opener().open_url(url.as_str(), None::<&str>);
+    open_with(
+        url,
+        |url| app.opener().open_url(url.as_str(), None::<&str>).is_ok(),
+        |message| crate::tell_core(app, message),
+    );
+}
+
+fn open_with(url: &Url, open: impl FnOnce(&Url) -> bool, failed: impl FnOnce(serde_json::Value)) {
+    if opens_outside(url) && !open(url) {
+        failed(serde_json::json!({ "type": "shell_failed", "message": "Couldn't open the link." }));
     }
 }
 
@@ -95,6 +103,50 @@ mod tests {
         assert!(!opens_outside(&url("file:///Applications/Calculator.app")));
         assert!(!opens_outside(&url("smb://host/share")));
         assert!(!opens_outside(&url("vscode://file/x")));
+    }
+
+    #[test]
+    fn opening_reports_only_an_allowed_launch_failure() {
+        use std::cell::Cell;
+
+        for scheme in [
+            "http://example.com/",
+            "https://example.com/",
+            "mailto:a@example.com",
+        ] {
+            for succeeds in [true, false] {
+                let opened = Cell::new(0);
+                let reported = Cell::new(0);
+                open_with(
+                    &url(scheme),
+                    |_| {
+                        opened.set(opened.get() + 1);
+                        succeeds
+                    },
+                    |message| {
+                        assert_eq!(
+                            message,
+                            serde_json::json!({ "type": "shell_failed", "message": "Couldn't open the link." })
+                        );
+                        reported.set(reported.get() + 1);
+                    },
+                );
+                assert_eq!(opened.get(), 1);
+                assert_eq!(reported.get(), usize::from(!succeeds));
+            }
+        }
+        let opened = Cell::new(false);
+        let reported = Cell::new(false);
+        open_with(
+            &url("vscode://file/x"),
+            |_| {
+                opened.set(true);
+                false
+            },
+            |_| reported.set(true),
+        );
+        assert!(!opened.get());
+        assert!(!reported.get());
     }
 
     #[test]
