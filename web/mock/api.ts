@@ -6,6 +6,7 @@ import type { JsonValue } from "../src/api/types.ts";
 import { ApiFailure } from "../src/api/client.ts";
 import { draftOf, issueFixtures, trackerFixtures } from "./issues.ts";
 import { createDeviceToolsMock } from "./deviceTools.ts";
+import { createSemMock } from "./sem.ts";
 import type { InstallOutcome } from "../src/generated/InstallOutcome.ts";
 import type { KeybindingReset } from "../src/generated/KeybindingReset.ts";
 import type { KeybindingRule } from "../src/generated/KeybindingRule.ts";
@@ -325,6 +326,7 @@ export function createMockApi(options: MockOptions = {}) {
   const secretsMock = createSecretsMock(() => projects.map((project) => ({ id: project.id, name: project.name })));
   /** The tool rows and the one agent-device install the setup hub reads and writes. */
   const deviceToolsMock = createDeviceToolsMock();
+  const semMock = createSemMock();
 
   /** Kiro, an ACP engine the service says Orbyn cannot gate, for the engine picker and unmanaged-thread screens. */
   const addKiro = (permission_modes: EngineStatus["capabilities"]["permission_modes"]) => {
@@ -887,6 +889,8 @@ export function createMockApi(options: MockOptions = {}) {
     if (terminal) return terminal;
     const question = questionsMock.handle(method, seg, query, body);
     if (question) return question;
+    const sem = semMock.handle(method, seg, query);
+    if (sem) return sem;
 
     if (method === "POST" && seg[1] === "projects" && seg[3] === "pulls" && seg[5] === "review" && scenario.startsWith("pulls") && fixtures.pageStates[Number(seg[4])]) {
       reviewsSent.set(Number(seg[4]), [...(reviewsSent.get(Number(seg[4])) ?? []), String(data.body ?? "")]);

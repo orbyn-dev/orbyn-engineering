@@ -130,6 +130,7 @@ export const SETTINGS: readonly SettingSearchItem[] = [
   {"id": "maintenance-run-the-rules", "title": "Delete now", "section": "maintenance"},
   {"id": "maintenance-database", "title": "Database", "section": "maintenance"},
   {"id": "maintenance-check-for-updates", "title": "Check for updates", "section": "maintenance"},
+  { id: "maintenance-sem-status", title: "Semantic VCS (sem)", section: "maintenance", keywords: "sem semantic diff impact certify local offline" },
   {"id": "maintenance-background-checks", "title": "Background checks", "section": "maintenance"},
   { id: "maintenance-reset-app-data", title: "Reset app data", section: "maintenance", keywords: "reset wipe erase factory fresh start clear all data danger" },
   {"id": "about-check-for-updates-automatically", "title": "Check for updates automatically", "section": "about"},
