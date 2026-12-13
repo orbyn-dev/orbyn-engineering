@@ -143,6 +143,8 @@ it.each([["merged", "Merged"], ["closed", "Closed"]])("offers a new pull request
 });
 
 it("reviews with this repository's repo_id, once, and needs a note for requested changes", async () => {
+  useWorkspace.setState({ threads: { "thread-1": { id: "thread-1", project_id: "orbyn-engineering" } as never } });
+  vi.spyOn(pullsApi, "detail").mockResolvedValue({ head_sha: "abc", pull: pull(7) } as never);
   const review = vi.spyOn(pullsApi, "threadReview").mockResolvedValue(undefined);
   vi.spyOn(pullsApi, "refreshLinked").mockResolvedValue([]);
   let changed = 0;
@@ -155,7 +157,7 @@ it("reviews with this repository's repo_id, once, and needs a note for requested
   await user.type(within(dialog).getByRole("textbox", { name: "Note" }), "Handle the empty feed");
   await user.dblClick(within(dialog).getByRole("button", { name: "Submit review" }));
   await waitFor(() => expect(review).toHaveBeenCalledTimes(1));
-  expect(review).toHaveBeenCalledWith("thread-1", 7, "request_changes", "Handle the empty feed", "orbyn-planner");
+  expect(review).toHaveBeenCalledWith("thread-1", 7, "request_changes", "Handle the empty feed", "orbyn-planner", "abc");
   await waitFor(() => expect(changed).toBe(1));
 });
 
@@ -175,13 +177,14 @@ it("merges with this repository's repo_id, with the method and branch choice, an
 
 it("leaves repo_id out of the review and merge of the primary repository", async () => {
   useWorkspace.setState({ threads: { "thread-1": { id: "thread-1", project_id: "orbyn-engineering" } as never } });
+  vi.spyOn(pullsApi, "detail").mockResolvedValue({ head_sha: "abc", pull: pull(7) } as never);
   const review = vi.spyOn(pullsApi, "threadReview").mockResolvedValue(undefined);
   vi.spyOn(pullsApi, "refreshLinked").mockResolvedValue([]);
   const { user } = draw({ ...withPull(), repo_id: "orbyn-engineering", name: "orbyn-engineering" });
   await openMenu(user, "orbyn-engineering");
   await user.click(screen.getByRole("menuitem", { name: "Review…" }));
   await user.click(await screen.findByRole("button", { name: "Submit review" }));
-  await waitFor(() => expect(review).toHaveBeenCalledWith("thread-1", 7, "approve", "", undefined));
+  await waitFor(() => expect(review).toHaveBeenCalledWith("thread-1", 7, "approve", "", undefined, "abc"));
 });
 
 it("shows the service's refusal of a merge and keeps the dialog open", async () => {

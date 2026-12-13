@@ -933,6 +933,9 @@ export function createMockApi(options: MockOptions = {}) {
     if (sem) return sem;
 
     if (method === "POST" && seg[1] === "projects" && seg[3] === "pulls" && seg[5] === "review" && scenario.startsWith("pulls") && fixtures.pageStates[Number(seg[4])]) {
+      if (data.expected_head != null && data.expected_head !== "abc1234") {
+        return err(409, "pull_head_changed", "This pull request changed. Review the latest commit.");
+      }
       reviewsSent.set(Number(seg[4]), [...(reviewsSent.get(Number(seg[4])) ?? []), String(data.body ?? "")]);
       return { status: 204 };
     }

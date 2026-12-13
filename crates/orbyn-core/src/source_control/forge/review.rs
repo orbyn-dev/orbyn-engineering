@@ -31,6 +31,16 @@ pub async fn add_comment(
     number: u64,
     request: &AddPullComment,
 ) -> Result<()> {
+    add_comment_at(forge, cwd, number, request, None).await
+}
+
+async fn add_comment_at(
+    forge: Forge,
+    cwd: &Path,
+    number: u64,
+    request: &AddPullComment,
+    expected: Option<&str>,
+) -> Result<()> {
     let id = number.to_string();
     let body_field = format!("body={}", request.body);
     match (forge, &request.reply_to, &request.path, request.line) {
@@ -75,6 +85,9 @@ pub async fn add_comment(
         }
         (Forge::GitLab, None, Some(file), Some(line)) => {
             let (sha, refs) = head_sha(forge, cwd, number).await?;
+            if let Some(expected) = expected {
+                super::merge::check_head(expected, Ok(sha.clone()))?;
+            }
             let path = format!("projects/:id/merge_requests/{id}/discussions");
             let base = format!("position[base_sha]={}", field(&refs, "base_sha"));
             let head = format!("position[head_sha]={sha}");
@@ -250,8 +263,13 @@ pub async fn react(
 }
 
 /// The body of a GitHub review with line comments.
-pub(super) fn review_payload(event: &str, body: &str, comments: &[ReviewLineComment]) -> Value {
-    json!({
+pub(super) fn review_payload(
+    event: &str,
+    body: &str,
+    comments: &[ReviewLineComment],
+    expected: Option<&str>,
+) -> Value {
+    let mut payload = json!({
         "event": event.to_uppercase(),
         "body": body,
         "comments": comments
@@ -263,7 +281,30 @@ pub(super) fn review_payload(event: &str, body: &str, comments: &[ReviewLineComm
                 "body": comment.body,
             }))
             .collect::<Vec<_>>(),
-    })
+    });
+    if let Some(expected) = expected {
+        payload["commit_id"] = json!(expected);
+    }
+    payload
+}
+
+async fn verify_review_head(
+    forge: Forge,
+    cwd: &Path,
+    number: u64,
+    expected: Option<&str>,
+) -> Result<()> {
+    if let Some(expected) = expected {
+        let current = super::merge::current_head(forge, cwd, number)
+            .await
+            .map_err(|_| {
+                CoreError::Git(
+                    "Could not verify the current review commit. Refresh and try again.".into(),
+                )
+            })?;
+        super::merge::check_head(expected, Ok(current))?;
+    }
+    Ok(())
 }
 
 pub async fn submit_review(
@@ -279,8 +320,17 @@ pub async fn submit_review(
             "That review action is not available.".into(),
         ));
     }
+    let expected = review.expected_head.as_deref();
+    if forge == Forge::GitLab && event == "request_changes" {
+        return Err(CoreError::Invalid(
+            "That review action is not available.".into(),
+        ));
+    }
+    if matches!(forge, Forge::GitHub | Forge::GitLab) {
+        verify_review_head(forge, cwd, number, expected).await?;
+    }
     match forge {
-        Forge::GitHub if review.comments.is_empty() => {
+        Forge::GitHub if review.comments.is_empty() && expected.is_none() => {
             let flag = format!("--{}", event.replace('_', "-"));
             call(
                 forge,
@@ -291,7 +341,8 @@ pub async fn submit_review(
         }
         Forge::GitHub => {
             let path = format!("repos/{{owner}}/{{repo}}/pulls/{id}/reviews");
-            let payload = review_payload(event, &review.body, &review.comments).to_string();
+            let payload =
+                review_payload(event, &review.body, &review.comments, expected).to_string();
             call_input(
                 forge,
                 cwd,
@@ -308,13 +359,25 @@ pub async fn submit_review(
                     line: Some(comment.line),
                     reply_to: None,
                 };
-                add_comment(forge, cwd, number, &request).await?;
+                add_comment_at(forge, cwd, number, &request, expected).await?;
             }
             match event {
                 "approve" => {
-                    call(forge, cwd, &["mr", "approve", &id]).await?;
+                    if let Some(sha) = expected {
+                        let path = format!("projects/:id/merge_requests/{id}/approve");
+                        call(
+                            forge,
+                            cwd,
+                            &["api", "-X", "POST", &path, "-f", &format!("sha={sha}")],
+                        )
+                        .await
+                        .map_err(|err| super::merge::head_moved(forge, err))?;
+                    } else {
+                        call(forge, cwd, &["mr", "approve", &id]).await?;
+                    }
                 }
                 "comment" if !review.body.is_empty() => {
+                    verify_review_head(forge, cwd, number, expected).await?;
                     call(forge, cwd, &["mr", "note", &id, "--message", &review.body]).await?;
                 }
                 "comment" => {}

@@ -27,7 +27,7 @@ export function PullStateBanner({
   /** The review card is open: the Request changes button stays, pressed. */
   reviewing?: boolean;
   approvalCount?: number;
-  actions: { reopen(): void; ready(): void; approve(): void; requestChanges(): void; deleteBranch(): void; fix?(check?: PullCheck): void };
+  actions: { reopen(): void; ready(): void; approve?(): void; requestChanges(): void; deleteBranch(): void; fix?(check?: PullCheck): void };
 }) {
   // The person's own pull request: nobody reviews their own, and Request changes is only pressed while its card is open.
   if (own && ["open", "running", "review", "approved"].includes(state)) {
@@ -132,7 +132,7 @@ export function PullStateBanner({
           icon={<TriangleAlert size={14} aria-hidden />}
           actions={
             <>
-              <Button small tone="primary" disabled={own} icon={<SquareCheck size={14} aria-hidden />} onClick={actions.approve}>
+              <Button small tone="primary" disabled={own || !actions.approve} icon={<SquareCheck size={14} aria-hidden />} onClick={actions.approve}>
                 Approve
               </Button>
               <Button small aria-pressed={reviewing} data-pressed={reviewing || undefined} onClick={actions.requestChanges}>

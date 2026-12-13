@@ -103,8 +103,8 @@ export const pullsApi = {
     request<void>("POST", withQuery(`${base(projectId, number)}/comments/${q(comment)}/react`, repoId), { kind, content }),
   resolve: (projectId: string, number: number, thread: string, resolved: boolean, repoId?: string) =>
     request<void>("POST", withQuery(`${base(projectId, number)}/threads/${q(thread)}/resolve`, repoId), { resolved }),
-  review: (projectId: string, number: number, event: string, body: string, comments: ReviewLineComment[] = [], repoId?: string) =>
-    request<void>("POST", withQuery(`${base(projectId, number)}/review`, repoId), { event, body, comments }),
+  review: (projectId: string, number: number, event: string, body: string, comments: ReviewLineComment[] = [], repoId?: string, expectedHead?: string) =>
+    request<void>("POST", withQuery(`${base(projectId, number)}/review`, repoId), { event, body, comments, expected_head: expectedHead }),
   update: (projectId: string, number: number, change: UpdatePull, repoId?: string) =>
     request<void>("PATCH", withQuery(base(projectId, number), repoId), change),
   /** The account setting Remove agent credits on merge as it applies to the project; null where the service does not say. */
@@ -185,8 +185,8 @@ export const pullsApi = {
   unlink: (threadId: string, number: number, repoId?: string) =>
     request<void>("DELETE", `/api/threads/${q(threadId)}/pulls/${number}${repoQuery(repoId)}`),
   /** A review of one of the thread's pull requests, in the repository `repoId` names (absent: the primary). */
-  threadReview: (threadId: string, number: number, event: string, body: string, repoId?: string) =>
-    request<void>("POST", `/api/threads/${q(threadId)}/pulls/${number}/review${repoQuery(repoId)}`, { event, body, comments: [] }),
+  threadReview: (threadId: string, number: number, event: string, body: string, repoId?: string, expectedHead?: string) =>
+    request<void>("POST", `/api/threads/${q(threadId)}/pulls/${number}/review${repoQuery(repoId)}`, { event, body, comments: [], expected_head: expectedHead }),
   threadMerge: (threadId: string, number: number, options: MergePull, repoId?: string) =>
     request<void>("POST", `/api/threads/${q(threadId)}/pulls/${number}/merge${repoQuery(repoId)}`, options),
   /** The thread's watches in one repository of a multi-repository thread; absent is its primary and sends no parameter. */
@@ -227,7 +227,7 @@ export const pullsIn = (repoId?: string): typeof pullsApi => {
     editComment: (project, number, comment, kind, body) => a.editComment(project, number, comment, kind, body, repoId),
     react: (project, number, comment, kind, content) => a.react(project, number, comment, kind, content, repoId),
     resolve: (project, number, thread, resolved) => a.resolve(project, number, thread, resolved, repoId),
-    review: (project, number, event, body, comments) => a.review(project, number, event, body, comments, repoId),
+    review: (project, number, event, body, comments, _repo, expectedHead) => a.review(project, number, event, body, comments, repoId, expectedHead),
     update: (project, number, change) => a.update(project, number, change, repoId),
     merge: (project, number, options) => a.merge(project, number, options, repoId),
     action: (project, number, action) => a.action(project, number, action, repoId),

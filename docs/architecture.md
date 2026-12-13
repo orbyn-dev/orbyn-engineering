@@ -4555,7 +4555,7 @@ every method, path and which routes need a credential.
 | `PATCH .../comments/:comment`, `POST .../comments/:comment/react` | `EditPullComment`; `ReactPullComment` |
 | `POST .../pulls/:number/threads/:thread/resolve` | `ResolvePullThread` |
 | `POST .../pulls/:number/viewed` (`Person`) | `SetFilesViewed` (`204`); on GitHub the mark runs its own mutation as the person, and a mark GitHub refuses is kept here with `502 viewed_unsynced` |
-| `POST .../pulls/:number/review` | `SubmitReview`, with line comments |
+| `POST .../pulls/:number/review` | `SubmitReview`, with line comments and optional `expected_head` for legacy compatibility. Project and thread review forms supply the displayed SHA. A fresh mismatch returns `409 pull_head_changed`. GitHub binds reviews with `commit_id` (an older commit can still receive a review during a race). GitLab pins approvals by SHA and inline discussions by diff refs. GitLab notes only get a last-moment read. Separate GitLab calls may partly succeed, so check existing comments before retrying. No automatic retry. |
 | `POST .../pulls/:number/reviewers`, `/labels` | `SetPullPeople` |
 | `POST .../pulls/:number/merge` | `MergePull`: method, `auto`, `delete_branch`, `subject`, `body`, `strip_credits`, `expected_head`. A head that moved is `409 pull_head_changed`. Only GitHub and GitLab (not a rebase) are fully guarded, because the forge refuses the moved head itself. Azure, Forgejo, Bitbucket and a GitLab rebase read the head just before merging and refuse a mismatch, with a small race window between that read and the merge; a head that cannot be read refuses the merge |
 | `POST .../pulls/:number/action` | `PullAction`: close, reopen, revert, update_branch, rebase, delete_branch |

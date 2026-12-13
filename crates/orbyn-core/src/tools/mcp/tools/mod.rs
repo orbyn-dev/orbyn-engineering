@@ -364,6 +364,7 @@ fn pull_review(args: &Value) -> Result<SubmitReview> {
         pull_comment_body(args)?.to_owned()
     };
     Ok(SubmitReview {
+        expected_head: None,
         event: event.to_owned(),
         body,
         comments: Vec::new(),

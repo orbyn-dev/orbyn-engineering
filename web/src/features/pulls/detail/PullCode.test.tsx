@@ -8,6 +8,7 @@ import { useAsync } from "../../../lib/useAsync";
 import { fileTabId, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { numberedPatch, PullCode } from "./PullCode";
+import { useReviewRevision } from "./reviewRevision";
 import { PullRepoScope } from "./pullRepo";
 
 const file = (over: Partial<PullFile> = {}): PullFile => ({
@@ -36,7 +37,7 @@ const files = () => [
 
 function Shared({ load, onReviewed = vi.fn() }: { load: () => Promise<PullFile[]>; onReviewed?: () => void }) {
   const read = useAsync("pull-code-test-files", load);
-  return <PullCode projectId="p" number={7} shared={read} onReviewed={onReviewed} />;
+  return <PullCode review={{ head: "abc", reject: () => false }} projectId="p" number={7} shared={read} onReviewed={onReviewed} />;
 }
 
 const flush = () => act(async () => void (await Promise.resolve()));
@@ -165,7 +166,7 @@ describe("the changed files", () => {
     await user.click(screen.getByRole("button", { name: "Submit comments" }));
     expect(pullsApi.review).toHaveBeenCalledWith("p", 7, "comment", "One place to fix.", [
       { path: "auth/login.ts", line: 2, body: "And this." },
-    ]);
+    ], undefined, "abc");
     expect(useUi.getState().toasts.map((toast) => toast.text)).toEqual(["Review submitted"]);
     expect(onReviewed).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("heading", { name: /Review,/ })).toBeNull();
@@ -192,7 +193,7 @@ describe("the changed files", () => {
     await user.click(screen.getByRole("button", { name: "Approve" }));
     expect(pullsApi.review).toHaveBeenCalledWith("p", 7, "approve", "", [
       { path: "auth/login.ts", line: 1, body: "Needs a guard." },
-    ]);
+    ], undefined, "abc");
     await waitFor(() => expect(screen.queryByRole("heading", { name: /Review,/ })).toBeNull());
 
     await user.click(screen.getByRole("button", { name: "Comment on line 1 of auth/login.ts" }));
@@ -202,7 +203,31 @@ describe("the changed files", () => {
     await user.click(screen.getByRole("button", { name: "Request changes" }));
     expect(pullsApi.review).toHaveBeenLastCalledWith("p", 7, "request_changes", "Please fix this.", [
       { path: "auth/login.ts", line: 1, body: "Still needs a guard." },
-    ]);
+    ], undefined, "abc");
+  });
+
+  it("keeps a draft through a head change and a visit to Checks without sending it to a different line", async () => {
+    const user = userEvent.setup();
+    function Review({ sha, checks = false }: { sha: string; checks?: boolean }) {
+      const { review, changed, accept } = useReviewRevision(sha, vi.fn());
+      const read = useAsync("review-" + sha, async () => [file(sha === "first" ? {} : { patch: "@@ -7 +7 @@\n-old\n+new" })]);
+      return <>
+        {changed ? <button onClick={accept}>Confirm review</button> : null}
+        {checks ? <p>Checks</p> : <PullCode review={review} projectId="p" number={7} shared={read} onReviewed={vi.fn()} />}
+      </>;
+    }
+    const view = render(<Review sha="first" />);
+    await user.click(await screen.findByRole("button", { name: "Comment on line 1 of auth/login.ts" }));
+    await user.type(screen.getByRole("textbox", { name: "Comment for line 1" }), "Keep this.");
+    await user.click(screen.getByRole("button", { name: "Add to review" }));
+    await user.type(screen.getByRole("textbox", { name: "Review summary" }), "Check again.");
+    view.rerender(<Review sha="second" checks />);
+    view.rerender(<Review sha="second" />);
+    expect(await screen.findByText("Keep this.")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Review summary" })).toHaveValue("Check again.");
+    await user.click(screen.getByRole("button", { name: "Confirm review" }));
+    expect(screen.getByRole("button", { name: "Submit comments" })).toBeDisabled();
+    expect(pullsApi.review).not.toHaveBeenCalled();
   });
 
   it("says it could not submit the review, and keeps the comments", async () => {
@@ -438,7 +463,7 @@ describe("the unified and split diff layout switch", () => {
     await user.click(screen.getByRole("button", { name: "Submit comments" }));
     expect(pullsApi.review).toHaveBeenCalledWith("p", 7, "comment", "", [
       { path: "auth/login.ts", line: 12, body: "Explain c." },
-    ]);
+    ], undefined, "abc");
     expect(onReviewed).toHaveBeenCalledTimes(1);
 
     await user.click(unified);

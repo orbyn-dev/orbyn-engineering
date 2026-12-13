@@ -1,3 +1,4 @@
+import type { ReviewRevision } from "./reviewRevision";
 import { Check, CornerDownRight, Pencil, SmilePlus } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { PullComment, PullThread } from "../../../api/types";
@@ -160,25 +161,28 @@ function Thread({
 }
 
 /** Comments and line threads, with the review form at the end. */
-export function PullConversation({ projectId, number }: { projectId: string; number: number }) {
+export function PullConversation({ projectId, number, review }: { projectId: string; number: number; review: ReviewRevision }) {
   const repoId = usePullRepo(), api = pullsIn(repoId);
   const conversation = useAsync(`pull-comments:${projectId}${repoPart(repoId)}:${number}`, (signal) =>
     api.conversation(projectId, number, signal),
     { refreshOn: pullChanged(projectId, number) },
   );
-  const [body, setBody] = useState("");
+  const localBody = useState("");
+  const [body, setBody] = review.drafts?.conversation ?? localBody;
   const [busy, setBusy] = useState(false);
   const pushToast = useUi((state) => state.pushToast);
   const comments = useMemo(() => conversation.data?.comments ?? [], [conversation.data]);
   const threads = conversation.data?.threads ?? [];
   const send = async (event: string | null) => {
+    if (event && !review.head) return;
     setBusy(true);
     try {
-      if (event) await api.review(projectId, number, event, body);
+      if (event) await api.review(projectId, number, event, body, [], undefined, review.head);
       else await api.comment(projectId, number, body);
       setBody("");
       conversation.reload();
     } catch (failure) {
+      if (event && review.reject(failure)) return;
       pushToast(`Couldn't send that. ${toFailure(failure).message}`);
     } finally {
       setBusy(false);
@@ -194,6 +198,7 @@ export function PullConversation({ projectId, number }: { projectId: string; num
         <Thread key={thread.id} projectId={projectId} number={number} thread={thread} onChanged={conversation.reload} />
       ))}
       <textarea
+        disabled={busy}
         aria-label="Leave a comment"
         placeholder="Leave a comment"
         rows={3}
@@ -204,10 +209,10 @@ export function PullConversation({ projectId, number }: { projectId: string; num
         <Button small disabled={busy || !body.trim()} onClick={() => void send(null)}>
           Comment
         </Button>
-        <Button small disabled={busy} onClick={() => void send("approve")}>
+        <Button small disabled={busy || !review.head} onClick={() => void send("approve")}>
           Approve
         </Button>
-        <Button small disabled={busy || !body.trim()} onClick={() => void send("request_changes")}>
+        <Button small disabled={busy || !review.head || !body.trim()} onClick={() => void send("request_changes")}>
           Request changes
         </Button>
       </div>

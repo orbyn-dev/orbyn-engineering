@@ -1,3 +1,4 @@
+import type { ReviewRevision } from "./reviewRevision";
 import { FileDiff, MessageSquarePlus, Search, SquarePen, X } from "lucide-react";
 import { useRef, useState } from "react";
 import type { PullFile, ReviewLineComment } from "../../../api/types";
@@ -222,6 +223,7 @@ function FileRow({
 export function PullCode({
   projectId,
   number,
+  review,
   headBranch,
   head,
   expected,
@@ -232,6 +234,7 @@ export function PullCode({
   number: number;
   /** The pull request's head branch, to prefer a matching worktree when opening a file. */
   headBranch?: string;
+  review?: ReviewRevision;
   head?: string;
   expected?: number | null;
   /** The page already reads the changed files; the tab shows that read, not its own. */
@@ -248,8 +251,11 @@ export function PullCode({
     { refreshOn: revision ? undefined : changed, fresh: !revision },
   );
   const files = revision || !shared ? own : shared;
-  const [drafts, setDrafts] = useState<ReviewLineComment[]>([]);
-  const [body, setBody] = useState("");
+  const localLines = useState<ReviewLineComment[]>([]);
+  const localSummary = useState("");
+  const [drafts, setDrafts] = review?.drafts?.lines ?? localLines;
+  const [body, setBody] = review?.drafts?.summary ?? localSummary;
+  const [unconfirmed, setUnconfirmed] = useState(false);
   const [find, setFind] = useState("");
   const root = useRef<HTMLDivElement>(null);
   const [layout, setLayout] = useState<"unified" | "split">("unified");
@@ -322,15 +328,24 @@ export function PullCode({
       pushToast(`Couldn't open the file. ${toFailure(failure).message}`);
     }
   };
+  const missing = revision ? [] : drafts.filter((draft) => {
+    const patch = files.data.find((file) => file.path === draft.path)?.patch;
+    return !patch || !numberedPatch(patch).some((row) => row.line === draft.line);
+  });
+  const blocked = busy || !review?.head || Boolean(revision) || missing.length > 0;
   const submit = async (event: string) => {
+    if (blocked || !review?.head) return;
     setBusy(true);
     try {
-      await api.review(projectId, number, event, body, drafts);
+      await api.review(projectId, number, event, body, drafts, undefined, review.head);
+      setUnconfirmed(false);
       setDrafts([]);
       setBody("");
       pushToast("Review submitted");
       onReviewed();
     } catch (failure) {
+      setUnconfirmed(true);
+      if (review.reject(failure)) return;
       pushToast(`Couldn't submit the review. ${toFailure(failure).message}`);
     } finally {
       setBusy(false);
@@ -433,15 +448,24 @@ export function PullCode({
           <h3>
             Review, {drafts.length} {drafts.length === 1 ? "comment" : "comments"}
           </h3>
-          <textarea aria-label="Review summary" placeholder="Summary" rows={2} value={body} onChange={(event) => setBody(event.target.value)} />
+          {unconfirmed ? <p role="alert">Check the conversation before retrying. Some comments may already be posted.</p> : null}
+          {revision ? <p>Choose All changes to submit your review.</p> : null}
+          {missing.map((draft) => (
+            <div key={JSON.stringify([draft.path, draft.line])}>
+              <p role="alert">{draft.path}:{draft.line} is no longer in the diff. Copy your note to a current line before removing it.</p>
+              <p>{draft.body}</p>
+              <Button small onClick={() => setDrafts(drafts.filter((item) => item !== draft))}>Remove outdated note</Button>
+            </div>
+          ))}
+          <textarea disabled={busy} aria-label="Review summary" placeholder="Summary" rows={2} value={body} onChange={(event) => setBody(event.target.value)} />
           <div className="pull-form-actions">
-            <Button small disabled={busy} onClick={() => void submit("comment")}>
+            <Button small disabled={blocked} onClick={() => void submit("comment")}>
               Submit comments
             </Button>
-            <Button small disabled={busy} onClick={() => void submit("approve")}>
+            <Button small disabled={blocked} onClick={() => void submit("approve")}>
               Approve
             </Button>
-            <Button small disabled={busy} onClick={() => void submit("request_changes")}>
+            <Button small disabled={blocked} onClick={() => void submit("request_changes")}>
               Request changes
             </Button>
           </div>
