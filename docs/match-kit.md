@@ -62,6 +62,10 @@ or fail on the network, and what to click first. Use the design's frame id for a
 
 **The side panel.** `panel-empty`, `panel-launcher-menu`, `panel-tab-menu`, `panel-tabs-single`, `panel-browser`, `panel-activity`, `panel-side`
 
+**Panel workflow.** On `t-approval`, the preview edits `approvals.rs`, visits the other tools and returns to Changes. It drags the separator inside a 1600 px window and checks the resulting panel width. Compare `panel-workflow-320`, `panel-workflow-380`, `panel-workflow-520`, `panel-workflow-720`, `panel-workflow-more` and `panel-workflow-add`.
+
+**Panel contents.** `panel-workflow-changes`, `panel-workflow-changes-wide`, `panel-workflow-file-menu`, `panel-workflow-editor`, `panel-workflow-browser`, `panel-workflow-details`. The mock supplies one edited file and a blank browser address bar. Check duplicate filenames, waiting devices, session restoration and streaming separately in component and end-to-end tests.
+
 **Changes, in the side panel.** `changes-default`, `changes-empty`, `changes-error`, `changes-loading`, `changes-view-menu`, `changes-compare-menu`, `changes-find`, `changes-file-menu`, `changes-more-files`, `changes-turn-picker`, `changes-commit-picker`, `comment-select`, `comment-pending`
 
 **The file editor.** `editor-default`, `editor-unsaved`, `editor-find`, `editor-goto`, `editor-tab-menu`, `editor-close-confirm`, `editor-loading`
@@ -125,7 +129,7 @@ Crew, the reviewer backtest (Crew Designs v23), on the real 4n routes and the mo
 Crew, KC10 device notifications: the Settings row is built (Crew Designs v140 frames `kc10-notify-settings*`, system-off drawn by the shooter as `kc10-notify-settings-system-off`; on, off, denied, denied-narrow and not-asked are covered by DeviceNotifications.test.tsx because the shooter cannot set the notification permission); the cards themselves stay system notifications, not screens.
 
 1. If the screen needs data the mock does not have, add a scenario to `web/mock/api.ts` (and its fixtures to `web/mock/fixtures.ts`).
-2. Add an entry to `catalog.mjs`: `route`, `scenario`, `pre` (requests to hold or fail before the page opens), `steps` (click, fill, press, route, offline) and `wait` for states that show only after a delay.
+2. Add an entry to `catalog.mjs`: `route`, `scenario`, `pre` (requests to hold or fail before the page opens), `steps` (click, fill, press, resizePanel, route, offline) and `wait` for states that show only after a delay.
 3. List the id here (a test fails until you do), render it locally and look at all three themes.
 
 ## Development only
