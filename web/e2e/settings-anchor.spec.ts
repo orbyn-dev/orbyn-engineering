@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 /**
  * Issue #982, checked on screen: the row an address names draws the designed ring and halo, and the Settings callouts and
@@ -41,6 +41,16 @@ const ANCHOR_INIT = () => {
 
 const anchor = (page: Page) =>
   page.evaluate(() => (window as unknown as { __anchor: AnchorCapture | null }).__anchor);
+
+// The blue focus token differs across light, dark and high-contrast themes.
+const expectedRing = (row: Locator) => row.evaluate((element) => {
+  const probe = document.createElement("span");
+  probe.style.color = "var(--color-blueSolid)";
+  element.append(probe);
+  const color = getComputedStyle(probe).color;
+  probe.remove();
+  return `${color} 0px 0px 0px 2px inset`;
+});
 
 const openSettings = async (page: Page, hash: string) => {
   await page.goto("/__mock/scenario/default");
@@ -89,7 +99,7 @@ test("a row an address names draws its ring and halo, without the native focus r
   const seen = (await anchor(page))!;
   // The native focus ring base.css draws for [tabindex] is gone: the designed ring is this row's focus indicator.
   expect(seen.outlineStyle).toBe("none");
-  expect(seen.boxShadow).toContain("rgb(59, 130, 246) 0px 0px 0px 2px inset");
+  expect(seen.boxShadow).toContain(await expectedRing(row));
   // The halo: a 500ms animation that fades the 3px outer ring, and it is running when the row is revealed.
   expect(seen.animationName).toBe("set-anchor-halo");
   expect(seen.animationDuration).toBe("0.5s");
@@ -108,7 +118,7 @@ test("reduced motion leaves the halo out and still marks the row", async ({ page
   const row = page.locator("#chat-search-engine");
   await expect(row).toHaveAttribute("data-anchored", "true");
   await expect.poll(() => anchor(page)).not.toBeNull();
-  await expect.poll(() => row.evaluate((element) => getComputedStyle(element).boxShadow)).toContain("rgb(59, 130, 246) 0px 0px 0px 2px inset");
+  await expect.poll(() => row.evaluate((element) => getComputedStyle(element).boxShadow)).toContain(await expectedRing(row));
   const seen = (await anchor(page))!;
   expect(seen.animationName).toBe("none");
   expect(seen.animations.some((animation) => animation.name === "set-anchor-halo")).toBe(false);
@@ -138,7 +148,7 @@ test("a 640px window keeps the back link for a sub-page, 641px keeps the breadcr
       haloFits: rowBounds.left - scroller.left >= 3 && scroller.right - rowBounds.right >= 3,
     };
   });
-  expect(measured.boxShadow).toContain("rgb(59, 130, 246) 0px 0px 0px 2px inset");
+  expect(measured.boxShadow).toContain(await expectedRing(row));
   expect(measured.haloFits).toBe(true);
 });
 
