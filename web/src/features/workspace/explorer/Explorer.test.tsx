@@ -367,23 +367,23 @@ it("reads a project's files again, quietly, when the service says they changed",
   stop();
 });
 
-it("explorer-threads-files-pair, explorer-switch-narrow: switches between Threads and Files, remembers the choice, and shortens the switch to icons at the minimum width", async () => {
+it("explorer-threads-files-pair: switches between Threads and Files via the inline project files toggle and remembers the choice", async () => {
   const user = userEvent.setup();
   useUi.setState({ leftBarView: "threads" });
   render(<App />);
-  const files = await screen.findByRole("tab", { name: "Files" });
-  expect(screen.getByRole("tab", { name: "Threads" })).toHaveAttribute("aria-selected", "true");
-  await user.click(files);
+  const filesToggle = await screen.findByRole("button", { name: "Toggle project files" });
+  expect(filesToggle).toHaveAttribute("aria-pressed", "false");
+  await user.click(filesToggle);
   expect(await screen.findByText("README.md")).toBeInTheDocument();
-  // The tools at the right of the switch in the Files view.
+  expect(filesToggle).toHaveAttribute("aria-pressed", "true");
+  // The tools in the Files view.
   expect(screen.getByRole("button", { name: "Collapse all" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Refresh" })).toBeInTheDocument();
   expect(JSON.parse(localStorage.getItem("orbyn.prefs.v1") ?? "{}").leftBarView).toBe("files");
-  await user.click(screen.getByRole("tab", { name: "Threads" }));
+  await user.click(filesToggle);
+  expect(filesToggle).toHaveAttribute("aria-pressed", "false");
   expect(screen.queryByRole("tree", { name: "Projects, worktrees and files" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Collapse all" })).toBeNull();
-  act(() => useUi.setState({ sidebarWidth: 180 }));
-  expect(screen.getByRole("tab", { name: "Files" })).toHaveTextContent("");
 });
 
 /** The thread runs in a subfolder of the worktree, as one in a subfolder project does: the service roots a worktree at the Git root. */

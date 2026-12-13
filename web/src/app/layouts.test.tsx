@@ -393,13 +393,15 @@ describe("the phone's sidebar", () => {
     // A full-screen sheet in the page's place: the places in the sidebar are reachable from the thread.
     expect(sidebar()).toBeInTheDocument();
     expect(within(sidebar()!).getByRole("link", { name: "Pull requests" })).toBeInTheDocument();
-    expect(within(sidebar()!).getByRole("link", { name: "Usage" })).toBeInTheDocument();
     expect(container.querySelector(".sidebar-sheet")).not.toBeNull();
     expect(container.querySelector(".shell")).toHaveAttribute("data-drawer", "open");
     expect(container.querySelector("main")).toHaveAttribute("hidden");
     // Focus lands in the sheet, on the link back to the page.
     expect(sheetClose()).toHaveFocus();
     expect(screen.getByRole("button", { name: "Hide sidebar" })).toHaveAttribute("aria-expanded", "true");
+    const workspace = within(sidebar()!).getByRole("button", { name: "Workspace" });
+    if (workspace.getAttribute("aria-expanded") !== "true") await user.click(workspace);
+    expect(within(sidebar()!).getByRole("link", { name: "Usage" })).toBeInTheDocument();
   });
 
   it("closes the sheet on Escape and on a chosen destination, leaving no focus or scroll behind", async () => {

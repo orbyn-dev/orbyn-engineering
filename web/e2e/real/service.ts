@@ -641,10 +641,9 @@ export async function toggleTerminal(page: Page) {
  * panel; there is no Files tab in the panel itself.
  */
 export async function openExplorer(page: Page) {
-  const switcher = page.getByRole("tablist", { name: "Left bar view" });
-  await expect(switcher).toBeVisible({ timeout: 30_000 });
-  const files = switcher.getByRole("tab", { name: "Files", exact: true });
-  if ((await files.getAttribute("aria-selected")) !== "true") await files.click();
+  const files = page.getByRole("button", { name: "Toggle project files", exact: true });
+  await expect(files).toBeVisible({ timeout: 30_000 });
+  if ((await files.getAttribute("aria-pressed")) !== "true") await files.click();
   const tree = page.getByRole("tree", { name: "Projects, worktrees and files" });
   await expect(tree).toBeVisible();
   return tree;

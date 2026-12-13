@@ -116,6 +116,8 @@ test("unavailable skills get a quiet line, never a blocking screen", async ({ pa
 });
 
 test("the Skills page opens from the sidebar, filters by the library's categories and returns focus to the opened card", async ({ page }) => {
+  const workspace = page.getByRole("button", { name: "Workspace" });
+  if ((await workspace.getAttribute("aria-expanded")) !== "true") await workspace.click();
   await page.getByRole("link", { name: /^Skills/ }).click();
   await expect(page.getByRole("heading", { name: "Skills", exact: true })).toBeVisible();
   const filters = page.getByRole("group", { name: "Filter skills" });
@@ -314,6 +316,8 @@ test("the draft docks its composer at the bottom with the heading above it", asy
 test("usage opens from the sidebar as a page", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/#/threads/t-done");
+  const workspace = page.getByRole("button", { name: "Workspace" });
+  if ((await workspace.getAttribute("aria-expanded")) !== "true") await workspace.click();
   await page.getByRole("link", { name: "Usage" }).click();
   const usage = page.getByRole("region", { name: "Usage" });
   await expect(usage.getByRole("heading", { name: "Daily processed tokens" })).toBeVisible();
