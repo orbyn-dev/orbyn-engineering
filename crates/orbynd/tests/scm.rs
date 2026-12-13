@@ -66,13 +66,15 @@ case "$1 $2" in
   "pr create") [ -f "$GH_FAIL" ] && { echo "no permission" >&2; exit 1; }
     echo "https://github.com/o/r/pull/12" ;;
   "pr view") [ "$3" = 99999 ] && { echo "GraphQL: Could not resolve to a PullRequest with the number of 99999. (repository.pullRequest)" >&2; exit 1; }
-    pull 12 "$(case "$PWD" in *second-repo*) echo Second;; *) echo T;; esac)" feature main ',"body":"Details","comments":[{"body":"hi"}],"reviews":[],"mergeable":"MERGEABLE","headRefOid":"abc","baseRefOid":"def","additions":3,"reviewRequests":[{"login":"sam"}]' ;;
+    case "$PWD" in *second-repo*) title=Second;; *) title=T;; esac
+    pull 12 "$title" feature main ',"body":"Details","comments":[{"body":"hi"}],"reviews":[],"mergeable":"MERGEABLE","headRefOid":"abc","baseRefOid":"def","additions":3,"reviewRequests":[{"login":"sam"}]' ;;
   "pr checks") echo '[{"name":"ci","state":"SUCCESS","link":"x","bucket":"pass"},{"name":"lint","state":"FAILURE","link":"y","bucket":"fail"},{"name":"e2e","state":"FAILURE","link":"https://github.com/o/r/actions/runs/555","bucket":"fail"}]'; exit 1 ;;
   "run view") echo "step failed: assertion error" ;;
   "run rerun") ;;
   "pr list") case "$*" in
       *--head*) echo "[$(pull 12 T feature main)]" ;;
-      *) echo "[$(pull 3 "Other$(case "$PWD" in *second-repo*) echo ' (second)';; esac)" h main),$(pull 4 Next i h)]" ;;
+      *) case "$PWD" in *second-repo*) title="Other (second)";; *) title=Other;; esac
+        echo "[$(pull 3 "$title" h main),$(pull 4 Next i h)]" ;;
     esac ;;
   "pr merge") echo MERGED > "$GH_STATE" ;;
   "pr close") [ "$3" = 66 ] && { echo "refused" >&2; exit 1; } ;;
