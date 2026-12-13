@@ -1730,6 +1730,11 @@ export function createMockApi(options: MockOptions = {}) {
         queued = [...queued, item];
         return { status: 201, body: item };
       }
+      if (seg[1] === "threads" && seg[3] === "background-tasks" && seg[4] && seg[5] === "stop") {
+        const thread = threads.find((t) => t.id === seg[2]);
+        if (!thread) return err(404, "not_found", "Thread not found.");
+        return { status: 204 };
+      }
       if (seg[1] === "threads" && seg[3] === "steer") return { status: 202 };
       if (seg[1] === "threads" && seg[3] === "fork") {
         const source = threads.find((t) => t.id === seg[2]);

@@ -187,7 +187,7 @@ test("hello names the codex family, the pinned app-server version and the reques
   assert.equal(hello.sdk.name, "codex app-server");
   assert.equal(hello.sdk.version, SDK_VERSION);
   assert.equal(SDK_VERSION, "0.156.1");
-  assert.deepEqual(hello.capabilities, ["steer", "fork", "rollback", "models", "usage", "readHistory"]);
+  assert.deepEqual(hello.capabilities, ["steer", "fork", "rollback", "models", "usage", "readHistory", "backgroundReport"]);
 });
 
 test("simple: thread/start, one turn, deltas, usage and exactly one runDone", async () => {

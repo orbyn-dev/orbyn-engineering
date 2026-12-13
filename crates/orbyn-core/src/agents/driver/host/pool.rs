@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::{Mutex, watch};
 use tokio_util::sync::CancellationToken;
 
-use super::connection::{ClosedReason, Connection};
+use super::connection::{BackgroundEventSink, ClosedReason, Connection};
 use super::frames::{ErrorKind, HostSdk};
 use super::process::{ConnectError, HostSpec, Transport, handshake};
 use super::state::{CrashInfo, HostState, Ledger, Restart, Timings};
@@ -119,6 +119,8 @@ pub struct Pool {
     /// the rewound messages immediately, so the engine must roll them back whenever the
     /// thread next sends.
     resume_at: std::sync::Mutex<HashMap<(String, String), String>>,
+    /// Sink for post-run background task AG-UI events on deferred sessions.
+    background_sink: std::sync::Mutex<Option<BackgroundEventSink>>,
     shutdown: CancellationToken,
     connections: AtomicU64,
 }
@@ -151,6 +153,7 @@ impl Pool {
             sdk_missing: AtomicBool::new(false),
             sessions: std::sync::Mutex::new(HashMap::new()),
             resume_at: std::sync::Mutex::new(HashMap::new()),
+            background_sink: std::sync::Mutex::new(None),
             shutdown: CancellationToken::new(),
             connections: AtomicU64::new(0),
         })
@@ -162,6 +165,37 @@ impl Pool {
 
     pub fn timings(&self) -> &Timings {
         &self.timings
+    }
+
+    /// Sets the sink used to persist post-run background task events for deferred sessions.
+    pub fn set_background_sink(&self, sink: BackgroundEventSink) {
+        *self
+            .background_sink
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sink);
+    }
+
+    /// Returns the sink used to persist post-run background task events, if configured.
+    pub fn background_sink(&self) -> Option<BackgroundEventSink> {
+        self.background_sink
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Stops an open background task belonging to `thread_id` on this pool's live connection.
+    pub async fn stop_background_task(&self, thread_id: &str, task_id: &str) -> bool {
+        let connection = {
+            let inner = self.inner.lock().await;
+            inner.current.clone()
+        };
+        let Some(connection) = connection.filter(|conn| !conn.is_closed()) else {
+            return false;
+        };
+        connection
+            .stop_background_task_for_thread(thread_id, task_id)
+            .await
+            .unwrap_or(false)
     }
 
     pub fn state(&self) -> HostState {

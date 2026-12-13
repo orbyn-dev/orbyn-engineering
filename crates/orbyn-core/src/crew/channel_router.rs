@@ -1900,6 +1900,18 @@ impl ThreadChannelService {
         });
     }
 
+    /// Updates a bot's live status label (for background task progress and tool heartbeats),
+    /// emitting SSE only when the label actually changes.
+    pub fn record_bot_status_progress(&self, thread_id: &str, bot_id: &str, label: &str) {
+        self.update_bot_and_emit(thread_id, bot_id, |bot| {
+            if bot.status_label == label {
+                return false;
+            }
+            bot.status_label = label.to_owned();
+            true
+        });
+    }
+
     /// Updates a bot's context usage percentage (clamped to `0..=100`), emitting SSE only when changed.
     pub fn record_bot_context_percent(&self, thread_id: &str, bot_id: &str, percent: Option<u8>) {
         let clamped = percent.map(|p| p.min(100));

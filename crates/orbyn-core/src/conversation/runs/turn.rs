@@ -1098,12 +1098,15 @@ impl RunManager {
                             break EngineOutcome::Failed(base);
                         }
                     }
-                    () = &mut tool_heartbeat, if delegated && !cancelling && !in_flight_tools.is_empty() => {
+                    () = &mut tool_heartbeat, if !cancelling && !in_flight_tools.is_empty() => {
                         let now = tokio::time::Instant::now();
                         tool_heartbeat
                             .as_mut()
                             .reset(now + TOOL_HEARTBEAT_INTERVAL);
                         let heartbeat = in_flight_tools.heartbeat_event(now);
+                        if let Some(core) = &crew {
+                            core.crew_channel_observe_event(&scope.thread_id, &heartbeat);
+                        }
                         if let Some(outcome) = self.write_events(scope, vec![heartbeat]) {
                             break outcome;
                         }

@@ -925,3 +925,156 @@ describe("context.compacted", () => {
     });
   });
 });
+
+describe("background.task.* and tool.heartbeat", () => {
+  it("projects background.task.started -> progress -> ended (finished) while preserving start metadata", () => {
+    const log = applyEvents("t", emptyLog, [
+      ev(1, { type: "RUN_STARTED", threadId: "t", runId: "r" }),
+      ev(2, {
+        type: "CUSTOM",
+        name: "background.task.started",
+        value: {
+          taskId: "bg-1",
+          toolCallId: "tc-1",
+          kind: "shell",
+          command: "cargo test -p orbyn-core crew::",
+          tool: "Bash",
+          cwd: "/workspace/repo",
+          startedAt: "2026-10-31T10:00:01Z",
+          stoppable: true,
+        },
+      }),
+      ev(3, {
+        type: "CUSTOM",
+        name: "background.task.progress",
+        value: {
+          taskId: "bg-1",
+          outputTail: "running 12 tests\ntest crew::ok ... ok",
+          elapsedSecs: 14,
+          logPath: "/tmp/bg-1.log",
+        },
+      }),
+      ev(4, {
+        type: "CUSTOM",
+        name: "background.task.ended",
+        value: {
+          taskId: "bg-1",
+          state: "finished",
+          exitCode: 0,
+          endedAt: "2026-10-31T10:00:25Z",
+        },
+      }),
+    ]);
+
+    expect(log.backgroundTasks["bg-1"]).toEqual({
+      taskId: "bg-1",
+      toolCallId: "tc-1",
+      kind: "shell",
+      command: "cargo test -p orbyn-core crew::",
+      tool: "Bash",
+      cwd: "/workspace/repo",
+      startedAt: "2026-10-31T10:00:01Z",
+      endedAt: "2026-10-31T10:00:25Z",
+      state: "finished",
+      exitCode: 0,
+      outputTail: "running 12 tests\ntest crew::ok ... ok",
+      logPath: "/tmp/bg-1.log",
+      stoppable: true,
+      elapsedSecs: 14,
+    });
+    expect(log.items.filter((item) => item.kind === "notice")).toContainEqual({
+      key: "notice:4",
+      seq: 4,
+      ts: "2026-10-31T10:00:00Z",
+      runId: "r",
+      kind: "notice",
+      tone: "neutral",
+      text: "cargo test -p orbyn-core crew:: finished",
+      code: "background.task.finished",
+    });
+    expect(log.timeline).toContainEqual({
+      seq: 4,
+      ts: "2026-10-31T10:00:00Z",
+      label: "Background task finished",
+      detail: "cargo test -p orbyn-core crew:: (exit 0)",
+      tone: "neutral",
+    });
+  });
+
+  it("surfaces an orphan-killed background task as a failed notice and error timeline entry", () => {
+    const log = applyEvents("t", emptyLog, [
+      ev(1, { type: "RUN_STARTED", threadId: "t", runId: "r" }),
+      ev(2, {
+        type: "CUSTOM",
+        name: "background.task.started",
+        value: {
+          taskId: "bg-orphan",
+          kind: "shell",
+          command: "gh pr checks 3258 --watch",
+          cwd: "/workspace/repo",
+          startedAt: "2026-10-31T10:00:01Z",
+          stoppable: true,
+        },
+      }),
+      ev(3, {
+        type: "CUSTOM",
+        name: "background.task.ended",
+        value: {
+          taskId: "bg-orphan",
+          state: "failed",
+          reason: "Terminated without result",
+          outputTail: "waiting for checks...",
+          endedAt: "2026-10-31T10:00:31Z",
+        },
+      }),
+    ]);
+
+    expect(log.backgroundTasks["bg-orphan"]).toMatchObject({
+      taskId: "bg-orphan",
+      state: "failed",
+      reason: "Terminated without result",
+      outputTail: "waiting for checks...",
+      command: "gh pr checks 3258 --watch",
+      cwd: "/workspace/repo",
+    });
+    expect(log.items.filter((item) => item.kind === "notice")).toContainEqual({
+      key: "notice:3",
+      seq: 3,
+      ts: "2026-10-31T10:00:00Z",
+      runId: "r",
+      kind: "notice",
+      tone: "error",
+      text: "gh pr checks 3258 --watch failed: Terminated without result",
+      code: "background.task.failed",
+    });
+    expect(log.timeline).toContainEqual({
+      seq: 3,
+      ts: "2026-10-31T10:00:00Z",
+      label: "Background task failed",
+      detail: "gh pr checks 3258 --watch — Terminated without result",
+      tone: "error",
+    });
+  });
+
+  it("tracks tool.heartbeat while tools are in flight and clears it on 0 or RUN_FINISHED", () => {
+    const running = applyEvents("t", emptyLog, [
+      ev(1, { type: "RUN_STARTED", threadId: "t", runId: "r" }),
+      ev(2, {
+        type: "CUSTOM",
+        name: "tool.heartbeat",
+        value: { in_flight: 1, elapsed_secs: 125, tools: ["Bash"] },
+      }),
+    ]);
+    expect(running.toolHeartbeat).toEqual({
+      inFlight: 1,
+      elapsedSecs: 125,
+      tools: ["Bash"],
+      at: "2026-10-31T10:00:00Z",
+    });
+
+    const cleared = applyEvents("t", running, [
+      ev(3, { type: "RUN_FINISHED", threadId: "t", runId: "r", outcome: { type: "success" } }),
+    ]);
+    expect(cleared.toolHeartbeat).toBeNull();
+  });
+});

@@ -7,13 +7,182 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
-use serde_json::Value;
+use orbyn_contracts::AgUiEvent;
+use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
 use super::frames::{AskFrame, HostError, HostSdk, Incoming, RunDone, decode, is_gated, request};
 use super::process::{Read, Ready, Transport};
 use super::state::{CrashInfo, CrashKind, ExitRecord, MalformedWindow, Timings};
+use crate::redaction::Redactor;
+
+/// One background task (shell, subagent, or workflow) reported by the engine host.
+#[derive(Clone, Debug)]
+pub struct BackgroundTaskRecord {
+    pub session_id: String,
+    pub thread_id: String,
+    pub task_id: String,
+    pub tool_call_id: Option<String>,
+    pub kind: String,
+    pub command: Option<String>,
+    pub tool: Option<String>,
+    pub cwd: Option<String>,
+    pub started_at: String,
+    pub started_instant: Instant,
+    pub stoppable: bool,
+}
+
+/// Sink for post-run background task AG-UI events on a deferred session.
+pub type BackgroundEventSink = Arc<dyn Fn(&str, AgUiEvent) + Send + Sync>;
+
+fn rfc3339_now() -> String {
+    crate::conversation::automations::rfc3339(crate::util::unix_now())
+        .unwrap_or_else(|| "1970-01-01T00:00:00Z".into())
+}
+
+fn optional_str(value: &Value, key: &str) -> Option<String> {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+}
+
+fn normalize_kind(raw: Option<&str>) -> &'static str {
+    match raw {
+        Some("shell") => "shell",
+        Some("workflow") => "workflow",
+        _ => "agent",
+    }
+}
+
+fn map_ended_state(status: Option<&str>, exit_code: Option<i64>) -> &'static str {
+    match status {
+        Some("stopped" | "cancelled" | "canceled" | "interrupted") => "stopped",
+        Some("killed" | "failed" | "error") => "failed",
+        Some("completed" | "exited" | "finished" | "succeeded") => {
+            if exit_code.is_some_and(|code| code != 0) {
+                "failed"
+            } else {
+                "finished"
+            }
+        }
+        _ => {
+            if exit_code.is_some_and(|code| code != 0) {
+                "failed"
+            } else {
+                "finished"
+            }
+        }
+    }
+}
+
+pub(super) fn background_started_event(record: &BackgroundTaskRecord) -> AgUiEvent {
+    let command = record
+        .command
+        .as_deref()
+        .map(|text| Redactor::locked().labelled(text));
+    let tool = record
+        .tool
+        .as_deref()
+        .map(|text| Redactor::locked().labelled(text));
+    AgUiEvent::Custom {
+        name: "background.task.started".into(),
+        value: json!({
+            "taskId": record.task_id,
+            "toolCallId": record.tool_call_id,
+            "kind": record.kind,
+            "command": command,
+            "tool": tool,
+            "cwd": record.cwd,
+            "startedAt": record.started_at,
+            "stoppable": record.stoppable,
+        }),
+    }
+}
+
+pub(super) fn background_progress_event(
+    task_id: &str,
+    record: Option<&BackgroundTaskRecord>,
+    event: &Value,
+) -> AgUiEvent {
+    let tool_call_id = optional_str(event, "toolCallId")
+        .or_else(|| record.and_then(|rec| rec.tool_call_id.clone()));
+    let output_tail = optional_str(event, "outputTail")
+        .or_else(|| optional_str(event, "output"))
+        .map(|text| Redactor::locked().labelled(&text));
+    let elapsed_secs = event
+        .get("elapsedSecs")
+        .and_then(Value::as_u64)
+        .unwrap_or_else(|| record.map_or(0, |rec| rec.started_instant.elapsed().as_secs()));
+    let log_path = optional_str(event, "logPath").or_else(|| optional_str(event, "log_path"));
+    AgUiEvent::Custom {
+        name: "background.task.progress".into(),
+        value: json!({
+            "taskId": task_id,
+            "toolCallId": tool_call_id,
+            "outputTail": output_tail,
+            "elapsedSecs": elapsed_secs,
+            "logPath": log_path,
+        }),
+    }
+}
+
+pub(super) fn background_ended_event(
+    task_id: &str,
+    record: Option<&BackgroundTaskRecord>,
+    event: &Value,
+) -> AgUiEvent {
+    let tool_call_id = optional_str(event, "toolCallId")
+        .or_else(|| record.and_then(|rec| rec.tool_call_id.clone()));
+    let kind = event
+        .get("kind")
+        .and_then(Value::as_str)
+        .map(|raw| normalize_kind(Some(raw)))
+        .unwrap_or_else(|| record.map_or("agent", |rec| rec.kind.as_str()));
+    let status = event.get("status").and_then(Value::as_str);
+    let exit_code = event
+        .get("exit")
+        .or_else(|| event.get("exitCode"))
+        .and_then(Value::as_i64);
+    let state = map_ended_state(status, exit_code);
+    let reason = optional_str(event, "reason")
+        .or_else(|| (status == Some("killed")).then(|| "killed".to_owned()))
+        .map(|text| Redactor::locked().labelled(&text));
+    let output_tail = optional_str(event, "outputTail")
+        .or_else(|| optional_str(event, "output"))
+        .map(|text| Redactor::locked().labelled(&text));
+    AgUiEvent::Custom {
+        name: "background.task.ended".into(),
+        value: json!({
+            "taskId": task_id,
+            "toolCallId": tool_call_id,
+            "kind": kind,
+            "state": state,
+            "exitCode": exit_code,
+            "reason": reason,
+            "outputTail": output_tail,
+            "endedAt": rfc3339_now(),
+        }),
+    }
+}
+
+pub(super) fn background_failed_event(record: &BackgroundTaskRecord, reason: &str) -> AgUiEvent {
+    AgUiEvent::Custom {
+        name: "background.task.ended".into(),
+        value: json!({
+            "taskId": record.task_id,
+            "toolCallId": record.tool_call_id,
+            "kind": record.kind,
+            "state": "failed",
+            "exitCode": Value::Null,
+            "reason": reason,
+            "outputTail": Value::Null,
+            "endedAt": rfc3339_now(),
+        }),
+    }
+}
 
 /// What a run hears from its host.
 #[derive(Debug)]
@@ -28,7 +197,10 @@ pub enum RunFrame {
     /// The host took the prompt: frames after this one are the prompt's own turn.
     Accepted,
     Done(RunDone),
-    Background(Value),
+    Background {
+        event: Value,
+        record: Option<BackgroundTaskRecord>,
+    },
 }
 
 /// Why a connection ended.
@@ -70,13 +242,21 @@ struct Route {
     session: String,
     thread: String,
     tx: mpsc::UnboundedSender<RunFrame>,
+    background_sink: Option<BackgroundEventSink>,
+}
+
+struct DeferredSession {
+    thread: String,
+    sink: BackgroundEventSink,
 }
 
 #[derive(Default)]
 struct Book {
     routes: HashMap<u64, Route>,
-    /// Background tasks the host reported started and not yet ended.
-    background: HashSet<String>,
+    /// Background tasks the host reported started and not yet ended, keyed by `task_id`.
+    background: HashMap<String, BackgroundTaskRecord>,
+    /// Sessions whose `closeSession` was deferred past `runDone` while background tasks remain open.
+    deferred: HashMap<String, DeferredSession>,
     closing: bool,
 }
 
@@ -91,6 +271,8 @@ struct Shared {
     pending: Mutex<HashMap<u64, Pending>>,
     book: Mutex<Book>,
     malformed: AtomicU64,
+    can_stop_task: bool,
+    can_background_hold: bool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -145,12 +327,20 @@ impl Connection {
         shutdown: CancellationToken,
         stop: CancellationToken,
     ) -> Arc<Self> {
+        let can_stop_task = ready.hello.capabilities.iter().any(|cap| cap == "stopTask");
+        let can_background_hold = ready
+            .hello
+            .capabilities
+            .iter()
+            .any(|cap| cap == "backgroundHold");
         let shared = Arc::new(Shared {
             // 1 was `init`.
             next_id: AtomicU64::new(2),
             pending: Mutex::default(),
             book: Mutex::default(),
             malformed: AtomicU64::new(0),
+            can_stop_task,
+            can_background_hold,
         });
         let (closed_tx, closed) = watch::channel(None);
         let connection = Arc::new(Self {
@@ -254,7 +444,13 @@ impl Connection {
     }
 
     /// Where the frames of `send_id` (and the background frames of `session`) go.
-    pub fn register(&self, send_id: u64, session: &str, thread: &str) -> Result<RunRoute, Closing> {
+    pub fn register(
+        &self,
+        send_id: u64,
+        session: &str,
+        thread: &str,
+        background_sink: Option<BackgroundEventSink>,
+    ) -> Result<RunRoute, Closing> {
         let mut book = lock(&self.shared.book);
         if book.closing {
             return Err(Closing);
@@ -266,6 +462,7 @@ impl Connection {
                 session: session.to_owned(),
                 thread: thread.to_owned(),
                 tx,
+                background_sink,
             },
         );
         Ok(RunRoute {
@@ -300,6 +497,70 @@ impl Connection {
         lock(&self.shared.book).background.len()
     }
 
+    /// Whether `session_id` has an active deferred-close observer holding it open past `runDone`.
+    pub fn is_session_deferred(&self, session_id: &str) -> bool {
+        lock(&self.shared.book).deferred.contains_key(session_id)
+    }
+
+    /// Removes and returns all open background tasks for `session_id`, also clearing any
+    /// deferred-close observer for that session.
+    pub fn take_open_background_for_session(&self, session_id: &str) -> Vec<BackgroundTaskRecord> {
+        let mut book = lock(&self.shared.book);
+        book.deferred.remove(session_id);
+        let ids: Vec<String> = book
+            .background
+            .iter()
+            .filter(|(_, record)| record.session_id == session_id)
+            .map(|(id, _)| id.clone())
+            .collect();
+        ids.into_iter()
+            .filter_map(|id| book.background.remove(&id))
+            .collect()
+    }
+
+    /// Sends `stopTask` for an open background task. Returns `Ok(false)` if no such task is
+    /// running or the host cannot stop tasks.
+    pub async fn stop_background_task(&self, task_id: &str) -> Result<bool, RequestError> {
+        let session_id = {
+            let book = lock(&self.shared.book);
+            book.background
+                .get(task_id)
+                .filter(|record| record.stoppable)
+                .map(|record| record.session_id.clone())
+        };
+        let Some(session_id) = session_id else {
+            return Ok(false);
+        };
+        let reply = self
+            .request(
+                "stopTask",
+                json!({ "sessionId": session_id, "taskId": task_id }),
+            )
+            .await?;
+        Ok(reply
+            .get("stopped")
+            .and_then(Value::as_bool)
+            .unwrap_or(true))
+    }
+
+    /// Sends `stopTask` for an open background task belonging to `thread_id`.
+    pub async fn stop_background_task_for_thread(
+        &self,
+        thread_id: &str,
+        task_id: &str,
+    ) -> Result<bool, RequestError> {
+        let matches = {
+            let book = lock(&self.shared.book);
+            book.background
+                .get(task_id)
+                .is_some_and(|record| record.thread_id == thread_id && record.stoppable)
+        };
+        if !matches {
+            return Ok(false);
+        }
+        self.stop_background_task(task_id).await
+    }
+
     /// The threads that have a run open, each once, in order.
     pub fn open_threads(&self) -> Vec<String> {
         let mut threads: Vec<String> = lock(&self.shared.book)
@@ -323,7 +584,12 @@ impl Connection {
     }
 }
 
-fn dispatch(shared: &Shared, frame: Incoming, pings: &mut HashSet<u64>) -> bool {
+fn dispatch(
+    shared: &Shared,
+    frame: Incoming,
+    pings: &mut HashSet<u64>,
+    outbox: &mpsc::UnboundedSender<String>,
+) -> bool {
     let route = |send_id: u64, frame: RunFrame| {
         let book = lock(&shared.book);
         if let Some(route) = book.routes.get(&send_id) {
@@ -362,30 +628,128 @@ fn dispatch(shared: &Shared, frame: Incoming, pings: &mut HashSet<u64>) -> bool 
         ),
         Incoming::RunDone(done) => {
             // Exactly one `runDone` reaches a run: the route goes with it, so a second is dropped.
-            let removed = lock(&shared.book).routes.remove(&done.send_id);
+            // Atomically hand off open background tasks to `book.deferred` under the same lock so
+            // no `background` frame between `runDone` and `Run::drive` cleanup can be dropped.
+            let removed = {
+                let mut book = lock(&shared.book);
+                let removed = book.routes.remove(&done.send_id);
+                if let Some(route) = removed.as_ref()
+                    && shared.can_background_hold
+                    && !book.closing
+                    && book
+                        .background
+                        .values()
+                        .any(|record| record.session_id == route.session)
+                {
+                    let sink = route
+                        .background_sink
+                        .clone()
+                        .unwrap_or_else(|| Arc::new(|_, _| {}));
+                    book.deferred.insert(
+                        route.session.clone(),
+                        DeferredSession {
+                            thread: route.thread.clone(),
+                            sink,
+                        },
+                    );
+                }
+                removed
+            };
             if let Some(route) = removed {
                 let _ = route.tx.send(RunFrame::Done(done));
             }
         }
         Incoming::Log { level, event } => record_log(&level, event.as_ref()),
         Incoming::Background { session_id, event } => {
-            let mut book = lock(&shared.book);
-            let id = event.get("id").and_then(Value::as_str).map(str::to_owned);
-            match (event.get("type").and_then(Value::as_str), id) {
-                (Some("started"), Some(id)) => {
-                    book.background.insert(id);
-                }
-                (Some("ended"), Some(id)) => {
-                    book.background.remove(&id);
-                }
-                _ => {}
-            }
-            if let Some(route) = book
-                .routes
-                .values()
-                .find(|route| route.session == session_id)
+            let mut deferred_emit: Option<(BackgroundEventSink, String, AgUiEvent, bool)> = None;
             {
-                let _ = route.tx.send(RunFrame::Background(event));
+                let mut book = lock(&shared.book);
+                let thread_id = book
+                    .routes
+                    .values()
+                    .find(|route| route.session == session_id)
+                    .map(|route| route.thread.clone())
+                    .or_else(|| {
+                        book.deferred
+                            .get(&session_id)
+                            .map(|deferred| deferred.thread.clone())
+                    })
+                    .unwrap_or_default();
+                let id = event.get("id").and_then(Value::as_str).map(str::to_owned);
+                let event_type = event.get("type").and_then(Value::as_str);
+                let record = match (event_type, id.as_deref()) {
+                    (Some("started"), Some(id)) => {
+                        let rec = BackgroundTaskRecord {
+                            session_id: session_id.clone(),
+                            thread_id: thread_id.clone(),
+                            task_id: id.to_owned(),
+                            tool_call_id: optional_str(&event, "toolCallId"),
+                            kind: normalize_kind(event.get("kind").and_then(Value::as_str))
+                                .to_owned(),
+                            command: optional_str(&event, "command"),
+                            tool: optional_str(&event, "tool")
+                                .or_else(|| optional_str(&event, "description")),
+                            cwd: optional_str(&event, "cwd"),
+                            started_at: rfc3339_now(),
+                            started_instant: Instant::now(),
+                            stoppable: shared.can_stop_task,
+                        };
+                        book.background.insert(id.to_owned(), rec.clone());
+                        Some(rec)
+                    }
+                    (Some("progress"), Some(id)) => book.background.get(id).cloned(),
+                    (Some("ended"), Some(id)) => book.background.remove(id),
+                    _ => None,
+                };
+                if let Some(route) = book
+                    .routes
+                    .values()
+                    .find(|route| route.session == session_id)
+                {
+                    let _ = route.tx.send(RunFrame::Background { event, record });
+                } else if let Some(deferred) = book.deferred.get(&session_id) {
+                    let agui = match (event_type, id.as_deref()) {
+                        (Some("started"), _) => record.as_ref().map(background_started_event),
+                        (Some("progress"), Some(id)) => {
+                            Some(background_progress_event(id, record.as_ref(), &event))
+                        }
+                        (Some("ended"), Some(id)) => {
+                            Some(background_ended_event(id, record.as_ref(), &event))
+                        }
+                        _ => None,
+                    };
+                    let still_open = book
+                        .background
+                        .values()
+                        .any(|rec| rec.session_id == session_id);
+                    let sink = deferred.sink.clone();
+                    let thread = deferred.thread.clone();
+                    let should_close = !still_open;
+                    if should_close {
+                        book.deferred.remove(&session_id);
+                    }
+                    if let Some(agui) = agui {
+                        deferred_emit = Some((sink, thread, agui, should_close));
+                    } else if should_close {
+                        let req_id = shared.next_id.fetch_add(1, Ordering::Relaxed);
+                        let _ = outbox.send(request(
+                            req_id,
+                            "closeSession",
+                            json!({ "sessionId": session_id }),
+                        ));
+                    }
+                }
+            }
+            if let Some((sink, thread, agui, should_close)) = deferred_emit {
+                sink(&thread, agui);
+                if should_close {
+                    let req_id = shared.next_id.fetch_add(1, Ordering::Relaxed);
+                    let _ = outbox.send(request(
+                        req_id,
+                        "closeSession",
+                        json!({ "sessionId": session_id }),
+                    ));
+                }
             }
         }
     }
@@ -489,7 +853,7 @@ async fn watch_host(
                 }
                 Some(Read::Line(line)) => match decode(&line) {
                     Ok(frame) => {
-                        if dispatch(&shared, frame, &mut pings) {
+                        if dispatch(&shared, frame, &mut pings, &transport.outbox) {
                             misses = 0;
                         }
                     }
@@ -548,7 +912,38 @@ async fn watch_host(
     if let ClosedReason::Crash(text) = &reason {
         tracing::warn!(kind = ?text.kind, exit = ?exit.map(|exit| exit.describe()), "{}", text.message);
     }
-    lock(&shared.book).closing = true;
+    let deferred_failed: Vec<(BackgroundEventSink, String, AgUiEvent)> = {
+        let mut book = lock(&shared.book);
+        book.closing = true;
+        let fail_reason = if matches!(reason, ClosedReason::Crash(_)) {
+            "terminated_without_result"
+        } else {
+            "terminated_on_run_end"
+        };
+        let deferred = std::mem::take(&mut book.deferred);
+        let mut events = Vec::new();
+        for (session_id, observer) in deferred {
+            let open_ids: Vec<String> = book
+                .background
+                .iter()
+                .filter(|(_, rec)| rec.session_id == session_id)
+                .map(|(task_id, _)| task_id.clone())
+                .collect();
+            for task_id in open_ids {
+                if let Some(rec) = book.background.remove(&task_id) {
+                    events.push((
+                        observer.sink.clone(),
+                        observer.thread.clone(),
+                        background_failed_event(&rec, fail_reason),
+                    ));
+                }
+            }
+        }
+        events
+    };
+    for (sink, thread, event) in deferred_failed {
+        sink(&thread, event);
+    }
     // Runs read the reason first, then find their routes gone.
     let _ = closed.send(Some(reason.clone()));
     lock(&shared.pending).clear();
@@ -628,11 +1023,14 @@ mod tests {
             pending: Mutex::default(),
             book: Mutex::default(),
             malformed: AtomicU64::new(0),
+            can_stop_task: false,
+            can_background_hold: false,
         };
+        let (outbox, _rx) = mpsc::unbounded_channel();
         let frame = decode(frame).unwrap();
         assert!(matches!(frame, Incoming::Log { .. }), "a log frame");
         tracing::subscriber::with_default(Capture, || {
-            dispatch(&shared, frame, &mut HashSet::new());
+            dispatch(&shared, frame, &mut HashSet::new(), &outbox);
         });
         LINES.with(|lines| lines.borrow().join("\n"))
     }
