@@ -6,6 +6,8 @@ use super::*;
 
 #[path = "viewed_scope.rs"]
 mod viewed_scope;
+#[path = "work_items.rs"]
+mod work_items;
 
 /// A second repository of the project with the given folder name and `origin` remote. Returns its repository id.
 async fn add_folder(f: &Fixture, project: &str, name: &str, remote: &str) -> String {

@@ -10,7 +10,8 @@ use orbyn_contracts::{
     AddPullComment, AskAboutStop, BranchAction, BulkClosePulls, CheckoutPull,
     DismissLinkSuggestion, EditPullComment, GeneratePullGuide, MergePull, PullAction, PullCheckLog,
     PullDetailsRequest, ReactPullComment, RerunPullCheck, ResolvePullThread, SetFilesViewed,
-    SetPullPeople, SetRepositoryForge, StackAction, SubmitReview, UpdatePull, WorkOnPull,
+    SetPullPeople, SetPullWorkItem, SetRepositoryForge, StackAction, SubmitReview, UpdatePull,
+    WorkOnPull,
 };
 use orbyn_core::CoreError;
 use orbyn_core::source_control::forge::PullFilter;
@@ -99,6 +100,10 @@ fn repo_scoped_routes() -> Router<AppState> {
             post(resolve_thread),
         )
         .route("/api/projects/{id}/pulls/{number}/timeline", get(timeline))
+        .route(
+            "/api/projects/{id}/pulls/{number}/work-items",
+            get(work_items).post(set_work_item),
+        )
         .route("/api/projects/{id}/pulls/{number}/files", get(files))
         .route(
             "/api/projects/{id}/pulls/{number}/breakdown",
@@ -351,6 +356,29 @@ pub async fn timeline(
         state
             .core
             .pull_timeline(&id, number, refresh_of(&query))
+            .await?,
+    ))
+}
+
+// repo_scope installs the selection, but leaves malformed queries for the handler to reject.
+async fn work_items(
+    State(state): State<AppState>,
+    Path((id, number)): Path<(String, u64)>,
+    Query(_): Query<RepoQuery>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.pull_work_items(&id, number).await?))
+}
+
+async fn set_work_item(
+    State(state): State<AppState>,
+    Path((id, number)): Path<(String, u64)>,
+    Query(_): Query<RepoQuery>,
+    ApiJson(body): ApiJson<SetPullWorkItem>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(
+        state
+            .core
+            .set_pull_work_item(&id, number, &body, LOCAL_USER)
             .await?,
     ))
 }

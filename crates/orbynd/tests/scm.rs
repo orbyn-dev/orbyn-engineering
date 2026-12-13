@@ -134,6 +134,14 @@ async fn fixture() -> Fixture {
 
 /// `fixture` with more environment for the service, as `ORBYN_MULTI_REPO=1` for a project of several repositories.
 async fn fixture_with(more_env: Vec<(String, String)>) -> Fixture {
+    fixture_with_options(Options {
+        env: more_env,
+        ..Options::default()
+    })
+    .await
+}
+
+async fn fixture_with_options(options: Options) -> Fixture {
     let dir = TempDir::new();
     let bin = dir.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -182,12 +190,12 @@ async fn fixture_with(more_env: Vec<(String, String)>) -> Fixture {
             dir.path().join("gh-short").to_string_lossy().into_owned(),
         ),
     ];
-    env.extend(more_env);
+    env.extend(options.env);
     let (service, thread) = setup(
         &dir,
         Options {
             env,
-            ..Options::default()
+            args: options.args,
         },
         "codex",
     )
