@@ -249,6 +249,10 @@ pub(super) async fn viewer(cwd: &Path) -> Option<String> {
     // Never infer this from az account show. A DevOps PAT may select a
     // different identity from the active Azure subscription.
     let target = Target::resolve(cwd).await.ok()?;
+    viewer_for(cwd, &target).await
+}
+
+pub(super) async fn viewer_for(cwd: &Path, target: &Target) -> Option<String> {
     // The extension resolves "me" via the DevOps connection's authenticated
     // identity. A first-time contributor has no matching PR and stays unknown.
     let mine = target

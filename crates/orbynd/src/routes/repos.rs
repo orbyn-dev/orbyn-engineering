@@ -9,10 +9,11 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use orbyn_contracts::{
-    AddRepoFolder, AddThreadRepo, CloneRepo, CreateRepo, ScanRepos, StartThreadInput,
+    AddRepoFolder, AddThreadRepo, CloneRepo, CreateRepo, PublishLinkedRepository, ScanRepos,
+    StartThreadInput,
 };
 
-use crate::http::{ApiJson, ApiResult, AppState};
+use crate::http::{ApiJson, ApiResult, AppState, LOCAL_USER};
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -86,8 +87,14 @@ async fn scan(
 async fn publish(
     State(state): State<AppState>,
     Path((id, repo_id)): Path<(String, String)>,
+    ApiJson(body): ApiJson<PublishLinkedRepository>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.publish_repo(&id, &repo_id).await?))
+    Ok(Json(
+        state
+            .core
+            .publish_repo(&id, &repo_id, &body, LOCAL_USER)
+            .await?,
+    ))
 }
 
 async fn trust(

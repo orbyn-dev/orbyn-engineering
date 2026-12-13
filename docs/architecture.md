@@ -779,6 +779,20 @@ active `gt` login can identify a custom Forgejo instance by its HTTPS base URL,
 including the port and installation path. Other unknown hosts default to GitHub
 Enterprise. Bitbucket operations remain unsupported. CLI arguments bypass the shell.
 
+Settings can check the selected trusted repository separately from CLI sign-in.
+Azure checks its organization, project and repository through the extension. A
+viewer may be unknown even after a successful read. Forgejo verifies the active
+`gt` account, exact instance URL and repository. Neither result promises write
+access. A disabled provider receives no probe during this check.
+
+For an otherwise unknown host, the person may pin Forgejo to that origin even
+before signing in. The override is stored in local Git config under
+`orbyn.forgejo-<sha256 of the effective origin>`. Worktrees share it. A different
+origin does not inherit it. Only the exact local key is read, excluding includes
+and global config. Clearing the pin restores automatic detection. A mapped host
+cannot fall back to `tea`, GitHub Enterprise or the GitHub-only paths in Crew.
+The service audits the choice and clears cached PR reads.
+
 Azure and Forgejo pull request details include `forge` and `capabilities`. Callers
 can use these fields to show the available actions. Both API adapters read changed
 files, commits, discussions and checks and support reviews, reviewer and label
@@ -4597,6 +4611,8 @@ every method, path and which routes need a credential.
 | `GET, POST /api/threads/:id/branches`, `POST .../branches/switch` | List, create and switch |
 | `POST /api/threads/:id/vcs/refresh-status` | `VcsStatus`: branch or detached HEAD, HEAD, tracking ref, ahead/behind and working-tree change counts, read from Git now; `400` outside Git, `403 folder_untrusted` |
 | `POST /api/threads/:id/vcs/refs`, `POST .../vcs/refs/switch` | `CreateBranch` creates a branch at an optional start without switching (`201`); `SwitchBranch` switches (`204`); `400` invalid name or outside Git, `409 thread_busy`/`git_failed` |
+| `GET /api/projects/:id/forge-access` | Person-only, uncached `RepositoryForgeAccess` for the trusted repository selected by optional `repo_id`. Returns the sanitized origin and read status. |
+| `PUT /api/projects/:id/forge-access` | Person-only `SetRepositoryForge` with the checked `origin_id` and `mapping` (`forgejo` or `auto`). Returns the updated access check. A stale origin returns `409 settings_conflict`. |
 | `GET /api/forges?rescan=true` | `ForgeStatus[]`; the last answer for a minute, then read again in the background; `rescan` asks the CLIs now |
 | `GET /api/clones`, `POST /api/clones` | `CloneJob[]`; start a background clone (`202`), with an optional `path` |
 | `POST /api/clones/:id/cancel`, `/retry` | Stop a running clone; run a failed or cancelled one again |
@@ -4626,6 +4642,7 @@ every method, path and which routes need a credential.
 | `GET, POST .../pulls/:number/stack` | `PullStack`; `StackAction` to `PullBulkResult[]` |
 | `POST .../pulls/:number/checkout` | `CheckoutPull` to `PullCheckout`, in place or in `<repo>-wt/pr-<n>` |
 | `POST .../pulls/:number/work` | `WorkOnPull`: a new thread on that worktree, linked |
+| `POST /api/projects/:id/repos/:repo_id/publish` | Person-only linked repository publication. Requires an independent trusted Git checkout in a trusted project, an explicit Azure or Forgejo `PublishLinkedRepository`, a committed branch and no origin. The displayed `expected_branch` must match the branch pinned before remote creation. Returns the updated `RepoRow` after the pinned push. No primary fallback. |
 | `POST /api/projects/:id/publish` | `PublishProject`: create the remote and push via Git. Azure requires `host_url` and `project`, Forgejo requires `host_url` and `owner` |
 | `POST /api/runs/:id/cancel` | Cancel |
 | `POST /api/threads/:id/force-stop` | `ForcedStop`: end the run now; `run_id` is empty when nothing was running |

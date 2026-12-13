@@ -10,7 +10,7 @@ use orbyn_contracts::{
     AddPullComment, AskAboutStop, BranchAction, BulkClosePulls, CheckoutPull,
     DismissLinkSuggestion, EditPullComment, GeneratePullGuide, MergePull, PullAction, PullCheckLog,
     PullDetailsRequest, ReactPullComment, RerunPullCheck, ResolvePullThread, SetFilesViewed,
-    SetPullPeople, StackAction, SubmitReview, UpdatePull, WorkOnPull,
+    SetPullPeople, SetRepositoryForge, StackAction, SubmitReview, UpdatePull, WorkOnPull,
 };
 use orbyn_core::CoreError;
 use orbyn_core::source_control::forge::PullFilter;
@@ -31,6 +31,10 @@ pub fn routes() -> Router<AppState> {
         .route("/api/threads/{id}/pulls/{number}/review", post(review_pull))
         .route("/api/threads/{id}/pulls/{number}/merge", post(merge_pull))
         .route("/api/forges", get(forges))
+        .route(
+            "/api/projects/{id}/forge-access",
+            get(forge_access).put(set_repository_forge),
+        )
         .route("/api/pulls", get(all))
         .route("/api/pulls/details", post(details))
         .route("/api/projects/{id}/branches/detail", get(branch_detail))
@@ -723,7 +727,34 @@ pub async fn forges(
     Json(state.core.forges(rescan).await)
 }
 
-/// A multi-repository thread's repository for a pull request call, as `?repo_id=`; absent is the primary one.
+async fn forge_access(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(query): Query<RepoQuery>,
+) -> ApiResult<impl IntoResponse> {
+    let access = orbyn_core::in_repo(
+        query.repo_id,
+        state.core.source_control_repository_access(&id),
+    )
+    .await?;
+    Ok(Json(access))
+}
+
+async fn set_repository_forge(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(query): Query<RepoQuery>,
+    ApiJson(body): ApiJson<SetRepositoryForge>,
+) -> ApiResult<impl IntoResponse> {
+    let access = orbyn_core::in_repo(
+        query.repo_id,
+        state.core.set_repository_forge(&id, body, LOCAL_USER),
+    )
+    .await?;
+    Ok(Json(access))
+}
+
+/// The repository named by `?repo_id=`; absent is the primary one.
 #[derive(serde::Deserialize)]
 pub(super) struct RepoQuery {
     #[serde(default)]

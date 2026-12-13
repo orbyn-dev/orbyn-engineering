@@ -9,6 +9,7 @@ import { Presence } from "../../ui/Presence";
 import { reposApi, useRepos } from "./api";
 import type { RepoRow, ReposView } from "./contract";
 import { AddFolderDialog, CancelCloneDialog, CloneDialog, CreateDialog, RemoveDialog, SetupGitDialog, TrustDialog } from "./Dialogs";
+import { canSendPersonKey } from "../../api/personKey";
 import { PublishDialog } from "./Publish";
 import { ScanDialog, type ScanMode } from "./Scan";
 import { branchText, cloneText, plain, repoState, STATE_LABEL } from "./model";
@@ -95,7 +96,7 @@ export function RepositoriesSection({ projectId, projectName, disabled = false }
   const rowItems = (row: RepoRow): MenuItem[] => {
     const state = repoState(row);
     return [
-      ...(state === "trusted" && !row.has_remote && row.clone === null ? [{ label: "Publish to GitHub…", onSelect: () => setOpen({ kind: "publish", repo: row }) }] : []),
+      ...(canSendPersonKey() && state === "trusted" && !row.has_remote && row.clone === null ? [{ label: "Publish repository…", onSelect: () => setOpen({ kind: "publish", repo: row }) }] : []),
       ...(state === "untrusted" && row.clone === null ? [{ label: "Trust this folder…", onSelect: () => setOpen({ kind: "trust", repo: row }) }] : []),
       { label: "Remove from project…", destructive: true, separatorBefore: true, onSelect: () => setOpen({ kind: "remove", repo: row }) },
     ];

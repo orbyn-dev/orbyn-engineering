@@ -271,8 +271,10 @@ async fn branch(cwd: &Path) -> Result<(String, String)> {
     }
     let branch = text(&git(cwd, &["branch", "--show-current"]).await?);
     check_branch_operand(&branch)?;
+    // Resolve the branch we just read, even if another checkout moves HEAD.
+    let revision = format!("refs/heads/{branch}^{{commit}}");
     let head = text(
-        &git(cwd, &["rev-parse", "--verify", "HEAD^{commit}"])
+        &git(cwd, &["rev-parse", "--verify", &revision])
             .await
             .map_err(|_| {
                 CoreError::Invalid("Commit the first change before publishing this branch.".into())
@@ -289,8 +291,14 @@ pub(crate) async fn create_and_push(
     cwd: &Path,
     name: &str,
     request: &PublishProject,
+    expected_branch: Option<&str>,
 ) -> Result<()> {
     let pinned = branch(cwd).await?;
+    if expected_branch.is_some_and(|expected| expected != pinned.0) {
+        return Err(CoreError::Invalid(
+            "The selected branch changed. Refresh the repository before publishing.".into(),
+        ));
+    }
     let remote = match forge {
         Forge::Azure => create_azure(cwd, name, request).await?,
         Forge::Forgejo => create_forgejo(cwd, name, request).await?,

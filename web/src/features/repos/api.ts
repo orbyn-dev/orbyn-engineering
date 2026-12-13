@@ -1,13 +1,40 @@
 import { useCallback, useEffect, useState } from "react";
+import { checkRepositoryAccess } from "../../api/forgeAccess";
 import { useAsync } from "../../lib/useAsync";
-import { ApiFailure, request } from "../../api/client";
-import type { Thread } from "../../api/types";
+import { api, ApiFailure, request } from "../../api/client";
+import type { ForgeStatus, Thread } from "../../api/types";
 import type { GitAction } from "../../generated/GitAction";
 import type { GitActionResult } from "../../generated/GitActionResult";
-import type { AddThreadRepo, PublishInput, RepoScan, ReposApi, ReposView, RepoRow, StartThreadInput, TaskFolder, ThreadRepo } from "./contract";
+import type { AddThreadRepo, HostedPublish, PublishInput, RepoScan, ReposApi, ReposView, RepoRow, StartThreadInput, TaskFolder, ThreadRepo } from "./contract";
 import { cleanScan, cleanTaskFolder } from "./scanModel";
 
 const q = encodeURIComponent;
+export function publicationHosts(signal: AbortSignal) {
+  return request<ForgeStatus[]>("GET", "/api/forges?rescan=true", undefined, signal);
+}
+
+type PrimaryTarget = HostedPublish | { forge: "github"; name: string; private: boolean };
+
+export function publishPrimary(projectId: string, target: PrimaryTarget) {
+  return api.publishProject(projectId, target);
+}
+
+/** A failed readback must never prompt a second create. Only link a matching, readable origin. */
+export async function publishedUrl(projectId: string, repoId: string, target: PrimaryTarget) {
+  const access = await checkRepositoryAccess(projectId, repoId).catch(() => null);
+  if (target.forge === "github") {
+    // GitHub Enterprise may use another host. Never guess github.com from a successful push.
+    return access?.forge === "github" && access.host === "https://github.com" && access.repository === target.name
+      ? "https://github.com/" + target.name : null;
+  }
+  if (!access?.readable || access.forge !== target.forge || access.host !== target.host_url) return null;
+  const [owner, name, extra] = access.repository.split("/");
+  if (!owner || !name || extra !== undefined || name !== target.name || owner === "." || owner === "..") return null;
+  const requested = target.forge === "azure" ? target.project : target.owner;
+  if (owner.toLowerCase() !== requested.toLowerCase()) return null;
+  return target.host_url + "/" + encodeURIComponent(owner) + (target.forge === "azure" ? "/_git/" : "/") + encodeURIComponent(name);
+}
+
 const isMissing = (error: unknown) => error instanceof ApiFailure && error.status === 404;
 
 /** A phase that ran and failed is the last one in the answer: it is the person's failure to read, not a success. */
@@ -43,7 +70,7 @@ const http: ReposApi = {
   create: (projectId, name) => request<RepoRow>("POST", `/api/projects/${q(projectId)}/repos/create`, { name }),
   clone: (projectId, source) => request<RepoRow>("POST", `/api/projects/${q(projectId)}/repos/clone`, { source }),
   cancelClone: (projectId, repoId) => request<RepoRow>("POST", `/api/projects/${q(projectId)}/repos/${q(repoId)}/clone/cancel`),
-  publish: (projectId, repoId, input: PublishInput) => request<RepoRow>("POST", `/api/projects/${q(projectId)}/repos/${q(repoId)}/publish`, { name: input.name, visibility: input.visibility }),
+  publish: (projectId, repoId, input: PublishInput) => request<RepoRow>("POST", `/api/projects/${q(projectId)}/repos/${q(repoId)}/publish`, input),
   trust: (projectId, repoId) => request<RepoRow>("POST", `/api/projects/${q(projectId)}/repos/${q(repoId)}/trust`),
   setupGit: (projectId, repoId) => request<RepoRow>("POST", `/api/projects/${q(projectId)}/repos/${q(repoId)}/setup-git`),
   async remove(projectId, repoId) { await request<void>("POST", `/api/projects/${q(projectId)}/repos/${q(repoId)}/remove`); },

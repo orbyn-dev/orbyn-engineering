@@ -251,7 +251,7 @@ async fn live_private_forgejo_publication() {
         owner: Some("devfixture".into()),
         project: None,
     };
-    create_and_push(Forge::Forgejo, cwd, &name, &request)
+    create_and_push(Forge::Forgejo, cwd, &name, &request, None)
         .await
         .unwrap();
     assert_eq!(

@@ -5,7 +5,7 @@ use super::forges::{prompt_of, put_json};
 use super::*;
 
 /// A second repository of the project with the given folder name and `origin` remote. Returns its repository id.
-async fn add_repo(f: &Fixture, project: &str, name: &str, remote: &str) -> String {
+async fn add_folder(f: &Fixture, project: &str, name: &str, remote: &str) -> String {
     let path = f._dir.path().join(name);
     std::fs::create_dir_all(&path).unwrap();
     run_git(&path, &["init", "-q", "-b", "main"]);
@@ -24,7 +24,11 @@ async fn add_repo(f: &Fixture, project: &str, name: &str, remote: &str) -> Strin
         )
         .await;
     assert_eq!(status, 200, "{added}");
-    let id = added["id"].as_str().unwrap().to_owned();
+    added["id"].as_str().unwrap().to_owned()
+}
+
+async fn add_repo(f: &Fixture, project: &str, name: &str, remote: &str) -> String {
+    let id = add_folder(f, project, name, remote).await;
     let (status, trusted) = f
         .service
         .send(
@@ -46,6 +50,57 @@ async fn get(f: &Fixture, path: &str) -> (u16, Value) {
     let response = f.service.get(path).send().await.unwrap();
     let status = response.status().as_u16();
     (status, response.json().await.unwrap_or(Value::Null))
+}
+
+#[tokio::test]
+async fn forge_access_and_mapping_are_bound_to_the_trusted_repository_and_origin() {
+    let f = fixture_with(vec![("ORBYN_MULTI_REPO".to_owned(), "1".to_owned())]).await;
+    f.hosted();
+    // No login is available. Choosing Forgejo should still pin the host, without claiming access.
+    let gt = f._dir.path().join("bin/gt");
+    std::fs::write(&gt, "#!/bin/sh\nexit 1\n").unwrap();
+    std::fs::set_permissions(&gt, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let project = f.project().await;
+    let id = add_folder(&f, &project, "custom", "https://example.test/o/other.git").await;
+    let primary = format!("/api/projects/{project}/forge-access");
+    let scoped = format!("{primary}?repo_id={id}");
+    let (status, original) = get(&f, &primary).await;
+    assert_eq!(status, 200, "{original}");
+    assert_eq!(original["forge"], "github");
+    assert_eq!(original["can_map"], false);
+    let wrong = json!({"origin_id": original["origin_id"], "mapping": "forgejo"});
+    let (status, refused) = get(&f, &scoped).await;
+    assert_eq!(status, 409, "{refused}");
+    assert_eq!(refused["code"], "repo_untrusted");
+    assert_eq!(put_json(&f.service, &scoped, wrong.clone()).await, 409);
+    let trust = format!("/api/projects/{project}/repos/{id}/trust");
+    assert_eq!(f.service.send(&trust, json!({})).await.0, 200);
+    let (status, custom) = get(&f, &scoped).await;
+    assert_eq!(status, 200, "{custom}");
+    assert_eq!(custom["host"], "https://example.test");
+    assert_eq!(custom["repository"], "o/other");
+    assert_eq!(custom["can_map"], true);
+    assert_eq!(custom["mapping"], "auto");
+    assert_eq!(put_json(&f.service, &scoped, wrong).await, 409);
+    assert_eq!(get(&f, &scoped).await.1["mapping"], "auto");
+    let mapping = |value: &str| json!({"origin_id": custom["origin_id"], "mapping": value});
+    assert_eq!(put_json(&f.service, &scoped, mapping("forgejo")).await, 200);
+    let pinned = f.service.json(&scoped).await;
+    assert_eq!(pinned["forge"], "forgejo");
+    assert_eq!(pinned["mapping"], "forgejo");
+    assert_eq!(pinned["readable"], false);
+    assert!(pinned["problem"].is_string());
+    assert_eq!(f.service.json(&primary).await["mapping"], "auto");
+    assert_eq!(put_json(&f.service, &scoped, mapping("auto")).await, 200);
+    assert_eq!(f.service.json(&scoped).await["mapping"], "auto");
+    let unknown = format!("{primary}?repo_id=no-such-repo");
+    assert_eq!(get(&f, &unknown).await.0, 404);
+    assert_eq!(
+        put_json(&f.service, &unknown, mapping("forgejo")).await,
+        404
+    );
+    let ambiguous = format!("{scoped}&repo_id={project}");
+    assert_eq!(put_json(&f.service, &ambiguous, mapping("auto")).await, 400);
 }
 
 #[tokio::test]
@@ -489,4 +544,55 @@ printf '%s\n' '[{"new_path":"a.rs","old_path":"a.rs","diff":"@@ -1 +1 @@\n-x\n+y
         )
         .await;
     assert_eq!(code, 404);
+}
+
+#[tokio::test]
+async fn linked_publish_requires_trust_an_explicit_provider_and_no_origin() {
+    let f = fixture_with(vec![("ORBYN_MULTI_REPO".to_owned(), "1".to_owned())]).await;
+    let project = f.project().await;
+    let id = add_folder(
+        &f,
+        &project,
+        "linked-publish",
+        "https://example.test/o/linked.git",
+    )
+    .await;
+    let url = format!("/api/projects/{project}/repos/{id}");
+    let publish = format!("{url}/publish");
+    let request = json!({"forge":"forgejo","private":true,"host_url":"https://example.test","owner":"ada","expected_branch":"main"});
+    let (status, body) = f.service.send(&publish, request.clone()).await;
+    assert_eq!(status, 409, "{body}");
+    assert_eq!(body["code"], "repo_untrusted");
+    assert_eq!(
+        f.service.send(&format!("{url}/trust"), json!({})).await.0,
+        200
+    );
+    let legacy = json!({"name":"ada/other","visibility":"private"});
+    assert_eq!(f.service.send(&publish, legacy).await.0, 400);
+    let mut missing_branch = request.clone();
+    missing_branch
+        .as_object_mut()
+        .unwrap()
+        .remove("expected_branch");
+    assert_eq!(f.service.send(&publish, missing_branch).await.0, 400);
+    assert_eq!(
+        f.service
+            .send(&publish, json!({"private":true,"expected_branch":"main"}))
+            .await
+            .0,
+        422
+    );
+    let (status, body) = f.service.send(&publish, request.clone()).await;
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(body["code"], "invalid_input");
+    assert_eq!(
+        f.service
+            .send(
+                &format!("/api/projects/{project}/repos/{project}/publish"),
+                request
+            )
+            .await
+            .0,
+        404
+    );
 }

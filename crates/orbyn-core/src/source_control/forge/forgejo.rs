@@ -39,7 +39,7 @@ fn too_large() -> CoreError {
     )
 }
 
-fn origin(remote: &str) -> Result<(String, String)> {
+pub(super) fn origin(remote: &str) -> Result<(String, String)> {
     let invalid = || CoreError::Invalid("Use an unambiguous HTTPS or SSH Forgejo origin.".into());
     if remote.contains(['\\', '?', '#', '%'])
         || remote.chars().any(char::is_whitespace)
@@ -179,6 +179,10 @@ impl<'a> Repository<'a> {
         })
     }
 
+    pub(super) fn base(&self) -> &str {
+        &self.base
+    }
+
     pub(super) fn repo(&self) -> &str {
         &self.repo
     }
@@ -312,10 +316,14 @@ impl<'a> Repository<'a> {
 
 pub(super) async fn has_active_login(cwd: &Path) -> Result<bool> {
     let remote = git(cwd, &["remote", "get-url", "origin"]).await?;
-    if origin(&text(&remote)).is_err() {
+    active_login_at(cwd, &text(&remote)).await
+}
+
+pub(super) async fn active_login_at(cwd: &Path, remote: &str) -> Result<bool> {
+    if origin(remote).is_err() {
         return Ok(false);
     }
-    match Repository::open(cwd).await {
+    match Repository::from_url(cwd, remote).await {
         Ok(_) => Ok(true),
         Err(CoreError::Unsupported(_)) => Ok(false),
         Err(err) => Err(err),

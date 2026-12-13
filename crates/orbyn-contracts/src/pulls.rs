@@ -636,6 +636,35 @@ pub struct AskedAboutStop {
 }
 
 wire! {
+/// An explicit repository check. Read access never implies write permission.
+pub struct RepositoryForgeAccess {
+    pub forge: String,
+    /// HTTPS instance or organization URL, without Git credentials.
+    pub host: String,
+    pub repository: String,
+    /// The verified repository viewer, when available.
+    pub account: Option<String>,
+    pub readable: bool,
+    pub problem: Option<String>,
+    /// `auto` or `forgejo`.
+    pub mapping: String,
+    pub can_map: bool,
+    /// Opaque identity of the checked origin. Send back unchanged when mapping.
+    pub origin_id: String,
+}
+}
+
+wire! {
+#[serde(deny_unknown_fields)]
+pub struct SetRepositoryForge {
+    /// `auto` removes the local override. `forgejo` pins this origin to Forgejo.
+    /// A matching gt account is required to access this origin. The mapping can be saved before sign-in.
+    pub mapping: String,
+    pub origin_id: String,
+}
+}
+
+wire! {
 pub struct ForgeStatus {
     /// `github`, `gitlab`, `azure`, `forgejo` or `bitbucket`.
     pub id: String,

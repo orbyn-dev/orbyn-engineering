@@ -21,7 +21,11 @@ use std::path::Path;
 pub(super) const LIST_LIMIT: &str = "100";
 
 pub(super) async fn gt_for_origin(cwd: &Path) -> Result<bool> {
-    Ok(super::process::gt_ready(cwd).await && forgejo::has_active_login(cwd).await?)
+    if super::process::gt_ready(cwd).await && forgejo::has_active_login(cwd).await? {
+        return Ok(true);
+    }
+    super::access::allow_legacy(cwd).await?;
+    Ok(false)
 }
 
 pub async fn fetch_pull(forge: Forge, cwd: &Path, number: u64) -> Result<PullRequest> {

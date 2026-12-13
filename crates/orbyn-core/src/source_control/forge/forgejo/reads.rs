@@ -103,15 +103,29 @@ pub(super) async fn statuses(repo: &Repository<'_>, pull: &Value) -> Result<Vec<
     let rows = repo
         .pages(&format!("statuses/{sha}?sort=highestindex"))
         .await?;
-    let mut latest = BTreeMap::new();
+    // Forgejo can return older pending rows first even with sort=highestindex.
+    // Distinct updates may also share a timestamp. Compare IDs across all pages.
+    let mut latest = BTreeMap::<String, (u64, Value)>::new();
     for row in rows {
         let key = optional(&row, "context").ok_or_else(invalid_reply)?;
+        let id = row["id"]
+            .as_u64()
+            .filter(|id| *id > 0)
+            .ok_or_else(invalid_reply)?;
         if !row["status"].is_string() {
             return Err(invalid_reply());
         }
-        latest.entry(key).or_insert(row);
+        if let Some((previous, status)) = latest.get(&key) {
+            if *previous == id && status != &row {
+                return Err(invalid_reply());
+            }
+            if *previous >= id {
+                continue;
+            }
+        }
+        latest.insert(key, (id, row));
     }
-    Ok(latest.into_values().collect())
+    Ok(latest.into_values().map(|(_, row)| row).collect())
 }
 
 pub(super) fn check_url(repo: &Repository<'_>, target: &str) -> Option<String> {

@@ -184,7 +184,7 @@ impl Core {
                 "The repository's origin changed since the pull request was published.".into(),
             ));
         }
-        let selected = CrewRepository::from_remote(&intent.remote)?;
+        let selected = CrewRepository::for_checkout(repo, &intent.remote).await?;
         let receipt = crew_pull(&selected, repo, number).await?;
         if receipt.number != number
             || receipt.source != intent.source

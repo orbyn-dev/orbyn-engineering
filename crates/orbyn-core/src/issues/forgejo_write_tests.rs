@@ -160,7 +160,7 @@ async fn a_reaction_is_added_once_taken_back_once_and_answered_with_counts() {
             return Reply::json(&if *state.lock().unwrap() {
                 json!([{ "content": "+1", "user": { "login": "ann" } }])
             } else {
-                json!([])
+                Value::Null
             });
         }
         if path.ends_with("/comments") {
@@ -218,6 +218,54 @@ async fn a_reaction_is_added_once_taken_back_once_and_answered_with_counts() {
 }
 
 #[tokio::test]
+async fn malformed_and_failed_reaction_reads_never_authorize_a_write() {
+    for (status, body) in [
+        (200, ""),
+        (200, "nul"),
+        (200, "false"),
+        (200, r#"{"message":"not a list"}"#),
+        (200, "[null]"),
+        (200, r#"[{"content":"+1"}]"#),
+        (200, r#"[{"user":{"login":"ann"}}]"#),
+        (503, "null"),
+    ] {
+        let server = Server::start(move |req| {
+            if req.path() == "/api/v1/user" {
+                return Reply::json(&json!({"login":"ann"}));
+            }
+            Reply::raw(status, body.as_bytes().to_vec())
+        })
+        .await;
+        for on in [true, false] {
+            let result = reader(&server)
+                .react("grp/proj", "21", None, IssueReaction::ThumbsUp, on)
+                .await;
+            assert!(
+                matches!(result, Err(CoreError::TrackerUnavailable(_))),
+                "{status} {body}"
+            );
+        }
+        assert!(written_requests(&server.seen()).is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_comment_outside_the_issue_is_refused_before_reading_or_writing_reactions() {
+    let server = Server::start(|req| {
+        assert_eq!(req.path(), "/api/v1/repos/grp/proj/issues/21/comments");
+        Reply::json(&json!([{"id":8}]))
+    })
+    .await;
+    for on in [true, false] {
+        let result = reader(&server)
+            .react("grp/proj", "21", Some("9"), IssueReaction::Heart, on)
+            .await;
+        assert!(matches!(result, Err(CoreError::NotFound(_))));
+    }
+    assert!(written_requests(&server.seen()).is_empty());
+}
+
+#[tokio::test]
 async fn a_comment_reaction_uses_the_comments_reaction_path() {
     let server = Server::start(move |req| {
         let base = base_of(req);
@@ -231,11 +279,11 @@ async fn a_comment_reaction_uses_the_comments_reaction_path() {
             assert_eq!(req.json(), Some(json!({ "content": "eyes" })));
             return Reply::raw(200, b"{}".to_vec());
         }
-        if path.ends_with("/comments") {
-            return Reply::json(&json!([]));
+        if path == "/api/v1/repos/grp/proj/issues/21/comments" {
+            return Reply::json(&json!([{ "id": 9 }]));
         }
         if path.ends_with("/reactions") {
-            return Reply::json(&json!([]));
+            return Reply::json(&Value::Null);
         }
         Reply::json(&issue(&base, 21))
     })
@@ -323,8 +371,8 @@ async fn a_ten_digit_comment_id_is_accepted() {
             assert_eq!(req.json(), Some(json!({ "content": "heart" })));
             return Reply::raw(200, b"{}".to_vec());
         }
-        if path.ends_with("/comments") {
-            return Reply::json(&json!([]));
+        if path == "/api/v1/repos/grp/proj/issues/21/comments" {
+            return Reply::json(&json!([{ "id": 1234567890 }]));
         }
         if path.ends_with("/reactions") {
             return Reply::json(&json!([]));
@@ -373,8 +421,8 @@ async fn a_comment_reaction_removal_deletes_the_readers_own_reaction() {
             *state.lock().unwrap() = false;
             return Reply::raw(204, Vec::new());
         }
-        if path.ends_with("/comments") {
-            return Reply::json(&json!([]));
+        if path == "/api/v1/repos/grp/proj/issues/21/comments" {
+            return Reply::json(&json!([{ "id": 9 }]));
         }
         if path.ends_with("/reactions") {
             return Reply::json(&json!([]));
