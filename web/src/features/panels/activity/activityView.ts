@@ -1,23 +1,17 @@
+import { withoutRewound } from "../../../product/timeline/projection";
 import { planSteps } from "../../../product/timeline/snapshots";
 import { workDuration } from "../../../lib/format";
 import { parseDroppedMetadata } from "../../../product/timeline/toolOutput";
 import { baseName, callOutcome, parsed, paths, toolFailed, traceTool, type ToolAction } from "../../../product/timeline/toolTrace";
-import type { PlanStep, ThreadLog, TimelineEntry, ToolItem } from "../../../product/timeline/types";
+import type { PlanStep, ThreadLog, ToolItem } from "../../../product/timeline/types";
 
-import { skillEvidence, type SkillEvidence } from "./skillEvidence";
+import type { ActivityRow } from "./activityRow";
+import { planReceipts } from "./planReceipts";
+import { skillEvidence } from "./skillEvidence";
+
+export type { ActivityRow } from "./activityRow";
 
 export type ActivityFilter = "all" | "commands" | "edits" | "failures";
-
-export interface ActivityRow {
-  entry: TimelineEntry;
-  tool?: ToolItem;
-  runId: string | null;
-  action: ToolAction | null;
-  failed: boolean;
-  label: string;
-  steps?: PlanStep[];
-  skill?: SkillEvidence;
-}
 
 const labels: Record<ToolAction, string> = {
   command: "Shell command", edit: "File edit", read: "File read", web: "Web search",
@@ -53,13 +47,14 @@ function describe(name: string, tool?: ToolItem) {
 }
 
 /** Sequence identifies an attempt. A repeated engine id must never borrow another attempt's evidence. */
-export function activityRows(log: Pick<ThreadLog, "items" | "events" | "timeline">): ActivityRow[] {
-  const loaded: ActivityRow[] = [];
+export function activityRows(log: Pick<ThreadLog, "items" | "events" | "timeline">, receiptThread?: string): ActivityRow[] {
+  const events = withoutRewound(log.events);
+  const loaded = receiptThread ? planReceipts(events, receiptThread) : [];
   const tools = new Map<number, ToolItem>();
   const runs = new Map<number, string | null>();
   const plans = new Map<number, PlanStep[]>();
   for (const item of log.items) if (item.kind === "tool") tools.set(item.seq, item);
-  for (const { seq, event, run_id, ts } of log.events) {
+  for (const { seq, event, run_id, ts } of events) {
     if (run_id && event.type === "CUSTOM" && event.name === "skill.loaded") {
       const skill = skillEvidence(event.value);
       if (skill) {

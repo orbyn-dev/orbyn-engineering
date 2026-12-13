@@ -10,6 +10,9 @@ fn draft() -> SessionPlan {
         markdown: "Check CSV output".into(),
         constraints: "Use sample data".into(),
         steps: vec![SessionPlanStep {
+            acceptance: None,
+            evidence: None,
+            depends_on: None,
             id: "csv".into(),
             title: "Check format".into(),
             completed: false,
@@ -267,6 +270,9 @@ fn plan_limits_distinguish_characters_from_bytes_and_reject_duplicate_steps() {
     assert!(validate(&plan).is_err());
     plan.steps = (0..101)
         .map(|i| SessionPlanStep {
+            acceptance: None,
+            evidence: None,
+            depends_on: None,
             id: i.to_string(),
             title: "Step".into(),
             completed: false,
@@ -353,4 +359,201 @@ fn overview_shows_only_the_latest_active_root_plans_in_the_requested_project() {
         store.project_session_plans("missing"),
         Err(CoreError::NotFound(_))
     ));
+}
+
+fn checkpoint(store: &Store, source: &str) -> orbyn_contracts::ContinueSessionPlan {
+    let mut plan = draft();
+    plan.steps[0].completed = true;
+    let saved = store
+        .update_session_plan(source, &write(0, Some(plan)))
+        .unwrap();
+    orbyn_contracts::ContinueSessionPlan {
+        plan_id: saved.plan.unwrap().id,
+        expected_revision: 1,
+    }
+}
+
+#[test]
+fn continuation_is_atomic_idempotent_and_copies_only_the_accepted_checkpoint() {
+    let f = fixture();
+    let store = &f.store;
+    let request = checkpoint(store, &f.thread);
+    store
+        .writer()
+        .execute(
+            "UPDATE threads SET cwd='/private/checkout', worktree_path='/private/checkout',
+          worktree_branch='feature', worktree_base='main', engine_session='private-session',
+          model='private-model', skill_profile='private-profile' WHERE id=?1",
+            [&f.thread],
+        )
+        .unwrap();
+    let source = store.thread(&f.thread).unwrap();
+    let history = store.session_plan_history(&f.thread).unwrap();
+    let link = std::thread::scope(|scope| {
+        let first = scope.spawn(|| store.continue_session_plan(&source, &request).unwrap());
+        let second = scope.spawn(|| store.continue_session_plan(&source, &request).unwrap());
+        let result = first.join().unwrap();
+        assert_eq!(result, second.join().unwrap());
+        result
+    });
+    assert_eq!(store.list_all_threads(&source.project_id).unwrap().len(), 2);
+    let target = store.thread(&link.target_thread_id).unwrap();
+    assert_eq!(target.project_id, source.project_id);
+    assert_eq!(target.engine, source.engine);
+    assert_eq!(target.cwd, "/repo");
+    assert!(target.worktree.is_none() && target.model.is_none() && target.skill_profile.is_none());
+    assert!(target.active_run.is_none() && target.last_run_state.is_none());
+    let lifecycle = target.lifecycle.unwrap();
+    assert_eq!(
+        lifecycle.permission_mode,
+        orbyn_contracts::PermissionMode::Supervised
+    );
+    assert!(lifecycle.parent_thread_id.is_none());
+    assert!(store.events_after(&target.id, 0, 100).unwrap().is_empty());
+    assert!(
+        store
+            .session_plan_assignments(&target.id)
+            .unwrap()
+            .is_empty()
+    );
+    let state = store.session_plan(&target.id).unwrap();
+    assert_eq!(state.revision, 1);
+    assert_ne!(link.target_plan_id, request.plan_id);
+    let mut expected = history[0].plan.clone().unwrap();
+    expected.id.clone_from(&link.target_plan_id);
+    assert_eq!(state.plan, Some(expected));
+    for id in [&source.id, &target.id] {
+        assert_eq!(
+            store.session_plan_continuations(id).unwrap(),
+            std::slice::from_ref(&link)
+        );
+    }
+    store
+        .update_session_plan(&target.id, &write(1, None))
+        .unwrap();
+    assert_eq!(
+        store.continue_session_plan(&source, &request).unwrap(),
+        link
+    );
+    assert!(store.session_plan(&target.id).unwrap().plan.is_none());
+    assert_eq!(store.session_plan_history(&source.id).unwrap(), history);
+    store.delete_thread(&target.id, "tester").unwrap();
+    assert!(
+        store
+            .session_plan_continuations(&source.id)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(matches!(
+        store.continue_session_plan(&source, &request),
+        Err(CoreError::SessionPlanConflict)
+    ));
+    assert_eq!(store.list_all_threads(&source.project_id).unwrap().len(), 1);
+}
+
+#[test]
+fn continuation_rejects_wrong_identity_changed_engine_and_detached_or_stale_source() {
+    let f = fixture();
+    let store = &f.store;
+    let request = checkpoint(store, &f.thread);
+    let mut source = store.thread(&f.thread).unwrap();
+    let mut wrong = request.clone();
+    wrong.plan_id = new_id();
+    assert!(matches!(
+        store.continue_session_plan(&source, &wrong),
+        Err(CoreError::SessionPlanConflict)
+    ));
+    source.engine = "different".into();
+    assert!(store.continue_session_plan(&source, &request).is_err());
+    let source = store.thread(&f.thread).unwrap();
+    let plan = store.session_plan(&f.thread).unwrap().plan;
+    store
+        .update_session_plan(&f.thread, &write(1, plan))
+        .unwrap();
+    assert!(matches!(
+        store.continue_session_plan(&source, &request),
+        Err(CoreError::SessionPlanConflict)
+    ));
+    store
+        .update_session_plan(&f.thread, &write(2, None))
+        .unwrap();
+    assert!(matches!(
+        store.continue_session_plan(&source, &request),
+        Err(CoreError::SessionPlanConflict)
+    ));
+    assert_eq!(store.list_all_threads(&source.project_id).unwrap().len(), 1);
+}
+
+#[test]
+fn moving_a_continuation_hides_both_links_permanently_and_consumes_the_original_request() {
+    let f = fixture();
+    let store = &f.store;
+    let request = checkpoint(store, &f.thread);
+    let source = store.thread(&f.thread).unwrap();
+    let project = store.project(&source.project_id).unwrap();
+    let other = store
+        .add_project(NewProject {
+            path: "/other",
+            name: "other",
+            is_git: true,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    let link = store.continue_session_plan(&source, &request).unwrap();
+    for destination in [&other, &project] {
+        store
+            .move_thread(&link.target_thread_id, destination)
+            .unwrap();
+        assert!(
+            store
+                .session_plan_continuations(&source.id)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            store
+                .session_plan_continuations(&link.target_thread_id)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(matches!(
+            store.continue_session_plan(&source, &request),
+            Err(CoreError::SessionPlanConflict)
+        ));
+    }
+}
+
+#[test]
+fn revoked_project_trust_hides_links_and_blocks_replay_and_new_continuations() {
+    let f = fixture();
+    let store = &f.store;
+    let request = checkpoint(store, &f.thread);
+    let source = store.thread(&f.thread).unwrap();
+    let link = store.continue_session_plan(&source, &request).unwrap();
+    let target = store.thread(&link.target_thread_id).unwrap();
+    let follow_up = orbyn_contracts::ContinueSessionPlan {
+        plan_id: link.target_plan_id,
+        expected_revision: 1,
+    };
+    store
+        .writer()
+        .execute(
+            "UPDATE projects SET trusted=0 WHERE id=?1",
+            [&source.project_id],
+        )
+        .unwrap();
+    for (thread, body) in [(&source, &request), (&target, &follow_up)] {
+        assert!(
+            store
+                .session_plan_continuations(&thread.id)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(matches!(
+            store.continue_session_plan(thread, body),
+            Err(CoreError::FolderUntrusted)
+        ));
+    }
+    assert_eq!(store.list_all_threads(&source.project_id).unwrap().len(), 2);
 }

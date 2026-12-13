@@ -10,9 +10,10 @@ use super::gitops::{self, Scratch};
 use super::queue::{MergeOutcome, MergeTarget};
 use crate::app::Core;
 use crate::crew::checks::{Ran, run_line};
+use crate::crew::goal_delivery::GoalGrant;
 use crate::error::{CoreError, Result};
 use crate::source_control::forge::crew::{
-    CrewRepository, crew_base, crew_ci_green, crew_find_pull, crew_pull,
+    CrewCheckState, CrewRepository, crew_base, crew_ci_green, crew_find_pull, crew_pull,
 };
 use crate::source_control::{
     forge,
@@ -45,6 +46,28 @@ fn blocked(task: &str, why: &str) -> MergeOutcome {
     }
 }
 
+// ForgeMerge.source is immutable across retries, person resolution and startup recovery.
+// Ordinary task IDs cannot contain a slash. This namespace belongs only to the interactive
+// goal path. Its durable intent alone never authorizes a write by a later queue drain.
+fn goal_owned(intent: &ForgeMerge) -> bool {
+    intent.source.starts_with("crew/goals/")
+}
+
+fn check_owner(intent: &ForgeMerge, grant: Option<&GoalGrant<'_>>) -> Result<()> {
+    let allowed = match grant {
+        Some(grant) => {
+            intent.source == grant.source(&intent.task_id) && intent.candidate == grant.head
+        }
+        None => !goal_owned(intent),
+    };
+    if !allowed {
+        return Err(CoreError::Invalid(
+            "This forge intent belongs to another delivery request.".into(),
+        ));
+    }
+    Ok(())
+}
+
 impl Core {
     /// The target is resolved from the caller's project, never from an agent-supplied path.
     pub async fn crew_queue_forge_merge(
@@ -52,6 +75,16 @@ impl Core {
         task_id: &str,
         target: &MergeTarget,
         now: i64,
+    ) -> Result<MergeEntry> {
+        self.queue_forge_intent(task_id, target, now, None).await
+    }
+
+    pub(in crate::crew) async fn queue_forge_intent(
+        self: &Arc<Self>,
+        task_id: &str,
+        target: &MergeTarget,
+        now: i64,
+        grant: Option<&GoalGrant<'_>>,
     ) -> Result<MergeEntry> {
         self.crew_preview_only()?;
         self.refuse_unrequested_correction(task_id)?;
@@ -62,7 +95,13 @@ impl Core {
             ));
         }
         let _serial = self.crew_merges.lock().await;
+        if grant.is_none() && self.store.crew_goal_subject(task_id)?.is_some() {
+            return Err(CoreError::Invalid(
+                "A goal task must be delivered from its live goal.".into(),
+            ));
+        }
         if let Some(intent) = self.store.crew_forge_merge(task_id)? {
+            check_owner(&intent, grant)?;
             if intent.repo != target.repo.to_string_lossy().as_ref()
                 || intent.branch != target.branch
             {
@@ -160,7 +199,10 @@ impl Core {
             repo: target.repo.to_string_lossy().into_owned(),
             remote,
             branch: target.branch.clone(),
-            source: format!("crew/{}", task_id.replace(':', "-")),
+            source: grant.map_or_else(
+                || format!("crew/{}", task_id.replace(':', "-")),
+                |g| g.source(task_id),
+            ),
             candidate,
             base,
             combined: None,
@@ -174,6 +216,10 @@ impl Core {
             revision: 0,
         };
         // The intent pins the trusted base used by the normal holds and risk computation.
+        check_owner(&intent, grant)?;
+        if let Some(grant) = grant {
+            grant.check().await?;
+        }
         self.store.add_crew_forge_merge(&intent)?;
         self.crew_queue_merge(task_id, target, now).await
     }
@@ -225,6 +271,11 @@ impl Core {
                 let Some(mut intent) = self.store.crew_forge_merge(&entry.task_id)? else {
                     continue;
                 };
+                if goal_owned(&intent) || self.store.crew_goal_subject(&entry.task_id)?.is_some() {
+                    // The interactive drain is the sole writer. Even the owning lead's
+                    // ordinary queue must continue past a paused or abandoned goal.
+                    continue;
+                }
                 // Ordering rule: merges are ordered per repository, and a published or uncertain entry keeps the lane. An intent in
                 // `needs_person` is different: it is not progressing, each entry pins its own base and is checked against the
                 // forge's base, so no later entry depends on it, and a later merge only moves the base, which that intent would have
@@ -282,7 +333,7 @@ impl Core {
                     break;
                 }
                 let outcome = self
-                    .process_forge_entry(&entry, target, &mut intent, actor, now)
+                    .process_forge_entry(&entry, target, &mut intent, actor, now, None)
                     .await?;
                 let landed = matches!(outcome, MergeOutcome::Merged { .. });
                 outcomes.push(outcome);
@@ -298,6 +349,67 @@ impl Core {
         Ok(outcomes)
     }
 
+    /// A goal has authority for one task only. Respect the normal repository FIFO without
+    /// processing siblings, reconciling unrelated effects, or starting a separate watcher.
+    pub(in crate::crew) async fn process_goal_forge_entry(
+        self: &Arc<Self>,
+        target: &MergeTarget,
+        task: &str,
+        crew: &str,
+        grant: &GoalGrant<'_>,
+    ) -> Result<MergeOutcome> {
+        let head = grant.head;
+        self.crew_preview_only()?;
+        let _serial = self.crew_merges.lock().await;
+        for entry in self.store.merge_entries(
+            &target.repo.to_string_lossy(),
+            &target.branch,
+            &["queued", "blocked", "merging", "waiting"],
+        )? {
+            let Some(mut intent) = self.store.crew_forge_merge(&entry.task_id)? else {
+                continue;
+            };
+            if entry.task_id != task {
+                if goal_owned(&intent)
+                    || intent.phase == ForgePhase::NeedsPerson
+                    || self.store.crew_goal_subject(&entry.task_id)?.is_some()
+                {
+                    continue;
+                }
+                return Ok(blocked(
+                    task,
+                    "An earlier intent owns the repository merge lane.",
+                ));
+            }
+            if entry.crew_id != crew || entry.candidate != head || intent.candidate != head {
+                return Err(CoreError::Invalid(
+                    "The queued task or reviewed revision changed.".into(),
+                ));
+            }
+            if intent.phase == ForgePhase::NeedsPerson {
+                return Ok(MergeOutcome::NeedsPerson {
+                    task_id: task.into(),
+                    why: "Reconcile the forge intent before continuing.".into(),
+                });
+            }
+            check_owner(&intent, Some(grant))?;
+            grant.check().await?;
+            return self
+                .process_forge_entry(
+                    &entry,
+                    target,
+                    &mut intent,
+                    ForgeActor::Lead.as_str(),
+                    crate::util::unix_now(),
+                    Some(grant),
+                )
+                .await;
+        }
+        Err(CoreError::Invalid(
+            "No live merge entry for this goal.".into(),
+        ))
+    }
+
     async fn process_forge_entry(
         self: &Arc<Self>,
         entry: &MergeEntry,
@@ -305,7 +417,9 @@ impl Core {
         intent: &mut ForgeMerge,
         actor: &str,
         now: i64,
+        grant: Option<&GoalGrant<'_>>,
     ) -> Result<MergeOutcome> {
+        check_owner(intent, grant)?;
         let task = entry.task_id.as_str();
         let actual_remote = text(&git(&target.repo, &["remote", "get-url", "origin"]).await?);
         if intent.repo != target.repo.to_string_lossy().as_ref()
@@ -376,11 +490,17 @@ impl Core {
                 Err(error) => return Err(error),
             }
             // Durable before either effect. An interruption here is reconciled, not retried.
+            if let Some(grant) = grant {
+                grant.check().await?;
+            }
             intent.phase = ForgePhase::Publishing;
             self.store.save_crew_forge_merge(intent)?;
             self.merge_event(task, "merge_queued", &json!({"forge_publish_requested": true, "actor": actor, "head": intent.candidate, "base": intent.base}));
             if text(&git(&target.repo, &["remote", "get-url", "origin"]).await?) != intent.remote {
                 return self.forge_needs_person(intent, "origin changed before publication");
+            }
+            if let Some(grant) = grant {
+                grant.check().await?;
             }
             git(
                 &target.repo,
@@ -392,6 +512,9 @@ impl Core {
             )
             .await?;
             let (title, body) = self.forge_pull_text(task)?;
+            if let Some(grant) = grant {
+                grant.check().await?;
+            }
             let url = forge::create_pull_in(
                 selected.forge,
                 &target.repo,
@@ -426,6 +549,31 @@ impl Core {
             &intent.candidate,
             &intent.base,
         ) {
+            if let Some(grant) = grant
+                && receipt.state == "open"
+                && receipt.base == intent.base
+                && self
+                    .config
+                    .crew_merge_required_checks
+                    .iter()
+                    .all(|name| receipt.checks.iter().any(|c| &c.name == name))
+                && receipt
+                    .checks
+                    .iter()
+                    .any(|c| c.state == CrewCheckState::Pending)
+                && receipt.checks.iter().all(|c| {
+                    c.head == intent.candidate
+                        && match c.state {
+                            CrewCheckState::Success | CrewCheckState::Pending => true,
+                            CrewCheckState::Neutral => {
+                                !self.config.crew_merge_required_checks.contains(&c.name)
+                            }
+                            CrewCheckState::Failed => false,
+                        }
+                })
+            {
+                grant.note_pending_ci();
+            }
             return Ok(blocked(
                 task,
                 "every configured current-head CI check must succeed on the pinned base",
@@ -473,6 +621,9 @@ impl Core {
             .as_deref()
             .ok_or_else(|| CoreError::Invalid("combined evidence missing".into()))?;
         self.merge_gate_from_evidence(task, &intent.evidence, combined, &intent.candidate, now)?;
+        if let Some(grant) = grant {
+            grant.check().await?;
+        }
         intent.phase = ForgePhase::MergeRequested;
         self.store.save_crew_forge_merge(intent)?;
         // Re-read the escape check with the request saved: a withdraw either committed before this or sees the saved phase and is
@@ -489,6 +640,9 @@ impl Core {
         }
         // Durable before the request: from here on a merge request may be on the forge, so a person can never retry it, and a
         // reject stays reconcilable. A request that was never sent (the check above) leaves this false.
+        if let Some(grant) = grant {
+            grant.check().await?;
+        }
         intent.merge_sent = true;
         self.store.save_crew_forge_merge(intent)?;
         self.merge_event(task, "merge_queued", &json!({"forge_merge_requested": true, "actor": actor, "pull": number, "head": intent.candidate, "base": intent.base}));

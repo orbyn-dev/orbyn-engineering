@@ -33,12 +33,14 @@ const MENU_WIDTH = 220;
 export function ThreadHeaderMenu({
   thread,
   bots,
+  sessionHint,
   onToggleDetails,
   onToggleTerminal,
   onOpenMemory,
 }: {
   thread: Thread;
   bots?: readonly DelegatedBotSummary[];
+  sessionHint?: string | null;
   onToggleDetails?(): void;
   onToggleTerminal?(): void;
   onOpenMemory?(): void;
@@ -62,7 +64,8 @@ export function ThreadHeaderMenu({
     const snoozed = Boolean(thread.lifecycle?.snoozed_until);
     const icon = (Glyph: typeof Pencil) => <Glyph size={14} aria-hidden />;
     const leading: MenuItem[] = [
-      { label: "Session", icon: icon(ListChecks), onSelect: () => setSession(true) },
+      { label: "Session", icon: icon(ListChecks), onSelect: () => setSession(true),
+        content: sessionHint ? <span className="session-follow-menu">Session<small>{sessionHint}</small></span> : undefined },
       ...(onToggleDetails ? [{ label: "Details", icon: icon(Info), onSelect: onToggleDetails }] : []),
       ...(onToggleTerminal ? [{ label: "Terminal", icon: icon(SquareTerminal), onSelect: onToggleTerminal }] : []),
       ...(onOpenMemory ? [{ label: "Memory", icon: icon(Brain), onSelect: onOpenMemory }] : []),
@@ -102,6 +105,7 @@ export function ThreadHeaderMenu({
     <div ref={button} className="menu-anchor">
       <IconButton
         label="Thread menu"
+        aria-description={sessionHint ? `Session · ${sessionHint}` : undefined}
         data-details-toggle
         aria-haspopup="menu"
         aria-expanded={menu !== null}
@@ -133,13 +137,15 @@ export function ThreadHeaderMenu({
   );
 }
 
-/** Sits beside Layout on wide screens. The menu entry remains available at every width. */
-export function SessionButton({ threadId, bots }: { threadId: string; bots?: readonly DelegatedBotSummary[] }) {
+/** Only the trigger is width-dependent. Keep an open editor mounted while the toolbar changes. */
+export function SessionButton({ threadId, bots, showButton = true }: {
+  threadId: string; bots?: readonly DelegatedBotSummary[]; showButton?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   return <>
-    <IconButton label="Session" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+    {showButton && <IconButton label="Session" aria-haspopup="dialog" onClick={() => setOpen(true)}>
       <ListChecks size={16} aria-hidden />
-    </IconButton>
+    </IconButton>}
     {open && <SessionPlanDialog key={threadId} threadId={threadId} bots={bots} onClose={() => setOpen(false)} />}
   </>;
 }

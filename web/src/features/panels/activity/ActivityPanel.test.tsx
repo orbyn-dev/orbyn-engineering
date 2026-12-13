@@ -166,7 +166,7 @@ it("keeps the scroll position during streaming and names partial history", async
   load([event(1)]);
   render(<div className="tabpanel" role="tabpanel"><ActivityPanel threadId="t" /></div>);
   const panel = screen.getByRole("tabpanel");
-  expect(screen.getByText("Tool calls loaded")).toBeVisible();
+  expect(screen.getByText(/tool call loaded/)).toBeVisible();
   fireEvent.scroll(panel, { target: { scrollTop: 200 } });
   act(() => { load([event(1), event(2)]); });
   expect(labels()).toHaveLength(1);
@@ -213,4 +213,24 @@ it("eng2-skill-loaded: shows only scoped skill receipts, with source, revision a
   expect(screen.getByText(digest)).toBeVisible();
   await user.click(screen.getByRole("radio", { name: "Commands" }));
   expect(screen.queryByText(/Loaded ·/)).toBeNull();
+});
+
+it("shows both local dates across midnight, including years when the year changes", () => {
+  const from = new Date(2026, 11, 31, 23, 55);
+  const to = new Date(2027, 0, 1, 1, 10);
+  const date = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" });
+  useUi.setState({ timestampFormat: "24-hour" });
+  load([at(1, "Tool: Read", from.toISOString()), at(2, "Tool: Read", to.toISOString())]);
+  render(<ActivityPanel threadId="t" />);
+  const totals = screen.getByText("2").parentElement;
+  expect(totals).toHaveTextContent(`${date.format(from)} 23:55 – ${date.format(to)} 01:10`);
+  expect(screen.getByText("1h 15m")).toBeVisible();
+});
+
+it("keeps a same-day call range compact", () => {
+  useUi.setState({ timestampFormat: "24-hour" });
+  load([at(1, "Tool: Read", new Date(2026, 11, 13, 9).toISOString()),
+    at(2, "Tool: Read", new Date(2026, 11, 13, 13, 31).toISOString())]);
+  render(<ActivityPanel threadId="t" />);
+  expect(screen.getByText("2").parentElement).toHaveTextContent("2 tool calls · 09:00–13:31");
 });

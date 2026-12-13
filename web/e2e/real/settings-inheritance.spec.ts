@@ -154,7 +154,7 @@ test("project settings explain inheritance and reset only their own override", a
         body: JSON.stringify({ code: "unavailable", message: "Reset unavailable. Try again." }) });
     });
     await reset.click();
-    await expect(dialog.getByRole("alert")).toHaveText(/Reset unavailable/);
+    await expect(row.getByRole("alert")).toHaveText(/Reset unavailable/);
     await expect(row.getByRole("switch")).not.toBeChecked();
     await expect(reset).toBeEnabled();
     await page.unroute(projectPreferences);

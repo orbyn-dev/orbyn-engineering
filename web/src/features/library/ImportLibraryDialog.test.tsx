@@ -56,6 +56,16 @@ it("reads the export and draws what the dry run would create, per kind, writing 
   expect(screen.getByRole("button", { name: "Import 3 items" })).toBeEnabled();
 });
 
+it("explains recovery before applying and leaves the library untouched on Cancel", async () => {
+  const { user, mock, onClose, onApplied } = mount({ file: file(ONE) });
+  const warning = await screen.findByText(/no undo for the whole import/);
+  expect(warning).toHaveTextContent("check your Personal library before trying again");
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(mock.writes).toEqual([]);
+  expect(onApplied).not.toHaveBeenCalled();
+  expect(onClose).toHaveBeenCalledOnce();
+});
+
 it("refuses a file that is not JSON, with no request and a way to choose another", async () => {
   const mock = createLibraryMock();
   const importLibrary = vi.spyOn(mock, "importLibrary");

@@ -24,7 +24,7 @@ pub async fn create_pull(
     body: &str,
     base: Option<&str>,
 ) -> Result<String> {
-    create_pull_selected(forge, cwd, branch, title, body, base, None).await
+    create_pull_selected(forge, cwd, branch, title, body, base, None, false).await
 }
 
 pub(crate) async fn create_pull_in(
@@ -36,9 +36,41 @@ pub(crate) async fn create_pull_in(
     base: Option<&str>,
     repository: &str,
 ) -> Result<String> {
-    create_pull_selected(forge, cwd, branch, title, body, base, Some(repository)).await
+    create_pull_selected(
+        forge,
+        cwd,
+        branch,
+        title,
+        body,
+        base,
+        Some(repository),
+        false,
+    )
+    .await
 }
 
+pub(crate) async fn create_draft_in(
+    repo: &super::crew::CrewRepository,
+    cwd: &Path,
+    branch: &str,
+    title: &str,
+    body: &str,
+    base: &str,
+) -> Result<String> {
+    create_pull_selected(
+        repo.forge,
+        cwd,
+        branch,
+        title,
+        body,
+        Some(base),
+        Some(&repo.selector()),
+        true,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn create_pull_selected(
     forge: Forge,
     cwd: &Path,
@@ -47,6 +79,7 @@ async fn create_pull_selected(
     body: &str,
     base: Option<&str>,
     repository: Option<&str>,
+    draft: bool,
 ) -> Result<String> {
     check_branch_operand(branch)?;
     if let Some(base) = base {
@@ -105,6 +138,9 @@ async fn create_pull_selected(
     if let Some(repository) = repository {
         if !matches!(forge, Forge::GitHub | Forge::GitLab) {
             return Err(forge.unsupported("select a Crew repository"));
+        }
+        if draft {
+            args.push("--draft");
         }
         args.extend(["--repo", repository]);
         if forge == Forge::GitLab {

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ApiFailure } from "../../../api/client";
 import type { Project } from "../../../api/types";
+import type { CrewGoal } from "../../../generated/CrewGoal";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import type { FlowTaskRow } from "../../../generated/FlowTaskRow";
 import { toFailure } from "../../../lib/useAsync";
@@ -14,6 +15,7 @@ import { readPresenceBots } from "./useCrewTeamPresence";
 
 export interface CrewActivityData {
   items: ActivityItem[];
+  goals?: Record<string, CrewGoal>;
   flowTasksError: ApiFailure | null;
   unavailable: number;
   loading: boolean;
@@ -66,6 +68,7 @@ interface Snapshot {
   key: string;
   tasks: Record<string, TaskSource>;
   bots: Record<string, DelegatedBotSummary[]>;
+  goals: Record<string, CrewGoal>;
   unavailable: Set<string>;
   threadCount: number;
 }
@@ -81,7 +84,7 @@ export function useCrewActivityData(
   const threads = useMemo(() => {
     if (!project || !crewPreview) return [];
     return Object.values(threadsMap)
-      .filter((t) => t.project_id === project.id && !t.scratch && !t.lifecycle?.archived_at &&
+      .filter((t) => t.project_id === project.id && !t.project_removed && !t.scratch && !t.lifecycle?.archived_at &&
         !t.lifecycle?.parent_thread_id && t.lifecycle?.relation !== "subagent")
       .sort((a, b) => (Date.parse(b.updated_at || b.created_at) || 0) - (Date.parse(a.updated_at || a.created_at) || 0));
   }, [project, crewPreview, threadsMap]);
@@ -112,6 +115,7 @@ export function useCrewActivityData(
     const retry = !refreshing && request?.kind === "retry" && base !== null;
     const tasks = { ...base?.tasks };
     const bots: Snapshot["bots"] = refreshing ? {} : { ...base?.bots };
+    const goals: Snapshot["goals"] = refreshing ? {} : { ...base?.goals };
     const unavailable = new Set(refreshing ? [] : base?.unavailable);
     const from = base?.threadCount ?? 0;
     const batch = refreshing ? threads.slice(0, Math.max(THREAD_BATCH, from))
@@ -146,9 +150,12 @@ export function useCrewActivityData(
         if (channels.unavailable.has(thread.id)) unavailable.add(thread.id);
         if (channels.bots[thread.id]) bots[thread.id] = channels.bots[thread.id]!;
         else delete bots[thread.id];
+        const goal = channels.goals[thread.id];
+        if (goal) goals[thread.id] = goal;
+        else delete goals[thread.id];
       }
       const nextKey = JSON.stringify([scope, threads.slice(0, Math.max(threadCount, THREAD_BATCH)).map((t) => [t.id, t.updated_at])]);
-      setSnapshot({ owner, flowKey, key: nextKey, tasks, bots, unavailable, threadCount });
+      setSnapshot({ owner, flowKey, key: nextKey, tasks, bots, goals, unavailable, threadCount });
       setLoading(false);
       setRequest(null);
     });
@@ -165,6 +172,11 @@ export function useCrewActivityData(
     threadTitles: Object.fromEntries(threads.map((t) => [t.id, t.title])),
     projectName: project?.name,
   }), [flowCrews.data, bgRead, prior, threads, project?.id, project?.name]);
+  // Use session order, not the completion order of concurrent channel reads.
+  const goals = useMemo(() => Object.fromEntries(threads.flatMap(({ id }) => {
+    const goal = prior?.goals[id];
+    return goal ? [[id, goal] as const] : [];
+  })), [prior, threads]);
   const pages = Object.values(prior?.tasks ?? {});
   const failures = pages.filter((page) => page.error);
   const reload = useCallback(() => {
@@ -175,6 +187,7 @@ export function useCrewActivityData(
   }, [flowCrews, current]);
   return {
     items,
+    goals,
     flowTasksError: failures[0]?.error ?? null,
     unavailable: failures.length + (current?.unavailable.size ?? 0),
     truncated: pages.some((page) => page.truncated),

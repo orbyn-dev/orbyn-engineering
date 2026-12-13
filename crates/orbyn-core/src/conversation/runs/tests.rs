@@ -1,6 +1,7 @@
 //! Adverse orderings around one run, against a scripted in-process driver.
 //! Wire-format behavior is covered against the fake engine in `orbynd/tests`.
 
+mod coauthor;
 mod compact;
 mod follow_ups;
 mod session_plan;

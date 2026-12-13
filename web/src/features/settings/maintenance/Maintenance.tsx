@@ -1,3 +1,4 @@
+import { useCleanupSafety } from "./CleanupSafety";
 import { settingsLabel } from "../settingsSearch";
 import { Copy, RefreshCw } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
@@ -63,6 +64,7 @@ export function EnvironmentCleanup({ query, disabled }: { query: ProjectScopesQu
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const safety = useCleanupSafety(confirming ? preview.data : null);
   const pending = useRef(false);
   const mounted = useRef(true);
   useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
@@ -124,7 +126,7 @@ export function EnvironmentCleanup({ query, disabled }: { query: ProjectScopesQu
     void save(key, days);
   };
   const run = async () => {
-    if (pending.current || busy) return;
+    if (pending.current || busy || preview.status !== "ready" || preview.refreshing || safety.blockedNow()) return;
     pending.current = true;
     setDeleting(true);
     setError(null);
@@ -190,12 +192,19 @@ export function EnvironmentCleanup({ query, disabled }: { query: ProjectScopesQu
     </SettingGroup>
     <SettingGroup>
       <SettingRow title={settingsLabel("maintenance-run-the-rules")} description={!hasRules ? "Turn on a cleanup rule to use this." : previewLine(counts)}>
-        <Button small tone="danger" disabled={busy || !hasRules || hasDraft} onClick={() => setConfirming(true)}>{deleting ? "Deleting…" : "Delete now…"}</Button>
+        <Button small tone="danger" disabled={busy || !hasRules || hasDraft} onClick={() => { setConfirming(true); void preview.reload(); }}>{deleting ? "Deleting…" : "Delete now…"}</Button>
       </SettingRow>
       {confirming ? (
         <ConfirmDialog title="Delete old files now?" confirmLabel="Delete now" tone="danger" cancelFocus onClose={() => setConfirming(false)}
+          confirmDisabled={busy || preview.status !== "ready" || preview.refreshing || safety.blocked}
           onConfirm={async () => { await run(); preview.reload(); }}>
           <p>They are removed from disk. This can’t be undone.</p>
+          {preview.refreshing ? <p role="status">Checking affected paths…</p> : preview.status === "error"
+            ? <p role="alert">Couldn’t refresh affected paths. <Button small onClick={preview.reload}>Retry</Button></p>
+            : <>{safety.warning}
+                <ul aria-label="Affected paths">{preview.data?.entries.filter((entry) => entry.eligible).map((entry) =>
+                  <li key={entry.kind + entry.path}><code style={{ overflowWrap: "anywhere" }}>{entry.path}</code></li>)}</ul>
+              </>}
           <ConfirmFacts facts={[
             ...(saved("browser_artifacts_after_days") !== null ? [{ label: `Browser artifacts older than ${saved("browser_artifacts_after_days")} days`, value: factLine(counts.artifact) }] : []),
             ...(saved("logs_after_days") !== null ? [{ label: `Rotated logs older than ${saved("logs_after_days")} days`, value: factLine(counts.log) }] : []),

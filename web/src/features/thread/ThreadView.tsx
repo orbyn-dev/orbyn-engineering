@@ -34,6 +34,7 @@ import { openAttentionTerminal, PanelHost, TaskGateBar, TerminalAttention, Termi
 import { threadRunState, useThreadBranch } from "../workspace";
 import { Composer } from "./composer/Composer";
 import { DetailsPanel } from "./details/DetailsPanel";
+import { SessionFollowTitle, useSessionHeader } from "./SessionFollow";
 import { SessionButton, ThreadHeaderMenu } from "./ThreadHeaderMenu";
 import { ArchivedBanner, CompactingStep, useThreadChip } from "./ThreadStates";
 import { FamilyChip, FamilyLine, FamilyPanel } from "../family";
@@ -42,7 +43,7 @@ import { ProjectMemoryPanel } from "../memory";
 import { ReposChip } from "../repos";
 import { PullChip } from "./PullChip";
 import { composerSettled, useComposerDock } from "./heroTransition";
-import { runningTools } from "../../product/timeline/timeline";
+import { liveRunTools } from "../../product/timeline/liveRunTools";
 import { SideChatPanel } from "./SideChatPanel";
 import { openSideChat } from "./sideChat";
 import { QuestionCard } from "./QuestionCard";
@@ -61,7 +62,7 @@ import { CrewSummaryCard, isBotWaitingApproval } from "../crew";
 import type { DelegatedBotSummary } from "../../generated/DelegatedBotSummary";
 import { ThreadBotStrip } from "./crew/ThreadBotStrip";
 import { botStatusLabelOf, isDelegatedBotLive } from "./crew/botMapping";
-import { ThreadDelegationCard } from "./crew/ThreadDelegationCard";
+import { CrewGoalLink, ThreadDelegationCard } from "./crew/ThreadDelegationCard";
 import { useThreadBotPanelTabs } from "./crew/useThreadBotPanelTabs";
 import { useThreadCrewChannel } from "./crew/useThreadCrewChannel";
 import { useVisit } from "./useVisit";
@@ -98,16 +99,14 @@ export function TopBar({
   const branch = liveBranch ?? thread.worktree?.branch ?? projectBranch;
   const state = threadRunState(thread);
   const narrow = layout === "phone";
-  const connection = useConnectionKind();
+  const { connection, follow } = useSessionHeader(thread, project);
   const chip = useThreadChip(thread);
 
   return (
     <header className="topbar">
       {narrow ? <NarrowBack /> : null}
       <div className="crumbs">
-        <h1 tabIndex={-1} data-page-title title={thread.title}>
-          {thread.title}
-        </h1>
+        <SessionFollowTitle thread={thread} bots={bots} summary={follow} narrow={narrow} />
         <span className="page-sub">
           {branch ? (
             <span className="page-sub-item topbar-branch" title={branch}>
@@ -136,13 +135,14 @@ export function TopBar({
       ) : null}
       <GitActions thread={thread} />
       {branch ? <BranchShortcut thread={thread} /> : null}
-      {isWide(layout) && <SessionButton threadId={thread.id} bots={bots} />}
+      <SessionButton threadId={thread.id} bots={bots} showButton={isWide(layout)} />
       <div className="layout-toggles" role="group" aria-label="Layout">
         {/* A plain button on the phone: the sheet replaces the whole thread, header included, so it is never shown pressed. */}
         <IconButton label="Show side panel" data-panel-toggle pressed={narrow ? undefined : panelShown} onClick={onTogglePanel}>
           <PanelRight size={16} aria-hidden />
         </IconButton>
         <ThreadHeaderMenu
+          sessionHint={narrow ? follow : null}
           bots={bots}
           thread={thread}
           onToggleDetails={onToggleDetails}
@@ -205,7 +205,7 @@ function RunStatusLine({
   const state = threadRunState(thread);
   const active = thread.active_run;
   const log = useThreadLogs((store) => store.logs[thread.id]);
-  const tools = useMemo(() => (active ? runningTools(log?.items ?? []) : []), [log, active]);
+  const tools = useMemo(() => liveRunTools(log, active, thread.id), [log, active, thread.id]);
   const putThread = useWorkspace((store) => store.putThread);
 
   if (!active && activeBots.length > 0) {
@@ -483,6 +483,7 @@ export function ThreadView({ id }: { id: string }) {
         data-chat-width={chatWidth}
       >
         <TopBar
+          key={JSON.stringify([thread.project_id, thread.id])}
           thread={thread}
           project={project}
           detailsShown={panelOpen && panelTab === "details"}
@@ -519,16 +520,14 @@ export function ThreadView({ id }: { id: string }) {
               }
               footer={
                 <>
+                  {crewChannel.goal && <CrewGoalLink thread={thread} state={crewChannel.goal.state} />}
                   <ThreadDelegationCard
                     bots={crewChannel.bots}
                     onSelectBot={botPanelTabs.openBotTab}
                     onStopAll={crewChannel.stopAll}
                   />
                   <GoalLine thread={thread} canPause={engine?.capabilities.goal_control === true} />
-                  <RunStatusLine
-                    thread={thread}
-                    activeBots={crewChannel.bots.filter(isDelegatedBotLive)}
-                  />
+                  <RunStatusLine thread={thread} activeBots={crewChannel.bots.filter(isDelegatedBotLive)} />
                 </>
               }
             />

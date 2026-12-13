@@ -42,13 +42,19 @@ Images are written to `/tmp/preview/images/<frame>/<theme>.png` and the comment 
 `web/tools/pr-preview/catalog.mjs` is the list: each id says which route to open, which mock scenario to use (`web/mock/api.ts`), what to hold
 or fail on the network, and what to click first. Use the design's frame id for a screen that has one.
 
-**Session and activity.** `eng2-activity`, `eng2-activity-failure`, `eng2-session`, `eng2-session-narrow`, `eng2-plan-attach`, `eng2-plan-active`, `eng2-plan-revise`, `eng2-plan-detach`, `eng2-plan-compare`, `eng2-project-overview`, `eng2-crew-activity`, `eng2-run-diagram`, `eng2-skill-loaded`, `eng2-run-gate`
+**Session and activity.** `eng2-activity`, `eng2-activity-outcome`, `eng2-activity-failure`, `eng2-session`, `eng2-session-narrow`, `eng2-plan-attach`, `eng2-plan-active`, `eng2-plan-draft`, `eng2-plan-dependencies`, `eng2-plan-continue`, `eng2-plan-revise`, `eng2-plan-detach`, `eng2-plan-compare`, `eng2-project-overview`, `eng2-quick-jump`, `eng2-step-search`, `eng2-crew-activity`, `eng2-run-diagram`, `eng2-skill-loaded`, `eng2-plan-receipt`, `eng2-run-gate`
 
 The invoice example opens the real Activity tab, Session dialog and folder menu. The session preview starts unattached. The narrow preview shows the saved checklist at 375 px. Both comparison revisions belong to the same thread. The Crew example shows two reports for one assignment and an unavailable channel. These scenarios use the development mock only.
 
+The `eng2-plan-conflict` frame uses two desktop windows in the real-service
+`session-continuity.spec.ts` test. Save competing titles and separate Markdown
+and constraint edits. Open **Review combined draft**, choose a title, resize the
+window and confirm the preview before saving. A second conflict must preserve
+the reviewed draft. This scenario needs two writers and runs outside the mock catalog.
+
 **Resume and triage.** `eng2-pr-list`, `eng2-pr-detail`, `eng2-issues`, `eng2-investigation`, `eng2-settings`, `eng2-settings-search`, `eng2-crew`, `eng2-bot-motion`, `eng2-states` (offline example)
 
-**Watch this step (Engineer designs, Pass 612).** `crew-step-watch-setup`, `crew-step-watch-checks-only`, `crew-step-watch-conflict`, `crew-step-watch-error`, `crew-step-watch-waiting`, `crew-step-watch-pending`, `crew-step-watch-paused`, `crew-step-watch-failed`, `crew-step-watch-handoff`, `crew-step-watch-recovered`, `crew-step-watch-stale`, `crew-step-watch-limited`, `crew-step-watch-offline`, `crew-step-watch-degraded`, `crew-step-watch-revoked`, `crew-step-watch-superseded`, `crew-step-watch-closed`, `crew-step-watch-stopped`, `crew-step-watch-activity`, `crew-step-watch-narrow`, `crew-step-watch-secondary`
+**Watch this step (Engineer designs, Pass 612).** `crew-step-watch-setup`, `crew-step-watch-checks-only`, `crew-step-watch-conflict`, `crew-step-watch-error`, `crew-step-watch-waiting`, `crew-step-watch-pending`, `crew-step-watch-paused`, `crew-step-watch-failed`, `crew-step-watch-blocked`, `crew-step-watch-assigned`, `crew-step-watch-handoff`, `crew-step-watch-recovered`, `crew-step-watch-stale`, `crew-step-watch-limited`, `crew-step-watch-offline`, `crew-step-watch-degraded`, `crew-step-watch-revoked`, `crew-step-watch-superseded`, `crew-step-watch-closed`, `crew-step-watch-stopped`, `crew-step-watch-activity`, `crew-step-watch-narrow`, `crew-step-watch-secondary`
 
 **The shell.** `shell-home`, `shell-new-thread`, `shell-ledger`, `shell-thread-row-actions`, `shell-project-controls`, `update-sources`
 
@@ -71,6 +77,8 @@ The invoice example opens the real Activity tab, Session dialog and folder menu.
 **The side panel.** `panel-empty`, `panel-launcher-menu`, `panel-tab-menu`, `panel-tabs-single`, `panel-browser`, `panel-activity`, `panel-side`
 
 **Workspace layout.** Compare `layout-terminal-narrow` and `layout-terminal-wide` with seven mock sessions plus the main terminal. Arrow Right selects Export tests while CSV fixture waits for input. The panel is dragged to 440 or 900 px in a 1600 px window. In `layout-sidebar-narrow` and `layout-sidebar-wide`, tab from Dismiss Woke to Unpin at 180 and 320 px. In `layout-queue-narrow` and `layout-queue-wide`, Find stays open above three queued messages and a draft. In `layout-reading-narrow` and `layout-reading-wide`, scroll to the first prompt and tab from Copy to Cite on the first answer with Jump to latest visible. The chat windows are 320 and 736 px wide. The design's before frames are reference states only.
+
+**Parallel Crew goals.** Open `crew-goal-start-narrow` and `crew-goal-start-wide` from the Team slash picker. Compare `crew-goal-stages-narrow` and `crew-goal-stages-wide` with `crew-goal-timeline-narrow` and `crew-goal-timeline-wide` at 320 and 1440 px. The same invoice goal opens in Crew Activity. Stages shows prerequisites. Timeline uses recorded queue, execution and finish times for each attempt. Select the failed CSV check to read the evidence.
 
 **Team setup in chat.** In `layout-team-narrow` (320 px) and `layout-team-wide` (1440 px), the Crew mock opens a thread in Team mode with an unsent draft. Compare Set up team and Run Solo once above the composer while reading history. The buttons move below the explanation when the available space is too narrow for one row.
 

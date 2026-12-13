@@ -27,6 +27,7 @@ interface PlanHandoff {
   reference: CrewPlanStepRef;
   title: string;
   constraints: string;
+  acceptance?: string;
   conflict: ReactNode;
   onCreated(task: { taskId: string; state: "assigned" | "running" | "failed" }): void;
 }
@@ -138,8 +139,9 @@ export function StartCrewDialog({ project, block, handoff, review, onClose }: St
       {review && !handoff && <p className="field-hint">{project.name} · PR #{review.number} · {review.head.slice(0, 7)}</p>}
       {handoff && <>
         <p><strong>{project.name}</strong> · Revision {handoff.reference.revision}</p>
-        <p className="field-hint">Crew receives the goal and brief below. Only this step and its constraints go to the first worker. The checklist stays unchanged.</p>
+        <p className="field-hint">Crew receives the goal and brief below. The first worker receives the step, its acceptance check if provided, and constraints. Evidence notes stay private. The checklist stays unchanged.</p>
         <div className="start-crew-step"><strong>Step</strong>{handoff.title}</div>
+        {handoff.acceptance?.trim() && <div className="start-crew-step"><strong>Acceptance check</strong>{handoff.acceptance}</div>}
         <div className="start-crew-step"><strong>Constraints</strong>{handoff.constraints || "None"}</div>
       </>}
       <Field label="Goal">

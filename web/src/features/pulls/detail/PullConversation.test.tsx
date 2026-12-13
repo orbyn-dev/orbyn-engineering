@@ -31,7 +31,7 @@ const conversation = (comments: PullComment[] = [], threads: PullThread[] = []) 
 
 const show = async (data = conversation()) => {
   vi.mocked(pullsApi.conversation).mockResolvedValue(data);
-  const view = render(<PullConversation projectId="p" number={7} />);
+  const view = render(<PullConversation review={{ head: "abc", reject: () => false }} projectId="p" number={7} />);
   await waitFor(() => expect(pullsApi.conversation).toHaveBeenCalled());
   return view;
 };
@@ -110,12 +110,12 @@ describe("the conversation", () => {
     const user = userEvent.setup();
     await show();
     await user.click(screen.getByRole("button", { name: "Approve" }));
-    expect(pullsApi.review).toHaveBeenCalledWith("p", 7, "approve", "");
+    expect(pullsApi.review).toHaveBeenCalledWith("p", 7, "approve", "", [], undefined, "abc");
     await waitFor(() => expect(pullsApi.conversation).toHaveBeenCalledTimes(2));
 
     await user.type(screen.getByRole("textbox", { name: "Leave a comment" }), "Please rework this.");
     await user.click(screen.getByRole("button", { name: "Request changes" }));
-    expect(pullsApi.review).toHaveBeenLastCalledWith("p", 7, "request_changes", "Please rework this.");
+    expect(pullsApi.review).toHaveBeenLastCalledWith("p", 7, "request_changes", "Please rework this.", [], undefined, "abc");
   });
 
   it("keeps the body and says nothing was sent when the review fails", async () => {

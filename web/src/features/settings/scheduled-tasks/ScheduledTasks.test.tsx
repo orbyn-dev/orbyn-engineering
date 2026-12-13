@@ -5,8 +5,10 @@ import * as fixtures from "../../../../mock/fixtures";
 import { api } from "../../../api/client";
 import type { Project } from "../../../api/types";
 import { useWorkspace } from "../../../product/state/workspace";
+import { wireWrites } from "../../../wire.test-support";
 import { installMockFetch } from "../../../test-support";
-import { ScheduledTasksSection } from "./ScheduledTasks";
+import { ScheduledTasksPage, ScheduledTasksSection } from "./ScheduledTasks";
+import { cadence, nextFiring } from "./scheduleTime";
 
 afterEach(() => { vi.restoreAllMocks(); });
 
@@ -39,14 +41,89 @@ it("opens the editor straight away from an Edit link", async () => {
   expect(await screen.findByRole("dialog", { name: "Edit scheduled task" })).toBeVisible();
 });
 
-it("drops a link to a task that no longer exists without opening an editor", async () => {
+it.each(["#/settings/tasks", "#/tasks"])("keeps detail in %s after Cancel, reload and a same-ID edit link", async (base) => {
   ready();
-  window.location.hash = "#/settings/tasks?task=gone";
+  const detail = `${base}?task=task-review`;
+  window.location.hash = detail;
   installMockFetch();
-  render(<ScheduledTasksSection />);
+  const user = userEvent.setup();
+  const Page = base === "#/tasks" ? ScheduledTasksPage : ScheduledTasksSection;
+  const view = render(<Page />);
+  expect(await screen.findByRole("heading", { name: "Daily review" })).toBeVisible();
+  expect(window.location.hash).toBe(detail);
+  await user.click(screen.getByRole("button", { name: "Edit" }));
+  const dialog = await screen.findByRole("dialog", { name: "Edit scheduled task" });
+  expect(window.location.hash).toBe(`${detail}&edit=1`);
+  await user.type(within(dialog).getByLabelText("Name"), " draft");
+  await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  expect(window.location.hash).toBe(detail);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("heading", { name: "Daily review" })).toBeVisible();
+  view.unmount();
+  render(<Page />);
+  expect(await screen.findByRole("heading", { name: "Daily review" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Scheduled tasks" }));
+  expect(await screen.findByRole("table", { name: "Tasks" })).toBeVisible();
+  expect(window.location.hash).toBe(base);
+  // Remounting Settings may repeat the defaults query. Every request must be read-only.
+  const requests = wireWrites();
+  if (base === "#/settings/tasks") {
+    expect(requests.length).toBeGreaterThan(0);
+    for (const request of requests) expect(request).toEqual({
+      method: "POST", path: "/api/settings/preferences/query", body: { scope: {}, keys: ["task_skip_near_limit"] },
+    });
+  } else expect(requests).toEqual([]);
+});
 
-  await waitFor(() => expect(window.location.hash).toBe("#/settings/tasks"));
-  expect(screen.queryByRole("dialog", { name: "Edit scheduled task" })).toBeNull();
+it.each(["", "&edit=1"])("explains unavailable tasks without silently changing the link (%s)", async (suffix) => {
+  ready();
+  const url = `#/settings/tasks?task=gone${suffix}`;
+  window.location.hash = url;
+  installMockFetch();
+  const user = userEvent.setup();
+  render(<ScheduledTasksSection />);
+  expect(await screen.findByText("Task unavailable")).toBeVisible();
+  expect(window.location.hash).toBe(url);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Back to scheduled tasks" }));
+  expect(window.location.hash).toBe("#/settings/tasks");
+  expect(await screen.findByRole("table", { name: "Tasks" })).toBeVisible();
+});
+
+it("keeps the saved UTC offset when editing a fixed schedule on a different device", async () => {
+  ready();
+  window.location.hash = "#/settings/tasks?task=task-elsewhere&edit=1";
+  vi.spyOn(Date.prototype, "getTimezoneOffset").mockReturnValue(-345);
+  installMockFetch();
+  const user = userEvent.setup();
+  const view = render(<ScheduledTasksSection />);
+  const dialog = await screen.findByRole("dialog", { name: "Edit scheduled task" });
+  expect(within(dialog).getByText(/Fixed at UTC\+00:00/)).toBeVisible();
+  await user.type(within(dialog).getByLabelText("Name"), " updated");
+  await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+  await waitFor(() => {
+    const call = vi.mocked(fetch).mock.calls.find(([url, init]) => String(url).endsWith("/api/tasks/task-elsewhere") && init?.method === "PUT");
+    expect(JSON.parse(String(call?.[1]?.body)).schedule).toMatchObject({ kind: "fixed_time", time: "09:00", utc_offset_minutes: 0 });
+  });
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  expect(window.location.hash).toBe("#/settings/tasks?task=task-elsewhere");
+  expect(await screen.findByRole("heading", { name: "Explain the event log updated" })).toBeVisible();
+  view.unmount();
+  render(<ScheduledTasksSection />);
+  await user.click(await screen.findByRole("button", { name: "Edit" }));
+  const reopened = await screen.findByRole("dialog", { name: "Edit scheduled task" });
+  expect(within(reopened).getByLabelText("Name")).toHaveValue("Explain the event log updated");
+  expect(within(reopened).getByText(/Fixed at UTC\+00:00/)).toBeVisible();
+});
+
+it("displays a fixed offset and shifts the supplied next instant across midnight", () => {
+  const task = fixtures.scheduledTasks().find((entry) => entry.schedule.kind === "fixed_time")!;
+  task.schedule.utc_offset_minutes = -210;
+  task.next_run_at = "2026-12-01T03:15:00Z";
+  expect(cadence(task.schedule)).toBe("Weekdays at 09:00 · UTC−03:30");
+  expect(nextFiring(task)).toBe("2026-11-30 23:45 UTC−03:30");
+  expect(nextFiring({ ...task, enabled: false })).toBe("Paused");
+  expect(nextFiring({ ...task, next_run_at: null })).toBe("Not reported");
 });
 
 it("s-x-task-edit: deletes a task only after the second question inside Edit", async () => {

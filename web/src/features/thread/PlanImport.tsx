@@ -1,7 +1,8 @@
+import { dependencyLabel } from "../../lib/sessionPlanSteps";
 import { useRef, useState } from "react";
 import type { SessionPlan } from "../../generated/SessionPlan";
 import { Button } from "../../ui/controls";
-import { parseFork } from "./planForkFormat";
+import { freshForkSteps, parseFork } from "./planForkFormat";
 import { planTitle } from "./proposedPlan";
 
 const LIMIT = 65536;
@@ -72,10 +73,12 @@ export function PlanImport({ draft, pinned, onChange }: {
         {fork && <section className="sp-stack" aria-label="Fork fields">
           <strong>{fork.title}</strong>
           <div className="sp-source">Constraints · {fork.constraints || "None"}</div>
-          <ol>{fork.steps.map((step, i) => <li key={i}>{step.title}</li>)}</ol>
+          <ol>{fork.steps.map((step, i) => <li key={i}>{step.title}
+            {step.acceptance && <div className="sp-source">Acceptance check · {step.acceptance}</div>}
+            {!!step.depends_on?.length && <p className="sp-note">{dependencyLabel(fork.steps, step)}</p>}</li>)}</ol>
           <p className="sp-note">All steps start open. Review the draft before attaching it.</p>
           <div><Button onClick={() => {
-            onChange({ ...fork, steps: fork.steps.map((step) => ({ ...step, id: crypto.randomUUID() })) });
+            onChange({ ...fork, steps: freshForkSteps(fork.steps) });
             setPreview(null);
           }}>Use fork with checklist</Button></div>
         </section>}

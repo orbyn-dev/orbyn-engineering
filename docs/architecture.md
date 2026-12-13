@@ -726,8 +726,51 @@ desktop service returns `403 person_required`. Neither changes history.
 The request includes the expected revision. The service assigns the identity on attachment.
 It checks identity and revision in the same transaction as the append. A stale
 write returns 409 so the editor can keep its draft and compare changes.
+For the same attached plan, the editor can prepare a new draft from the original,
+local and latest revisions. It compares each text field and each step by ID.
+Overlapping edits require an explicit choice. Review never writes to the service.
+Saving checks the latest reviewed revision again. Replacing or detaching a plan
+prevents combining it with the old draft.
 `GET /api/threads/{id}/session-plan/history` reads revisions newest first.
 Attaching a plan never starts a run, grants permissions or writes a project file.
+
+**Step acceptance and private notes.** Optional `acceptance` and `evidence`
+strings each have a 2 KiB UTF-8 limit per step and a separate 16 KiB limit
+across the plan. On retained IDs, omitted and null values keep the prior
+text. An explicit empty string clears it. Checking a step with nonblank
+criteria requires a nonblank evidence note. Changing a checked step’s title,
+trimmed criteria or set of prerequisite IDs also affects every downstream
+step. Previously checked steps must reopen or receive a different nonblank
+note in that revision. Whitespace around a note does not make it fresh.
+
+Evidence is a person’s note, not independent verification. It stays in
+the source plan and its revision history. It never enters Solo or Crew
+prompts, receipts, search matches or project summaries. Solo masks acceptance
+criteria before quoting them. A linked continuation keeps the criteria,
+strips every note and reopens checked steps with nonblank notes and their
+dependents. It leaves the source unchanged.
+
+**Step prerequisites.** An attached plan holds up to 100 steps. Each step has
+a unique ID of 1–64 characters. Its optional `depends_on` array names up to
+99 distinct other step IDs in the same plan. Display order has no effect on
+dependencies. The service rejects missing targets, self-references, cycles
+and completed steps with any open prerequisite. Reopening a prerequisite
+requires reopening the affected completed steps in the same revision.
+A rejected revision leaves history intact. Revision conflicts take precedence
+over prerequisite validation.
+
+Older plans without `depends_on` start with no prerequisites. On a retained
+step ID, an omitted or null field preserves existing prerequisites. Send
+`[]` to clear them explicitly. A linked continuation carries the existing
+step IDs and edges into its new plan. No database migration is required.
+
+The Solo adapter resolves dependencies before masking step IDs. For plans
+with dependencies it sends a separate row for every step in checklist order.
+Each row lists one-based prerequisite positions. The matrix represents all
+4,950 possible edges in an acyclic 100-step plan in at most 20 KiB of JSON.
+This avoids repeating sensitive IDs or confusing identical masked labels.
+An invalid or oversized matrix stops dispatch. No prerequisites or required
+constraints are truncated.
 
 An ordinary Solo turn reads the saved revision at dispatch, independently of
 the rolling transcript. The engine receives masked reference material alongside
@@ -736,11 +779,58 @@ their original transport, and worker threads do not implicitly inherit a
 parent's private plan. Detachment affects future dispatches. It cannot erase
 information already delivered to an engine or stop a running process.
 
+**Solo plan inclusion receipts.**
+
+For an ordinary Solo turn, the service reads the accepted attachment during prompt assembly. It masks the user message and the plan’s individual fields for the Agents surface before composing user-level reference JSON. The stamp uses the saved plan ID and revision. `constraints_masked` is true if redaction changed the constraints string. A false flag also covers an empty string. It says nothing about other fields, provider transformations or model understanding.
+
+The service writes two ordered custom events to the existing thread log, scoped by its run ID and sequence. Both values contain only `plan_id`, `revision`, `attempt` (1 or 2) and `constraints_masked`. Provider events with these names are discarded. No document, constraints, step text, prompt or digest is added to the receipt. Consumers should trust only service records from the scoped run, never arbitrary imported text.
+
+- `session_plan.prepared` records a final check of run ownership, current project trust and the exact still-attached revision in one immediate transaction before start or warm adoption. Preparation alone leaves inclusion unconfirmed.
+- `session_plan.included` records the same stamp in the guarded running-state transaction once the driver returns a start handle for that input. This identifies the input handed to the adapter. It cannot attest remote delivery, comprehension, acceptance or completion.
+
+The service never holds a database lock across an external driver call. An edit after preparation cannot recall an in-flight call. A later receipt identifies the actual prepared revision, even when the current attachment changed during startup. Failure or interruption before the running-state commit leaves preparation unconfirmed. Persistent receipts are historical evidence and grant no retry authority.
+
+A session-loss recovery uses the same run with attempt 2. A changed attachment, revision, attachment presence or masking flag blocks automatic resubmission. A planless turn performs an indexed revision check before dispatch, with no extra event or write. This catches a first attachment and an attach-then-detach race. Compact commands, formal Crew workers and channel-bot turns do not issue Solo receipts.
+
+**Quick Jump step search.**
+
+`POST /api/projects/{id}/session-plans/search` is a local read. `SessionPlanStepSearch` carries the query in the JSON body so private text stays out of URLs and route timing labels. Errors omit the supplied value. Successful responses set `Cache-Control: no-store`. This read skips the activity and checkout invalidation reserved for writes.
+
+The store checks project trust and scope in the same SQLite snapshot as the search. A trimmed query of 2–100 Unicode characters matches a literal lowercase substring of step titles. The recent-session index supplies up to 64 project sessions, newest update first, with a single additional ID to detect truncation. Archived, removed, scratch, child, Crew worker and background sessions cannot match. Ineligible sessions and sessions with no plan still consume a scan slot. Only the latest attached revision contributes up to 100 steps. A detached latest revision hides earlier attachments.
+
+`SessionPlanStepResults` returns at most 20 matches in session and checklist order. Each carries the thread, plan and step IDs, revision, step title and completion flag. The endpoint returns no plan document, constraints or transcript. `partial` is true when more sessions were outside the scan or a 21st match existed. An empty partial result cannot establish that no match exists.
+
+Before navigation, repeat the request with the original query and exact match as `selection`. The service reads just that thread, even if it left the recent list. It requires the same project, current plan, revision, step ID, title, completion flag and query match. A stale selection returns an empty list. The client must still verify its active project and identity before opening, and verify the loaded revision before highlighting a step.
+
+**Linked plan continuations.**
+
+A person chooses **Continue in new session** for an attached plan. The checkpoint includes its accepted document, constraints, step IDs, criteria and completion flags after reopening work that depended on private evidence. Remaining completed steps are carried progress. They provide no new verification or Gate evidence. A portable **Fork plan** instead begins with open steps and creates no service-side link.
+
+| Route | Access and effect |
+| --- | --- |
+| `POST /api/threads/{id}/session-plan/continue` | Person only. `ContinueSessionPlan` takes `plan_id` and `expected_revision`. Returns a `SessionPlanContinuation` containing the source thread, plan and revision, target thread and plan, and creation time. |
+| `GET /api/threads/{id}/session-plan/continuations` | Local. Lists inbound and outbound checkpoints newest first. Links include only identifiers and time, scoped to both endpoints in the same trusted project. |
+
+**Upgrade from the session preview.** Migration 119 belongs to Crew goals.
+The combined schema assigns 120 to plan revisions, 121 to Crew handoffs and
+122 to linked continuations. An earlier local preview used 119 through 121
+for those three plan tables. Recognize that layout inside the migration
+transaction and move its version markers together with installing Crew goals.
+Keep the existing plans, assignments, links and original application times.
+An upstream database with Crew goals already installed uses the regular
+migration path. Reopening an upgraded store must make no further changes.
+
+Migration 122 records one destination for each source thread and revision. An immediate transaction checks the saved revision, plan identity, engine, project and trust before inserting the new thread, revision 1 under a new plan ID, and the checkpoint together. A repeat returns the same link while the source remains current and eligible. A changed or detached source returns `409 session_plan_conflict`. Moving either endpoint revokes the link. Deleting the target consumes that checkpoint permanently, so a retry cannot recreate it. Deleting the source removes the link. Neither operation deletes the other session. Later edits and detachments are independent.
+
+Only active root project sessions qualify. Scratch, archived, Crew worker, removed, untrusted and terminal-only sources are excluded. The engine must be registered and enabled. The new Supervised session opens in the project root using the source engine. It receives no worktree, branch, transcript, engine session, model options, profile, approvals, assignments or queued work. Creation starts no turn or setup script and leaves an active source run untouched. The creating client refreshes the project’s thread list. Opening a link rechecks its scope before navigation.
+
 **Assigning a plan step to Crew.** The existing person-authorized
 `POST /api/crew/tasks` accepts an optional `plan_step` with source thread, plan
 ID, revision and step ID. Saving a plan alone never dispatches a worker.
 The service verifies an unfinished step in the same trusted project and binds
-its identifiers when inserting the task. Only one non-final task may hold a
+its identifiers when inserting the task. It checks that all prerequisites
+are complete at preview, task insertion and dispatch claim. Prerequisite
+titles, IDs and the rest of the graph stay private. Only one non-final task may hold a
 given step of that plan. Sibling steps can be assigned independently. Existing
 Crew grants, answer-key checks, routing, leases and cancellation still apply.
 
@@ -748,7 +838,7 @@ A formal worker claims the assignment once, just before engine dispatch.
 The claim verifies the current revision, task and worker identities, live run,
 project and cancellation intent. An earlier revision change, detach, source
 deletion or cancel prevents delivery. The only plan content shared is the
-screened step title and constraints as user-level reference data. The worker
+screened step title, its nonblank acceptance criteria and plan constraints as user-level reference data. The worker
 gets no parent document or sibling checklist. Engine start records a separate
 receipt for that worker and run. Neither the claim nor the receipt means the
 worker accepted or completed the step. No progress is written to the parent.
@@ -757,6 +847,16 @@ verification waits for a person before any automatic retry. The Crew lead
 cannot resume a held assignment or renew its authority. Use Crew cancellation
 to stop work already dispatched and explicitly assign any replacement task.
 Channel bots receive no implicit Solo plan.
+
+The local Crew Preview read `GET /api/threads/{id}/session-plan/assignments`
+reconciles the source thread against its retained plan revisions in the current
+trusted project. The read uses a single SQLite snapshot. Each row identifies
+the task, plan, revision and stable step, with the task state and optional
+claim and engine-start times. No titles, instructions, worker transcripts or
+private evidence are returned. A claim alone confirms no delivery. An engine
+start confirms no acceptance. A revision change or detach marks an assignment
+stale but leaves it active until Crew records a final state. Only passed,
+cancelled and stopped tasks release the assignment. A read never reissues work.
 
 Each run keeps the engine session and the first turn id it spoke in; for the Claude host
 the turn it keeps is the prompt's message id, because the host's own turn id is a counter
@@ -980,7 +1080,10 @@ current evidence can authorize opening the review flow, and starting a task
 still requires a separate human action. Closing the main window leaves the
 service running. A sleeping or stopped host cannot observe intermediate changes.
 
-Migration 121 stores a pending card and its observation together. A local read
+Migration 123 stores a pending card and its observation together. The earlier
+watch preview used 121 for this table alongside plan revisions at 119 and
+handoffs at 120. Its upgrade preserves the watch rows and original timestamps
+while adding Crew goals and continuations in the same transaction. A local read
 publishes pending snapshots by card ID under the SQLite writer lock. A restart
 can repeat delivery without duplicating a card. A newer head supersedes the old
 card. On the same head, outstanding failures remain until matching passes cover
@@ -2974,6 +3077,42 @@ and drivers whose native `FullAccess` skips the gate (`codex`, `fx`) receive `Au
 for allowed coordinator actions. Solo-mode threads, non-Ready profiles, rosters with
 no enabled writer bot, Crew worker threads, and Orbyn/Crew MCP tools are unaffected.
 
+A person can start an interactive Crew goal from a trusted Git project with a Ready Team
+profile and Full Autopilot. The admitted run has the actor `person:crew_goal`. Only that live
+parent run may create its plan, once. The service reads the objective, acceptance criteria and
+delivery choice from the original prompt. Worker messages, ordinary chat and automated wakes
+cannot start goals. Admission pins a clean starting commit and the exact configured checks.
+A worker, a Codex Tester and an independent Codex Reviewer must be enabled. Currently only
+the Codex driver supplies the required checkout data. Background Crew keeps its own policy.
+
+For a goal, the lead submits dependency steps through `crew_delegate` and assigns every ready
+step to an enabled specialist with a decision reason. A durable claim precedes queue admission.
+The project concurrency limit, FIFO ordering, lease and permission checks still apply. Each
+attempt keeps its own queue, start and end times. A stopped or failed turn cannot pass a gate.
+A Tester must report a pass and produce a successful driver result for each configured check.
+A Reviewer must run the full diff from the pinned baseline and explicitly approve. The service
+checks the command, working directory and outcome. Both gates require a clean checkout
+at the same integrated commit as the lead, in the same Git repository, before and after the
+run. Reopening work invalidates dependent evidence. If the commit changes, a former pass
+cannot complete or deliver the goal. Patch delivery stays local. A requested pull request
+or merge needs a matching service-side forge receipt and never changes permission policy.
+
+For a merge, the lead requests a formal candidate with `crew_start({goal_id, head})` after
+the channel gates pass. The service binds that task to the goal and baseline. The lead uses
+the passed task ID for `crew_review` and checks findings through `crew_review_status`.
+While verification, review lanes or fixes are running, the lead waits for their normal result
+notices. These notices carry the goal ID so a stop can remove them and cancel just the
+associated formal work. A stopped or superseded candidate cannot wake the lead.
+
+Pause prevents the next claims while existing workers settle. Resume queues one lead message.
+Stop cancels only the goal's attempts, tagged wakes and originating turn. A human turn and
+unrelated queue entries survive. Transient CI can wake the interactive lead after 30, 60 and
+120 seconds within the project's turn budget. Each wake requires a new authorized delivery
+call for the same candidate. A hold or exhausted budget pauses the goal. No timer persists
+across restart. Restart can continue queued tasks with durable queue entries. A worker whose effects are uncertain is
+marked interrupted and the goal pauses for reconciliation. Thread channel events invalidate
+the live view, which reads the latest plan and attempts from the existing bots snapshot.
+
 When Chief of Staff delegates one or more channel bots via `crew_delegate` during a
 parent turn (`DelegationOrigin::ChiefOfStaff`), `ChannelWakeCoordinator` registers
 each task before enqueuing it in `BotDrainScheduler`, buffers settled outcomes
@@ -4568,7 +4707,7 @@ every method, path and which routes need a credential.
 | `PATCH .../comments/:comment`, `POST .../comments/:comment/react` | `EditPullComment`; `ReactPullComment` |
 | `POST .../pulls/:number/threads/:thread/resolve` | `ResolvePullThread` |
 | `POST .../pulls/:number/viewed` (`Person`) | `SetFilesViewed` (`204`); on GitHub the mark runs its own mutation as the person, and a mark GitHub refuses is kept here with `502 viewed_unsynced` |
-| `POST .../pulls/:number/review` | `SubmitReview`, with line comments |
+| `POST .../pulls/:number/review` | `SubmitReview`, with line comments and optional `expected_head` for legacy compatibility. Project and thread review forms supply the displayed SHA. A fresh mismatch returns `409 pull_head_changed`. GitHub binds reviews with `commit_id` (an older commit can still receive a review during a race). GitLab pins approvals by SHA and inline discussions by diff refs. GitLab notes only get a last-moment read. Separate GitLab calls may partly succeed, so check existing comments before retrying. No automatic retry. |
 | `POST .../pulls/:number/reviewers`, `/labels` | `SetPullPeople` |
 | `POST .../pulls/:number/merge` | `MergePull`: method, `auto`, `delete_branch`, `subject`, `body`, `strip_credits`, `expected_head`. A head that moved is `409 pull_head_changed`. Only GitHub and GitLab (not a rebase) are fully guarded, because the forge refuses the moved head itself. Azure, Forgejo, Bitbucket and a GitLab rebase read the head just before merging and refuse a mismatch, with a small race window between that read and the merge; a head that cannot be read refuses the merge |
 | `POST .../pulls/:number/action` | `PullAction`: close, reopen, revert, update_branch, rebase, delete_branch |

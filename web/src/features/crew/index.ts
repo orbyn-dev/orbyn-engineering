@@ -25,6 +25,7 @@ export {
   probeProjectCrewProfile,
   putCrewSettings,
   putProjectCrewProfile,
+  startCrewGoal,
   stopAllThreadBots,
   stopThreadBot,
   subscribeThreadChannel,

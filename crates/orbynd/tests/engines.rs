@@ -909,10 +909,9 @@ async fn cline_thinking_is_a_launch_flag_chosen_per_thread() {
     };
     let (service, _) = setup(&dir, options, "codex").await;
     service.post("/api/engines/refresh").send().await.unwrap();
-    let project = service.json("/api/projects").await[0]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let projects = service.json("/api/projects").await;
+    let project = projects[0]["id"].as_str().unwrap().to_owned();
+    let checkout = canonical(projects[0]["path"].as_str().unwrap());
 
     let catalog = service.json("/api/engines/cline/models").await;
     let effort = catalog["options"]
@@ -937,17 +936,32 @@ async fn cline_thinking_is_a_launch_flag_chosen_per_thread() {
         "Cline keeps the level the person last chose, so Orbyn names no default"
     );
 
-    // A background capability probe can also launch ACP, but has no thread ID.
-    let acp_launches_for = |thread: &str| -> Vec<Value> {
+    // Catalog probes may run alongside a turn. Count only launches in this project and
+    // reject unexpected directories, even if a valid project launch also occurred.
+    let acp_launches_since = |before: usize| -> Vec<Value> {
         launches(&launch)
             .into_iter()
-            .filter(|entry| entry["mode"] == "acp" && entry["thread_id"] == thread)
+            .skip(before)
+            .filter(|entry| entry["mode"] == "acp")
+            .filter(|entry| {
+                let cwd = std::path::Path::new(entry["cwd"].as_str().expect("ACP launch cwd"));
+                if cwd
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("orbyn-probe-"))
+                {
+                    return false;
+                }
+                assert_eq!(canonical(cwd), checkout, "unexpected ACP launch: {entry}");
+                true
+            })
             .collect()
     };
+    let before = launches(&launch).len();
     let plain = service.thread(&project, "cline").await;
     service.admit(&plain, "hello").await;
     assert_eq!(service.finished(&plain).await, "completed");
-    let plain_runs = acp_launches_for(&plain);
+    let plain_runs = acp_launches_since(before);
     assert_eq!(plain_runs.len(), 1, "{plain_runs:?}");
     assert_eq!(
         plain_runs[0]["args"],
@@ -955,12 +969,13 @@ async fn cline_thinking_is_a_launch_flag_chosen_per_thread() {
         "no level chosen: no flag, so Cline keeps its own"
     );
 
+    let before = launches(&launch).len();
     let chosen = service.thread(&project, "cline").await;
     let (code, saved) = service.patch(&chosen, json!({ "effort": "high" })).await;
     assert_eq!(code, 200, "{saved}");
     service.admit(&chosen, "hello").await;
     assert_eq!(service.finished(&chosen).await, "completed");
-    let chosen_runs = acp_launches_for(&chosen);
+    let chosen_runs = acp_launches_since(before);
     assert_eq!(chosen_runs.len(), 1, "{chosen_runs:?}");
     assert_eq!(
         chosen_runs[0]["args"],

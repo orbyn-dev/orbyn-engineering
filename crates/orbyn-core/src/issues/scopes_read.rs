@@ -3,7 +3,9 @@
 //! the bind takes.
 
 use super::{Core, CoreError, Result, TrackerConnection, display_name, tracker_of};
-use orbyn_contracts::{ProjectIssueBinding, ProjectIssueBindingRead, TrackerKind, TrackerScopes};
+use orbyn_contracts::{
+    CreateIssue, ProjectIssueBinding, ProjectIssueBindingRead, TrackerKind, TrackerScopes,
+};
 
 /// Scopes returned at most; more is `truncated`.
 const SCOPES_CAP: usize = 100;
@@ -92,5 +94,88 @@ impl Core {
             can_list: true,
             truncated,
         })
+    }
+
+    /// Resolves the project whose preference governs an issue write: an explicit `project_id`
+    /// wins; otherwise, if a single stored project matches `(tracker, scope)` via its tracker
+    /// binding or (when unbound for that tracker) its `origin` remote, that project is used;
+    /// multiple or zero matches return `None` so callers fall back to the global setting.
+    pub(super) async fn resolve_issue_project_id(
+        &self,
+        tracker: TrackerKind,
+        scope: &str,
+        explicit: Option<&str>,
+    ) -> Option<String> {
+        if let Some(id) = explicit.map(str::trim).filter(|id| !id.is_empty()) {
+            return Some(id.to_owned());
+        }
+        let projects = self.store.list_projects().ok()?;
+        let connection = self
+            .store
+            .tracker_connections()
+            .ok()
+            .and_then(|list| list.into_iter().find(|c| c.tracker == tracker))
+            .unwrap_or(TrackerConnection {
+                tracker,
+                host: None,
+                scopes: Vec::new(),
+            });
+        let mut bound_matches = Vec::new();
+        let mut remote_matches = Vec::new();
+        for project in projects {
+            if project.scratch {
+                continue;
+            }
+            let binding = self.store.project_issue_tracker(&project.id).ok().flatten();
+            if let Some(binding) = &binding
+                && tracker_of(&binding.tracker) == Some(tracker)
+            {
+                if binding.scope == scope {
+                    bound_matches.push(project.id);
+                }
+                continue;
+            }
+            if !project.is_git {
+                continue;
+            }
+            let cwd = std::path::Path::new(&project.path);
+            let Ok(url) =
+                crate::source_control::git::git(cwd, &["remote", "get-url", "origin"]).await
+            else {
+                continue;
+            };
+            let remote = crate::source_control::git::text(&url);
+            if super::scope_of_remote(&connection, &remote).as_deref() == Some(scope) {
+                remote_matches.push(project.id);
+            }
+        }
+        match bound_matches.len() {
+            1 => bound_matches.into_iter().next(),
+            0 if remote_matches.len() == 1 => remote_matches.into_iter().next(),
+            _ => None,
+        }
+    }
+
+    pub(super) async fn create_issue_body(&self, input: &CreateIssue) -> Result<String> {
+        let mut body = input.body.clone().unwrap_or_default();
+        // A template fills a body the person did not send; a body they did send wins. The template's text is the
+        // tracker's and as untrusted as any issue text (docs/issues.md, "Issue text is untrusted").
+        if let Some(id) = &input.template {
+            let template = self
+                .issue_template(input.tracker, &input.scope, id)
+                .await?
+                .ok_or_else(|| CoreError::Invalid("Unknown issue template.".into()))?;
+            if input.body.is_none() {
+                body = template.body;
+            }
+        }
+        let project_id = self
+            .resolve_issue_project_id(input.tracker, &input.scope, input.project_id.as_deref())
+            .await;
+        if self.orbyn_coauthor_attribution_enabled(project_id.as_deref()) {
+            body = crate::source_control::attribution::append_body_attribution(&body);
+        }
+        super::validate::checked_body(&body, "The issue body")?;
+        Ok(body)
     }
 }

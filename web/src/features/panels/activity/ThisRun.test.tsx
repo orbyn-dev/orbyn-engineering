@@ -6,6 +6,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { emptyLog } from "../../../product/timeline/projection";
 import type { BackgroundTaskState, ThreadItem } from "../../../product/timeline/types";
 import { useThreadLogs } from "../../../product/state/threadLogs";
+import { hasLiveRunWork, ThisRun } from "./ThisRun";
 import { ActivityPanel } from "./ActivityPanel";
 
 const thread = { id: "t", active_run: { id: "r", thread_id: "t", state: "running", error: null, started_at: "", ended_at: null } } as unknown as Thread;
@@ -53,6 +54,64 @@ it("shows active toolHeartbeat elapsed status so an in-flight tool does not look
   expect(section).toHaveTextContent("Running Bash · 2 min");
 });
 
+it("counts only unfinished calls belonging to the active run, even when call IDs repeat", () => {
+  const log = { ...emptyLog, items: [
+    { ...tool, key: "previous", runId: "old", name: "Previous" },
+    { ...tool, key: "unknown", runId: null, name: "Unscoped" },
+    { ...tool, key: "returned", name: "Returned", result: "done" },
+    tool,
+  ] };
+  useThreadLogs.setState({ logs: { t: log } });
+  render(<ThisRun threadId="t" />);
+  const section = screen.getByRole("region", { name: "This run" });
+  expect(section).toHaveTextContent("This run · 1 running");
+  expect(section).toHaveTextContent("Bash");
+  expect(section).not.toHaveTextContent(/Previous|Unscoped|Returned/);
+  expect(hasLiveRunWork({ ...log, items: log.items.slice(0, -1) }, thread.active_run)).toBe(false);
+});
+
+it.each([
+  null,
+  { ...thread.active_run!, id: "" },
+  { ...thread.active_run!, thread_id: "elsewhere" },
+  { ...thread.active_run!, state: "completed" as const },
+  { ...thread.active_run!, ended_at: "2026-11-08T10:00:02Z" },
+])("does not show calls against a missing, foreign or ended run (%j)", (active_run) => {
+  useWorkspace.setState({ threads: { t: { ...thread, active_run } } });
+  useThreadLogs.setState({ logs: { t: { ...emptyLog, items: [tool] } } });
+  render(<ThisRun threadId="t" />);
+  expect(screen.queryByRole("region", { name: "This run" })).toBeNull();
+});
+
+it("respects the recorded end before the workspace refresh arrives", () => {
+  const log = { ...emptyLog, items: [tool], runs: {
+    r: { startedAt: tool.ts, endedAt: "2026-11-08T10:00:02Z", outcome: "success" as const },
+  } };
+  useThreadLogs.setState({ logs: { t: log } });
+  render(<ThisRun threadId="t" />);
+  expect(screen.queryByRole("region", { name: "This run" })).toBeNull();
+  expect(hasLiveRunWork(log, thread.active_run)).toBe(false);
+});
+
+it("rejects a heartbeat from an older or unscoped envelope and one before the active start", () => {
+  const at = "2026-11-08T10:02:10Z";
+  const log = { ...emptyLog, toolHeartbeat: { inFlight: 1, elapsedSecs: 130, tools: ["Read"], at } };
+  const active = { ...thread.active_run!, started_at: tool.ts };
+  for (const run_id of ["old", null, "r"]) {
+    const events = [{ thread_id: "t", run_id, seq: 1, ts: at,
+      event: { type: "CUSTOM" as const, name: "tool.heartbeat", value: {} } }];
+    expect(hasLiveRunWork({ ...log, events }, active)).toBe(run_id === "r");
+  }
+  const newer = { ...active, started_at: "2026-11-08T10:03:00Z" };
+  expect(hasLiveRunWork(log, newer)).toBe(false);
+  useWorkspace.setState({ threads: { t: { ...thread, active_run: newer } } });
+  useThreadLogs.setState({ logs: { t: { ...log, items: [{ ...tool, ts: newer.started_at }] } } });
+  render(<ThisRun threadId="t" />);
+  const section = screen.getByRole("region", { name: "This run" });
+  expect(section).toHaveTextContent("Bash");
+  expect(within(section).queryByRole("status")).toBeNull();
+});
+
 it("renders background task rows with stop controls only for stoppable running tasks and posts to the stop endpoint", async () => {
   const user = userEvent.setup();
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
@@ -67,6 +126,7 @@ it("renders background task rows with stop controls only for stoppable running t
   });
   vi.stubGlobal("fetch", fetchMock);
 
+  useWorkspace.setState({ threads: { t: { ...thread, active_run: null } } });
   const runningStoppable: BackgroundTaskState = {
     taskId: "bg-run",
     kind: "shell",

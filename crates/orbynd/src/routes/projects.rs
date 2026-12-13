@@ -10,6 +10,7 @@ use axum::response::IntoResponse;
 use axum::routing::{get, patch, post};
 use orbyn_contracts::{
     AddProject, CloneProject, FsEntry, FsListing, NewProject, PublishProject, RenameProject,
+    SessionPlanStepSearch,
 };
 use orbyn_core::CoreError;
 use serde::Deserialize;
@@ -34,6 +35,10 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/api/projects/{id}/session-plans",
             get(project_session_plans),
+        )
+        .route(
+            "/api/projects/{id}/session-plans/search",
+            post(search_plan_steps),
         )
         .route("/api/projects/{id}/trust", post(trust_project))
         .route("/api/projects/{id}/git/init", post(init_project_git))
@@ -75,6 +80,18 @@ async fn project_session_plans(
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
     Ok(Json(state.core.store.project_session_plans(&id)?))
+}
+
+async fn search_plan_steps(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    ApiJson(body): ApiJson<SessionPlanStepSearch>,
+) -> ApiResult<impl IntoResponse> {
+    let results = state.core.store.search_plan_steps(&id, &body)?;
+    Ok((
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        Json(results),
+    ))
 }
 
 async fn project_icon(

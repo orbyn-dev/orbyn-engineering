@@ -374,6 +374,10 @@ pub struct ReviewLineComment {
 
 wire! {
 pub struct SubmitReview {
+    /// Head commit the person reviewed. Omitted only by legacy callers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub expected_head: Option<String>,
     /// `approve`, `request_changes` or `comment`.
     pub event: String,
     #[serde(default)]

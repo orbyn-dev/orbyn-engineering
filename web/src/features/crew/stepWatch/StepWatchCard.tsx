@@ -1,5 +1,6 @@
 import { useState } from "react";
-import type { SessionPlan } from "../../../generated/SessionPlan";
+import { readAssignments } from "../../../api/planAssignments";
+import { blockedHelp, dependencyLabel, ready } from "../../../lib/sessionPlanSteps";
 import type { StepWatch } from "../../../generated/StepWatch";
 import { ApiFailure } from "../../../api/client";
 import { pullsApi } from "../../../api/pulls";
@@ -69,16 +70,25 @@ async function reviewPlan(watch: StepWatch) {
   if (!watch.step) return null;
   const ref = watch.step;
   const state = await stepWatchApi.plan(watch.thread_id);
-  if (ref.source_thread_id !== watch.thread_id || state.revision !== ref.revision || state.plan?.id !== ref.plan_id ||
-    !state.plan.steps.some((step) => step.id === ref.step_id && !step.completed)) throw changed();
-  return state.plan;
+  const plan = state.plan;
+  const step = plan?.steps.find((item) => item.id === ref.step_id);
+  if (ref.source_thread_id !== watch.thread_id || state.revision !== ref.revision || plan?.id !== ref.plan_id ||
+    !step || step.completed) throw changed();
+  if (!ready(plan.steps, step)) {
+    throw new ApiFailure("step_blocked", `${dependencyLabel(plan.steps, step)}. ${blockedHelp}`, 409);
+  }
+  const assignments = await readAssignments(watch.thread_id);
+  if (assignments.some((row) => row.active && row.plan_id === ref.plan_id && row.step_id === ref.step_id)) {
+    throw new ApiFailure("step_assigned", "This step already has an active Crew task. Open the session to view it.", 409);
+  }
+  return { title: step.title, acceptance: step.acceptance, constraints: plan.constraints };
 }
 
 export function StepWatchCard({ watch, inThread = false }: { watch: StepWatch; inThread?: boolean }) {
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [preview, setPreview] = useState<{ watch: StepWatch; plan: SessionPlan | null } | null>(null);
+  const [preview, setPreview] = useState<{ watch: StepWatch; plan: Awaited<ReturnType<typeof reviewPlan>> } | null>(null);
   const projects = useWorkspace((state) => state.projects);
   const project = projects.data?.find((item) => item.id === watch.project_id);
   const remote = useConnection((state) => state.remote);
@@ -141,9 +151,9 @@ export function StepWatchCard({ watch, inThread = false }: { watch: StepWatch; i
       </div>}
     {preview && canReview && !remote && watch.active && preview.watch.id === watch.id && preview.watch.head === watch.head &&
       preview.watch.head && project && <StartCrewDialog project={project} onClose={() => setPreview(null)}
-      review={{ number: preview.watch.number, head: preview.watch.head, verify: () => verify(preview.watch) }}
+      review={{ number: preview.watch.number, head: preview.watch.head, verify: async () => { await reviewPlan(preview.watch); } }}
       handoff={preview.watch.step && preview.plan ? {
-        reference: preview.watch.step, title: preview.watch.step_title ?? "Plan step", constraints: preview.plan.constraints,
+        reference: preview.watch.step, ...preview.plan,
         conflict: <p role="alert">The plan changed. Close this preview and rebind the step.</p>,
         onCreated: ({ taskId, state }) => toast(state === "failed" ? "Crew task could not start." :
           state === "running" ? "Crew started." : "Task assigned to Crew.", state === "failed" ? "failed" : "done",

@@ -30,7 +30,7 @@ export function SessionPlanFork({ threadId, plan, revision, onCancel }: {
     {read.status === "error" && <p role="alert">{read.error.message} <Button onClick={read.reload}>Retry</Button></p>}
     {read.status === "ready" && !current && <p role="alert">The source plan changed. Reopen Session to review the latest revision.</p>}
     {current && <>
-      <p>This independent Markdown copy includes the source thread and plan IDs. All checklist steps start open. Later changes stay separate.</p>
+      <p>This independent Markdown copy includes the source thread and plan IDs. All checklist steps start open. Acceptance checks are included. Private evidence notes stay in this session. Later changes stay separate.</p>
       {tooLarge ? <p role="alert">The fork exceeds 64 KiB with its source and checklist. Shorten the plan before forking.</p>
         : !valid ? <p role="alert">This plan can’t be represented as a fork. Export ordinary Markdown instead.</p> : <>
         <div className="sp-source" role="region" aria-label="Fork preview" tabIndex={0}>{markdown}</div>

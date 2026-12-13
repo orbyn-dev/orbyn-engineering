@@ -1,11 +1,11 @@
 import { openProjectOverview } from "../overview/overviewState";
-import { Activity, LayoutDashboard, File, FolderPlus, GitPullRequest, Inbox, MessageSquare, RotateCcw, Search, Settings, ShieldCheck, SlidersHorizontal, Sparkles, SquarePen, SunMoon, TextSearch, TriangleAlert, Users } from "lucide-react";
+import { Activity, LayoutDashboard, File, FolderPlus, GitPullRequest, Inbox, ListChecks, MessageSquare, RotateCcw, Search, Settings, ShieldCheck, SlidersHorizontal, Sparkles, SquarePen, SunMoon, TextSearch, TriangleAlert, Users } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { api, pullsApi } from "../api";
 import { compactAge } from "../../../lib/format";
 import { toFailure, useAsync } from "../../../lib/useAsync";
-import { useConnection } from "../../../product/state/connection";
-import { navigate, parseRoute, SETTINGS_SECTIONS, type Route } from "../../../product/state/route";
+import { useConnection, useConnectionKind } from "../../../product/state/connection";
+import { navigate, parseRoute, SETTINGS_SECTIONS, useRoute, type Route } from "../../../product/state/route";
 import { useUi, type PaletteStart } from "../../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
 import { reopenWelcome, useWelcomeProgress } from "../../../product/state/welcomeSteps";
@@ -15,12 +15,17 @@ import { usePickedRepo, useThreadRepos, TrustOffer } from "../../repos";
 import { Button } from "../../../ui/controls";
 import { AddProjectPalette } from "./AddProjectPalette";
 import { loadFrecency, rankEntries, recordUse, saveFrecency } from "./paletteRanking";
+import { eligiblePlanThread } from "../../../product/state/planStep";
+import { PlanStepSearch } from "./PlanStepSearch";
+import { usePlanSearch } from "./usePlanSearch";
+import "./quickJump.css";
 
 interface Entry {
   key: string;
   group: string;
   label: string;
   meta?: string;
+  context?: string;
   icon: ReactNode;
   /** Extra words that find this entry, such as a thread's project and branch. */
   search?: string;
@@ -31,6 +36,7 @@ interface Entry {
     | "add-project"
     | "new-in"
     | "project-overview"
+    | "search-steps"
     | { overview: string }
     | "toggle-theme"
     | "restart-session"
@@ -184,6 +190,12 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
   const pickingProject = picker !== null;
   const projects = useVisibleProjects();
   const [query, setQuery] = useState("");
+  const route = useRoute();
+  const connection = useConnectionKind();
+  const remote = useConnection((state) => state.remote);
+  const projectId = useWorkspace((state) => route.name === "thread" ? eligiblePlanThread(state, route.id) : null);
+  const canSearch = !!projectId && !connection && !remote;
+  const [stepSource, setStepSource] = useState<{ id: string; project: string } | null>(null);
   const [active, setActive] = useState(0);
 
   useLayoutEffect(() => {
@@ -203,6 +215,7 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
   const crewPreview = useConnection((state) => state.crewPreview);
   const welcome = useWelcomeProgress();
   const { pulls, status: pullStatus, retry: retryPulls } = usePullSearch(query, !searchTitle[start] && !pickingProject);
+  const plans = usePlanSearch(start === "root" && !adding && !pickingProject && query.trim().length >= 2);
   const [book, setBook] = useState(() => loadFrecency());
   const entries = useMemo<Entry[]>(() => {
     if (searchTitle[start]) {
@@ -228,6 +241,7 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
       { key: "new", group: "Actions", label: "New thread", icon: <SquarePen size={16} aria-hidden />, route: { name: "new", projectId: null } },
       { key: "new-in", group: "Actions", label: "New thread in...", icon: <SquarePen size={16} aria-hidden />, route: "new-in" },
       ...(projects?.length ? [{ key: "project-overview", group: "Actions", label: "Project overview", icon: <LayoutDashboard size={16} aria-hidden />, route: "project-overview" as const }] : []),
+      ...(canSearch ? [{ key: "search-steps", group: "Actions", label: "Search plan steps", icon: <ListChecks size={16} aria-hidden />, route: "search-steps" as const }] : []),
       { key: "welcome", group: "Actions", label: "Welcome", icon: <Sparkles size={16} aria-hidden />, route: { name: "welcome" } as Route },
       { key: "welcome-steps", group: "Actions", label: "Welcome steps", icon: <Sparkles size={16} aria-hidden />, route: "welcome-steps" },
       { key: "add", group: "Actions", label: "Add project", icon: <FolderPlus size={16} aria-hidden />, route: "add-project" },
@@ -296,19 +310,25 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
         route: { name: "settings", section } as Route,
       })),
     ];
+    const projectNames = new Map(allProjects?.map((project) => [project.id, project.name]));
     const recent = Object.values(threads)
       .filter((thread) => !thread.lifecycle?.archived_at)
       .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
-      .map((thread) => ({
-        key: thread.id,
-        track: true,
-        group: "Threads",
-        label: thread.title,
-        meta: compactAge(thread.updated_at),
-        search: `${allProjects?.find((project) => project.id === thread.project_id)?.name ?? ""} ${thread.worktree?.branch ?? ""}`,
-        icon: <MessageSquare size={16} aria-hidden />,
-        route: { name: "thread", id: thread.id } as Route,
-      }));
+      .map((thread) => {
+        const project = thread.scratch ? "No project" : projectNames.get(thread.project_id) ?? "Project unavailable";
+        const context = [project, thread.worktree?.branch].filter(Boolean).join(" · ");
+        return {
+          key: thread.id,
+          track: true,
+          group: "Threads",
+          label: thread.title,
+          meta: compactAge(thread.updated_at),
+          context,
+          search: context,
+          icon: <MessageSquare size={16} aria-hidden />,
+          route: { name: "thread", id: thread.id } as Route,
+        };
+      });
     const needle = query.trim().toLowerCase();
     const inProjects: Entry[] = (projects ?? []).map((project) => ({
       key: `in:${project.id}`,
@@ -318,7 +338,16 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
       icon: <ProjectBadge name={project.name} project={project} />,
       route: picker === "project-overview" ? { overview: project.id } : { name: "new", projectId: project.id },
     }));
-    const all = pickingProject ? inProjects : [...actions, ...recent];
+    const attached: Entry[] = plans.rows.map(({ plan, project, thread }) => ({
+      key: `plan:${thread.id}:${plan.revision}`,
+      group: "Attached plans",
+      label: plan.title,
+      context: `Open session · ${project} · ${thread.title}`,
+      meta: plan.total_steps ? `${plan.completed_steps}/${plan.total_steps}` : undefined,
+      icon: <ListChecks size={16} aria-hidden />,
+      route: { name: "thread", id: thread.id },
+    }));
+    const all = pickingProject ? inProjects : [...actions, ...recent, ...attached];
     const words = needle.split(/\s+/).filter(Boolean);
     const found = (entry: Entry) => {
       const text = `${entry.label} ${entry.search ?? ""}`.toLowerCase();
@@ -346,7 +375,11 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
         }));
     const matching = needle ? [...all, ...inPulls].filter(found) : all;
     return [...rankEntries(matching, query, book, Date.now()).slice(0, 50), ...inMessages];
-  }, [threads, query, picker, pickingProject, projects, allProjects, fileFound, start, messages, accountOn, crewPreview, pulls, book]);
+  }, [threads, query, picker, pickingProject, projects, allProjects, fileFound, start, messages, accountOn, crewPreview, pulls, book, plans.rows, canSearch]);
+
+  useLayoutEffect(() => {
+    ref.current?.querySelector<HTMLElement>("#palette-list button[data-active]")?.scrollIntoView?.({ block: "nearest" });
+  }, [active, entries.length]);
 
   const choose = (entry: Entry | undefined) => {
     if (!entry) return;
@@ -355,6 +388,14 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
       const next = recordUse(book, entry.key, Date.now());
       setBook(next);
       saveFrecency(next);
+    }
+    if (entry.route === "search-steps") {
+      if (canSearch && route.name === "thread" && projectId) {
+        setStepSource({ id: route.id, project: projectId });
+        setQuery("");
+        setActive(0);
+      }
+      return;
     }
     if (entry.route === "add-project") {
       setAdding(true);
@@ -432,13 +473,17 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
       aria-label="Command palette"
       onCancel={(event) => {
         event.preventDefault();
-        onClose();
+        if (stepSource) setStepSource(null);
+        else onClose();
       }}
       onClick={(event) => {
         if (event.target === ref.current) onClose();
       }}
     >
-      {adding ? (
+      {stepSource ? (
+        <PlanStepSearch source={stepSource} onBack={() => setStepSource(null)} onClose={onClose}
+          available={canSearch && route.name === "thread" && route.id === stepSource.id && projectId === stepSource.project} />
+      ) : adding ? (
         <AddProjectPalette
           initialView={start === "add-project-url" ? "clone" : start === "add-project-new" ? "new" : "folders"}
           onClose={onClose}
@@ -468,7 +513,9 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
       </div>
       <div id="palette-list" className="palette-list">
         {fileFound.refused ? <FilesNote message={fileFound.refused.message} threadId={fileFound.scope.threadId} repoId={fileFound.scope.repoId} onRetry={retrySearch} /> : null}
-        {entries.length === 0 && pullStatus === "idle" && !fileFound.refused ? <p className="sidebar-empty">No results</p> : null}
+        {plans.loading && <p className="sidebar-empty" role="status">Looking for attached plans…</p>}
+        {plans.failed && <div className="palette-note" role="status">Couldn’t read attached plans. <Button small tone="quiet" onClick={() => void plans.retry()}>Retry plans</Button></div>}
+        {entries.length === 0 && !plans.loading && pullStatus === "idle" && !fileFound.refused ? <p className="sidebar-empty">No results</p> : null}
         {entries.map((entry, at) => {
           // The pull request line sits after the ranked groups, ahead of the messages.
           // The note keeps the heading only when the rows above it did not draw the group's own.
@@ -481,12 +528,18 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
               {heading ? <div className="palette-group">{heading}</div> : null}
               <button
                 type="button"
+                aria-label={entry.context ? [entry.label, entry.context, entry.meta].filter(Boolean).join(" ") : undefined}
                 data-active={at === Math.min(active, entries.length - 1) || undefined}
                 onMouseMove={() => setActive(at)}
                 onClick={() => choose(entry)}
               >
                 {entry.icon}
-                <span className="palette-title">{entry.label}</span>
+                {entry.context ? (
+                  <span className="palette-context">
+                    <span className="palette-title">{entry.label}</span>
+                    <small>{entry.context}</small>
+                  </span>
+                ) : <span className="palette-title">{entry.label}</span>}
                 {entry.meta ? <span>{entry.meta}</span> : null}
               </button>
             </div>

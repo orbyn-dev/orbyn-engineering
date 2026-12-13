@@ -196,7 +196,8 @@ test("a task bound to a thread pauses, runs and edits from the details card", as
   await edit.getByLabel("Name").fill("Nightly check");
   await edit.getByRole("button", { name: "Save changes" }).click();
   await expect(edit).toBeHidden();
-  await expect(page).toHaveURL((url) => url.hash === "#/settings/tasks");
+  await expect(page).toHaveURL((url) => url.hash === `#/settings/tasks?task=${task.id}`);
+  await expect(page.getByRole("heading", { name: "Nightly check" })).toBeVisible();
 
   await page.keyboard.press("Escape");
   await expect(page).toHaveURL((url) => url.hash === `#/threads/${thread.id}`);

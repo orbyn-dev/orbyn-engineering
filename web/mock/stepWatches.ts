@@ -1,3 +1,4 @@
+import type { Thread } from "../src/api/types.ts";
 import type { RepoRow } from "../src/generated/RepoRow.ts";
 import type { StepWatch } from "../src/generated/StepWatch.ts";
 import type { StepWatchCheck } from "../src/generated/StepWatchCheck.ts";
@@ -27,21 +28,32 @@ export function createStepWatchesMock() {
   let kind = "";
   let legacy = false;
 
-  function reset(scenario: string, plans: ReturnType<typeof createSessionPlansMock>) {
+  function reset(scenario: string, plans: ReturnType<typeof createSessionPlansMock>, threads: Thread[]) {
     kind = scenario.startsWith("crew-step-watch-") ? scenario.slice("crew-step-watch-".length) : "";
     cards = [];
     legacy = kind === "conflict";
     if (!kind) return;
+    const verify = { id: "verify", title: "Verify CSV", completed: false,
+      acceptance: "The exported CSV preserves every invoice total.", evidence: "Private note about the sample data." };
+    const steps = kind === "blocked"
+      ? [{ id: "export", title: "Export a sample", completed: false }, { ...verify, depends_on: ["export"] }]
+      : [verify];
     let planId = "";
     for (let revision = 0; revision < (kind === "stale" ? 4 : 3); revision++) {
       const state = plans.handle(thread, "POST", [], {
         expected_revision: revision,
         plan: {
           id: planId, title: "Export invoices", constraints: "Keep column order.", markdown: "Verify the exported CSV.",
-          steps: [{ id: "verify", title: "Verify CSV", completed: false }],
+          steps,
         },
       }).body as SessionPlanState;
       planId = state.plan!.id;
+      if (kind === "assigned" && state.revision === 2) {
+        plans.assign(threads, {
+          project, goal: "Verify CSV", brief: "Check totals.",
+          plan_step: { source_thread_id: thread, plan_id: planId, revision: 2, step_id: "verify" },
+        }, { task_id: "csv-verification" });
+      }
     }
     if (["setup", "checks-only", "error", "conflict"].includes(kind)) return;
     const base: StepWatch = {

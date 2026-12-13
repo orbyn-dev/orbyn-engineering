@@ -126,6 +126,7 @@ export type Scenario =
   /** Pass 612 · read-only check evidence.
    * "crew-step-watch-setup", "crew-step-watch-checks-only", "crew-step-watch-conflict", "crew-step-watch-error"
    * "crew-step-watch-waiting", "crew-step-watch-pending", "crew-step-watch-paused", "crew-step-watch-failed"
+   * "crew-step-watch-blocked", "crew-step-watch-assigned"
    * "crew-step-watch-secondary", "crew-step-watch-handoff", "crew-step-watch-recovered", "crew-step-watch-stale", "crew-step-watch-limited"
    * "crew-step-watch-offline", "crew-step-watch-degraded", "crew-step-watch-revoked", "crew-step-watch-superseded"
    * "crew-step-watch-closed", "crew-step-watch-stopped", "crew-step-watch-activity", "crew-step-watch-narrow"
@@ -146,7 +147,10 @@ export type Scenario =
   | "pulls-resume"
   | "issue-triage"
   | "invoice-session"
+  | "invoice-outcome"
+  | "invoice-receipt"
   | "invoice-plan"
+  | "invoice-jump"
   | "pulls-unreachable"
   /** The Usage page's Limits tab: Claude Code reads Not reported, Codex reports its windows, and the other providers have no route. */
   | "limits"
@@ -309,7 +313,7 @@ export function createMockApi(options: MockOptions = {}) {
 
   const accountMock = createAccountMock();
   const crewMock = createCrewMock();
-  const crewBriefMock = createCrewBriefMock();
+  const crewBriefMock = createCrewBriefMock((request, answer) => sessionPlans.assign(threads, request, answer));
   const crewChannelMock = createCrewChannelMock();
   const codeModeMock = createCodeModeMock();
   const capacityMock = createCapacityMock();
@@ -368,14 +372,13 @@ export function createMockApi(options: MockOptions = {}) {
 
   function reset(next: Scenario = "default") {
     sessionPlans.clear();
-    stepWatches.reset(next, sessionPlans);
     for (const timer of timers) clearTimeout(timer);
     timers.clear();
     scenario = next;
     accountMock.reset(next === "account");
     crewMock.reset(next);
     crewBriefMock.reset();
-    crewChannelMock.reset();
+    crewChannelMock.reset(next === "crew-goals");
     codeModeMock.reset();
     capacityMock.reset(next);
     oracleMock.reset(next);
@@ -424,6 +427,7 @@ export function createMockApi(options: MockOptions = {}) {
     if (next.startsWith("crew-step-watch-")) projects = projects.map((p) => p.id === "p-app" ? { ...p, name: "Billing" } : p);
     if (next.startsWith("crew-areas")) projects = projects.slice(0, 1);
     threads = blank ? [] : fixtures.threads();
+    stepWatches.reset(next, sessionPlans, threads);
     if (next === "settings-checkouts") {
       projects = [...projects, { id: "p-app-fix", name: "orbyn-engineering-app (fix-login)", path: "/Users/dev/code/orbyn-engineering-app-wt/fix-login",
         trusted: true, is_git: true, managed: false, scratch: false, created_at: fixtures.projects[0]!.created_at }];
@@ -441,6 +445,30 @@ export function createMockApi(options: MockOptions = {}) {
         ]
       : [];
     logs = blank ? {} : fixtures.logs();
+    if (next === "invoice-outcome") {
+      const events = fixtures.invoiceOutcomeLog();
+      logs["t-done"] = events;
+      threads = threads.map((thread) => thread.id === "t-done"
+        ? { ...thread, title: "Check invoice dates", created_at: events[0]!.ts, updated_at: events.at(-1)!.ts } : thread);
+    }
+    if (next === "invoice-receipt") {
+      seedInvoicePlan(sessionPlans);
+      logs["t-done"] = fixtures.invoiceLog(true);
+      threads = threads.map((thread) => thread.id === "t-done"
+        ? { ...thread, engine: "codex", model: null, title: "Check invoice dates", created_at: fixtures.iso(-16400), updated_at: fixtures.iso(-90) }
+        : thread);
+    }
+    if (next === "invoice-jump") {
+      seedInvoicePlan(sessionPlans);
+      threads = threads.map((thread) => {
+        if (thread.id !== "t-done" && thread.id !== "t-empty") return thread;
+        const branch = thread.id === "t-done" ? "fix/dates" : "fix/receipts";
+        const path = `${thread.cwd}/.worktrees/${thread.id}`;
+        return { ...thread, title: "Check invoice dates", cwd: path, worktree: { path, branch, base: "main" },
+          updated_at: fixtures.iso(thread.id === "t-done" ? -90 : -1680) };
+      });
+      logs["t-done"] = fixtures.invoiceLog();
+    }
     if (next === "invoice-session" || next === "invoice-plan" || next === "crew-invoice" || next.startsWith("crew-step-watch-")) {
       logs["t-done"] = fixtures.invoiceLog();
       threads = threads.map((thread) => thread.id === "t-done"
@@ -925,6 +953,11 @@ export function createMockApi(options: MockOptions = {}) {
       }
     }
 
+    if (method === "POST" && seg[1] === "projects" && seg[3] === "session-plans" && seg[4] === "search" && seg.length === 5) {
+      const project = projects.find((entry) => entry.id === seg[2]);
+      if (!project?.trusted || project.scratch || project.library) return err(404, "not_found", "Project unavailable.");
+      return sessionPlans.search(threads, project.id, body);
+    }
     if (method === "GET" && seg[1] === "projects" && seg[3] === "session-plans" && seg.length === 4) {
       const project = projects.find((entry) => entry.id === seg[2]);
       return project ? { status: 200, body: sessionPlans.summaries(threads, project.id) } : err(404, "not_found", "Project not found.");
@@ -932,6 +965,24 @@ export function createMockApi(options: MockOptions = {}) {
     if (seg[1] === "threads" && seg[3] === "session-plan") {
       const thread = threads.find((entry) => entry.id === seg[2]);
       if (!thread) return err(404, "not_found", "Thread not found.");
+      if (seg.length === 5 && (seg[4] === "continue" || seg[4] === "continuations")) {
+        const project = projects.find((item) => item.id === thread.project_id);
+        if (!project?.trusted || project.scratch || project.library) return err(404, "not_found", "Project unavailable.");
+        if (method === "GET" && seg[4] === "continuations") return { status: 200, body: sessionPlans.continuations(thread, threads) };
+        if (method === "POST" && seg[4] === "continue") return sessionPlans.continuePlan(thread, body, threads, () => {
+          const target: Thread = {
+            id: nextId("t"), project_id: project.id, title: "Plan continuation", engine: thread.engine, model: null,
+            cwd: project.path, worktree: null, skill_profile: null, scratch: false, active_run: null,
+            last_run_state: null, created_at: now(), updated_at: now(), lifecycle: fixtures.lifecycle(),
+          };
+          threads = [...threads, target];
+          logs[target.id] = [];
+          return target;
+        });
+      }
+      if (method === "GET" && seg.length === 5 && seg[4] === "assignments") {
+        return { status: 200, body: sessionPlans.assignments(thread) };
+      }
       return sessionPlans.handle(thread.id, method, seg.slice(4), body);
     }
     const explored = explorerRoute(method, seg, query);
@@ -944,6 +995,9 @@ export function createMockApi(options: MockOptions = {}) {
     if (sem) return sem;
 
     if (method === "POST" && seg[1] === "projects" && seg[3] === "pulls" && seg[5] === "review" && scenario.startsWith("pulls") && fixtures.pageStates[Number(seg[4])]) {
+      if (data.expected_head != null && data.expected_head !== "abc1234") {
+        return err(409, "pull_head_changed", "This pull request changed. Review the latest commit.");
+      }
       reviewsSent.set(Number(seg[4]), [...(reviewsSent.get(Number(seg[4])) ?? []), String(data.body ?? "")]);
       return { status: 204 };
     }
@@ -1105,6 +1159,26 @@ export function createMockApi(options: MockOptions = {}) {
         if (seg.length !== 2) break;
         // Copy on read: callers hold this snapshot until their next reload.
         return { status: 200, body: structuredClone(tasks) };
+      case "PUT /api/tasks": {
+        const task = tasks.find((entry) => entry.id === seg[2]);
+        if (!task || seg.length !== 3) return err(404, "not_found", "Task not found.");
+        const edit = structuredClone(data) as Partial<ScheduledTask>;
+        if (!edit.name?.trim() || !edit.prompt?.trim() || !edit.engine || !edit.project_id || !edit.schedule?.kind) {
+          return err(400, "invalid_input", "Check the task and its schedule.");
+        }
+        // Copy editable fields only. Never store the supplied webhook secret or replace runtime history.
+        const webhook = edit.schedule.kind === "webhook";
+        Object.assign(task, {
+          name: edit.name, prompt: edit.prompt, engine: edit.engine, project_id: edit.project_id,
+          thread_id: edit.thread_id ?? null, schedule: edit.schedule,
+          signature: webhook ? edit.signature ?? null : null,
+          has_secret: webhook && (task.has_secret || Boolean(data.secret)),
+          filters: webhook ? edit.filters ?? [] : [], dedupe: webhook ? edit.dedupe ?? null : null,
+          max_age_seconds: webhook ? edit.max_age_seconds ?? null : null,
+          timestamp_path: webhook ? edit.timestamp_path ?? null : null,
+        });
+        return { status: 200, body: structuredClone(task) };
+      }
       case "POST /api/tasks": {
         const task = tasks.find((entry) => entry.id === seg[2]);
         if (!task) return err(404, "not_found", "Task not found.");
@@ -2067,6 +2141,14 @@ export function createMockApi(options: MockOptions = {}) {
       }
       if (parsed.pathname.startsWith("/api/account")) return accountMock.handle(method, parsed.pathname, body);
       if (parsed.pathname.startsWith("/api/settings/secrets")) return secretsMock.handle(method, parsed.pathname, body, parsed.searchParams);
+      const goalStart = /^\/api\/crew\/threads\/([^/]+)\/goal\/start$/.exec(parsed.pathname);
+      if (method === "POST" && goalStart) {
+        const thread = threads.find((item) => item.id === decodeURIComponent(goalStart[1] ?? ""));
+        if (!thread) return err(404, "not_found", "Thread not found.");
+        const prompt = body && typeof body === "object" && "prompt" in body ? String(body.prompt) : "";
+        const expected = body && typeof body === "object" && "expected_goal_id" in body ? body.expected_goal_id : undefined;
+        return crewChannelMock.startGoal(thread.id, prompt, () => startRun(thread, prompt), expected);
+      }
       if (parsed.pathname.startsWith("/api/crew")) return crewChannelMock.handle(method, parsed.pathname, body) ?? crewBriefMock.handle(method, parsed.pathname, body) ?? reviewControlsMock.handle(scenario, method, parsed.pathname, body) ?? mapMock(scenario, method, parsed.pathname, parsed.searchParams, body) ?? boardMock(scenario, method, parsed.pathname, parsed.searchParams, (id) => needsYouMock.isDismissed("could_not_start", id), body) ?? dashboardMock.handle(scenario, method, parsed.pathname, parsed.searchParams) ?? flowStateMock.handle(scenario, method, parsed.pathname, parsed.searchParams, body) ?? backgroundMock.handle(method, parsed.pathname, parsed.searchParams, body) ?? needsYouMock.handle(scenario, method, parsed.pathname, body) ?? escapesMock.handle(method, parsed.pathname, parsed.searchParams, body) ?? lessonsMock.handle(method, parsed.pathname, parsed.searchParams, body) ?? proposalsMock.handle(method, parsed.pathname, parsed.searchParams, body) ?? backtestMock.handle(method, parsed.pathname, parsed.searchParams, body) ?? capacityMock.handle(scenario, method, parsed.pathname, body, parsed.searchParams) ?? oracleMock.handle(scenario, method, parsed.pathname, parsed.searchParams, body) ?? crewMock.handle(method, parsed.pathname, body, parsed.searchParams, confirm);
       return route(method, parsed.pathname, parsed.searchParams, body);
     },

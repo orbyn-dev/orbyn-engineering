@@ -14,8 +14,9 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::routing::{get, post};
 use futures_util::{Stream, stream};
 use orbyn_contracts::{
-    AdoptScratch, BatchThreads, CreateThread, DelegateTask, ForkThread, MessageSearchEvent,
-    MoveThread, ReorderThreads, RetryPreparation, SwitchEngine, UpdateSessionPlan, UpdateThread,
+    AdoptScratch, BatchThreads, ContinueSessionPlan, CreateThread, DelegateTask, ForkThread,
+    MessageSearchEvent, MoveThread, ReorderThreads, RetryPreparation, SwitchEngine,
+    UpdateSessionPlan, UpdateThread,
 };
 use orbyn_core::Core;
 use orbyn_core::conversation::search::{SearchCursor, SearchScope};
@@ -46,6 +47,18 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/api/threads/{id}/session-plan",
             get(session_plan).post(update_session_plan),
+        )
+        .route(
+            "/api/threads/{id}/session-plan/assignments",
+            get(session_plan_assignments),
+        )
+        .route(
+            "/api/threads/{id}/session-plan/continue",
+            post(continue_session_plan),
+        )
+        .route(
+            "/api/threads/{id}/session-plan/continuations",
+            get(session_plan_continuations),
         )
         .route(
             "/api/threads/{id}/session-plan/history",
@@ -198,6 +211,29 @@ async fn session_plan(
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
     Ok(Json(state.core.store.session_plan(&id)?))
+}
+
+async fn session_plan_assignments(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    state.core.crew_preview_state()?;
+    Ok(Json(state.core.store.session_plan_assignments(&id)?))
+}
+
+async fn continue_session_plan(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    ApiJson(body): ApiJson<ContinueSessionPlan>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.continue_session_plan(&id, &body)?))
+}
+
+async fn session_plan_continuations(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.store.session_plan_continuations(&id)?))
 }
 
 async fn session_plan_history(

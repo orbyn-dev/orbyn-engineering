@@ -1,4 +1,4 @@
--- Migration 121. Pull Watch is an agent wake-up. Step Watch is a local card only.
+-- Migration 123. Pull Watch is an agent wake-up. Step Watch is a local card only.
 -- Each observation replaces the pending projection, so a restart needs no replay of effects.
 CREATE TABLE step_watches (
     id TEXT PRIMARY KEY,

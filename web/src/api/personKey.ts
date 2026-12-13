@@ -105,6 +105,8 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["POST", "/api/crew/projects/{id}/profile/probe"],
   ["POST", "/api/crew/threads/{id}/channel/post"],
   ["POST", "/api/crew/threads/{id}/bots/{bot_id}/stop"],
+  ["POST", "/api/crew/threads/{id}/goal"],
+  ["POST", "/api/crew/threads/{id}/goal/start"],
   ["POST", "/api/crew/threads/{id}/stop-all"],
   ["POST", "/api/crew/flow/tasks/{id}/lanes"],
   ["POST", "/api/crew/flow/tasks/{id}/lanes/cancel"],
@@ -294,6 +296,7 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["PUT", "/api/attachments/{id}/source"],
   // Session plans influence future prompts. Only the write needs the person key.
   ["POST", "/api/threads/{id}/session-plan"],
+  ["POST", "/api/threads/{id}/session-plan/continue"],
   // Persistent memory: every write, approve, forget and restore is Person-class; reads are Local.
   ["POST", "/api/memory"],
   ["PATCH", "/api/memory/{id}"],

@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from "react";
+import { useCleanupSafety } from "./CleanupSafety";
 import { api, runCleanup } from "../api";
 import { sizeWords } from "../../../lib/format";
 import type { CleanupPreview, CleanupReport } from "../../../api/types";
@@ -54,6 +55,7 @@ export function deleteWorktreesLine(preview: CleanupPreview): string | null {
 /** The confirmation for Delete settled worktrees: each worktree with the rule that matched, in muted text (s-x-worktrees-delete-reasons). */
 export function DeleteWorktreesDialog({ preview, onConfirm, onClose }: { preview: CleanupPreview; onConfirm(): Promise<void>; onClose(): void }) {
   const entries = removable(preview);
+  const safety = useCleanupSafety(preview);
   const { changes, inUse } = kept(preview);
   const keptWhy = [changes > 0 ? `${changes} with uncommitted changes` : null, inUse > 0 ? `${inUse} in use by another thread` : null].filter(Boolean).join(", ");
   // Projects (by id, so two with one name stay apart) in the order the service names them; a worktree with no project comes last, under no heading.
@@ -61,14 +63,16 @@ export function DeleteWorktreesDialog({ preview, onConfirm, onClose }: { preview
   const sections = [...projects.map((project) => ({ id: project.id, name: project.name as string | null, entries: entries.filter((entry) => entry.project?.id === project.id) })),
     { id: "", name: null, entries: entries.filter((entry) => !entry.project) }].filter((section) => section.entries.length > 0);
   return <ConfirmDialog title={`Delete ${noun(entries.length)}?`} confirmLabel={`Delete ${noun(entries.length)}`} tone="danger" cancelFocus
-    onClose={onClose} onConfirm={onConfirm}>
+    confirmDisabled={safety.blocked} onClose={onClose} onConfirm={async () => { if (!safety.blockedNow()) await onConfirm(); }}>
     <p>They are removed from disk. This can’t be undone.</p>
+    {safety.warning}
     <div className="set-dlg-card">
       {sections.map((section) => <Fragment key={section.id}>
         {section.name !== null ? <div className="set-dlg-kv"><span>{section.name}</span></div> : null}
-        {section.entries.map((entry) => <div key={entry.path} className="set-dlg-kv">
+        {section.entries.map((entry) => <div key={entry.path} className="set-dlg-kv" style={{ flexWrap: "wrap", rowGap: 2, overflowWrap: "anywhere" }}>
           <span>{leaf(entry.path)}</span>
           <b className="t3">{entry.reason}</b>
+          <code style={{ overflowWrap: "anywhere", flexBasis: "100%" }}>{entry.path}</code>
         </div>)}
       </Fragment>)}
       {keptWhy ? <div className="set-dlg-kv"><span>Kept: {keptWhy}</span></div> : null}

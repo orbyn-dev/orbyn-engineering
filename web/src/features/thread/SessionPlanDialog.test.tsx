@@ -156,3 +156,14 @@ it("keeps saved plans readable in a browser without offering person-only actions
     vi.stubGlobal("__ORBYN_PREVIEWS__", true);
   }
 });
+
+it("refuses a step if its revision changes after selection was confirmed", async () => {
+  api.handle("POST", path, { expected_revision: 0, plan: initial });
+  const first = state();
+  const target = { projectId: "p-app", thread_id: "t-done", plan_id: first.plan!.id,
+    revision: first.revision, step_id: first.plan!.steps[0]!.id };
+  api.handle("POST", path, { expected_revision: first.revision, plan: { ...first.plan!, title: "Changed after selection" } });
+  render(<SessionPlanDialog threadId="t-done" target={target} onClose={vi.fn()} />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("This step changed");
+  expect(screen.queryByText("Changed after selection")).toBeNull();
+});

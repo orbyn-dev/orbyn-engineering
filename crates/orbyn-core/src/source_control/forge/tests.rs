@@ -529,6 +529,23 @@ fn failing_names_are_capped() {
 }
 
 #[test]
+fn review_head_is_optional_for_old_clients_and_pins_plain_approvals() {
+    let legacy: orbyn_contracts::SubmitReview =
+        serde_json::from_value(json!({"event": "approve"})).unwrap();
+    assert!(legacy.expected_head.is_none());
+    let review: orbyn_contracts::SubmitReview =
+        serde_json::from_value(json!({"event": "approve", "expected_head": "abcd"})).unwrap();
+    let payload = review_payload(
+        &review.event,
+        &review.body,
+        &review.comments,
+        review.expected_head.as_deref(),
+    );
+    assert_eq!(payload["commit_id"], "abcd");
+    assert_eq!(payload["event"], "APPROVE");
+}
+
+#[test]
 fn a_review_with_lines_keeps_every_line() {
     let payload = review_payload(
         "request_changes",
@@ -538,6 +555,13 @@ fn a_review_with_lines_keeps_every_line() {
             line: 3,
             body: "Hm".into(),
         }],
+        Some("reviewed"),
+    );
+    assert_eq!(payload["commit_id"], "reviewed");
+    assert!(
+        review_payload("comment", "legacy", &[], None)
+            .get("commit_id")
+            .is_none()
     );
     assert_eq!(payload["event"], "REQUEST_CHANGES");
     assert_eq!(payload["comments"][0]["side"], "RIGHT");

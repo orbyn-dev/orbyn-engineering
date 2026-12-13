@@ -13,6 +13,7 @@ import { BotFace, useBotSessionFocus } from "../bot-faces";
 import { useFlowCrews } from "../flow/live/useFlow";
 import { runWrite, useWrites } from "../writes/store";
 import { StepWatchHistory } from "../stepWatch/StepWatches";
+import { CrewGoalActivity } from "./CrewGoalActivity";
 import { RunDiagramAction } from "./RunDiagram";
 import { CrewTaskDetailDrawer } from "./CrewTaskDetailDrawer";
 import {
@@ -77,14 +78,13 @@ function readHashTaskId(): string | null {
 }
 
 function buildActivityHash(nextFilter: ActivityFilter, taskId: string | null): string {
-  const params = new URLSearchParams();
   const old = new URLSearchParams(window.location.hash.split("?")[1]);
-  const project = old.get("project") ?? old.get("repo");
-  if (project) params.set("project", project);
-  if (nextFilter === "reviewer") params.set("filter", "reviewer");
-  if (taskId) params.set("task", taskId);
-  const qs = params.toString();
-  return qs ? `#/crew/activity?${qs}` : "#/crew/activity";
+  const repo = old.get("project") ?? old.get("repo") ?? undefined;
+  const goal = old.get("goal")?.trim() || undefined;
+  return routeHref({
+    name: "crew", tab: "activity", repo, goal, task: taskId ?? undefined,
+    filter: nextFilter === "reviewer" ? "reviewer" : undefined,
+  });
 }
 
 function OwnFlowCrewsActivity(props: Omit<CrewActivityTabProps, "flowCrews">): JSX.Element {
@@ -187,14 +187,18 @@ function CrewActivityContent({
   onInternalBgError(err: ApiFailure | null): void;
 }): JSX.Element {
   const route = useRoute();
-  const routeFilter: ActivityFilter = route.name === "crew" && route.tab === "activity" && route.filter === "reviewer" ? "reviewer" : "all";
-  const [filter, setFilter] = useState<ActivityFilter>(initialFilter ?? routeFilter);
+  // An omitted filter on Activity explicitly means All. The legacy entry hint may
+  // still say Reviewer after a local filter change replaces the current hash.
+  const routeFilter: ActivityFilter = route.name === "crew" && route.tab === "activity"
+    ? route.filter ?? "all"
+    : initialFilter ?? "all";
+  const [filter, setFilter] = useState(routeFilter);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(() => initialTaskId ?? readHashTaskId());
   const [drawerTrigger, setDrawerTrigger] = useState<HTMLElement | null>(null);
 
   useEffect(() => {
-    setFilter(initialFilter !== undefined ? initialFilter : routeFilter);
-  }, [initialFilter, routeFilter]);
+    setFilter(routeFilter);
+  }, [routeFilter]);
 
   useEffect(() => {
     if (initialTaskId !== undefined) setSelectedTaskId(initialTaskId || null);
@@ -275,6 +279,14 @@ function CrewActivityContent({
       </div>
 
       {project?.is_git && filter === "all" && !remote && <StepWatchHistory key={project.id} project={project.id} />}
+      {filter === "all" && project && (
+        <CrewGoalActivity
+          projectId={project.id}
+          goals={activityData.goals}
+          requested={route.name === "crew" && route.tab === "activity" ? route.goal : undefined}
+        />
+      )}
+
       <section className="ch-reviewer-ledger" aria-label="Reviewer ledger">
         <div className="ch-ledger-head">
           <BotFace role="reviewer" state={attentionCount > 0 ? "waiting" : "idle"} size={24} halo animated={animated} />

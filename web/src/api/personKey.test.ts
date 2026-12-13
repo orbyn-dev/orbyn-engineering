@@ -34,6 +34,8 @@ describe("which requests carry the person key", () => {
     expect(sendsPersonKey("GET", "/api/projects/p1/step-watches")).toBe(false);
     expect(sendsPersonKey("GET", "/api/threads/t1/session-plan")).toBe(false);
     expect(sendsPersonKey("GET", "/api/threads/t1/session-plan/history")).toBe(false);
+    expect(sendsPersonKey("POST", "/api/threads/t1/session-plan/continue")).toBe(true);
+    expect(sendsPersonKey("GET", "/api/threads/t1/session-plan/continuations")).toBe(false);
     expect(sendsPersonKey("GET", "/api/projects/p1/session-plans")).toBe(false);
     expect(sendsPersonKey("POST", "/api/threads/t1/background-tasks/bg1/stop")).toBe(true);
     expect(sendsPersonKey("GET", "/api/threads/t1/background-tasks/bg1/stop")).toBe(false);

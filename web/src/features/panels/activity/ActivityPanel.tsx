@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { clockTime, fullTime } from "../../../lib/format";
 import { useUi } from "../../../product/state/ui";
 import { useThreadLogs } from "../../../product/state/threadLogs";
@@ -9,16 +9,20 @@ import { Button } from "../../../ui/controls";
 import { BackgroundTasks } from "./BackgroundTasks";
 import { CallEvidence } from "./FailedCall";
 import { hasThreadLedger, RedactionLedgerView, useRedactionLedger } from "./RedactionLedger";
-import { ThisRun } from "./ThisRun";
+import { groupOverview, overviewOutcome } from "./activityOverview";
+import { hasLiveRunWork, ThisRun } from "./ThisRun";
 import { activityRows, filterActivity, summarizeActivity, type ActivityFilter, type ActivityRow } from "./activityView";
 import { useActivityTarget } from "./activityTarget";
 import "./ActivityPanel.css";
 
 const FILTERS = ["all", "commands", "edits", "failures"] as const;
 const BATCH = 60;
+const liveStatus = new Map([
+  ["admitted", "Admitted"], ["starting", "Starting"], ["running", "Running"], ["awaiting_approval", "Awaiting approval"],
+]);
 
 const Row = memo(function Row({ row, threadId, initialSeq }: { row: ActivityRow; threadId: string; initialSeq?: number }) {
-  const { entry, failed, tool, label, steps, skill } = row;
+  const { entry, failed, tool, label, steps, skill, receipt } = row;
   const format = useUi((state) => state.timestampFormat);
   const clock = clockTime(entry.ts, format);
   const details = useRef<HTMLDetailsElement>(null);
@@ -34,14 +38,22 @@ const Row = memo(function Row({ row, threadId, initialSeq }: { row: ActivityRow;
       <div>
         <span className="timeline-label" ref={original} tabIndex={-1}>{label}</span>
         {entry.detail && !long ? <span className="timeline-detail">{entry.detail}</span> : null}
-        {tool || long || steps?.length || skill ? (
+        {tool || long || steps?.length || skill || receipt ? (
           <details ref={details} open={open} onToggle={(event) => setOpen(event.currentTarget.open)}
             onKeyDown={(event) => {
               if (open && event.key === "Escape") { event.stopPropagation(); event.preventDefault(); close(); }
             }}>
-            <summary>{skill ? "Skill details" : long ? "Original assignment" : "Show details"}</summary>
+            <summary>{receipt ? "Plan receipt" : skill ? "Skill details" : long ? "Original assignment" : "Show details"}</summary>
             {open ? (
               <div className="activity-drawer">
+                {receipt && <div className="activity-evidence">
+                  {receipt.status === "Incomplete receipt"
+                    ? <p>The preparation event is missing from the loaded activity. Inclusion is unconfirmed.</p>
+                    : receipt.status === "Included"
+                    ? <p>The adapter started with this plan revision. This does not confirm model understanding or verification.</p>
+                    : <><p>The service prepared this revision. No adapter start is confirmed for this attempt in the loaded events.</p>
+                      <p>{receipt.masking}</p></>}
+                </div>}
                 {skill && <div className="activity-evidence">
                   <p>Source · {skill.source}</p>
                   {skill.source === "Library" && <p>Library revision · <code>{skill.revision ?? "Unknown"}</code></p>}
@@ -65,6 +77,21 @@ const Row = memo(function Row({ row, threadId, initialSeq }: { row: ActivityRow;
   );
 });
 
+function ReadGroup({ group, threadId, expanded, toggle }: {
+  group: ActivityRow[]; threadId: string; expanded: boolean; toggle(): void;
+}) {
+  const [limit, setLimit] = useState(BATCH);
+  return <li className="activity-group"><div>
+    <button type="button" className="activity-disclosure" aria-expanded={expanded} onClick={toggle}>
+      {group[0]!.label.replace(/^Read /, "Read · ")} × {group.length}
+    </button>
+    {expanded && <ol className="timeline">
+      {group.slice(0, limit).map((row) => <Row key={row.entry.seq} row={row} threadId={threadId} />)}
+      {limit < group.length && <li><Button small onClick={() => setLimit(limit + BATCH)}>Show older reads</Button></li>}
+    </ol>}
+  </div></li>;
+}
+
 function Filters({ filter, change }: { filter: ActivityFilter; change: (filter: ActivityFilter) => void }) {
   return (
     <div className="segment" role="radiogroup" aria-label="Activity filter">
@@ -87,22 +114,22 @@ function Filters({ filter, change }: { filter: ActivityFilter; change: (filter: 
 }
 
 /** Keep older rows stable until the reader explicitly returns to incoming events. */
-function useLiveEdge(latest: number) {
+function useLiveEdge(latest: number, reviewing: boolean) {
   const root = useRef<HTMLDivElement>(null);
   const [edge, setEdge] = useState<number | null>(null);
   const newest = useRef(latest);
   useEffect(() => { newest.current = latest; }, [latest]);
   useEffect(() => {
     const panel = root.current?.closest(".tabpanel");
-    if (!panel) return;
+    if (!panel || reviewing) return;
     const scroll = () => {
       if (panel.scrollTop > 0) setEdge((before) => before ?? newest.current);
       else setEdge(null);
     };
     panel.addEventListener("scroll", scroll);
     return () => panel.removeEventListener("scroll", scroll);
-  }, []);
-  return { root, edge, resume: () => { setEdge(null); root.current?.scrollIntoView?.({ block: "start" }); } };
+  }, [reviewing]);
+  return { root, edge, freeze: () => setEdge((before) => before ?? latest), resume: () => { setEdge(null); root.current?.scrollIntoView?.({ block: "start" }); } };
 }
 
 /** A fresh target also needs to reveal its row when Activity is already mounted. */
@@ -122,7 +149,10 @@ export function ActivityDestination({ threadId }: { threadId: string }) {
 export function ActivityPanel({ threadId, initialRunId, initialSeq }: { threadId: string; initialRunId?: string; initialSeq?: number }) {
   const log = useThreadLogs((state) => state.logs[threadId] ?? emptyLog);
   const stream = useThreadLogs((state) => state.streams[threadId]?.status);
-  const activeRun = useWorkspace((state) => state.threads[threadId]?.active_run?.id);
+  const activeRun = useWorkspace((state) => {
+    const thread = state.threads[threadId];
+    return thread?.id === threadId && thread.active_run?.thread_id === threadId ? thread.active_run : undefined;
+  });
   const ledger = useRedactionLedger(threadId);
   const showLedger = hasThreadLedger(ledger);
   const [filter, setFilter] = useState<ActivityFilter>("all");
@@ -131,36 +161,82 @@ export function ActivityPanel({ threadId, initialRunId, initialSeq }: { threadId
   const [overview, setOverview] = useState(initialSeq === undefined);
   const [limit, setLimit] = useState(BATCH);
   const end = useRef<HTMLLIElement>(null);
-  const rows = useMemo(() => activityRows(log).reverse(), [log]);
-  const { root, edge, resume } = useLiveEdge(rows[0]?.entry.seq ?? 0);
-  const latestRun = run ?? initialRunId ?? activeRun ?? rows.find((row) => row.runId)?.runId;
+  // Imported transcripts are not a source of service receipts. A run-bearing thread cannot move projects.
+  const receiptThread = useWorkspace((state) => {
+    const thread = state.threads[threadId];
+    if (!thread || thread.id !== threadId || thread.scratch || thread.project_removed || thread.source || thread.imported_at ||
+        state.projects.error || thread.lifecycle?.parent_thread_id) return undefined;
+    return state.projects.data?.some((project) => project.id === thread.project_id && project.trusted && !project.scratch && !project.library)
+      ? threadId : undefined;
+  });
+  const rows = useMemo(() => activityRows(log, receiptThread).reverse(), [log, receiptThread]);
+  const [reviewSnapshot, setReviewSnapshot] = useState<Set<number> | null>(null);
+  const reviewing = reviewSnapshot !== null;
+  const [reviewLimit, setReviewLimit] = useState(BATCH);
+  const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
+  const { root, edge, freeze, resume } = useLiveEdge(rows[0]?.entry.seq ?? 0, reviewing);
+  const returnTop = useRef<number | null>(null);
+  const reviewButton = useRef<HTMLButtonElement>(null);
+  const backButton = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const panel = root.current?.closest(".tabpanel");
+    if (reviewing) {
+      backButton.current?.focus({ preventScroll: true });
+      backButton.current?.scrollIntoView?.({ block: "nearest" });
+    } else if (returnTop.current !== null) {
+      (reviewButton.current ?? root.current?.querySelector("select"))?.focus({ preventScroll: true });
+      if (panel) panel.scrollTop = returnTop.current;
+      returnTop.current = null;
+    }
+  }, [reviewing, root]);
   const scoped = useMemo(() => run ? rows.filter((row) => row.runId === run) : rows, [rows, run]);
   const matching = useMemo(() => filterActivity(scoped, filter, query), [scoped, filter, query]);
   const summary = useMemo(() => summarizeActivity(scoped), [scoped]);
   const format = useUi((state) => state.timestampFormat);
-  const first = scoped.findLast((row) => row.action)?.entry.ts;
-  const last = scoped.find((row) => row.action)?.entry.ts;
+  const range = useMemo(() => {
+    if (!summary.span) return "";
+    let first = Infinity;
+    let last = -Infinity;
+    for (const row of scoped) if (row.action) {
+      const at = Date.parse(row.entry.ts);
+      first = Math.min(first, at);
+      last = Math.max(last, at);
+    }
+    const minute = (at: number) => clockTime(new Date(at).toISOString(), format).replace(/:(\d\d):(\d\d)/, ":$1");
+    const from = new Date(first);
+    const to = new Date(last);
+    if (from.toDateString() === to.toDateString()) return `${minute(first)}–${minute(last)}`;
+    const date = new Intl.DateTimeFormat(undefined, {
+      month: "short", day: "numeric", year: from.getFullYear() === to.getFullYear() ? undefined : "numeric",
+    });
+    return `${date.format(from)} ${minute(first)} – ${date.format(to)} ${minute(last)}`;
+  }, [scoped, summary.span, format]);
   const total = useMemo(() => summarizeActivity(rows).count, [rows]);
   const filtered = filter !== "all" || !!query.trim();
   const visible = edge === null ? matching : matching.filter((row) => row.entry.seq <= edge);
   const newer = matching.length - visible.length;
-  const selected = overview && !filtered
-    ? visible.filter((row, index) => index < 6 || row.failed || row.entry.tone === "attention")
-    : visible;
+  const outcome = useMemo(() => overviewOutcome(scoped, log.events, run), [scoped, log.events, run]);
+  const latestRun = run ?? initialRunId ?? activeRun?.id ?? outcome.latestRunId ?? rows.find((row) => row.runId)?.runId;
+  const groups = useMemo(() => {
+    if (!overview || filtered) return null;
+    return groupOverview(edge === null ? scoped : scoped.filter((row) => row.entry.seq <= edge), log.events)
+      .filter(([row], index) => index < 6 || row!.failed || row!.entry.tone === "attention");
+  }, [overview, filtered, scoped, edge, log.events]);
+  const selected = reviewSnapshot ? outcome.failures.filter((row) => reviewSnapshot.has(row.entry.seq)) : groups ? groups.map((group) => group[0]!) : visible;
   const target = initialSeq === undefined ? -1 : selected.findIndex((row) => row.entry.seq === initialSeq);
   // A deep link to an old event must not mount the whole thread to reach it.
   const [includeNewer, setIncludeNewer] = useState(false);
   const start = includeNewer || filtered || overview || target < BATCH ? 0 : target - Math.floor(BATCH / 2);
-  const shown = start + limit;
+  const shown = start + (reviewing ? reviewLimit : limit);
   const more = selected.length > shown;
   const partial = (stream && stream !== "live") || (log.events[0]?.seq ?? 1) > 1;
   useEffect(() => {
     const mark = end.current;
     if (!mark || typeof IntersectionObserver === "undefined") return;
-    const watch = new IntersectionObserver((seen) => seen.some((e) => e.isIntersecting) && setLimit((n) => n + BATCH), { rootMargin: "600px" });
+    const watch = new IntersectionObserver((seen) => seen.some((e) => e.isIntersecting) && (reviewing ? setReviewLimit : setLimit)((n) => n + BATCH), { rootMargin: "600px" });
     watch.observe(mark);
     return () => watch.disconnect();
-  }, [more, shown]);
+  }, [more, shown, reviewing]);
   const anchored = useRef(false);
   useEffect(() => {
     if (target < 0 || anchored.current) return;
@@ -172,8 +248,18 @@ export function ActivityPanel({ threadId, initialRunId, initialSeq }: { threadId
   const matches = matching.length === count
     ? `${count} matching ${count === 1 ? "call" : "calls"} · ${total} ${partial ? "loaded" : "in thread"}`
     : `${matching.length} matching ${matching.length === 1 ? "event" : "events"} · ${rows.length} ${partial ? "loaded" : "in thread"}`;
-  const liveWork = log.toolHeartbeat || Object.keys(log.backgroundTasks).length > 0 ||
-    (activeRun && log.items.some((item) => item.kind === "tool" && !item.done));
+  const liveWork = Object.keys(log.backgroundTasks).length > 0 || hasLiveRunWork(log, activeRun);
+  const currentStatus = activeRun && !activeRun.ended_at && !log.runs[activeRun.id]?.endedAt && (!run || activeRun.id === run)
+    ? liveStatus.get(activeRun.state) : undefined;
+  const status = currentStatus ?? { finished: "Finished", started: "Started", error: "Error", interrupted: "Interrupted",
+    cancelled: "Cancelled", unknown: "Status unknown" }[outcome.status];
+  const failures = reviewing ? selected.length : outcome.failures.length;
+  const incoming = outcome.failures.length - failures;
+  const snapshotFailures = () => {
+    setReviewLimit(BATCH);
+    setReviewSnapshot(new Set(outcome.failures.map((row) => row.entry.seq)));
+  };
+  const failureText = `${failures} recorded ${failures === 1 ? "failure" : "failures"}${partial ? " in loaded events" : ""} · Recovery unknown`;
   return (
     <div className="activity-view" ref={root}>
       <ThisRun threadId={threadId} />
@@ -181,7 +267,13 @@ export function ActivityPanel({ threadId, initialRunId, initialSeq }: { threadId
       {!rows.length && !liveWork && !showLedger ? <Empty title={partial ? "Activity unavailable" : "No activity yet"} /> : null}
       {rows.length > 0 ? (
         <>
-          <div className="activity-controls">
+          {reviewing ? <div className="activity-controls">
+            <button className="btn btn-secondary btn-small" type="button" ref={backButton}
+              onClick={() => setReviewSnapshot(null)}>Back to overview</button>
+            <strong>{run ? "This run" : "Entire thread"} · Failures</strong>
+            <span role="status">{failures ? failureText : "No recorded failures in loaded events"}</span>
+            <span>Newest first</span>
+          </div> : <div className="activity-controls">
             <div className="activity-scope">
               <select aria-label="Activity scope" value={run ? "run" : "thread"} onChange={(event) => {
                 setRun(event.target.value === "run" ? latestRun ?? undefined : undefined);
@@ -190,25 +282,41 @@ export function ActivityPanel({ threadId, initialRunId, initialSeq }: { threadId
                 <option value="thread">Entire thread</option>
                 {latestRun ? <option value="run">This run</option> : null}
               </select>
-              {summary.span && first && last ? <span>{clockTime(first, format)}–{clockTime(last, format)}</span> : null}
-            </div>
-            <div className="segment" aria-label="Activity view" role="group">
+              <div className="segment" aria-label="Activity view" role="group">
               <button type="button" aria-pressed={overview} onClick={() => { setOverview(true); setLimit(BATCH); }}>Overview</button>
               <button type="button" aria-pressed={!overview} onClick={() => { setOverview(false); setLimit(BATCH); }}>All events</button>
             </div>
+            </div>
+            {overview && <div className="activity-outcome">
+              <strong>{run ? "This run" : "Latest run"} · {status}</strong>
+              {failures > 0 && <>
+                <span>{failureText}</span>
+                <button type="button" className="btn btn-secondary btn-small" ref={reviewButton} onClick={() => {
+                  returnTop.current = root.current?.closest(".tabpanel")?.scrollTop ?? 0;
+                  freeze();
+                  snapshotFailures();
+                }}>Review failures</button>
+              </>}
+            </div>}
+            <div className="activity-summary">
+              <span><b>{summary.count}</b> {summary.count === 1 ? "tool call" : "tool calls"}{partial ? " loaded" : ""}
+                {range ? ` · ${range}` : null}</span>
+              {summary.span ? <span><b>{summary.span}</b> from first to last call, including gaps</span> : null}
+            </div>
             <input type="search" aria-label="Search activity" placeholder="Search activity" value={query}
               onChange={(event) => { setQuery(event.target.value); setLimit(BATCH); }} />
-            <div className="activity-summary">
-              <span><b>{summary.count}</b>{partial ? "Tool calls loaded" : "Tool calls"}</span>
-              {summary.span ? <span><b>{summary.span}</b>First to last call, including gaps</span> : null}
-            </div>
             <Filters filter={filter} change={changeFilter} />
             {filtered ? <div className="activity-matches">
               <span role="status">{matches}</span>
               <Button small tone="quiet" onClick={() => { changeFilter("all"); setQuery(""); }}>Clear filter</Button>
             </div> : <span className="timeline-detail">{overview ? "Selected events" : "All events"} · Newest first</span>}
-          </div>
-          {newer || start > 0 ? (
+          </div>}
+          {incoming > 0 && <button type="button" className="bt activity-live" onClick={() => {
+            snapshotFailures();
+            backButton.current?.focus();
+            backButton.current?.scrollIntoView?.({ block: "nearest" });
+          }}>{incoming} newer {incoming === 1 ? "failure" : "failures"} · Jump to live</button>}
+          {!reviewing && (newer || start > 0) ? (
             <button type="button" className="bt activity-live" onClick={() => {
               setIncludeNewer(true);
               setLimit(BATCH);
@@ -219,10 +327,19 @@ export function ActivityPanel({ threadId, initialRunId, initialSeq }: { threadId
           ) : null}
           {selected.length === 0 ? <Empty title={run && !filtered ? "No events loaded for this run" : "Nothing matches this filter"} /> : (
             <ol className="timeline">
-              {selected.slice(start, shown).map((row) => (
-                <Row key={row.entry.seq} row={row} threadId={threadId} initialSeq={initialSeq} />
-              ))}
-              {more ? <li ref={end}><Button small tone="quiet" onClick={() => setLimit(limit + BATCH)}>Show older events</Button></li> : null}
+              {selected.slice(start, shown).map((row, index) => {
+                const group = !reviewing && groups?.[start + index];
+                const seq = row.entry.seq;
+                return group && group.length > 1
+                  ? <ReadGroup key={seq} group={group} threadId={threadId} expanded={expanded.has(seq)}
+                      toggle={() => setExpanded((before) => {
+                        const next = new Set(before);
+                        if (next.has(seq)) next.delete(seq); else next.add(seq);
+                        return next;
+                      })} />
+                  : <Row key={seq} row={row} threadId={threadId} initialSeq={initialSeq} />;
+              })}
+              {more ? <li ref={end}><Button small tone="quiet" onClick={() => reviewing ? setReviewLimit(reviewLimit + BATCH) : setLimit(limit + BATCH)}>Show older events</Button></li> : null}
             </ol>
           )}
         </>

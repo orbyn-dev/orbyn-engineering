@@ -275,6 +275,7 @@ export function ImportLibraryDialog({ file, limit, onChooseAnother, onApplied, o
       ) : answer ? (
         <>
           {applied ? <p className="lib-done" role="status">{importNotice(answer)}</p> : <p className="lib-note" role="status">Checked by the service. Nothing is written until you choose Import.</p>}
+          {!applied && added > 0 && <p className="lib-note">There’s no undo for the whole import. Review renamed items now. If the import is interrupted, check your Personal library before trying again.</p>}
           <Report answer={answer} />
           {applyFailure ? <p className="field-error" role="alert">{applyFailure}</p> : null}
         </>

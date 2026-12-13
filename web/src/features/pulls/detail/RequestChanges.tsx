@@ -1,3 +1,4 @@
+import type { ReviewRevision } from "./reviewRevision";
 import { Lock, RefreshCw, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { pullsIn } from "../api";
@@ -11,6 +12,7 @@ import { ConfirmDialog } from "../../../ui/Dialog";
  * An answer that is not "sent" keeps the text and says so.
  */
 export function RequestChangesCard({
+  review,
   projectId,
   number,
   own,
@@ -22,6 +24,7 @@ export function RequestChangesCard({
   onDone,
   onUnknown,
 }: {
+  review: ReviewRevision;
   projectId: string;
   number: number;
   /** The person opened this pull request, which a forge does not let them review. */
@@ -42,12 +45,17 @@ export function RequestChangesCard({
   const [error, setError] = useState<string | null>(null);
   const [discarding, setDiscarding] = useState(false);
   const send = async () => {
+    if (!review.head) return;
     setBusy(true);
     setError(null);
     try {
-      await api.review(projectId, number, "request_changes", note.trim());
+      await api.review(projectId, number, "request_changes", note.trim(), [], undefined, review.head);
       onDone(note.trim());
     } catch (failure) {
+      if (review.reject(failure)) {
+        setBusy(false);
+        return;
+      }
       const known = toFailure(failure);
       // No answer, a timeout or a gateway error: the forge may have taken the review.
       const unknown = known.status === 0 || known.status === 408 || known.status >= 502;
@@ -107,7 +115,7 @@ export function RequestChangesCard({
           small
           tone="primary"
           busy={busy}
-          disabled={own || !ownKnown || !note.trim()}
+          disabled={!review.head || own || !ownKnown || !note.trim()}
           icon={error && !busy ? <RefreshCw size={14} aria-hidden /> : undefined}
           onClick={() => void send()}
         >

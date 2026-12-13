@@ -1,6 +1,6 @@
 //! A person may assign one exact revision and step to a formal Crew task.
 //! Never materialize the source document or constraints in a brief or audit row.
-use orbyn_contracts::CrewPlanStepRef;
+use orbyn_contracts::{CrewPlanStepRef, SessionPlanAssignment};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
 
@@ -17,12 +17,32 @@ fn selected(conn: &Connection, project: &str, reference: &CrewPlanStepRef) -> Re
         .plan
         .filter(|p| p.id == reference.plan_id && state.revision == reference.revision)
         .ok_or(CoreError::SessionPlanConflict)?;
-    let step = plan
+    // Preview, task insertion and the one-shot dispatch claim all use this gate.
+    // The worker receives no prerequisite titles, IDs or source document.
+    let dependencies = super::session_plan_prerequisites(&plan)?;
+    let (index, step) = plan
         .steps
         .iter()
-        .find(|s| s.id == reference.step_id && !s.completed)
+        .enumerate()
+        .find(|(_, step)| step.id == reference.step_id && !step.completed)
         .ok_or(CoreError::SessionPlanConflict)?;
-    Ok(json!({"step":step.title,"constraints":plan.constraints}))
+    if dependencies[index]
+        .iter()
+        .any(|&ordinal| !plan.steps[ordinal - 1].completed)
+    {
+        return Err(CoreError::Invalid(
+            "Complete the prerequisites before assigning this step.".into(),
+        ));
+    }
+    let mut fields = json!({"step":step.title,"constraints":plan.constraints});
+    if let Some(criteria) = step
+        .acceptance
+        .as_deref()
+        .filter(|text| !text.trim().is_empty())
+    {
+        fields["acceptance"] = Value::String(criteria.into());
+    }
+    Ok(fields)
 }
 
 fn available(conn: &Connection, reference: &CrewPlanStepRef) -> Result<()> {
@@ -101,6 +121,54 @@ fn reauthorization_required() -> CoreError {
 }
 
 impl Store {
+    /// Reconcile from the source, including prior revisions and detached plans.
+    /// Read scope, ownership, receipts and task state in a single snapshot. The
+    /// retained task binding remains useful if a worker thread has been removed.
+    pub fn session_plan_assignments(&self, source: &str) -> Result<Vec<SessionPlanAssignment>> {
+        let reader = self.reader();
+        let tx = reader.unchecked_transaction()?;
+        let (project, trusted): (String, bool) = tx
+            .query_row(
+                "SELECT p.id, p.trusted FROM threads t JOIN projects p ON p.id = t.project_id
+             WHERE t.id = ?1 AND p.removed_at IS NULL AND t.removed_project_name IS NULL",
+                [source],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+            .ok_or_else(|| CoreError::NotFound("thread".into()))?;
+        if !trusted {
+            return Err(CoreError::FolderUntrusted);
+        }
+        let mut stmt = tx.prepare_cached(
+            "SELECT s.task_id, s.plan_id, s.revision, s.step_id, t.state,
+                    s.revision <> (SELECT MAX(revision) FROM session_plan_revisions WHERE thread_id = ?1),
+                    s.claimed_at, s.started_at
+             FROM crew_plan_steps s
+             JOIN crew_tasks t ON t.id = s.task_id
+             JOIN session_plan_revisions r ON r.thread_id = s.source_thread_id AND r.revision = s.revision
+                 AND r.project_id = s.project_id AND r.plan_id = s.plan_id
+             WHERE s.source_thread_id = ?1 AND s.project_id = ?2
+               AND EXISTS (SELECT 1 FROM json_each(r.payload, '$.steps') step
+                           WHERE json_extract(step.value, '$.id') = s.step_id)
+             ORDER BY t.created_at DESC, t.rowid DESC",
+        )?;
+        let rows = stmt.query_map(params![source, project], |row| {
+            let task_state: String = row.get(4)?;
+            Ok(SessionPlanAssignment {
+                task_id: row.get(0)?,
+                plan_id: row.get(1)?,
+                revision: row.get(2)?,
+                step_id: row.get(3)?,
+                active: !crate::crew::lifecycle::is_final(&task_state),
+                task_state,
+                stale: row.get(5)?,
+                claimed_at: row.get(6)?,
+                started_at: row.get(7)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// An engine reassignment queues an ordinary brief, which cannot carry
     /// the person's authorization to use the selected plan revision.
     pub(crate) fn require_unbound_crew_retry(&self, task: &str) -> Result<()> {
@@ -216,6 +284,9 @@ mod tests {
                         constraints: "Read only".into(),
                         steps: ["first", "second"]
                             .map(|id| SessionPlanStep {
+                                acceptance: None,
+                                evidence: None,
+                                depends_on: None,
                                 id: id.into(),
                                 title: format!("Check {id}"),
                                 completed: false,
@@ -246,6 +317,116 @@ mod tests {
         let run = admit(store, &worker).unwrap().id;
         store.mark_starting(&run).unwrap();
         (f, worker, run, reference)
+    }
+
+    #[test]
+    fn session_plan_assignments_reconcile_receipts_history_and_finality_after_restart() {
+        let (f, worker, run, reference) = assigned();
+        let store = &f.store;
+        let read = || store.session_plan_assignments(&f.thread).unwrap().remove(0);
+        let first = read();
+        assert_eq!(
+            serde_json::to_value(&first).unwrap(),
+            json!({
+                "task_id": TASK, "plan_id": reference.plan_id, "revision": 1,
+                "step_id": "first", "task_state": "running", "active": true,
+                "stale": false, "claimed_at": null, "started_at": null
+            })
+        );
+        assert!(store.session_plan_assignments(&worker).unwrap().is_empty());
+        store.claim_crew_plan_step(TASK, &worker, &run).unwrap();
+        let claimed = read();
+        assert!(claimed.claimed_at.is_some());
+        assert!(claimed.started_at.is_none());
+        store.mark_running(&run).unwrap();
+        let started = read();
+        assert_eq!(started.claimed_at, claimed.claimed_at);
+        assert!(started.started_at.is_some());
+        let mut plan = store.session_plan(&f.thread).unwrap().plan.unwrap();
+        plan.steps.reverse();
+        store
+            .update_session_plan(
+                &f.thread,
+                &UpdateSessionPlan {
+                    expected_revision: 1,
+                    plan: Some(plan),
+                },
+            )
+            .unwrap();
+        let revised = read();
+        assert!(revised.stale && revised.active);
+        assert_eq!(revised.step_id, "first");
+        assert_eq!(revised.revision, 1);
+        store
+            .update_session_plan(
+                &f.thread,
+                &UpdateSessionPlan {
+                    expected_revision: 2,
+                    plan: None,
+                },
+            )
+            .unwrap();
+        store.move_crew_task(TASK, "needs_person", None).unwrap();
+        let held = read();
+        assert!(held.stale && held.active);
+        store.move_crew_task(TASK, "cancelled", None).unwrap();
+        let ended = read();
+        assert!(ended.stale && !ended.active);
+        assert_eq!(ended.task_state, "cancelled");
+        assert_eq!(ended.started_at, started.started_at);
+        drop(f.store);
+        let reopened = Store::open(&f.path, "epoch-b").unwrap();
+        assert_eq!(
+            reopened.session_plan_assignments(&f.thread).unwrap(),
+            [ended]
+        );
+    }
+
+    #[test]
+    fn session_plan_assignments_check_scope_trust_and_original_step() {
+        let (f, _, _, _) = assigned();
+        let store = &f.store;
+        let source = &f.thread;
+        let original = store
+            .project(&store.thread(source).unwrap().project_id)
+            .unwrap();
+        let other = store
+            .add_project(crate::store::NewProject {
+                path: "/other",
+                name: "other",
+                is_git: true,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        store.move_thread(source, &other).unwrap();
+        assert!(matches!(
+            store.session_plan_assignments(source),
+            Err(CoreError::FolderUntrusted)
+        ));
+        store.trust_project(&other.id, "tester").unwrap();
+        assert!(store.session_plan_assignments(source).unwrap().is_empty());
+        store.move_thread(source, &original).unwrap();
+        assert!(store.session_plan_assignments(source).unwrap()[0].stale);
+        store
+            .writer()
+            .execute(
+                "UPDATE crew_plan_steps SET step_id = 'missing' WHERE task_id = ?1",
+                [TASK],
+            )
+            .unwrap();
+        assert!(store.session_plan_assignments(source).unwrap().is_empty());
+        store
+            .writer()
+            .execute(
+                "UPDATE projects SET removed_at = ?1 WHERE id = ?2",
+                params![now(), original.id],
+            )
+            .unwrap();
+        assert!(matches!(
+            store.session_plan_assignments(source),
+            Err(CoreError::NotFound(_))
+        ));
     }
 
     #[test]

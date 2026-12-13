@@ -72,6 +72,7 @@ import { ComposerChipShelf, copyChips } from "./ComposerChips";
 import { MAX_PROMPT_CHARS, charactersOver, promptWithChips } from "../../../product/composer/composerContext";
 import { SnapshotCapturingChip } from "../../snapshot";
 import { useComposerSnapshot } from "./useComposerSnapshot";
+import { useCrewGoalEntry } from "../crew/useCrewGoalEntry";
 import { useComposerCrew } from "../crew/useComposerCrew";
 
 export function Composer({
@@ -225,6 +226,10 @@ export function Composer({
     if (!command) return false;
     if (hasTerminalContext || hasReviewContext) {
       setError(`Remove the ${contextName} before using /${command}. Your message stays here.`);
+      return true;
+    }
+    if (command === "crew-goal") {
+      goal.open();
       return true;
     }
     setDraft(thread.id, "");
@@ -381,6 +386,13 @@ export function Composer({
     [approvals, thread.id],
   );
 
+  const goal = useCrewGoalEntry({
+    thread, draft, teamReady: crew.teamReady, bots: crew.mentionBots, sending, setSending, beforeSend, onSendFailed, setError,
+    waiting: busy || pendingHere.length > 0 || compacting,
+    hasContext: Boolean(chips.length || attachments.length || transcripts.ids.length || uploading || transcripts.reading),
+    offline: Boolean(serviceDown || hostLine.sendBlocked || gate.noticeOpen || gate.refused),
+  });
+
   const unmanaged = isUnmanaged(engine);
   const access = shownAccess(engine, thread.lifecycle?.permission_mode ?? "full_access");
   const engineName = engine?.name ?? thread.engine;
@@ -425,11 +437,12 @@ export function Composer({
   });
 
   return (
+    <>
     <form
       className="composer"
       onSubmit={(event) => {
         event.preventDefault();
-        void send();
+        if (!goal.dialog) void send();
       }}
     >
       <div className="composer-inner">
@@ -575,5 +588,7 @@ export function Composer({
       ) : null}</Presence>
       </div>
     </form>
+    {goal.dialog}
+    </>
   );
 }

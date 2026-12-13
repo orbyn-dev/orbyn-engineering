@@ -1,6 +1,6 @@
 import { outputSpans } from "../../lib/ansi";
 import type { ReasoningItem, ToolItem } from "../../product/timeline/types";
-import { baseName, callOutcome, parsed, paths, toolFailed, traceTool } from "../../product/timeline/toolTrace";
+import { baseName, callOutcome, parsed, paths, readSummary, toolFailed, traceTool } from "../../product/timeline/toolTrace";
 import { crewStartOutcome, isCrewStartTool } from "../crew";
 import {
   DROPPED_OUTPUT_LABEL,
@@ -466,8 +466,7 @@ export function runLabel(run: CallRun, running: boolean): RunLabel {
     case "command":
       return { verb: running ? (n === 1 ? "Running command" : `Running ${n} commands`) : `Ran ${pluralize(n, "command", "commands")}`, note: null };
     case "read": {
-      const files = distinctFiles(run.items).size;
-      return { verb: `Read ${pluralize(files || n, "file", "files")}`, note: null };
+      return { verb: readSummary(run.items), note: null };
     }
     case "edit": {
       const files = distinctFiles(run.items);

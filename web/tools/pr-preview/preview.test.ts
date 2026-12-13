@@ -80,15 +80,17 @@ describe("the catalog", () => {
 
   it("opens the step watch through real controls and stops at the handoff preview", () => {
     const watches = Object.entries(catalog).filter(([id]) => id.startsWith("crew-step-watch-"));
-    expect(watches).toHaveLength(21);
+    expect(watches).toHaveLength(23);
     for (const [id, frame] of watches) expect(frame.scenario).toEqual(id);
     expect(catalog["crew-step-watch-setup"]?.steps).toMatchObject([
       { do: "click", name: "Pull requests" }, { do: "click", name: "Watch this step" },
       { do: "select", label: "Plan step", value: "verify" },
     ]);
-    expect(catalog["crew-step-watch-handoff"]?.steps).toEqual([
-      { do: "click", role: "button", name: "Review fix with Crew", exact: true },
-    ]);
+    for (const state of ["handoff", "blocked", "assigned"]) {
+      expect(catalog[`crew-step-watch-${state}`]).toMatchObject({ route: "#/crew/inbox", steps: [
+        { do: "click", role: "button", name: "Review fix with Crew", exact: true },
+      ] });
+    }
     expect(catalog["crew-step-watch-narrow"]).toMatchObject({ route: "#/crew/inbox", width: 320 });
     expect(catalog["crew-step-watch-revoked"]).toMatchObject({ route: "#/crew/activity?project=p-app", steps: [] });
     expect(catalog["crew-step-watch-activity"]?.route).toEqual("#/crew/activity?project=p-app");
@@ -97,22 +99,48 @@ describe("the catalog", () => {
   it("opens invoice previews using the app’s real controls", () => {
     for (const [id, name] of [
       ["attach", "Attach plan"], ["revise", "Revise plan"],
-      ["detach", "Detach plan"], ["compare", "Compare revisions"],
+      ["detach", "Detach plan"], ["compare", "Compare revisions"], ["continue", "Continue in new session…"],
     ]) {
       const frame = catalog[`eng2-plan-${id}`]!;
       expect(frame.steps?.[0]).toMatchObject({ do: "click", role: "button", name: "Session" });
       expect(frame.steps?.[1]).toMatchObject({ do: "click", role: "button", name });
       expect(frame.scenario).toBe(id === "attach" ? "invoice-session" : "invoice-plan");
     }
+    // The preview stops before the confirmation that would create a thread.
+    expect(catalog["eng2-plan-continue"]?.steps).toHaveLength(2);
+    expect(catalog["eng2-plan-dependencies"]).toMatchObject({
+      scenario: "invoice-plan", route: "#/threads/t-done",
+      steps: [{ name: "Session" }, { name: "Revise plan" }, { name: "Prerequisites for step 3" },
+        { role: "checkbox", name: "Resolve two failed date edits" }, { do: "hover", text: "Waiting for Resolve two failed date edits" }],
+    });
+    expect(catalog["eng2-plan-draft"]).toMatchObject({
+      scenario: "invoice-plan", route: "#/threads/t-done",
+      steps: [{ name: "Session" }, { name: "Revise plan" }, { do: "file", sessionDraft: {
+        threadId: "t-done", projectId: "p-app", revision: 1, plan: { id: "plan-t-done-1" },
+      } }],
+    });
     expect(catalog["eng2-session"]?.scenario).toBe("invoice-session");
     expect(catalog["eng2-session-narrow"]).toMatchObject({
       width: 375, scenario: "invoice-plan",
       steps: [{ role: "button", name: "Thread menu" }, { role: "menuitem", name: "Session" }],
     });
+    expect(catalog["eng2-activity-outcome"]?.scenario).toBe("invoice-outcome");
+    expect(catalog["eng2-activity-outcome"]?.steps?.at(-1)).toMatchObject({ role: "button", name: "Read · invoices.csv × 3" });
     expect(catalog["eng2-activity-failure"]?.steps?.slice(0, -1)).toEqual(catalog["eng2-activity"]?.steps);
     expect(catalog["eng2-activity-failure"]?.steps?.at(-1)).toMatchObject({ role: "radio", name: "Failures" });
+    expect(catalog["eng2-step-search"]).toMatchObject({
+      route: "#/threads/t-tools", scenario: "invoice-jump",
+      steps: [{ role: "button", name: "Quick jump" }, { role: "button", name: "Search plan steps" },
+        { do: "fill", label: "Search plan steps", value: "failed date" }, { do: "hover", name: "Resolve two failed date edits" }],
+    });
+    expect(catalog["eng2-quick-jump"]).toMatchObject({
+      route: "#/threads/t-tools", scenario: "invoice-jump",
+      steps: [{ role: "button", name: "Quick jump" }, { do: "fill", label: "Search", value: "invoice" }],
+    });
     expect(catalog["eng2-project-overview"]?.steps?.at(-1)).toMatchObject({ role: "menuitem", name: "Project overview" });
     expect(catalog["eng2-crew-activity"]).toMatchObject({ route: "#/crew/activity?project=p-app", scenario: "crew-invoice" });
+    expect(catalog["eng2-plan-receipt"]).toMatchObject({ route: "#/threads/t-done", scenario: "invoice-receipt" });
+    expect(catalog["eng2-plan-receipt"]?.steps).toContainEqual({ do: "fill", label: "Search activity", value: "Plan revision" });
     expect(catalog["eng2-run-diagram"]?.steps?.[0]).toMatchObject({ role: "button", name: "Diagram this run" });
   });
 
@@ -166,6 +194,17 @@ describe("the catalog", () => {
           { do: "fill", label: "Message Explain how the event log resumes", value: "Keep the invoice date range inclusive." },
           { do: "readHistory" },
         ],
+      });
+    },
+  );
+
+  it.each([["narrow", 320], ["wide", 1440]] as const)(
+    "shows the same Crew goal in both %s views",
+    (size, width) => {
+      const target = { route: "#/crew/activity?project=p-app&goal=t-done", scenario: "crew-goals", width };
+      expect(catalog[`crew-goal-stages-${size}`]).toMatchObject({ ...target, steps: [] });
+      expect(catalog[`crew-goal-timeline-${size}`]).toMatchObject({
+        ...target, steps: [{ do: "click", role: "radio", name: "Timeline" }],
       });
     },
   );

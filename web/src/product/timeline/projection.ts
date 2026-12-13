@@ -503,7 +503,7 @@ function rewoundThrough(wire: WireThreadEvent): number | null {
  * The log keeps every event; only the projection leaves these out, so the result
  * is the same however the batches were split or ordered.
  */
-function withoutRewound(events: readonly WireThreadEvent[]): readonly WireThreadEvent[] {
+export function withoutRewound(events: readonly WireThreadEvent[]): readonly WireThreadEvent[] {
   const ranges: { after: number; before: number }[] = [];
   for (const wire of events) {
     const through = rewoundThrough(wire);

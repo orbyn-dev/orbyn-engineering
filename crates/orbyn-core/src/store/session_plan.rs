@@ -1,5 +1,11 @@
 //! Immutable session plans. Each thread owns one revision sequence across detach and reattach.
-use std::collections::HashSet;
+mod acceptance;
+mod continuation;
+mod prerequisites;
+pub(super) mod receipt;
+mod search;
+
+pub(crate) use prerequisites::session_plan_prerequisites;
 
 use orbyn_contracts::{SessionPlan, SessionPlanState, SessionPlanSummary, UpdateSessionPlan};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
@@ -19,23 +25,7 @@ fn validate(plan: &SessionPlan) -> Result<()> {
             "Keep the plan within 64 KiB and constraints within 2 KiB.".into(),
         ));
     }
-    if plan.steps.len() > 100 {
-        return Err(CoreError::Invalid("Use up to 100 plan steps.".into()));
-    }
-    let mut ids = HashSet::new();
-    for step in &plan.steps {
-        if step.id.trim().is_empty() || step.id.chars().count() > 64 || !ids.insert(&step.id) {
-            return Err(CoreError::Invalid(
-                "Use unique step IDs of 1 to 64 characters.".into(),
-            ));
-        }
-        if step.title.trim().is_empty() || step.title.chars().count() > 300 {
-            return Err(CoreError::Invalid(
-                "Use a step title of 1 to 300 characters.".into(),
-            ));
-        }
-    }
-    Ok(())
+    session_plan_prerequisites(plan).map(|_| ())
 }
 
 // Keep a single revision sequence across projects. A move closes the prior
@@ -43,6 +33,11 @@ fn validate(plan: &SessionPlan) -> Result<()> {
 // Even a pending first attach needs to become stale. An empty ID marks a move
 // before any plan existed and is omitted from the visible revision history.
 pub(super) fn detach_for_move(tx: &Transaction<'_>, thread: &str, target: &str) -> Result<()> {
+    tx.execute(
+        "UPDATE session_plan_continuations SET revoked = 1
+         WHERE (source_thread_id = ?1 OR target_thread_id = ?1) AND project_id <> ?2",
+        params![thread, target],
+    )?;
     tx.execute(
         "INSERT INTO session_plan_revisions (thread_id, revision, project_id, plan_id, payload, created_at)
          SELECT t.id, COALESCE(r.revision, 0) + 1, ?2, COALESCE(r.plan_id, ''), NULL, ?3
@@ -163,17 +158,19 @@ impl Store {
             let mut plan = update.plan.clone();
             let plan_id = match (previous.plan, &mut plan) {
                 (None, Some(next)) if next.id.is_empty() => {
+                    validate(next)?;
                     next.id = new_id();
                     next.id.clone()
                 }
-                (Some(old), Some(next)) if old.id == next.id => old.id,
+                (Some(old), Some(next)) if old.id == next.id => {
+                    prerequisites::preserve_omitted(&old, next);
+                    acceptance::revise(&old, next)?;
+                    old.id
+                }
                 (Some(old), None) => old.id,
                 (None, None) => return Err(CoreError::Invalid("There is no plan to detach.".into())),
                 _ => return Err(CoreError::SessionPlanConflict),
             };
-            if let Some(next) = &plan {
-                validate(next)?;
-            }
             let payload = plan.as_ref().map(serde_json::to_string).transpose()?;
             tx.execute(
                 "INSERT INTO session_plan_revisions (thread_id, revision, project_id, plan_id, payload, created_at)

@@ -1,31 +1,37 @@
+import { blockedHelp, dependencyLabel, ready } from "../../lib/sessionPlanSteps";
 import { canSendPersonKey } from "../../api/personKey";
 import { Check, Circle } from "lucide-react";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { DelegatedBotSummary } from "../../generated/DelegatedBotSummary";
 import type { SessionPlan } from "../../generated/SessionPlan";
 import type { SessionPlanState } from "../../generated/SessionPlanState";
 import { toFailure, useAsync } from "../../lib/useAsync";
+import type { PlanStepTarget } from "../../product/state/planStep";
 import { Button } from "../../ui/controls";
 import { Dialog } from "../../ui/Dialog";
 import { readSessionPlan, updateSessionPlan } from "./api";
 import { SessionSummary } from "./SessionSummary";
+import { PlanContinuations } from "./PlanContinuations";
 import { SessionPlanFork } from "./SessionPlanFork";
+import { PlanMergeReview } from "./PlanMergeReview";
 import { PlanImport } from "./PlanImport";
-import { PlanHandoff } from "./PlanHandoff";
+import { PlanAssignments } from "./PlanAssignments";
 import { planTitle } from "./proposedPlan";
 import { PlanExport, SessionPlanComparison, SessionPlanHistory } from "./SessionPlanComparison";
-import { SessionPlanFields, validPlan } from "./SessionPlanFields";
+import { SessionDraftFiles } from "./SessionDraftFiles";
+import { SessionPlanFields, StepCheckText, validPlan } from "./SessionPlanFields";
 import "./sessionPlan.css";
 
 interface Props {
   threadId: string;
   proposal?: string;
+  target?: PlanStepTarget;
   bots?: readonly DelegatedBotSummary[];
   onClose(): void;
   onNavigate?(): void;
 }
 
-export function SessionPlanDialog({ threadId, proposal, bots, onClose, onNavigate }: Props) {
+export function SessionPlanDialog({ threadId, proposal, target, bots, onClose, onNavigate }: Props) {
   const read = useAsync(`session-plan:${threadId}`, (signal) => readSessionPlan(threadId, signal));
   if (read.status !== "ready") {
     return <Dialog title="Session plan" onClose={onClose}>
@@ -34,16 +40,22 @@ export function SessionPlanDialog({ threadId, proposal, bots, onClose, onNavigat
         : <p role="status">Reading session plan…</p>}
     </Dialog>;
   }
-  return <PlanView key={threadId} threadId={threadId} initial={read.data} onNavigate={onNavigate} bots={bots} proposal={proposal} onClose={onClose} />;
+  if (target && (target.thread_id !== threadId || target.plan_id !== read.data.plan?.id ||
+      target.revision !== read.data.revision || !read.data.plan.steps.some((step) => step.id === target.step_id))) {
+    return <Dialog title="Session plan" onClose={onClose}>
+      <p role="alert">This step changed or is no longer available. Search again.</p>
+    </Dialog>;
+  }
+  return <PlanView target={target} key={threadId} threadId={threadId} initial={read.data} onNavigate={onNavigate} bots={bots} proposal={proposal} onClose={onClose} />;
 }
 
 function blankPlan(proposal = ""): SessionPlan {
   return { id: "", title: planTitle(proposal) ?? "", markdown: proposal, constraints: "", steps: [] };
 }
 
-type View = "fork" | "summary" | "edit" | "detach" | "history" | "conflict";
+type View = "fork" | "summary" | "edit" | "detach" | "history" | "conflict" | "merge";
 
-function PlanView({ threadId, initial, proposal, bots, onClose, onNavigate = onClose }: Props & { initial: SessionPlanState }) {
+function PlanView({ threadId, initial, target, proposal, bots, onClose, onNavigate = onClose }: Props & { initial: SessionPlanState }) {
   const canWrite = canSendPersonKey();
   const [current, setCurrent] = useState(initial);
   const [view, setView] = useState<View>(canWrite && proposal && !initial.plan ? "edit" : "summary");
@@ -56,7 +68,8 @@ function PlanView({ threadId, initial, proposal, bots, onClose, onNavigate = onC
   const plan = current.plan;
   const editing = view === "edit";
   const detaching = view === "detach";
-  const title = view === "fork" ? "Review fork draft" : view === "history" ? "Compare revisions" : view === "conflict" ? "Plan changed" :
+  const conflict = view === "conflict" || view === "merge";
+  const title = view === "merge" ? "Review combined draft" : view === "fork" ? "Review fork draft" : view === "history" ? "Compare revisions" : view === "conflict" ? "Plan changed" :
     detaching ? "Detach plan?" : editing ? plan ? "Revise plan" : "Attach plan" : "Session plan";
   const show = (next: View) => {
     setError("");
@@ -93,33 +106,35 @@ function PlanView({ threadId, initial, proposal, bots, onClose, onNavigate = onC
   };
   const close = () => {
     if (view === "summary") onClose();
+    else if (view === "merge") show("conflict");
     else if (view === "conflict") show(attempt ? "edit" : "detach");
     else show("summary");
   };
   const footer = editing || detaching ? <>
     <Button disabled={busy} data-dialog-focus={detaching || undefined} onClick={close}>Cancel</Button>
-    <Button tone={detaching ? "danger" : "primary"} busy={busy} disabled={editing && !validPlan(draft)} onClick={() => void save()}>
+    <Button tone={detaching ? "danger" : "primary"} busy={busy} disabled={editing && !validPlan(draft, plan?.steps)} onClick={() => void save()}>
       {detaching ? "Detach plan" : plan ? "Save revision" : "Use as session plan"}
     </Button>
   </> : undefined;
   return <Dialog title={title} onClose={close} busy={busy} className="session-plan" footer={footer}>
     {view === "summary" && <SessionSummary threadId={threadId} bots={bots} onClose={onNavigate} />}
     {notice && <p role="status">{notice}</p>}
-    {view !== "history" && view !== "conflict" && <p className="sp-note">Current revision {current.revision}</p>}
+    {view !== "history" && !conflict && <p className="sp-note">Current revision {current.revision}</p>}
     {editing && <fieldset className="sp-stack" disabled={busy}>
       <p className="sp-note">Future Solo turns in this thread use the saved plan as context. Saving starts no work.</p>
       <PlanImport draft={draft} pinned={plan?.markdown} onChange={setDraft} />
-      <SessionPlanFields plan={draft} onChange={setDraft} />
+      <SessionDraftFiles threadId={threadId} current={current} draft={draft} onChange={setDraft} />
+      <SessionPlanFields plan={draft} previous={plan?.steps} onChange={setDraft} />
     </fieldset>}
     {detaching && plan && <>
+      <PlanAssignments threadId={threadId} current={current} canWrite={canWrite} detaching onNavigate={onNavigate} onLatest={setCurrent} />
       <strong>{plan.title}</strong>
       <p>This removes the plan from this session. Previous revisions stay in history. Running work continues.</p>
     </>}
     {view === "summary" && <>
       {plan ? <>
         <strong>{plan.title}</strong>
-        {plan.steps.length > 0 && <Checklist plan={plan} />}
-        {canWrite && plan.steps.some((step) => !step.completed) && <PlanHandoff onNavigate={onNavigate} threadId={threadId} plan={plan} revision={current.revision} onLatest={setCurrent} />}
+        {plan.steps.length > 0 && <Checklist plan={plan} focusId={target?.revision === current.revision ? target.step_id : undefined} />}
         <details><summary>Read plan</summary>
           <div className="sp-source">{plan.markdown}</div>
           {plan.constraints && <div className="sp-source"><strong>Constraints</strong><br />{plan.constraints}</div>}
@@ -127,8 +142,10 @@ function PlanView({ threadId, initial, proposal, bots, onClose, onNavigate = onC
         {proposal && current.revision === initial.revision &&
           <p className="sp-note">This session already has a plan. Detach it before attaching another proposal.</p>}
       </> : <p>No plan attached</p>}
-      {(current.revision > 1 || (canWrite && plan)) && <div className="sp-line">
+      <PlanAssignments threadId={threadId} current={current} canWrite={canWrite} onNavigate={onNavigate} onLatest={setCurrent} />
+      {current.revision > 0 && <div className="sp-line">
         {current.revision > 1 && <Button onClick={() => show("history")}>Compare revisions</Button>}
+        <PlanContinuations threadId={threadId} current={current} canWrite={canWrite} onNavigate={onNavigate} />
         {canWrite && plan && <Button small onClick={() => show("fork")}>Fork plan…</Button>}
         {canWrite && plan && <PlanExport key={current.revision} plan={plan} revision={current.revision} />}
       </div>}
@@ -146,7 +163,14 @@ function PlanView({ threadId, initial, proposal, bots, onClose, onNavigate = onC
       } : undefined} />
       <div><Button onClick={close}>Back to plan</Button></div>
     </>}
-    {view === "conflict" && <Conflict threadId={threadId} attempt={attempt} revision={current.revision} onCancel={close}
+    {conflict && <Conflict threadId={threadId} attempt={attempt} revision={current.revision} onCancel={close}
+      base={canWrite ? plan : null} reviewing={view === "merge"} onReview={() => show("merge")}
+      onCombined={(latest, combined) => {
+        setCurrent(latest);
+        setDraft(combined);
+        show("edit");
+        setNotice("Review the combined draft before saving a new revision.");
+      }}
       onUseLatest={(latest) => {
         setCurrent(latest);
         show("summary");
@@ -155,28 +179,52 @@ function PlanView({ threadId, initial, proposal, bots, onClose, onNavigate = onC
   </Dialog>;
 }
 
-function Checklist({ plan }: { plan: SessionPlan }) {
-  const next = plan.steps.find((step) => !step.completed);
+function Checklist({ plan, focusId }: { plan: SessionPlan; focusId?: string }) {
+  const next = plan.steps.find((step) => ready(plan.steps, step));
   const complete = plan.steps.filter((step) => step.completed).length;
   return <>
     <div className="sp-line"><strong>Active plan</strong><span>{complete} of {plan.steps.length} complete</span></div>
     <progress className="sp-progress" aria-label="Completed steps" value={complete} max={plan.steps.length} />
     {next && <p className="sp-note">Next step · {next.title}</p>}
-    <details open={plan.steps.length <= 6}><summary>Checklist</summary>
+    <details open={!!focusId || plan.steps.length <= 6}><summary>Checklist</summary>
     {plan.steps.map((step) => {
       const Icon = step.completed ? Check : Circle;
-      return <div key={step.id} className="sp-step"><Icon size={14} aria-label={step.completed ? "Complete" : "Open"} /><span>{step.title}</span></div>;
+      const focus = step.id === focusId;
+      return <div key={step.id} className="sp-step" data-dialog-focus={focus || undefined} tabIndex={focus ? -1 : undefined}>
+        <Icon size={14} aria-label={step.completed ? "Complete" : "Open"} /><div>{step.title}
+          {!!step.depends_on?.length && <small className="sp-note">{dependencyLabel(plan.steps, step)}</small>}
+          {(step.acceptance?.trim() || step.evidence?.trim()) && <details>
+            <summary aria-label={`Check and evidence for ${step.title}`}>Check and evidence</summary>
+            <StepCheckText step={step} />
+            {step.evidence?.trim() && <p className="sp-note">Private to this session and its draft files. A note doesn’t prove verification.</p>}
+          </details>}
+        </div></div>;
     })}
     </details>
+    {plan.steps.some((step) => !step.completed && !ready(plan.steps, step)) && <p className="sp-note">{blockedHelp}</p>}
   </>;
 }
 
 /** A conflict can be compared or cancelled. Only explicitly choosing latest discards the draft. */
-function Conflict({ threadId, attempt, revision, onCancel, onUseLatest }: {
+function Conflict({ threadId, attempt, revision, onCancel, onUseLatest, base, reviewing, onReview, onCombined }: {
+  base: SessionPlan | null; reviewing: boolean; onReview(): void; onCombined(latest: SessionPlanState, plan: SessionPlan): void;
   threadId: string; attempt: SessionPlan | null; revision: number; onCancel(): void; onUseLatest(latest: SessionPlanState): void;
 }) {
   const read = useAsync(`plan-conflict:${threadId}:${revision}`, (signal) => readSessionPlan(threadId, signal));
   const [compare, setCompare] = useState(false);
+  const review = useRef<HTMLButtonElement>(null);
+  const wasReviewing = useRef(false);
+  useLayoutEffect(() => {
+    if (!reviewing && wasReviewing.current) review.current?.focus();
+    wasReviewing.current = reviewing;
+  }, [reviewing]);
+  const latest = read.status === "ready" ? read.data : null;
+  const latestPlan = latest?.plan;
+  const compatible = base?.id.trim() && attempt?.id === base.id && latest && latestPlan?.id === base.id && latest.revision > revision;
+  if (reviewing && compatible && base && attempt && latest && latestPlan) {
+    return <PlanMergeReview base={base} draft={attempt} latest={latestPlan} revision={latest.revision}
+      onBack={onCancel} onUse={(combined) => onCombined(latest, combined)} />;
+  }
   return <>
     <p role="alert">The plan changed since revision {revision}. Nothing was saved.</p>
     {read.status === "error" && <p>{read.error.message} <Button onClick={read.reload}>Retry</Button></p>}
@@ -188,6 +236,7 @@ function Conflict({ threadId, attempt, revision, onCancel, onUseLatest }: {
     </>}
     <div className="sp-line">
       <Button onClick={onCancel}>Cancel</Button>
+      {compatible && <Button ref={review} onClick={onReview}>Review combined draft</Button>}
       {read.status === "ready" && <Button tone="primary" onClick={() => onUseLatest(read.data)}>Use latest revision</Button>}
     </div>
   </>;

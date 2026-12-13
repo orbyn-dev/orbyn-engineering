@@ -57,6 +57,31 @@ it("rebinds explicitly to an open step from the current revision and does not st
   await waitFor(() => expect(wireWrites()).toEqual([{ method: "POST", path, body: { step: { ...card.step, revision: 4 } } }]));
 });
 
+it.each([
+  ["blocked", "Waiting for Export a sample."],
+  ["assigned", "This step already has an active Crew task."],
+])("keeps observing a %s step without opening a handoff", async (state, reason) => {
+  const user = userEvent.setup();
+  mock.reset(`crew-step-watch-${state}`);
+  render(<StepWatchCard watch={fixture()} />);
+  await user.click(screen.getByRole("button", { name: "Review fix with Crew" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(reason);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("button", { name: "Stop watching" })).toBeEnabled();
+  expect(wireWrites().map((write) => write.path)).toEqual([path + "/review"]);
+});
+
+it("keeps the preview open without dispatch if handoff status becomes unavailable", async () => {
+  const user = userEvent.setup();
+  render(<StepWatchCard watch={fixture()} />);
+  await user.click(screen.getByRole("button", { name: "Review fix with Crew" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Start a crew" }));
+  mock.fail("/api/threads/t-done/session-plan/assignments", 1, 503, "unavailable", "Handoffs unavailable.", "GET");
+  await user.click(dialog.getByRole("button", { name: "Start crew" }));
+  expect(await dialog.findByRole("alert")).toHaveTextContent("Handoffs unavailable.");
+  expect(wireWrites().map((write) => write.path)).toEqual([path + "/review", path + "/review"]);
+});
+
 it("validates twice, preserves the draft and refuses a changed head before starting a worker", async () => {
   const user = userEvent.setup();
   const card = fixture();
@@ -64,6 +89,8 @@ it("validates twice, preserves the draft and refuses a changed head before start
   await user.click(screen.getByRole("button", { name: "Review fix with Crew" }));
   const dialog = within(await screen.findByRole("dialog", { name: "Start a crew" }));
   expect(dialog.getByText("Keep column order.")).toBeVisible();
+  expect(dialog.getByText("The exported CSV preserves every invoice total.")).toBeVisible();
+  expect(dialog.queryByText(/Private note about the sample data/)).toBeNull();
   expect(dialog.getByLabelText<HTMLTextAreaElement>("Brief").value).toContain(card.head);
   expect(wireWrites()).toEqual([{ method: "POST", path: path + "/review", body: { id: card.id, head: card.head } }]);
   mock.fail(path + "/review", 1, 409, "watch_changed", "Head changed.", "POST");
@@ -81,7 +108,7 @@ it("confirms a scoped fix without transferring raw check names into the brief", 
   await user.click(dialog.getByRole("button", { name: "Start crew" }));
   await waitFor(() => expect(wireWrites().map((write) => write.path)).toEqual([path + "/review", path + "/review", "/api/crew/tasks"]));
   expect(wireWrites()[2]?.body).toMatchObject({ project: "p-app", plan_step: card.step });
-  expect(JSON.stringify(wireWrites()[2]?.body)).not.toContain("CSV round trip");
+  expect(JSON.stringify(wireWrites()[2]?.body)).not.toMatch(/CSV round trip|Private note about the sample data/);
 });
 
 it("resolves a secondary repository through its owning project even if another workspace project shares its ID", async () => {

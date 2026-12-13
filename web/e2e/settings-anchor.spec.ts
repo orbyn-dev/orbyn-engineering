@@ -71,6 +71,7 @@ for (const width of [390, 1360]) {
     await search.fill("PR");
     const link = page.getByRole("link", { name: "Open pull request links here · Diffs & pull requests" });
     await expect(link).toContainText("Projects & code review › Diffs & pull requests");
+    await expect(link).toHaveAttribute("href", "#/settings/diffs/open-pull-request-links-here?project=mock%3Ap-app&checkout=p-app");
     await expect(link).toBeInViewport();
     await search.press("Enter");
     await expect(row).toBeFocused();
@@ -78,6 +79,9 @@ for (const width of [390, 1360]) {
     await expect(selected).toHaveText(before);
     await expect(page).toHaveURL(/project=mock%3Ap-app&checkout=p-app/);
     await expect(search).toHaveValue("");
+    await page.reload();
+    await expect(row).toBeFocused();
+    await expect(selected).toHaveText(before);
     await search.fill("shortcut");
     await expect(page.getByLabel("Search results").getByRole("link", { name: "Keybindings" })).toBeVisible();
     await page.getByRole("button", { name: "Clear search", exact: true }).click();

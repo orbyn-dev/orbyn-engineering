@@ -61,6 +61,8 @@ mod crew_finding_dismissals;
 mod crew_flow;
 #[cfg(test)]
 mod crew_formats_tests;
+mod crew_goal;
+mod crew_goal_candidate;
 mod crew_guard;
 mod crew_head_proofs;
 #[cfg(test)]
@@ -144,6 +146,7 @@ pub use migrations::MIGRATIONS;
 mod native_sessions;
 #[cfg(test)]
 mod plan_mode_drop_tests;
+mod plan_preview_upgrade;
 mod profiles;
 #[cfg(test)]
 mod pull_guide_repos_tests;
@@ -263,6 +266,8 @@ pub use approvals::{NewApproval, RememberRule};
 pub use hub::EventHub;
 pub use queue::{PullGuideWrite, WatchRow, WatchUpdate};
 pub use runs::{Admission, CumulativeTokens, Recovery, RunUsageTotal};
+pub(crate) use session_plan::receipt::SoloPlanStamp;
+pub(crate) use session_plan::session_plan_prerequisites;
 pub(crate) use setup::{NewSetup, SetupState};
 use threads::thread_family_ids;
 pub use threads::{LifecycleRules, LimitStop, TickReport, default_settings};
@@ -1124,19 +1129,28 @@ fn migrate(conn: &mut Connection) -> Result<Option<orbyn_contracts::DatabaseUpgr
         )?)
     };
     let before = version(conn)?;
-    for (version, sql) in migrations::MIGRATIONS {
+    // Never publish a partial replacement of the preview numbering. Every
+    // migration outside this collision window keeps its own transaction.
+    for group in migrations::MIGRATIONS.chunk_by(|(left, _), (right, _)| {
+        plan_preview_upgrade::WINDOW.contains(left) && plan_preview_upgrade::WINDOW.contains(right)
+    }) {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let applied: bool = tx.query_row(
-            "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = ?1)",
-            [version],
-            |row| row.get(0),
-        )?;
-        if !applied {
-            tx.execute_batch(sql)?;
-            tx.execute(
-                "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
-                params![version, now()],
+        for (version, sql) in group {
+            if *version == 119 {
+                plan_preview_upgrade::align(&tx)?;
+            }
+            let applied: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = ?1)",
+                [version],
+                |row| row.get(0),
             )?;
+            if !applied {
+                tx.execute_batch(sql)?;
+                tx.execute(
+                    "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
+                    params![version, now()],
+                )?;
+            }
         }
         tx.commit()?;
     }

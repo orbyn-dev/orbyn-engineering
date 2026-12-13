@@ -107,3 +107,44 @@ it.each([
   expect(link).toHaveAttribute("href", "#/crew/activity?task=task-card&project=p-app");
   expect(useUi.getState().toasts).toEqual([]);
 });
+
+it("defaults to a ready step and explains why a blocked selection cannot be handed off", async () => {
+  const steps = saved.plan!.steps.map((step) => step.id === "two" ? { ...step, depends_on: ["three"] } : step);
+  api.handle("POST", path, { expected_revision: saved.revision, plan: { ...saved.plan!, steps } });
+  render(<SessionPlanDialog threadId="t-done" onClose={vi.fn()} />);
+  const choice = await screen.findByLabelText("Open step for Crew");
+  expect(within(choice).getByText("Check API")).toBeInTheDocument();
+  expect(choice).toHaveValue("three");
+  expect(screen.getByText("Next step · Read CSV")).toBeVisible();
+  expect(screen.getByText("Waiting for Read CSV")).toBeVisible();
+  await userEvent.setup().selectOptions(choice, "two");
+  expect(choice).toHaveValue("two");
+  expect(screen.getByRole("button", { name: "Hand off to Crew" })).toBeDisabled();
+  expect(screen.getByText(/Waiting for Read CSV\. Complete the prerequisites/)).toBeVisible();
+  expect(wireWrites()).toEqual([]);
+});
+
+it("keeps a selected step when a newer revision blocks it instead of targeting a different ready step", async () => {
+  const { user, dialog, start } = await preview();
+  const steps = saved.plan!.steps.map((step) => step.id === "three" ? { ...step, depends_on: ["two"] } : step);
+  api.handle("POST", path, { expected_revision: 1, plan: { ...saved.plan!, steps } });
+  api.fail("/api/crew/tasks", 1, 409, "session_plan_conflict", "Changed", "POST");
+  await user.click(start);
+  await user.click(await dialog.findByRole("button", { name: "Use latest revision" }));
+  expect(await screen.findByLabelText("Open step for Crew")).toHaveValue("three");
+  expect(screen.getByRole("button", { name: "Hand off to Crew" })).toBeDisabled();
+  expect(wireWrites()).toHaveLength(1);
+});
+
+it("previews the assigned check and excludes private evidence from the Crew dialog and request", async () => {
+  const steps = saved.plan!.steps.map((step) => step.id === "three"
+    ? { ...step, acceptance: "CSV opens", evidence: "Private workstation" } : step);
+  api.handle("POST", path, { expected_revision: 1, plan: { ...saved.plan!, steps } });
+  const { user, dialog, start } = await preview();
+  expect(dialog.getByText("CSV opens")).toBeVisible();
+  expect(dialog.queryByText(/Private workstation/)).toBeNull();
+  await user.click(start);
+  await screen.findByRole("link", { name: "Open on the board" });
+  expect(JSON.stringify(wireWrites())).not.toContain("Private workstation");
+  expect(wireWrites()[0]?.body).toMatchObject({ plan_step: { revision: 2, step_id: "three" } });
+});

@@ -3,6 +3,10 @@ import type { ReviewLineComment } from "./ReviewLineComment";
 
 export type SubmitReview = { 
 /**
+ * Head commit the person reviewed. Omitted only by legacy callers.
+ */
+expected_head?: string, 
+/**
  * `approve`, `request_changes` or `comment`.
  */
 event: string, body: string, 

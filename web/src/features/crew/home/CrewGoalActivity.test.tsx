@@ -1,0 +1,183 @@
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { invoiceGoal } from "../../../../mock/crewGoal";
+import { ApiFailure } from "../../../api/client";
+import type { Thread } from "../../../api/types";
+import { useConnection } from "../../../product/state/connection";
+import { parseRoute, routeHref } from "../../../product/state/route";
+import { useWorkspace } from "../../../product/state/workspace";
+import * as channel from "./crewChannelApi";
+import { CrewGoalActivity } from "./CrewGoalActivity";
+import { attemptBars, goalRows, goalWindow } from "./goalRows";
+
+const thread: Thread = {
+  id: "t-done", project_id: "p-app", title: "Export invoices", engine: "claude", model: "opus", cwd: "/r",
+  worktree: null, skill_profile: null, scratch: false, active_run: null, last_run_state: null,
+  created_at: "", updated_at: "", lifecycle: {
+    pinned_at: null, archived_at: null, settled_at: null, snoozed_until: null, unread: false, auto_settle: null,
+    position: 0, parent_thread_id: null, relation: null, permission_mode: "supervised",
+  },
+};
+
+const now = Date.parse("2026-12-13T13:20:00Z");
+const goal = invoiceGoal(now);
+const snapshot = { thread_id: thread.id, state: "dispatched" as const, bots: [], goal };
+
+beforeEach(() => {
+  useWorkspace.setState({ threads: { [thread.id]: thread } });
+  useConnection.setState({ remote: false });
+  vi.spyOn(channel, "getThreadBots").mockResolvedValue(snapshot);
+  vi.spyOn(channel, "subscribeThreadChannel").mockReturnValue(() => {});
+});
+afterEach(() => vi.restoreAllMocks());
+
+describe("Crew goal history", () => {
+  it("projects only explicit prerequisites, preserves both attempts and excludes superseded checks", () => {
+    const rows = goalRows(goal);
+    expect(rows.find((row) => row.step.id === "csv")?.state).toBe("superseded");
+    expect(rows.find((row) => row.step.id === "review")?.waitingFor.map((step) => step.id)).toEqual(["csv", "examples"]);
+    expect(rows.find((row) => row.step.id === "boundary")).toMatchObject({ state: "recovering", attempts: [{ state: "succeeded" }, { state: "running" }] });
+    expect(rows.find((row) => row.step.id === "docs")).toMatchObject({ state: "queued", waitingFor: [] });
+  });
+
+  it("scales overlapping starts on a single clock and leaves missing evidence blank", () => {
+    const range = goalWindow(goal, now)!;
+    const [web, api] = goal.attempts;
+    expect(attemptBars(web!, range)).toEqual([{ state: "queued", left: 0, width: 5 }, { state: "succeeded", left: 5, width: 30 }]);
+    expect(attemptBars(api!, range)[1]).toEqual({ state: "succeeded", left: 10, width: 30 });
+    expect(attemptBars({ ...web!, started_at: null }, range)).toEqual([]);
+    expect(attemptBars({ ...web!, started_at: "unknown" }, range)).toEqual([]);
+    expect(goalWindow({ ...goal, created_at: "unknown" }, now)).toBeNull();
+  });
+
+  it("keeps execution history in view and restores keyboard focus after reading the evidence", async () => {
+    const user = userEvent.setup();
+    render(<CrewGoalActivity projectId="p-app" requested={thread.id} />);
+    const first = await screen.findByRole("button", { name: /Check CSV download.*Mira/ });
+    expect(screen.getByText("Codex · GPT-6 · medium effort")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Document date ranges/ })).toHaveTextContent("Waiting for a project worker slot.");
+    first.focus();
+    await user.keyboard("{ArrowDown}{Enter}");
+    const details = screen.getByRole("region", { name: "Task evidence" });
+    expect(details).toHaveFocus();
+    expect(details).toHaveTextContent("Waiting for Check CSV download, Check documentation examples");
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("button", { name: /^Review changes/ })).toHaveFocus();
+    await user.click(screen.getByRole("radio", { name: "Timeline" }));
+    expect(details).toHaveTextContent("Review changes");
+    await user.click(screen.getByRole("button", { name: /Fix date boundary/ }));
+    expect(details).toHaveTextContent("Attempt 1");
+    expect(details).toHaveTextContent("Attempt 2");
+    expect(details).toHaveTextContent("Outdated");
+    expect(details).toHaveTextContent("Use the account time zone");
+  });
+
+  it("refreshes after an event, refuses controls on a remote session and releases the stream", async () => {
+    const stop = vi.fn();
+    const subscribe = vi.mocked(channel.subscribeThreadChannel).mockReturnValue(stop);
+    useConnection.setState({ remote: true });
+    const view = render(<CrewGoalActivity projectId="p-app" requested={thread.id} />);
+    await screen.findByText("Improve invoice exports");
+    expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
+    vi.mocked(channel.getThreadBots).mockResolvedValue({ ...snapshot, goal: { ...goal, state: "paused" } });
+    act(() => subscribe.mock.calls[0]![1].onEvent?.({ ...snapshot, timestamp: goal.updated_at }, "update"));
+    expect(await screen.findByText(/New assignments are paused/)).toBeInTheDocument();
+    view.unmount();
+    expect(stop).toHaveBeenCalledOnce();
+  });
+
+  it("controls only the bound goal, and stopping requires confirmation", async () => {
+    const user = userEvent.setup();
+    const control = vi.spyOn(channel, "controlCrewGoal").mockResolvedValue({ ...goal, state: "paused" });
+    render(<CrewGoalActivity projectId="p-app" requested={thread.id} />);
+    await user.click(await screen.findByRole("button", { name: "Pause" }));
+    expect(control).toHaveBeenCalledWith(thread.id, goal.id, "pause");
+    control.mockResolvedValue({ ...goal, state: "active" });
+    await user.click(await screen.findByRole("button", { name: "Resume" }));
+    expect(control).toHaveBeenCalledWith(thread.id, goal.id, "resume");
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(control).toHaveBeenCalledTimes(2);
+    control.mockResolvedValue({ ...goal, state: "stopped" });
+    await user.click(within(dialog).getByRole("button", { name: "Stop goal" }));
+    expect(control).toHaveBeenCalledWith(thread.id, goal.id, "stop");
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Stop" })).toBeNull());
+  });
+
+  it("shows planning without a grid and allows only Stop", async () => {
+    const planning = { ...goal, state: "planning", plan: { ...goal.plan, steps: [] }, attempts: [] };
+    vi.mocked(channel.getThreadBots).mockResolvedValue({ ...snapshot, goal: planning });
+    const control = vi.spyOn(channel, "controlCrewGoal").mockResolvedValue({ ...planning, state: "stopped" });
+    const user = userEvent.setup();
+    render(<CrewGoalActivity projectId="p-app" requested={thread.id} />);
+    await screen.findByText(/preparing the plan/);
+    expect(screen.queryByRole("radio", { name: "Timeline" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Stop goal" }));
+    expect(control).toHaveBeenCalledWith(thread.id, goal.id, "stop");
+    await screen.findByText(/Parallel runs · Stopped/);
+    expect(screen.queryByRole("button", { name: /Try again|Start a new goal/ })).toBeNull();
+    expect(screen.queryByText(/Waiting for the lead/)).toBeNull();
+  });
+
+  it.each([["plan_failed", "Try again"], ["exhausted", "Start a new goal"]] as const)(
+    "restarts %s only by explicit request bound to the displayed goal",
+    async (state, label) => {
+      vi.spyOn(useWorkspace.getState(), "refreshThread").mockResolvedValue(undefined);
+      const failed = state === "exhausted" ? { ...goal, state } : { ...goal, state, plan: { ...goal.plan, steps: [] }, attempts: [] };
+      vi.mocked(channel.getThreadBots).mockResolvedValue({ ...snapshot, goal: failed });
+      const start = vi.spyOn(channel, "startCrewGoal").mockResolvedValue({
+        id: "retry", thread_id: thread.id, state: "admitted", error: null, started_at: "", ended_at: null,
+      });
+      const user = userEvent.setup();
+      render(<CrewGoalActivity projectId="p-app" requested={thread.id} />);
+      const restart = await screen.findByRole("button", { name: label });
+      expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
+      expect(start).not.toHaveBeenCalled();
+      vi.mocked(channel.getThreadBots).mockResolvedValue({ ...snapshot, goal: { ...goal, id: "replacement" } });
+      await user.click(restart);
+      expect(start).toHaveBeenCalledWith(thread.id, [
+        "Run as a Crew goal", "Objective: " + goal.plan.objective, "Acceptance: " + goal.plan.acceptance, "Delivery: pr",
+      ].join("\n"), goal.id);
+      expect(await screen.findByRole("button", { name: "Pause" })).toBeEnabled();
+    },
+  );
+
+  it("shows the service readiness error and refreshes without silently retrying", async () => {
+    vi.spyOn(useWorkspace.getState(), "refreshThread").mockResolvedValue(undefined);
+    vi.mocked(channel.getThreadBots).mockResolvedValue({ ...snapshot, goal: { ...goal, state: "exhausted" } });
+    const start = vi.spyOn(channel, "startCrewGoal").mockRejectedValue(new ApiFailure("thread_busy", "Finish the current turn.", 409));
+    const user = userEvent.setup();
+    render(<CrewGoalActivity projectId="p-app" requested={thread.id} />);
+    await user.click(await screen.findByRole("button", { name: "Start a new goal" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Finish the current turn.");
+    expect(channel.getThreadBots).toHaveBeenCalledTimes(2);
+    expect(start).toHaveBeenCalledOnce();
+  });
+
+  it.each(["planning", "plan_failed", "exhausted"])("keeps %s read-only remotely", async (state) => {
+    useConnection.setState({ remote: true });
+    vi.mocked(channel.getThreadBots).mockResolvedValue({ ...snapshot, goal: { ...goal, state } });
+    render(<CrewGoalActivity projectId="p-app" requested={thread.id} />);
+    await screen.findByText("Improve invoice exports");
+    expect(screen.queryByRole("button", { name: /Stop|Try again|Start a new goal/ })).toBeNull();
+  });
+
+  it("withholds goal evidence and controls from a mismatched live channel", async () => {
+    vi.mocked(channel.getThreadBots).mockResolvedValue({ ...snapshot, thread_id: "foreign" });
+    render(<CrewGoalActivity projectId="p-app" requested={thread.id} />);
+    expect(await screen.findByText("Couldn’t verify this goal’s thread.")).toBeVisible();
+    expect(screen.queryByText(goal.plan.objective)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
+  });
+
+  it("round-trips a selected thread and will not query a goal from another project", () => {
+    const route = { name: "crew", tab: "activity", repo: "p-app", goal: thread.id } as const;
+    expect(parseRoute(routeHref(route))).toEqual(route);
+    render(<CrewGoalActivity projectId="other" requested={thread.id} />);
+    expect(screen.getByRole("status")).toHaveTextContent("unavailable");
+    expect(channel.getThreadBots).not.toHaveBeenCalled();
+  });
+});

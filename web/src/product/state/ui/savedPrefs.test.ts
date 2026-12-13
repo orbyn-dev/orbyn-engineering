@@ -87,3 +87,13 @@ describe("savedPrefs crewNotificationTriggers", () => {
     expect(reloaded.getState().crewNotificationTriggers).toEqual(custom);
   });
 });
+
+it("cleans old browser recents in storage even after the preferences migration ran", () => {
+  localStorage.setItem("orbyn.prefs.migrated", "1");
+  putPrefs({ theme: "dark", recentUrls: [
+    "http://localhost:3010/output?session=test#secret", "http://localhost:3010/output",
+    "https://user:pass@example.com/private", "file:///private", null,
+  ] });
+  expect(savedPrefs().recentUrls).toEqual(["http://localhost:3010/output"]);
+  expect(JSON.parse(localStorage.getItem(PREFS_KEY)!)).toEqual({ theme: "dark", recentUrls: ["http://localhost:3010/output"] });
+});

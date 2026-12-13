@@ -227,6 +227,7 @@ const stepWatchFrame = (state, route = "#/threads/t-done", steps = []) => ({
 const watchInbox = "#/crew/inbox";
 const watchActivity = "#/crew/activity?project=p-app";
 const chooseWatch = click("button", "Watch this step", { exact: true });
+const reviewWatch = click("button", "Review fix with Crew", { exact: true });
 const chooseCsv = { do: "select", label: "Plan step", value: "verify" };
 
 export const FRAMES = {
@@ -239,7 +240,9 @@ export const FRAMES = {
   "crew-step-watch-paused": stepWatchFrame("paused"),
   "crew-step-watch-failed": stepWatchFrame("failed", watchInbox),
   "crew-step-watch-secondary": stepWatchFrame("secondary", watchInbox),
-  "crew-step-watch-handoff": stepWatchFrame("handoff", watchInbox, [click("button", "Review fix with Crew", { exact: true })]),
+  "crew-step-watch-blocked": stepWatchFrame("blocked", watchInbox, [reviewWatch]),
+  "crew-step-watch-assigned": stepWatchFrame("assigned", watchInbox, [reviewWatch]),
+  "crew-step-watch-handoff": stepWatchFrame("handoff", watchInbox, [reviewWatch]),
   "crew-step-watch-recovered": stepWatchFrame("recovered", watchActivity),
   "crew-step-watch-stale": stepWatchFrame("stale"),
   "crew-step-watch-limited": stepWatchFrame("limited"),
@@ -251,6 +254,13 @@ export const FRAMES = {
   "crew-step-watch-stopped": stepWatchFrame("stopped", watchActivity),
   "crew-step-watch-activity": stepWatchFrame("activity", watchActivity),
   "crew-step-watch-narrow": { ...stepWatchFrame("narrow", watchInbox), width: 320 },
+  "eng2-plan-receipt": {
+    ...invoiceActivity([
+      { do: "fill", label: "Search activity", value: "Plan revision" },
+      ...["Tab", "Tab", "Tab", "Enter"].map((key) => ({ do: "press", key })),
+    ]),
+    scenario: "invoice-receipt",
+  },
   "eng2-skill-loaded": invoiceActivity([
     { do: "fill", label: "Search activity", value: "invoice-export" },
     // From search, follow the selected radio and Clear filter to the receipt's native summary.
@@ -259,6 +269,9 @@ export const FRAMES = {
   "eng2-run-gate": { route: "#/threads/t-invoice-fixture", scenario: "crew-invoice",
     steps: [click("button", "Open gate", { exact: true })] },
   "eng2-activity": invoiceActivity(),
+  "eng2-activity-outcome": {
+    ...invoiceActivity([click("button", "Read · invoices.csv × 3", { exact: true })]), scenario: "invoice-outcome",
+  },
   "eng2-activity-failure": invoiceActivity([click("radio", "Failures", { exact: true })]),
   "eng2-session": sessionFrame([], "invoice-session"),
   "eng2-session-narrow": { ...sessionFrame(), width: 375, steps: [click("button", "Thread menu", { exact: true }), click("menuitem", "Session", { exact: true })] },
@@ -271,9 +284,37 @@ export const FRAMES = {
     { do: "fill", label: "Step 1", exact: true, value: "Check invoice dates" },
   ], "invoice-session"),
   "eng2-plan-active": sessionFrame(),
+  "eng2-plan-dependencies": sessionFrame([
+    click("button", "Revise plan", { exact: true }),
+    click("button", "Prerequisites for step 3", { exact: true }),
+    click("checkbox", "Resolve two failed date edits", { exact: true }),
+    { do: "hover", selector: ".sp-prerequisites .sp-note", text: "Waiting for Resolve two failed date edits" },
+  ]),
+  "eng2-plan-draft": sessionFrame([
+    click("button", "Revise plan", { exact: true }),
+    { do: "file", selector: 'input[aria-label="Local draft file"]', name: "session-plan-draft.json", sessionDraft: {
+      format: "orbyn-session-plan-draft", version: 1, projectId: "p-app", threadId: "t-done", revision: 1,
+      plan: { id: "plan-t-done-1", title: "Improve invoice exports", markdown: "Check invoice dates and verify the exported CSV.",
+        constraints: "Keep the current CSV column order.", steps: [
+          { id: "columns", title: "Check column order", completed: false },
+          { id: "dates", title: "Check invoice dates", completed: false },
+        ] },
+    } },
+  ]),
+  "eng2-plan-continue": sessionFrame([click("button", "Continue in new session…", { exact: true })]),
   "eng2-plan-revise": sessionFrame([click("button", "Revise plan", { exact: true })]),
   "eng2-plan-detach": sessionFrame([click("button", "Detach plan", { exact: true })]),
   "eng2-plan-compare": sessionFrame([click("button", "Compare revisions", { exact: true })]),
+  "eng2-step-search": { route: "#/threads/t-tools", scenario: "invoice-jump", steps: [
+    click("button", "Quick jump", { prefix: true }),
+    click("button", "Search plan steps", { exact: true }),
+    { do: "fill", label: "Search plan steps", value: "failed date", exact: true },
+    { do: "hover", role: "button", name: "Resolve two failed date edits", prefix: true },
+  ] },
+  "eng2-quick-jump": { route: "#/threads/t-tools", scenario: "invoice-jump", steps: [
+    click("button", "Quick jump", { prefix: true }),
+    { do: "fill", label: "Search", value: "invoice", exact: true },
+  ] },
   "eng2-project-overview": { route: "#/threads/t-done", scenario: "invoice-plan", steps: [
     { do: "contextmenu", selector: ".folder-toggle", text: "orbyn-engineering-app" },
     click("menuitem", "Project overview", { exact: true }),
@@ -292,6 +333,19 @@ export const FRAMES = {
   "layout-reading-wide": readingLayout(736),
   "layout-team-narrow": teamLayout(320),
   "layout-team-wide": teamLayout(1440),
+  ...Object.fromEntries([["narrow", 320], ["wide", 1440]].flatMap(([size, width]) =>
+    ["start", "stages", "timeline"].map((view) => [`crew-goal-${view}-${size}`, {
+      route: view === "start" ? "#/threads/t-tools" : "#/crew/activity?project=p-app&goal=t-done",
+      scenario: "crew-goals",
+      width,
+      steps: view === "start" ? [
+        { do: "fill", label: "Message Tool call states", value: "/" },
+        click("option", "crew-goal"),
+        { do: "fill", label: "Objective", value: "Improve invoice exports" },
+        { do: "fill", label: "Acceptance checks", value: "Pass CSV and date tests" },
+      ] : view === "timeline" ? [click("radio", "Timeline")] : [],
+    }]),
+  )),
   // Representative offline case from the cross-surface recovery matrix.
   "eng2-states": { route: "#/pulls", scenario: "pulls", steps: [{ do: "offline" }] },
   "eng2-pr-list": { route: "#/pulls", scenario: "pulls-resume", steps: [click("button", "View failed check", { exact: true })] },

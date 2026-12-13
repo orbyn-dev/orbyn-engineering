@@ -1,6 +1,7 @@
 // Front door: the only module other features import from panels.
 export { GitActionDialog, PublishDialog, useGitAvailable } from "./diff/GitActionDialog";
 export { RestoreFilesDialog } from "./diff/RestoreFilesDialog";
+export { useWorktreeEdits } from "./editor/worktreeEdits";
 export { PanelHost } from "./PanelHost";
 export { WithFilePanel } from "./FilePanel";
 export { TerminalBar, TerminalDrawerBody } from "./terminal/TerminalDrawerBody";
