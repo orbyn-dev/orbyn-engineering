@@ -77,6 +77,11 @@ const caps = (over: Partial<EngineStatus["capabilities"]> = {}): EngineStatus["c
   sandbox: true,
   managed: true,
   skill_delivery: ["native_plugin", "mcp_skill_server"],
+  background_tasks: true,
+  stop_task: true,
+  steer: true,
+  fork: true,
+  revert: true,
   ...over,
 });
 

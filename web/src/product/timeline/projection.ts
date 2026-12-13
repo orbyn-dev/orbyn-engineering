@@ -142,6 +142,8 @@ function patch<K extends ThreadItem["kind"]>(
 }
 
 function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null): void {
+  // Terminal runs are immutable: late or duplicate frames for a closed run_id cannot revive or mutate it.
+  if (wire.run_id && fold.runs[wire.run_id]?.endedAt != null) return;
   const event: AgUiEvent = wire.event;
   const base = { seq: wire.seq, ts: wire.ts, runId: wire.run_id };
   // Engines reuse ids between runs; each run keeps its own rows.

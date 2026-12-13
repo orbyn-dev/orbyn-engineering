@@ -29,9 +29,8 @@ fn status(id: &str, installed: bool, modes: &[PermissionMode]) -> EngineStatus {
             sandbox: false,
             managed: true,
             skill_delivery: Vec::new(),
-            goal_control: false,
-            decline_feedback: false,
             permission_modes: modes.to_vec(),
+            ..Default::default()
         },
         installed,
         path: None,

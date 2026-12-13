@@ -244,4 +244,140 @@ describe("followThread on the shared stream", () => {
     expect(subscribes).toBe(1);
     stop();
   });
+
+  it("sends last observed epoch on subscribe and resets cursor on epoch_mismatch resync", async () => {
+    const encoder = new TextEncoder();
+    const subscribeBodies: Array<Record<string, unknown>> = [];
+    let push: (frame: unknown) => void = () => undefined;
+    let streamCount = 0;
+    let closeStream: () => void = () => undefined;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string, init?: RequestInit) => {
+        if (input === "/api/stream") {
+          streamCount += 1;
+          const id = `st${streamCount}`;
+          const epoch = streamCount === 1 ? "epoch-a" : "epoch-b";
+          const body = new ReadableStream<Uint8Array>({
+            start(controller) {
+              push = (frame) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(frame)}\n\n`));
+              closeStream = () => controller.close();
+              init?.signal?.addEventListener("abort", () => controller.error(new DOMException("Aborted", "AbortError")));
+              push({ stream_id: id, version: 1, epoch });
+            },
+          });
+          return new Response(body, { status: 200 });
+        }
+        if (input.endsWith("/subscribe")) {
+          subscribeBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+          return new Response(null, { status: 204 });
+        }
+        if (input.endsWith("/unsubscribe")) return new Response(null, { status: 204 });
+        throw new Error(`unexpected ${input}`);
+      }),
+    );
+
+    let seq = 0;
+    let resyncs = 0;
+    const stop = followThread("t-epoch", {
+      onEvents: (events) => {
+        seq = Math.max(seq, ...events.map((e) => e.seq));
+      },
+      onStatus: () => undefined,
+      onResync: () => {
+        resyncs += 1;
+        seq = 0;
+      },
+      lastSeq: () => seq,
+    });
+
+    await vi.waitFor(() => expect(subscribeBodies).toHaveLength(1));
+    expect(subscribeBodies[0]).toEqual({ topic: "thread:t-epoch", last_seq: 0, epoch: "epoch-a" });
+
+    push({ topic: "thread:t-epoch", seq: 3, event: { seq: 3, thread_id: "t-epoch", run_id: "r1", ts: "", event: { type: "RAW" } } });
+    await vi.waitFor(() => expect(seq).toBe(3));
+
+    // Drop the first stream and reconnect to a daemon with a new epoch.
+    closeStream();
+    await vi.waitFor(() => expect(subscribeBodies).toHaveLength(2));
+    expect(subscribeBodies[1]).toEqual({ topic: "thread:t-epoch", last_seq: 3, epoch: "epoch-a" });
+
+    // Server signals epoch_mismatch -> client resets seq and resubscribes from 0 with epoch-b.
+    push({ topic: "thread:t-epoch", control: "resync", reason: "epoch_mismatch" });
+    await vi.waitFor(() => expect(subscribeBodies).toHaveLength(3));
+    expect(resyncs).toBe(1);
+    expect(subscribeBodies[2]).toEqual({ topic: "thread:t-epoch", last_seq: 0, epoch: "epoch-b" });
+    stop();
+  });
+
+  it("buffers live SSE deltas on reconnect until onReconnect finishes, then drains monotonically", async () => {
+    const encoder = new TextEncoder();
+    let push: (frame: unknown) => void = () => undefined;
+    let closeStream: () => void = () => undefined;
+    let streamCount = 0;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string, init?: RequestInit) => {
+        if (input === "/api/stream") {
+          streamCount += 1;
+          const id = `st-r-${streamCount}`;
+          const body = new ReadableStream<Uint8Array>({
+            start(controller) {
+              push = (frame) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(frame)}\n\n`));
+              closeStream = () => controller.close();
+              init?.signal?.addEventListener("abort", () => controller.error(new DOMException("Aborted", "AbortError")));
+              push({ stream_id: id, version: 1, epoch: "e1" });
+            },
+          });
+          return new Response(body, { status: 200 });
+        }
+        return new Response(null, { status: 204 });
+      }),
+    );
+
+    const received: number[] = [];
+    let heldSeq = 0;
+    let finishReconnect: (() => void) | null = null;
+    const statuses: StreamStatus[] = [];
+
+    const stop = followThread("t-reconcile", {
+      onEvents: (events) => {
+        for (const ev of events) {
+          received.push(ev.seq);
+          heldSeq = Math.max(heldSeq, ev.seq);
+        }
+      },
+      onStatus: (status) => statuses.push(status),
+      onReconnect: () =>
+        new Promise<void>((resolve) => {
+          finishReconnect = resolve;
+        }),
+      lastSeq: () => heldSeq,
+    });
+
+    // Initial connect is immediate and non-blocking.
+    await vi.waitFor(() => expect(statuses.at(-1)).toBe("live"));
+    push({ topic: "thread:t-reconcile", seq: 1, event: { seq: 1, thread_id: "t-reconcile", run_id: "r1", ts: "", event: { type: "RAW" } } });
+    await vi.waitFor(() => expect(received).toEqual([1]));
+
+    // Disconnect -> reconnect starts onReconnect gate.
+    closeStream();
+    await vi.waitFor(() => expect(statuses).toContain("reconnecting"));
+    await vi.waitFor(() => expect(finishReconnect).not.toBeNull());
+
+    // Live deltas arrive while reconciliation is still in flight -> must be buffered!
+    push({ topic: "thread:t-reconcile", seq: 2, event: { seq: 2, thread_id: "t-reconcile", run_id: "r1", ts: "", event: { type: "RAW" } } });
+    push({ topic: "thread:t-reconcile", seq: 3, event: { seq: 3, thread_id: "t-reconcile", run_id: "r1", ts: "", event: { type: "RAW" } } });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(received).toEqual([1]);
+
+    // Reconciliation completes -> buffered events drain monotonically (seq > reconciled).
+    heldSeq = 2; // Simulate reconciled state already covering seq 2.
+    finishReconnect!();
+    await vi.waitFor(() => expect(received).toEqual([1, 3]));
+    expect(statuses.at(-1)).toBe("live");
+    stop();
+  });
 });

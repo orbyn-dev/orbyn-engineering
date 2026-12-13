@@ -47,6 +47,26 @@ impl Core {
                 // The forge correction owner resumes deterministic work without a worker or provider timer.
                 continue;
             }
+            if task.state != "verifying"
+                && let Some(worker) = run.worker_thread_id.as_deref()
+                && self.recovery.uncertain_threads.contains(worker)
+            {
+                if self
+                    .store
+                    .thread(worker)
+                    .is_ok_and(|thread| thread.active_run.is_some())
+                {
+                    continue;
+                }
+                self.clear_stranded_queue(&task.id, worker);
+                tracing::warn!(
+                    task = %task.id,
+                    worker = %worker,
+                    "stopping crew task after restart: worker had uncertain in-flight tool effects"
+                );
+                self.stop_after_restart(&task.id, "uncertain_tool_effects");
+                continue;
+            }
             if let Ok(Some(brief)) = self.store.crew_brief(&task.id) {
                 // The app being off spends no minutes: count only up to the task's last recorded event.
                 let last = self
