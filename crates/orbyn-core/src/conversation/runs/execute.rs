@@ -325,11 +325,13 @@ impl RunManager {
             return Ok(());
         }
         if self.engines.park_warm(thread_id, entry) {
-            let engines = self.engines.clone();
+            let engines = std::sync::Arc::downgrade(&self.engines);
             let thread_id = thread_id.to_owned();
             tokio::spawn(async move {
                 tokio::time::sleep(WARM_IDLE).await;
-                engines.expire_warm(&thread_id, &id);
+                if let Some(engines) = engines.upgrade() {
+                    engines.expire_warm(&thread_id, &id);
+                }
             });
         }
         Ok(())
