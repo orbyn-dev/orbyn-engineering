@@ -90,3 +90,35 @@ pub struct SessionPlanContinuation {
     pub created_at: String,
 }
 }
+
+wire! {
+/// The query is sent only in a local POST body. A selection asks for one exact recheck.
+#[serde(deny_unknown_fields)]
+pub struct SessionPlanStepSearch {
+    pub query: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub selection: Option<SessionPlanStepMatch>,
+}
+}
+
+wire! {
+/// Only the matching step and the identifiers needed to reopen its revision.
+#[serde(deny_unknown_fields)]
+pub struct SessionPlanStepMatch {
+    pub thread_id: String,
+    pub plan_id: String,
+    pub revision: u32,
+    pub step_id: String,
+    pub title: String,
+    pub completed: bool,
+}
+}
+
+wire! {
+pub struct SessionPlanStepResults {
+    pub matches: Vec<SessionPlanStepMatch>,
+    /// More sessions or matching titles existed beyond the bounded scan.
+    pub partial: bool,
+}
+}

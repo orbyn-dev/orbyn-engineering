@@ -517,6 +517,7 @@
     ["POST","/api/projects/{id}/repos/{repo_id}/remove","person"],
     ["POST","/api/projects/{id}/repos/{repo_id}/setup-git","person"],
     ["POST","/api/projects/{id}/repos/{repo_id}/trust","person"],
+    ["POST","/api/projects/{id}/session-plans/search","local"],
     ["POST","/api/projects/{id}/trust","person"],
     ["POST","/api/projects/{id}/workflows/{run}/approve","person"],
     ["POST","/api/projects/{id}/worktrees/{worktree}/file-actions","person"],

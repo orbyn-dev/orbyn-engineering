@@ -1,5 +1,6 @@
 //! Immutable session plans. Each thread owns one revision sequence across detach and reattach.
 mod continuation;
+mod search;
 
 use std::collections::HashSet;
 

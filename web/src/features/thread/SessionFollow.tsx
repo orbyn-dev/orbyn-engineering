@@ -4,7 +4,8 @@ import type { DelegatedBotSummary } from "../../generated/DelegatedBotSummary";
 import type { SessionPlan } from "../../generated/SessionPlan";
 import { AWAKE, topics } from "../../lib/dataRefresh";
 import { useAsync } from "../../lib/useAsync";
-import { useConnectionKind } from "../../product/state/connection";
+import { eligiblePlanThread, usePlanStepTarget } from "../../product/state/planStep";
+import { useConnection, useConnectionKind } from "../../product/state/connection";
 import { useWorkspace } from "../../product/state/workspace";
 import { onSessionPlanChanged, readSessionPlan } from "./api";
 import { SessionPlanDialog } from "./SessionPlanDialog";
@@ -49,6 +50,14 @@ export function SessionFollowTitle({ thread, summary, narrow, bots }: {
   bots?: readonly DelegatedBotSummary[];
 }) {
   const [open, setOpen] = useState(false);
+  const target = usePlanStepTarget((state) => state?.thread_id === thread.id ? state : null);
+  const project = useWorkspace((state) => target && eligiblePlanThread(state, thread.id));
+  const offline = useConnectionKind();
+  const remote = useConnection((state) => state.remote);
+  const allowed = target && project === target.projectId && !offline && !remote;
+  useEffect(() => {
+    if (target && !allowed) usePlanStepTarget.setState(null, true);
+  }, [target, allowed]);
   return <>
     <div className="session-follow-title" data-follow={summary ? "true" : undefined}>
       <h1 tabIndex={-1} data-page-title title={thread.title}>{thread.title}</h1>
@@ -57,6 +66,8 @@ export function SessionFollowTitle({ thread, summary, narrow, bots }: {
         : <button className="session-follow" type="button" aria-haspopup="dialog" title={summary}
             aria-label={`Open Session · ${summary}`} onClick={() => setOpen(true)}>{summary}</button>)}
     </div>
-    {open && <SessionPlanDialog threadId={thread.id} bots={bots} onClose={() => setOpen(false)} />}
+    {allowed ? <SessionPlanDialog key={JSON.stringify(target)} threadId={thread.id} bots={bots} target={target}
+      onClose={() => usePlanStepTarget.setState(null, true)} />
+      : open && <SessionPlanDialog threadId={thread.id} bots={bots} onClose={() => setOpen(false)} />}
   </>;
 }

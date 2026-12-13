@@ -34,3 +34,9 @@
 .session-plan .sp-stack > *, .session-plan .sp-step > * { min-width: 0; max-width: 100%; }
 .session-plan :is(input, textarea, select) { box-sizing: border-box; }
 .session-plan .sp-source { max-height: 36vh; overflow-y: auto; }
+.session-plan .sp-step[data-dialog-focus]:focus {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-md);
+  scroll-margin-block: 12px;
+}

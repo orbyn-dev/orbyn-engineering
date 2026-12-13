@@ -923,6 +923,11 @@ export function createMockApi(options: MockOptions = {}) {
       }
     }
 
+    if (method === "POST" && seg[1] === "projects" && seg[3] === "session-plans" && seg[4] === "search" && seg.length === 5) {
+      const project = projects.find((entry) => entry.id === seg[2]);
+      if (!project?.trusted || project.scratch || project.library) return err(404, "not_found", "Project unavailable.");
+      return sessionPlans.search(threads, project.id, body);
+    }
     if (method === "GET" && seg[1] === "projects" && seg[3] === "session-plans" && seg.length === 4) {
       const project = projects.find((entry) => entry.id === seg[2]);
       return project ? { status: 200, body: sessionPlans.summaries(threads, project.id) } : err(404, "not_found", "Project not found.");

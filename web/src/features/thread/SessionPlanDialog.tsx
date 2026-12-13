@@ -5,6 +5,7 @@ import type { DelegatedBotSummary } from "../../generated/DelegatedBotSummary";
 import type { SessionPlan } from "../../generated/SessionPlan";
 import type { SessionPlanState } from "../../generated/SessionPlanState";
 import { toFailure, useAsync } from "../../lib/useAsync";
+import type { PlanStepTarget } from "../../product/state/planStep";
 import { Button } from "../../ui/controls";
 import { Dialog } from "../../ui/Dialog";
 import { readSessionPlan, updateSessionPlan } from "./api";
@@ -21,12 +22,13 @@ import "./sessionPlan.css";
 interface Props {
   threadId: string;
   proposal?: string;
+  target?: PlanStepTarget;
   bots?: readonly DelegatedBotSummary[];
   onClose(): void;
   onNavigate?(): void;
 }
 
-export function SessionPlanDialog({ threadId, proposal, bots, onClose, onNavigate }: Props) {
+export function SessionPlanDialog({ threadId, proposal, target, bots, onClose, onNavigate }: Props) {
   const read = useAsync(`session-plan:${threadId}`, (signal) => readSessionPlan(threadId, signal));
   if (read.status !== "ready") {
     return <Dialog title="Session plan" onClose={onClose}>
@@ -35,7 +37,13 @@ export function SessionPlanDialog({ threadId, proposal, bots, onClose, onNavigat
         : <p role="status">Reading session plan…</p>}
     </Dialog>;
   }
-  return <PlanView key={threadId} threadId={threadId} initial={read.data} onNavigate={onNavigate} bots={bots} proposal={proposal} onClose={onClose} />;
+  if (target && (target.thread_id !== threadId || target.plan_id !== read.data.plan?.id ||
+      target.revision !== read.data.revision || !read.data.plan.steps.some((step) => step.id === target.step_id))) {
+    return <Dialog title="Session plan" onClose={onClose}>
+      <p role="alert">This step changed or is no longer available. Search again.</p>
+    </Dialog>;
+  }
+  return <PlanView target={target} key={threadId} threadId={threadId} initial={read.data} onNavigate={onNavigate} bots={bots} proposal={proposal} onClose={onClose} />;
 }
 
 function blankPlan(proposal = ""): SessionPlan {
@@ -44,7 +52,7 @@ function blankPlan(proposal = ""): SessionPlan {
 
 type View = "fork" | "summary" | "edit" | "detach" | "history" | "conflict";
 
-function PlanView({ threadId, initial, proposal, bots, onClose, onNavigate = onClose }: Props & { initial: SessionPlanState }) {
+function PlanView({ threadId, initial, target, proposal, bots, onClose, onNavigate = onClose }: Props & { initial: SessionPlanState }) {
   const canWrite = canSendPersonKey();
   const [current, setCurrent] = useState(initial);
   const [view, setView] = useState<View>(canWrite && proposal && !initial.plan ? "edit" : "summary");
@@ -120,7 +128,7 @@ function PlanView({ threadId, initial, proposal, bots, onClose, onNavigate = onC
     {view === "summary" && <>
       {plan ? <>
         <strong>{plan.title}</strong>
-        {plan.steps.length > 0 && <Checklist plan={plan} />}
+        {plan.steps.length > 0 && <Checklist plan={plan} focusId={target?.revision === current.revision ? target.step_id : undefined} />}
         <details><summary>Read plan</summary>
           <div className="sp-source">{plan.markdown}</div>
           {plan.constraints && <div className="sp-source"><strong>Constraints</strong><br />{plan.constraints}</div>}
@@ -158,17 +166,19 @@ function PlanView({ threadId, initial, proposal, bots, onClose, onNavigate = onC
   </Dialog>;
 }
 
-function Checklist({ plan }: { plan: SessionPlan }) {
+function Checklist({ plan, focusId }: { plan: SessionPlan; focusId?: string }) {
   const next = plan.steps.find((step) => !step.completed);
   const complete = plan.steps.filter((step) => step.completed).length;
   return <>
     <div className="sp-line"><strong>Active plan</strong><span>{complete} of {plan.steps.length} complete</span></div>
     <progress className="sp-progress" aria-label="Completed steps" value={complete} max={plan.steps.length} />
     {next && <p className="sp-note">Next step · {next.title}</p>}
-    <details open={plan.steps.length <= 6}><summary>Checklist</summary>
+    <details open={!!focusId || plan.steps.length <= 6}><summary>Checklist</summary>
     {plan.steps.map((step) => {
       const Icon = step.completed ? Check : Circle;
-      return <div key={step.id} className="sp-step"><Icon size={14} aria-label={step.completed ? "Complete" : "Open"} /><span>{step.title}</span></div>;
+      const focus = step.id === focusId;
+      return <div key={step.id} className="sp-step" data-dialog-focus={focus || undefined} tabIndex={focus ? -1 : undefined}>
+        <Icon size={14} aria-label={step.completed ? "Complete" : "Open"} /><span>{step.title}</span></div>;
     })}
     </details>
   </>;

@@ -17,3 +17,9 @@ export const projectSessionPlans = (projectId: string, signal: AbortSignal) =>
 export { api } from "../../api/client";
 export { pullsApi } from "../../api/pulls";
 export { inDesktopApp, readShellStatus } from "../../api/shell";
+
+/** Local search stays in the request body. A selection is always checked against the current revision. */
+export const searchPlanSteps = (id: string, body: import("../../generated/SessionPlanStepSearch").SessionPlanStepSearch, signal: AbortSignal) =>
+  request<import("../../generated/SessionPlanStepResults").SessionPlanStepResults>(
+    "POST", `/api/projects/${encodeURIComponent(id)}/session-plans/search`, body, signal, { share: true, fresh: true },
+  );

@@ -243,6 +243,12 @@ export const FRAMES = {
   "eng2-plan-revise": sessionFrame([click("button", "Revise plan", { exact: true })]),
   "eng2-plan-detach": sessionFrame([click("button", "Detach plan", { exact: true })]),
   "eng2-plan-compare": sessionFrame([click("button", "Compare revisions", { exact: true })]),
+  "eng2-step-search": { route: "#/threads/t-tools", scenario: "invoice-jump", steps: [
+    click("button", "Quick jump", { prefix: true }),
+    click("button", "Search plan steps", { exact: true }),
+    { do: "fill", label: "Search plan steps", value: "failed date", exact: true },
+    { do: "hover", role: "button", name: "Resolve two failed date edits", prefix: true },
+  ] },
   "eng2-quick-jump": { route: "#/threads/t-tools", scenario: "invoice-jump", steps: [
     click("button", "Quick jump", { prefix: true }),
     { do: "fill", label: "Search", value: "invoice", exact: true },

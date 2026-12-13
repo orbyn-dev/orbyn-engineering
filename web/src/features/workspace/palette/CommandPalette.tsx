@@ -4,8 +4,8 @@ import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type Re
 import { api, pullsApi } from "../api";
 import { compactAge } from "../../../lib/format";
 import { toFailure, useAsync } from "../../../lib/useAsync";
-import { useConnection } from "../../../product/state/connection";
-import { navigate, parseRoute, SETTINGS_SECTIONS, type Route } from "../../../product/state/route";
+import { useConnection, useConnectionKind } from "../../../product/state/connection";
+import { navigate, parseRoute, SETTINGS_SECTIONS, useRoute, type Route } from "../../../product/state/route";
 import { useUi, type PaletteStart } from "../../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
 import { reopenWelcome, useWelcomeProgress } from "../../../product/state/welcomeSteps";
@@ -15,6 +15,8 @@ import { usePickedRepo, useThreadRepos, TrustOffer } from "../../repos";
 import { Button } from "../../../ui/controls";
 import { AddProjectPalette } from "./AddProjectPalette";
 import { loadFrecency, rankEntries, recordUse, saveFrecency } from "./paletteRanking";
+import { eligiblePlanThread } from "../../../product/state/planStep";
+import { PlanStepSearch } from "./PlanStepSearch";
 import { usePlanSearch } from "./usePlanSearch";
 import "./quickJump.css";
 
@@ -34,6 +36,7 @@ interface Entry {
     | "add-project"
     | "new-in"
     | "project-overview"
+    | "search-steps"
     | { overview: string }
     | "toggle-theme"
     | "restart-session"
@@ -187,6 +190,12 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
   const pickingProject = picker !== null;
   const projects = useVisibleProjects();
   const [query, setQuery] = useState("");
+  const route = useRoute();
+  const connection = useConnectionKind();
+  const remote = useConnection((state) => state.remote);
+  const projectId = useWorkspace((state) => route.name === "thread" ? eligiblePlanThread(state, route.id) : null);
+  const canSearch = !!projectId && !connection && !remote;
+  const [stepSource, setStepSource] = useState<{ id: string; project: string } | null>(null);
   const [active, setActive] = useState(0);
 
   useLayoutEffect(() => {
@@ -232,6 +241,7 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
       { key: "new", group: "Actions", label: "New thread", icon: <SquarePen size={16} aria-hidden />, route: { name: "new", projectId: null } },
       { key: "new-in", group: "Actions", label: "New thread in...", icon: <SquarePen size={16} aria-hidden />, route: "new-in" },
       ...(projects?.length ? [{ key: "project-overview", group: "Actions", label: "Project overview", icon: <LayoutDashboard size={16} aria-hidden />, route: "project-overview" as const }] : []),
+      ...(canSearch ? [{ key: "search-steps", group: "Actions", label: "Search plan steps", icon: <ListChecks size={16} aria-hidden />, route: "search-steps" as const }] : []),
       { key: "welcome", group: "Actions", label: "Welcome", icon: <Sparkles size={16} aria-hidden />, route: { name: "welcome" } as Route },
       { key: "welcome-steps", group: "Actions", label: "Welcome steps", icon: <Sparkles size={16} aria-hidden />, route: "welcome-steps" },
       { key: "add", group: "Actions", label: "Add project", icon: <FolderPlus size={16} aria-hidden />, route: "add-project" },
@@ -365,7 +375,7 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
         }));
     const matching = needle ? [...all, ...inPulls].filter(found) : all;
     return [...rankEntries(matching, query, book, Date.now()).slice(0, 50), ...inMessages];
-  }, [threads, query, picker, pickingProject, projects, allProjects, fileFound, start, messages, accountOn, crewPreview, pulls, book, plans.rows]);
+  }, [threads, query, picker, pickingProject, projects, allProjects, fileFound, start, messages, accountOn, crewPreview, pulls, book, plans.rows, canSearch]);
 
   useLayoutEffect(() => {
     ref.current?.querySelector<HTMLElement>("#palette-list button[data-active]")?.scrollIntoView?.({ block: "nearest" });
@@ -378,6 +388,14 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
       const next = recordUse(book, entry.key, Date.now());
       setBook(next);
       saveFrecency(next);
+    }
+    if (entry.route === "search-steps") {
+      if (canSearch && route.name === "thread" && projectId) {
+        setStepSource({ id: route.id, project: projectId });
+        setQuery("");
+        setActive(0);
+      }
+      return;
     }
     if (entry.route === "add-project") {
       setAdding(true);
@@ -455,13 +473,17 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
       aria-label="Command palette"
       onCancel={(event) => {
         event.preventDefault();
-        onClose();
+        if (stepSource) setStepSource(null);
+        else onClose();
       }}
       onClick={(event) => {
         if (event.target === ref.current) onClose();
       }}
     >
-      {adding ? (
+      {stepSource ? (
+        <PlanStepSearch source={stepSource} onBack={() => setStepSource(null)} onClose={onClose}
+          available={canSearch && route.name === "thread" && route.id === stepSource.id && projectId === stepSource.project} />
+      ) : adding ? (
         <AddProjectPalette
           initialView={start === "add-project-url" ? "clone" : start === "add-project-new" ? "new" : "folders"}
           onClose={onClose}

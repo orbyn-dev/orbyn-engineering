@@ -4,6 +4,8 @@ import type { CrewTaskFromBriefDone } from "../src/generated/CrewTaskFromBriefDo
 import type { SessionPlanContinuation } from "../src/generated/SessionPlanContinuation.ts";
 import type { ContinueSessionPlan } from "../src/generated/ContinueSessionPlan.ts";
 import type { Thread } from "../src/api/types.ts";
+import type { SessionPlanStepSearch } from "../src/generated/SessionPlanStepSearch.ts";
+import type { SessionPlanStepMatch } from "../src/generated/SessionPlanStepMatch.ts";
 import type { SessionPlanSummary } from "../src/generated/SessionPlanSummary.ts";
 import type { SessionPlanState } from "../src/generated/SessionPlanState.ts";
 import type { UpdateSessionPlan } from "../src/generated/UpdateSessionPlan.ts";
@@ -71,6 +73,30 @@ export function createSessionPlansMock() {
       return (tasks.get(key(thread.project_id, thread.id)) ?? []).map((row) => ({
         ...row, stale: row.plan_id !== current?.plan?.id || row.revision !== current?.revision,
       }));
+    },
+    search(threads: Thread[], projectId: string, body: unknown) {
+      const request = body as Partial<SessionPlanStepSearch> | null;
+      const query = typeof request?.query === "string" ? request.query.trim() : "";
+      if ([...query].length < 2 || [...query].length > 100) return invalid;
+      const selected = request?.selection;
+      const candidates = threads.filter((thread) => thread.project_id === projectId && (!selected || thread.id === selected.thread_id))
+        .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+      const matches: SessionPlanStepMatch[] = [];
+      for (const thread of candidates.slice(0, 64)) {
+        if (thread.scratch || thread.project_removed || thread.lifecycle?.archived_at || thread.lifecycle?.parent_thread_id ||
+            thread.lifecycle?.relation === "subagent") continue;
+        const state = histories.get(thread.id)?.[0];
+        if (!state?.plan) continue;
+        for (const step of state.plan.steps) {
+          if (!step.title.toLowerCase().includes(query.toLowerCase())) continue;
+          const match = { thread_id: thread.id, plan_id: state.plan.id, revision: state.revision,
+            step_id: step.id, title: step.title, completed: step.completed };
+          if (selected && (Object.keys(match) as (keyof SessionPlanStepMatch)[]).some((key) => selected[key] !== match[key])) continue;
+          if (matches.length === 20) return { status: 200, body: { matches, partial: true } };
+          matches.push(match);
+        }
+      }
+      return { status: 200, body: { matches, partial: candidates.length > 64 } };
     },
     summaries(threads: Thread[], projectId: string): SessionPlanSummary[] {
       return threads.flatMap((thread) => {

@@ -736,6 +736,16 @@ their original transport, and worker threads do not implicitly inherit a
 parent's private plan. Detachment affects future dispatches. It cannot erase
 information already delivered to an engine or stop a running process.
 
+**Quick Jump step search.**
+
+`POST /api/projects/{id}/session-plans/search` is a local read. `SessionPlanStepSearch` carries the query in the JSON body so private text stays out of URLs and route timing labels. Errors omit the supplied value. Successful responses set `Cache-Control: no-store`. This read skips the activity and checkout invalidation reserved for writes.
+
+The store checks project trust and scope in the same SQLite snapshot as the search. A trimmed query of 2–100 Unicode characters matches a literal lowercase substring of step titles. The recent-session index supplies up to 64 project sessions, newest update first, with a single additional ID to detect truncation. Archived, removed, scratch, child, Crew worker and background sessions cannot match. Ineligible sessions and sessions with no plan still consume a scan slot. Only the latest attached revision contributes up to 100 steps. A detached latest revision hides earlier attachments.
+
+`SessionPlanStepResults` returns at most 20 matches in session and checklist order. Each carries the thread, plan and step IDs, revision, step title and completion flag. The endpoint returns no plan document, constraints or transcript. `partial` is true when more sessions were outside the scan or a 21st match existed. An empty partial result cannot establish that no match exists.
+
+Before navigation, repeat the request with the original query and exact match as `selection`. The service reads just that thread, even if it left the recent list. It requires the same project, current plan, revision, step ID, title, completion flag and query match. A stale selection returns an empty list. The client must still verify its active project and identity before opening, and verify the loaded revision before highlighting a step.
+
 **Linked plan continuations.**
 
 A person chooses **Continue in new session** for an attached plan. The checkpoint includes its accepted document, constraints, step IDs and completion flags. Completed steps are carried progress. They provide no new verification or Gate evidence. A portable **Fork plan** instead begins with open steps and creates no service-side link.
