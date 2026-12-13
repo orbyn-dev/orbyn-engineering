@@ -729,6 +729,28 @@ write returns 409 so the editor can keep its draft and compare changes.
 `GET /api/threads/{id}/session-plan/history` reads revisions newest first.
 Attaching a plan never starts a run, grants permissions or writes a project file.
 
+**Step prerequisites.** An attached plan holds up to 100 steps. Each step has
+a unique ID of 1–64 characters. Its optional `depends_on` array names up to
+99 distinct other step IDs in the same plan. Display order has no effect on
+dependencies. The service rejects missing targets, self-references, cycles
+and completed steps with any open prerequisite. Reopening a prerequisite
+requires reopening the affected completed steps in the same revision.
+A rejected revision leaves history intact. Revision conflicts take precedence
+over prerequisite validation.
+
+Older plans without `depends_on` start with no prerequisites. On a retained
+step ID, an omitted or null field preserves existing prerequisites. Send
+`[]` to clear them explicitly. A linked continuation carries the existing
+step IDs and edges into its new plan. No database migration is required.
+
+The Solo adapter resolves dependencies before masking step IDs. For plans
+with dependencies it sends a separate row for every step in checklist order.
+Each row lists one-based prerequisite positions. The matrix represents all
+4,950 possible edges in an acyclic 100-step plan in at most 20 KiB of JSON.
+This avoids repeating sensitive IDs or confusing identical masked labels.
+An invalid or oversized matrix stops dispatch. No prerequisites or required
+constraints are truncated.
+
 An ordinary Solo turn reads the saved revision at dispatch, independently of
 the rolling transcript. The engine receives masked reference material alongside
 the current request. The stored message stays as typed. Slash commands keep
@@ -785,7 +807,9 @@ Only active root project sessions qualify. Scratch, archived, Crew worker, remov
 `POST /api/crew/tasks` accepts an optional `plan_step` with source thread, plan
 ID, revision and step ID. Saving a plan alone never dispatches a worker.
 The service verifies an unfinished step in the same trusted project and binds
-its identifiers when inserting the task. Only one non-final task may hold a
+its identifiers when inserting the task. It checks that all prerequisites
+are complete at preview, task insertion and dispatch claim. Prerequisite
+titles, IDs and the rest of the graph stay private. Only one non-final task may hold a
 given step of that plan. Sibling steps can be assigned independently. Existing
 Crew grants, answer-key checks, routing, leases and cancellation still apply.
 

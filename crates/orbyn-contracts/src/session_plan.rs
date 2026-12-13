@@ -25,6 +25,10 @@ pub struct SessionPlanStep {
     pub id: String,
     pub title: String,
     pub completed: bool,
+    /// IDs of steps in this plan that must be complete before this step can start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub depends_on: Option<Vec<String>>,
 }
 }
 

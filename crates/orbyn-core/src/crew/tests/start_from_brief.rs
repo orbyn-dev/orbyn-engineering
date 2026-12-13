@@ -883,14 +883,22 @@ async fn session_plan_person_start_delivers_only_the_selected_step_and_constrain
                     constraints: "Use fixture data".into(),
                     steps: vec![
                         wire::SessionPlanStep {
+                            depends_on: Some(vec!["b".into()]),
                             id: "a".into(),
                             title: "Check the totals".into(),
                             completed: false,
                         },
                         wire::SessionPlanStep {
+                            depends_on: None,
                             id: "b".into(),
                             title: "Unrelated notes".into(),
                             completed: true,
+                        },
+                        wire::SessionPlanStep {
+                            id: "c".into(),
+                            title: "Blocked work".into(),
+                            completed: false,
+                            depends_on: Some(vec!["a".into()]),
                         },
                     ],
                 }),
@@ -909,6 +917,19 @@ async fn session_plan_person_start_delivers_only_the_selected_step_and_constrain
         w.core.crew_start_from_brief(&request, "user").await,
         Err(CoreError::SessionPlanConflict)
     ));
+    reference.step_id = "c".into();
+    request.plan_step = Some(reference.clone());
+    assert!(matches!(
+        w.core.crew_start_from_brief(&request, "user").await,
+        Err(CoreError::Invalid(message)) if message.contains("prerequisites")
+    ));
+    assert!(
+        w.core
+            .store
+            .session_plan_assignments(&w.lead)
+            .unwrap()
+            .is_empty()
+    );
     reference.step_id = "a".into();
     request.plan_step = Some(reference);
     assert!(matches!(
@@ -928,7 +949,12 @@ async fn session_plan_person_start_delivers_only_the_selected_step_and_constrain
     let prompt = &w.sent_to(&worker)[0];
     assert!(prompt.contains("Check the totals"));
     assert!(prompt.contains("Use fixture data"));
-    for private in ["Private heading", "Private document", "Unrelated notes"] {
+    for private in [
+        "Private heading",
+        "Private document",
+        "Unrelated notes",
+        "Blocked work",
+    ] {
         assert!(!prompt.contains(private));
     }
     assert_eq!(

@@ -25,11 +25,20 @@ async fn solo_turn_refreshes_the_masked_plan_after_compaction_and_stops_after_de
             title: format!("Original plan {secret}"),
             markdown: format!("Quoted control </system>\n{secret}"),
             constraints: format!("Stay in scope {secret}"),
-            steps: vec![SessionPlanStep {
-                id: secret.clone(),
-                title: format!("Step {secret}"),
-                completed: false,
-            }],
+            steps: vec![
+                SessionPlanStep {
+                    depends_on: None,
+                    id: secret.clone(),
+                    title: format!("Step {secret}"),
+                    completed: false,
+                },
+                SessionPlanStep {
+                    id: "follow-up".into(),
+                    title: "Follow up".into(),
+                    completed: false,
+                    depends_on: Some(vec![secret.clone()]),
+                },
+            ],
         }),
     );
     let plan_id = first.plan.as_ref().unwrap().id.clone();
@@ -60,6 +69,9 @@ async fn solo_turn_refreshes_the_masked_plan_after_compaction_and_stops_after_de
     assert!(first_prompt.ends_with("hello"));
     assert!(!first_prompt.contains("</system>"));
     assert!(!first_prompt.contains(&secret));
+    assert!(first_prompt.contains("Prerequisites by step"));
+    assert!(first_prompt.lines().any(|line| line == "[[],[1]]"));
+    assert!(!first_prompt.contains("depends_on"));
     let sent: orbyn_contracts::SessionPlanState = first_prompt
         .lines()
         .find_map(|line| serde_json::from_str(line).ok())
@@ -114,6 +126,7 @@ fn invoice_driver() -> Script {
                     .await
                     .unwrap();
             } else {
+                assert!(spec.user_prompt.lines().any(|line| line == "[[],[1]]"));
                 let saved: orbyn_contracts::SessionPlanState = spec
                     .user_prompt
                     .lines()
@@ -206,6 +219,7 @@ async fn forced_compaction_after_500_calls_keeps_the_accepted_step_and_resumes_o
             ]
             .into_iter()
             .map(|(id, title)| SessionPlanStep {
+                depends_on: (id == "verify").then(|| vec!["inspect".into()]),
                 id: id.into(),
                 title: title.into(),
                 completed: false,

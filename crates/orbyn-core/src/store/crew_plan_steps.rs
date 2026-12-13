@@ -17,11 +17,23 @@ fn selected(conn: &Connection, project: &str, reference: &CrewPlanStepRef) -> Re
         .plan
         .filter(|p| p.id == reference.plan_id && state.revision == reference.revision)
         .ok_or(CoreError::SessionPlanConflict)?;
-    let step = plan
+    // Preview, task insertion and the one-shot dispatch claim all use this gate.
+    // The worker receives no prerequisite titles, IDs or source document.
+    let dependencies = super::session_plan_prerequisites(&plan)?;
+    let (index, step) = plan
         .steps
         .iter()
-        .find(|s| s.id == reference.step_id && !s.completed)
+        .enumerate()
+        .find(|(_, step)| step.id == reference.step_id && !step.completed)
         .ok_or(CoreError::SessionPlanConflict)?;
+    if dependencies[index]
+        .iter()
+        .any(|&ordinal| !plan.steps[ordinal - 1].completed)
+    {
+        return Err(CoreError::Invalid(
+            "Complete the prerequisites before assigning this step.".into(),
+        ));
+    }
     Ok(json!({"step":step.title,"constraints":plan.constraints}))
 }
 
@@ -264,6 +276,7 @@ mod tests {
                         constraints: "Read only".into(),
                         steps: ["first", "second"]
                             .map(|id| SessionPlanStep {
+                                depends_on: None,
                                 id: id.into(),
                                 title: format!("Check {id}"),
                                 completed: false,
