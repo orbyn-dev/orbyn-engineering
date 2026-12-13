@@ -157,6 +157,8 @@ export interface SubagentActivity {
   id: string;
   /** Parent tool call id linking this activity to a tool row, when reported. */
   parentToolCallId?: string | null;
+  /** Child agent thread id when the engine reports one. */
+  agentThreadId?: string | null;
   tool: string | null;
   status: string | null;
   agentPath: string | null;
