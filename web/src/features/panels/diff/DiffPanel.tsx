@@ -370,6 +370,10 @@ function DiffContent({ threadId, bookmark, version, threadRepos, choice }: DiffP
   const loading = diff.status === "loading";
   const failed = diff.status === "error";
   const untrusted = failed && toFailure(diff.error).code === "folder_untrusted";
+  // The browser may still owe us a scroll event when the tab closes. Flush before
+  // listener teardown, only on unmount so a file/layout update cannot save replacement DOM.
+  const flushPosition = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => () => { flushPosition.current?.(); }, []);
   useLayoutEffect(() => {
     if (!bookmark || !threadRepos.settled || loading || failed) return;
     const patch = root.current?.querySelector<HTMLElement>(".x2main");
@@ -390,9 +394,11 @@ function DiffContent({ threadId, bookmark, version, threadRepos, choice }: DiffP
       };
     };
     remember();
+    flushPosition.current = remember;
     patch.addEventListener("scroll", remember);
     list.addEventListener("scroll", remember);
     return () => {
+      flushPosition.current = null;
       patch.removeEventListener("scroll", remember);
       list.removeEventListener("scroll", remember);
     };

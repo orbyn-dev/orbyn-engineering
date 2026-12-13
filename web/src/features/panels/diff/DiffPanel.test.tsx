@@ -92,12 +92,18 @@ it("panel-workflow-changes: restores the selected file and scroll position after
   const patch = screen.getByRole("group", { name: "Patch" }).closest<HTMLElement>(".x2main")!;
   patch.scrollTop = 275;
   fireEvent.scroll(patch);
+  expect(bookmark.current?.top).toBe(275);
+  // Switch before the browser dispatches the next frame's scroll events.
+  patch.scrollTop = 515;
+  const list = view.container.querySelector<HTMLElement>(".fl2")!;
+  list.scrollTop = 38;
   view.unmount();
 
   render(<DiffPanel threadId="t" bookmark={bookmark} />);
   const restored = await screen.findByRole("group", { name: "Patch" });
   expect(restored).toHaveTextContent("new test");
-  expect(restored.closest(".x2main")?.scrollTop).toBe(275);
+  expect(restored.closest(".x2main")?.scrollTop).toBe(515);
+  expect(document.querySelector(".fl2")?.scrollTop).toBe(38);
 });
 
 it("the arrow keys move between rows of the file list", async () => {
