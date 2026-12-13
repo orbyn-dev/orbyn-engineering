@@ -192,6 +192,15 @@ const readingEvents = [
     { type: "RUN_FINISHED", threadId: "t-done", runId, outcome: { type: "success" } },
   ].map((event) => ({ thread_id: "t-done", run_id: runId, ts: fixtureTime, event }));
 }).map((row, i) => ({ ...row, seq: i + 1 }));
+const teamLayout = (width) => ({
+  route: "#/threads/t-done",
+  scenario: "crew",
+  width,
+  steps: [
+    { do: "fill", label: "Message Explain how the event log resumes", value: "Keep the invoice date range inclusive." },
+    { do: "readHistory" },
+  ],
+});
 const readingLayout = (width) => ({
   route: "#/threads/t-done",
   width,
@@ -211,6 +220,8 @@ export const FRAMES = {
   "layout-queue-wide": queueLayout(736),
   "layout-reading-narrow": readingLayout(320),
   "layout-reading-wide": readingLayout(736),
+  "layout-team-narrow": teamLayout(320),
+  "layout-team-wide": teamLayout(1440),
   // Representative offline case from the cross-surface recovery matrix.
   "eng2-states": { route: "#/pulls", scenario: "pulls", steps: [{ do: "offline" }] },
   "eng2-pr-list": { route: "#/pulls", scenario: "pulls-resume", steps: [click("button", "View failed check", { exact: true })] },

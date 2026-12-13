@@ -119,6 +119,19 @@ describe("the catalog", () => {
     },
   );
 
+  it.each([["narrow", 320], ["wide", 1440]] as const)(
+    "keeps the Team setup prompt above an unsent draft in the %s window",
+    (size, width) => {
+      expect(catalog[`layout-team-${size}`]).toMatchObject({
+        route: "#/threads/t-done", scenario: "crew", width,
+        steps: [
+          { do: "fill", label: "Message Explain how the event log resumes", value: "Keep the invoice date range inclusive." },
+          { do: "readHistory" },
+        ],
+      });
+    },
+  );
+
   it("only uses mock scenarios that exist", () => {
     const api = readFileSync(join(web, "mock/api.ts"), "utf8");
     for (const [id, frame] of Object.entries(catalog)) {
