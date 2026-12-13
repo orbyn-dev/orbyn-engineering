@@ -1,5 +1,5 @@
 import { usePullChecks, withCurrentChecks } from "./usePullChecks";
-import { allows, canRequestChanges, hostLink, hostName, PullHost, scopedHost } from "./pullHost";
+import { allows, canRequestChanges, hostLink, hostName, PullHost, reviewHead, scopedHost } from "./pullHost";
 import { ProviderNotice } from "./ProviderNotice";
 import { Ellipsis, EllipsisVertical, ExternalLink, GitMerge, MessageSquare, Pencil, X } from "lucide-react";
 import "../pulls.css";
@@ -23,7 +23,7 @@ import { usePullReview } from "./usePullReview";
 import { PullCode } from "./PullCode";
 import { PullConversation } from "./PullConversation";
 import { PullGuide } from "./PullGuide";
-import { repoPart, useFileReader, usePullRepo, usePullRepoName, withRepoMergeHint } from "./pullRepo";
+import { repoPart, useFileList, useFileReader, usePullRepo, usePullRepoName, withRepoMergeHint } from "./pullRepo";
 import { pullsApi, pullsIn } from "../api";
 import { checkConnectionNow, useConnectionKind } from "../../../product/state/connection";
 import { numberLabel } from "../../../product/pulls/labels";
@@ -71,7 +71,7 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
   const detail = useAsync(`pull:${projectId}${repoPart(repoId)}:${number}`, (signal, how) => api.detail(projectId, number, signal, how.background ? undefined : { priority: "foreground" }, how.force), { keep: true, refreshOn: changed });
   const page = layout === "page";
   const head = detail.data?.head_sha ?? detail.data?.pull.updated_at ?? "";
-  const fileList = useAsync(`pull-files:${projectId}${repoPart(repoId)}:${number}:${page}:${head}`, useFileReader(projectId, number, head), { enabled: page && !!detail.data, fresh: true, refreshOn: changed });
+  const fileList = useFileList(`pull-files:${projectId}${repoPart(repoId)}:${number}:${page}:${head}`, useFileReader(projectId, number, head, reviewHead(detail.data)), { enabled: page && !!detail.data, fresh: true, refreshOn: changed });
   const scoped = scopedHost(detail.data);
   const checkList = usePullChecks(projectId, number, !!detail.data && (page || scoped), detail.reloadNow, scoped ? detail.data?.head_sha ?? "" : undefined);
   const revision = detail.data?.pull.updated_at ?? null;
@@ -241,7 +241,7 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
     ) : tab === "timeline" ? (
       <Timeline projectId={projectId} number={number} />
     ) : (
-      <PullCode review={review} projectId={projectId} number={number} headBranch={pull.head} head={head} expected={files} onReviewed={detail.reload} />
+      <PullCode review={review} projectId={projectId} number={number} headBranch={pull.head} head={head} expected={files} onReviewed={detail.reload} onStale={detail.reloadNow} />
     );
   const dialogs = (
     <>
@@ -485,7 +485,7 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
               {tab === "guide" ? (
                 <PullGuide projectId={projectId} number={number} headSha={current.head_sha} />
               ) : tab === "code" ? (
-                <PullCode review={review} projectId={projectId} number={number} headBranch={pull.head} head={head} expected={files} shared={fileList} onReviewed={detail.reload} />
+                <PullCode review={review} projectId={projectId} number={number} headBranch={pull.head} head={head} expected={files} shared={fileList} onReviewed={detail.reload} onStale={detail.reloadNow} />
               ) : tab === "timeline" ? (
                 <>
                   <PullConversation review={review} projectId={projectId} number={number} />
@@ -511,7 +511,7 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
               {page && !repoId ? <ProofFromCrewCard taskId={runTask} runResolved={runResolved} currentHead={current.head_sha} onOpenRun={() => setTab("run")} /> : null}
               {requested !== null ? <RequestedChangesEntry note={requested} /> : null}
               <ChangeBreakdownCard projectId={projectId} number={number} />
-              {scoped && fileList.error ? <ProviderNotice section="Files" error={fileList.error} retry={fileList.reload} /> : <FilesCard files={fileList.data ?? []} additions={additions === null ? null : Number(additions)} deletions={deletions === null ? null : Number(deletions)} />}
+              {scoped && fileList.error ? <ProviderNotice section="Files" error={fileList.error} retry={fileList.error.code === "pull_head_changed" ? detail.reloadNow : fileList.reloadNow} /> : <FilesCard files={fileList.data ?? []} additions={additions === null ? null : Number(additions)} deletions={deletions === null ? null : Number(deletions)} />}
             </div>
             <div className="pull-side">{sideColumn()}</div>
           </div>

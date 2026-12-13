@@ -1,6 +1,6 @@
 import { useSubmissionState, type ReviewRevision } from "./reviewRevision";
 import { ProviderNotice } from "./ProviderNotice";
-import { allows, canRequestChanges, matchedReviewHead, PullHost, reviewHead } from "./pullHost";
+import { allows, canRequestChanges, matchedReviewHead, PullHost, reviewHead, scopedHost } from "./pullHost";
 import { FileDiff, MessageSquarePlus, Search, SquarePen, X } from "lucide-react";
 import { useContext, useRef, useState } from "react";
 import type { PullFile, ReviewLineComment } from "../../../api/types";
@@ -14,7 +14,7 @@ import { Button, IconButton } from "../../../ui/controls";
 import { Segmented } from "../../../ui/Segmented";
 import { ErrorState, Loading } from "../../../product/ui/states";
 import { pullsApi, pullsIn } from "../api";
-import { repoPart, useFileReader, usePullRepo } from "./pullRepo";
+import { repoPart, useFileList, useFileReader, usePullRepo } from "./pullRepo";
 
 interface PatchLine {
   text: string;
@@ -75,7 +75,7 @@ function FileRow({
   /** Tooltip explaining why Open the file is disabled, when it cannot open. */
   openDisabledReason?: string;
   onOpen(): void;
-  onViewed(viewed: boolean): void;
+  onViewed?(viewed: boolean): void;
   onDraft(comment: ReviewLineComment | { path: string; line: number; body: null }): void;
 }) {
   const [writing, setWriting] = useState<{ line: number; text: string } | null>(null);
@@ -158,7 +158,7 @@ function FileRow({
         >
           <SquarePen size={14} aria-hidden />
         </IconButton>
-        {readOnly ? null : (
+        {readOnly || !onViewed ? null : (
           <label className="pull-viewed" onClick={(event) => event.stopPropagation()}>
             <input type="checkbox" aria-label={`Viewed ${file.path}`} checked={file.viewed} onChange={(event) => onViewed(event.target.checked)} />
             Viewed
@@ -231,6 +231,7 @@ export function PullCode({
   expected,
   shared,
   onReviewed,
+  onStale,
 }: {
   projectId: string;
   number: number;
@@ -240,7 +241,8 @@ export function PullCode({
   head?: string;
   expected?: number | null;
   /** The page already reads the changed files; the tab shows that read, not its own. */
-  shared?: ReturnType<typeof useAsync<PullFile[]>>;
+  shared?: ReturnType<typeof useAsync<PullFile[]>> | ReturnType<typeof useFileList>;
+  onStale?(): void;
   onReviewed(): void;
 }) {
   const [revision, setRevision] = useState("");
@@ -255,8 +257,8 @@ export function PullCode({
   const [uncertain, setUncertain] = state.incomplete;
   const stale = !!draftHead && draftHead !== currentHead;
   const revisions = useAsync(`pull-revisions:${projectId}${repoPart(repoId)}:${number}`, (signal) => api.revisions(projectId, number, signal), { refreshOn: changed });
-  const readFiles = useFileReader(projectId, number, head);
-  const own = useAsync(`pull-files:${projectId}${repoPart(repoId)}:${number}:${revision || head || ""}`, (signal, how) =>
+  const readFiles = useFileReader(projectId, number, head, currentHead);
+  const own = useFileList(`pull-files:${projectId}${repoPart(repoId)}:${number}:${revision ? "commit:" + revision : currentHead || head || ""}`, (signal, how) =>
     revision ? api.commitFiles(projectId, revision, signal) : shared ? Promise.resolve([]) : readFiles(signal, how),
     { refreshOn: revision ? undefined : changed, fresh: !revision },
   );
@@ -283,8 +285,10 @@ export function PullCode({
     : project?.trusted === false;
   if (files.status === "loading") return <Loading label="Loading files" rows={4} />;
   if (files.status === "error") {
-    return <ErrorState compact title="Couldn't load the files" failure={files.error} onRetry={files.reloadNow} />;
+    return <ErrorState compact title="Couldn't load the files" failure={files.error} onRetry={files.error.code === "pull_head_changed" && onStale ? onStale : files.reloadNow} />;
   }
+  const scoped = scopedHost(detail);
+  const canMark = !scoped || (!!currentHead && files.data.every((file) => !!file.viewed_scope));
   const viewed = files.data.filter((file) => file.viewed).length;
   const query = find.trim().toLowerCase();
   const shown = query ? files.data.filter((file) => file.path.toLowerCase().includes(query)) : files.data;
@@ -301,12 +305,16 @@ export function PullCode({
   const names = files.data.map((file) => file.path);
   const sentence = names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
   const mark = (file: PullFile, next: boolean) => {
-    api.setViewed(projectId, number, [file.path], next).then(
+    if (scoped && (!currentHead || !file.viewed_scope)) return;
+    const write = scoped && currentHead && file.viewed_scope
+      ? api.setViewed(projectId, number, [file.path], next, undefined, { expected_head: currentHead, viewed_scope: file.viewed_scope })
+      : api.setViewed(projectId, number, [file.path], next);
+    write.then(
       () => files.reload(),
       (failure: unknown) => {
-        // The service keeps a mark the forge did not save, and its message says so; read the
-        // files back so the box shows the mark that is kept instead of snapping back.
-        pushToast(`Couldn't mark that. ${toFailure(failure).message}`);
+        const problem = toFailure(failure);
+        pushToast(`Couldn't mark that. ${problem.message}`);
+        if (problem.code === "pull_head_changed") onStale?.();
         void files.reload();
       },
     );
@@ -404,12 +412,12 @@ export function PullCode({
           </p>
         ) : (
           <p className="pull-filter-count" role="status">
-            {query ? `${shown.length} of ${files.data.length} files` : partial ? `${files.data.length} files loaded` : `${viewed} of ${files.data.length} files viewed`}
-            {!partial && files.data.length > 0 ? <progress aria-label="Review progress" value={viewed} max={files.data.length} /> : null}
+            {query ? `${shown.length} of ${files.data.length} files` : partial || !canMark ? `${files.data.length} files loaded` : `${viewed} of ${files.data.length} files viewed`}
+            {canMark && !partial && files.data.length > 0 ? <progress aria-label="Review progress" value={viewed} max={files.data.length} /> : null}
           </p>
         )}
       </div>
-      {!revision ? (
+      {!revision && (canMark || partial || !files.data.length) ? (
         <div className="pull-resume">
           {partial ? (
             <>
@@ -456,7 +464,7 @@ export function PullCode({
             readOnly={revision !== "" || !canReview || stale || uncertain || busy}
             openDisabledReason={openDisabledReason}
             onOpen={() => void openFile(file.path)}
-            onViewed={(next) => mark(file, next)}
+            onViewed={canMark ? (next) => mark(file, next) : undefined}
             onDraft={(comment) => {
               const rest = drafts.filter((draft) => !(draft.path === comment.path && draft.line === comment.line));
               const next = comment.body === null ? rest : [...rest, comment as ReviewLineComment];

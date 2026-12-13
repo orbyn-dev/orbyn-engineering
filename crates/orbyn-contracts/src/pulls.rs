@@ -294,12 +294,16 @@ pub struct PullFile {
     pub patch: Option<String>,
     /// Marked viewed. On a GitHub pull request this is GitHub's own `viewerViewedState` for the
     /// file; on a forge without viewed files, or while GitHub cannot be asked, it is this
-    /// service's mark, kept per project.
+    /// service's mark. Azure and gt Forgejo marks belong to a verified viewer and revision.
     pub viewed: bool,
     /// The mark is GitHub's own. False when this service keeps the mark itself: on a forge with no
     /// viewed files, while GitHub's state cannot be read, or when GitHub did not save a mark the
     /// person made here (the mark is then still shown, never dropped).
     pub viewed_synced: bool,
+    /// Opaque viewer and revision identity. Echo it unchanged when marking this file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub viewed_scope: Option<String>,
 }
 }
 
@@ -471,6 +475,14 @@ wire! {
 pub struct SetFilesViewed {
     pub paths: Vec<String>,
     pub viewed: bool,
+    /// Displayed PR head. Required for Azure and gt Forgejo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub expected_head: Option<String>,
+    /// Echo the scope returned by the files read for Azure and gt Forgejo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub viewed_scope: Option<String>,
 }
 }
 
@@ -632,6 +644,35 @@ wire! {
 pub struct AskedAboutStop {
     pub thread: Thread,
     pub draft: String,
+}
+}
+
+wire! {
+/// An explicit repository check. Read access never implies write permission.
+pub struct RepositoryForgeAccess {
+    pub forge: String,
+    /// HTTPS instance or organization URL, without Git credentials.
+    pub host: String,
+    pub repository: String,
+    /// The verified repository viewer, when available.
+    pub account: Option<String>,
+    pub readable: bool,
+    pub problem: Option<String>,
+    /// `auto` or `forgejo`.
+    pub mapping: String,
+    pub can_map: bool,
+    /// Opaque identity of the checked origin. Send back unchanged when mapping.
+    pub origin_id: String,
+}
+}
+
+wire! {
+#[serde(deny_unknown_fields)]
+pub struct SetRepositoryForge {
+    /// `auto` removes the local override. `forgejo` pins this origin to Forgejo.
+    /// A matching gt account is required to access this origin. The mapping can be saved before sign-in.
+    pub mapping: String,
+    pub origin_id: String,
 }
 }
 

@@ -243,6 +243,11 @@ and the `candidates` read are built (R15 PR5), and the list's `sort` orders the 
   and the core validates every write field and checks the scope. Tests: `a_create_resolves_label_ids_and_answers_the_new_issue`,
   `a_comment_sends_the_body_and_answers_the_stored_comment`, `a_reaction_is_added_once_taken_back_once_and_answered_with_counts`,
   `a_refused_write_keeps_the_contract_error_and_never_its_raw_body`.
+- **Reactions.** Before writing to a comment, Orbyn looks for its numeric ID in the selected issue’s
+  `GET .../issues/{number}/comments` response, before applying the 50-comment display limit. An absent ID
+  returns `404 not_found` without reading or writing that comment’s reactions. Forgejo 17.0.3 returns JSON
+  `null` for an empty reaction list. The reaction lookup accepts this and `[]` as empty. A failed request,
+  invalid JSON or a reaction missing its content or user login stops the write.
 - **Credentials and host.** The token is read from the keychain for each source (`tracker:forgejo`) and sent only as
   the `Authorization: token <token>` header to the connection's own host, which must be `https://` (re-checked when
   the reader is built, and the HTTP client itself refuses plain `http`). No proxy, no referer, 10 second timeout, an
@@ -284,10 +289,9 @@ and the `candidates` read are built (R15 PR5), and the list's `sort` orders the 
   start-thread, draft and find already work through list and detail. `find` parses only
   `https://github.com/.../issues/<n>` links: a pasted Forgejo link is not parsed as one and goes to the tracker as
   search text. A bare number is looked up as the issue `number` in every connected scope.
-- **Not verified.** No real Forgejo (or Codeberg) was contacted. The reader is tested against a local fake server;
-  the field names, `X-Total-Count`, the `Link` header, `sort=recentupdate`, the comments endpoint returning every
-  comment, and the `assigned_by` filter are UNVERIFIED: they are from the API as understood, and a version or a
-  proxy may differ.
+- **Verification.** A local Forgejo 17.0.3 instance exercised issue creation, detail and commenting through
+  `orbynd`, and exposed the empty reaction list response. Codeberg, custom pagination limits, sorting and
+  assignee filtering still need live checks.
 
 ## Azure DevOps as built
 
@@ -952,8 +956,8 @@ user's `gh`, the others through their keychain token); a tracker that needs a ke
   cannot take the person's own reaction back; and a reaction on a comment is supported by the service, but its answer
   carries no comment counts, so comment reactions are not drawn.
   `web/src/api/personKey.ts` lists all three routes, so the key goes with them.
-- **Not verified.** No real GitHub, GitLab, Forgejo, Azure DevOps or Linear issue was created, commented on or
-  reacted to; every writer is tested against its own local fake server, and the REST/GraphQL shapes (field names,
+- **Verification.** See “Forgejo as built” for live coverage. Every writer also has local fake-server tests.
+  The REST/GraphQL shapes (field names,
   GitLab's award names and its delete-by-id, Forgejo's reaction `content` words and delete body, Azure DevOps' JSON
   Patch create (a create path is `/workitems/$<type>`), work item types, the comment reaction path and six reaction
   names, Linear's mutations, label/team
@@ -961,7 +965,7 @@ user's `gh`, the others through their keychain token); a tracker that needs a ke
   tracker allows: GitHub's mutations are, GitLab and Forgejo look the reader's own reaction up first, Azure DevOps'
   PUT/DELETE are and an absent removal is treated as done, and Linear's add is sent as-is (its documented behaviour is
   a success for a duplicate) with a removal that writes only when it finds the reader's own reaction. The older-`gh`
-  shape is scripted too, not observed on a real old `gh`. No real `orbynd` service run exercises these routes.
+  shape is scripted too, not observed on a real old `gh`.
 
 ### As built (R15 PR2)
 
@@ -1126,9 +1130,6 @@ this row they were list, read, link, unlink and thread list; now `orbyn_issue_cr
 
 Found in the post-merge review of the create, comment, react, template and binding work; each is a later change.
 
-- Forgejo comment reactions are scoped to the repository, not the issue: a comment id from another issue of the same
-  repository is accepted while the answer describes issue `key`. GitHub and Linear check that the comment belongs to the
-  issue; Forgejo should read the comment first and require its `issue_url` to end in `/issues/{key}`.
 - GitLab template keys that contain a space (file names such as "Bug Report") are skipped by the plain-segment check
   and silently missing from the list; the key should be percent-encoded as one path segment instead.
 - A project binding is not removed when the project is removed softly (`removed_at`), so the row comes back if the

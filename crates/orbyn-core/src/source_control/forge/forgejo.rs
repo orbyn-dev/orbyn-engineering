@@ -18,7 +18,7 @@ use std::path::Path;
 pub(super) use actions::{job_log, rerun_job};
 pub(super) use reads::{
     conversation, fetch_pull, list_pulls, pull_checks, pull_detail, pull_files, pull_revisions,
-    revision_files, timeline,
+    revision_files, scoped_files, timeline,
 };
 pub(super) use review::{
     add_comment, edit_comment, label_candidates, react, reply_to_thread, reviewer_candidates,
@@ -39,7 +39,7 @@ fn too_large() -> CoreError {
     )
 }
 
-fn origin(remote: &str) -> Result<(String, String)> {
+pub(super) fn origin(remote: &str) -> Result<(String, String)> {
     let invalid = || CoreError::Invalid("Use an unambiguous HTTPS or SSH Forgejo origin.".into());
     if remote.contains(['\\', '?', '#', '%'])
         || remote.chars().any(char::is_whitespace)
@@ -179,6 +179,10 @@ impl<'a> Repository<'a> {
         })
     }
 
+    pub(super) fn base(&self) -> &str {
+        &self.base
+    }
+
     pub(super) fn repo(&self) -> &str {
         &self.repo
     }
@@ -312,10 +316,14 @@ impl<'a> Repository<'a> {
 
 pub(super) async fn has_active_login(cwd: &Path) -> Result<bool> {
     let remote = git(cwd, &["remote", "get-url", "origin"]).await?;
-    if origin(&text(&remote)).is_err() {
+    active_login_at(cwd, &text(&remote)).await
+}
+
+pub(super) async fn active_login_at(cwd: &Path, remote: &str) -> Result<bool> {
+    if origin(remote).is_err() {
         return Ok(false);
     }
-    match Repository::open(cwd).await {
+    match Repository::from_url(cwd, remote).await {
         Ok(_) => Ok(true),
         Err(CoreError::Unsupported(_)) => Ok(false),
         Err(err) => Err(err),

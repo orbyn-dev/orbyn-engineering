@@ -1042,6 +1042,20 @@ active `gt` login can identify a custom Forgejo instance by its HTTPS base URL,
 including the port and installation path. Other unknown hosts default to GitHub
 Enterprise. Bitbucket operations remain unsupported. CLI arguments bypass the shell.
 
+Settings can check the selected trusted repository separately from CLI sign-in.
+Azure checks its organization, project and repository through the extension. A
+viewer may be unknown even after a successful read. Forgejo verifies the active
+`gt` account, exact instance URL and repository. Neither result promises write
+access. A disabled provider receives no probe during this check.
+
+For an otherwise unknown host, the person may pin Forgejo to that origin even
+before signing in. The override is stored in local Git config under
+`orbyn.forgejo-<sha256 of the effective origin>`. Worktrees share it. A different
+origin does not inherit it. Only the exact local key is read, excluding includes
+and global config. Clearing the pin restores automatic detection. A mapped host
+cannot fall back to `tea`, GitHub Enterprise or the GitHub-only paths in Crew.
+The service audits the choice and clears cached PR reads.
+
 Azure and Forgejo pull request details include `forge` and `capabilities`. Callers
 can use these fields to show the available actions. Both API adapters read changed
 files, commits, discussions and checks and support reviews, reviewer and label
@@ -1185,7 +1199,7 @@ threads are the project's threads that linked it. A watch route names the reposi
 `?repo_id=`, absent meaning the thread's primary repository, and a watch pass reads each
 watch in its own repository's worktree.
 `GET .../pulls/:number/breakdown` counts its changed files by change kind from the
-same rows `/files` serves, so it adds no forge read. A merge settles the thread when
+same rows `/files` serves. For Azure and Forgejo through `gt`, both reads fetch a fresh comparison. A merge settles the thread when
 `on_merge` is set and the thread has not opted out. A watch wakes its thread, through the queue, when a
 check fails, all checks pass, the branch starts to conflict, or someone else comments
 or reviews; the viewer's own comments are not news. It ends at a merge or close, after
@@ -1201,6 +1215,17 @@ forge read. A mark GitHub refuses is kept by this service and the route answers
 with `viewed_synced` false, so it is never lost and never mistaken for GitHub's. When GitHub's
 state cannot be read, the service's kept marks stand in as before, and a forge with no viewed
 files of its own keeps them, with `viewed_synced` false.
+
+On Azure DevOps and Forgejo through `gt`, local marks belong to a verified provider
+account and comparison. The service hashes the project, local repository, instance,
+remote repository, PR number, viewer ID, source and target refs and commits, plus
+the iteration and merge base on Azure. This versioned digest is the repository key
+in `pull_files_viewed`. The service ignores older, unscoped marks on these providers.
+Azure verifies the creator GUID of a PR returned for `--creator me`. Forgejo verifies
+the numeric ID from `/user` against the selected login. Without that proof, such as
+an Azure viewer with no authored PR, files remain readable without marks or a
+`viewed_scope`. A write re-reads the comparison and account, checks every requested
+path and compares the echoed scope with the new digest before changing local state.
 
 The web queue never reads files per row. It expands failed checks on demand, and only
 shows Ready to merge when checks pass, approval is present and the forge reports
@@ -4868,6 +4893,8 @@ every method, path and which routes need a credential.
 | `GET, POST /api/threads/:id/branches`, `POST .../branches/switch` | List, create and switch |
 | `POST /api/threads/:id/vcs/refresh-status` | `VcsStatus`: branch or detached HEAD, HEAD, tracking ref, ahead/behind and working-tree change counts, read from Git now; `400` outside Git, `403 folder_untrusted` |
 | `POST /api/threads/:id/vcs/refs`, `POST .../vcs/refs/switch` | `CreateBranch` creates a branch at an optional start without switching (`201`); `SwitchBranch` switches (`204`); `400` invalid name or outside Git, `409 thread_busy`/`git_failed` |
+| `GET /api/projects/:id/forge-access` | Person-only, uncached `RepositoryForgeAccess` for the trusted repository selected by optional `repo_id`. Returns the sanitized origin and read status. |
+| `PUT /api/projects/:id/forge-access` | Person-only `SetRepositoryForge` with the checked `origin_id` and `mapping` (`forgejo` or `auto`). Returns the updated access check. A stale origin returns `409 settings_conflict`. |
 | `GET /api/forges?rescan=true` | `ForgeStatus[]`; the last answer for a minute, then read again in the background; `rescan` asks the CLIs now |
 | `GET /api/clones`, `POST /api/clones` | `CloneJob[]`; start a background clone (`202`), with an optional `path` |
 | `POST /api/clones/:id/cancel`, `/retry` | Stop a running clone; run a failed or cancelled one again |
@@ -4884,12 +4911,12 @@ every method, path and which routes need a credential.
 | `GET /api/projects/:id/pulls/reviewers`, `/labels` | `PullCandidate[]` |
 | `POST /api/projects/:id/workflows/:run/approve` | Let a fork's waiting workflow run; GitHub only |
 | `GET, PATCH /api/projects/:id/pulls/:number` | `PullRequestDetail`; `UpdatePull` for title, body, base, draft, maintainer edits |
-| `GET .../pulls/:number/checks`, `/timeline`, `/files` | Azure and Forgejo checks accept `expected_head` to pin the displayed SHA. A mismatch returns `409 pull_head_changed` even for empty results. `PullCheck[]`, `PullTimelineEvent[]`, `PullFile[]` with viewed marks: GitHub's own `viewerViewedState` on GitHub, this service's marks elsewhere, and `viewed_synced` saying which |
+| `GET .../pulls/:number/checks`, `/timeline`, `/files` | Azure and Forgejo through `gt` accept `expected_head` on checks and files to pin the displayed SHA. A mismatch returns `409 pull_head_changed` even for empty results. `PullCheck[]`, `PullTimelineEvent[]`, `PullFile[]` with viewed marks: GitHub's own `viewerViewedState` on GitHub, this service's marks elsewhere, and `viewed_synced` saying which |
 | `GET .../pulls/:number/breakdown`, `/linked-threads` | `PullChangeBreakdown`: counts by change kind and lines over the same files rows; `Thread[]` linked to the pull request, from the service's own links |
 | `GET, POST .../pulls/:number/comments` | `PullConversation`; `AddPullComment` with optional `path`, `line`, `reply_to`. Azure and Forgejo require `expected_head` for inline comments |
 | `PATCH .../comments/:comment`, `POST .../comments/:comment/react` | `EditPullComment`; `ReactPullComment` |
 | `POST .../pulls/:number/threads/:thread/resolve` | `ResolvePullThread` |
-| `POST .../pulls/:number/viewed` (`Person`) | `SetFilesViewed` (`204`); on GitHub the mark runs its own mutation as the person, and a mark GitHub refuses is kept here with `502 viewed_unsynced` |
+| `POST .../pulls/:number/viewed` (`Person`) | `SetFilesViewed` (`204`). Azure and Forgejo through `gt` require `expected_head` and the returned `viewed_scope`. Missing or stale proof returns `409 pull_head_changed`. On GitHub the mark runs its own mutation as the person, and a mark GitHub refuses is kept here with `502 viewed_unsynced` |
 | `POST .../pulls/:number/review` | `SubmitReview` includes line comments. Project and thread forms send the displayed SHA as `expected_head`. Azure and Forgejo require it. Legacy GitHub and GitLab callers may omit it. A mismatch returns `409 pull_head_changed`. GitHub binds reviews to `commit_id`, so a race can still leave a review on an older commit. GitLab pins approvals by SHA and inline discussions by diff refs. GitLab notes have only a preflight read. GitLab submits each inline discussion separately and posts a nonblank approval note before the vote. Azure writes comments and votes separately. If a later write fails after a confirmed post, both return `409 review_incomplete`. Refresh and reconcile the discussion and review status. Check for existing comments before resubmitting. Never retry automatically. |
 | `POST .../pulls/:number/reviewers`, `/labels` | `SetPullPeople` |
 | `POST .../pulls/:number/merge` | `MergePull`: method, `auto`, `delete_branch`, `subject`, `body`, `strip_credits`, `expected_head`. A head that moved is `409 pull_head_changed`. Azure and Forgejo via `gt` send the reviewed SHA in the merge request, disable policy bypass or force merge, and read back the result. GitHub and GitLab merges also use server-side head guards except for GitLab rebase. Guarded Forgejo merges cannot fall back to legacy `tea`. A GitLab rebase relies on a preflight read, leaving a race before the operation |
@@ -4897,6 +4924,7 @@ every method, path and which routes need a credential.
 | `GET, POST .../pulls/:number/stack` | `PullStack`; `StackAction` to `PullBulkResult[]` |
 | `POST .../pulls/:number/checkout` | `CheckoutPull` to `PullCheckout`, in place or in `<repo>-wt/pr-<n>` |
 | `POST .../pulls/:number/work` | `WorkOnPull`: a new thread on that worktree, linked |
+| `POST /api/projects/:id/repos/:repo_id/publish` | Person-only linked repository publication. Requires an independent trusted Git checkout in a trusted project, an explicit Azure or Forgejo `PublishLinkedRepository`, a committed branch and no origin. The displayed `expected_branch` must match the branch pinned before remote creation. Returns the updated `RepoRow` after the pinned push. No primary fallback. |
 | `POST /api/projects/:id/publish` | `PublishProject`: create the remote and push via Git. Azure requires `host_url` and `project`, Forgejo requires `host_url` and `owner` |
 | `POST /api/runs/:id/cancel` | Cancel |
 | `POST /api/threads/:id/force-stop` | `ForcedStop`: end the run now; `run_id` is empty when nothing was running |

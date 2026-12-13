@@ -4,7 +4,7 @@
 //! below, never parsed for instructions, and an error is always the service's own sentence, never the tracker's
 //! reply.
 //!
-//! UNVERIFIED against a live Forgejo. The field names, `X-Total-Count`, the `Link` header, `sort=recentupdate`,
+//! Forgejo 17.0.3 returns JSON null for an empty reaction list. Pagination headers, `sort=recentupdate`,
 //! the comments endpoint (Forgejo 17's API reference lists no page or limit for it, so the answer holds every
 //! comment) and the `assigned_by` filter come from the API as understood; a version or an instance behind a proxy
 //! may differ.
@@ -433,6 +433,16 @@ impl Forgejo {
             .collect()
     }
 
+    async fn issue_comments(&self, issue_path: &str) -> Result<Vec<Value>> {
+        let got = self
+            .fetch(&format!("{issue_path}/comments"), &[], "issue")
+            .await?;
+        match parse(&got.body)? {
+            Value::Array(rows) => Ok(rows),
+            _ => Err(unreadable()),
+        }
+    }
+
     /// Every reaction row the tracker reports for one reactions path, up to two pages of 50: both the counts and the
     /// reader's own-reaction lookup are read from those pages.
     /// The rows and whether they are the whole list: a full last page may have more behind it.
@@ -446,9 +456,22 @@ impl Forgejo {
                     "issue",
                 )
                 .await?;
-            let value = parse(&got.body)?;
-            let page_rows = value.as_array().ok_or_else(unreadable)?.clone();
-            let full = page_rows.len() >= 50;
+            let page_rows = match parse(&got.body)? {
+                // Forgejo 17 serializes an empty reaction list as null, including after a delete.
+                Value::Null => Vec::new(),
+                Value::Array(rows) => rows,
+                _ => return Err(unreadable()),
+            };
+            if page_rows.iter().any(|row| {
+                ["/content", "/user/login"].iter().any(|field| {
+                    row.pointer(field)
+                        .and_then(Value::as_str)
+                        .is_none_or(|s| s.trim().is_empty())
+                })
+            }) {
+                return Err(unreadable());
+            }
+            let full = page_rows.len() >= PAGE_LIMIT;
             rows.extend(page_rows);
             if !full {
                 return Ok((rows, true));
@@ -1102,17 +1125,12 @@ fn reaction_counts(rows: &[Value]) -> Option<Vec<IssueReactionCount>> {
 
 /// A Forgejo comment id: a 64-bit numeric id, up to 19 digits, because that number is what its reaction path
 /// takes.
-fn comment_id_ok(comment: &str) -> Result<()> {
-    if comment.is_empty()
-        || comment.len() > 19
-        || !comment.chars().all(|c| c.is_ascii_digit())
-        || comment.parse::<u64>().is_err()
-    {
-        return Err(CoreError::Invalid(
-            "That comment id is not a Forgejo comment.".into(),
-        ));
+fn comment_id(comment: &str) -> Result<u64> {
+    let invalid = || CoreError::Invalid("That comment id is not a Forgejo comment.".into());
+    if comment.len() > 19 || !comment.bytes().all(|c| c.is_ascii_digit()) {
+        return Err(invalid());
     }
-    Ok(())
+    comment.parse::<u64>().map_err(|_| invalid())
 }
 
 #[async_trait]
@@ -1196,12 +1214,20 @@ impl IssueSource for Forgejo {
     ) -> Result<IssueDetail> {
         let (owner, repo) = repository(scope)?;
         key_ok(key)?;
-        if let Some(comment) = comment {
-            comment_id_ok(comment)?;
-        }
         let subject = match comment {
             Some(comment) => {
-                format!("/api/v1/repos/{owner}/{repo}/issues/comments/{comment}/reactions")
+                let id = comment_id(comment)?;
+                // Comment reaction URLs omit the issue. Check membership before using that URL.
+                let rows = self
+                    .issue_comments(&format!("/api/v1/repos/{owner}/{repo}/issues/{key}"))
+                    .await?;
+                if !rows
+                    .iter()
+                    .any(|row| row.get("id").and_then(Value::as_u64) == Some(id))
+                {
+                    return Err(CoreError::NotFound("issue".into()));
+                }
+                format!("/api/v1/repos/{owner}/{repo}/issues/comments/{id}/reactions")
             }
             None => format!("/api/v1/repos/{owner}/{repo}/issues/{key}/reactions"),
         };
@@ -1398,16 +1424,12 @@ impl IssueSource for Forgejo {
         let value = parse(&issue.body)?;
         let summary = summary(&self.host, scope, &value)
             .ok_or_else(|| CoreError::NotFound("issue".into()))?;
-        let comments = self
-            .fetch(&format!("{issue_path}/comments"), &[], "issue")
-            .await?;
-        let parsed = parse(&comments.body)?;
-        let rows = parsed.as_array().ok_or_else(unreadable)?;
+        let rows = self.issue_comments(&issue_path).await?;
         let activity = self.timeline(&issue_path).await;
         Ok(IssueDetail {
             summary,
             body: cut(&text(&value, "body"), MAX_BODY_BYTES).to_owned(),
-            comments: comments_from(rows),
+            comments: comments_from(&rows),
             linked_pull_requests: Vec::new(),
             linked_threads: Vec::new(),
             activity,

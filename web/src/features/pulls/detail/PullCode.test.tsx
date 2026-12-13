@@ -629,3 +629,50 @@ it.each(["gitlab", ""])("locks a partial GitLab inline review against replay wit
     { path: "auth/login.ts", line: 1, body: "Needs a guard." },
   ], undefined, "seen");
 });
+
+describe.each(["azure", "forgejo"] as const)("%s file marks", (forge) => {
+  const page = (head: string, onStale = vi.fn()) => (
+    <PullHost.Provider value={{ forge, capabilities: ["review"], head_sha: head } as PullRequestDetail}>
+      <PullCode projectId="p" number={7} onReviewed={vi.fn()} onStale={onStale} />
+    </PullHost.Provider>
+  );
+
+  it("uses the displayed commit and opaque viewer scope and clears progress on a push", async () => {
+    vi.mocked(pullsApi.files)
+      .mockResolvedValueOnce([file({ viewed_scope: "opaque" })])
+      .mockResolvedValueOnce([file({ viewed_scope: "opaque", viewed: true })])
+      .mockResolvedValue([file({ viewed_scope: "new" })]);
+    const view = render(page("first"));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Viewed auth/login.ts" }));
+    expect(pullsApi.files).toHaveBeenCalledWith("p", 7, expect.anything(), undefined, true, "first");
+    expect(pullsApi.setViewed).toHaveBeenCalledWith("p", 7, ["auth/login.ts"], true, undefined,
+      { expected_head: "first", viewed_scope: "opaque" });
+    expect(await screen.findByText("All files viewed")).toBeVisible();
+    expect(pullsApi.files).toHaveBeenLastCalledWith("p", 7, expect.anything(), undefined, false, "first");
+    view.rerender(page("second"));
+    expect(screen.queryByText("All files viewed")).toBeNull();
+    expect(await screen.findByRole("checkbox", { name: "Viewed auth/login.ts" })).not.toBeChecked();
+    expect(pullsApi.files).toHaveBeenLastCalledWith("p", 7, expect.anything(), undefined, true, "second");
+  });
+
+  it("keeps inline review available without offering unverified progress", async () => {
+    vi.mocked(pullsApi.files).mockResolvedValue([file()]);
+    render(page("first"));
+    expect(await screen.findByRole("button", { name: "Comment on line 1 of auth/login.ts" })).toBeEnabled();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(screen.queryByText("Start review")).toBeNull();
+  });
+
+  it("refreshes detail and reads marks again without replaying a stale write", async () => {
+    vi.mocked(pullsApi.files).mockResolvedValueOnce([file({ viewed_scope: "old" })]).mockResolvedValue([file()]);
+    vi.mocked(pullsApi.setViewed).mockRejectedValueOnce(new ApiFailure("pull_head_changed", "Refresh.", 409));
+    const onStale = vi.fn();
+    render(page("first", onStale));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Viewed auth/login.ts" }));
+    await waitFor(() => expect(onStale).toHaveBeenCalledOnce());
+    expect(pullsApi.files).toHaveBeenCalledTimes(2);
+    expect(pullsApi.setViewed).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+  });
+});

@@ -394,3 +394,141 @@ async fn pinned_checks_reject_a_different_head_before_or_during_an_empty_read() 
         }
     }
 }
+
+#[tokio::test]
+async fn latest_status_uses_the_largest_id_per_context_across_pages_in_either_order() {
+    for newest_first in [false, true] {
+        process::with_crew_fixture(
+            Arc::new(move |_, _, args| {
+                let url = args.last().unwrap();
+                assert!(url.contains(&format!("/statuses/{SHA}?sort=highestindex&limit=50&page=")));
+                let mut rows = vec![
+                    json!({"id":1,"context":"Receipt / rounding (pull_request)","status":"pending"}),
+                    json!({"id":2,"context":"Receipt / rounding (pull_request)","status":"pending","updated_at":"2026-12-14T01:12:00Z"}),
+                ];
+                rows.extend((4..=51).map(|id| json!({"id":id,"context":"lint","status":"success"})));
+                rows.push(json!({"id":3,"context":"Receipt / rounding (pull_request)","status":"failure","updated_at":"2026-12-14T01:12:00Z"}));
+                if newest_first {
+                    rows.reverse();
+                }
+                let page = if url.ends_with("page=1") {
+                    &rows[..50]
+                } else {
+                    assert!(url.ends_with("page=2"));
+                    &rows[50..]
+                };
+                Ok(json!(page).to_string())
+            }),
+            async {
+                let rows = reads::statuses(&repo(), &json!({"head":{"sha":SHA}})).await.unwrap();
+                assert_eq!(rows.len(), 2);
+                assert_eq!(rows[0]["id"], 3);
+                assert_eq!(rows[0]["status"], "failure");
+                assert_eq!(rows[1]["id"], 51);
+            },
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn a_failed_forgejo_job_replaces_pending_and_exposes_the_verified_attempt() {
+    use crate::testing::{TempDir, run_git};
+    let dir = TempDir::new();
+    run_git(dir.path(), &["init", "-q"]);
+    run_git(
+        dir.path(),
+        &[
+            "remote",
+            "add",
+            "origin",
+            &format!("{BASE}/org/invoice.git"),
+        ],
+    );
+    const CONTEXT: &str = "Receipt / rounding (pull_request)";
+    let target = "/forge/org/invoice/actions/runs/1/jobs/0";
+    let fixture = Arc::new(move |_: forge::Forge, _: &Path, args: &[&str]| {
+        if args == ["--version"] {
+            return Ok("gt version 2.1.0".into());
+        }
+        if args.starts_with(&["auth", "status"]) {
+            return Ok(
+                json!([{"host":BASE,"user":"ada","active":true,"credential_available":true}])
+                    .to_string(),
+            );
+        }
+        let url = args.last().unwrap();
+        let pull = json!({"number":5,"html_url":format!("{BASE}/org/invoice/pulls/5"),"state":"open","merged":false,
+            "head":{"sha":SHA,"repo":{"id":6},"ref":"fix"},
+            "base":{"sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","repo":{"id":6},"ref":"main"}});
+        if url.ends_with("/pulls/5") {
+            return Ok(pull.to_string());
+        }
+        if url.contains(&format!("/statuses/{SHA}?")) {
+            return Ok(json!([
+                {"id":1,"context":CONTEXT,"status":"pending"},
+                {"id":2,"context":CONTEXT,"status":"pending","updated_at":"2026-12-14T01:12:00Z"},
+                {"id":3,"context":CONTEXT,"status":"failure","updated_at":"2026-12-14T01:12:00Z","target_url":target}
+            ]).to_string());
+        }
+        if url.ends_with(&format!(
+            "/actions/runs?run_number=1&head_sha={SHA}&limit=2"
+        )) {
+            return Ok(json!({"workflow_runs":[{"id":414,"index_in_repo":1,"html_url":format!("{BASE}/org/invoice/actions/runs/1"),
+                "commit_sha":SHA,"trigger_event":"pull_request","need_approval":false,"is_fork_pull_request":false,
+                "event_payload":json!({"pull_request":pull}).to_string(),
+                "repository":{"id":6,"full_name":"org/invoice","permissions":{"push":true}},"status":"failure"}]}).to_string());
+        }
+        assert!(url.ends_with("/actions/runs/414/jobs"), "{url}");
+        Ok(json!([{"id":919,"run_id":414,"repo_id":6,"status":"failure","name":"rounding","attempt":1,
+            "task_id":118,"html_url":format!("{BASE}/org/invoice/actions/runs/1/jobs/0/attempt/1")}]).to_string())
+    });
+    let checks = forge::process::GT_AVAILABLE
+        .scope(
+            true,
+            forge::with_crew_fixture(fixture, pull_checks(dir.path(), 5, Some(SHA))),
+        )
+        .await
+        .unwrap();
+    assert_eq!(checks.len(), 1);
+    assert_eq!(checks[0].name, CONTEXT);
+    assert_eq!(checks[0].state, "fail");
+    assert_eq!(checks[0].can_view_log, Some(true));
+    assert_eq!(checks[0].can_rerun, Some(true));
+    assert!(checks[0].action_selector.is_some());
+}
+
+#[test]
+fn local_marks_require_matching_gt_account_repository_and_target() {
+    let mut repo = repo();
+    let mut pull = json!({"head":{"sha":SHA, "ref":"fix"},
+        "base":{"sha":SHA, "ref":"main", "repo":{"id":11}}});
+    let viewer = json!({"login":"ada","id":7});
+    let original = reads::forgejo_scope(&repo, &pull, &viewer).unwrap();
+    for bad in [
+        json!({"login":"ada"}),
+        json!({"login":"bob","id":7}),
+        json!({"login":"ada","id":0}),
+    ] {
+        assert!(reads::forgejo_scope(&repo, &pull, &bad).is_none());
+    }
+    repo.base = "https://another.example/forge".into();
+    assert_ne!(
+        reads::forgejo_scope(&repo, &pull, &viewer).unwrap(),
+        original
+    );
+    repo.base = BASE.into();
+    pull["base"]["ref"] = json!("release");
+    assert_ne!(
+        reads::forgejo_scope(&repo, &pull, &viewer).unwrap(),
+        original
+    );
+    pull["base"]["ref"] = json!("main");
+    pull["base"]["repo"]["id"] = json!(12);
+    assert_ne!(
+        reads::forgejo_scope(&repo, &pull, &viewer).unwrap(),
+        original
+    );
+    pull["base"]["repo"]["id"] = Value::Null;
+    assert!(reads::forgejo_scope(&repo, &pull, &viewer).is_none());
+}

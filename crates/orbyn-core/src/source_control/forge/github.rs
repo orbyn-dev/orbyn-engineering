@@ -191,6 +191,7 @@ pub(super) fn parse_github_file(file: &Value) -> PullFile {
         patch: optional(file, "patch"),
         viewed: false,
         viewed_synced: false,
+        viewed_scope: None,
     }
 }
 

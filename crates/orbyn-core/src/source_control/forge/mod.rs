@@ -3,6 +3,7 @@
 //! GitLab use `gh` and `glab`, Azure DevOps uses `az`, and Forgejo uses `gt api`
 //! or the basic `tea` commands. Bitbucket has no supported CLI.
 
+pub(crate) mod access;
 mod azure;
 pub(crate) mod cache;
 mod create;
@@ -20,6 +21,7 @@ pub(crate) mod publish;
 mod pulls;
 mod review;
 mod status;
+pub(crate) mod viewed;
 
 use std::path::Path;
 
@@ -135,15 +137,18 @@ pub async fn forge_of(cwd: &Path) -> Result<Forge> {
         .await
         .map_err(|_| CoreError::Invalid("This project has no origin remote.".into()))?;
     let remote = text(&url);
-    let detected = Forge::of_remote(&remote);
-    if detected == Forge::GitHub
-        && custom_host_candidate(&remote)
-        && process::gt_ready(cwd).await
-        && forgejo::has_active_login(cwd).await?
-    {
+    if is_custom_forgejo(cwd, &remote).await? {
         return Ok(Forge::Forgejo);
     }
-    Ok(detected)
+    Ok(Forge::of_remote(&remote))
+}
+
+/// Use the same origin and classification for interactive and Crew operations.
+async fn is_custom_forgejo(cwd: &Path, remote: &str) -> Result<bool> {
+    Ok(Forge::of_remote(remote) == Forge::GitHub
+        && custom_host_candidate(remote)
+        && (access::mapped(cwd, remote).await?
+            || (process::gt_ready(cwd).await && forgejo::active_login_at(cwd, remote).await?)))
 }
 
 fn remote_host(url: &str) -> String {

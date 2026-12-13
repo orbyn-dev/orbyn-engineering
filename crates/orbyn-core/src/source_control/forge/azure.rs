@@ -11,7 +11,7 @@ mod writes;
 use super::{Forge, PullFilter, parse_pull};
 use crate::error::{CoreError, Result};
 use crate::util::json::{field, optional};
-pub(super) use changes::{pull_files, pull_revisions, revision_files};
+pub(super) use changes::{pull_files, pull_revisions, revision_files, scoped_files};
 pub(super) use checks::pull_checks;
 pub(super) use discussion::{conversation, timeline};
 use orbyn_contracts::{PullRequest, PullRequestDetail};
@@ -249,6 +249,14 @@ pub(super) async fn viewer(cwd: &Path) -> Option<String> {
     // Never infer this from az account show. A DevOps PAT may select a
     // different identity from the active Azure subscription.
     let target = Target::resolve(cwd).await.ok()?;
+    viewer_for(cwd, &target).await
+}
+
+pub(super) async fn viewer_for(cwd: &Path, target: &Target) -> Option<String> {
+    identity(&viewer_account(cwd, target).await?)
+}
+
+async fn viewer_account(cwd: &Path, target: &Target) -> Option<Value> {
     // The extension resolves "me" via the DevOps connection's authenticated
     // identity. A first-time contributor has no matching PR and stays unknown.
     let mine = target
@@ -272,5 +280,5 @@ pub(super) async fn viewer(cwd: &Path) -> Option<String> {
         .ok()?;
     let row = mine.as_array()?.first()?;
     target.validate(row, None).ok()?;
-    identity(&row["createdBy"])
+    Some(row["createdBy"].clone())
 }
