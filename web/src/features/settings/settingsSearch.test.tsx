@@ -22,7 +22,7 @@ it("s-search: finds a specific label regardless of word order and excludes deskt
   expect(searchSettings("Accessibility", true, new Set(["accessibility"]))).toHaveLength(1);
   expect(searchSettings("App updates", true, new Set())).toEqual([]);
   expect(searchSettings("Worktree location", true)).toEqual([]);
-  expect(searchSettings("free disk space", false).map((item) => item.section)).toEqual(["crew"]);
+  expect(searchSettings("free disk space", false)).toEqual([]);
   expect(new Set(SETTINGS.map((item) => item.id)).size).toBe(SETTINGS.length);
 });
 
@@ -135,7 +135,7 @@ it("auto-expands the Advanced toggle in .settings-nav when navigating from searc
   });
 });
 
-it("indexes all 9 Settings → Crew rows while keeping general-crew-turn-budget and crew-free-disk-space", () => {
+it("indexes all 9 Settings → Crew rows while keeping general-crew-turn-budget and omitting retired crew-free-disk-space", () => {
   const expected: readonly [string, string][] = [
     ["Default new thread mode", "crew-default-new-thread-mode"],
     ["Auto-setup new projects", "crew-auto-setup-new-projects"],
@@ -152,7 +152,7 @@ it("indexes all 9 Settings → Crew rows while keeping general-crew-turn-budget 
     expect(matches.some((item) => item.id === id && item.section === "crew")).toBe(true);
   }
   expect(searchSettings("Crew turn budget", false).map((item) => item.id)).toContain("general-crew-turn-budget");
-  expect(searchSettings("Free disk space Crew needs", false).map((item) => item.id)).toEqual(["crew-free-disk-space"]);
+  expect(searchSettings("Free disk space Crew needs", false)).toEqual([]);
 });
 
 it("hides Crew settings search results in SettingsPage while Crew Preview is off", async () => {

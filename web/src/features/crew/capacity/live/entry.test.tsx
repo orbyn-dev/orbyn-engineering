@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../../mock/api";
@@ -18,19 +18,15 @@ afterEach(() => {
 
 const crewReads = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes("/api/crew/capacity"));
 
-describe("Settings › Crew › Review capacity, reached from the app (Crew Designs v23, the Review capacity row)", () => {
-  it("with Crew Preview on, the Crew page has a Review capacity row that opens the live screen", async () => {
+describe("Settings › Crew › Review capacity, reached from the app", () => {
+  it("does not mount a retired Review capacity row under Settings › Crew › Advanced and reads no capacity route", async () => {
     mock.reset("crew-capacity");
     useConnection.setState({ crewPreview: true });
     const user = userEvent.setup();
     render(<SettingsPage section="crew" onClose={() => undefined} />);
     await user.click(await screen.findByRole("button", { name: "Advanced", description: /Concurrency, turn limits/ }));
-    const row = await screen.findByRole("region", { name: "Review capacity" });
-    expect(within(row).getByText(/How many High and Medium changes you can have waiting before Crew pauses new Low-priority starts/)).toBeInTheDocument();
-    // The row only offers the page: nothing of capacity is read before it is opened.
+    expect(screen.queryByRole("region", { name: "Review capacity" })).toBeNull();
     expect(crewReads()).toHaveLength(0);
-    await user.click(within(row).getByRole("button", { name: "Open Review capacity" }));
-    expect(window.location.hash).toBe("#/settings/crew/capacity");
   });
 
   it("the address opens the live screen on the service's own read, and Settings › Crew is the way back", async () => {
