@@ -1,5 +1,7 @@
 //! A person may assign one exact revision and step to a formal Crew task.
 //! Never materialize the source document or constraints in a brief or audit row.
+mod acceptance;
+
 use orbyn_contracts::{CrewPlanStepRef, SessionPlanAssignment};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
@@ -142,7 +144,12 @@ impl Store {
         let mut stmt = tx.prepare_cached(
             "SELECT s.task_id, s.plan_id, s.revision, s.step_id, t.state,
                     s.revision <> (SELECT MAX(revision) FROM session_plan_revisions WHERE thread_id = ?1),
-                    s.claimed_at, s.started_at
+                    s.claimed_at, s.started_at,
+                    (SELECT a.ts FROM audit_events a WHERE a.thread_id = s.worker_thread_id
+                     AND a.run_id = s.claimed_run_id AND a.target = s.task_id
+                     AND a.action = 'crew.plan_step.accepted' AND a.actor = 'worker'
+                     AND a.source = 'crew_accept_step' AND s.started_at IS NOT NULL
+                     ORDER BY a.id LIMIT 1)
              FROM crew_plan_steps s
              JOIN crew_tasks t ON t.id = s.task_id
              JOIN session_plan_revisions r ON r.thread_id = s.source_thread_id AND r.revision = s.revision
@@ -164,6 +171,7 @@ impl Store {
                 stale: row.get(5)?,
                 claimed_at: row.get(6)?,
                 started_at: row.get(7)?,
+                accepted_at: row.get(8)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -264,6 +272,8 @@ mod tests {
     use crate::store::tests::{Fixture, admit, fixture, thread_in};
     use orbyn_contracts::{SessionPlan, SessionPlanStep, UpdateSessionPlan};
 
+    include!("crew_plan_steps/acceptance_tests.rs");
+
     const TASK: &str = "sha256:plan-task";
 
     fn assigned() -> (Fixture, String, String, CrewPlanStepRef) {
@@ -330,7 +340,7 @@ mod tests {
             json!({
                 "task_id": TASK, "plan_id": reference.plan_id, "revision": 1,
                 "step_id": "first", "task_state": "running", "active": true,
-                "stale": false, "claimed_at": null, "started_at": null
+                "stale": false, "claimed_at": null, "started_at": null, "accepted_at": null
             })
         );
         assert!(store.session_plan_assignments(&worker).unwrap().is_empty());

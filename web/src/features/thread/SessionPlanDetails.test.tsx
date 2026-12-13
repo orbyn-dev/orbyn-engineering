@@ -105,7 +105,7 @@ it("closes details on revision and removes the previous links and private note f
 function active(planId: string): SessionPlanAssignment {
   return {
     task_id: "task-123", plan_id: planId, step_id: "dates", revision: 1, active: true,
-    stale: false, task_state: "running", claimed_at: null, started_at: null,
+    stale: false, task_state: "running", claimed_at: null, started_at: null, accepted_at: null,
   };
 }
 
@@ -120,6 +120,41 @@ it.each([1, 2])("skips active Crew work and its blocked dependent on plan revisi
   expect(Boolean(panel.queryByText("This handoff used the earlier step details."))).toBe(revision === 2);
   expect(screen.getByText("Next step · Read docs")).toBeVisible();
   expect(wireWrites()).toEqual([]);
+});
+
+it.each([1, 2])("shows acceptance only for the worker’s assigned revision when viewing revision %i", async (revision) => {
+  const plan = seed();
+  if (revision === 2) expect(api.handle("POST", path, { expected_revision: 1, plan: { ...plan, title: "Updated" } }).status).toBe(200);
+  const accepted = "2026-12-13T03:04:05Z";
+  vi.spyOn(assignments, "readAssignments").mockResolvedValue([{
+    ...active(plan.id), stale: revision === 2, claimed_at: "2026-12-13T03:04:00Z", started_at: "2026-12-13T03:04:02Z", accepted_at: accepted,
+  }]);
+  const panel = await expand(show());
+  const list = within(await screen.findByRole("region", { name: "Crew handoffs" }));
+  for (const area of [panel, list]) {
+    const receipt = area.getByText(/Worker accepted revision 1/);
+    expect(receipt).toBeVisible();
+    expect(receipt.querySelector("time")).toHaveAttribute("datetime", accepted);
+    expect(area.queryByText(/Worker accepted revision 2/)).toBeNull();
+    expect(area.queryByText("Worker acceptance unconfirmed")).toBeNull();
+  }
+  expect(list.getByText(/Acceptance doesn’t verify or complete the step/)).toBeVisible();
+  expect(screen.getByText("0 of 3 complete")).toBeVisible();
+  expect(screen.getByText("Next step · Read docs")).toBeVisible();
+  expect(wireWrites()).toEqual([]);
+});
+
+it.each(["legacy", "invalid"])("keeps %s worker acceptance unconfirmed after engine start", async (kind) => {
+  const plan = seed();
+  const row = { ...active(plan.id), claimed_at: "2026-12-13T03:04:00Z", started_at: "2026-12-13T03:04:02Z", accepted_at: "invalid" };
+  if (kind === "legacy") Reflect.deleteProperty(row, "accepted_at");
+  vi.spyOn(assignments, "readAssignments").mockResolvedValue([row]);
+  const panel = await expand(show());
+  const list = within(await screen.findByRole("region", { name: "Crew handoffs" }));
+  expect(list.getByText(/Engine start reported/)).toBeVisible();
+  expect(list.getByText("Worker acceptance unconfirmed")).toBeVisible();
+  expect(panel.getByText("Worker acceptance unconfirmed")).toBeVisible();
+  expect(screen.queryByText(/Worker accepted revision/)).toBeNull();
 });
 
 it("ignores ended work and another plan’s active task with the same step ID", async () => {

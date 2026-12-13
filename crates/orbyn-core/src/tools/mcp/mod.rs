@@ -234,6 +234,7 @@ impl McpService {
                 if self.crew_enabled() {
                     if let Some(core) = self.host.get().and_then(Weak::upgrade) {
                         tools.extend(core.crew_tool_specs_for_thread(&binding.scope.thread_id));
+                        tools.extend(core.crew_accept_step_spec(&binding));
                     } else {
                         tools.extend(crate::crew::tool_specs_for_thread(true));
                     }

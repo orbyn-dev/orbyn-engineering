@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import type { SessionPlanAssignment } from "../../generated/SessionPlanAssignment";
 import type { SessionPlanState } from "../../generated/SessionPlanState";
+import { fullTime } from "../../lib/format";
 import { useAsync } from "../../lib/useAsync";
 import { routeHref } from "../../product/state/route";
 import { useVisibleProjects, useWorkspace } from "../../product/state/workspace";
@@ -75,7 +76,7 @@ function AssignmentList({ threadId, project, summary, current, detaching, canWri
       </p>}
       {!detaching && rows.length > 0 && <section className="sp-stack" aria-label="Crew handoffs">
         <div className="sp-line"><strong>Crew handoffs</strong><Button small disabled={read.refreshing} onClick={read.reloadNow}>Refresh handoffs</Button></div>
-        <p className="sp-note">A dispatch claim or engine start doesn’t confirm worker acceptance or mark a step complete.</p>
+        <p className="sp-note">A dispatch claim or engine start doesn’t confirm worker acceptance. Acceptance doesn’t verify or complete the step.</p>
         {rows.map((row) => <Assignment key={row.task_id} row={row} current={current} project={project} onNavigate={onNavigate} />)}
       </section>}
       {!detaching && canWrite && plan && data && <PlanHandoff choice={choice} choose={choose} threadId={threadId} plan={plan} revision={revision}
@@ -90,6 +91,14 @@ function AssignmentList({ threadId, project, summary, current, detaching, canWri
   </>;
 }
 
+function WorkerReceipt({ row }: { row: SessionPlanAssignment }) {
+  const accepted = row.accepted_at;
+  if (typeof accepted !== "string" || !Number.isFinite(Date.parse(accepted))) {
+    return <p className="sp-note">Worker acceptance unconfirmed</p>;
+  }
+  return <p className="sp-note">Worker accepted revision {row.revision} · <time dateTime={accepted}>{fullTime(accepted)}</time></p>;
+}
+
 export function StepOwner({ ownership, stepId }: { ownership: StepOwnership; stepId: string }) {
   if (ownership.status !== "ready") return <p className="sp-note">
     {ownership.status === "checking" ? "Checking Crew ownership…" : "Crew ownership unavailable"}
@@ -102,6 +111,7 @@ export function StepOwner({ ownership, stepId }: { ownership: StepOwnership; ste
       <a onClick={ownership.onNavigate} href={routeHref({ name: "crew", tab: "activity", task: row.task_id, repo: ownership.project })}>
         Assigned to Crew · Revision {row.revision}{earlier && " (earlier revision)"}
       </a>
+      <WorkerReceipt row={row} />
       {earlier && <p className="sp-note">This handoff used the earlier step details.</p>}
     </div>;
   })}</>;
@@ -116,6 +126,7 @@ function Assignment({ row, current, project, onNavigate }: {
     <strong>{step ? step.title : "Earlier handoff"}</strong> · Revision {row.revision} · {row.task_state.replaceAll("_", " ")}
     <p className="sp-note">{row.active ? "Active task" : "Ended task"} · {row.started_at ? "Engine start reported"
       : row.claimed_at ? "Dispatch claimed · engine start unconfirmed" : "No dispatch claim reported"}</p>
+    <WorkerReceipt row={row} />
     {row.stale && !row.started_at && row.active && <p className="sp-note">The original revision is no longer current. New dispatch is blocked.</p>}
     <a href={routeHref({ name: "crew", tab: "activity", task: row.task_id, repo: project })} onClick={onNavigate}>View Crew task {row.task_id}</a>
   </div>;

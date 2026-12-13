@@ -865,11 +865,21 @@ cannot resume a held assignment or renew its authority. Use Crew cancellation
 to stop work already dispatched and explicitly assign any replacement task.
 Channel bots receive no implicit Solo plan.
 
+An assigned worker can explicitly accept the step through the argument-free
+`crew_accept_step` MCP tool. The service derives the identity from the bound
+worker and run. It checks the live claim, engine start, task, cancellation,
+project trust and current plan revision before recording acceptance. The first
+`crew.plan_step.accepted` audit entry supplies the timestamp on repeat calls.
+No plan text or evidence note goes into the receipt. Acceptance grants no
+permissions and changes neither the task state nor checklist completion.
+A later revision keeps the receipt attached to the original assignment.
+
 The local Crew Preview read `GET /api/threads/{id}/session-plan/assignments`
 reconciles the source thread against its retained plan revisions in the current
 trusted project. The read uses a single SQLite snapshot. Each row identifies
 the task, plan, revision and stable step, with the task state and optional
-claim and engine-start times. No titles, instructions, worker transcripts or
+claim, engine-start and worker acceptance times. Missing or null `accepted_at`
+leaves acceptance unconfirmed. No titles, instructions, worker transcripts or
 private evidence are returned. A claim alone confirms no delivery. An engine
 start confirms no acceptance. A revision change or detach marks an assignment
 stale but leaves it active until Crew records a final state. Only passed,

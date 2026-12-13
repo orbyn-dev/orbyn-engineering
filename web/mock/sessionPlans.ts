@@ -67,7 +67,8 @@ export function createSessionPlansMock() {
       const now = answer.card?.updated_at ?? null;
       rows.unshift({ task_id: answer.task_id, plan_id: ref.plan_id, revision: ref.revision, step_id: ref.step_id,
         task_state: state, stale: false, active: !["passed", "stopped", "cancelled"].includes(state),
-        claimed_at: state === "running" || state === "routed" ? now : null, started_at: state === "running" ? now : null });
+        claimed_at: state === "running" || state === "routed" ? now : null, started_at: state === "running" ? now : null,
+        accepted_at: null });
       tasks.set(id, rows);
       return null;
     },

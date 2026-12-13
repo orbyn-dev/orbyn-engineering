@@ -351,6 +351,13 @@ minutes}, engine?}`
 **Result** (back to the lead): `{state: passed|failed|stopped|cancelled|needs_person, summary, branch, commit,
 checks[], attempts, usage, route}`
 
+For a step handed off from a session plan, open **Session → Crew handoffs** to see which revision the
+worker accepted and when. Only the assigned formal worker can call `crew_accept_step` with no arguments.
+The service checks the worker’s running assignment and the current step in the trusted project. It records
+the first acceptance time in the audit log. Starting an engine alone leaves **Worker acceptance unconfirmed**.
+Acceptance applies only to the displayed revision. It grants no permissions and leaves verification and
+checklist progress unchanged.
+
 Workers report through a `crew_report` tool. The verifier runs after every report. If a check fails, the worker
 retries with the reason. The same failure twice means one change of approach, and then the run stops.
 
