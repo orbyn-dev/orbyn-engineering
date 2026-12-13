@@ -26,6 +26,7 @@ mod board;
 mod cells;
 pub(super) mod facts;
 mod gates;
+pub(in crate::crew) mod helpers;
 pub(super) mod map;
 mod messages;
 mod review_controls;

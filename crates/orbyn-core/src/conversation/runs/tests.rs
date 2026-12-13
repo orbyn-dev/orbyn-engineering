@@ -2525,6 +2525,9 @@ async fn channel_bot_auto_approved_permissions_never_enter_waiting_approval() {
                     caller_thread_id: None,
                     worktree: None,
                     owned_paths: Vec::new(),
+                    engine: "claude".into(),
+                    reports_subagents: true,
+                    native_subagents: Default::default(),
                     waiting_approval: false,
                     turn_budget: 20,
                     turns_used: 0,
@@ -2540,6 +2543,7 @@ async fn channel_bot_auto_approved_permissions_never_enter_waiting_approval() {
             &bot_thread.id,
             None,
             Vec::new(),
+            None,
         );
         let mut channel_rx = core.crew_channels.subscribe();
 
@@ -2754,6 +2758,9 @@ async fn channel_bot_held_human_approval_and_question_enter_and_exit_waiting_app
                 caller_thread_id: None,
                 worktree: None,
                 owned_paths: Vec::new(),
+                engine: "claude".into(),
+                reports_subagents: true,
+                native_subagents: Default::default(),
                 waiting_approval: false,
                 turn_budget: 20,
                 turns_used: 0,
@@ -2769,6 +2776,7 @@ async fn channel_bot_held_human_approval_and_question_enter_and_exit_waiting_app
         &bot_thread.id,
         None,
         Vec::new(),
+        None,
     );
 
     let run = core.runs.admit(&bot_thread.id, "run work", "t").unwrap();
