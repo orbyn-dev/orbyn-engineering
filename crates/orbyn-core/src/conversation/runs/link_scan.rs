@@ -517,9 +517,8 @@ mod tests {
                     sandbox: false,
                     managed: true,
                     skill_delivery: Vec::new(),
-                    goal_control: false,
-                    decline_feedback: false,
                     permission_modes: PermissionMode::ALL.to_vec(),
+                    ..Default::default()
                 },
             }
         }

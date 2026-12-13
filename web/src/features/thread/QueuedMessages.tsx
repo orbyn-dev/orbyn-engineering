@@ -12,12 +12,15 @@ export function QueuedMessages({
   threadId,
   items,
   running,
+  canSteer = false,
   onChange,
   onEdit,
 }: {
   threadId: string;
   items: QueuedMessage[];
   running: boolean;
+  /** True only when the thread's engine advertises mid-turn steering (`capabilities.steer`). */
+  canSteer?: boolean;
   onChange(): void;
   /** Takes the text back into the composer once it has left the queue. */
   onEdit(prompt: string): void;
@@ -48,11 +51,19 @@ export function QueuedMessages({
           <div key={item.id} className="queue-row">
             <span className="queue-text">{item.prompt}</span>
             <div className="queue-actions">
-              {running ? (
+              {running && canSteer ? (
                 <IconButton
                   label={`Add to the running turn: ${item.prompt}`}
                   onClick={() =>
-                    act(steerWithMark(threadId, item.prompt).then(() => api.removeQueued(item.id)))
+                    act(
+                      steerWithMark(threadId, item.prompt).then((result) => {
+                        if (result.state === "delivered") return api.removeQueued(item.id);
+                        if (result.state === "queued" && result.queued_message_id && result.queued_message_id !== item.id) {
+                          return api.removeQueued(result.queued_message_id);
+                        }
+                        return undefined;
+                      }),
+                    )
                   }
                 >
                   <CornerDownRight size={14} aria-hidden />

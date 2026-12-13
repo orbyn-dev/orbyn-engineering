@@ -147,6 +147,11 @@ impl EngineDriver for CodexDriver {
                 goal_control: true,
                 decline_feedback: false,
                 permission_modes: orbyn_contracts::PermissionMode::ALL.to_vec(),
+                background_tasks: true,
+                stop_task: false,
+                steer: true,
+                fork: false,
+                revert: true,
             },
         }
     }
@@ -603,6 +608,18 @@ mod session_writer_tests {
             with_session_writer(Some("cancel-a"), &CancellationToken::new(), async { 1 }).await,
             Some(1)
         );
+    }
+
+    #[test]
+    fn codex_driver_declares_explicit_capabilities() {
+        let caps = CodexDriver::new("codex".into(), "workspace-write".into())
+            .descriptor()
+            .capabilities;
+        assert!(caps.background_tasks);
+        assert!(!caps.stop_task);
+        assert!(caps.steer);
+        assert!(!caps.fork);
+        assert!(caps.revert);
     }
 }
 

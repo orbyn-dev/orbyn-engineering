@@ -364,16 +364,14 @@ pub(super) async fn prompt_of(service: &Service, thread: &str) -> String {
 }
 
 pub(super) async fn put_json(service: &Service, path: &str, body: Value) -> u16 {
-    service
+    let mut request = service
         .client
         .put(format!("{}{path}", service.url))
-        .bearer_auth(&service.token)
-        .json(&body)
-        .send()
-        .await
-        .unwrap()
-        .status()
-        .as_u16()
+        .bearer_auth(&service.token);
+    if let Some(key) = &service.person_key {
+        request = request.header("x-orbyn-person", key);
+    }
+    request.json(&body).send().await.unwrap().status().as_u16()
 }
 
 #[tokio::test]

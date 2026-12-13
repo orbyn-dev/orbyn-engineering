@@ -881,12 +881,16 @@ impl RunManager {
         handed(&sent);
         input.send(sent).map_err(|_| CoreError::RunClosed)?;
         // The engine has the message: a failed mark must not fail the request, or a
-        // retry would send it twice.
-        if let Err(error) = self.store.append_thread_event(
-            thread_id,
+        // retry would send it twice. Fence to the active run so a closed run never
+        // receives a late `steer.delivered` after `RUN_FINISHED`.
+        match self.store.append_run_event(
+            run_id,
             &steer_state(&steer.message_id, SteerDelivery::Delivered),
         ) {
-            tracing::warn!(%error, "could not mark a delivered steer");
+            Ok(_) | Err(CoreError::RunClosed | CoreError::StaleOwner) => {}
+            Err(error) => {
+                tracing::warn!(%error, "could not mark a delivered steer");
+            }
         }
         Ok(())
     }

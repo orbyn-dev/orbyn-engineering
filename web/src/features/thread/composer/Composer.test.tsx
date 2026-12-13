@@ -21,6 +21,7 @@ import type { ThreadItem } from "../../../product/timeline/types";
 import { useModelStore } from "../../../product/state/modelStore";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
+import { engines as mockEngines } from "../../../../mock/fixtures";
 import { Composer } from "./Composer";
 import { MAX_PROMPT_CHARS, type ReviewChip, type TerminalChip } from "../../../product/composer/composerContext";
 
@@ -68,10 +69,19 @@ beforeEach(() => {
   useWorkspace.setState({ approvals: { data: [], error: null, loading: false } });
 });
 
-function setup(over: Partial<Thread> = {}) {
+const steerEngine: EngineStatus = {
+  ...mockEngines[0]!,
+  capabilities: { ...mockEngines[0]!.capabilities, steer: true },
+};
+const noSteerEngine: EngineStatus = {
+  ...mockEngines[0]!,
+  capabilities: { ...mockEngines[0]!.capabilities, steer: false },
+};
+
+function setup(over: Partial<Thread> = {}, engine: EngineStatus | null = null) {
   vi.spyOn(api, "thread").mockResolvedValue(thread);
   if (!vi.isMockFunction(api.queue)) vi.spyOn(api, "queue").mockResolvedValue([]);
-  return render(<Composer thread={{ ...thread, ...over }} engine={null} showContext />);
+  return render(<Composer thread={{ ...thread, ...over }} engine={engine} showContext />);
 }
 
 describe("Composer", () => {
@@ -83,7 +93,7 @@ describe("Composer", () => {
     const steer = vi.spyOn(api, "steer").mockReturnValue(pending);
     useComposerChips.setState({ chips: { t1: [reviewChip] } });
     useUi.setState({ drafts: { t1: "sent" }, followUpBehavior: mode === "steer" ? "steer" : "queue" });
-    setup(mode === "send" ? {} : { active_run: { ...run, state: "running" } as Run });
+    setup(mode === "send" ? {} : { active_run: { ...run, state: "running" } as Run }, mode === "steer" ? steerEngine : null);
     await userEvent.type(box(), "{Enter}");
     await waitFor(() => expect(mode === "send" ? start : mode === "queue" ? enqueue : steer).toHaveBeenCalled());
     act(() => useComposerChips.getState().setReviewDraft("t1", { chipId: reviewChip.id, text: "unsaved edit" }));
@@ -100,7 +110,7 @@ describe("Composer", () => {
     const steer = vi.spyOn(api, "steer").mockReturnValue(pending);
     useComposerChips.setState({ chips: { t1: [reviewChip, terminalChip], t2: [reviewChip] } });
     useUi.setState({ drafts: { t1: "sent", t2: "other" }, followUpBehavior: mode === "steer" ? "steer" : "queue" });
-    setup(mode === "send" ? {} : { active_run: { ...run, state: "running" } as Run });
+    setup(mode === "send" ? {} : { active_run: { ...run, state: "running" } as Run }, mode === "steer" ? steerEngine : null);
     await userEvent.type(box(), "{Enter}");
     await waitFor(() => expect(mode === "send" ? start : mode === "queue" ? enqueue : steer).toHaveBeenCalled());
     act(() => {
@@ -277,13 +287,26 @@ describe("Composer", () => {
       .spyOn(api, "steer")
       .mockResolvedValue({ message_id: "steer-message", state: "delivered" });
     const remove = vi.spyOn(api, "removeQueued").mockResolvedValue();
-    setup({ active_run: { ...run, state: "running" } as Run });
+    setup({ active_run: { ...run, state: "running" } as Run }, steerEngine);
     await userEvent.click(await screen.findByRole("button", { name: /^Add to the running turn/ }));
     await waitFor(() => expect(steer).toHaveBeenCalledWith("t1", "also check tests", expect.any(String)));
     await waitFor(() => expect(remove).toHaveBeenCalledWith("q1"));
     queue.mockRestore();
     steer.mockRestore();
     remove.mockRestore();
+  });
+
+  it("queues normally instead of steering when engine.capabilities.steer is false", async () => {
+    const enqueue = vi.spyOn(api, "enqueue").mockResolvedValue({} as never);
+    const steer = vi.spyOn(api, "steer").mockResolvedValue({ message_id: "m", state: "delivered" });
+    useUi.setState({ drafts: { t1: "follow up" }, followUpBehavior: "steer" });
+    setup({ active_run: { ...run, state: "running" } as Run }, noSteerEngine);
+    await userEvent.type(box(), "{Enter}");
+    await waitFor(() => expect(enqueue).toHaveBeenCalledWith("t1", "follow up", []));
+    expect(steer).not.toHaveBeenCalled();
+    enqueue.mockRestore();
+    steer.mockRestore();
+    useUi.setState({ followUpBehavior: "queue" });
   });
 
   it("returns a refused steer to the queue", async () => {
@@ -566,7 +589,7 @@ describe("Composer", () => {
       .mockResolvedValueOnce({ id: "a1", name: "a.png" } as never)
       .mockResolvedValueOnce({ id: "b1", name: "b.png" } as never);
     useUi.setState({ followUpBehavior: mode === "steer" ? "steer" : "queue" });
-    setup(mode === "queue" || mode === "steer" ? { active_run: { ...run, state: "running" } as Run } : {});
+    setup(mode === "queue" || mode === "steer" ? { active_run: { ...run, state: "running" } as Run } : {}, mode === "steer" ? steerEngine : null);
     const input = screen.getByLabelText("Attach files", { selector: "input" });
     await userEvent.upload(input, new File(["a"], "a.png"));
     await userEvent.type(box(), "look{Enter}");

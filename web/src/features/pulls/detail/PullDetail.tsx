@@ -35,6 +35,7 @@ import { RequestChangesCard, RequestedChangesEntry } from "./RequestChanges";
 import { MergeDialog } from "./MergeDialog";
 import { rememberDeleteBranch, useMergeOptions } from "../model/mergeOptions";
 import { startMergeMethod, useMergeMethodSetting } from "../model/mergeMethod";
+import { PullWorkItemsCard } from "./PullWorkItemsCard";
 import { ChangeBreakdownCard, LinkedThreadsCard } from "./PullLinkedCards";
 import { fixCheckInThread } from "./fixCheckThread";
 import { ChecksCard, FilesCard, MergeRow, OfflineLine, PullStateBanner, Row } from "./PullDetailBlocks";
@@ -541,6 +542,8 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
           <Row name="Conflicts">{conflictWords(mergeable)}</Row>
         </div>
         <LinkedThreadsCard projectId={projectId} number={number} />
+        <PullWorkItemsCard projectId={projectId} number={number} offline={offline} refreshPull={detail.reloadNow}
+          account={forges.data?.find((host) => host.id === "azure")} />
         {scoped && checkList.error ? (
           tab === "checks" ? null : <ProviderNotice section="Checks" error={checkList.error} retry={checkList.reload} />
         ) : scoped && !checkList.data?.length ? (

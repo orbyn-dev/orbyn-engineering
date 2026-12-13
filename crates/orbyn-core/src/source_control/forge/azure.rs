@@ -6,6 +6,7 @@ mod discussion;
 #[cfg(test)]
 mod tests;
 mod transport;
+mod work_items;
 mod writes;
 
 use super::{Forge, PullFilter, parse_pull};
@@ -18,6 +19,7 @@ use orbyn_contracts::{PullRequest, PullRequestDetail};
 use serde_json::Value;
 use std::path::Path;
 pub(super) use transport::{Target, guid, origin};
+pub(crate) use work_items::{pull_work_items, set_pull_work_item};
 pub(super) use writes::{
     add_comment, edit_comment, label_candidates, react, reply_to_thread, reviewer_candidates,
     set_labels, set_reviewers, set_thread_resolved, submit_review, update_pull,

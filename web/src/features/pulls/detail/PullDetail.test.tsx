@@ -1112,3 +1112,8 @@ it("keeps the legacy GitHub checks request and file review progress when a daemo
   expect(screen.getByRole("status")).toHaveTextContent("0 of 1 files viewed");
   expect(screen.getByRole("checkbox", { name: "Viewed auth/redirect.ts" })).toBeEnabled();
 });
+
+it.each(["azure", "forgejo", "github", "gitlab"])("shows native Azure Boards only for Azure PRs (%s)", async (forge) => {
+  await show({ ...detail(), forge });
+  expect(!!screen.queryByRole("button", { name: "Azure Boards" })).toBe(forge === "azure");
+});

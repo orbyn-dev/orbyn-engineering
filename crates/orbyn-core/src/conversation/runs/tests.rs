@@ -54,9 +54,8 @@ fn capabilities() -> EngineCapabilities {
         sandbox: false,
         managed: true,
         skill_delivery: vec![SkillDelivery::McpSkillServer],
-        goal_control: false,
-        decline_feedback: false,
         permission_modes: orbyn_contracts::PermissionMode::ALL.to_vec(),
+        ..Default::default()
     }
 }
 

@@ -19,4 +19,24 @@ decline_feedback: boolean,
  * The modes this engine offers. A thread's saved mode outside them runs
  * Supervised and is shown that way.
  */
-permission_modes: Array<PermissionMode>, };
+permission_modes: Array<PermissionMode>, 
+/**
+ * Reports background or child tasks alongside the turn.
+ */
+background_tasks: boolean, 
+/**
+ * Can stop an individual background task or workflow without cancelling the turn.
+ */
+stop_task: boolean, 
+/**
+ * Accepts mid-turn steering messages while a run is active.
+ */
+steer: boolean, 
+/**
+ * Supports native session fork.
+ */
+fork: boolean, 
+/**
+ * Supports native session revert / rollback.
+ */
+revert: boolean, };

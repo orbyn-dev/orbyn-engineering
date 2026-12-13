@@ -16,6 +16,7 @@ export function useComposerCommands({
   thread,
   model,
   busy,
+  canSteer = false,
   unmanaged,
   canSend,
   field,
@@ -33,6 +34,7 @@ export function useComposerCommands({
   thread: Thread;
   model: ModelInfo | null;
   busy: boolean;
+  canSteer?: boolean;
   unmanaged: boolean;
   canSend: boolean;
   field: RefObject<HTMLTextAreaElement | null>;
@@ -63,9 +65,15 @@ export function useComposerCommands({
   });
   useOwnCommand("thread.steerQueuedMessage", () => {
     const oldest = queued?.find((item) => !isCrewWakePrompt(item.prompt));
-    if (!oldest || !busy) return false;
+    if (!oldest || !busy || !canSteer) return false;
     void steerWithMark(thread.id, oldest.prompt)
-      .then(() => api.removeQueued(oldest.id))
+      .then((result) => {
+        if (result.state === "delivered") return api.removeQueued(oldest.id);
+        if (result.state === "queued" && result.queued_message_id && result.queued_message_id !== oldest.id) {
+          return api.removeQueued(result.queued_message_id);
+        }
+        return undefined;
+      })
       .then(reloadQueue, (failure: unknown) => setError(`Couldn't steer. ${toFailure(failure).message}`));
   });
   useOwnCommand("thread.editQueuedMessage", () => {

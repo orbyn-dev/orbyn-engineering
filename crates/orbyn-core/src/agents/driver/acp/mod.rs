@@ -560,9 +560,8 @@ impl EngineDriver for AcpDriver {
                 sandbox: false,
                 managed: self.asks,
                 skill_delivery: vec![SkillDelivery::McpSkillServer],
-                goal_control: false,
-                decline_feedback: false,
                 permission_modes: self.modes.clone(),
+                ..EngineCapabilities::default()
             },
         }
     }

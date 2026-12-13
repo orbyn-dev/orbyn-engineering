@@ -101,6 +101,7 @@ pub(in crate::source_control::forge) struct Target {
     pub(in crate::source_control::forge) organization: String,
     pub(in crate::source_control::forge) project: String,
     pub(in crate::source_control::forge) repository: String,
+    pub(super) project_name: String,
     browser_repo: String,
 }
 
@@ -156,6 +157,7 @@ impl Target {
             organization,
             project,
             repository,
+            project_name: String::new(),
             browser_repo: String::new(),
         };
         let row = target.get(cwd, "repositories", &[], &[]).await?;
@@ -182,6 +184,7 @@ impl Target {
             .map_err(|_| bad_origin())?
             .extend([project_name.as_str(), "_git", repo_name.as_str()]);
         target.browser_repo = browser.into();
+        target.project_name = project_name;
         target.project = project_id.into();
         target.repository = repo_id.into();
         Ok(target)
@@ -197,17 +200,24 @@ impl Target {
         command: &str,
         args: &[&str],
     ) -> Result<Value> {
-        let mut params = vec![
-            "repos",
-            "pr",
-            command,
+        self.command(cwd, &["repos", "pr", command], args).await
+    }
+
+    pub(super) async fn command(
+        &self,
+        cwd: &Path,
+        command: &[&str],
+        args: &[&str],
+    ) -> Result<Value> {
+        let mut params = command.to_vec();
+        params.extend([
             "--organization",
             &self.organization,
             "--detect",
             "false",
             "--output",
             "json",
-        ];
+        ]);
         params.extend_from_slice(args);
         json(cwd, &params).await
     }
