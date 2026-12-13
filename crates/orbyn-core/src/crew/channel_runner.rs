@@ -11,6 +11,7 @@
 mod checkout;
 mod goals;
 pub(super) mod parallel;
+mod planning;
 mod verification;
 
 pub(super) use checkout::{BuilderStart, TeamReviewCheckout};
@@ -228,9 +229,13 @@ fn append_writer_guidance(
     }
     text.push_str(
         "Map prerequisites before dispatch. Give each task a named owner, expected output, \
-         explicit owned_paths and acceptance check. Settle shared contracts first. Give shared \
+         explicit owned_paths and acceptance check. Before a consequential change, replay a prior \
+         decision against a plausible new requirement and compare two approaches on that case. \
+         Settle shared contracts first. Give shared \
          generated files, migrations and exclusive resources one owner at a time. Keep Tester and \
-         Reviewer separate from implementation. Each bot ID has one serial queue.\n",
+         Reviewer separate from implementation. Check the combined changes for conflicting \
+         assumptions even when paths are disjoint. Require evidence from the integrated revision \
+         before claiming success. Each bot ID has one serial queue.\n",
     );
     if expandable && capacity > 1 {
         text.push_str(
@@ -4087,6 +4092,13 @@ mod tests {
         assert!(ctx.contains("Implementation bot IDs: build."), "{ctx}");
         assert!(ctx.contains("Use one writer at a time"), "{ctx}");
         assert!(!ctx.contains("Hidden Bot"), "{ctx}");
+        let request = "Change the default theme";
+        assert_eq!(core.crew_turn_context(&thread, request, &[]).unwrap(), ctx);
+        core.store.trust_project(&project.id, "test").unwrap();
+        let planning = core.crew_turn_context(&thread, request, &[]).unwrap();
+        assert!(planning.contains("Synthetic Theme model only"));
+        let wake = "<crew-bot-results>Change the default theme</crew-bot-results>";
+        assert_eq!(core.crew_turn_context(&thread, wake, &[]).unwrap(), ctx);
         core.runs.shutdown().await;
     }
 
@@ -4848,6 +4860,15 @@ mod tests {
                 } else {
                     self.turn.fetch_add(1, Ordering::SeqCst) + 1
                 };
+                if !is_wake_turn {
+                    assert!(!spec.context.contains("<chief_of_staff_coordinator>"));
+                    assert!(spec.context.contains("Check changed contracts and callers"));
+                    assert_eq!(
+                        spec.context.contains("Synthetic Theme model only"),
+                        turn_no == 1
+                    );
+                    assert!(!spec.user_prompt.contains("Synthetic Theme model only"));
+                }
                 let task = tokio::spawn(async move {
                     if is_wake_turn {
                         let _ = events
@@ -4996,7 +5017,7 @@ mod tests {
                 &parent.id,
                 &profile,
                 &bot,
-                "Review task 1",
+                "Review task 1. Change the default theme",
                 Vec::new(),
                 0,
                 orbyn_contracts::DelegationOrigin::ChiefOfStaff,

@@ -3095,13 +3095,27 @@ for every required check at the reviewed commit.
 A missing reviewer, free-form response or completed tester turn supplies
 no approval. An unverified result conveys no merge authority.
 
-**Explore consequences.** In a local Team thread, a person may opt a trusted
-project into Futures. The service owns the opt-in, previews, runs, cancellation,
-decisions and deletion under `/api/crew/projects/{id}/futures`. Reads are local
-and writes require a person. The project starts disabled. Disabling cancels
-proposed and running work while preserving the local history. Migration 120
-adds a settings row and at most 100 experiment records per project. A person
-can delete a stopped record. Restart marks interrupted runs inconclusive.
+**Team planning.** The coordinator and its active workers use the masked
+task, worker role and assigned paths to select checks. The current skill
+profile determines which skills Crew can name. Missing skills leave the
+underlying checks in place. For supported changes to theme, notification
+or permission defaults, Crew replays two histories and compares storage
+designs through a policy change, restart and unlock. Offline scenarios can
+also test a missed update. Automatic comparisons stay in memory and add
+advice to the turn. They create no experiment records, start no extra
+engine and never satisfy the independent review gate. Write leases still
+prevent overlapping assignments.
+
+**Explore consequences.** In a local Team thread, a person can open a
+trusted project's experiments directly. The service owns previews, runs,
+cancellation, decisions and deletion under `/api/crew/projects/{id}/futures`.
+Reads are local and writes require a person. Migration 120 retains up to
+100 experiment records per project. Existing records remain available
+regardless of the old project switch. For older clients, the service
+reports `enabled: true` and accepts enabling as a no-op. Disabling is
+unsupported. Cancel an individual pending or running experiment to stop it.
+A person can delete a stopped record. Restart marks interrupted runs
+inconclusive.
 
 Each preview freezes a synthetic setting, operation, optional thread and
 declarative settings model, revision, budget and guidance inventory. A Git
@@ -3121,6 +3135,34 @@ the application or infer lost intent from old records. Skill selection
 reflects the active profile and available thread change records. A skill
 digest establishes content identity only. Copying a brief or recording a
 rule never dispatches work or grants permission.
+
+**Decision continuity and skill read-proof.** A trusted project can store
+versioned engineering decisions in SQLite (migration 122: `crew_decisions`,
+`crew_decision_versions`, `crew_decision_scopes`, `crew_decision_evidence`,
+and `crew_run_skill_ledger`), exposed under
+`/api/crew/projects/{id}/decisions`. Reads are local; recording, superseding,
+attaching revision-bound evidence and hard deletion are `Person` routes that
+check project trust and write an append-only audit row (`crew.decisions.*`)
+before mutating. Recording an identical `(project_id, domain, setting_key,
+choice_kind, rule_summary, source_ref_id)` is idempotent. Supersession
+atomically marks the predecessor `superseded`, inserts `version_num + 1`
+without rewriting old evidence, and advances `current_version_id`. Evidence
+binds `(decision_version_id, check_id, tested_revision, config_digest,
+result)`; a pass revalidates only for `tested_revision`, a fail transitions
+to `contradicted`, and `unknown` stays `challenged`. A Futures decision with
+`save_kind: project_rule` and choice `preserve`, `policy` or `custom`
+atomically promotes into a binding project rule; `example`, `defer` and
+`dismiss` never do. During Team turn planning (`channel_runner/planning`),
+deterministic zero-LLM lookup (`resolve_for_task`) matches active rules by
+setting key, repo path, path glob, semantic symbol, design frame, dependency
+or explicit decision ID, deduplicates once per `(task, version)`, surfaces
+both sides of any incompatible conflict without silent tie-breaking, treats
+evidence from a different revision as `unknown`, and wraps injected facts in
+`<crew-decision trust="data">` so stored prose never executes commands or
+grants permissions. Successful MCP `skill_load` calls record a `verified_mcp`
+entry with the `SKILL.md` SHA-256 in `crew_run_skill_ledger`, surfaced in the
+guidance inventory (`dna.rs`) and `Core::run_skill_reads` instead of
+hardcoding `"unknown"`.
 
 A run writes only inside its selected checkout. The gate denies a file change
 outside it before policy runs, comparing canonical absolute paths after resolving
