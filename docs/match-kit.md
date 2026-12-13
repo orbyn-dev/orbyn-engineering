@@ -42,6 +42,8 @@ Images are written to `/tmp/preview/images/<frame>/<theme>.png` and the comment 
 `web/tools/pr-preview/catalog.mjs` is the list: each id says which route to open, which mock scenario to use (`web/mock/api.ts`), what to hold
 or fail on the network, and what to click first. Use the design's frame id for a screen that has one.
 
+**Resume and triage.** `eng2-pr-list`, `eng2-pr-detail`, `eng2-issues`, `eng2-investigation`, `eng2-settings`, `eng2-settings-search`, `eng2-crew`, `eng2-bot-motion`, `eng2-states` (offline example)
+
 **The shell.** `shell-home`, `shell-new-thread`, `shell-ledger`, `shell-thread-row-actions`, `shell-project-controls`, `update-sources`
 
 **The engine picker.** `engine-picker-closed`, `engine-picker-new-thread`, `engine-picker-crew-tiers`, `engine-picker-crew-tiers-narrow`

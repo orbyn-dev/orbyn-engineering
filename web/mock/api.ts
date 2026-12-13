@@ -4,6 +4,7 @@ import type { ScopedPreferencesResult } from "../src/generated/ScopedPreferences
 import type { ScopedPreferencesChange } from "../src/generated/ScopedPreferencesChange.ts";
 import type { JsonValue } from "../src/api/types.ts";
 import { ApiFailure } from "../src/api/client.ts";
+import { draftOf, issueFixtures, trackerFixtures } from "./issues.ts";
 import { createDeviceToolsMock } from "./deviceTools.ts";
 import type { InstallOutcome } from "../src/generated/InstallOutcome.ts";
 import type { KeybindingReset } from "../src/generated/KeybindingReset.ts";
@@ -131,6 +132,8 @@ export type Scenario =
   | "pulls-none"
   /** One row is Ready to merge (#137 approved, checks passing): its hover actions offer Merge. */
   | "pulls-ready"
+  | "pulls-resume"
+  | "issue-triage"
   | "pulls-unreachable"
   /** The Usage page's Limits tab: Claude Code reads Not reported, Codex reports its windows, and the other providers have no route. */
   | "limits"
@@ -813,6 +816,11 @@ export function createMockApi(options: MockOptions = {}) {
       // A second list with its own numbers, so the details of the first do not cover it.
       return fixtures.pullList().map((entry) => ({ ...entry, pull: { ...entry.pull, number: entry.pull.number + 1000, state: "closed" } }));
     }
+    if (scenario === "pulls-resume") {
+      return fixtures.pullList().map((entry) => entry.pull.number === 142
+        ? { ...entry, pull: { ...entry.pull, number: 202, review_state: "review_required" } }
+        : entry);
+    }
     if (scenario === "pulls-ready") {
       return fixtures.pullList().map((one) => (one.pull.number === 137 ? { ...one, pull: { ...one.pull, review_state: "approved" } } : one));
     }
@@ -826,6 +834,28 @@ export function createMockApi(options: MockOptions = {}) {
 
     if (scenario === "remote" && !signedIn && !path.startsWith("/auth")) {
       return err(401, "unauthorized", "Sign in with the access key.");
+    }
+
+    if (scenario === "issue-triage" && method === "GET" && seg[1] === "issues") {
+      const issues = issueFixtures();
+      const first = issues[0]!;
+      first.labels.push({ name: "desktop" }, { name: "settings" }, { name: "regression" });
+      const linked = ["t-done"];
+      if (seg[2] === "trackers") return { status: 200, body: trackerFixtures() };
+      if (seg[2] === "links") return { status: 200, body: { "t-done": [first] } };
+      if (!seg[2]) {
+        const state = query.get("state") ?? "open";
+        const shown = issues.filter((issue) => state === "all" || issue.state.category === state)
+          .filter((issue) => issue.title.toLowerCase().includes((query.get("q") ?? "").toLowerCase()));
+        return { status: 200, body: { issues: shown, counts: { open: 6, closed: 2 }, next_cursors: {}, failed: [] } };
+      }
+      const issue = issues.find((one) => one.key === query.get("key"));
+      if (!issue) return err(404, "not_found", "Issue not found.");
+      const description = "After sign-in the app opens the wrong page.";
+      if (seg[2] === "draft") return { status: 200, body: { message: draftOf(issue, description) } };
+      if (seg[2] === "item") return { status: 200, body: {
+        ...issue, body: description, comments: [], linked_pull_requests: [], linked_threads: issue === first ? linked : [],
+      } };
     }
 
     if (method === "GET" && path === "/api/devices/tools") {
@@ -884,7 +914,9 @@ export function createMockApi(options: MockOptions = {}) {
         };
       }
       if (seg[5] === "checks") return { status: 200, body: fixtures.pageChecks(Number(seg[4])) };
-      if (seg[5] === "files") return { status: 200, body: fixtures.pageFiles() };
+      if (seg[5] === "files") return { status: 200, body: fixtures.pageFiles().map((file, index) => ({
+        ...file, viewed: scenario === "pulls-resume" && index === 0, viewed_synced: true,
+      })) };
       // The conversation: three comments, and each review sent from this page after them.
       if (seg[5] === "timeline") {
         const comments = [1, 2, 3].map((id) => ({ id: `c${id}`, kind: "commented", actor: "sam", created_at: null, text: `Comment ${id}` }));
@@ -1407,6 +1439,7 @@ export function createMockApi(options: MockOptions = {}) {
         if (scenario === "pulls-details-failed") return err(502, "forge_unreachable", "GitHub did not answer.");
         const asked = ((data.pulls ?? []) as { project_id: string; number: number }[]).map((one) => `${one.project_id}:${one.number}`);
         const all = scenario.startsWith("pulls") ? [...fixtures.pullDetails(), ...fixtures.pullDetails().map((one) => ({ ...one, number: one.number + 1000 }))] : [];
+        if (scenario === "pulls-resume") all.push({ project_id: "p-app", number: 202, requested_reviewers: [{ kind: "user", name: "you" }], viewer_review_state: "none", comment_count: 2, approval_count: 2 });
         if ((scenario === "pulls-limited" || scenario === "pulls-limited-still") && detailsReads++ > 0) {
           // Like the service: every detail field is withheld, no row carries one, and the answer says when the pause ends.
           const fields = ["created_at", "requested_reviewers", "viewer_review_state", "comment_count", "approval_count"];
@@ -1426,6 +1459,7 @@ export function createMockApi(options: MockOptions = {}) {
           body: {
             details: all
               .filter((one) => asked.includes(`${one.project_id}:${one.number}`))
+              .map((one) => scenario === "pulls-ready" && one.number === 137 ? { ...one, mergeable: "mergeable" } : one)
               .map((one) => (scenario === "pulls-rate-limited" ? { ...one, comment_count: undefined, approval_count: undefined } : one)),
             paused: scenario === "pulls-rate-limited" ? ["comment_count", "approval_count"] : [],
           },

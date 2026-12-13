@@ -272,3 +272,15 @@
 .iss-react-add { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border: 0; border-radius: 6px; background: none; color: var(--color-muted); font: inherit; font-size: var(--text-meta); cursor: pointer; }
 .iss-react-add:hover:not(:disabled) { background: var(--color-rowHover); color: var(--color-text); }
 .iss-react-add:disabled { opacity: 0.6; cursor: default; }
+
+/* eng2-issues, eng2-investigation */
+.iss-work { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: var(--text-meta); }
+.iss-cell-title > :is(.iss-work, .iss-chip-btn) { align-self: flex-start; margin-top: 4px; }
+.iss-work a.iss-chip-btn { text-decoration: none; }
+.iss-work a.iss-chip-btn:hover { text-decoration: underline; }
+.iss-people .iss-clear, .iss-labels .iss-clear { min-height: 20px; }
+@media (max-width: 760px) {
+  .iss-rows > li { grid-template-areas: "title age" "state age" "labels labels" "people people"; }
+  .iss-rows .iss-labels:not(:empty) { display: flex; grid-area: labels; }
+  .iss-rows .iss-people:has(.iss-avatar) { display: flex; grid-area: people; }
+}

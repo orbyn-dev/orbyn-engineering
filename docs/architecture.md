@@ -897,6 +897,14 @@ with `viewed_synced` false, so it is never lost and never mistaken for GitHub's.
 state cannot be read, the service's kept marks stand in as before, and a forge with no viewed
 files of its own keeps them, with `viewed_synced` false.
 
+The web queue never reads files per row. It expands failed checks on demand, and only
+shows Ready to merge when checks pass, approval is present and the forge reports
+`mergeable`. A missing answer is not a successful check. Opening Files changed uses
+the detail page's read, scoped to the current head. When the reported file count
+disagrees with the list, the page offers Retry and withholds completion. Continuing
+a review opens and focuses the first unviewed file in the filtered order. Focus
+never writes a viewed mark or approves the pull request.
+
 A review guide is an agent's stop-by-stop reading order for one pull request, also
 this service's own. Orbyn does not generate it itself: writing a guide starts an
 ordinary thread in the project root, linked to the pull request, whose first message

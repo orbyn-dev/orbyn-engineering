@@ -3,6 +3,7 @@ import "../pulls.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { PullList } from "../../../api/types";
 import { agoWords, relativeTime } from "../../../lib/format";
+import { useQueueReturn } from "../../../lib/useQueueReturn";
 import { useWaited } from "../../../lib/motion";
 import { deriveProjectIdentity } from "../../../product/projects/projectIdentity";
 import { ApiFailure } from "../api";
@@ -190,6 +191,11 @@ export function PullsPage() {
   const loading = repoPulls.active ? repoPulls.loading : list.status === "loading";
   const partialLoading = repoPulls.active && repoPulls.anyReady && repoPulls.loadingRepos > 0;
   const refreshing = repoPulls.active ? repoPulls.refreshing : list.status === "ready" && list.refreshing;
+  const rememberRow = useQueueReturn(".pull-rows .pull-open", !open && !loading && !refreshing && !filterWaiting && !partialLoading);
+  const openRow = (entry: PullRowEntry, run = false) => {
+    rememberRow(detailsKey(entry.project_id, entry.pull.number, entry.repo_id));
+    setSelected({ project: entry.project_id, number: entry.pull.number, repo: entry.repo_id, run });
+  };
   // A load that finishes inside 400 ms shows nothing under the header. A longer one shows the
   // static skeleton, and the rows then fade in as it leaves.
   const skeletonShown = useWaited(loading) || (filterWaiting && details.waited);
@@ -434,7 +440,7 @@ export function PullsPage() {
             />
           ) : null}
           <div
-            className="pulls-table"
+            data-queue className="pulls-table"
             aria-busy={filterWaiting || undefined}
             data-no-reviewers={emptyCols.reviewers || undefined}
             data-no-review={emptyCols.review || undefined}
@@ -569,10 +575,8 @@ export function PullsPage() {
               )
             : [...picked, entry],
         ),
-      onOpen: (entry: PullRowEntry) =>
-        setSelected({ project: entry.project_id, number: entry.pull.number, repo: entry.repo_id }),
-      onOpenRun: (entry: PullRowEntry) =>
-        setSelected({ project: entry.project_id, number: entry.pull.number, run: true, repo: entry.repo_id }),
+      onOpen: (entry: PullRowEntry) => openRow(entry),
+      onOpenRun: (entry: PullRowEntry) => openRow(entry, true),
       onReopen: (entry: PullRowEntry) =>
         quick(pullsApi.action(entry.project_id, entry.pull.number, "reopen", ...(entry.repo_id ? [entry.repo_id] : [])), "Reopened"),
       onReady: (entry: PullRowEntry) =>

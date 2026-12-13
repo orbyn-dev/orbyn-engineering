@@ -65,8 +65,8 @@ export function PullDetail({
   const repoId = usePullRepo(), api = pullsIn(repoId);
   const detail = useAsync(`pull:${projectId}${repoPart(repoId)}:${number}`, (signal, how) => api.detail(projectId, number, signal, how.background ? undefined : { priority: "foreground" }, how.force), { keep: true, refreshOn: changed });
   const page = layout === "page";
-  // What the page layout adds beside the detail: files, checks, the details the list also reads, and who is signed in.
-  const fileList = useAsync(`pull-files:${projectId}${repoPart(repoId)}:${number}:${page}`, (signal) => (page ? api.files(projectId, number, signal) : Promise.resolve([])), { refreshOn: changed });
+  const head = detail.data?.head_sha ?? detail.data?.pull.updated_at ?? "";
+  const fileList = useAsync(`pull-files:${projectId}${repoPart(repoId)}:${number}:${page}:${head}`, (signal) => api.files(projectId, number, signal), { enabled: page && !!detail.data, fresh: true, refreshOn: changed });
   const checkList = useAsync(`pull-checklist:${projectId}${repoPart(repoId)}:${number}:${page}`, (signal) => (page ? api.checks(projectId, number, signal) : Promise.resolve([])), { refreshOn: changed });
   const revision = detail.data?.pull.updated_at ?? null;
   const extras = useAsync(`pull-extras:${projectId}${repoPart(repoId)}:${number}:${page}:${detail.data ? "loaded" : "pending"}:${revision}`, (signal, how) =>
@@ -242,7 +242,7 @@ export function PullDetail({
     ) : tab === "timeline" ? (
       <Timeline projectId={projectId} number={number} />
     ) : (
-      <PullCode projectId={projectId} number={number} headBranch={pull.head} onReviewed={detail.reload} />
+      <PullCode projectId={projectId} number={number} headBranch={pull.head} head={head} expected={files} onReviewed={detail.reload} />
     );
   const dialogs = (
     <>
@@ -486,7 +486,7 @@ export function PullDetail({
               {tab === "guide" ? (
                 <PullGuide projectId={projectId} number={number} headSha={current.head_sha} />
               ) : tab === "code" ? (
-                <PullCode projectId={projectId} number={number} headBranch={pull.head} shared={fileList} onReviewed={detail.reload} />
+                <PullCode projectId={projectId} number={number} headBranch={pull.head} head={head} expected={files} shared={fileList} onReviewed={detail.reload} />
               ) : tab === "timeline" ? (
                 <>
                   <PullConversation projectId={projectId} number={number} />
