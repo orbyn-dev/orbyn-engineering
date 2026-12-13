@@ -3193,6 +3193,14 @@ a reply and reset `consecutive_wakes` on `admit`, `enqueue`, and `steer`. When a
 (`DelegationOrigin::Bot`), the helper's outcome and consolidated `crew_note` wake are
 routed back to that calling Task Lead bot's child thread rather than Chief of Staff.
 
+After a successful direct Task Lead to helper dispatch, the live channel
+update can carry a transient `handoff` with `task_id`, `sender_bot_id` and
+`recipient_bot_id` scoped to the parent thread. It records queue admission
+only. Engine start, worker acceptance and task completion have separate
+evidence. The hint contains no prompt or result and has no effect on routing,
+permissions or wake budgets. Snapshots omit it, including on reconnect.
+Clients without this optional field keep their existing behavior.
+
 An active interactive goal can wake the lead earlier when a successful step
 unlocks an unclaimed work step while another bot is still running. The parent
 turn must have completed. The wake consumes the same budget and includes the

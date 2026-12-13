@@ -11,6 +11,9 @@
 //! - `NoSidebarSpam`: delegated bot sessions belong strictly to `parent_thread_id` and are
 //!   surfaced only via per-thread `DelegatedBotSummary` records + SSE broadcasts.
 
+mod handoff;
+pub(super) use handoff::DirectCaller;
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -466,11 +469,22 @@ impl ThreadChannelService {
     }
 
     fn emit(&self, thread_id: &str, state: ThreadChannelState, bots: Vec<DelegatedBotSummary>) {
+        self.emit_update(thread_id, state, bots, None);
+    }
+
+    fn emit_update(
+        &self,
+        thread_id: &str,
+        state: ThreadChannelState,
+        bots: Vec<DelegatedBotSummary>,
+        handoff: Option<orbyn_contracts::ThreadChannelHandoff>,
+    ) {
         let event = ThreadChannelEvent {
+            handoff,
             thread_id: thread_id.to_owned(),
             state,
             bots,
-            timestamp: rfc3339(unix_now()).unwrap_or_default(),
+            timestamp: crate::util::now(),
         };
         let _ = self.events.send(event);
     }
@@ -544,10 +558,11 @@ impl ThreadChannelService {
     pub fn snapshot_event(&self, thread_id: &str) -> ThreadChannelEvent {
         let current = self.thread_bots(thread_id);
         ThreadChannelEvent {
+            handoff: None,
             thread_id: current.thread_id,
             state: current.state,
             bots: current.bots,
-            timestamp: rfc3339(unix_now()).unwrap_or_default(),
+            timestamp: crate::util::now(),
         }
     }
 
@@ -1825,6 +1840,7 @@ impl ThreadChannelService {
             origin,
             batch_run_id,
             false,
+            None,
         )
     }
 
@@ -1832,7 +1848,7 @@ impl ThreadChannelService {
     /// `crew_delegate_tool` can register the task in `ChannelWakeCoordinator` before the task
     /// becomes visible to `BotDrainScheduler`.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn dispatch_bot_delegation_with_id(
+    pub(super) fn dispatch_bot_delegation_with_id(
         &self,
         task_id: String,
         thread_id: &str,
@@ -1844,6 +1860,7 @@ impl ThreadChannelService {
         origin: DelegationOrigin,
         batch_run_id: Option<String>,
         goal_step: bool,
+        caller: Option<DirectCaller>,
     ) -> Result<(String, BotDrainSnapshot, Vec<DelegatedBotSummary>)> {
         if depth > CREW_MAX_DEPTH {
             return Err(CoreError::Invalid(format!(
@@ -1862,7 +1879,7 @@ impl ThreadChannelService {
         self.scheduler.allow_goal_task(thread_id, Some(&task_id))?;
         let is_writer = cfg.worktree_isolated || !owned_paths.is_empty();
 
-        let (state, snap, sorted_bots) = {
+        let (state, snap, sorted_bots, handoff) = {
             let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
             let rec = threads.entry(thread_id.to_owned()).or_default();
             rec.sync_roles_from(profile);
@@ -1886,6 +1903,14 @@ impl ThreadChannelService {
                 effort: Some(cfg.effort),
                 enqueued_at: rfc3339(unix_now()).unwrap_or_default(),
             })?;
+
+            let handoff = caller
+                .filter(|_| {
+                    depth == 1 && !goal_step && !rec.tasks.iter().any(|t| t.task_id == task_id)
+                })
+                .and_then(|caller| {
+                    caller.queued(rec, &origin, cfg, &task_id, batch_run_id.as_deref())
+                });
 
             // A claimed goal owns its own review and check steps at the integrated
             // revision. It must never open or certify an ordinary Team batch.
@@ -1925,10 +1950,10 @@ impl ThreadChannelService {
                 Self::next_state_for_dispatch(rec, &[cfg])
             };
             rec.state = next_state;
-            (next_state, snap, rec.sorted_bots())
+            (next_state, snap, rec.sorted_bots(), handoff)
         };
 
-        self.emit(thread_id, state, sorted_bots.clone());
+        self.emit_update(thread_id, state, sorted_bots.clone(), handoff);
         Ok((task_id, snap, sorted_bots))
     }
 
@@ -2221,7 +2246,7 @@ mod tests {
     use super::*;
     use orbyn_contracts::{BotEffort, BotFaceShape};
 
-    fn ready_profile() -> ProjectCrewProfile {
+    pub(super) fn ready_profile() -> ProjectCrewProfile {
         let mut p = ProjectCrewProfile::unconfigured("proj-1");
         p.state = ProjectCrewProfileState::Ready;
         p.roster = vec![
@@ -2542,6 +2567,7 @@ mod tests {
                     DelegationOrigin::ChiefOfStaff,
                     None,
                     true,
+                    None,
                 )
                 .unwrap();
             scheduler.try_acquire(thread, &bot.id, 4).unwrap();

@@ -159,6 +159,15 @@ pub struct ThreadBotsResponse {
 }
 
 wire! {
+/// A direct helper request entered the recipient's queue. No engine start or acceptance is implied.
+pub struct ThreadChannelHandoff {
+    pub task_id: String,
+    pub sender_bot_id: String,
+    pub recipient_bot_id: String,
+}
+}
+
+wire! {
 /// Live SSE event emitted by `GET /api/crew/threads/{id}/channel/stream`.
 pub struct ThreadChannelEvent {
     pub thread_id: String,
@@ -166,5 +175,8 @@ pub struct ThreadChannelEvent {
     #[serde(default)]
     pub bots: Vec<DelegatedBotSummary>,
     pub timestamp: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub handoff: Option<ThreadChannelHandoff>,
 }
 }

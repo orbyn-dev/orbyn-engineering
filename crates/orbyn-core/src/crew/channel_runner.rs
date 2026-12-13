@@ -3350,6 +3350,15 @@ impl Core {
         let auto_wake = batch_run_id.is_some();
 
         self.runs.ensure_crew_bound(self);
+        let caller = caller_child_thread_id.as_ref().and_then(|_| {
+            super::channel_router::DirectCaller::authenticated(
+                self,
+                binding,
+                &target_parent_thread_id,
+                &profile,
+                bot_arg,
+            )
+        });
         let (task_id, snap, _) = match self.crew_channels.dispatch_bot_delegation_with_id(
             task_id.clone(),
             &target_parent_thread_id,
@@ -3361,6 +3370,7 @@ impl Core {
             origin,
             batch_run_id,
             goal_step,
+            caller,
         ) {
             Ok(dispatched) => dispatched,
             Err(err) => {
@@ -3416,6 +3426,7 @@ impl Core {
 #[cfg(test)]
 mod tests {
     mod goals;
+    mod handoff;
     mod parallel;
 
     use std::sync::Arc;

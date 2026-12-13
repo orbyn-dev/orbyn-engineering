@@ -16,7 +16,6 @@ use tokio::sync::broadcast;
 use crate::agents::provider_facts::ProviderFacts;
 use crate::agents::selection::is_default_model_sentinel;
 use crate::app::Core;
-use crate::conversation::automations::rfc3339;
 use crate::crew::bot_drain::HelperModelOverride;
 use crate::crew::channel_router::{bot_matches_identifier, is_continue_command};
 use crate::crew::guard::redact;
@@ -24,7 +23,6 @@ use crate::crew::profile::{
     ProjectCrewStore, ReviewerSetupError, custom_models_for_engine, resolve_reviewer_bot,
 };
 use crate::error::{CoreError, Result};
-use crate::util::unix_now;
 
 fn require_non_empty_id(field: &str, value: &str) -> Result<()> {
     if value.trim().is_empty() {
@@ -513,10 +511,11 @@ impl Core {
         require_non_empty_id("thread_id", thread_id)?;
         let current = self.crew_thread_bots(thread_id)?;
         Ok(ThreadChannelEvent {
+            handoff: None,
             thread_id: current.thread_id,
             state: current.state,
             bots: current.bots,
-            timestamp: rfc3339(unix_now()).unwrap_or_default(),
+            timestamp: crate::util::now(),
         })
     }
 
