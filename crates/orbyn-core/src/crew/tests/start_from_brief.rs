@@ -883,12 +883,16 @@ async fn session_plan_person_start_delivers_only_the_selected_step_and_constrain
                     constraints: "Use fixture data".into(),
                     steps: vec![
                         wire::SessionPlanStep {
+                            acceptance: Some("Totals must match".into()),
+                            evidence: Some("PRIVATE-CREW-NOTE".into()),
                             depends_on: Some(vec!["b".into()]),
                             id: "a".into(),
                             title: "Check the totals".into(),
                             completed: false,
                         },
                         wire::SessionPlanStep {
+                            acceptance: Some("Other criteria".into()),
+                            evidence: Some("PRIVATE-OTHER-NOTE".into()),
                             depends_on: None,
                             id: "b".into(),
                             title: "Unrelated notes".into(),
@@ -898,6 +902,8 @@ async fn session_plan_person_start_delivers_only_the_selected_step_and_constrain
                             id: "c".into(),
                             title: "Blocked work".into(),
                             completed: false,
+                            acceptance: None,
+                            evidence: None,
                             depends_on: Some(vec!["a".into()]),
                         },
                     ],
@@ -949,7 +955,11 @@ async fn session_plan_person_start_delivers_only_the_selected_step_and_constrain
     let prompt = &w.sent_to(&worker)[0];
     assert!(prompt.contains("Check the totals"));
     assert!(prompt.contains("Use fixture data"));
+    assert!(prompt.contains("Totals must match"));
     for private in [
+        "PRIVATE-CREW-NOTE",
+        "PRIVATE-OTHER-NOTE",
+        "Other criteria",
         "Private heading",
         "Private document",
         "Unrelated notes",

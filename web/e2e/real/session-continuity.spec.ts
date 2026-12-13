@@ -386,3 +386,75 @@ test("two desktop windows review a combined plan without saving until the latest
     await service.stop();
   }
 });
+
+test("acceptance checks carry forward while evidence and dependent completion stay with the source", async ({ page }, info) => {
+  test.setTimeout(90_000);
+  const service = await startFakeService(info.outputPath("private-evidence-launches.ndjson"));
+  try {
+    const { source, setup } = await trustedSolo(page, service);
+    const path = `/api/threads/${source.id}/session-plan`;
+    await setup(path, { expected_revision: 0, plan: {
+      id: "", title: "Invoice exports", markdown: "Verify the invoice dates.", constraints: "", steps: [
+        { id: "dates", title: "Review dates", completed: false },
+        { id: "export", title: "Verify download", completed: false, depends_on: ["dates"] },
+      ],
+    } });
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await page.goto(`${service.page}#/threads/${source.id}`);
+    const open = page.getByRole("button", { name: "Session", exact: true });
+    const session = page.getByRole("dialog", { name: "Session plan", exact: true });
+    await open.click();
+    await session.getByRole("button", { name: "Revise plan" }).click();
+    const editor = page.getByRole("dialog", { name: "Revise plan", exact: true });
+    await editor.getByRole("button", { name: "Check and evidence for step 1" }).click();
+    const acceptance = "The CSV includes both boundary dates.";
+    const evidence = "Private local observation 8312.";
+    await editor.getByRole("textbox", { name: "Acceptance check", exact: true }).fill(acceptance);
+    const complete = (n: number) => editor.getByRole("checkbox", { name: `Complete step ${n}`, exact: true });
+    const note = editor.getByRole("textbox", { name: "Evidence note", exact: true });
+    await expect(complete(1)).toBeDisabled();
+    await note.fill("   ");
+    await expect(complete(1)).toBeDisabled();
+    await note.fill(evidence);
+    await complete(1).check();
+    await complete(2).check();
+    await editor.getByRole("button", { name: "Save revision" }).click();
+    await expect(session).toContainText("Revision 2 saved");
+    const original = await service.api<SessionPlanState>("GET", path);
+    expect(original.plan!.steps).toMatchObject([
+      { id: "dates", completed: true, acceptance, evidence },
+      { id: "export", completed: true, depends_on: ["dates"] },
+    ]);
+
+    await page.reload();
+    await open.click();
+    await expect(session).toContainText("2 of 2 complete");
+    await session.getByLabel("Check and evidence for Review dates", { exact: true }).click();
+    await expect(session.getByText(acceptance)).toBeVisible();
+    await expect(session.getByText(evidence)).toBeVisible();
+    await session.getByRole("button", { name: "Continue in new session…" }).click();
+    const preview = page.getByRole("dialog", { name: "Continue in new session", exact: true });
+    await expect(preview).toContainText(acceptance);
+    await expect(preview).not.toContainText(evidence);
+    await expect(preview).toContainText("Evidence notes stay in this session");
+    await preview.getByRole("button", { name: "Create linked session" }).click();
+    await preview.getByRole("button", { name: "Open linked session" }).click();
+    await expect(page.getByRole("textbox", { name: "Message Plan continuation", exact: true })).toHaveValue("");
+    await open.click();
+    await expect(session).toContainText("0 of 2 complete");
+    await expect(session).toContainText("Waiting for Review dates");
+    await session.getByLabel("Check and evidence for Review dates", { exact: true }).click();
+    await expect(session).toContainText(acceptance);
+    await expect(session).not.toContainText(evidence);
+    const [link] = await service.api<SessionPlanContinuation[]>("GET", path + "/continuations");
+    const copy = await service.api<SessionPlanState>("GET", `/api/threads/${link!.target_thread_id}/session-plan`);
+    expect(copy.plan!.steps).toMatchObject([
+      { id: "dates", completed: false, acceptance },
+      { id: "export", completed: false, depends_on: ["dates"] },
+    ]);
+    expect(copy.plan!.steps[0]).not.toHaveProperty("evidence");
+    expect(await service.api<SessionPlanState>("GET", path)).toEqual(original);
+  } finally {
+    await service.stop();
+  }
+});

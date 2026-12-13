@@ -94,3 +94,20 @@ it("keeps the continuation action out of a browser without desktop authority", a
   expect(screen.queryByRole("button", { name: "Continue in new session…" })).toBeNull();
   expect(wireWrites()).toEqual([]);
 });
+
+it("previews reopened work and excludes evidence from the linked session", async () => {
+  const [first, second, third] = saved.plan!.steps;
+  const steps = [{ ...first!, acceptance: "Preserve header", evidence: "Private CSV" },
+    { ...second!, completed: true, depends_on: [first!.id] }, third!];
+  saved = api.handle("POST", path, { expected_revision: saved.revision, plan: { ...saved.plan!, steps } }).body as SessionPlanState;
+  const { user, dialog, create } = await preview();
+  expect(dialog.getByText(/0 of 3 steps marked complete/)).toBeVisible();
+  expect(dialog.getByText(/Evidence notes stay in this session/)).toBeVisible();
+  expect(dialog.getByText("Preserve header")).toBeVisible();
+  expect(dialog.queryByText(/Private CSV/)).toBeNull();
+  await user.click(create);
+  await dialog.findByRole("button", { name: "Open linked session" });
+  const target = api.handle("GET", "/api/threads/" + links()[0]!.target_thread_id + "/session-plan").body as SessionPlanState;
+  expect(target.plan?.steps[0]?.acceptance).toBe("Preserve header");
+  expect(target.plan?.steps.every((step) => !step.completed && !step.evidence)).toBe(true);
+});

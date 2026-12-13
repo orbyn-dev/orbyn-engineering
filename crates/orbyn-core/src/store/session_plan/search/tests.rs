@@ -11,6 +11,8 @@ fn attach(store: &Store, thread: &str, count: usize) {
         constraints: "Hidden constraints".into(),
         steps: (0..count)
             .map(|i| SessionPlanStep {
+                acceptance: None,
+                evidence: None,
                 depends_on: None,
                 id: format!("s{i}"),
                 title: format!("Check Éxports 100%_{i}"),

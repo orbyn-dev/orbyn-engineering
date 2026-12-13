@@ -4,4 +4,12 @@ export type SessionPlanStep = { id: string, title: string, completed: boolean,
 /**
  * IDs of steps in this plan that must be complete before this step can start.
  */
-depends_on?: Array<string>, };
+depends_on?: Array<string>, 
+/**
+ * Completion criteria shared with the assigned worker. Empty clears.
+ */
+acceptance?: string, 
+/**
+ * Private human note, never verification or engine context. Empty clears.
+ */
+evidence?: string, };

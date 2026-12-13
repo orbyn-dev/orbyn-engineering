@@ -1,3 +1,4 @@
+import { carryChecks, checkProblem, explicitCheckClears } from "../../lib/planChecks";
 import type { SessionPlan } from "../../generated/SessionPlan";
 import type { SessionPlanStep as Step } from "../../generated/SessionPlanStep";
 import { carryDependencies, validDependencies } from "../../lib/sessionPlanSteps";
@@ -15,9 +16,10 @@ interface MergeResult {
   problem: string | null;
 }
 
-function sameStep(a?: Step, b?: Step) {
+function sameStep(a?: Step, b?: Step, compareNotes = true) {
   if (!a || !b) return a === b;
-  if (a.title !== b.title || a.completed !== b.completed) return false;
+  if (a.title !== b.title || a.completed !== b.completed || (a.acceptance ?? "") !== (b.acceptance ?? "") ||
+      (compareNotes && (a.evidence ?? "") !== (b.evidence ?? ""))) return false;
   const required = new Set(a.depends_on);
   return required.size === (b.depends_on?.length ?? 0) && !b.depends_on?.some((id) => !required.has(id));
 }
@@ -28,7 +30,7 @@ function matchesChain(step: Step, merged: Map<string, Step>, source: Map<string,
   const pending = new Set([step.id]);
   for (const id of pending) {
     const item = merged.get(id);
-    if (!item || !sameStep(item, source.get(id))) return false;
+    if (!item || !sameStep(item, source.get(id), id === step.id)) return false;
     for (const required of item.depends_on ?? []) pending.add(required);
   }
   return true;
@@ -41,7 +43,9 @@ function describe(step: Step | undefined, steps: Step[]) {
     return index < 0 ? "Missing step" : `${index + 1}. ${steps[index]!.title}`;
   });
   return [step.title, step.completed ? "Completed" : "Open",
-    prerequisites?.length ? "Requires " + prerequisites.join(", ") : "No prerequisites"].join("\n");
+    prerequisites?.length ? "Requires " + prerequisites.join(", ") : "No prerequisites",
+    ...(step.acceptance?.trim() ? ["Acceptance check · " + step.acceptance] : []),
+    ...(step.evidence?.trim() ? ["Evidence note · " + step.evidence] : [])].join("\n");
 }
 
 function problemFor(plan: SessionPlan) {
@@ -87,7 +91,7 @@ export function mergePlan(
   }
 
   // Only the draft is a pending write. Stored revisions are complete snapshots.
-  const pending = carryDependencies(base.steps, draft.steps);
+  const pending = carryChecks(base.steps, carryDependencies(base.steps, draft.steps));
   const index = (steps: Step[]) => new Map(steps.map((step) => [step.id, step]));
   const original = index(base.steps);
   const local = index(pending);
@@ -110,7 +114,7 @@ export function mergePlan(
     if (!chosen) continue;
     // An omitted field on save would inherit the latest edges, even when the
     // user deliberately chose a version without any prerequisites.
-    plan.steps.push(!chosen.depends_on && theirs?.depends_on?.length ? { ...chosen, depends_on: [] } : chosen);
+    plan.steps.push(explicitCheckClears(!chosen.depends_on && theirs?.depends_on?.length ? { ...chosen, depends_on: [] } : chosen, theirs));
   }
   const problem = problemFor(plan);
   if (problem) return { plan, conflicts, problem };
@@ -121,5 +125,5 @@ export function mergePlan(
       return { plan, conflicts, problem: `Prerequisites changed for “${step.title}”. Reopen this step and check its requirements before marking it complete again.` };
     }
   }
-  return { plan, conflicts, problem: null };
+  return { plan, conflicts, problem: checkProblem(plan.steps, latest.steps) };
 }

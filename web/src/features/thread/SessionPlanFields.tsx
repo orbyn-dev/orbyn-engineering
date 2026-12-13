@@ -1,3 +1,6 @@
+import { useState } from "react";
+import type { SessionPlanStep } from "../../generated/SessionPlanStep";
+import { checkLimitProblem, checkProblem, checkWarnings, staleEvidence } from "../../lib/planChecks";
 import { blockedHelp, dependents, ready, validDependencies } from "../../lib/sessionPlanSteps";
 import { PlanPrerequisites } from "./PlanPrerequisites";
 import { Plus, X } from "lucide-react";
@@ -6,14 +9,50 @@ import { Button, Field, IconButton } from "../../ui/controls";
 
 const bytes = (text: string) => new TextEncoder().encode(text).length;
 
-export function validPlan(plan: SessionPlan) {
+export function validPlan(plan: SessionPlan, previous?: SessionPlanStep[]) {
   return Boolean(plan.title.trim()) && [...plan.title].length <= 200 &&
     bytes(plan.markdown) <= 65536 && bytes(plan.constraints) <= 2048 &&
-    validDependencies(plan.steps) && plan.steps.every((step) => step.title.trim() && [...step.title].length <= 300);
+    validDependencies(plan.steps) && !checkProblem(plan.steps, previous) && plan.steps.every((step) => step.title.trim() && [...step.title].length <= 300);
 }
 
-export function SessionPlanFields({ plan, onChange }: { plan: SessionPlan; onChange(next: SessionPlan): void }) {
-  const patch = (id: string, change: { title?: string; completed?: boolean; depends_on?: string[] }) =>
+function StepChecks({ step, number, change }: {
+  step: SessionPlanStep;
+  number: number;
+  change(fields: Pick<SessionPlanStep, "acceptance" | "evidence">): void;
+}) {
+  const [open, setOpen] = useState(false);
+  return <div className="sp-checks">
+    <Button small aria-expanded={open} aria-label={`Check and evidence for step ${number}`} onClick={() => setOpen(!open)}>
+      Check and evidence
+    </Button>
+    {!open && (step.acceptance?.trim() || step.evidence?.trim()) && <span className="sp-note">
+      {[step.acceptance?.trim() && "Check added", step.evidence?.trim() && "Note added"].filter(Boolean).join(" · ")}
+    </span>}
+    {open && <div className="sp-stack" role="group" aria-label={`Check and evidence for step ${number}`}>
+      <Field label="Acceptance check" hint="Shared with Solo and with Crew when you hand off this step.">
+        {(props) => <textarea {...props} rows={2} value={step.acceptance ?? ""} onChange={(e) => change({ acceptance: e.target.value })} />}
+      </Field>
+      <Field label="Evidence note" hint="Private to this session and its draft files. A note doesn’t prove verification.">
+        {(props) => <textarea {...props} rows={2} spellCheck={false} autoComplete="off" value={step.evidence ?? ""}
+          onChange={(e) => change({ evidence: e.target.value })} />}
+      </Field>
+    </div>}
+  </div>;
+}
+
+export function StepCheckText({ step, hideEvidence }: { step: SessionPlanStep; hideEvidence?: boolean }) {
+  return <>
+    {step.acceptance?.trim() && <div className="sp-source"><b>Acceptance check</b><br />{step.acceptance}</div>}
+    {!hideEvidence && step.evidence?.trim() && <div className="sp-source"><b>Evidence note</b><br />{step.evidence}</div>}
+  </>;
+}
+
+export function SessionPlanFields({ plan, previous, onChange }: {
+  plan: SessionPlan; previous?: SessionPlanStep[]; onChange(next: SessionPlan): void;
+}) {
+  const warnings = checkWarnings(plan.steps, previous);
+  const limit = checkLimitProblem(plan.steps);
+  const patch = (id: string, change: Partial<Omit<SessionPlanStep, "id">>) =>
     onChange({ ...plan, steps: plan.steps.map((step) => step.id === id ? { ...step, ...change } : step) });
   return <>
     <Field label="Title" error={[...plan.title].length > 200 ? "Use up to 200 characters." : null}>
@@ -29,13 +68,15 @@ export function SessionPlanFields({ plan, onChange }: { plan: SessionPlan; onCha
       <Button small icon={<Plus size={14} aria-hidden />} disabled={plan.steps.length >= 100}
         onClick={() => onChange({ ...plan, steps: [...plan.steps, { id: crypto.randomUUID(), title: "", completed: false }] })}>Add step</Button>
     </div>
+    {limit && <p className="field-error" role="alert">{limit}</p>}
     {plan.steps.map((step, i) => {
+      const warning = warnings.get(step.id);
       const referenced = dependents(plan.steps, step.id);
       const finished = referenced.find((s) => s.completed);
       const blocked = !step.completed && !ready(plan.steps, step);
       return <div key={step.id}>
       <div className="sp-step">
-        <input type="checkbox" aria-label={`Complete step ${i + 1}`} disabled={blocked || !!finished} checked={step.completed} onChange={(e) => patch(step.id, { completed: e.target.checked })} />
+        <input type="checkbox" aria-label={`Complete step ${i + 1}`} disabled={blocked || !!finished || (!step.completed && !!warning)} checked={step.completed} onChange={(e) => patch(step.id, { completed: e.target.checked })} />
         <input type="text" aria-label={`Step ${i + 1}`} required value={step.title} onChange={(e) => patch(step.id, { title: e.target.value })} />
         <IconButton disabled={!!referenced.length} label={`Remove step ${i + 1}`} onClick={() => onChange({ ...plan, steps: plan.steps.filter((s) => s.id !== step.id) })}><X size={14} /></IconButton>
       </div>
@@ -43,6 +84,10 @@ export function SessionPlanFields({ plan, onChange }: { plan: SessionPlan; onCha
       {blocked && <p className="sp-note">{blockedHelp}</p>}
       {finished && <p className="sp-note">Reopen {finished.title || "the dependent step"} first.</p>}
       {!!referenced.length && <p className="sp-note">Remove this prerequisite from {referenced.map((s) => s.title || "Untitled step").join(", ")} before deleting this step.</p>}
+      <StepChecks step={step} number={i + 1} change={(fields) => patch(step.id, fields)} />
+      {warning && <p className={step.completed ? "field-error" : "sp-note"} role="status">
+        Step {i + 1} · {warning === staleEvidence && !step.completed ? "Save this step as open or add a fresh evidence note before marking it complete again." : warning}
+      </p>}
       {plan.steps.length > 1 && <PlanPrerequisites steps={plan.steps} index={i} onChange={(depends_on) => patch(step.id, { depends_on })} />}
     </div>;
     })}

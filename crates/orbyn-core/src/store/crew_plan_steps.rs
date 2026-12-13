@@ -34,7 +34,15 @@ fn selected(conn: &Connection, project: &str, reference: &CrewPlanStepRef) -> Re
             "Complete the prerequisites before assigning this step.".into(),
         ));
     }
-    Ok(json!({"step":step.title,"constraints":plan.constraints}))
+    let mut fields = json!({"step":step.title,"constraints":plan.constraints});
+    if let Some(criteria) = step
+        .acceptance
+        .as_deref()
+        .filter(|text| !text.trim().is_empty())
+    {
+        fields["acceptance"] = Value::String(criteria.into());
+    }
+    Ok(fields)
 }
 
 fn available(conn: &Connection, reference: &CrewPlanStepRef) -> Result<()> {
@@ -276,6 +284,8 @@ mod tests {
                         constraints: "Read only".into(),
                         steps: ["first", "second"]
                             .map(|id| SessionPlanStep {
+                                acceptance: None,
+                                evidence: None,
                                 depends_on: None,
                                 id: id.into(),
                                 title: format!("Check {id}"),

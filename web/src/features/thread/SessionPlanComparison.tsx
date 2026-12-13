@@ -1,3 +1,5 @@
+import { explicitCheckClears } from "../../lib/planChecks";
+import { StepCheckText } from "./SessionPlanFields";
 import { dependencyLabel } from "../../lib/sessionPlanSteps";
 import { useState } from "react";
 import type { SessionPlan } from "../../generated/SessionPlan";
@@ -8,7 +10,7 @@ import { useAsync } from "../../lib/useAsync";
 import { Button } from "../../ui/controls";
 import { readPlanHistory } from "./api";
 
-function Snapshot({ plan, other }: { plan: SessionPlan | null; other: SessionPlan | null }) {
+function Snapshot({ plan, other, hideEvidence }: { plan: SessionPlan | null; other: SessionPlan | null; hideEvidence?: boolean }) {
   if (!plan) return <p>No plan attached</p>;
   const match = plan.id === other?.id ? other : null;
   return <>
@@ -18,19 +20,23 @@ function Snapshot({ plan, other }: { plan: SessionPlan | null; other: SessionPla
     <ol>{plan.steps.map((step) => {
       const previous = match?.steps.find((s) => s.id === step.id);
       const changed = previous && (previous.completed !== step.completed || previous.title !== step.title ||
+        (previous.acceptance ?? "") !== (step.acceptance ?? "") ||
+        (!hideEvidence && (previous.evidence ?? "") !== (step.evidence ?? "")) ||
         JSON.stringify([...(previous.depends_on ?? [])].sort()) !== JSON.stringify([...(step.depends_on ?? [])].sort()));
       return <li key={step.id}>{step.title} · {step.completed ? "Complete" : "Open"}
-        {previous ? changed ? " · Changed" : "" : " · Only here"}{!!step.depends_on?.length && <small className="sp-note">{dependencyLabel(plan.steps, step)}</small>}</li>;
+        {previous ? changed ? " · Changed" : "" : " · Only here"}{!!step.depends_on?.length && <small className="sp-note">{dependencyLabel(plan.steps, step)}</small>}
+        <StepCheckText step={step} hideEvidence={hideEvidence} /></li>;
     })}</ol>
   </>;
 }
 
-export function SessionPlanComparison({ left, right, leftLabel, rightLabel }: {
+export function SessionPlanComparison({ left, right, leftLabel, rightLabel, hideEvidence }: {
+  hideEvidence?: boolean;
   left: SessionPlan | null; right: SessionPlan | null; leftLabel: string; rightLabel: string;
 }) {
   return <div className="sp-pair">
-    <div><strong>{leftLabel}</strong><Snapshot plan={left} other={right} /></div>
-    <div><strong>{rightLabel}</strong><Snapshot plan={right} other={left} /></div>
+    <div><strong>{leftLabel}</strong><Snapshot hideEvidence={hideEvidence} plan={left} other={right} /></div>
+    <div><strong>{rightLabel}</strong><Snapshot hideEvidence={hideEvidence} plan={right} other={left} /></div>
   </div>;
 }
 
@@ -84,8 +90,10 @@ function HistoryPicker({ states, current, onRestore }: { states: SessionPlanStat
         {source && <PlanExport historical key={left.revision} plan={source} revision={left.revision} />}
         <Button disabled={Boolean(blocked)} onClick={() => {
           if (source && !blocked) onRestore({ ...source, id: current.plan?.id ?? "",
-            steps: source.steps.map((step) => !step.depends_on && current.plan?.steps.some((s) => s.id === step.id && s.depends_on?.length)
-              ? { ...step, depends_on: [] } : step),
+            steps: source.steps.map((step) => {
+              const saved = current.plan?.steps.find((s) => s.id === step.id);
+              return explicitCheckClears(!step.depends_on && saved?.depends_on?.length ? { ...step, depends_on: [] } : step, saved);
+            }),
           }, left.revision);
         }}>Restore revision {left.revision} as draft</Button>
       </div>

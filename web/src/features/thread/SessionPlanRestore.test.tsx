@@ -138,3 +138,17 @@ it("explicitly clears a new prerequisite when restoring a revision from before i
   expect(await screen.findByText("Revision 3 saved")).toBeVisible();
   expect(read().plan?.steps[1]?.depends_on).toEqual([]);
 });
+
+it("compares acceptance and private notes and clears both when restoring an earlier open step", async () => {
+  const current = read().plan!;
+  write({ ...current, steps: [current.steps[0]!, { ...current.steps[1]!, acceptance: "Check export", evidence: "Private review" }] });
+  const user = open();
+  await user.click(await button("Compare revisions"));
+  expect(await screen.findByText("Check export")).toBeVisible();
+  expect(screen.getByText("Private review")).toBeVisible();
+  expect(screen.getAllByText(/Changed/)).toHaveLength(2);
+  await user.click(await button("Restore revision 1 as draft"));
+  await user.click(await button("Save revision"));
+  expect(await screen.findByText("Revision 3 saved")).toBeVisible();
+  expect(read().plan?.steps[1]).toMatchObject({ acceptance: "", evidence: "" });
+});

@@ -73,7 +73,9 @@ export function PlanImport({ draft, pinned, onChange }: {
         {fork && <section className="sp-stack" aria-label="Fork fields">
           <strong>{fork.title}</strong>
           <div className="sp-source">Constraints · {fork.constraints || "None"}</div>
-          <ol>{fork.steps.map((step, i) => <li key={i}>{step.title}{!!step.depends_on?.length && <p className="sp-note">{dependencyLabel(fork.steps, step)}</p>}</li>)}</ol>
+          <ol>{fork.steps.map((step, i) => <li key={i}>{step.title}
+            {step.acceptance && <div className="sp-source">Acceptance check · {step.acceptance}</div>}
+            {!!step.depends_on?.length && <p className="sp-note">{dependencyLabel(fork.steps, step)}</p>}</li>)}</ol>
           <p className="sp-note">All steps start open. Review the draft before attaching it.</p>
           <div><Button onClick={() => {
             onChange({ ...fork, steps: freshForkSteps(fork.steps) });

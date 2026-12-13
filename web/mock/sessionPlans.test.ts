@@ -43,3 +43,38 @@ it("lists only attached project plans and never exposes the plan body or constra
   api.handle("POST", path, { expected_revision: 1, plan: null });
   expect(api.handle("GET", summaries).body).toEqual([]);
 });
+
+it("checks evidence on completion, preserves omitted fields and honors explicit clearing", () => {
+  const api = createMockApi();
+  const step = { ...plan.steps[0]!, completed: true };
+  const checked = { ...step, acceptance: "Dates match", evidence: "Observed on device" };
+  const save = (revision: number, id: string, row: typeof step & { acceptance?: string; evidence?: string }) =>
+    api.handle("POST", path, { expected_revision: revision, plan: { ...plan, id, steps: [row] } });
+  expect(save(0, "", { ...checked, evidence: " " }).status).toBe(400);
+  expect(save(0, "", { ...checked, acceptance: "é".repeat(1025) }).status).toBe(400);
+  const first = save(0, "", checked).body as SessionPlanState;
+  const id = first.plan!.id;
+  expect(save(1, id, step).body).toMatchObject({ revision: 2, plan: { steps: [checked] } });
+  expect(save(2, id, { ...step, acceptance: "New check" }).status).toBe(400);
+  expect(save(2, id, { ...step, acceptance: "", evidence: "", completed: false }).body)
+    .toMatchObject({ revision: 3, plan: { steps: [{ acceptance: "", evidence: "", completed: false }] } });
+});
+
+it("reopens transitive dependents when continuing without private evidence, leaving the source intact", () => {
+  const api = createMockApi();
+  const steps = [
+    { id: "end", title: "Export", completed: true, depends_on: ["middle"] },
+    { id: "middle", title: "Verify", completed: true, depends_on: ["first"] },
+    { id: "first", title: "Dates", completed: true, acceptance: "Dates match", evidence: "Private receipt" },
+    { id: "other", title: "Read", completed: true },
+  ];
+  const first = api.handle("POST", path, { expected_revision: 0, plan: { ...plan, steps } }).body as SessionPlanState;
+  const link = api.handle("POST", path + "/continue", { expected_revision: 1, plan_id: first.plan!.id });
+  expect(link.status).toBe(200);
+  const id = (link.body as { target_thread_id: string }).target_thread_id;
+  const copy = api.handle("GET", `/api/threads/${id}/session-plan`).body as SessionPlanState;
+  expect(copy.plan!.steps.map((step) => step.completed)).toEqual([false, false, false, true]);
+  expect(copy.plan!.steps[2]?.acceptance).toBe("Dates match");
+  expect(JSON.stringify(copy)).not.toContain("Private receipt");
+  expect(api.handle("GET", path).body).toEqual(first);
+});

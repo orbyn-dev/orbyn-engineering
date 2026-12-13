@@ -1,3 +1,4 @@
+import { carryChecks, checkProblem, continuationSteps } from "../src/lib/planChecks.ts";
 import { carryDependencies, ready, validDependencies } from "../src/lib/sessionPlanSteps.ts";
 import type { SessionPlanAssignment } from "../src/generated/SessionPlanAssignment.ts";
 import type { CrewTaskFromBrief } from "../src/generated/CrewTaskFromBrief.ts";
@@ -42,6 +43,7 @@ export function createSessionPlansMock() {
       }
       const target = create();
       const plan = { ...structuredClone(state.plan), id: `plan-${target.id}-1` };
+      plan.steps = continuationSteps(plan.steps);
       histories.set(target.id, [{ revision: 1, plan }]);
       const link = { source_thread_id: source.id, source_plan_id: state.plan.id, source_revision: state.revision,
         target_thread_id: target.id, target_plan_id: plan.id, created_at: target.created_at };
@@ -128,10 +130,13 @@ export function createSessionPlansMock() {
           typeof plan.constraints !== "string" || bytes(plan.constraints) > 2048 ||
           !Array.isArray(plan.steps) || plan.steps.length > 100 ||
           plan.steps.some((s) => !s || typeof s.id !== "string" || !s.id.trim() || [...s.id].length > 64 ||
-            typeof s.title !== "string" || !s.title.trim() || [...s.title].length > 300 || typeof s.completed !== "boolean") ||
+            typeof s.title !== "string" || !s.title.trim() || [...s.title].length > 300 || typeof s.completed !== "boolean" ||
+            (s.acceptance != null && typeof s.acceptance !== "string") ||
+            (s.evidence != null && typeof s.evidence !== "string")) ||
           new Set(plan.steps.map((s) => s.id)).size !== plan.steps.length) return invalid;
-        plan.steps = carryDependencies(current.plan?.steps ?? [], plan.steps);
-        if (!validDependencies(plan.steps)) return invalid;
+        const previous = current.plan?.steps ?? [];
+        plan.steps = carryChecks(previous, carryDependencies(previous, plan.steps));
+        if (!validDependencies(plan.steps) || checkProblem(plan.steps, previous)) return invalid;
         if (!plan.id) plan.id = `plan-${thread}-${current.revision + 1}`;
       }
       const next = { revision: current.revision + 1, plan };

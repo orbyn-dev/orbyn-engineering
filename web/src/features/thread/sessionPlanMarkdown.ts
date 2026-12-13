@@ -13,6 +13,7 @@ export function sessionPlanMarkdown(plan: SessionPlan, revision: number): string
   if (plan.steps.length) {
     parts.push("## Checklist", plan.steps.map((step) =>
       `- [${step.completed ? "x" : " "}] ${label(step.title)}` +
+      (step.acceptance ? "\n  - Acceptance check: " + label(step.acceptance) : "") +
       (step.depends_on?.length ? "\n  - Prerequisites: " + step.depends_on.map((id) =>
         "step " + (plan.steps.findIndex((s) => s.id === id) + 1)).join(", ") : "")).join("\n"));
   }

@@ -1,3 +1,5 @@
+import { continuationSteps } from "../../lib/planChecks";
+import { StepCheckText } from "./SessionPlanFields";
 import { dependencyLabel } from "../../lib/sessionPlanSteps";
 import { useEffect, useRef, useState } from "react";
 import type { Thread } from "../../api/types";
@@ -68,6 +70,7 @@ function Links({ threadId, current, canWrite, onNavigate, source, projectName }:
     }
   };
   const close = () => setPreview(false);
+  const copied = preview && plan ? continuationSteps(plan.steps) : [];
   return <>
     {!preview && failure && <p role="alert">{failure}</p>}
     {eligible && !exists && !failure && <Button small onClick={() => setPreview(true)}>Continue in new session…</Button>}
@@ -92,8 +95,9 @@ function Links({ threadId, current, canWrite, onNavigate, source, projectName }:
         <p>New Solo session · {projectName} · {source.engine} · Supervised</p>
         <p>Starts in the project folder. No messages, drafts, worktree, Crew assignments or approvals carry over.</p>
         {source.worktree && <p className="sp-note">Your branch and code changes stay in the original worktree.</p>}
-        <p>{plan.steps.filter((step) => step.completed).length} of {plan.steps.length} steps marked complete. Progress carries over without verifying results.</p>
-        {plan.steps.length > 0 && <ol>{plan.steps.map((step) => <li key={step.id}>{step.title} · {step.completed ? "Complete" : "Open"}{!!step.depends_on?.length && <small className="sp-note">{dependencyLabel(plan.steps, step)}</small>}</li>)}</ol>}
+        <p>{copied.filter((step) => step.completed).length} of {copied.length} steps marked complete. Progress carries over without verifying results.</p>
+        {plan.steps.some((step) => step.evidence?.trim()) && <p className="sp-note">Evidence notes stay in this session. Steps with notes and their dependent steps reopen in the linked session.</p>}
+        {copied.length > 0 && <ol>{copied.map((step) => <li key={step.id}>{step.title} · {step.completed ? "Complete" : "Open"}{!!step.depends_on?.length && <small className="sp-note">{dependencyLabel(copied, step)}</small>}<StepCheckText step={step} hideEvidence /></li>)}</ol>}
         <details><summary>Plan text and constraints</summary>
           <div className="sp-source">{plan.markdown}</div>
           <div className="sp-source"><strong>Constraints</strong><br />{plan.constraints || "None"}</div>

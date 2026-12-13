@@ -6,7 +6,8 @@ import { saveTextFile } from "../../lib/download";
 import { installMockFetch } from "../../test-support";
 import { wireWrites } from "../../wire.test-support";
 import { SessionPlanDialog } from "./SessionPlanDialog";
-import { forkMarkdown, parseFork } from "./planForkFormat";
+import { sessionPlanMarkdown } from "./sessionPlanMarkdown";
+import { forkMarkdown, freshForkSteps, parseFork } from "./planForkFormat";
 
 vi.mock("../../lib/download", () => ({ saveTextFile: vi.fn() }));
 const path = "/api/threads/t-done/session-plan";
@@ -122,4 +123,24 @@ it.each([
   portable.replace("Check headers", "   "), portable + "é".repeat(32768),
 ])("ignores noncanonical or invalid fork fields (%#)", (text) => {
   expect(parseFork(text)).toBeNull();
+});
+
+it("exports checks without private notes and remaps v3 fork prerequisites to new open steps", () => {
+  const source = { ...plan, id: "original", steps: [
+    { ...plan.steps[0]!, acceptance: "Dates match", evidence: "Private reference" },
+    { id: "dependent", title: "Export CSV", completed: true, depends_on: ["old-step"] },
+  ] };
+  const text = forkMarkdown("t-done", source, 3);
+  expect(text).toContain("Orbyn plan fork v3");
+  for (const copy of [sessionPlanMarkdown(source, 3), text]) {
+    expect(copy).toContain("Dates match");
+    expect(copy).not.toContain("Private reference");
+  }
+  const fork = freshForkSteps(parseFork(text)!.steps);
+  expect(fork[0]?.acceptance).toBe("Dates match");
+  expect(fork[1]?.depends_on).toEqual([fork[0]!.id]);
+  expect(fork.every((row) => !row.completed && !("evidence" in row))).toBe(true);
+  expect(freshForkSteps(source.steps)[0]).not.toHaveProperty("evidence");
+  expect(parseFork(text.replace("Dates match", "é".repeat(1025)))).toBeNull();
+  expect(parseFork(text.replace('"acceptance":', '"evidence":'))).toBeNull();
 });

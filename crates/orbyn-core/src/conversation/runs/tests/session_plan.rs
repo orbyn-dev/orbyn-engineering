@@ -27,6 +27,8 @@ async fn solo_turn_refreshes_the_masked_plan_after_compaction_and_stops_after_de
             constraints: format!("Stay in scope {secret}"),
             steps: vec![
                 SessionPlanStep {
+                    acceptance: Some(format!("Check receipt {secret}")),
+                    evidence: Some("PRIVATE-SOLO-NOTE".into()),
                     depends_on: None,
                     id: secret.clone(),
                     title: format!("Step {secret}"),
@@ -36,6 +38,8 @@ async fn solo_turn_refreshes_the_masked_plan_after_compaction_and_stops_after_de
                     id: "follow-up".into(),
                     title: "Follow up".into(),
                     completed: false,
+                    acceptance: None,
+                    evidence: None,
                     depends_on: Some(vec![secret.clone()]),
                 },
             ],
@@ -80,6 +84,20 @@ async fn solo_turn_refreshes_the_masked_plan_after_compaction_and_stops_after_de
     let sent = sent.plan.unwrap();
     assert_eq!(sent.id, plan_id);
     assert!(sent.constraints.contains("[hidden: "));
+    assert!(
+        sent.steps[0]
+            .acceptance
+            .as_deref()
+            .unwrap()
+            .contains("Check receipt [hidden: ")
+    );
+    assert!(sent.steps[0].evidence.is_none());
+    assert!(
+        specs
+            .iter()
+            .all(|spec| !spec.prompt.contains("PRIVATE-SOLO-NOTE")
+                && !spec.context.contains("PRIVATE-SOLO-NOTE"))
+    );
     assert!(!specs[0].context.contains("Original plan"));
     assert!(specs[0].prompt.ends_with(first_prompt.as_str()));
     assert_eq!(specs[1].user_prompt, "/compact");
@@ -88,6 +106,7 @@ async fn solo_turn_refreshes_the_masked_plan_after_compaction_and_stops_after_de
     assert!(!specs[2].user_prompt.contains("Original plan"));
     assert_eq!(specs[3].user_prompt, "after detach");
     let log = timeline(&f);
+    assert!(!log.contains("PRIVATE-SOLO-NOTE"));
     assert!(!log.contains("Original plan"));
     assert!(!log.contains("Revised plan"));
     assert!(!log.contains(&secret));
@@ -219,6 +238,8 @@ async fn forced_compaction_after_500_calls_keeps_the_accepted_step_and_resumes_o
             ]
             .into_iter()
             .map(|(id, title)| SessionPlanStep {
+                acceptance: None,
+                evidence: None,
                 depends_on: (id == "verify").then(|| vec!["inspect".into()]),
                 id: id.into(),
                 title: title.into(),

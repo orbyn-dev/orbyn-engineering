@@ -6,6 +6,7 @@ import { saveTextFile } from "../../lib/download";
 import { useWorkspace } from "../../product/state/workspace";
 import { installMockFetch } from "../../test-support";
 import { SessionPlanDialog } from "./SessionPlanDialog";
+import { SessionDraftFiles } from "./SessionDraftFiles";
 import { encodeDraft, parseDraft, readDraft, reconcileDraft } from "./sessionDraftFile";
 
 vi.mock("../../lib/download", () => ({ saveTextFile: vi.fn() }));
@@ -110,4 +111,53 @@ it("eng2-plan-draft: replacement stays in the editor and ordinary revision confl
   await user.click(button("Save revision"));
   expect(await screen.findByRole("dialog", { name: "Plan changed" })).toBeVisible();
   expect(api.handle("GET", path).body).toMatchObject({ revision: 3, plan: { title: "Concurrent change" } });
+});
+
+it("requires a plaintext review for private notes and shows them before replacing the editor", async () => {
+  const user = userEvent.setup();
+  const evidence = "Only on this device";
+  const draft = { ...plan, steps: [{ ...step, acceptance: "Both dates match", evidence }] };
+  const onChange = vi.fn();
+  render(<SessionDraftFiles threadId="t-done" current={saved} draft={draft} onChange={onChange} />);
+  await user.click(button("Save draft file"));
+  const review = screen.getByRole("dialog", { name: "Review private draft" });
+  expect(review).toHaveTextContent("in plaintext");
+  expect(review).toHaveTextContent(evidence);
+  expect(saveTextFile).not.toHaveBeenCalled();
+  await user.click(within(review).getByRole("button", { name: "Download plaintext draft" }));
+  const json = vi.mocked(saveTextFile).mock.calls[0]![1];
+  expect(JSON.parse(json).plan).toEqual(draft);
+  await user.upload(screen.getByLabelText("Local draft file"), file(json));
+  const replace = await screen.findByRole("dialog", { name: "Review draft file" });
+  expect(replace).toHaveTextContent("private evidence notes in plaintext");
+  expect(replace).toHaveTextContent("Both dates match");
+  expect(replace).toHaveTextContent(evidence);
+  expect(onChange).not.toHaveBeenCalled();
+  await user.click(within(replace).getByRole("button", { name: "Replace editor contents" }));
+  expect(onChange).toHaveBeenCalledWith(draft);
+});
+
+it("carries omitted checks but never reuses evidence for changed or stale requirements", () => {
+  const checked = { ...step, acceptance: "Current check", evidence: "Current evidence" };
+  const current = { revision: 2, plan: { ...plan, steps: [checked] } };
+  const load = (steps: NonNullable<SessionPlanState["plan"]>, revision = 2) =>
+    reconcileDraft(current, parseDraft(encodeDraft(scope, revision, steps), scope, current), true).plan.steps;
+  expect(load(plan)).toEqual([checked]);
+  expect(load({ ...plan, steps: [{ ...step, acceptance: "", evidence: "" }] })).toEqual([{ ...step, acceptance: "", evidence: "" }]);
+  expect(load({ ...plan, steps: [{ ...step, acceptance: "New check" }] })[0]?.evidence).toBe("");
+  const older = { ...step, title: "Old title", acceptance: "Old check", evidence: "Old evidence" };
+  const restored = load({ ...plan, steps: [older, { ...older, id: "deleted" }] }, 1);
+  expect(restored[0]).toMatchObject({ acceptance: "Current check", evidence: "" });
+  expect(restored[1]).not.toHaveProperty("evidence");
+});
+
+it.each(["acceptance", "evidence"])("enforces per-step and aggregate UTF-8 limits for %s", (field) => {
+  const steps = Array.from({ length: 8 }, (_, i) => ({ ...step, id: String(i), [field]: "é".repeat(1024) }));
+  const valid = encodeDraft(scope, 2, { ...plan, steps });
+  expect(parseDraft(valid, scope, saved).plan.steps).toEqual(steps);
+  for (const tooMany of [[...steps, { ...step, [field]: "x" }], [{ ...step, [field]: "é".repeat(1025) }]]) {
+    const bad = { ...JSON.parse(valid), plan: { ...plan, steps: tooMany } };
+    expect(() => parseDraft(JSON.stringify(bad), scope, saved)).toThrow(/valid Orbyn/);
+    expect(() => encodeDraft(scope, 2, bad.plan)).toThrow(/limits/);
+  }
 });

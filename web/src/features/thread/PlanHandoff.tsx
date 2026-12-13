@@ -63,6 +63,7 @@ export function PlanHandoff(props: Props) {
         reference: { source_thread_id: threadId, plan_id: plan.id, revision, step_id: step.id },
         title: step.title,
         constraints: plan.constraints,
+        acceptance: step.acceptance,
         conflict: <ChangedPlan {...props} onLatest={(latest) => { setTarget(null); onLatest(latest); }} />,
       }} />}
   </div>;
@@ -77,7 +78,7 @@ function ChangedPlan({ threadId, plan, revision, onLatest }: Props) {
     {read.status === "loading" && <p role="status">Reading session plan…</p>}
     {read.status === "error" && <p>{read.error.message} <Button onClick={read.reload}>Retry</Button></p>}
     {read.status === "ready" && <>
-      {compare ? <div className="session-plan"><SessionPlanComparison left={plan} right={read.data.plan}
+      {compare ? <div className="session-plan"><SessionPlanComparison hideEvidence left={plan} right={read.data.plan}
         leftLabel={`Revision ${revision}`} rightLabel={`Revision ${read.data.revision}`} /></div>
         : <Button onClick={() => setCompare(true)}>Compare revisions</Button>}
       <p>Using the latest revision discards this Crew draft.</p>

@@ -116,3 +116,27 @@ it("does not transfer a new completion across changed direct or transitive prere
   expect(mergePlan(initial, finished, { ...initial, title: "Renamed" }).problem).toBeNull();
   expect(mergePlan(initial, finished, withSteps(...revised.steps.slice(0, 2), { ...final, completed: true })).problem).toBeNull();
 });
+
+it("compares private notes and checks as part of the same requirement, including explicit clears", () => {
+  const recorded = { ...a, acceptance: "Header is stable", evidence: "My local notes" };
+  const current = withSteps(recorded, b);
+  const updated = withSteps({ ...recorded, evidence: "Latest notes" }, b);
+  const mine = withSteps({ ...a, acceptance: "", evidence: "" }, b);
+  expect(mergePlan(current, base, updated).plan).toEqual(updated);
+  const review = mergePlan(current, mine, updated, { "step:a": "draft" });
+  expect(review.conflicts[0]?.latest).toContain("Acceptance check · Header is stable");
+  expect(review.conflicts[0]?.latest).toContain("Evidence note · Latest notes");
+  expect(review.plan.steps[0]).toEqual(mine.steps[0]);
+  const rename = withSteps({ ...a, title: "Inspect more" }, b);
+  const added = mergePlan(base, rename, current, { "step:a": "draft" });
+  expect(added.plan.steps[0]).toMatchObject({ acceptance: "", evidence: "" });
+});
+
+it("prevents carrying completed work across a revised check unless the note changes", () => {
+  const done = { ...a, completed: true, acceptance: "CSV opens", evidence: "Local copy" };
+  const current = withSteps(done, b);
+  const revised = { ...done, acceptance: "CSV opens in Numbers" };
+  expect(mergePlan(current, withSteps(revised, b), current).problem).toMatch(/fresh evidence/);
+  expect(mergePlan(current, withSteps({ ...revised, evidence: "Opened in Numbers" }, b), current).problem).toBeNull();
+  expect(mergePlan(current, withSteps({ ...revised, completed: false }, b), current).problem).toBeNull();
+});

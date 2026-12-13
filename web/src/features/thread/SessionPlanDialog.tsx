@@ -19,7 +19,7 @@ import { PlanAssignments } from "./PlanAssignments";
 import { planTitle } from "./proposedPlan";
 import { PlanExport, SessionPlanComparison, SessionPlanHistory } from "./SessionPlanComparison";
 import { SessionDraftFiles } from "./SessionDraftFiles";
-import { SessionPlanFields, validPlan } from "./SessionPlanFields";
+import { SessionPlanFields, StepCheckText, validPlan } from "./SessionPlanFields";
 import "./sessionPlan.css";
 
 interface Props {
@@ -112,7 +112,7 @@ function PlanView({ threadId, initial, target, proposal, bots, onClose, onNaviga
   };
   const footer = editing || detaching ? <>
     <Button disabled={busy} data-dialog-focus={detaching || undefined} onClick={close}>Cancel</Button>
-    <Button tone={detaching ? "danger" : "primary"} busy={busy} disabled={editing && !validPlan(draft)} onClick={() => void save()}>
+    <Button tone={detaching ? "danger" : "primary"} busy={busy} disabled={editing && !validPlan(draft, plan?.steps)} onClick={() => void save()}>
       {detaching ? "Detach plan" : plan ? "Save revision" : "Use as session plan"}
     </Button>
   </> : undefined;
@@ -124,7 +124,7 @@ function PlanView({ threadId, initial, target, proposal, bots, onClose, onNaviga
       <p className="sp-note">Future Solo turns in this thread use the saved plan as context. Saving starts no work.</p>
       <PlanImport draft={draft} pinned={plan?.markdown} onChange={setDraft} />
       <SessionDraftFiles threadId={threadId} current={current} draft={draft} onChange={setDraft} />
-      <SessionPlanFields plan={draft} onChange={setDraft} />
+      <SessionPlanFields plan={draft} previous={plan?.steps} onChange={setDraft} />
     </fieldset>}
     {detaching && plan && <>
       <PlanAssignments threadId={threadId} current={current} canWrite={canWrite} detaching onNavigate={onNavigate} onLatest={setCurrent} />
@@ -191,7 +191,14 @@ function Checklist({ plan, focusId }: { plan: SessionPlan; focusId?: string }) {
       const Icon = step.completed ? Check : Circle;
       const focus = step.id === focusId;
       return <div key={step.id} className="sp-step" data-dialog-focus={focus || undefined} tabIndex={focus ? -1 : undefined}>
-        <Icon size={14} aria-label={step.completed ? "Complete" : "Open"} /><span>{step.title}{!!step.depends_on?.length && <small className="sp-note">{dependencyLabel(plan.steps, step)}</small>}</span></div>;
+        <Icon size={14} aria-label={step.completed ? "Complete" : "Open"} /><div>{step.title}
+          {!!step.depends_on?.length && <small className="sp-note">{dependencyLabel(plan.steps, step)}</small>}
+          {(step.acceptance?.trim() || step.evidence?.trim()) && <details>
+            <summary aria-label={`Check and evidence for ${step.title}`}>Check and evidence</summary>
+            <StepCheckText step={step} />
+            {step.evidence?.trim() && <p className="sp-note">Private to this session and its draft files. A note doesn’t prove verification.</p>}
+          </details>}
+        </div></div>;
     })}
     </details>
     {plan.steps.some((step) => !step.completed && !ready(plan.steps, step)) && <p className="sp-note">{blockedHelp}</p>}

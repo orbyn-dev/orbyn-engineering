@@ -510,6 +510,11 @@ impl RunManager {
         };
         for step in &mut plan.steps {
             step.depends_on = None;
+            step.evidence = None;
+            step.acceptance = step
+                .acceptance
+                .as_deref()
+                .map(|value| redactor.labelled(value));
             step.id = redactor.labelled(&step.id);
             step.title = redactor.labelled(&step.title);
         }
@@ -912,7 +917,10 @@ impl RunManager {
                         "The assigned step cannot be shared with this worker.".into(),
                     )
                 })?;
-            for key in ["step", "constraints"] {
+            for key in ["step", "constraints", "acceptance"] {
+                if key == "acceptance" && data.get(key).is_none() {
+                    continue;
+                }
                 let raw = data[key].as_str().ok_or(CoreError::SessionPlanConflict)?;
                 data[key] = Value::String(
                     self.mask_for_engine(&thread.project_id, &crate::crew::redact(raw))?,

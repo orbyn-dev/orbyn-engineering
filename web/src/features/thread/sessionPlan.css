@@ -49,3 +49,19 @@
 @media (max-width: 640px) {
   .session-plan .sp-prerequisites label, .session-plan .sp-prerequisites button { min-height: 44px; }
 }
+
+.session-plan .sp-checks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0 0 24px;
+}
+.session-plan .sp-checks .sp-stack {
+  flex: 1 1 100%;
+  padding: 10px;
+  background: var(--color-sunken);
+  border-radius: var(--radius-7);
+}
+.session-plan .sp-checks .field { min-width: 0; }
+.session-plan .sp-step .sp-source, .session-plan .sp-pair li .sp-source { margin-block: 6px; }

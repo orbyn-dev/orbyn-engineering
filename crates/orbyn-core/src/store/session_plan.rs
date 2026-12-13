@@ -1,4 +1,5 @@
 //! Immutable session plans. Each thread owns one revision sequence across detach and reattach.
+mod acceptance;
 mod continuation;
 mod prerequisites;
 pub(super) mod receipt;
@@ -157,20 +158,19 @@ impl Store {
             let mut plan = update.plan.clone();
             let plan_id = match (previous.plan, &mut plan) {
                 (None, Some(next)) if next.id.is_empty() => {
+                    validate(next)?;
                     next.id = new_id();
                     next.id.clone()
                 }
                 (Some(old), Some(next)) if old.id == next.id => {
                     prerequisites::preserve_omitted(&old, next);
+                    acceptance::revise(&old, next)?;
                     old.id
                 }
                 (Some(old), None) => old.id,
                 (None, None) => return Err(CoreError::Invalid("There is no plan to detach.".into())),
                 _ => return Err(CoreError::SessionPlanConflict),
             };
-            if let Some(next) = &plan {
-                validate(next)?;
-            }
             let payload = plan.as_ref().map(serde_json::to_string).transpose()?;
             tx.execute(
                 "INSERT INTO session_plan_revisions (thread_id, revision, project_id, plan_id, payload, created_at)

@@ -734,6 +734,22 @@ prevents combining it with the old draft.
 `GET /api/threads/{id}/session-plan/history` reads revisions newest first.
 Attaching a plan never starts a run, grants permissions or writes a project file.
 
+**Step acceptance and private notes.** Optional `acceptance` and `evidence`
+strings each have a 2 KiB UTF-8 limit per step and a separate 16 KiB limit
+across the plan. On retained IDs, omitted and null values keep the prior
+text. An explicit empty string clears it. Checking a step with nonblank
+criteria requires a nonblank evidence note. Changing a checked step’s title,
+trimmed criteria or set of prerequisite IDs also affects every downstream
+step. Previously checked steps must reopen or receive a different nonblank
+note in that revision. Whitespace around a note does not make it fresh.
+
+Evidence is a person’s note, not independent verification. It stays in
+the source plan and its revision history. It never enters Solo or Crew
+prompts, receipts, search matches or project summaries. Solo masks acceptance
+criteria before quoting them. A linked continuation keeps the criteria,
+strips every note and reopens checked steps with nonblank notes and their
+dependents. It leaves the source unchanged.
+
 **Step prerequisites.** An attached plan holds up to 100 steps. Each step has
 a unique ID of 1–64 characters. Its optional `depends_on` array names up to
 99 distinct other step IDs in the same plan. Display order has no effect on
@@ -788,7 +804,7 @@ Before navigation, repeat the request with the original query and exact match as
 
 **Linked plan continuations.**
 
-A person chooses **Continue in new session** for an attached plan. The checkpoint includes its accepted document, constraints, step IDs and completion flags. Completed steps are carried progress. They provide no new verification or Gate evidence. A portable **Fork plan** instead begins with open steps and creates no service-side link.
+A person chooses **Continue in new session** for an attached plan. The checkpoint includes its accepted document, constraints, step IDs, criteria and completion flags after reopening work that depended on private evidence. Remaining completed steps are carried progress. They provide no new verification or Gate evidence. A portable **Fork plan** instead begins with open steps and creates no service-side link.
 
 | Route | Access and effect |
 | --- | --- |
@@ -822,7 +838,7 @@ A formal worker claims the assignment once, just before engine dispatch.
 The claim verifies the current revision, task and worker identities, live run,
 project and cancellation intent. An earlier revision change, detach, source
 deletion or cancel prevents delivery. The only plan content shared is the
-screened step title and constraints as user-level reference data. The worker
+screened step title, its nonblank acceptance criteria and plan constraints as user-level reference data. The worker
 gets no parent document or sibling checklist. Engine start records a separate
 receipt for that worker and run. Neither the claim nor the receipt means the
 worker accepted or completed the step. No progress is written to the parent.

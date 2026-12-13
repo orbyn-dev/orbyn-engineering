@@ -135,3 +135,16 @@ it("keeps a selected step when a newer revision blocks it instead of targeting a
   expect(screen.getByRole("button", { name: "Hand off to Crew" })).toBeDisabled();
   expect(wireWrites()).toHaveLength(1);
 });
+
+it("previews the assigned check and excludes private evidence from the Crew dialog and request", async () => {
+  const steps = saved.plan!.steps.map((step) => step.id === "three"
+    ? { ...step, acceptance: "CSV opens", evidence: "Private workstation" } : step);
+  api.handle("POST", path, { expected_revision: 1, plan: { ...saved.plan!, steps } });
+  const { user, dialog, start } = await preview();
+  expect(dialog.getByText("CSV opens")).toBeVisible();
+  expect(dialog.queryByText(/Private workstation/)).toBeNull();
+  await user.click(start);
+  await screen.findByRole("link", { name: "Open on the board" });
+  expect(JSON.stringify(wireWrites())).not.toContain("Private workstation");
+  expect(wireWrites()[0]?.body).toMatchObject({ plan_step: { revision: 2, step_id: "three" } });
+});

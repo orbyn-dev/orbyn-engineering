@@ -81,6 +81,7 @@ impl Store {
                 return links(tx, &source.id, Some(state.revision))?.pop().ok_or(CoreError::SessionPlanConflict);
             }
             validate(&plan)?;
+            super::acceptance::prepare_continuation(&mut plan);
             let link = SessionPlanContinuation {
                 source_thread_id: source.id.clone(),
                 source_plan_id: plan.id.clone(),

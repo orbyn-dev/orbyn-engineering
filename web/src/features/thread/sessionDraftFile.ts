@@ -1,3 +1,4 @@
+import { carryChecks, changedRequirements, checkLimitProblem } from "../../lib/planChecks";
 import { carryDependencies, validDependencies } from "../../lib/sessionPlanSteps";
 import type { SessionPlan } from "../../generated/SessionPlan";
 import type { SessionPlanState } from "../../generated/SessionPlanState";
@@ -42,11 +43,12 @@ function validFields(value: unknown): value is SessionPlan {
       !Array.isArray(value.steps) || value.steps.length > 100) return false;
   const ids = new Set<string>();
   for (const step of value.steps) {
-    if ((!fields(step, ["id", "title", "completed"]) && !fields(step, ["id", "title", "completed", "depends_on"])) || !line(step.id, 64) || !step.id.trim() ||
+    const optional = ["depends_on", "acceptance", "evidence"].filter((key) => step && Object.hasOwn(step, key));
+    if (!fields(step, ["id", "title", "completed", ...optional]) || !line(step.id, 64) || !step.id.trim() ||
         ids.has(step.id) || !line(step.title, 300) || typeof step.completed !== "boolean") return false;
     ids.add(step.id);
   }
-  return validDependencies(value.steps);
+  return validDependencies(value.steps) && !checkLimitProblem(value.steps);
 }
 
 export function encodeDraft(scope: DraftScope, revision: number, plan: SessionPlan) {
@@ -72,8 +74,8 @@ export function parseDraft(json: string, scope: DraftScope, current: SessionPlan
     throw new Error("This draft’s revision is unavailable. Reopen Session to check the saved plan.");
   }
   if (current.plan && file.revision === current.revision) {
-    file.plan.steps = carryDependencies(current.plan.steps, file.plan.steps);
-    if (!validDependencies(file.plan.steps)) throw new Error(invalid);
+    file.plan.steps = carryChecks(current.plan.steps, carryDependencies(current.plan.steps, file.plan.steps));
+    if (!validFields(file.plan)) throw new Error(invalid);
   }
   return { format: file.format, version: file.version, ...scope, revision: file.revision, plan: file.plan };
 }
@@ -90,9 +92,20 @@ export async function readDraft(file: File) {
   catch { throw new Error("Choose a UTF-8 JSON draft."); }
 }
 
+/** An omitted field would restore the old note at save time, so clear reused evidence explicitly. */
+function clearReusedNotes(saved: SessionPlan, draft: SessionPlan) {
+  const changed = changedRequirements(saved.steps, draft.steps);
+  const original = new Map(saved.steps.map((step) => [step.id, step.evidence?.trim()]));
+  return { ...draft, steps: draft.steps.map((step) => {
+    const note = step.evidence?.trim();
+    return changed.has(step.id) && note && note === original.get(step.id) ? { ...step, evidence: "" } : step;
+  }) };
+}
+
 /** On stale imports keep the saved checklist order and progress. Draft-only IDs may have been deleted. */
 export function reconcileDraft(current: SessionPlanState, file: DraftFile, includeExtra: boolean) {
-  if (!current.plan || file.revision === current.revision) return { plan: file.plan, extra: [] };
+  if (!current.plan) return { plan: file.plan, extra: [] };
+  if (file.revision === current.revision) return { plan: clearReusedNotes(current.plan, file.plan), extra: [] };
   const drafts = new Map(file.plan.steps.map((step) => [step.id, step]));
   const steps = current.plan.steps.map((step) => {
     const pending = drafts.get(step.id);
@@ -101,6 +114,10 @@ export function reconcileDraft(current: SessionPlanState, file: DraftFile, inclu
     return pending && !step.completed ? { ...step, title: pending.title } : step;
   });
   const extra = [...drafts.values()];
-  if (includeExtra) steps.push(...extra.map((step) => ({ ...step, completed: false })));
-  return { plan: { ...file.plan, steps }, extra };
+  if (includeExtra) steps.push(...extra.map((step) => {
+    const next = { ...step, completed: false };
+    delete next.evidence;
+    return next;
+  }));
+  return { plan: clearReusedNotes(current.plan, { ...file.plan, steps }), extra };
 }

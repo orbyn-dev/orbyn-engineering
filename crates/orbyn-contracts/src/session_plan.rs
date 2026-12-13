@@ -29,6 +29,14 @@ pub struct SessionPlanStep {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub depends_on: Option<Vec<String>>,
+    /// Completion criteria shared with the assigned worker. Empty clears.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub acceptance: Option<String>,
+    /// Private human note, never verification or engine context. Empty clears.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub evidence: Option<String>,
 }
 }
 

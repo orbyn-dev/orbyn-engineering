@@ -33,6 +33,7 @@ pub(crate) fn session_plan_prerequisites(plan: &SessionPlan) -> Result<Vec<Vec<u
     if plan.steps.len() > MAX_STEPS {
         return Err(CoreError::Invalid("Use up to 100 plan steps.".into()));
     }
+    super::acceptance::validate(plan)?;
     let mut ids = HashMap::new();
     for (index, step) in plan.steps.iter().enumerate() {
         if step.id.trim().is_empty()
@@ -117,6 +118,8 @@ mod tests {
             id: id.into(),
             title: format!("Check {id}"),
             completed,
+            acceptance: None,
+            evidence: None,
             depends_on: Some(dependencies.iter().map(|id| (*id).into()).collect()),
         }
     }
