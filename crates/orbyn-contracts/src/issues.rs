@@ -135,6 +135,26 @@ pub struct IssueKey {
 }
 
 wire! {
+/// One thread's active watch on an issue.
+pub struct IssueWatch {
+    pub thread_id: String,
+    pub tracker: TrackerKind,
+    pub scope: String,
+    pub key: String,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub last_state: Option<String>,
+    pub last_comment_count: u32,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub last_checked_at: Option<String>,
+    pub failures: u32,
+    pub comment_wakes: u32,
+    pub created_at: String,
+}
+}
+
+wire! {
 pub struct IssueSummary {
     pub tracker: TrackerKind,
     pub scope: String,

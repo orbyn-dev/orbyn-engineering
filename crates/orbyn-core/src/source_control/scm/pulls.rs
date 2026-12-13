@@ -60,6 +60,15 @@ impl Core {
                 other => other,
             })?;
         self.store.link_pull(id, &repo, &pull)?;
+        for link in crate::conversation::runs::link_scan::extract_forge_links(&pull.url) {
+            if link.kind == orbyn_contracts::LinkSuggestionKind::Pull {
+                let _ = self.store.delete_link_suggestion(
+                    id,
+                    orbyn_contracts::LinkSuggestionKind::Pull,
+                    &link.target_key,
+                );
+            }
+        }
         self.scm_reads.pull_changed(&thread.project_id, number);
         Ok(pull)
     }

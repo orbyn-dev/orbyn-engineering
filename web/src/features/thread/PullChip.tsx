@@ -14,6 +14,9 @@ import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
 import { Button, IconButton } from "../../ui/controls";
 import { DRow } from "../../product/ui/DetailRows";
+import { LinkSuggestionChips } from "../../product/ui/LinkSuggestionChips";
+import { parsePullSuggestionNumber, useThreadLinkSuggestions } from "../../product/state/linkSuggestions";
+import type { ThreadLinkSuggestion } from "../../generated/ThreadLinkSuggestion";
 import { captureFocusReturn } from "../../ui/focusReturn";
 import { ToolbarPopover, mergeableKey, repoKey, rowKey, useThreadPullEntry, useThreadPulls, type PullRow } from "../pulls";
 import { useThreadRepos } from "../repos";
@@ -377,6 +380,8 @@ export function PullChip({ thread }: { thread: Thread }) {
 export function PullsRow({ thread }: { thread: Thread }) {
   const entry = useLinked(thread);
   const load = useThreadPulls((state) => state.load);
+  const pushToast = useUi((state) => state.pushToast);
+  const { suggestions, reload: reloadSuggestions, dismiss } = useThreadLinkSuggestions(thread.id);
   const [expanded, setExpanded] = useState(false);
   const [creating, setCreating] = useState(false);
   const [linking, setLinking] = useState<HTMLElement | null>(null);
@@ -388,6 +393,32 @@ export function PullsRow({ thread }: { thread: Thread }) {
   const waited = useWaited(loading);
   const pulls = entry.pulls ?? [];
   const count = pulls.length;
+  const linkedNumbers = new Set(pulls.map((pull) => pull.number));
+  const pullSuggestions = suggestions.filter((item) => {
+    if (item.kind !== "pull") return false;
+    const number = parsePullSuggestionNumber(item);
+    return number === null || !linkedNumbers.has(number);
+  });
+  const acceptSuggestion = async (suggestion: ThreadLinkSuggestion) => {
+    const number = parsePullSuggestionNumber(suggestion);
+    if (number === null) return;
+    try {
+      await pullsApi.link(thread.id, number);
+      await Promise.all([load(thread), reloadSuggestions()]);
+    } catch (failure) {
+      pushToast(`Couldn’t link pull request. ${toFailure(failure).message}`);
+    }
+  };
+  const dismissSuggestion = async (suggestion: ThreadLinkSuggestion) => {
+    try {
+      await dismiss({ kind: suggestion.kind, target_key: suggestion.target_key });
+    } catch (failure) {
+      pushToast(`Couldn’t dismiss suggestion. ${toFailure(failure).message}`);
+    }
+  };
+  const suggestionChips = (
+    <LinkSuggestionChips suggestions={pullSuggestions} onLink={acceptSuggestion} onDismiss={dismissSuggestion} />
+  );
   // A pull request linked from the empty row turns it into the count row: focus goes there.
   const linkedFromEmpty = useRef(false);
   const rowButton = useRef<HTMLDivElement>(null);
@@ -439,9 +470,10 @@ export function PullsRow({ thread }: { thread: Thread }) {
           }
         />
         {creating ? <GitActionDialog thread={thread} plan={createPullRequestPlan()} onClose={() => setCreating(false)} /> : null}
+        {suggestionChips}
         {linking ? (
           <ToolbarPopover anchor={linking} label="Link by number" width={260} onClose={() => setLinking(null)}>
-            {(dismiss) => <LinkForm thread={thread} onDone={() => { linkedFromEmpty.current = true; dismiss(); }} onCancel={dismiss} />}
+            {(dismiss) => <LinkForm thread={thread} onDone={() => { linkedFromEmpty.current = true; void reloadSuggestions(); dismiss(); }} onCancel={dismiss} />}
           </ToolbarPopover>
         ) : null}
       </>
@@ -470,6 +502,7 @@ export function PullsRow({ thread }: { thread: Thread }) {
       >
         {expanded ? <PullList thread={thread} onOpen={() => undefined} /> : null}
       </DRow>
+      {suggestionChips}
     </div>
   );
 }

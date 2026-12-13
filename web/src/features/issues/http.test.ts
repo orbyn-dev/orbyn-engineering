@@ -134,6 +134,23 @@ describe("the routes", () => {
     for (const call of calls) expect(call.headers.get(PERSON_HEADER), call.url.pathname).toBe("shell-key");
   });
 
+  it("lists, adds, and removes thread issue watches as local routes", async () => {
+    const watch = { thread_id: "thread/1", ...REF, last_state: "open", last_comment_count: 1, last_checked_at: null, failures: 0, comment_wakes: 0, created_at: "2026-12-13T00:00:00Z" };
+    service((call) => (call.method === "GET" ? json([watch]) : new Response(null, { status: 204 })));
+    const api = createHttpIssuesApi();
+    expect(await api.listIssueWatches("thread/1")).toEqual([watch]);
+    await api.watchIssue("thread/1", REF);
+    await api.unwatchIssue("thread/1", REF);
+    expect(calls.map((call) => `${call.method} ${call.url.pathname}`)).toEqual([
+      "GET /api/threads/thread%2F1/issue-watches",
+      "POST /api/threads/thread%2F1/issue-watches",
+      "POST /api/threads/thread%2F1/issue-watches/remove",
+    ]);
+    expect(JSON.parse(calls[1]!.body!)).toEqual(REF);
+    expect(JSON.parse(calls[2]!.body!)).toEqual(REF);
+    for (const call of calls) expect(call.headers.has(PERSON_HEADER)).toBe(false);
+  });
+
   it("connects with the token in the JSON body only, never in the path, the query or a header, and disconnects", async () => {
     service(() => json({ tracker: "gitlab", connected: true, host: "https://gitlab.com" }));
     const api = createHttpIssuesApi();

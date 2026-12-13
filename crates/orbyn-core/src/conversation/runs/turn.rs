@@ -999,6 +999,7 @@ impl RunManager {
             .get(&scope.run_id)
             .cloned();
         let mut answer = result::AnswerText::default();
+        let mut link_collector = link_scan::LinkCollector::default();
         // A note taken for this turn is on the timeline before anything the engine says.
         let sent = self
             .notes_sent
@@ -1158,8 +1159,11 @@ impl RunManager {
                                     };
                                     tool_deadline.as_mut().reset(next_deadline);
                                 }
-                                if own_turn && request.is_some() {
-                                    answer.observe(&event);
+                                if own_turn {
+                                    if request.is_some() {
+                                        answer.observe(&event);
+                                    }
+                                    link_collector.observe(&event);
                                 }
                                 if let Some(core) = &crew {
                                     core.crew_channel_observe_event(&scope.thread_id, &event);
@@ -1496,6 +1500,15 @@ impl RunManager {
             } else {
                 tracing::warn!(run = %scope.run_id, "could not record a typed turn result");
             }
+        }
+        let detected_links = link_collector.finish();
+        if !detected_links.is_empty() {
+            link_scan::record_detected_links_in_store(
+                &self.store,
+                &scope.thread_id,
+                &scope.run_id,
+                &detected_links,
+            );
         }
         // Blocked engines hear a denial even when the engine ended on its own.
         if let Err(error) = self

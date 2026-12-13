@@ -584,6 +584,18 @@ pub(super) const TOOLS: &[Tool] = &[
         &["key"],
     ),
     act(
+        "orbyn_issue_watch",
+        "Wake this thread when an issue from this project's tracker changes.",
+        &[("key", "string")],
+        &["key"],
+    ),
+    act(
+        "orbyn_issue_unwatch",
+        "Stop watching an issue from this project's tracker.",
+        &[("key", "string")],
+        &["key"],
+    ),
+    act(
         "orbyn_delegate_task",
         "Hand work to a child thread, which reports back when it ends.",
         &[

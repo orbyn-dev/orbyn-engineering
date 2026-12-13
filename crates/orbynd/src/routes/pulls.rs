@@ -7,10 +7,10 @@ use axum::extract::{MatchedPath, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use orbyn_contracts::{
-    AddPullComment, AskAboutStop, BranchAction, BulkClosePulls, CheckoutPull, EditPullComment,
-    GeneratePullGuide, MergePull, PullAction, PullCheckLog, PullDetailsRequest, ReactPullComment,
-    RerunPullCheck, ResolvePullThread, SetFilesViewed, SetPullPeople, StackAction, SubmitReview,
-    UpdatePull, WorkOnPull,
+    AddPullComment, AskAboutStop, BranchAction, BulkClosePulls, CheckoutPull,
+    DismissLinkSuggestion, EditPullComment, GeneratePullGuide, MergePull, PullAction, PullCheckLog,
+    PullDetailsRequest, ReactPullComment, RerunPullCheck, ResolvePullThread, SetFilesViewed,
+    SetPullPeople, StackAction, SubmitReview, UpdatePull, WorkOnPull,
 };
 use orbyn_core::CoreError;
 use orbyn_core::source_control::forge::PullFilter;
@@ -41,6 +41,11 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/api/threads/{id}/pulls/{number}/watch",
             post(watch).delete(unwatch),
+        )
+        .route("/api/threads/{id}/link-suggestions", get(link_suggestions))
+        .route(
+            "/api/threads/{id}/link-suggestions/dismiss",
+            post(dismiss_link_suggestion),
         )
         .merge(repo_scoped_routes())
 }
@@ -685,6 +690,24 @@ pub async fn unwatch(
 pub async fn check_watches(State(state): State<AppState>) -> StatusCode {
     state.core.watch_pulls().await;
     StatusCode::NO_CONTENT
+}
+
+async fn link_suggestions(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.list_link_suggestions(&id)?))
+}
+
+async fn dismiss_link_suggestion(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    ApiJson(body): ApiJson<DismissLinkSuggestion>,
+) -> ApiResult<StatusCode> {
+    state
+        .core
+        .dismiss_link_suggestion(&id, body.kind, &body.target_key)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn forges(
