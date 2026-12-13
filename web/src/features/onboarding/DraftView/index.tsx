@@ -1,7 +1,7 @@
 import { recordUserPrompt } from "../../workspace";
 import { useDraftModelDefaults } from "../useDraftModelDefaults";
 import { useDraftCheckout } from "../useDraftCheckout";
-import { ArrowUp, Bot, Folder, GitBranch, Paperclip, ShieldOff, X } from "lucide-react";
+import { ArrowUp, Bot, Paperclip, ShieldOff, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, queryPreferences } from "../api";
 import { useCommand } from "../../../product/shell/shortcuts";
@@ -17,13 +17,15 @@ import { NoProjects } from "../NoProjects";
 import { IconButton } from "../../../ui/controls";
 import { Menu } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
-import { Loading, NarrowBack } from "../../../product/ui/states";
+import { ErrorState, Loading, NarrowBack } from "../../../product/ui/states";
 import { ACCESS, shownAccess } from "../../../product/composer/access";
 import { UnmanagedLabel } from "../../../product/engines/UnmanagedLabel";
 import { isUnmanaged } from "../../../product/engines/unmanaged";
 import { ModelPickerTrigger, sizeComposerField } from "../../thread";
 import { DraftProjectPicker } from "../DraftProjectPicker";
-import { DRAFT_KEY, SCRATCH, useDraftStore } from "../../../product/state/draftStore";
+import { DRAFT_KEY, hasNewDraft, SCRATCH, useDraftStore } from "../../../product/state/draftStore";
+import { MissingDraftProject, ReviewLaunch } from "./DraftRecovery";
+import { DraftCheckoutFields } from "./DraftCheckoutFields";
 import { DraftHero } from "./DraftHero";
 import { DraftModelControls } from "./DraftModelControls";
 import { SnapshotCapturingChip, SnapshotDraftChip, isSnapShotSource, useSnapshot, useSnapshotDraftFlow, withoutAccessibleText, type SnapShotSource } from "../../snapshot";
@@ -44,7 +46,14 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   const sendShortcut = useUi((state) => state.sendShortcut);
   const addPrompt = useThreadLogs((state) => state.addPrompt);
   const field = useRef<HTMLTextAreaElement>(null);
-  const [chosenProject, setChosenProject] = useState(projectId);
+  const [chosenProject, setChosenProject] = useState(() => {
+    const ui = useUi.getState();
+    return hasNewDraft(ui.drafts[DRAFT_KEY]) ? ui.draftProject ?? projectId : projectId;
+  });
+  const projectsError = useWorkspace((state) => state.projects.error);
+  const enginesError = useWorkspace((state) => state.engines.error);
+  const launchState = useDraftStore((state) => state.launch);
+  const missingAttachments = useDraftStore((state) => state.missingAttachments);
   const lastModel = useUi((state) => state.lastModel);
   const preferencesRevision = useUi((state) => state.preferencesRevision);
   const setPrefs = useUi((state) => state.setPrefs);
@@ -92,13 +101,14 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   const [picker, setPicker] = useState<DOMRect | null>(null);
   const [openTraits, setOpenTraits] = useState<((element: HTMLElement) => void) | null>(null);
   const scratch = chosenProject === SCRATCH;
-  const project: Project | null = scratch ? null : (projects?.find((p) => p.id === chosenProject) ?? projects?.[0] ?? null);
+  const project: Project | null = scratch ? null : (chosenProject === null
+    ? projects?.[0] : projects?.find((p) => p.id === chosenProject)) ?? null;
   const modelDefaults = useDraftModelDefaults(project?.id ?? null, engines, lastModel);
   const { installed, engine, model: pickedModel, effort: pickedEffort, choose: setChoice } = modelDefaults;
   const optionOwner = JSON.stringify([project?.id ?? null, engine?.id, pickedModel]);
   const extras = optionDraft?.owner === optionOwner ? optionDraft.values : {};
   const setExtras = (values: Record<string, string>) => setOptionDraft({ owner: optionOwner, values });
-  const { worktree, setWorktree, loading: checkoutLoading, error: checkoutError } = useDraftCheckout(project, reused, currentCheckout);
+  const { worktree, setWorktree, loading: checkoutLoading, error: checkoutError, reload: reloadCheckout } = useDraftCheckout(project, reused, currentCheckout);
   useEffect(() => {
     if (currentCheckout) useDraftStore.getState().setCurrentCheckout(false);
   }, [currentCheckout]);
@@ -146,13 +156,27 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   useLayoutEffect(() => {
     if (field.current) sizeComposerField(field.current, Boolean(prompt));
   }, [prompt]);
-  useEffect(() => {
-    setPrefs({ draftProject: chosenProject });
-  }, [chosenProject, setPrefs]);
+  const projectsLoaded = projects !== null;
+  const target = chosenProject ?? project?.id ?? null;
+  const occupied = Boolean(prompt.trim() || files.length || snapShots.length || launchState || missingAttachments);
+  useLayoutEffect(() => {
+    if (occupied && !chosenProject && target) setChosenProject(target);
+    if (chosenProject || projectsLoaded) setPrefs({ draftProject: target });
+  }, [chosenProject, target, occupied, projectsLoaded, setPrefs]);
 
   // A mode the chosen engine does not offer would run Supervised, so it starts that way.
   const access = shownAccess(engine, chosenAccess);
 
+  sendBackground.current = () => false;
+  if (!projects && projectsError) return <ErrorState title="Couldn’t load projects" failure={projectsError}
+    onRetry={() => void useWorkspace.getState().refreshProjects()} />;
+  if (!engines && enginesError) return <ErrorState title="Couldn’t load agents" failure={enginesError}
+    onRetry={() => void useWorkspace.getState().refreshEngines()} />;
+  if (projects && !project && !scratch && chosenProject) return <MissingDraftProject projects={projects} choose={(id) => {
+    setReused(null);
+    setBaseBranch("");
+    setChosenProject(id);
+  }} />;
   if (!pending && !project && !scratch) return <NoProjects />;
 
   const branch = targets?.find((target) => target.project_id === project?.id)?.branch ?? null;
@@ -177,6 +201,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   const launch = async (choice: ModelChoice, purpose: string | null, text: string) => {
     const newWorktree = purpose !== null && purpose !== reused;
     const hasAttachments = files.length > 0 || snapShots.length > 0;
+    useDraftStore.setState({ launch: { phase: "sending", threadId: null } });
     const thread = await api.createThread({
       ...(project ? { project_id: project.id } : {}),
       engine: choice.engine,
@@ -187,9 +212,11 @@ export function DraftView({ projectId }: { projectId: string | null }) {
       ...(newWorktree && baseBranch.trim() ? { base_branch: baseBranch.trim() } : {}),
       skill_profile: null,
     });
+    useDraftStore.setState({ launch: { phase: "sending", threadId: thread.id } });
     const routeOutcome = await draftCrew.routeChannelPost(thread.id, text, hasAttachments, setError);
     if (routeOutcome === "blocked") {
-      await api.deleteThread(thread.id).catch(() => undefined);
+      await api.deleteThread(thread.id);
+      useDraftStore.setState({ launch: null });
       return null;
     }
     putThread(thread);
@@ -228,7 +255,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   /** Starts a thread in the foreground or background; background sends keep the draft open and use unique worktrees. */
   const submitDraft = async (background: boolean) => {
     const text = prompt.trim();
-    if (!text || busy || checkoutLoading || checkoutError || modelDefaults.loading || modelDefaults.error || !engine || untrusted()) return;
+    if (pending || missingAttachments || useDraftStore.getState().launch || !text || busy || checkoutLoading || checkoutError || modelDefaults.loading || modelDefaults.error || !engine || untrusted()) return;
     const hasAttachments = files.length > 0 || snapShots.length > 0;
     const preBlock = draftCrew.preLaunchBlockReason(text, hasAttachments);
     if (preBlock) {
@@ -257,12 +284,15 @@ export function DraftView({ projectId }: { projectId: string | null }) {
         return;
       }
       const { thread, preservedAttachments } = launched;
-      setPrompt("");
+      useDraftStore.setState({ launch: null });
+      const currentDraft = useUi.getState().drafts[DRAFT_KEY] ?? "";
+      if (currentDraft === prompt) setPrompt("");
       if (preservedAttachments) {
         useUi.getState().pushToast(DRAFT_DISPATCHED_ATTACHMENT_WARNING);
       } else {
-        setFiles([]);
-        setSnapShots([]);
+        const remaining = useDraftStore.getState();
+        setFiles(remaining.files.filter((file) => !files.includes(file)));
+        setSnapShots(remaining.snapShots.filter((shot) => !snapShots.some((sent) => sent.key === shot.key)));
       }
       recordUserPrompt();
       if (background) {
@@ -274,7 +304,11 @@ export function DraftView({ projectId }: { projectId: string | null }) {
         navigate({ name: "thread", id: thread.id });
       }
     } catch (failure) {
-      setError(toFailure(failure).message);
+      const problem = toFailure(failure);
+      const sent = useDraftStore.getState().launch;
+      const uncertain = sent && (sent.threadId || problem.status === 0 || problem.status === 502 || problem.status === 504);
+      useDraftStore.setState({ launch: uncertain ? { phase: "uncertain", threadId: sent.threadId } : null });
+      setError(uncertain ? null : problem.message);
       if (!background) setBusy(false);
     } finally {
       if (background) {
@@ -285,7 +319,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   };
 
   sendBackground.current = () => {
-    if (!prompt.trim() || busy || checkoutLoading || checkoutError || modelDefaults.loading || modelDefaults.error || !engine) return false;
+    if (pending || missingAttachments || launchState || !prompt.trim() || busy || checkoutLoading || checkoutError || modelDefaults.loading || modelDefaults.error || !engine) return false;
     void submitDraft(true);
     return true;
   };
@@ -317,10 +351,11 @@ export function DraftView({ projectId }: { projectId: string | null }) {
               project={project}
               pending={pending}
               pickerOpen={picker !== null}
+              projectLocked={busy || !!launchState}
               prompt={prompt}
               naming={naming}
               onOpenPicker={setPicker}
-              onScratch={() => setChosenProject(SCRATCH)}
+              onScratch={() => { setReused(null); setBaseBranch(""); setChosenProject(SCRATCH); }}
               onSuggestion={(text) => {
                 setPrompt(text);
                 field.current?.focus();
@@ -335,10 +370,11 @@ export function DraftView({ projectId }: { projectId: string | null }) {
               }}
             >
               <div className="composer-inner">
-                  {error || checkoutError || modelDefaults.error ? (
+                <ReviewLaunch onDismiss={() => setError(null)} />
+                {error || checkoutError || modelDefaults.error ? (
                   <p className="field-error composer-error" role="alert">
                     {error ?? checkoutError ?? modelDefaults.error}
-                    {modelDefaults.error ? <button type="button" onClick={modelDefaults.reload}>Retry</button> : null}
+                    {checkoutError ? <button type="button" onClick={reloadCheckout}>Retry</button> : modelDefaults.error ? <button type="button" onClick={modelDefaults.reload}>Retry</button> : null}
                   </p>
                 ) : null}
                 {draftCrew.setupBanner}
@@ -438,7 +474,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                         No engine
                       </span>
                     )}
-                    <button type="submit" className="send-btn" aria-label="Send" disabled={!prompt.trim() || busy || checkoutLoading || !!checkoutError || modelDefaults.loading || !!modelDefaults.error || !engine || draftCrew.isBlockedFor(prompt.trim())}>
+                    <button type="submit" className="send-btn" aria-label="Send" disabled={pending || missingAttachments || !!launchState || !prompt.trim() || busy || checkoutLoading || !!checkoutError || modelDefaults.loading || !!modelDefaults.error || !engine || draftCrew.isBlockedFor(prompt.trim())}>
                       <ArrowUp size={16} aria-hidden />
                     </button>
                   </div>
@@ -447,73 +483,9 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                 <div className="composer-context">
                   {project ? (
                   <dl>
-                    <div>
-                      <dt className="sr-only">Checkout</dt>
-                      <dd>
-                        {project.is_git ? (
-                          <button
-                            ref={checkoutButton}
-                            type="button"
-                            className="context-action"
-                            aria-haspopup="menu"
-                            onClick={(event) => open("checkout", event.currentTarget)}
-                          >
-                            <Folder size={12} aria-hidden />
-                            {worktree === null ? "Current checkout" : worktree === reused ? "This worktree" : "New worktree"}
-                          </button>
-                        ) : (
-                          // Worktrees need Git, so a plain folder offers no choice.
-                          <span title="Worktrees need a Git repository">
-                            <Folder size={12} aria-hidden />
-                            This folder
-                          </span>
-                        )}
-                      </dd>
-                    </div>
-                    {worktree === null && branch ? (
-                      <div>
-                        <dt className="sr-only">Branch</dt>
-                        <dd>
-                          <GitBranch size={12} aria-hidden />
-                          {branch}
-                        </dd>
-                      </div>
-                    ) : null}
-                    {worktree !== null ? (
-                      <div>
-                        <dt className="sr-only">Worktree purpose</dt>
-                        <dd>
-                          <GitBranch size={12} aria-hidden />
-                          {worktree === reused ? (
-                            worktree
-                          ) : (
-                            <input
-                              className="worktree-purpose"
-                              aria-label="Worktree purpose"
-                              placeholder="purpose"
-                              value={worktree}
-                              spellCheck={false}
-                              onChange={(event) => setWorktree(event.target.value)}
-                            />
-                          )}
-                        </dd>
-                      </div>
-                    ) : null}
-                    {worktree !== null && worktree !== reused ? (
-                      <div>
-                        <dt className="sr-only">Base branch</dt>
-                        <dd>
-                          <input
-                            className="worktree-purpose"
-                            aria-label="Base branch"
-                            placeholder="from default"
-                            value={baseBranch}
-                            spellCheck={false}
-                            onChange={(event) => setBaseBranch(event.target.value)}
-                          />
-                        </dd>
-                      </div>
-                    ) : null}
+                    <DraftCheckoutFields git={project.is_git} checkoutButton={checkoutButton}
+                      onChoose={(button) => open("checkout", button)} worktree={worktree} reused={reused}
+                      branch={branch} setWorktree={setWorktree} baseBranch={baseBranch} setBaseBranch={setBaseBranch} />
                     {engine ? <RepoStart project={project} engines={installed} engine={engine} model={pickedModel} access={access} crew={draftCrew} onModel={pickModel} onAccess={pickAccess} /> : null}
                   </dl>
                   ) : (
@@ -569,14 +541,14 @@ export function DraftView({ projectId }: { projectId: string | null }) {
           ]}
         />
       ) : null}</Presence>
-      {picker ? (
+      {picker && !busy && !launchState ? (
         <DraftProjectPicker
           projects={projects ?? []}
           current={project?.id ?? ""}
           anchor={picker}
           onClose={() => setPicker(null)}
           onPick={(next) => {
-            if (next.id !== project?.id) setReused(null);
+            if (next.id !== project?.id) { setReused(null); setBaseBranch(""); }
             setChosenProject(next.id);
             setPicker(null);
             field.current?.focus();
