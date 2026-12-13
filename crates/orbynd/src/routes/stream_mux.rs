@@ -531,6 +531,99 @@ mod tests {
     use super::*;
     use crate::http::mux::QUEUE;
 
+    #[tokio::test]
+    async fn shell_topics_both_forward_ordinary_events() {
+        let folder = crate::routes::fixture::TempDir::new("orbynd-mux-shell-roles");
+        let core = Arc::new(
+            Core::open(orbyn_core::CoreConfig::new(
+                folder.path().join("data"),
+                "http://127.0.0.1:1".into(),
+            ))
+            .unwrap(),
+        );
+        let hub = Arc::new(Hub::default());
+        let (id, mut rx, _lease) = hub.open("test").unwrap();
+        let tx = hub.sender(&id, "test").unwrap();
+        let aux = start(
+            core.clone(),
+            hub.clone(),
+            id.clone(),
+            tx.clone(),
+            "shell-auxiliary".into(),
+            Topic::ShellAuxiliary,
+            0,
+            None,
+        )
+        .await
+        .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while core.shell.status().windows < 1 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        core.shell
+            .publish_for_test(orbyn_contracts::ShellEvent::ShowPreview {
+                thread_id: "t".into(),
+                tab_id: "p".into(),
+            });
+        let first = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(first.topic, "shell-auxiliary");
+        assert!(matches!(first.body, Body::Event(ref value) if value["type"] == "show_preview"));
+        let main = start(
+            core.clone(),
+            hub.clone(),
+            id.clone(),
+            tx,
+            "shell".into(),
+            Topic::Shell,
+            0,
+            None,
+        )
+        .await
+        .unwrap();
+        let held = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(held.topic, "shell");
+        assert!(matches!(held.body, Body::Event(ref value) if value["type"] == "show_preview"));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(25), rx.recv())
+                .await
+                .is_err()
+        );
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while core.shell.status().windows < 2 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(
+            core.shell
+                .on_line(r#"{"type":"menu_command","command":"usage.open"}"#)
+        );
+        let mut names = Vec::new();
+        for _ in 0..2 {
+            names.push(
+                tokio::time::timeout(Duration::from_secs(5), rx.recv())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .topic,
+            );
+        }
+        names.sort();
+        assert_eq!(names, ["shell", "shell-auxiliary"]);
+        aux.abort();
+        main.abort();
+    }
+
     /// Stands for a shell watch or an explorer lease: dropped when the task holding it ends.
     struct Held(#[allow(dead_code)] tokio::sync::oneshot::Sender<()>);
 

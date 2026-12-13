@@ -3417,7 +3417,8 @@ at most eight waiting links. It opens a link only when `open_web_links_in_app` i
 is off by default, and only in a preview tab of the live thread in a trusted project that
 changed last. The audit actor for that tab is `desktop_link`. The window is then told to
 show that tab. A pending preview intent waits for a main window even if an auxiliary
-preview or launcher window subscribes first. A refusal, such as no trusted thread or the setting being off, reaches the
+preview or launcher window subscribes first. A client connected to an older service that has no auxiliary stream falls
+back to the original shell stream, with that service's original first-subscriber delivery. A refusal, such as no trusted thread or the setting being off, reaches the
 window as a toast. A web link is never handed back to the system browser, because when
 this app is the default that would return it here.
 Windows declares no web links: a default browser there needs registered capabilities

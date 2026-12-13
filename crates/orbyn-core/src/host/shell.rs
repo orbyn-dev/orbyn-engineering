@@ -114,6 +114,12 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl ShellBridge {
+    /// Injects a shell event for cross-crate transport tests.
+    #[cfg(feature = "test-support")]
+    pub fn publish_for_test(&self, event: ShellEvent) {
+        self.publish(event);
+    }
+
     /// Connects the shell. `lines` go to the service's stdout.
     pub fn attach(&self, lines: mpsc::UnboundedSender<Value>) {
         *lock(&self.lines) = Some(lines);

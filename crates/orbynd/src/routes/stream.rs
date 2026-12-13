@@ -529,6 +529,61 @@ fn admit(core: &Arc<Core>, thread_id: &str, input: &Value) -> Result<i64, String
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn shell_stream_roles_keep_other_events() {
+        let folder = super::super::fixture::TempDir::new("orbynd-shell-roles");
+        let core = Arc::new(
+            Core::open(orbyn_core::CoreConfig::new(
+                folder.path().join("data"),
+                "http://127.0.0.1:1".into(),
+            ))
+            .unwrap(),
+        );
+        let state = AppState {
+            core: core.clone(),
+            access: Arc::new(crate::Access::new("token", vec![], None)),
+            remote: false,
+            ui_dir: None,
+            images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
+        };
+        let mut auxiliary = Box::pin(
+            shell_aux_events(State(state.clone()))
+                .await
+                .into_response()
+                .into_body()
+                .into_data_stream(),
+        );
+        let intent = orbyn_contracts::ShellEvent::ShowPreview {
+            thread_id: "t".into(),
+            tab_id: "p".into(),
+        };
+        core.shell.publish_for_test(intent.clone());
+        let received = auxiliary.next().await.unwrap().unwrap();
+        assert!(String::from_utf8_lossy(&received).contains("\"type\":\"show_preview\""));
+        let mut main = Box::pin(
+            shell_events(State(state))
+                .await
+                .into_response()
+                .into_body()
+                .into_data_stream(),
+        );
+        let received = main.next().await.unwrap().unwrap();
+        assert!(String::from_utf8_lossy(&received).contains("\"type\":\"show_preview\""));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(25), main.next())
+                .await
+                .is_err()
+        );
+        assert!(
+            core.shell
+                .on_line(r#"{"type":"menu_command","command":"usage.open"}"#)
+        );
+        for stream in [&mut auxiliary, &mut main] {
+            let received = stream.next().await.unwrap().unwrap();
+            assert!(String::from_utf8_lossy(&received).contains("\"command\":\"usage.open\""));
+        }
+    }
+
     #[test]
     fn prompt_is_the_last_user_message_in_either_shape() {
         let input = json!({ "messages": [
