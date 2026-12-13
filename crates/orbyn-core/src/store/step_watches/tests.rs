@@ -80,6 +80,9 @@ fn plan_edits_atomically_pause_only_the_bound_watch_and_reject_replays() {
             id: "csv".into(),
             title: "Verify CSV".into(),
             completed: false,
+            depends_on: None,
+            acceptance: None,
+            evidence: None,
         }],
     };
     let first = s
@@ -272,6 +275,9 @@ fn stale_plan_card_closes_when_the_link_closes_or_merges_without_settling() {
                             id: "A".into(),
                             title: "Check".into(),
                             completed: false,
+                            depends_on: None,
+                            acceptance: None,
+                            evidence: None,
                         }],
                     }),
                 },
