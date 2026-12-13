@@ -72,7 +72,7 @@ function stubRegistry(entries: AcpRegistryEntry[], installFailure?: { id: string
 }
 
 describe("engine-new-list: Settings › Providers › Add provider", () => {
-  it("lists detected engines and all 11 supported families with Found, Needs sign-in, Start failed, Not found, Not installed, and Custom pills without Planned or modals", async () => {
+  it("lists detected engines and all 12 supported families with Found, Needs sign-in, Start failed, Not found, Not installed, and Custom pills without Planned or modals", async () => {
     const engines = [
       makeEngine({ id: "opencode", name: "OpenCode", tier: "acp", version: "2.2.5", path: "/usr/local/bin/opencode" }),
       makeEngine({
@@ -159,10 +159,15 @@ describe("engine-new-list: Settings › Providers › Add provider", () => {
     const glmRow = rowOf("GLM");
     expect(within(glmRow).getByText("Not found", { selector: ".set-pill" })).toBeVisible();
 
-    for (const family of ["Claude", "Codex", "OpenCode", "Cursor", "Pi", "Kiro", "Muse", "FX", "Custom local ACP command", "Antigravity", "Grok"]) {
+    for (const family of ["Claude", "Codex", "OpenCode", "Cursor", "Pi", "Kiro", "Muse", "FX", "Custom local ACP command", "Antigravity", "Grok", "Gemini"]) {
       expect(within(providersGroup).getByText(family, { selector: ".name" })).toBeVisible();
     }
+    const geminiRow = rowOf("Gemini");
+    expect(geminiRow.querySelector("svg.provider-logo")).toHaveAttribute("data-provider", "gemini");
+    expect(within(geminiRow).getByText("brew install gemini-cli")).toBeVisible();
+    expect(within(geminiRow).getByText(/Run gemini to sign in with Google; Orbyn never stores Google credentials\./)).toBeVisible();
     expect(within(rowOf("Pi")).getByText("Not installed", { selector: ".set-pill" })).toBeVisible();
+    expect(within(rowOf("Pi")).queryByText(/brew install gemini-cli/)).toBeNull();
     expect(within(rowOf("Muse")).getByText("Not installed", { selector: ".set-pill" })).toBeVisible();
     expect(within(rowOf("Custom local ACP command")).getByText("Custom", { selector: ".set-pill" })).toBeVisible();
 
@@ -377,6 +382,7 @@ describe("engine-new-list: Settings › Providers › Add provider", () => {
         pi: "npm install -g --ignore-scripts @earendil-works/pi-coding-agent",
         fx: "curl -fsSL https://fx.sh/setup.sh | bash",
         opencode: "curl -fsSL https://opencode.ai/install | bash",
+        gemini: "npm install -g --ignore-scripts @google/gemini-cli",
       },
     };
 
@@ -390,6 +396,7 @@ describe("engine-new-list: Settings › Providers › Add provider", () => {
       "Install Pi",
       "Install FX",
       "Install OpenCode",
+      "Install Gemini",
     ]) {
       expect(within(providersGroup).getByRole("button", { name: label })).toBeEnabled();
     }

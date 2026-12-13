@@ -44,6 +44,7 @@ const PAGES: &[(&str, &str, &str)] = &[
     ("fx", "https://fx.sh", "fx.sh"),
     ("grok", "https://docs.grok.com", "docs.grok.com"),
     ("muse", "https://dev.meta.ai/docs/muse-code", "dev.meta.ai"),
+    ("gemini", "https://geminicli.com/docs/", "geminicli.com"),
 ];
 
 pub fn vendor_page(engine: &str) -> Option<VendorPage> {
@@ -72,6 +73,7 @@ mod tests {
         "fx.sh",
         "docs.grok.com",
         "dev.meta.ai",
+        "geminicli.com",
     ];
 
     #[test]

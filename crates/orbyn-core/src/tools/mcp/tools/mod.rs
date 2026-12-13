@@ -46,6 +46,17 @@ const MAX_PULL_HEAD_SHA: usize = 64;
 const PULL_HEAD_MOVED: &str =
     "The pull request moved since you read it. Read it again before merging.";
 
+fn arg_schema(name: &str, kind: &str) -> Value {
+    if kind != "array" {
+        return json!({ "type": kind });
+    }
+    let item_type = match name {
+        "threads" | "stops" => "object",
+        _ => "string",
+    };
+    json!({ "type": "array", "items": { "type": item_type } })
+}
+
 /// The tool list for `tools/list`. The device tools exist only where this machine has
 /// platform tools to drive, so elsewhere they are not listed and a call is unknown.
 pub(crate) fn tool_specs(devices_available: bool) -> impl Iterator<Item = Value> {
@@ -56,7 +67,7 @@ pub(crate) fn tool_specs(devices_available: bool) -> impl Iterator<Item = Value>
             let properties: serde_json::Map<String, Value> = tool
                 .args
                 .iter()
-                .map(|(name, kind)| ((*name).to_owned(), json!({ "type": kind })))
+                .map(|(name, kind)| ((*name).to_owned(), arg_schema(name, kind)))
                 .collect();
             json!({
                 "name": tool.name,

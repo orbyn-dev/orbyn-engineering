@@ -20,6 +20,7 @@ import type { InstanceStore } from "./ProviderInstances";
 import { patchInstance } from "./providerInstanceData";
 import { EngineHostBanner, EngineHostCard } from "../engineHost/HostCard";
 import { ClaudePathBanner, ClaudePathSettings } from "./ClaudePath";
+import { GEMINI_ACP_DETAIL_NOTICE } from "./providerDetailFamily";
 import { KeyStorageRow } from "../engineHost/KeyStorage";
 import { EngineGapCard } from "../engineHost/NeedsAttention";
 
@@ -109,6 +110,7 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
         <SettingRow title="Location"><code className="set-path" title={engine.path ?? undefined}>{engine.path ?? "Not found"}</code></SettingRow>
         {claudePath ? <ClaudePathSettings /> : null}
       </SettingGroup>
+      {family === "gemini" ? <p className="setting-line-desc">{GEMINI_ACP_DETAIL_NOTICE}</p> : null}
       {claudePath ? null : <EngineHostCard engineId={family} />}
       <EngineGapCard engine={engine} />
       {engine.installed && !engine.update_command && engine.manual_hint && !engine.compatibility ? <p className="setting-line-desc">{engine.manual_hint}</p> : null}

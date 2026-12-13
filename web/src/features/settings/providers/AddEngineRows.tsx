@@ -1,6 +1,20 @@
 import { ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { Button } from "../../../ui/controls";
+import { GEMINI_HOMEBREW_COMMAND, GEMINI_LOGIN_NOTE } from "./providerDetailFamily";
 import { LABEL_TEXT } from "./providerLabels";
+
+/** Extra install/login guidance shown only for Gemini when not installed yet. */
+export function ProviderSetupSubline({ id }: { id: string }) {
+  if (id !== "gemini") return null;
+  return (
+    <>
+      <br />
+      <span className="sub">
+        Homebrew: <span className="mono">{GEMINI_HOMEBREW_COMMAND}</span> · {GEMINI_LOGIN_NOTE}
+      </span>
+    </>
+  );
+}
 
 /** One-click install button for a missing provider with an official install command. */
 export function InstallProviderButton({
@@ -83,6 +97,7 @@ export function MissingProviderRow({
             </span>
           </>
         ) : null}
+        {!installError && !isCantStart ? <ProviderSetupSubline id={id} /> : null}
       </span>
       <span role="cell" className="eh-chips">
         {installError ? (

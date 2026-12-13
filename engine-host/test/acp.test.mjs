@@ -1620,3 +1620,69 @@ test("acp: classifies ENOTFOUND, ETIMEDOUT, ECONNREFUSED, and provider.transport
     assert.deepEqual(done.result.retry, { why: "network" }, msg);
   }
 });
+
+test("gemini: stripAmbientEnv removes Google/Gemini keys case-insensitively on win32, exact-case on POSIX, and preserves explicit agent.env", async () => {
+  const winAgent = scripted({
+    onRequest(frame) {
+      if (frame.method === "initialize") winAgent.respond(frame.id, { protocolVersion: 1, agentCapabilities: {}, authMethods: [] });
+      if (frame.method === "session/new") winAgent.respond(frame.id, { sessionId: "s-gemini-win" });
+    },
+  });
+  const hWin = boot({ spawn: winAgent.spawn, platform: "win32" });
+  await handshake(hWin);
+  const openedWin = await open(hWin, {
+    request: {
+      confinement: {
+        env: {
+          PATH: "C:\\Windows\\System32",
+          google_api_key: "ambient-lower",
+          Gemini_Api_Key: "ambient-mixed",
+          google_application_credentials: "C:\\ambient\\creds.json",
+          KEEP_ME: "yes",
+        },
+      },
+    },
+    options: {
+      agent: { command: "gemini", args: ["--acp"], env: { GOOGLE_API_KEY: "explicit-google" }, id: "gemini" },
+    },
+  });
+  assert.equal(openedWin.ok, true);
+  assert.deepEqual(winAgent.state.options.env, {
+    PATH: "C:\\Windows\\System32",
+    KEEP_ME: "yes",
+    GOOGLE_API_KEY: "explicit-google",
+  });
+
+  const posixAgent = scripted({
+    onRequest(frame) {
+      if (frame.method === "initialize") posixAgent.respond(frame.id, { protocolVersion: 1, agentCapabilities: {}, authMethods: [] });
+      if (frame.method === "session/new") posixAgent.respond(frame.id, { sessionId: "s-gemini-posix" });
+    },
+  });
+  const hPosix = boot({ spawn: posixAgent.spawn, platform: "linux" });
+  await handshake(hPosix);
+  const openedPosix = await open(hPosix, {
+    request: {
+      confinement: {
+        env: {
+          PATH: "/usr/bin",
+          google_api_key: "ambient-lower",
+          GOOGLE_API_KEY: "ambient-exact",
+          GEMINI_API_KEY: "ambient-gemini",
+          GOOGLE_APPLICATION_CREDENTIALS: "/ambient/creds.json",
+          GEMINI_HOME: "/home/user/.gemini",
+        },
+      },
+    },
+    options: {
+      agent: { command: "gemini", args: ["--acp"], env: { GEMINI_API_KEY: "explicit-gemini" }, id: "gemini" },
+    },
+  });
+  assert.equal(openedPosix.ok, true);
+  assert.deepEqual(posixAgent.state.options.env, {
+    PATH: "/usr/bin",
+    google_api_key: "ambient-lower",
+    GEMINI_HOME: "/home/user/.gemini",
+    GEMINI_API_KEY: "explicit-gemini",
+  });
+});

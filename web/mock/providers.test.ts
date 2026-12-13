@@ -54,7 +54,7 @@ it("opens the first-class families the page is built for, not only the three the
   // The mock used to answer the old three-family beta cut, so the dev app refused the pages the app
   // builds: Cursor, Pi, Kiro, Muse, fx, Antigravity and Grok. The service answers every first-class
   // family, installed or not (provider_list.rs, BETA_DETAIL).
-  for (const id of ["cursor", "pi", "kiro", "muse", "fx", "antigravity", "grok"]) {
+  for (const id of ["cursor", "pi", "kiro", "muse", "fx", "antigravity", "grok", "gemini"]) {
     expect(providerList([acp(id, id, false)]).providers.find((entry) => entry.id === id)?.openable, id).toBe(true);
   }
 });

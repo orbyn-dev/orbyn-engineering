@@ -119,7 +119,7 @@ export const engines: EngineStatus[] = [
     problem: null,
   },
   {
-    id: "gemini-acp",
+    id: "gemini",
     name: "Gemini CLI",
     tier: "acp",
     capabilities: caps({ resume: false, sandbox: false, skill_delivery: ["prompt_bootstrap"] }),

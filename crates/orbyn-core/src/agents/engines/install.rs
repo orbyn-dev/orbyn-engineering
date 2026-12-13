@@ -10,6 +10,7 @@ pub const INSTALLABLE_IDS: &[&str] = &[
     "pi",
     "fx",
     "cursor",
+    "gemini",
 ];
 
 /// A non-interactive command to install a missing engine on this platform.
@@ -112,6 +113,12 @@ pub fn install_plan_for(id: &str, windows: bool) -> Option<InstallPlan> {
             "cursor",
             "curl -fsSL https://cursor.com/install | bash",
         )),
+        ("gemini", _) => Some(npm_global(&[
+            "install",
+            "-g",
+            "--ignore-scripts",
+            "@google/gemini-cli",
+        ])),
         _ => None,
     }
 }
@@ -168,6 +175,11 @@ mod tests {
                 "cursor",
                 "/bin/sh",
                 "curl -fsSL https://cursor.com/install | bash",
+            ),
+            (
+                "gemini",
+                "npm",
+                "npm install -g --ignore-scripts @google/gemini-cli",
             ),
         ];
         for (id, program, display) in cases {
@@ -233,6 +245,17 @@ mod tests {
         assert_eq!(
             pi.display_command,
             "npm install -g --ignore-scripts @earendil-works/pi-coding-agent"
+        );
+
+        let gemini = install_plan_for("gemini", true).unwrap();
+        assert_eq!(gemini.program, "npm");
+        assert_eq!(
+            gemini.args,
+            ["install", "-g", "--ignore-scripts", "@google/gemini-cli"]
+        );
+        assert_eq!(
+            gemini.display_command,
+            "npm install -g --ignore-scripts @google/gemini-cli"
         );
 
         assert!(install_plan_for("fx", true).is_none());

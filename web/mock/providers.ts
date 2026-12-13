@@ -22,7 +22,7 @@ const UNVERIFIED: Record<string, { program: string; own?: string }> = {
  * answers `openable` for these and for every engine whose tier is not native, so in practice every
  * registered engine opens a page — Kimi Code and a named instance included.
  */
-const FIRST_CLASS = ["claude", "codex", "opencode", "cursor", "pi", "kiro", "muse", "fx", "antigravity", "grok"];
+const FIRST_CLASS = ["claude", "codex", "opencode", "cursor", "pi", "kiro", "muse", "fx", "antigravity", "grok", "gemini"];
 
 const planned = (id: string, name: string, note: string): ProviderEntry =>
   ({ id, name, group: "planned", labels: ["planned"], note, registered: false, openable: false });

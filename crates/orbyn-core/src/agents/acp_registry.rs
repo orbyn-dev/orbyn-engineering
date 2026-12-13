@@ -231,6 +231,32 @@ fn engine_id(agent: &str) -> String {
     format!("acp-{agent}")
 }
 
+/// Maps an ACP registry agent id to the matching built-in known engine id, if any.
+pub(crate) fn built_in_engine_for_registry_agent(agent_id: &str) -> Option<&'static str> {
+    match agent_id {
+        "gemini" | "gemini-cli" => Some("gemini"),
+        other => crate::agents::engines::known::known_engine(other).map(|known| known.id),
+    }
+}
+
+fn resolved_registry_engine(
+    agent_id: &str,
+    custom_engines: &[CustomEngine],
+    is_known_installed: impl Fn(&str) -> bool,
+) -> Option<String> {
+    if let Some(known_id) = built_in_engine_for_registry_agent(agent_id)
+        && (custom_engines.iter().any(|engine| engine.id == known_id)
+            || is_known_installed(known_id))
+    {
+        return Some(known_id.to_owned());
+    }
+    let acp_id = engine_id(agent_id);
+    custom_engines
+        .iter()
+        .any(|engine| engine.id == acp_id)
+        .then_some(acp_id)
+}
+
 /// What an install does, as shown to a person: the launch command an `npx` or `uvx` agent
 /// is registered with, or the address a binary is fetched from, without credentials or query.
 fn launch_line(agent: &Agent, chosen: &str) -> String {
@@ -667,13 +693,13 @@ impl Core {
         Ok(agents
             .into_iter()
             .map(|agent| {
-                let engine = engine_id(&agent.id);
+                let engine = resolved_registry_engine(&agent.id, &engines, |id| {
+                    crate::agents::engines::known::known_engine(id)
+                        .is_some_and(crate::agents::engines::known::KnownEngine::is_installed)
+                });
                 AcpRegistryEntry {
                     installable: installable(&agent).into_iter().map(str::to_owned).collect(),
-                    engine: engines
-                        .iter()
-                        .any(|known| known.id == engine)
-                        .then_some(engine),
+                    engine,
                     id: agent.id,
                     name: agent.name,
                     version: agent.version,
@@ -789,6 +815,18 @@ impl Core {
             .into_iter()
             .find(|agent| agent.id == id)
             .ok_or_else(|| CoreError::NotFound("agent".into()))?;
+        if let Some(known_id) = built_in_engine_for_registry_agent(&agent.id) {
+            let in_custom = self
+                .store
+                .list_custom_engines()?
+                .iter()
+                .any(|engine| engine.id == known_id);
+            let installed = crate::agents::engines::known::known_engine(known_id)
+                .is_some_and(crate::agents::engines::known::KnownEngine::is_installed);
+            if in_custom || installed {
+                return self.engines.status(known_id).await;
+            }
+        }
         let usable = installable(&agent);
         let chosen = match distribution {
             Some(wanted) => usable.iter().copied().find(|kind| *kind == wanted),
@@ -1336,5 +1374,114 @@ mod tests {
         std::fs::write(&good_tgz, build_raw_tar_gz("bin/agent", b"ok")).unwrap();
         extract(&good_tgz, "good.tar.gz", &staging).await.unwrap();
         assert!(staging.join("bin/agent").is_file());
+    }
+
+    #[test]
+    fn registry_agent_maps_and_dedups_built_in_engines() {
+        assert_eq!(built_in_engine_for_registry_agent("gemini"), Some("gemini"));
+        assert_eq!(
+            built_in_engine_for_registry_agent("gemini-cli"),
+            Some("gemini")
+        );
+        assert_eq!(built_in_engine_for_registry_agent("kiro"), Some("kiro"));
+        assert_eq!(built_in_engine_for_registry_agent("unknown-agent"), None);
+
+        let acp_gemini = CustomEngine {
+            id: "acp-gemini".into(),
+            name: "Gemini".into(),
+            tier: EngineTier::Acp,
+            target: "npx".into(),
+            args: vec!["-y".into(), "@google/gemini-cli".into(), "--acp".into()],
+        };
+        let custom_gemini = CustomEngine {
+            id: "gemini".into(),
+            name: "Gemini".into(),
+            tier: EngineTier::Acp,
+            target: "gemini".into(),
+            args: vec!["--acp".into()],
+        };
+
+        assert_eq!(
+            resolved_registry_engine("gemini-cli", &[], |id| id == "gemini").as_deref(),
+            Some("gemini")
+        );
+        assert_eq!(
+            resolved_registry_engine("gemini", std::slice::from_ref(&acp_gemini), |id| {
+                id == "gemini"
+            })
+            .as_deref(),
+            Some("gemini")
+        );
+        assert_eq!(
+            resolved_registry_engine("gemini", std::slice::from_ref(&acp_gemini), |_| false)
+                .as_deref(),
+            Some("acp-gemini")
+        );
+        assert_eq!(
+            resolved_registry_engine("gemini-cli", &[custom_gemini], |_| false).as_deref(),
+            Some("gemini")
+        );
+        assert_eq!(resolved_registry_engine("gemini", &[], |_| false), None);
+    }
+
+    #[tokio::test]
+    async fn install_acp_agent_returns_existing_built_in_without_duplicate_custom_entry() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let body = r#"{"agents":[{"id":"gemini-cli","name":"Gemini CLI","version":"0.20.0","distribution":{"npx":{"package":"@google/gemini-cli","args":["--acp"]}}}]}"#;
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut buf = [0u8; 1024];
+                let _ = socket.read(&mut buf).await;
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(reply.as_bytes()).await;
+            }
+        });
+
+        let dir = crate::testing::TempDir::new();
+        let mut config =
+            crate::app::CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+        config.acp_registry_url = format!("http://{addr}/registry.json");
+        config.engines.lookup_latest = false;
+        let core = Core::open(config).unwrap();
+        core.store
+            .save_custom_engine(
+                &CustomEngine {
+                    id: "gemini".into(),
+                    name: "Gemini".into(),
+                    tier: EngineTier::Acp,
+                    target: "gemini".into(),
+                    args: vec!["--acp".into()],
+                },
+                "tester",
+            )
+            .unwrap();
+
+        let entries = core.search_acp_registry("gemini").await.unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].engine.as_deref(), Some("gemini"));
+
+        let status = core
+            .install_acp_agent("gemini-cli", None, "tester")
+            .await
+            .unwrap();
+        assert_eq!(status.id, "gemini");
+        let custom_ids: Vec<String> = core
+            .store
+            .list_custom_engines()
+            .unwrap()
+            .into_iter()
+            .map(|engine| engine.id)
+            .collect();
+        assert_eq!(custom_ids, vec!["gemini"]);
+        server.abort();
     }
 }

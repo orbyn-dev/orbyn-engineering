@@ -11,7 +11,7 @@ import { addRegistryEntry, api, listRegistry } from "../api";
 import { SettingsBanner } from "../rows/SettingsBanner";
 import "../engineHost/engineHost.css";
 import "./providersUnified.css";
-import { InstallProviderButton, MissingProviderRow } from "./AddEngineRows";
+import { InstallProviderButton, MissingProviderRow, ProviderSetupSubline } from "./AddEngineRows";
 import { hasProviderDetail, SUPPORTED_PROVIDER_FAMILIES } from "./providerDetailFamily";
 import { LABEL_TEXT, type VisibleProviderLabel } from "./providerLabels";
 import { useProviderList } from "./ProviderTable";
@@ -334,6 +334,9 @@ export function AddProviderView({
                           <br />
                           <span className="mono t3">{engine.sign_in_command}</span>
                         </>
+                      ) : null}
+                      {!engine.installed && !installError && !state.error ? (
+                        <ProviderSetupSubline id={engine.instance_of ?? engine.id} />
                       ) : null}
                     </span>
                     <span role="cell" className="eh-chips">

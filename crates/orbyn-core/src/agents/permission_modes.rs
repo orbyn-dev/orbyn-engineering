@@ -16,6 +16,7 @@ pub fn offered(family: &str) -> Vec<PermissionMode> {
         "muse" => vec![Supervised, FullAccess],
         "pi" => vec![Supervised, AutoEdits, FullAccess],
         "antigravity" => vec![Supervised, AutoEdits, FullAccess],
+        "gemini" => vec![Supervised, AutoEdits, FullAccess],
         // Kiro remains `asks: false` until verified on a real install, so it offers only NoApprovals.
         "kiro" => vec![NoApprovals],
         _ => PermissionMode::ALL.to_vec(),
@@ -51,6 +52,7 @@ mod tests {
         assert_eq!(offered("pi"), [Supervised, AutoEdits, FullAccess]);
         assert_eq!(offered("opencode"), [Supervised, AutoEdits, FullAccess]);
         assert_eq!(offered("antigravity"), [Supervised, AutoEdits, FullAccess]);
+        assert_eq!(offered("gemini"), [Supervised, AutoEdits, FullAccess]);
         assert_eq!(offered("grok"), PermissionMode::ALL);
         assert_eq!(offered("kiro"), [NoApprovals]);
         assert_eq!(offered("claude"), PermissionMode::ALL);
@@ -64,6 +66,7 @@ mod tests {
         assert_eq!(effective(&offered("pi"), Auto), Supervised);
         assert_eq!(effective(&offered("opencode"), Auto), Supervised);
         assert_eq!(effective(&offered("antigravity"), Auto), Supervised);
+        assert_eq!(effective(&offered("gemini"), Auto), Supervised);
         assert_eq!(effective(&offered("muse"), AutoEdits), Supervised);
         assert_eq!(effective(&offered("fx"), AutoEdits), Supervised);
         assert_eq!(effective(&offered("fx"), FullAccess), FullAccess);

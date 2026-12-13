@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "../../../api/client";
@@ -181,4 +181,23 @@ it("provider-picker: lists every engine with its state, Claude as one group, a s
 it("provider-picker-narrow: keeps the same engines, states and notes in a 640 px window", async () => {
   setViewportWidth(640);
   await drawEnginePicker();
+});
+
+it("renders Gemini cleanly when installed and shows its not-installed gap row when missing", async () => {
+  vi.spyOn(api, "models").mockImplementation(async (id: string) => models(id));
+  const managed = { managed: true } as EngineStatus["capabilities"];
+  serveProviders([entry("gemini", "Gemini", [])]);
+  const installedPicker = await open([claude, engine("gemini", "Gemini", { capabilities: managed })]);
+  const installedChip = installedPicker.getByRole("button", { name: "Gemini" });
+  expect(installedChip).toBeVisible();
+  expect(installedChip.querySelector("svg.provider-logo")).toHaveAttribute("data-provider", "gemini");
+  const installedGroup = installedPicker.getByRole("group", { name: "Gemini" });
+  expect(within(installedGroup).getByRole("option", { name: /gemini model/ })).toBeVisible();
+
+  cleanup();
+  const missingPicker = await open([claude, engine("gemini", "Gemini", { installed: false, capabilities: managed })]);
+  const missingGroup = missingPicker.getByRole("group", { name: "Gemini" });
+  expect(within(missingGroup).getByText("gemini isn’t installed on this computer.")).toBeVisible();
+  expect(within(missingGroup).getByText("Not found")).toBeVisible();
+  expect(within(missingGroup).queryByRole("option")).toBeNull();
 });

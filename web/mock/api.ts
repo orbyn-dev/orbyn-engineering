@@ -225,6 +225,7 @@ const INSTALLABLE_PROVIDERS: Record<string, { name: string; tier: EngineStatus["
   pi: { name: "Pi", tier: "acp", command: "npm install -g --ignore-scripts @earendil-works/pi-coding-agent" },
   fx: { name: "FX", tier: "acp", command: "curl -fsSL https://fx.sh/setup.sh | bash" },
   cursor: { name: "Cursor", tier: "acp", command: "curl -fsSL https://cursor.com/install | bash" },
+  gemini: { name: "Gemini CLI", tier: "acp", command: "npm install -g --ignore-scripts @google/gemini-cli" },
 };
 
 export function createMockApi(options: MockOptions = {}) {
@@ -450,7 +451,7 @@ export function createMockApi(options: MockOptions = {}) {
     if (next === "no-skills") managed = fixtures.workspaceStatus([], false);
     engines = structuredClone([...fixtures.engines, ...instanceEngines(fixtures.engines)]);
     if (next.startsWith("limits")) {
-      const keep = next === "limits-providers" ? ["gemini-acp", "aider"] : next === "limits-claude" ? ["claude"] : next === "limits-error" ? ["codex", "gemini-acp"] : ["claude", "codex"];
+      const keep = next === "limits-providers" ? ["gemini", "aider"] : next === "limits-claude" ? ["claude"] : next === "limits-error" ? ["codex", "gemini"] : ["claude", "codex"];
       engines = engines.filter((engine) => keep.includes(engine.id));
       for (const engine of engines) if (engine.id === "codex" && next !== "limits-signedout") engine.auth = "logged_in";
     }
@@ -1651,8 +1652,20 @@ export function createMockApi(options: MockOptions = {}) {
         }
         if (seg[3] === "installs") {
           // Only an engine that is not installed has the vendor's page.
-          const missing = engines.find((e) => e.id === seg[2])?.installed === false;
-          return { status: 200, body: { engine: seg[2], ...(missing ? { vendor_page: { url: `https://${seg[2]}.example/install`, domain: `${seg[2]}.example` } } : {}), outcomes: installs[seg[2] ?? ""] ?? [] } };
+          const id = seg[2] ?? "";
+          const missing = engines.find((e) => e.id === id)?.installed === false;
+          const vendorPage = id === "gemini"
+            ? { url: "https://geminicli.com/docs/", domain: "geminicli.com" }
+            : { url: `https://${id}.example/install`, domain: `${id}.example` };
+          const plan = INSTALLABLE_PROVIDERS[id];
+          return {
+            status: 200,
+            body: {
+              engine: id,
+              ...(missing ? { vendor_page: vendorPage, ...(plan ? { install_command: plan.command } : {}) } : {}),
+              outcomes: installs[id] ?? [],
+            },
+          };
         }
         if (seg[3] === "limits") return err(502, "engine_unreachable", "The engine did not answer.");
         if (seg[3] === "tools") return { status: 200, body: fixtures.engineTools(seg[2] ?? "claude") };
