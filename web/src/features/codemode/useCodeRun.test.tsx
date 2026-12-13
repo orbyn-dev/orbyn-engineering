@@ -54,3 +54,20 @@ it("releases the timer when a run cannot be found", async () => {
   expect(vi.getTimerCount()).toBe(before);
   expect(read).toHaveBeenCalledTimes(1);
 });
+
+it.each([true, false])("only the approval keeps polling a shared settled run (approval first: %s)", async (approvalFirst) => {
+  const read = vi.spyOn(api, "getCodeRun").mockResolvedValue(complete("shared"));
+  const before = vi.getTimerCount();
+  const first = renderHook(() => useCodeRun("shared", approvalFirst));
+  const second = renderHook(() => useCodeRun("shared", !approvalFirst));
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(vi.getTimerCount()).toBe(before + 1);
+  const approval = approvalFirst ? first : second;
+  const block = approvalFirst ? second : first;
+  await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+  expect(read).toHaveBeenCalledTimes(2);
+  approval.unmount();
+  expect(vi.getTimerCount()).toBe(before);
+  expect(block.result.current?.status).toBe("completed");
+});
