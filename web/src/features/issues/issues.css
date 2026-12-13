@@ -284,3 +284,6 @@
   .iss-rows .iss-labels:not(:empty) { display: flex; grid-area: labels; }
   .iss-rows .iss-people:has(.iss-avatar) { display: flex; grid-area: people; }
 }
+.iss-existing { display: grid; gap: 6px; max-height: 144px; overflow: auto; padding: 3px; }
+.iss-existing .iss-work { justify-content: space-between; overflow-wrap: anywhere; }
+.iss-existing .iss-work > span { flex: 1 1 160px; }

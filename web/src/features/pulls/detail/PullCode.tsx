@@ -11,7 +11,7 @@ import { Button, IconButton } from "../../../ui/controls";
 import { Segmented } from "../../../ui/Segmented";
 import { ErrorState, Loading } from "../../../product/ui/states";
 import { pullsApi, pullsIn } from "../api";
-import { repoPart, usePullRepo } from "./pullRepo";
+import { repoPart, useFileReader, usePullRepo } from "./pullRepo";
 
 interface PatchLine {
   text: string;
@@ -242,8 +242,9 @@ export function PullCode({
   const changed = pullChanged(projectId, number);
   const repoId = usePullRepo(), api = pullsIn(repoId);
   const revisions = useAsync(`pull-revisions:${projectId}${repoPart(repoId)}:${number}`, (signal) => api.revisions(projectId, number, signal), { refreshOn: changed });
-  const own = useAsync(`pull-files:${projectId}${repoPart(repoId)}:${number}:${revision || head || ""}`, (signal) =>
-    revision ? api.commitFiles(projectId, revision, signal) : shared ? Promise.resolve([]) : api.files(projectId, number, signal),
+  const readFiles = useFileReader(projectId, number, head);
+  const own = useAsync(`pull-files:${projectId}${repoPart(repoId)}:${number}:${revision || head || ""}`, (signal, how) =>
+    revision ? api.commitFiles(projectId, revision, signal) : shared ? Promise.resolve([]) : readFiles(signal, how),
     { refreshOn: revision ? undefined : changed, fresh: !revision },
   );
   const files = revision || !shared ? own : shared;
@@ -266,7 +267,7 @@ export function PullCode({
     : project?.trusted === false;
   if (files.status === "loading") return <Loading label="Loading files" rows={4} />;
   if (files.status === "error") {
-    return <ErrorState compact title="Couldn't load the files" failure={files.error} onRetry={files.reload} />;
+    return <ErrorState compact title="Couldn't load the files" failure={files.error} onRetry={files.reloadNow} />;
   }
   const viewed = files.data.filter((file) => file.viewed).length;
   const query = find.trim().toLowerCase();

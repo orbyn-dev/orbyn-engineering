@@ -1,13 +1,12 @@
 import { useId, useState } from "react";
 import { useAsync } from "../../lib/useAsync";
 import { useUi } from "../../product/state/ui";
-import { navigate } from "../../product/state/route";
+import { navigate, routeHref } from "../../product/state/route";
 import { useVisibleProjects, useWorkspace } from "../../product/state/workspace";
 import { Button } from "../../ui/controls";
 import { ConfirmDialog } from "../../ui/Dialog";
 import { issuesApi, useApiVersion } from "./api";
 import type { IssueDetail } from "./contract";
-import { LinkedThreadsChip } from "./LinkedThreadsChip";
 import { reloadIssueLinks } from "./links";
 import { reasonOf, refKey } from "./model";
 
@@ -27,6 +26,7 @@ export function StartThreadDialog({ issue, onClose }: { issue: IssueDetail; onCl
   const [brief, setBrief] = useState<string | null>(null);
   const [investigating, setInvestigating] = useState(false);
   const [project, setProject] = useState(projects[0]?.id ?? "");
+  const threads = useWorkspace((state) => state.threads);
   const putThread = useWorkspace((state) => state.putThread);
   const pushToast = useUi((state) => state.pushToast);
   const messageId = useId();
@@ -61,7 +61,16 @@ How to verify the fix
     >
       <div className="iss-start">
         <div className="iss-start-issue"><span className="iss-quiet">Issue</span><span>{issue.display_key} {issue.title}</span></div>
-        {issue.linked_threads.length ? <div className="iss-work">Already linked <LinkedThreadsChip action issue={issue} /></div> : null}
+        {issue.linked_threads.length ? (
+          <div role="group" aria-label="Linked threads" className="iss-existing">
+            {issue.linked_threads.map((id) => (
+              <div key={id} className="iss-work">
+                <span>{threads[id]?.title ?? id}</span>
+                <a className="iss-chip-btn" href={routeHref({ name: "thread", id })}>Open thread</a>
+              </div>
+            ))}
+          </div>
+        ) : null}
         <label className="iss-work"><input type="checkbox" checked={investigating} onChange={(event) => setInvestigating(event.target.checked)} /> Investigation brief</label>
         <label htmlFor={messageId}>First message</label>
         <textarea id={messageId} data-dialog-focus rows={8} value={message} readOnly={draft.status !== "ready"} aria-busy={draft.status === "loading" || undefined}

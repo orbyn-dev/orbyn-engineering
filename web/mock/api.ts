@@ -840,9 +840,9 @@ export function createMockApi(options: MockOptions = {}) {
       const issues = issueFixtures();
       const first = issues[0]!;
       first.labels.push({ name: "desktop" }, { name: "settings" }, { name: "regression" });
-      const linked = ["t-done"];
+      const linked = ["t-done", "t-tools"];
       if (seg[2] === "trackers") return { status: 200, body: trackerFixtures() };
-      if (seg[2] === "links") return { status: 200, body: { "t-done": [first] } };
+      if (seg[2] === "links") return { status: 200, body: Object.fromEntries(linked.map((id) => [id, [first]])) };
       if (!seg[2]) {
         const state = query.get("state") ?? "open";
         const shown = issues.filter((issue) => state === "all" || issue.state.category === state)

@@ -9,7 +9,7 @@ import { pullChanged } from "../model/pullTopics";
 function LatestFailures({ entry }: { entry: PullRowEntry }) {
   const { project_id, repo_id, pull } = entry;
   const read = useAsync(`failed-checks:${project_id}:${repo_id ?? ""}:${pull.number}:${pull.updated_at}`,
-    (signal) => pullsIn(repo_id).checks(project_id, pull.number, signal),
+    (signal) => pullsIn(repo_id).checks(project_id, pull.number, signal, undefined, true),
     { fresh: true, refreshOn: pullChanged(project_id, pull.number) });
   if (read.status === "loading") return <span role="status">Loading checks…</span>;
   if (read.status === "error") return <span role="alert">Couldn’t load checks. <Button small onClick={() => void read.reload()}>Retry</Button></span>;

@@ -19,11 +19,15 @@ test("review linked work and cancel an editable investigation without sending it
   await page.goto("/__mock/scenario/issue-triage");
   await page.goto("/#/issues");
   const issue = page.getByRole("button", { name: "Login sends people back to /home" });
-  await expect(page.getByRole("link", { name: "Open thread" })).toHaveAttribute("href", "#/threads/t-done");
+  await expect(page.getByRole("button", { name: "Open thread · 2 linked threads" })).toBeVisible();
   await issue.press("Enter");
   await page.getByRole("button", { name: "Start a thread", exact: true }).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByRole("link", { name: "Open thread" })).toBeVisible();
+  const linked = dialog.getByRole("link", { name: "Open thread" });
+  await expect(linked).toHaveCount(2);
+  await expect(linked.nth(1)).toHaveAttribute("href", "#/threads/t-tools");
+  await linked.nth(1).focus();
+  await expect(linked.nth(1)).toBeFocused();
   await dialog.getByRole("checkbox", { name: "Investigation brief" }).check();
   const message = dialog.getByLabel("First message");
   await expect(message).toHaveValue(/How to verify the fix/);

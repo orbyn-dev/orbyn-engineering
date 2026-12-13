@@ -19,7 +19,7 @@ import { ProofFromCrewCard, RunTab } from "../../crew";
 import { PullCode } from "./PullCode";
 import { PullConversation } from "./PullConversation";
 import { PullGuide } from "./PullGuide";
-import { repoPart, usePullRepo, usePullRepoName, withRepoMergeHint } from "./pullRepo";
+import { repoPart, useFileReader, usePullRepo, usePullRepoName, withRepoMergeHint } from "./pullRepo";
 import { pullsApi, pullsIn } from "../api";
 import { checkConnectionNow, useConnectionKind } from "../../../product/state/connection";
 import { forgeName, numberLabel } from "../../../product/pulls/labels";
@@ -66,7 +66,7 @@ export function PullDetail({
   const detail = useAsync(`pull:${projectId}${repoPart(repoId)}:${number}`, (signal, how) => api.detail(projectId, number, signal, how.background ? undefined : { priority: "foreground" }, how.force), { keep: true, refreshOn: changed });
   const page = layout === "page";
   const head = detail.data?.head_sha ?? detail.data?.pull.updated_at ?? "";
-  const fileList = useAsync(`pull-files:${projectId}${repoPart(repoId)}:${number}:${page}:${head}`, (signal) => api.files(projectId, number, signal), { enabled: page && !!detail.data, fresh: true, refreshOn: changed });
+  const fileList = useAsync(`pull-files:${projectId}${repoPart(repoId)}:${number}:${page}:${head}`, useFileReader(projectId, number, head), { enabled: page && !!detail.data, fresh: true, refreshOn: changed });
   const checkList = useAsync(`pull-checklist:${projectId}${repoPart(repoId)}:${number}:${page}`, (signal) => (page ? api.checks(projectId, number, signal) : Promise.resolve([])), { refreshOn: changed });
   const revision = detail.data?.pull.updated_at ?? null;
   const extras = useAsync(`pull-extras:${projectId}${repoPart(repoId)}:${number}:${page}:${detail.data ? "loaded" : "pending"}:${revision}`, (signal, how) =>

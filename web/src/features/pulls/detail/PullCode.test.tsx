@@ -468,6 +468,7 @@ describe("eng2-pr-detail", () => {
     expect(screen.queryByText("All files viewed")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("All files viewed")).toBeVisible();
+    expect(pullsApi.files).toHaveBeenLastCalledWith("p", 7, expect.anything(), undefined, true);
     expect(pullsApi.review).not.toHaveBeenCalled();
   });
 
@@ -477,6 +478,7 @@ describe("eng2-pr-detail", () => {
     const { rerender } = render(page("first"));
     expect(await screen.findByText("All files viewed")).toBeVisible();
     rerender(page("second"));
+    expect(pullsApi.files).toHaveBeenLastCalledWith("p", 7, expect.anything(), undefined, true);
     expect(screen.queryByText("All files viewed")).toBeNull();
     expect(await screen.findByRole("button", { name: "Start review" })).toBeVisible();
   });
