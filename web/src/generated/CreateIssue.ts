@@ -12,4 +12,4 @@ export type CreateIssue = { tracker: TrackerKind, scope: string, title: string, 
 /**
  * The id of one of the tracker's templates for this scope; an id the tracker does not report is `400 invalid_input`.
  */
-template?: string | null, };
+template?: string | null, project_id?: string | null, };

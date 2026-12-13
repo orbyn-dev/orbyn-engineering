@@ -1837,6 +1837,7 @@ mod writes {
             labels: vec!["bug".into()],
             assignees: vec!["12".into()],
             template: None,
+            project_id: None,
         }
     }
 
@@ -2091,6 +2092,7 @@ mod writes {
 
     #[tokio::test]
     async fn a_template_fills_a_missing_body_and_a_given_body_wins() {
+        use crate::source_control::attribution::append_body_attribution;
         let (w, _source) = connected(TrackerKind::Gitlab, "team/app", true).await;
         let source = Writes::with_templates(
             true,
@@ -2108,10 +2110,7 @@ mod writes {
             })
             .await
             .unwrap();
-        assert_eq!(
-            filled.body, "Steps: one.",
-            "a missing body is the template's"
-        );
+        assert_eq!(filled.body, append_body_attribution("Steps: one."));
         let given = w
             .core
             .create_issue(CreateIssue {
@@ -2121,10 +2120,7 @@ mod writes {
             })
             .await
             .unwrap();
-        assert_eq!(
-            given.body, "Mine.",
-            "a body the person sent wins over the template"
-        );
+        assert_eq!(given.body, append_body_attribution("Mine."));
         assert_eq!(source.writes(), 2);
         assert_eq!(
             source.sent_labels.lock().unwrap().clone(),
@@ -2621,6 +2617,7 @@ mod listing_cache {
                 labels: vec![],
                 assignees: vec![],
                 template: None,
+                project_id: None,
             })
             .await
             .unwrap();

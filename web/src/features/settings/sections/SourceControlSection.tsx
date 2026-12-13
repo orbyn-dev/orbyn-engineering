@@ -5,6 +5,7 @@ import { useConnection } from "../../../product/state/connection";
 import { listForges } from "../api";
 import { useAsync } from "../../../lib/useAsync";
 import { Button } from "../../../ui/controls";
+import { Segmented } from "../../../ui/Segmented";
 import { Empty, ErrorState, Loading } from "../../../product/ui/states";
 import { PreferenceGroups } from "../rows/PreferenceRows";
 import { IssueTrackersSettings } from "../../issues";
@@ -33,10 +34,54 @@ export function SourceControlSection() {
   return (
     <>
       <SourceControlWriting />
-      <PreferenceGroups groups={[{ title: "", rows: [{
-        key: "auto_pull", title: settingsLabel("source-control-automatic-pull"),
-        description: "Keep tracked branches up to date in the background",
-      }] }]} />
+      <PreferenceGroups groups={[{ title: "", rows: [
+        {
+          key: "orbyn_coauthor_attribution",
+          title: settingsLabel("source-control-coauthor-attribution"),
+          description: "Include Orbyn Engineering co-author attribution in commits, pull requests, and issues",
+          render: (value, _save, control) => {
+            if (control.all) {
+              return (
+                <input
+                  type="checkbox"
+                  role="switch"
+                  aria-label="Co-authored attribution"
+                  aria-checked={control.mixed ? "mixed" : value === true}
+                  checked={!control.mixed && value === true}
+                  disabled={control.disabled}
+                  onChange={(event) => void control.commit({ op: "set", value: event.target.checked })}
+                />
+              );
+            }
+            const selected = !control.hasOverride
+              ? "default"
+              : control.mixed
+                ? ""
+                : value === true
+                  ? "on"
+                  : "off";
+            return (
+              <Segmented<"default" | "on" | "off">
+                label="Co-authored attribution"
+                value={selected as "default" | "on" | "off"}
+                options={[
+                  { value: "default", label: "Default", disabled: control.disabled },
+                  { value: "on", label: "On", disabled: control.disabled },
+                  { value: "off", label: "Off", disabled: control.disabled },
+                ]}
+                onChange={(next) => {
+                  if (next === "default") void control.commit({ op: "inherit" });
+                  else void control.commit({ op: "set", value: next === "on" });
+                }}
+              />
+            );
+          },
+        },
+        {
+          key: "auto_pull", title: settingsLabel("source-control-automatic-pull"),
+          description: "Keep tracked branches up to date in the background",
+        },
+      ] }]} />
       <IssueTrackersSettings projectId={projectId} />
       <div className="set-hosts-head">
         <b>Hosts</b>
