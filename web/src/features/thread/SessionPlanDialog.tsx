@@ -16,6 +16,7 @@ import { PlanImport } from "./PlanImport";
 import { PlanAssignments } from "./PlanAssignments";
 import { planTitle } from "./proposedPlan";
 import { PlanExport, SessionPlanComparison, SessionPlanHistory } from "./SessionPlanComparison";
+import { SessionDraftFiles } from "./SessionDraftFiles";
 import { SessionPlanFields, validPlan } from "./SessionPlanFields";
 import "./sessionPlan.css";
 
@@ -118,6 +119,7 @@ function PlanView({ threadId, initial, target, proposal, bots, onClose, onNaviga
     {editing && <fieldset className="sp-stack" disabled={busy}>
       <p className="sp-note">Future Solo turns in this thread use the saved plan as context. Saving starts no work.</p>
       <PlanImport draft={draft} pinned={plan?.markdown} onChange={setDraft} />
+      <SessionDraftFiles threadId={threadId} current={current} draft={draft} onChange={setDraft} />
       <SessionPlanFields plan={draft} onChange={setDraft} />
     </fieldset>}
     {detaching && plan && <>

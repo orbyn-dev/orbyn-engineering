@@ -90,6 +90,12 @@ describe("the catalog", () => {
     }
     // The preview stops before the confirmation that would create a thread.
     expect(catalog["eng2-plan-continue"]?.steps).toHaveLength(2);
+    expect(catalog["eng2-plan-draft"]).toMatchObject({
+      scenario: "invoice-plan", route: "#/threads/t-done",
+      steps: [{ name: "Session" }, { name: "Revise plan" }, { do: "file", sessionDraft: {
+        threadId: "t-done", projectId: "p-app", revision: 1, plan: { id: "plan-t-done-1" },
+      } }],
+    });
     expect(catalog["eng2-session"]?.scenario).toBe("invoice-session");
     expect(catalog["eng2-session-narrow"]).toMatchObject({
       width: 375, scenario: "invoice-plan",

@@ -246,6 +246,17 @@ export const FRAMES = {
     { do: "fill", label: "Step 1", exact: true, value: "Check invoice dates" },
   ], "invoice-session"),
   "eng2-plan-active": sessionFrame(),
+  "eng2-plan-draft": sessionFrame([
+    click("button", "Revise plan", { exact: true }),
+    { do: "file", selector: 'input[aria-label="Local draft file"]', name: "session-plan-draft.json", sessionDraft: {
+      format: "orbyn-session-plan-draft", version: 1, projectId: "p-app", threadId: "t-done", revision: 1,
+      plan: { id: "plan-t-done-1", title: "Improve invoice exports", markdown: "Check invoice dates and verify the exported CSV.",
+        constraints: "Keep the current CSV column order.", steps: [
+          { id: "columns", title: "Check column order", completed: false },
+          { id: "dates", title: "Check invoice dates", completed: false },
+        ] },
+    } },
+  ]),
   "eng2-plan-continue": sessionFrame([click("button", "Continue in new session…", { exact: true })]),
   "eng2-plan-revise": sessionFrame([click("button", "Revise plan", { exact: true })]),
   "eng2-plan-detach": sessionFrame([click("button", "Detach plan", { exact: true })]),
