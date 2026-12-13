@@ -349,6 +349,22 @@ async fn until_pending(core: &Core, thread: &str) -> orbyn_contracts::Approval {
     panic!("no approval appeared");
 }
 
+async fn until_event(core: &Core, thread: &str, matches_event: impl Fn(&AgUiEvent) -> bool) {
+    for _ in 0..2000 {
+        if core
+            .store
+            .events_after(thread, 0, 200)
+            .unwrap()
+            .iter()
+            .any(|row| matches_event(&row.event))
+        {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    panic!("expected event never appeared on thread {thread}");
+}
+
 fn text(delta: &str) -> EngineEvent {
     AgUiEvent::TextMessageContent {
         message_id: "m".into(),
@@ -941,6 +957,237 @@ async fn a_run_someone_watches_is_never_ended_for_silence() {
     let state = f.core.store.run(&run.id).unwrap().state;
     assert_eq!(state, RunState::Running);
     f.core.runs.force_stop(&f.thread, "t").await.unwrap();
+}
+
+#[tokio::test]
+async fn a_delegated_run_with_an_in_flight_tool_survives_silence_limit_emits_heartbeats_and_completes()
+ {
+    let finish_tool = Arc::new(tokio::sync::Notify::new());
+    let finish_for_script = finish_tool.clone();
+    let script: Script = Arc::new(move |_, events, _| {
+        let finish = finish_for_script.clone();
+        tokio::spawn(async move {
+            let _ = events
+                .send(
+                    AgUiEvent::ToolCallStart {
+                        tool_call_id: "call-1".into(),
+                        tool_call_name: "bash".into(),
+                    }
+                    .into(),
+                )
+                .await;
+            let _ = events
+                .send(
+                    AgUiEvent::ToolCallArgs {
+                        tool_call_id: "call-1".into(),
+                        delta: r#"{"command":"cargo test"}"#.into(),
+                    }
+                    .into(),
+                )
+                .await;
+            // Claude emits ToolCallEnd once arguments finish streaming, before execution.
+            let _ = events
+                .send(
+                    AgUiEvent::ToolCallEnd {
+                        tool_call_id: "call-1".into(),
+                    }
+                    .into(),
+                )
+                .await;
+            finish.notified().await;
+            let _ = events
+                .send(
+                    AgUiEvent::ToolCallResult {
+                        message_id: "res-1".into(),
+                        tool_call_id: "call-1".into(),
+                        content: "ok".into(),
+                        role: Some("tool".into()),
+                    }
+                    .into(),
+                )
+                .await;
+            let _ = events
+                .send(EngineEvent::Finished(EngineOutcome::Completed))
+                .await;
+        })
+    });
+    let f = fixture(script).await;
+    let task = orbyn_contracts::DelegateTask {
+        prompt: "run tests".into(),
+        title: None,
+        engine: None,
+        model: None,
+        effort: None,
+        options: std::collections::BTreeMap::new(),
+    };
+    let child = f.core.delegate(&f.thread, &task, "t").unwrap();
+    let run = f.core.store.thread(&child.id).unwrap().active_run.unwrap();
+    until_state(&f.core, &run.id, RunState::Running).await;
+    until_event(
+        &f.core,
+        &child.id,
+        |event| matches!(event, AgUiEvent::ToolCallEnd { tool_call_id } if tool_call_id == "call-1"),
+    )
+    .await;
+
+    tokio::time::pause();
+    tokio::time::sleep(SILENCE_LIMIT + Duration::from_secs(120)).await;
+    tokio::time::resume();
+
+    assert_eq!(
+        f.core.store.run(&run.id).unwrap().state,
+        RunState::Running,
+        "an in-flight tool call past SILENCE_LIMIT must not be mistaken for a stalled run"
+    );
+    let heartbeats: Vec<Value> = f
+        .core
+        .store
+        .events_after(&child.id, 0, 200)
+        .unwrap()
+        .into_iter()
+        .filter_map(|row| match row.event {
+            AgUiEvent::Custom { name, value } if name == "tool.heartbeat" => Some(value),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        !heartbeats.is_empty(),
+        "expected at least one tool.heartbeat event while the tool was running"
+    );
+    let last = heartbeats.last().unwrap();
+    assert_eq!(last["in_flight"], json!(1));
+    assert_eq!(last["tools"], json!(["bash"]));
+    assert!(
+        last["elapsed_secs"].as_u64().unwrap_or(0) >= TOOL_HEARTBEAT_INTERVAL.as_secs(),
+        "unexpected heartbeat payload: {last}"
+    );
+
+    finish_tool.notify_one();
+    assert_eq!(until_terminal(&f.core, &run.id).await, RunState::Completed);
+    f.core.runs.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_delegated_run_with_a_hung_tool_past_tool_silence_limit_is_ended() {
+    let script: Script = Arc::new(|_, events, _| {
+        tokio::spawn(async move {
+            let _ = events
+                .send(
+                    AgUiEvent::ToolCallStart {
+                        tool_call_id: "call-hung".into(),
+                        tool_call_name: "cargo_test".into(),
+                    }
+                    .into(),
+                )
+                .await;
+            let _held_open = events;
+            std::future::pending::<()>().await;
+        })
+    });
+    let f = fixture(script).await;
+    let task = orbyn_contracts::DelegateTask {
+        prompt: "hung tool".into(),
+        title: None,
+        engine: None,
+        model: None,
+        effort: None,
+        options: std::collections::BTreeMap::new(),
+    };
+    let child = f.core.delegate(&f.thread, &task, "t").unwrap();
+    let run = f.core.store.thread(&child.id).unwrap().active_run.unwrap();
+    until_state(&f.core, &run.id, RunState::Running).await;
+    until_event(
+        &f.core,
+        &child.id,
+        |event| matches!(event, AgUiEvent::ToolCallStart { tool_call_id, .. } if tool_call_id == "call-hung"),
+    )
+    .await;
+
+    tokio::time::pause();
+    tokio::time::sleep(TOOL_SILENCE_LIMIT + Duration::from_secs(120)).await;
+    tokio::time::resume();
+
+    assert_eq!(until_terminal(&f.core, &run.id).await, RunState::Failed);
+    let error = f.core.store.run(&run.id).unwrap().error.unwrap();
+    assert!(error.contains("stopped responding"), "{error}");
+    assert!(error.contains("cargo_test"), "{error}");
+    let saw_heartbeat = f
+        .core
+        .store
+        .events_after(&child.id, 0, 200)
+        .unwrap()
+        .iter()
+        .any(
+            |row| matches!(&row.event, AgUiEvent::Custom { name, .. } if name == "tool.heartbeat"),
+        );
+    assert!(saw_heartbeat, "expected tool.heartbeat before deadline");
+    f.core.runs.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_delegated_run_that_goes_silent_after_tool_result_is_ended_at_silence_limit() {
+    let script: Script = Arc::new(|_, events, _| {
+        tokio::spawn(async move {
+            let _ = events
+                .send(
+                    AgUiEvent::ToolCallStart {
+                        tool_call_id: "call-done".into(),
+                        tool_call_name: "bash".into(),
+                    }
+                    .into(),
+                )
+                .await;
+            let _ = events
+                .send(
+                    AgUiEvent::ToolCallEnd {
+                        tool_call_id: "call-done".into(),
+                    }
+                    .into(),
+                )
+                .await;
+            let _ = events
+                .send(
+                    AgUiEvent::ToolCallResult {
+                        message_id: "res-done".into(),
+                        tool_call_id: "call-done".into(),
+                        content: "done".into(),
+                        role: Some("tool".into()),
+                    }
+                    .into(),
+                )
+                .await;
+            let _held_open = events;
+            std::future::pending::<()>().await;
+        })
+    });
+    let f = fixture(script).await;
+    let task = orbyn_contracts::DelegateTask {
+        prompt: "silent after tool".into(),
+        title: None,
+        engine: None,
+        model: None,
+        effort: None,
+        options: std::collections::BTreeMap::new(),
+    };
+    let child = f.core.delegate(&f.thread, &task, "t").unwrap();
+    let run = f.core.store.thread(&child.id).unwrap().active_run.unwrap();
+    until_state(&f.core, &run.id, RunState::Running).await;
+    until_event(
+        &f.core,
+        &child.id,
+        |event| matches!(event, AgUiEvent::ToolCallResult { tool_call_id, .. } if tool_call_id == "call-done"),
+    )
+    .await;
+
+    tokio::time::pause();
+    tokio::time::sleep(SILENCE_LIMIT + Duration::from_secs(60)).await;
+    tokio::time::resume();
+
+    assert_eq!(until_terminal(&f.core, &run.id).await, RunState::Failed);
+    let error = f.core.store.run(&run.id).unwrap().error.unwrap();
+    assert!(error.contains("stopped responding"), "{error}");
+    assert!(!error.contains("bash"), "{error}");
+    f.core.runs.shutdown().await;
 }
 
 #[tokio::test]
