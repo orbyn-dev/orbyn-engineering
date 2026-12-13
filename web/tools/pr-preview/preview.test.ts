@@ -70,7 +70,7 @@ describe("which frames are drawn", () => {
 
 describe("the catalog", () => {
   it("only names routes the app has, and steps the shooter can run", () => {
-    const verbs = ["click", "hover", "fill", "press", "route", "offline", "wait", "contextmenu", "file", "drag", "drop", "resizePanel"];
+    const verbs = ["click", "hover", "fill", "press", "route", "offline", "wait", "contextmenu", "file", "drag", "drop", "resizePanel", "readHistory", "moveFocus"];
     for (const [id, frame] of Object.entries(catalog)) {
       expect(frame.route, id).toMatch(/^#\/(pulls|threads|settings|new)?/);
       for (const step of frame.steps ?? []) expect(verbs, id).toContain(step.do);
@@ -115,6 +115,44 @@ describe("the catalog", () => {
     }
     expect(catalog["panel-workflow-changes-wide"]?.steps?.at(-1)).toEqual({ do: "resizePanel", width: 720 });
   });
+
+  it.each([["narrow", 440, 180, 320], ["wide", 900, 320, 736]] as const)(
+    "captures the %s layout with a waiting terminal, pin, queue and scrollback",
+    (size, panelWidth, sidebarWidth, width) => {
+      const terminal = catalog[`layout-terminal-${size}`];
+      expect(terminal?.steps).toContainEqual({ do: "resizePanel", width: panelWidth });
+      expect(terminal?.steps?.at(-1)).toMatchObject({ do: "moveFocus", key: "ArrowRight", target: expect.stringContaining("Export tests") });
+      const terminals = terminal?.pre?.[0] as { json: { id: string; title: string }[] };
+      const waiting = terminals.json[1]!;
+      expect(terminal?.pre?.[1]).toMatchObject({
+        json: { items: [{ op: "waiting", terminal_id: waiting.id, terminal_title: waiting.title }] },
+      });
+      const sidebar = catalog[`layout-sidebar-${size}`];
+      expect(sidebar).toMatchObject({ sidebarWidth });
+      expect(sidebar?.pre?.[0]).toMatchObject({ threadMarks: { pinned_at: expect.any(String), woke_at: expect.any(String) } });
+      expect(sidebar?.steps?.at(-1)).toMatchObject({ do: "moveFocus", key: "Tab", target: expect.stringContaining(".row-pin") });
+      const queue = catalog[`layout-queue-${size}`];
+      expect(queue).toMatchObject({ width, route: "#/threads/t-tools-live" });
+      expect((queue?.pre?.[0] as { json: unknown[] }).json).toHaveLength(3);
+      expect(queue?.steps?.at(-1)).toMatchObject({ do: "fill", label: "Find in thread" });
+      expect(catalog[`layout-reading-${size}`]).toMatchObject({
+        width, steps: [{ do: "readHistory" }, { do: "moveFocus", key: "Tab", target: expect.stringContaining("Cite in your message") }],
+      });
+    },
+  );
+
+  it.each([["narrow", 320], ["wide", 1440]] as const)(
+    "keeps the Team setup prompt above an unsent draft in the %s window",
+    (size, width) => {
+      expect(catalog[`layout-team-${size}`]).toMatchObject({
+        route: "#/threads/t-done", scenario: "crew", width,
+        steps: [
+          { do: "fill", label: "Message Explain how the event log resumes", value: "Keep the invoice date range inclusive." },
+          { do: "readHistory" },
+        ],
+      });
+    },
+  );
 
   it("only uses mock scenarios that exist", () => {
     const api = readFileSync(join(web, "mock/api.ts"), "utf8");

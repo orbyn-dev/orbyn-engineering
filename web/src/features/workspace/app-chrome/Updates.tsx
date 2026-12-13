@@ -237,6 +237,7 @@ export function UpdatePill() {
   if (!sources.length && !manualOnly && !run?.running && !failed) return null;
 
   const label = sources.length ? sources.map((source) => source.label).join(" · ") : "App update";
+  const total = app + engines + library;
   const spoken = sources.length ? `Updates available: ${sources.map((source) => source.spoken).join(", ")}` : label;
 
   const steps = run?.steps ?? [];
@@ -256,7 +257,8 @@ export function UpdatePill() {
       ) : (
         <button type="button" className="update-pill" aria-label={spoken} title={label} onClick={() => setOpen(true)}>
           <Logo size={16} />
-          <span>{label}</span>
+          <span className={sources.length > 1 ? "update-sources" : undefined}>{label}</span>
+          {sources.length > 1 ? <span className="update-count" aria-hidden>{total} updates</span> : null}
         </button>
       )}
       {open ? <UpdateEverythingDialog onClose={() => setOpen(false)} /> : null}

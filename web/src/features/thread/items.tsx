@@ -88,8 +88,11 @@ function Message({ item, live }: { item: MessageItem; live: boolean }) {
       ) : (
         <Markdown text={item.text} />
       )}
-      {live && !item.done ? <span className="caret" aria-hidden /> : null}
-      {item.done ? <MessageActions text={item.text} runId={item.runId} role="assistant" /> : null}
+      {item.done ? (
+        <MessageActions text={item.text} runId={item.runId} role="assistant" />
+      ) : live ? (
+        <div className="msg-streaming" aria-hidden><span className="caret" /></div>
+      ) : null}
     </div>
   );
 }

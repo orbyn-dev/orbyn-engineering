@@ -1,6 +1,7 @@
 import { ChevronDown, ChevronUp, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { IconButton } from "../../ui/controls";
+import { captureFocusReturn } from "../../ui/focusReturn";
 import { findMatches, type FindMatch } from "./threadSearch";
 import { transcriptFor } from "./transcriptRegistry";
 
@@ -61,13 +62,47 @@ async function openAround(row: HTMLElement, needle: string, nth: number): Promis
       continue;
     }
     const range = ranges[nth]!;
-    const closed = range.startContainer.parentElement?.closest<HTMLElement>(".collapsible-panel[hidden]");
-    if (!closed) return range;
-    closed.parentElement?.dispatchEvent(new Event("reveal-setting"));
+    const parent = range.startContainer.parentElement;
+    const closed = parent?.closest<HTMLElement>(".collapsible-panel[hidden]");
+    if (closed) {
+      closed.parentElement?.dispatchEvent(new Event("reveal-setting"));
+    } else {
+      // Capped previews keep the entire output mounted behind a fade. Use
+      // the existing disclosure so the revealed block also stays expanded.
+      const more = parent?.closest(".co.cap, .rs.cap6, .rs.cap7")?.nextElementSibling;
+      if (!(more instanceof HTMLButtonElement) || more.getAttribute("aria-expanded") !== "false") return range;
+      more.click();
+    }
     await frame();
     await frame();
   }
   return rangesIn(row, needle)[nth];
+}
+
+/** A tool log or a code block can scroll independently on either axis. Work
+ * from the inside out so each outer viewport receives the corrected range. */
+function revealRange(range: Range, root: HTMLElement) {
+  const parent = range.startContainer.parentElement;
+  if (!parent || !root.contains(parent)) return;
+  parent.scrollIntoView({ block: "center", inline: "nearest" });
+  for (let box: HTMLElement | null = parent; box; box = box.parentElement) {
+    const vertical = box.scrollHeight > box.clientHeight;
+    const horizontal = box.scrollWidth > box.clientWidth;
+    if (vertical || horizontal) {
+      const hit = range.getBoundingClientRect?.();
+      if (!hit?.height) return;
+      const view = box.getBoundingClientRect();
+      const top = view.top + box.clientTop;
+      const left = view.left + box.clientLeft;
+      if (vertical && (hit.top < top || hit.bottom > top + box.clientHeight)) {
+        box.scrollTop += hit.top - top + (hit.height - box.clientHeight) / 2;
+      }
+      if (horizontal && (hit.left < left || hit.right > left + box.clientWidth)) {
+        box.scrollLeft += hit.left - left + (hit.width - box.clientWidth) / 2;
+      }
+    }
+    if (box === root) break;
+  }
 }
 
 /**
@@ -80,7 +115,8 @@ export function ThreadFind({ threadId, onClose }: { threadId: string; onClose():
   const matches = useRef<FindMatch[]>([]);
   const [count, setCount] = useState(0);
   const input = useRef<HTMLInputElement>(null);
-  const ticket = useRef(0);
+  const ticket = useRef<symbol | null>(null);
+  const [focusReturn] = useState(() => captureFocusReturn());
 
   const paint = useCallback((needle: string) => {
     const css = registry();
@@ -96,7 +132,8 @@ export function ThreadFind({ threadId, onClose }: { threadId: string; onClose():
       const match = matches.current[index];
       const css = registry();
       if (!handle || !match) return;
-      const turn = ++ticket.current;
+      const turn = Symbol();
+      ticket.current = turn;
       const row = await handle.reveal(match.index, "center");
       if (!row || turn !== ticket.current) return;
       const range = await openAround(row, needle, match.nth);
@@ -104,7 +141,8 @@ export function ThreadFind({ threadId, onClose }: { threadId: string; onClose():
       paint(needle);
       if (!range) return;
       css?.set(CURRENT, makeHighlight([range]));
-      range.startContainer.parentElement?.scrollIntoView({ block: "center" });
+      const root = handle.root();
+      if (root) revealRange(range, root);
     },
     [threadId, paint],
   );
@@ -112,6 +150,7 @@ export function ThreadFind({ threadId, onClose }: { threadId: string; onClose():
   useEffect(() => {
     input.current?.focus();
     return () => {
+      ticket.current = null;
       registry()?.delete(HIGHLIGHT);
       registry()?.delete(CURRENT);
     };
@@ -119,6 +158,7 @@ export function ThreadFind({ threadId, onClose }: { threadId: string; onClose():
 
   useEffect(() => {
     const handle = transcriptFor(threadId);
+    ticket.current = null;
     matches.current = handle ? findMatches(handle.entries(), text) : [];
     setCount(matches.current.length);
     setAt(0);
@@ -158,8 +198,22 @@ export function ThreadFind({ threadId, onClose }: { threadId: string; onClose():
     void show(next, text);
   };
 
+  const close = () => {
+    if (!focusReturn.toTrigger()) transcriptFor(threadId)?.root()?.focus({ preventScroll: true });
+    onClose();
+  };
+
   return (
-    <div className="thread-find" role="search">
+    <div
+      className="thread-find"
+      role="search"
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+          event.stopPropagation();
+          close();
+        }
+      }}
+    >
       <input
         ref={input}
         aria-label="Find in thread"
@@ -170,9 +224,6 @@ export function ThreadFind({ threadId, onClose }: { threadId: string; onClose():
           if (event.key === "Enter") {
             event.preventDefault();
             step(event.shiftKey ? -1 : 1);
-          } else if (event.key === "Escape") {
-            event.stopPropagation();
-            onClose();
           }
         }}
       />
@@ -185,7 +236,7 @@ export function ThreadFind({ threadId, onClose }: { threadId: string; onClose():
       <IconButton label="Next match" disabled={count === 0} onClick={() => step(1)}>
         <ChevronDown size={14} aria-hidden />
       </IconButton>
-      <IconButton label="Close find" onClick={onClose}>
+      <IconButton label="Close find" onClick={close}>
         <X size={14} aria-hidden />
       </IconButton>
     </div>

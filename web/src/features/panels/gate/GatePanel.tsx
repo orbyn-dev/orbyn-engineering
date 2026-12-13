@@ -1,10 +1,12 @@
 import { AlertTriangle, Check, Info, Loader2, RotateCw, X } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { navigate } from "../../../product/state/route";
+import { SemReviewCertificate } from "../../../product/sem/SemReviewCertificate";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Empty } from "../../../product/ui/states";
 import { Button } from "../../../ui/controls";
 import { BotFace, useCrewFlag, useCrewProfiles } from "../../crew";
+import { openInEditor } from "../files/openInEditor";
 import { gateApi, notifyGateChanged, useThreadGate } from "./gateClient";
 import type { GateFinding, GateFindingSeverity, GateStep, ThreadGateState } from "./gateTypes";
 import { checkLabels, checkReasons } from "./runEvidence";
@@ -206,6 +208,7 @@ export function GatePanel({ threadId }: { threadId: string }) {
   const { gate, busyAction, actionError, runAction } = useThreadGate(threadId);
   const crewPreview = useCrewFlag();
   const projectId = useWorkspace((state) => state.threads[threadId]?.project_id ?? null);
+  const projectIsGit = useWorkspace((s) => s.projects.data?.find((p) => p.id === projectId)?.is_git ?? true);
   const projectProfile = useCrewProfiles((state) => (projectId ? state.projects[projectId] : undefined));
   const animated = useCrewProfiles((state) => state.global.botAnimations !== "off");
   const hydrateProject = useCrewProfiles((state) => state.hydrateProject);
@@ -226,6 +229,20 @@ export function GatePanel({ threadId }: { threadId: string }) {
     navigate({ name: "crew", tab: "setup", ...(projectId ? { repo: projectId } : {}) });
   const client = gateApi();
 
+  const certificate =
+    projectId && projectIsGit ? (
+      <SemReviewCertificate
+        projectId={projectId}
+        threadId={threadId}
+        animated={animated}
+        compact
+        icon={<BotFace role="reviewer" size={24} halo animated={animated} />}
+        onJumpToCaller={(caller) => {
+          void openInEditor(threadId, caller.file_path, caller.start_line);
+        }}
+      />
+    ) : null;
+
   if (gate?.kind === "evidence") {
     const evidence = gate.evidence;
     return (
@@ -243,26 +260,30 @@ export function GatePanel({ threadId }: { threadId: string }) {
           {projectId && evidence.task_id && <Button small tone="quiet"
             onClick={() => navigate({ name: "crew", tab: "activity", repo: projectId, task: evidence.task_id! })}>View task</Button>}
         </div>
+        {certificate}
       </section>
     );
   }
 
   if (!gate) {
     return (
-      <Empty title={reviewerStale ? "Reviewer model needs attention" : "No review gate running"}>
-        <BotFace role="reviewer" state={reviewerStale ? "failed" : "idle"} size={28} halo animated={animated} />
-        {reviewerStale ? <p className="gate-error-msg">{staleMessage}</p> : null}
-        <div className="gate-actions">
-          {reviewerStale ? (
-            <Button small tone="primary" onClick={openReviewerSetup}>
-              Fix Reviewer model
+      <>
+        <Empty title={reviewerStale ? "Reviewer model needs attention" : "No review gate running"}>
+          <BotFace role="reviewer" state={reviewerStale ? "failed" : "idle"} size={28} halo animated={animated} />
+          {reviewerStale ? <p className="gate-error-msg">{staleMessage}</p> : null}
+          <div className="gate-actions">
+            {reviewerStale ? (
+              <Button small tone="primary" onClick={openReviewerSetup}>
+                Fix Reviewer model
+              </Button>
+            ) : null}
+            <Button small tone="quiet" onClick={() => navigate({ name: "gate" })}>
+              Gate history
             </Button>
-          ) : null}
-          <Button small tone="quiet" onClick={() => navigate({ name: "gate" })}>
-            Gate history
-          </Button>
-        </div>
-      </Empty>
+          </div>
+        </Empty>
+        {certificate}
+      </>
     );
   }
 
@@ -388,6 +409,8 @@ export function GatePanel({ threadId }: { threadId: string }) {
           <p className="gate-note">{gate.note ?? "Commit anyway is recorded in the gate history."}</p>
         </>
       ) : null}
+
+      {certificate}
 
       <div className="gate-panel-foot">
         <Button small tone="quiet" onClick={() => navigate({ name: "gate" })}>

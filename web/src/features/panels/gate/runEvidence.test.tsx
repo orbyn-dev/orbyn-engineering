@@ -40,6 +40,7 @@ it("eng2-run-gate: uses a worker's exact report, separates checks from approval 
   const panel = await screen.findByRole("region", { name: "Review gate" });
   expect(gateReads()).toEqual([path]);
   expect(panel).toHaveTextContent("Checks blocked");
+  expect(within(panel).getByRole("article", { name: "Review Certificate" })).toBeVisible();
   expect(panel).toHaveTextContent("Human approval and permission to merge are separate");
   expect(screen.queryByRole("button", { name: /commit|approve|cancel review/i })).toBeNull();
   expect(screen.getByRole("region", { name: "Task gate" })).toHaveTextContent("Checks blocked");
@@ -90,9 +91,13 @@ it("shares refreshed proof when the panel opens, the checkout changes and projec
   useConnection.setState({ crewPreview: true, offline: false, serviceDown: false });
   let status = "passed";
   const commit = "a".repeat(40);
-  vi.stubGlobal("fetch", async () => new Response(JSON.stringify({
-    status, task_id: "task-invoice", current_commit: commit, reviewed_commit: commit,
-  }), { status: 200, headers: { "Content-Type": "application/json" } }));
+  const original = globalThis.fetch;
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) !== path) return original(input, init);
+    return new Response(JSON.stringify({
+      status, task_id: "task-invoice", current_commit: commit, reviewed_commit: commit,
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  });
   const { rerender } = render(<><TaskGateBar threadId={thread} /></>);
   expect(await screen.findByText("Checks passed")).toBeVisible();
   status = "stale";

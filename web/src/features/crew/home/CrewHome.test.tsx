@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import { ApiFailure } from "../../../api/client";
+import * as semApi from "../../../api/sem";
 import type { Project, Thread } from "../../../api/types";
 import type { FlowCrewRow } from "../../../generated/FlowCrewRow";
 import type { FlowTaskDetail } from "../../../generated/FlowTaskDetail";
@@ -1210,5 +1211,59 @@ describe("CrewHome", () => {
     const list = await screen.findByRole("list", { name: "Crew activity" });
     expect(within(list).getAllByRole("listitem")).toHaveLength(3);
     expect(within(list).getByText("Codex auth expired")).toBeVisible();
+  });
+
+  it("renders SemReviewCertificate in CrewActivityTab for git projects and omits it for non-git projects", async () => {
+    vi.spyOn(semApi, "semCertify").mockResolvedValue({
+      available: true,
+      local_only: true,
+      version: "0.30.1",
+      range: "HEAD~1..HEAD",
+      summary: { file_count: 1, added: 0, modified: 1, deleted: 0, renamed: 0, moved: 0, reordered: 0, total: 1 },
+      changed_entities: [
+        {
+          entity_id: "e1",
+          change_type: "modified",
+          entity_type: "function",
+          entity_name: "validateNextUrl",
+          file_path: "web/src/auth/redirect.ts",
+          old_file_path: null,
+          old_entity_name: null,
+          start_line: 14,
+          end_line: 48,
+          old_start_line: 14,
+          old_end_line: 46,
+          structural_change: true,
+        },
+      ],
+      untouched_callers: [],
+      affected_tests: ["web/src/auth/redirect.test.ts"],
+      no_test_reaches: false,
+      limits: null,
+      fallback_reason: null,
+    });
+
+    const { rerender } = render(
+      <CrewActivityTab
+        project={project("p-app", "orbyn-engineering", true)}
+        bgRead={null}
+        bgError={null}
+        activityData={{ items: [], flowTasksError: null, reload: () => {} }}
+      />,
+    );
+
+    const cert = await screen.findByRole("article", { name: "Review Certificate" });
+    expect(await within(cert).findByText("validateNextUrl")).toBeInTheDocument();
+
+    rerender(
+      <CrewActivityTab
+        project={project("p-notes", "local-notes", false)}
+        bgRead={null}
+        bgError={null}
+        activityData={{ items: [], flowTasksError: null, reload: () => {} }}
+      />,
+    );
+
+    expect(screen.queryByRole("article", { name: "Review Certificate" })).toBeNull();
   });
 });

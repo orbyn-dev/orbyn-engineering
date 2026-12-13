@@ -106,7 +106,7 @@ export function useRowWindow({
 
   const stickToEnd = useCallback(() => {
     const element = scroller.current;
-    if (element) element.scrollTop = element.scrollHeight;
+    if (element && element.clientHeight > 0) element.scrollTop = element.scrollHeight;
   }, [scroller]);
 
   const capture = useCallback(() => {
@@ -134,7 +134,7 @@ export function useRowWindow({
 
   const onScroll = useCallback(() => {
     const element = scroller.current;
-    if (!element) return;
+    if (!element || !element.clientHeight) return;
     if (!relayout.current) capture();
     const rel = element.scrollTop - contentTop.current;
     const height = element.clientHeight;
@@ -173,6 +173,7 @@ export function useRowWindow({
     latest.current = { offsets, indexByKey, entries };
     onRowsResize.current = (changed) => {
       const element = scroller.current;
+      if (!element || !element.clientHeight) return;
       const now = latest.current;
       const anchorAt = anchor.current ? now.indexByKey.get(anchor.current.key) : undefined;
       let shift = 0;
@@ -190,7 +191,7 @@ export function useRowWindow({
       }
       if (!any) return;
       relayout.current = true;
-      if (element && shift !== 0 && !pinned.current && !goal.current) element.scrollTop += shift;
+      if (shift !== 0 && !pinned.current && !goal.current) element.scrollTop += shift;
       bump();
     };
   });
@@ -198,17 +199,27 @@ export function useRowWindow({
   useEffect(() => {
     const element = scroller.current;
     if (!element || typeof ResizeObserver === "undefined") return;
-    let width = element.clientWidth;
+    let width = element.clientWidth || sizes.width;
+    let hidden = !element.clientHeight;
     const watch = new ResizeObserver(() => {
+      // A phone sheet removes the log from layout. Keep its last visible measurements
+      // and restore the saved row before a zero scroll position can replace it.
+      if (!element.clientHeight) {
+        hidden = true;
+        relayout.current = true;
+        return;
+      }
       // A new width rewraps text, so heights kept for rows out of the page are stale: forget them
       // and let the rows in the page report theirs.
-      if (width > 0 && Math.abs(element.clientWidth - width) > 1) {
-        sizes.retain(mounted.current.keys());
-        sizes.width = element.clientWidth;
+      const rewrapped = width > 0 && Math.abs(element.clientWidth - width) > 1;
+      if (rewrapped) sizes.retain(mounted.current.keys());
+      width = element.clientWidth;
+      sizes.width = width;
+      if (hidden || rewrapped) {
+        hidden = false;
         relayout.current = true;
         bump();
       }
-      width = element.clientWidth;
       onScroll();
     });
     watch.observe(element);
@@ -238,7 +249,7 @@ export function useRowWindow({
   // were taken at means they are stale.
   useLayoutEffect(() => {
     const element = scroller.current;
-    if (!element) return;
+    if (!element || !element.clientHeight) return;
     if (sizes.width > 0 && Math.abs(element.clientWidth - sizes.width) > 1) {
       sizes.retain([]);
       for (const key of mounted.current.keys()) fresh.current.add(key);
@@ -250,8 +261,8 @@ export function useRowWindow({
   // After a commit that changed what is laid out: take heights for new rows, then hold the place.
   useLayoutEffect(() => {
     const element = scroller.current;
-    if (!element) return;
-    if (element.clientHeight > 0) lastScrollerHeight = element.clientHeight;
+    if (!element || !element.clientHeight) return;
+    lastScrollerHeight = element.clientHeight;
     if (measureFresh()) {
       bump();
       return;

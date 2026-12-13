@@ -85,7 +85,7 @@ export function SidebarTopBar({ route, onQuickJump }: { route: Route; onQuickJum
   const isMac = /mac/i.test(navigator.platform);
   return (
     <div className="sidebar-search sidebar-toprow">
-      <button type="button" className="search-trigger" onClick={onQuickJump}>
+      <button type="button" className="search-trigger" title={isMac ? "Quick jump (⌘K)" : "Quick jump (Ctrl+K)"} onClick={onQuickJump}>
         <Search size={14} aria-hidden />
         <span>Quick jump</span>
         <kbd>{isMac ? "⌘K" : "Ctrl K"}</kbd>

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type JSX } from "react";
 import type { ApiFailure } from "../../../api/client";
 import type { Project } from "../../../api/types";
 import { useConnection } from "../../../product/state/connection";
+import { SemReviewCertificate } from "../../../product/sem/SemReviewCertificate";
 import { navigate, routeHref, useRoute } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { Empty, ErrorState, Loading } from "../../../product/ui/states";
@@ -283,6 +284,14 @@ function CrewActivityContent({
           <span className="ch-ledger-stat ch-ledger-tone-am">Needs attention {attentionCount}</span>
         </div>
       </section>
+
+      {project?.is_git && (filter === "all" || filter === "reviewer") ? (
+        <SemReviewCertificate
+          projectId={project.id}
+          animated={animated}
+          icon={<BotFace role="reviewer" size={24} halo animated={animated} />}
+        />
+      ) : null}
 
       {partialFailure ? (
         <div className="ch-partial-error" role="alert">

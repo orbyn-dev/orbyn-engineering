@@ -1,4 +1,6 @@
 .sidebar-search.sidebar-toprow {
+  container: sidebar-search / inline-size;
+  font-size: var(--text-nav);
   display: flex;
   align-items: center;
   gap: 6px;
@@ -7,6 +9,19 @@
 .sidebar-search.sidebar-toprow .search-trigger {
   flex: 1;
   min-width: 0;
+}
+@container sidebar-search (max-width: 15em) {
+  .search-trigger kbd {
+    display: none;
+  }
+}
+@container sidebar-search (max-width: 11em) {
+  .search-trigger > svg {
+    display: none;
+  }
+  .sidebar-search.sidebar-toprow .search-trigger {
+    padding-inline: 4px;
+  }
 }
 .sidebar-new-btn {
   width: 32px;
@@ -65,10 +80,12 @@
   padding-left: 12px;
 }
 .side-label.sidebar-proj-hd {
+  container: projects-heading / inline-size;
+  flex-wrap: wrap;
   justify-content: space-between;
   margin: 10px 0 4px;
-  padding: 0 2px 0 8px;
-  gap: 4px;
+  padding: 0 8px;
+  gap: 4px 2px;
 }
 .side-label-tools.sidebar-proj-ctrls {
   gap: 2px;
@@ -82,8 +99,25 @@
   border-radius: var(--radius-sm);
   background: var(--color-sunken);
 }
+/* The heading and its actions share the same edges as Working. Let the
+   filter take its own line before a narrow sidebar clips the Add button. */
+@container projects-heading (max-width: 18em) {
+  .side-label-tools.sidebar-proj-ctrls {
+    display: contents;
+  }
+  .sidebar-proj-hd > span:first-child {
+    margin-right: auto;
+  }
+  .sidebar-thread-filter {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .sidebar-filter-tab {
+    flex: 1;
+  }
+}
 .sidebar-filter-tab {
-  height: 20px;
+  min-height: 20px;
   padding: 0 6px;
   border: 0;
   border-radius: 4px;
@@ -119,7 +153,7 @@
   cursor: pointer;
   transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
 }
-.sidebar-proj-ctrls .icon-btn {
+.sidebar-proj-hd .sidebar-proj-ctrls .icon-btn {
   width: 20px;
   height: 20px;
 }
@@ -159,4 +193,40 @@
 :root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) .sidebar .sidebar-ws-btn {
   height: 34px;
   font-size: var(--text-nav);
+}
+
+/* A marked row wraps its controls together when the title needs the full line.
+   The status slot, never the pin or Woke button, hosts Snooze and Settle. */
+.thread-row:has(.row-woke, .row-pin) {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+.thread-row:has(.row-woke, .row-pin) .row-trailing {
+  position: relative;
+  justify-content: flex-end;
+  min-width: 42px;
+  min-height: 20px;
+  margin-left: auto;
+}
+@container thread-row (max-width: 240px) {
+  .thread-row:has(.row-woke, .row-pin) .thread-row-title {
+    flex-basis: calc(100% - 24px);
+    padding-block: 4px;
+  }
+  .thread-row:has(.row-woke, .row-pin) .row-trailing {
+    margin-bottom: 4px;
+  }
+}
+/* At the narrowest width the Woke label and dismiss cross carry the
+   meaning without the decorative clock when a pin shares their line. */
+@container thread-row (max-width: 150px) {
+  .thread-row:has(.row-pin) .row-woke > svg:first-child {
+    display: none;
+  }
+}
+.thread-row:has(.row-woke, .row-pin) .row-actions {
+  inset-inline: 0;
+  justify-content: flex-end;
+  padding: 0;
+  background: linear-gradient(var(--row-state), var(--row-state)), var(--color-sidebar);
 }

@@ -3,16 +3,19 @@
 // An id is the name of a screen (the design's frame id where the screen has one). Each entry says where to go and what to do there:
 //   route     the hash route to open ("#/pulls")
 //   scenario  the mock API's scenario (web/mock/api.ts); "default" when omitted
-//   pre       network behaviour set up before the page opens: { route, delay } holds a request for `delay` ms, { route, status } answers it
+//   pre       network behaviour set up before the page opens: { route, delay } holds a request for `delay` ms, { route, status } fails it, { route, json } supplies fixture data
 //   steps     what to do once it has loaded, in order:
 //               { do: "click", role, name, prefix?, exact?, within? }   a button, tab, checkbox ... by its accessible name (`within`: only inside the region of that name)
 //               { do: "hover", role, name, prefix? }  or  { do: "hover", selector, text? }   rest the pointer there (a CSS selector, and the text it must hold)
 //               { do: "fill", label, value, exact? }          a field by its label (exact when another label contains it)
 //               { do: "press", key }
 //               { do: "route", route, delay | status }        network behaviour from here on
+//               { do: "moveFocus", selector, key, target }   press a key on a control and require visible focus on the destination
+//               { do: "readHistory" }                        return to the first message and wait for Jump to latest
 //               { do: "resizePanel", width }                 drag the panel separator to a supported design width
 //               { do: "offline" }                             the device loses its network
 //               { do: "wait", ms }                            let time pass here, for a state that arrives after a step
+//   sidebarWidth  saved sidebar width in px
 //   width     the window width in px when the screen is drawn narrow (default 1400)
 //   wait      ms to wait after load, for states that show only after a delay (default 1500)
 // Only data and a few verbs: nothing here imports the app. Add a screen by adding an entry, and its id to docs/match-kit.md.
@@ -120,6 +123,101 @@ const invoiceActivity = (steps = []) => ({
   route: "#/threads/t-done", scenario: "invoice-plan", steps: [...openTabs(["Activity"]), ...steps],
 });
 
+// Use the same dev-only thread and pending input at either size, including two sessions with the same name.
+const fixtureTime = "2026-12-13T00:00:00Z";
+const terminalLayout = (width) => ({
+  route: "#/threads/t-done",
+  width: 1600,
+  pre: [
+    {
+      route: "**/api/threads/t-done/terminals",
+      json: ["Export tests", "CSV fixture", "Preview", "Export tests", "Logs", "Build", "Docs"].map((title, i) => ({
+        id: `tm${i}`, thread_id: "t-done", title, group: `g${i}`, direction: null, alive: true,
+        exit_code: null, clients: 1, script: null, created_at: fixtureTime,
+      })),
+    },
+    {
+      route: "**/api/threads/t-done/terminal-attention",
+      json: { items: [{
+        v: 1, op: "waiting", id: "a1", terminal_id: "tm1", terminal_title: "CSV fixture",
+        engine: "claude", kind: "yes_no", since: fixtureTime, excerpt: ["Continue? (y/N)"],
+      }] },
+    },
+  ],
+  steps: [
+    { do: "press", key: "Control+j" },
+    resizePanel(width),
+    { do: "moveFocus", selector: '.term-head [role="tab"]', key: "ArrowRight", target: '.term-head [aria-label="Export tests"][aria-selected="true"]' },
+  ],
+});
+const sidebarLayout = (sidebarWidth) => ({
+  route: "#/threads/t-done",
+  sidebarWidth,
+  pre: ["**/api/threads?project_id=p-app", "**/api/threads/t-done"].map((route) => ({
+    route, threadMarks: { id: "t-done", pinned_at: fixtureTime, woke_at: fixtureTime },
+  })),
+  steps: [{
+    do: "moveFocus", selector: '.thread-row:has(.row-pin) .row-woke', key: "Tab", target: ".thread-row:has(.row-woke) .row-pin",
+  }],
+});
+const queueLayout = (width) => ({
+  route: "#/threads/t-tools-live",
+  width,
+  pre: [{
+    route: "**/api/threads/t-tools-live/queue",
+    json: ["Check June 30", "Compare row totals", "Verify the download link"].map((prompt, i) => ({
+      prompt, thread_id: "t-tools-live", id: `q${i}`, attachment_ids: [], held: false, created_at: fixtureTime,
+    })),
+  }],
+  steps: [
+    { do: "fill", label: "Message Tool calls, running", value: "Keep the date range inclusive." },
+    { do: "press", key: "Control+f" },
+    { do: "fill", label: "Find in thread", value: "test" },
+  ],
+});
+// The default thread has only one long response. A short first answer keeps Cite in
+// view while later messages give both window widths enough history to scroll.
+const readingEvents = [
+  ["Does the last day count?", "The export includes both dates."],
+  ["Which file verifies that?", "The final row of invoices.csv is dated June 30. The test checks that it appears in the download."],
+  [
+    "Can you check the other invoices?",
+    Array.from({ length: 24 }, (_, i) => `Invoice ${i + 1} matches the exported total.`).join("\n\n"),
+  ],
+].flatMap((pair, turn) => {
+  const runId = `r-reading-${turn + 1}`;
+  return [
+    { type: "RUN_STARTED", threadId: "t-done", runId },
+    ...pair.flatMap((delta, index) => {
+      const messageId = `m${turn * 2 + index + 1}`;
+      return [
+        { type: "TEXT_MESSAGE_START", messageId, role: index ? "assistant" : "user" },
+        { type: "TEXT_MESSAGE_CONTENT", messageId, delta },
+        { type: "TEXT_MESSAGE_END", messageId },
+      ];
+    }),
+    { type: "RUN_FINISHED", threadId: "t-done", runId, outcome: { type: "success" } },
+  ].map((event) => ({ thread_id: "t-done", run_id: runId, ts: fixtureTime, event }));
+}).map((row, i) => ({ ...row, seq: i + 1 }));
+const teamLayout = (width) => ({
+  route: "#/threads/t-done",
+  scenario: "crew",
+  width,
+  steps: [
+    { do: "fill", label: "Message Explain how the event log resumes", value: "Keep the invoice date range inclusive." },
+    { do: "readHistory" },
+  ],
+});
+const readingLayout = (width) => ({
+  route: "#/threads/t-done",
+  width,
+  pre: [{ route: "**/api/threads/t-done/events*", events: readingEvents }],
+  steps: [
+    { do: "readHistory" },
+    { do: "moveFocus", selector: '.msg-assistant [aria-label="Copy message"]', key: "Tab", target: '.msg-assistant [aria-label="Cite in your message"]' },
+  ],
+});
+
 export const FRAMES = {
   "eng2-skill-loaded": invoiceActivity([
     { do: "fill", label: "Search activity", value: "invoice-export" },
@@ -152,6 +250,16 @@ export const FRAMES = {
     steps: [click("button", "Diagram this run", { exact: true })] },
   "eng2-crew-activity": { route: "#/crew/activity?project=p-app", scenario: "crew-invoice",
     pre: [{ route: "**/api/crew/threads/t-approval/bots", status: 503 }] },
+  "layout-terminal-narrow": terminalLayout(440),
+  "layout-terminal-wide": terminalLayout(900),
+  "layout-sidebar-narrow": sidebarLayout(180),
+  "layout-sidebar-wide": sidebarLayout(320),
+  "layout-queue-narrow": queueLayout(320),
+  "layout-queue-wide": queueLayout(736),
+  "layout-reading-narrow": readingLayout(320),
+  "layout-reading-wide": readingLayout(736),
+  "layout-team-narrow": teamLayout(320),
+  "layout-team-wide": teamLayout(1440),
   // Representative offline case from the cross-surface recovery matrix.
   "eng2-states": { route: "#/pulls", scenario: "pulls", steps: [{ do: "offline" }] },
   "eng2-pr-list": { route: "#/pulls", scenario: "pulls-resume", steps: [click("button", "View failed check", { exact: true })] },

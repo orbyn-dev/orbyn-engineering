@@ -403,6 +403,15 @@ thread. Each run logs what it went out with as `CUSTOM engine.selection`. A real
 0.166.0 turn through `orbynd` wrote the chosen model and effort and a null tier to its
 session record.
 
+If Codex rejects `thread/resume` because the saved thread already has an active
+writer, Orbyn retries that same resume after 250 ms, 500 ms and 1 s. This happens
+before turn submission. If the writer remains active, Orbyn keeps the session and
+reports `Codex session busy: ` before asking the user to wait and retry. Within
+one Orbyn process, runs resuming the same saved session serialize through
+the previous run's bounded shutdown wait. Different sessions proceed independently.
+Cancelling a waiting run never starts its turn. External clients still own their
+sessions independently, and Orbyn never takes their writer lease.
+
 ## Timeline rendering
 
 Tool outcomes are distinct from execution exit codes. Drivers publish the existing

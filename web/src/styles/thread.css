@@ -178,12 +178,14 @@
   flex: 1;
   min-height: 0;
   display: flex;
+  flex-direction: column;
 }
 .transcript {
   /* Positioned so absolute children, such as sr-only text, stay clipped by this box. */
   position: relative;
   flex: 1;
   min-width: 0;
+  min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
@@ -207,10 +209,9 @@
   min-width: 0;
 }
 .transcript-wrap .jump {
-  position: absolute;
-  left: 50%;
-  bottom: 12px;
-  translate: -50% 0;
+  flex: none;
+  align-self: center;
+  margin-block: 4px;
   min-height: 32px;
   padding-inline: 12px;
   border-radius: var(--radius-pill);
@@ -229,7 +230,27 @@
   from { opacity: 0; }
   to { opacity: 1; }
 }
+/* Share 12px of the windowed list's 16px gap with the action row. The
+   streaming caret occupies the same slot until the final actions arrive. */
+.transcript .item-message {
+  --message-action-height: 24px;
+}
+.transcript .item-message:not(:last-child) > :is(.msg-user, .msg-assistant):has(> .msg-actions, > .msg-streaming) {
+  margin-bottom: -12px;
+}
+.transcript .item-message .msg-actions,
+.transcript .item-message .msg-streaming {
+  height: var(--message-action-height);
+}
+.msg-streaming {
+  display: flex;
+  align-items: center;
+  margin-top: 4px;
+}
 @media (hover: none) {
+  .transcript .item-message {
+    --message-action-height: 36px;
+  }
   .transcript .msg-actions {
     opacity: 1;
     height: 36px;

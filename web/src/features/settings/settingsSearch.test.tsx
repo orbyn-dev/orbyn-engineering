@@ -95,6 +95,13 @@ it("indexes Reset app data under maintenance by reset, wipe, and factory keyword
   }
 });
 
+it("indexes Semantic VCS (sem) under maintenance by semantic and sem keywords", () => {
+  for (const query of ["semantic", "sem", "offline"]) {
+    const matches = searchSettings(query, false);
+    expect(matches.some((item) => item.id === "maintenance-sem-status" && item.section === "maintenance" && item.title === "Semantic VCS (sem)"), query).toBe(true);
+  }
+});
+
 it("auto-expands the Advanced disclosure in General when navigating from search to Crew turn budget", async () => {
   const user = userEvent.setup();
   installMockFetch();

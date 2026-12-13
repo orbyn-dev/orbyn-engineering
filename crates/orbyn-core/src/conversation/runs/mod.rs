@@ -318,6 +318,9 @@ pub struct RunManager {
     /// Crew Preview: told when a run ends, so a worker's task can follow it. Set once the
     /// core exists, which is built after this manager.
     crew: OnceLock<Weak<crate::app::Core>>,
+    /// Spawned `crew_worker_run_ended` follow-up tasks, drained on shutdown so their
+    /// `Arc<Core>` handles do not outlive teardown.
+    crew_end_tasks: Mutex<Vec<JoinHandle<()>>>,
 }
 
 /// Keeps runs off a thread while it is rewound; dropping it lets them in again.
@@ -428,6 +431,7 @@ impl RunManager {
             notes_sent: Mutex::new(HashMap::new()),
             rewinding: Mutex::new(HashSet::new()),
             crew: OnceLock::new(),
+            crew_end_tasks: Mutex::new(Vec::new()),
         }
     }
 
@@ -455,7 +459,14 @@ impl RunManager {
         // No refusal can still arrive for a hand-over on this thread: it ended.
         core.crew_forget_live_steers(thread_id);
         let (thread_id, run_id) = (thread_id.to_owned(), run_id.to_owned());
-        tokio::spawn(async move { core.crew_worker_run_ended(thread_id, run_id).await });
+        let handle =
+            tokio::spawn(async move { core.crew_worker_run_ended(thread_id, run_id).await });
+        let mut tasks = self
+            .crew_end_tasks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        tasks.retain(|t| !t.is_finished());
+        tasks.push(handle);
     }
 }
 
