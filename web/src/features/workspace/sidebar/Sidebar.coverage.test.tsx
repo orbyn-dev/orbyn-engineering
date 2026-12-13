@@ -325,15 +325,37 @@ describe("folders and Ledger", () => {
 });
 
 describe("quick jump and toolbar layout", () => {
-  it("places the Threads | Files switch in .sidebar-seg below the nav and drops the inline thread search toggle", () => {
+  it("renders the top Quick jump + New thread row, collapsed-by-default Workspace disclosure, and inline Projects controls without .sidebar-seg", async () => {
     load([thread("t1", "Fix login"), thread("t2", "Add search")]);
+    const user = userEvent.setup();
     const { container } = render(<Sidebar route={home} />);
     expect(screen.queryByRole("button", { name: "Search threads" })).toBeNull();
-    const nav = container.querySelector(".sidebar-nav")!;
-    const seg = container.querySelector<HTMLElement>(".sidebar-seg")!;
-    expect(nav.nextElementSibling).toBe(seg);
-    expect(within(seg).getByRole("tablist", { name: "Left bar view" })).toBeVisible();
+    expect(container.querySelector(".sidebar-seg")).toBeNull();
+
+    const toprow = container.querySelector<HTMLElement>(".sidebar-search.sidebar-toprow")!;
+    expect(within(toprow).getByRole("button", { name: /Quick jump/ })).toBeVisible();
+    expect(within(toprow).getByRole("link", { name: "New thread" })).toHaveAttribute("href", "#/new");
+
+    const wsBtn = screen.getByRole("button", { name: "Workspace" });
+    expect(wsBtn).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("link", { name: "Scheduled" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Memory" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Usage" })).toBeNull();
+
+    await user.click(wsBtn);
+    expect(wsBtn).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("link", { name: /Skills/ })).toHaveAttribute("href", "#/skills");
     expect(screen.getByRole("link", { name: "Scheduled" })).toHaveAttribute("href", "#/tasks");
+    expect(screen.getByRole("link", { name: "Memory" })).toHaveAttribute("href", "#/memory");
+    expect(screen.getByRole("link", { name: "Usage" })).toHaveAttribute("href", "#/usage");
+
+    const nav = container.querySelector(".sidebar-nav")!;
+    const projHd = container.querySelector<HTMLElement>(".sidebar-proj-hd")!;
+    expect(nav.nextElementSibling).toBe(projHd);
+    expect(within(projHd).getByRole("tablist", { name: "Thread filter" })).toBeVisible();
+    expect(within(projHd).getByRole("tab", { name: "All" })).toHaveAttribute("aria-selected", "true");
+    expect(within(projHd).getByRole("tab", { name: "Active" })).toHaveAttribute("aria-selected", "false");
+    expect(within(projHd).getByRole("button", { name: "Toggle project files" })).toHaveAttribute("aria-pressed", "false");
   });
 
   it("opens the command palette from the Quick jump trigger", async () => {

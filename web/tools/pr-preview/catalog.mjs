@@ -35,7 +35,7 @@ const filterChips = [...needsAndFailing, { do: "press", key: "Escape" }];
 const limitedAfterRefresh = [...filterNeedsMyReview, click("button", "Refresh"), { do: "wait", ms: 900 }];
 
 /** Opens Cargo.toml from the left bar's Files view, which puts it in the editor. */
-const openFile = [click("tab", "Files"), click("treeitem", "Cargo.toml", { prefix: true })];
+const openFile = [click("button", "Toggle project files"), click("treeitem", "Cargo.toml", { prefix: true })];
 
 /** Opens the side panel, then each named tab from the + launcher, the way a person does. */
 const openTabs = (names) => [

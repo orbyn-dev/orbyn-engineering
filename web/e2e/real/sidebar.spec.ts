@@ -155,6 +155,8 @@ test("multi-select settles in bulk, and press-drag settles a range", async ({ pa
 });
 
 test("usage reads the real report and limits", async ({ page }) => {
+  const workspace = page.getByRole("button", { name: "Workspace" });
+  if ((await workspace.getAttribute("aria-expanded")) !== "true") await workspace.click();
   await page.getByRole("link", { name: "Usage" }).click();
   const usage = page.getByRole("region", { name: "Usage" });
   await expect(usage.getByRole("radio", { name: "30 days" })).toBeChecked();

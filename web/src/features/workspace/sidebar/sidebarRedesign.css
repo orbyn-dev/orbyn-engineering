@@ -1,0 +1,162 @@
+.sidebar-search.sidebar-toprow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.sidebar-search.sidebar-toprow .search-trigger {
+  flex: 1;
+  min-width: 0;
+}
+.sidebar-new-btn {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: var(--radius-9);
+  background: var(--color-text);
+  color: var(--color-background);
+  display: inline-grid;
+  place-items: center;
+  text-decoration: none;
+  transition: opacity var(--m-fast) var(--m-io);
+}
+.sidebar-new-btn:hover {
+  opacity: 0.9;
+}
+.sidebar-new-btn:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+.sidebar-ws-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-muted);
+  font-size: var(--text-nav);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
+}
+.sidebar-ws-btn:hover {
+  background: var(--color-rowHover);
+  color: var(--color-textSoft);
+}
+.sidebar-ws-btn:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+}
+.sidebar-ws-btn .chev {
+  flex: none;
+  transition: transform var(--m-fast) var(--m-out);
+}
+.sidebar-ws-btn[aria-expanded="true"] .chev {
+  transform: rotate(90deg);
+}
+.sidebar-ws-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-left: 12px;
+}
+.side-label.sidebar-proj-hd {
+  justify-content: space-between;
+  margin: 10px 0 4px;
+  padding: 0 2px 0 8px;
+  gap: 4px;
+}
+.side-label-tools.sidebar-proj-ctrls {
+  gap: 2px;
+  margin: 0;
+}
+.sidebar-thread-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-sm);
+  background: var(--color-sunken);
+}
+.sidebar-filter-tab {
+  height: 20px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--color-muted);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
+}
+.sidebar-filter-tab:hover {
+  color: var(--color-textSoft);
+}
+.sidebar-filter-tab[aria-selected="true"] {
+  background: var(--color-background);
+  color: var(--color-text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12), 0 0 0 1px var(--color-border);
+}
+.sidebar-filter-tab:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -1px;
+}
+.sidebar-hd-ic {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-muted);
+  cursor: pointer;
+  transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
+}
+.sidebar-proj-ctrls .icon-btn {
+  width: 20px;
+  height: 20px;
+}
+.sidebar-hd-ic:hover {
+  background: var(--color-rowHover);
+  color: var(--color-text);
+}
+.sidebar-hd-ic[aria-pressed="true"] {
+  background: var(--color-selected);
+  color: var(--color-text);
+}
+.sidebar-hd-ic:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -1px;
+}
+.explorer-embedded-tools {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  padding: 0 8px 4px;
+}
+.explorer-embedded-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.explorer-embedded-tools .icon-btn {
+  width: 24px;
+  height: 24px;
+  color: var(--color-faint);
+}
+:root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) .sidebar .sidebar-new-btn {
+  width: 38px;
+  height: 38px;
+}
+:root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) .sidebar .sidebar-ws-btn {
+  height: 34px;
+  font-size: var(--text-nav);
+}

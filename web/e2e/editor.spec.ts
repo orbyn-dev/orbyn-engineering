@@ -9,7 +9,7 @@ test.beforeEach(async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/#/threads/t-done");
-  await page.getByRole("tab", { name: "Files" }).click();
+  await page.getByRole("button", { name: "Toggle project files" }).click();
   await tree(page).getByRole("treeitem", { name: /^Cargo\.toml/ }).first().click();
   await expect(code(page)).toBeVisible();
 });

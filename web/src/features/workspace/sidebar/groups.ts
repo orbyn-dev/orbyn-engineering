@@ -138,6 +138,25 @@ export function arrangeThreads(
   return sections;
 }
 
+export function filterActiveSections(
+  sections: ThreadSections,
+  waiting: ReadonlySet<string>,
+  hasActiveBot: (threadId: string) => boolean,
+): ThreadSections {
+  const keep = (thread: Thread) =>
+    thread.active_run !== null ||
+    thread.last_run_state === "failed" ||
+    attentionRank(thread, waiting.has(thread.id)) === 0 ||
+    hasActiveBot(thread.id);
+  return {
+    pinned: sections.pinned.filter(keep),
+    active: sections.active.filter(keep),
+    working: [],
+    snoozed: [],
+    settled: [],
+  };
+}
+
 /** Projects with nothing in them under the current filter, for the empty rows. */
 export function emptyProjectsOf<T extends { id: string }>(
   list: readonly T[],
