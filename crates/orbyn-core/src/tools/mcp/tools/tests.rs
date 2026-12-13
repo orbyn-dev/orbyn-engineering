@@ -754,15 +754,15 @@ impl IssueSource for FakeIssues {
 
 /// A real `Core` with one git project whose origin names the forge's scope, a fake reader and
 /// the caller's MCP token. `connected` false leaves the project with no reader at all.
-struct IssueWorld {
-    core: Arc<Core>,
-    token: String,
-    thread: String,
+pub(super) struct IssueWorld {
+    pub(super) core: Arc<Core>,
+    pub(super) token: String,
+    pub(super) thread: String,
     reader: Arc<FakeIssues>,
-    _dir: TempDir,
+    pub(super) _dir: TempDir,
 }
 
-async fn issue_world(connected: bool) -> IssueWorld {
+pub(super) async fn issue_world(connected: bool) -> IssueWorld {
     issue_world_reader(
         connected,
         "https://gitlab.example.test/team/app.git",
@@ -885,7 +885,7 @@ impl IssueWorld {
             .unwrap()
     }
 
-    async fn call_text(&self, name: &str, args: Value) -> (String, bool) {
+    pub(super) async fn call_text(&self, name: &str, args: Value) -> (String, bool) {
         let reply = self
             .rpc("tools/call", json!({ "name": name, "arguments": args }))
             .await;
@@ -899,14 +899,14 @@ impl IssueWorld {
         )
     }
 
-    async fn call_json(&self, name: &str, args: Value) -> (Value, bool) {
+    pub(super) async fn call_json(&self, name: &str, args: Value) -> (Value, bool) {
         let (text, error) = self.call_text(name, args).await;
         let answer = serde_json::from_str(&text)
             .unwrap_or_else(|why| panic!("{name} answered text that is not JSON ({why}): {text}"));
         (answer, error)
     }
 
-    async fn tool_names(&self) -> Vec<String> {
+    pub(super) async fn tool_names(&self) -> Vec<String> {
         self.rpc("tools/list", json!({})).await["result"]["tools"]
             .as_array()
             .unwrap()

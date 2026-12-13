@@ -14,6 +14,18 @@ import { fileURLToPath } from "node:url";
 /** The file name the build carries, beside index.html. */
 export const NOTICES_FILE = "THIRD_PARTY_NOTICES.md";
 
+/** Bundled local-only helper binaries included outside npm/Cargo dependency manifests. */
+export const BUNDLED_HELPERS = [
+  {
+    name: "sem",
+    repo: "https://github.com/Ataraxy-Labs/sem",
+    tag: "v0.30.1",
+    commit: "036dde8e9cbeb2e9a835a87558f9ec306415a9bf",
+    license: "MIT OR Apache-2.0",
+    excludedCrates: ["sem-cloud-client"],
+  },
+];
+
 /** Files the bundler writes the About data into; the written notice file is not one of them. */
 const BUNDLED = new Set([".js", ".css", ".html"]);
 
@@ -50,6 +62,16 @@ export function noticeMarkdown(lists) {
       parts.push(`The package's \`${notice.file}\`:\n`);
       parts.push(`\`\`\`\n${notice.text}\`\`\`\n`);
     }
+  }
+  if (BUNDLED_HELPERS.length > 0) {
+    parts.push("## Bundled local helpers\n");
+    for (const helper of BUNDLED_HELPERS) {
+      const excluded = helper.excludedCrates.length > 0
+        ? `; excluded crates: ${helper.excludedCrates.join(", ")}`
+        : "";
+      parts.push(`- ${helper.name} ${helper.tag} (${helper.commit}) — ${helper.license} (${helper.repo}${excluded})`);
+    }
+    parts.push("");
   }
   return `${parts.join("\n")}\n`;
 }
