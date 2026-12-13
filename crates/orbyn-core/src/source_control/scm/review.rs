@@ -6,7 +6,7 @@ use crate::error::{CoreError, Result};
 use crate::source_control::forge::{self, fetch_pull};
 use orbyn_contracts::{
     AddPullComment, EditPullComment, MergePull, PullBulkResult, PullCandidate, PullRequestDetail,
-    ReactPullComment, SetPullPeople, SubmitReview, UpdatePull,
+    ReactPullComment, SetFilesViewed, SetPullPeople, SubmitReview, UpdatePull,
 };
 use serde_json::json;
 use std::path::Path;
@@ -274,8 +274,57 @@ impl Core {
         viewed: bool,
         actor: &str,
     ) -> Result<()> {
+        self.set_files_viewed_at(
+            project_id,
+            number,
+            &SetFilesViewed {
+                paths: paths.to_vec(),
+                viewed,
+                expected_head: None,
+                viewed_scope: None,
+            },
+            actor,
+        )
+        .await
+    }
+
+    pub async fn set_files_viewed_at(
+        &self,
+        project_id: &str,
+        number: u64,
+        request: &SetFilesViewed,
+        actor: &str,
+    ) -> Result<()> {
         let (project, forge) = self.pull_site(project_id).await?;
         let repo_id = self.pull_repo_id(project_id);
+        let paths = request.paths.as_slice();
+        let viewed = request.viewed;
+        if forge::viewed::scoped(forge) {
+            let head = request
+                .expected_head
+                .as_deref()
+                .ok_or(CoreError::PullHeadChanged)?;
+            let scope = request
+                .viewed_scope
+                .as_deref()
+                .ok_or(CoreError::PullHeadChanged)?;
+            let read = forge::viewed::read(
+                forge,
+                Path::new(&project.path),
+                project_id,
+                &repo_id,
+                number,
+                Some(head),
+            )
+            .await?;
+            let verified = read.verified_scope(Some(scope), paths)?;
+            return self
+                .store
+                .set_files_viewed(project_id, verified, number, paths, viewed);
+        }
+        if request.expected_head.is_some() || request.viewed_scope.is_some() {
+            return Err(CoreError::PullHeadChanged);
+        }
         if forge != forge::Forge::GitHub || paths.is_empty() {
             return self
                 .store

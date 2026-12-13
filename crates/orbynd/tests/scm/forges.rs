@@ -52,7 +52,7 @@ async fn forges_report_each_cli_and_bitbucket_says_why_not() {
 
 // Azure resolves the two GUIDs, compares the exact REST route with the CLI
 // read, sends one pinned PATCH, then reads the outcome back before succeeding.
-const AZURE_LIFECYCLE: &str = r#"
+pub(super) const AZURE_LIFECYCLE: &str = r#"
 case "$*" in
   *"--resource repositories"*)
     echo '{"id":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","name":"r","project":{"id":"11111111-2222-3333-4444-555555555555","name":"p"}}'
@@ -67,7 +67,7 @@ case "$*" in
     case "$*" in
       *"--http-method PATCH"*) touch "$dir/completed"; status=completed ;;
     esac
-    echo '{"pullRequestId":5,"lastMergeSourceCommit":{"commitId":"HEAD"},"lastMergeCommit":{"commitId":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"},"repository":{"id":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","project":{"id":"11111111-2222-3333-4444-555555555555"}},"status":"STATE","sourceRefName":"refs/heads/h","targetRefName":"refs/heads/main"}' | sed "s/HEAD/$head/;s/STATE/$status/"
+    echo '{"pullRequestId":5,"lastMergeSourceCommit":{"commitId":"HEAD"},"lastMergeTargetCommit":{"commitId":"cccccccccccccccccccccccccccccccccccccccc"},"lastMergeCommit":{"commitId":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"},"repository":{"id":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","project":{"id":"11111111-2222-3333-4444-555555555555"}},"status":"STATE","sourceRefName":"refs/heads/h","targetRefName":"refs/heads/main"}' | sed "s/HEAD/$head/;s/STATE/$status/"
     exit 0 ;;
 esac
 "#;

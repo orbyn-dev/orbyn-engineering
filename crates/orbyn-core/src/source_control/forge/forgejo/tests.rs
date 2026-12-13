@@ -497,3 +497,38 @@ async fn a_failed_forgejo_job_replaces_pending_and_exposes_the_verified_attempt(
     assert_eq!(checks[0].can_rerun, Some(true));
     assert!(checks[0].action_selector.is_some());
 }
+
+#[test]
+fn local_marks_require_matching_gt_account_repository_and_target() {
+    let mut repo = repo();
+    let mut pull = json!({"head":{"sha":SHA, "ref":"fix"},
+        "base":{"sha":SHA, "ref":"main", "repo":{"id":11}}});
+    let viewer = json!({"login":"ada","id":7});
+    let original = reads::forgejo_scope(&repo, &pull, &viewer).unwrap();
+    for bad in [
+        json!({"login":"ada"}),
+        json!({"login":"bob","id":7}),
+        json!({"login":"ada","id":0}),
+    ] {
+        assert!(reads::forgejo_scope(&repo, &pull, &bad).is_none());
+    }
+    repo.base = "https://another.example/forge".into();
+    assert_ne!(
+        reads::forgejo_scope(&repo, &pull, &viewer).unwrap(),
+        original
+    );
+    repo.base = BASE.into();
+    pull["base"]["ref"] = json!("release");
+    assert_ne!(
+        reads::forgejo_scope(&repo, &pull, &viewer).unwrap(),
+        original
+    );
+    pull["base"]["ref"] = json!("main");
+    pull["base"]["repo"]["id"] = json!(12);
+    assert_ne!(
+        reads::forgejo_scope(&repo, &pull, &viewer).unwrap(),
+        original
+    );
+    pull["base"]["repo"]["id"] = Value::Null;
+    assert!(reads::forgejo_scope(&repo, &pull, &viewer).is_none());
+}

@@ -4,6 +4,9 @@
 use super::forges::{prompt_of, put_json};
 use super::*;
 
+#[path = "viewed_scope.rs"]
+mod viewed_scope;
+
 /// A second repository of the project with the given folder name and `origin` remote. Returns its repository id.
 async fn add_folder(f: &Fixture, project: &str, name: &str, remote: &str) -> String {
     let path = f._dir.path().join(name);

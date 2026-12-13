@@ -363,7 +363,12 @@ pub async fn files(
     Ok(Json(
         state
             .core
-            .pull_files(&id, number, refresh_of(&query))
+            .pull_files_at(
+                &id,
+                number,
+                refresh_of(&query),
+                query.get("expected_head").map(String::as_str),
+            )
             .await?,
     ))
 }
@@ -417,7 +422,7 @@ pub async fn set_viewed(
 ) -> ApiResult<StatusCode> {
     state
         .core
-        .set_files_viewed(&id, number, &body.paths, body.viewed, LOCAL_USER)
+        .set_files_viewed_at(&id, number, &body, LOCAL_USER)
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }

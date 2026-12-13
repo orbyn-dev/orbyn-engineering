@@ -399,14 +399,73 @@ pub(super) fn files(rows: &[Value], diff: &str) -> Result<Vec<PullFile>> {
 pub(in super::super) async fn pull_files(cwd: &Path, number: u64) -> Result<Vec<PullFile>> {
     let repo = Repository::open(cwd).await?;
     let before = repo.pull(number).await?;
+    read_files(&repo, number, &before).await
+}
+
+pub(in super::super) async fn scoped_files(
+    cwd: &Path,
+    number: u64,
+    expected_head: Option<&str>,
+) -> Result<(Vec<PullFile>, Option<Value>)> {
+    let repo = Repository::open(cwd).await?;
+    let before = repo.pull(number).await?;
     let sha = head(&before)?;
+    if expected_head.is_some_and(|expected| !expected.eq_ignore_ascii_case(sha)) {
+        return Err(CoreError::PullHeadChanged);
+    }
+    let viewer = repo
+        .request("GET", "user", None)
+        .await
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+    let rows = read_files(&repo, number, &before).await?;
+    let current = Repository::open(cwd).await?;
+    if current.user() != repo.user()
+        || current.base() != repo.base()
+        || current.repo() != repo.repo()
+    {
+        return Err(CoreError::PullHeadChanged);
+    }
+    let identity = viewer.and_then(|account| forgejo_scope(&repo, &before, &account));
+    Ok((rows, identity))
+}
+
+pub(super) fn forgejo_scope(repo: &Repository<'_>, pull: &Value, viewer: &Value) -> Option<Value> {
+    if !field(viewer, "login").eq_ignore_ascii_case(repo.user()) {
+        return None;
+    }
+    let id = viewer["id"].as_u64().filter(|id| *id > 0)?;
+    let repository = pull["base"]["repo"]["id"].as_u64().filter(|id| *id > 0)?;
+    let base = optional(&pull["base"], "sha").filter(|sha| is_commit(sha))?;
+    let destination = optional(&pull["base"], "ref")?;
+    let source = optional(&pull["head"], "ref")?;
+    Some(json!([
+        "forgejo",
+        repo.base(),
+        repo.repo(),
+        repository,
+        id,
+        source,
+        destination,
+        pull["head"]["sha"],
+        base,
+        pull["head"]["repo"]["id"]
+    ]))
+}
+
+async fn read_files(repo: &Repository<'_>, number: u64, before: &Value) -> Result<Vec<PullFile>> {
+    let sha = head(before)?;
     let rows = repo.pages(&format!("pulls/{number}/files")).await?;
     let diff = repo.raw(&format!("pulls/{number}.diff")).await?;
     let after = repo.pull(number).await?;
-    if sha != head(&after)? || before["base"]["sha"] != after["base"]["sha"] {
-        return Err(CoreError::Git(
-            "The pull request changed. Refresh the diff.".into(),
-        ));
+    if sha != head(&after)?
+        || before["base"]["sha"] != after["base"]["sha"]
+        || ["base", "head"].iter().any(|&side| {
+            before[side]["ref"] != after[side]["ref"]
+                || before[side]["repo"]["id"] != after[side]["repo"]["id"]
+        })
+    {
+        return Err(CoreError::PullHeadChanged);
     }
     files(&rows, &diff)
 }

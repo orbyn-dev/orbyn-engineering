@@ -52,6 +52,7 @@ pub(super) fn file(change: &Value) -> Result<PullFile> {
         patch: None,
         viewed: false,
         viewed_synced: false,
+        viewed_scope: None,
     })
 }
 
@@ -77,7 +78,9 @@ fn files(entries: &[Value], local: Option<Vec<FileDiff>>) -> Result<Vec<PullFile
     Ok(result)
 }
 
+#[derive(PartialEq)]
 pub(super) struct Iteration {
+    target: Option<String>,
     pub id: u64,
     pub base: Option<String>,
     pub head: String,
@@ -98,6 +101,7 @@ impl Target {
             .max_by_key(|r| r["id"].as_u64())
             .ok_or_else(|| invalid("iteration"))?;
         Ok(Iteration {
+            target: sha(&iteration["targetRefCommit"]),
             id: iteration["id"]
                 .as_u64()
                 .filter(|id| *id > 0)
@@ -153,13 +157,76 @@ pub(in crate::source_control::forge) async fn pull_files(
 ) -> Result<Vec<PullFile>> {
     let target = Target::resolve(cwd).await?;
     let iteration = target.latest(cwd, number).await?;
+    iteration_files(&target, cwd, number, &iteration).await
+}
+
+async fn iteration_files(
+    target: &Target,
+    cwd: &Path,
+    number: u64,
+    iteration: &Iteration,
+) -> Result<Vec<PullFile>> {
     let entries = target.changes(cwd, number, iteration.id).await?;
-    let local = if let Some(base) = iteration.base {
-        git::diff_between(cwd, &base, &iteration.head).await.ok()
+    let local = if let Some(base) = &iteration.base {
+        git::diff_between(cwd, base, &iteration.head).await.ok()
     } else {
         None
     };
     files(&entries, local)
+}
+
+pub(in crate::source_control::forge) async fn scoped_files(
+    cwd: &Path,
+    number: u64,
+    expected_head: Option<&str>,
+) -> Result<(Vec<PullFile>, Option<Value>)> {
+    let remote = git::git(cwd, &["remote", "get-url", "origin"]).await?;
+    let target = Target::resolve_remote(cwd, &git::text(&remote)).await?;
+    let iteration = target.latest(cwd, number).await?;
+    if expected_head.is_some_and(|head| !head.eq_ignore_ascii_case(&iteration.head)) {
+        return Err(CoreError::PullHeadChanged);
+    }
+    let rows = iteration_files(&target, cwd, number, &iteration).await?;
+    let pull = target.pull(cwd, number).await?;
+    let viewer = super::viewer_account(cwd, &target).await;
+    if sha(&pull["lastMergeSourceCommit"]).is_some_and(|head| head != iteration.head)
+        || target.latest(cwd, number).await? != iteration
+        || git::git(cwd, &["remote", "get-url", "origin"]).await? != remote
+    {
+        return Err(CoreError::PullHeadChanged);
+    }
+    let identity = viewer.and_then(|account| azure_scope(&target, &iteration, &pull, &account));
+    Ok((rows, identity))
+}
+
+fn azure_scope(
+    target: &Target,
+    iteration: &Iteration,
+    pull: &Value,
+    viewer: &Value,
+) -> Option<Value> {
+    let id = field(viewer, "id");
+    if !super::guid(id) || id == "00000000-0000-0000-0000-000000000000" {
+        return None;
+    }
+    let base = iteration.base.as_deref()?;
+    let tip = sha(&pull["lastMergeTargetCommit"]).or_else(|| iteration.target.clone())?;
+    let source = optional(pull, "sourceRefName")?;
+    let destination = optional(pull, "targetRefName")?;
+    Some(serde_json::json!([
+        "azure",
+        target.organization,
+        target.project,
+        target.repository,
+        id.to_ascii_lowercase(),
+        source,
+        destination,
+        iteration.id,
+        iteration.head,
+        base,
+        tip,
+        iteration.target
+    ]))
 }
 
 pub(in crate::source_control::forge) async fn revision_files(

@@ -481,3 +481,53 @@ async fn failed_vote_after_post_requires_reconciliation_without_replay() {
     assert_eq!(error.status(), 409);
     assert_eq!(*calls.lock().unwrap(), vec!["post", "vote"]);
 }
+
+#[tokio::test]
+async fn local_marks_follow_azure_target_and_iteration_even_with_the_same_source_commit() {
+    let dir = fixture();
+    let state = Arc::new(Mutex::new(("refs/heads/main", 1, PROJECT)));
+    let fixture_state = state.clone();
+    with_crew_fixture(
+        Arc::new(move |_, _, args| {
+            let (branch, iteration, viewer) = *fixture_state.lock().unwrap();
+            let value = match arg(args, "--resource") {
+                Some("repositories") => repository(),
+                Some("pullRequestIterations") => json!({"value":[{
+                    "id":iteration, "commonRefCommit":{"commitId":OTHER},
+                    "sourceRefCommit":{"commitId":SHA}, "targetRefCommit":{"commitId":OTHER}
+                }]}),
+                Some("pullRequestIterationChanges") => json!({"changeEntries":[]}),
+                _ if args.starts_with(&["repos", "pr", "list"]) => {
+                    assert_eq!(arg(args, "--creator"), Some("me"));
+                    let mut item = pr();
+                    item["createdBy"]["id"] = json!(viewer);
+                    json!([item])
+                }
+                _ => {
+                    assert!(args.starts_with(&["repos", "pr", "show"]));
+                    let mut item = pr();
+                    item["targetRefName"] = json!(branch);
+                    item
+                }
+            };
+            Ok(value.to_string())
+        }),
+        async {
+            let read = || scoped_files(dir.path(), 10, Some(SHA));
+            let original = read().await.unwrap().1.unwrap();
+            state.lock().unwrap().0 = "refs/heads/release";
+            assert_ne!(read().await.unwrap().1.unwrap(), original);
+            *state.lock().unwrap() = ("refs/heads/main", 2, PROJECT);
+            assert_ne!(read().await.unwrap().1.unwrap(), original);
+            *state.lock().unwrap() = ("refs/heads/main", 1, REPO);
+            assert_ne!(read().await.unwrap().1.unwrap(), original);
+            state.lock().unwrap().2 = "ada@example.invalid";
+            assert!(read().await.unwrap().1.is_none());
+            assert!(matches!(
+                scoped_files(dir.path(), 10, Some(OTHER)).await,
+                Err(CoreError::PullHeadChanged)
+            ));
+        },
+    )
+    .await;
+}

@@ -634,11 +634,47 @@ impl Core {
         number: u64,
         refresh: bool,
     ) -> Result<Vec<PullFile>> {
-        self.cached_files(project_id, number, refresh).await
+        self.pull_files_at(project_id, number, refresh, None).await
     }
 
-    /// Counts by change kind over the same file rows the files read serves, so it adds
-    /// no forge read of its own; `refresh` reads those rows again first.
+    /// Scoped local marks cannot use a PR-only cache, even on a non-refresh read.
+    pub async fn pull_files_at(
+        &self,
+        project_id: &str,
+        number: u64,
+        refresh: bool,
+        expected_head: Option<&str>,
+    ) -> Result<Vec<PullFile>> {
+        let (project, provider) = self.pull_site(project_id).await?;
+        if !forge::viewed::scoped(provider) {
+            // A pinned request came from a scoped detail. The origin or CLI may
+            // have changed since then, so never fall back to a PR-only cache.
+            if expected_head.is_some() {
+                return Err(CoreError::PullHeadChanged);
+            }
+            return self.cached_files(project_id, number, refresh).await;
+        }
+        let repo_id = self.pull_repo_id(project_id);
+        let mut read = forge::viewed::read(
+            provider,
+            Path::new(&project.path),
+            project_id,
+            &repo_id,
+            number,
+            expected_head,
+        )
+        .await?;
+        if let Some(scope) = read.scope {
+            let kept = self.store.viewed_files(project_id, &scope, number)?;
+            for file in &mut read.files {
+                file.viewed = kept.contains(&file.path);
+                file.viewed_scope = Some(scope.clone());
+            }
+        }
+        Ok(read.files)
+    }
+
+    /// Counts by change kind over the same file rows as the files read.
     pub async fn pull_change_breakdown(
         &self,
         project_id: &str,
