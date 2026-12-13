@@ -27,6 +27,7 @@ pub struct SubagentThreadRow {
     pub title: String,
     pub engine: String,
     pub state: Option<String>,
+    pub parent_run_id: Option<String>,
 }
 
 /// One crew's count of work tasks.
@@ -258,6 +259,17 @@ pub(crate) fn last_events_sql(n: usize) -> String {
     )
 }
 
+fn dedup_strs(ids: &[String]) -> Vec<&str> {
+    let mut unique = Vec::with_capacity(ids.len());
+    let mut seen = std::collections::BTreeSet::new();
+    for id in ids {
+        if seen.insert(id.as_str()) {
+            unique.push(id.as_str());
+        }
+    }
+    unique
+}
+
 impl Store {
     /// The newest `limit` tasks of a crew of any kind, newest first: the nodes of the map.
     pub fn crew_map_tasks(&self, crew_id: &str, limit: u32) -> Result<Vec<CrewTask>> {
@@ -297,13 +309,7 @@ impl Store {
         if parent_thread_ids.is_empty() {
             return Ok(std::collections::BTreeMap::new());
         }
-        let mut unique: Vec<&str> = Vec::with_capacity(parent_thread_ids.len());
-        let mut seen = std::collections::BTreeSet::new();
-        for id in parent_thread_ids {
-            if seen.insert(id.as_str()) {
-                unique.push(id.as_str());
-            }
-        }
+        let unique = dedup_strs(parent_thread_ids);
         let conn = self.reader();
         let mut by_parent: std::collections::BTreeMap<String, Vec<SubagentThreadRow>> =
             std::collections::BTreeMap::new();
@@ -313,10 +319,11 @@ impl Store {
                 "SELECT t.parent_thread_id, t.id, t.title, t.engine,
                         (SELECT r.state FROM runs r
                          WHERE r.thread_id = t.id
-                         ORDER BY r.started_at DESC, r.id DESC
-                         LIMIT 1)
+                         ORDER BY r.started_at DESC, r.rowid DESC, r.id DESC
+                         LIMIT 1),
+                        t.parent_run_id
                  FROM threads t
-                 WHERE t.parent_thread_id IN ({marks}) AND t.relation = 'subagent'
+                 WHERE t.parent_thread_id IN ({marks}) AND t.relation = 'subagent' AND t.archived_at IS NULL
                  ORDER BY t.created_at ASC, t.rowid ASC"
             ))?;
             let mut rows = statement.query(rusqlite::params_from_iter(chunk.iter().copied()))?;
@@ -330,10 +337,108 @@ impl Store {
                         title: row.get(2)?,
                         engine: row.get(3)?,
                         state: row.get(4)?,
+                        parent_run_id: row.get(5)?,
                     });
             }
         }
         Ok(by_parent)
+    }
+
+    /// Active-or-newest run id per thread, ordered deterministically.
+    pub fn threads_latest_runs(
+        &self,
+        thread_ids: &[String],
+    ) -> Result<std::collections::BTreeMap<String, String>> {
+        if thread_ids.is_empty() {
+            return Ok(std::collections::BTreeMap::new());
+        }
+        let unique: Vec<&str> = dedup_strs(thread_ids);
+        let conn = self.reader();
+        let mut latest = std::collections::BTreeMap::new();
+        for chunk in unique.chunks(500) {
+            let ids = vec!["(?)"; chunk.len()].join(",");
+            let mut statement = conn.prepare(&format!(
+                "SELECT v.column1,
+                        (SELECT r.id FROM runs r
+                         WHERE r.thread_id = v.column1
+                         ORDER BY CASE WHEN r.state IN ('admitted','starting','running','awaiting_approval') THEN 0 ELSE 1 END,
+                                  r.started_at DESC, r.rowid DESC, r.id DESC
+                         LIMIT 1)
+                 FROM (VALUES {ids}) v"
+            ))?;
+            let mut rows = statement.query(rusqlite::params_from_iter(chunk.iter().copied()))?;
+            while let Some(row) = rows.next()? {
+                let thread_id: String = row.get(0)?;
+                if let Some(run_id) = row.get::<_, Option<String>>(1)? {
+                    latest.insert(thread_id, run_id);
+                }
+            }
+        }
+        Ok(latest)
+    }
+
+    /// Subagent activity and tool settlement events strictly scoped to each `(thread_id, run_id)`.
+    pub fn run_subagent_activity_events(
+        &self,
+        thread_runs: &[(String, String)],
+    ) -> Result<std::collections::BTreeMap<String, Vec<String>>> {
+        if thread_runs.is_empty() {
+            return Ok(std::collections::BTreeMap::new());
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        let conn = self.reader();
+        let mut statement = conn.prepare(
+            "SELECT event FROM thread_events
+             WHERE thread_id = ?1 AND run_id = ?2
+               AND (instr(event, '\"subagent.activity\"') > 0
+                    OR instr(event, '\"TOOL_CALL_RESULT\"') > 0
+                    OR instr(event, '\"tool.outcome\"') > 0)
+             ORDER BY seq ASC LIMIT 2000",
+        )?;
+        let mut by_thread = std::collections::BTreeMap::new();
+        for (thread_id, run_id) in thread_runs {
+            if !seen.insert(thread_id.as_str()) {
+                continue;
+            }
+            let events: Vec<String> = statement
+                .query_map(rusqlite::params![thread_id, run_id], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            if !events.is_empty() {
+                by_thread.insert(thread_id.clone(), events);
+            }
+        }
+        Ok(by_thread)
+    }
+
+    /// Newest 200 `crew.bot_result` custom events per thread, returned in `seq ASC` order.
+    pub fn thread_crew_helper_outcomes(
+        &self,
+        thread_ids: &[String],
+    ) -> Result<std::collections::BTreeMap<String, Vec<String>>> {
+        if thread_ids.is_empty() {
+            return Ok(std::collections::BTreeMap::new());
+        }
+        let unique = dedup_strs(thread_ids);
+        let conn = self.reader();
+        let mut statement = conn.prepare(
+            "SELECT event FROM thread_events
+             WHERE thread_id = ?1
+               AND instr(event, '\"crew.bot_result\"') > 0
+               AND json_extract(event, '$.type') = 'CUSTOM'
+               AND json_extract(event, '$.name') = 'crew.bot_result'
+             ORDER BY seq DESC LIMIT 200",
+        )?;
+        let mut by_thread = std::collections::BTreeMap::new();
+        for thread_id in unique {
+            let mut events: Vec<String> = statement
+                .query_map([thread_id], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            if !events.is_empty() {
+                events.reverse();
+                by_thread.insert(thread_id.to_owned(), events);
+            }
+        }
+        Ok(by_thread)
     }
 
     // The grouped reads below scale with the crew's bus traffic. They look at the crew's own newest rows (a window, bounded by the

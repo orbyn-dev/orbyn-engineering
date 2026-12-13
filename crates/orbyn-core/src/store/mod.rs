@@ -141,7 +141,7 @@ pub(crate) use issues::{tracker_of, tracker_text as tracker_name};
 mod migrations;
 /// The ordered schema list, so an edge test can build a database at a chosen older version from
 /// the same list a start applies. Test support only: nothing in a normal build reads it.
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 pub use migrations::MIGRATIONS;
 mod native_sessions;
 #[cfg(test)]
@@ -716,6 +716,16 @@ impl Store {
             Ok(())
         })?;
         self.thread(id)
+    }
+
+    pub fn set_thread_parent_run(&self, thread_id: &str, parent_run_id: &str) -> Result<()> {
+        self.commit(|tx, _| {
+            tx.execute(
+                "UPDATE threads SET parent_run_id = ?2 WHERE id = ?1",
+                params![thread_id, parent_run_id],
+            )?;
+            Ok(())
+        })
     }
 
     /// Points a thread with no runs at another folder. A scratch project nobody

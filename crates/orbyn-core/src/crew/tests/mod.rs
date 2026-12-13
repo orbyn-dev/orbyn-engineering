@@ -83,6 +83,7 @@ mod goal_candidate;
 mod goal_delivery;
 mod hardening;
 mod harness;
+mod helper_attribution;
 mod http_probe;
 mod issue_find;
 mod issues;
