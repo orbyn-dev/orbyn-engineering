@@ -11,10 +11,12 @@ import {
   botPillToneOf,
   botStatusLabelOf,
 } from "./botMapping";
+import { BotHelpersSection } from "./BotHelpersSection";
 import { BotSessionComposer } from "./BotSessionComposer";
 import { BotSessionTranscript } from "./BotSessionTranscript";
 import {
   isBotActiveState,
+  type BotSessionPanelProps,
   type BotSubWorkerItem,
   type BotToolCallItem,
   type DelegatedBotSummaryExt,
@@ -22,7 +24,7 @@ import {
 import { useBotSessionTranscript } from "./useBotSessionTranscript";
 import "./crewThread.css";
 
-export type { BotSubWorkerItem, BotToolCallItem, DelegatedBotSummaryExt };
+export type { BotSessionPanelProps, BotSubWorkerItem, BotToolCallItem, DelegatedBotSummaryExt };
 
 /** Flush interactive Bot Session view rendered inside a `PanelHost` `bot:<botId>` tab. */
 export function BotSessionPanel({
@@ -32,22 +34,13 @@ export function BotSessionPanel({
   worktree,
   ownedPaths,
   contextPercent,
+  subagents,
+  helpers,
   subWorkers,
   toolCalls,
   onStop,
   onViewDiff,
-}: {
-  bot: DelegatedBotSummaryExt;
-  threadId?: string;
-  projectId: string;
-  worktree?: string | null;
-  ownedPaths?: readonly string[];
-  contextPercent?: number | null;
-  subWorkers?: readonly BotSubWorkerItem[];
-  toolCalls?: readonly BotToolCallItem[];
-  onStop?: (botId: string) => void;
-  onViewDiff?: () => void;
-}) {
+}: BotSessionPanelProps) {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const profile = useCrewProfiles((state) => state.projects[projectId]);
   const globalRoles = useCrewProfiles((state) => state.global.roles);
@@ -109,6 +102,11 @@ export function BotSessionPanel({
   const stripContextChip =
     pct !== null ? `Context ${pct}%` : waitingToStart ? "Waiting to start" : null;
   const canStop = Boolean(onStop && isBotActiveState(bot.state));
+  const resolvedSubagents = subagents !== undefined ? subagents : (bot.subagents ?? null);
+  const resolvedHelpers = helpers !== undefined ? helpers : bot.helpers;
+  const hasStructuredHelpers =
+    (resolvedHelpers !== undefined && resolvedHelpers.length > 0) ||
+    resolvedSubagents === "not_reported";
 
   return (
     <div className="crew-bpanel" role="region" aria-label={`${bot.bot_name} bot session`}>
@@ -208,7 +206,9 @@ export function BotSessionPanel({
             ) : null}
           </div>
 
-          {subWorkers && subWorkers.length > 0 ? (
+          <BotHelpersSection subagents={resolvedSubagents} helpers={resolvedHelpers} />
+
+          {!hasStructuredHelpers && subWorkers && subWorkers.length > 0 ? (
             <div className="crew-dsub">
               <span className="crew-dlabel">Sub-workers (max depth 1)</span>
               <div className="crew-tcalls">
