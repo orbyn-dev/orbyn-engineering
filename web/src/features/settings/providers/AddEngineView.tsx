@@ -4,7 +4,7 @@ import type { AcpRegistryEntry, EngineStatus, ProviderEntry, ProviderList } from
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
-import { ProviderLogo } from "../../../product/ui/ProviderLogo";
+import { isPreviewProvider, ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { Empty, Loading } from "../../../product/ui/states";
 import { Button } from "../../../ui/controls";
 import { addRegistryEntry, api, listRegistry } from "../api";
@@ -312,7 +312,10 @@ export function AddProviderView({
                       </span>
                     </span>
                     <span role="cell">
-                      <span className="name">{engine.name}</span>
+                      <span className="prov-name-row">
+                        <span className="name">{engine.name}</span>
+                        {isPreviewProvider(engine) ? <span className="prov-preview-pill">Preview</span> : null}
+                      </span>
                       {installError ? (
                         <>
                           <br />
@@ -375,22 +378,28 @@ export function AddProviderView({
                   </div>
                 );
               })}
-              {missingFamilies.map(({ family, catalogEntry, name, note }) => (
-                <MissingProviderRow
-                  key={family.id}
-                  id={family.id}
-                  name={name}
-                  note={note}
-                  isCantStart={catalogEntry?.labels.includes("cant_start") ?? false}
-                  emptyLabel="Not installed"
-                  installCommand={catalogEntry?.install_command ?? catalog?.install_commands?.[family.id] ?? null}
-                  installError={installErrors[`provider:${family.id}`]}
-                  installingIds={installingIds}
-                  offline={offline}
-                  remote={remote}
-                  onInstall={(id) => void installProvider(id)}
-                />
-              ))}
+              {missingFamilies.map(({ family, catalogEntry, name, note }) => {
+                const installCommand = catalogEntry?.install_command ?? catalog?.install_commands?.[family.id] ?? null;
+                const installError = installErrors[`provider:${family.id}`];
+                const isCantStart = catalogEntry?.labels.includes("cant_start") ?? false;
+                return (
+                  <MissingProviderRow
+                    key={family.id}
+                    id={family.id}
+                    name={name}
+                    preview={isPreviewProvider({ id: family.id, name })}
+                    note={note}
+                    isCantStart={isCantStart}
+                    emptyLabel="Not installed"
+                    installCommand={installCommand}
+                    installError={installError}
+                    installingIds={installingIds}
+                    offline={offline}
+                    remote={remote}
+                    onInstall={(id) => void installProvider(id)}
+                  />
+                );
+              })}
               {showLocalAcp ? (
                 <div key="acp" role="row" className="set-tr">
                   <span role="cell">
@@ -418,6 +427,7 @@ export function AddProviderView({
                   key={entry.id}
                   id={entry.id}
                   name={entry.name}
+                  preview={isPreviewProvider({ id: entry.id, name: entry.name })}
                   note={entry.note ?? null}
                   isCantStart={entry.labels.includes("cant_start")}
                   emptyLabel={LABEL_TEXT.not_found}
@@ -455,7 +465,10 @@ export function AddProviderView({
                       </span>
                     </span>
                     <span role="cell">
-                      <span className="name">{entry.name}</span>
+                      <span className="prov-name-row">
+                        <span className="name">{entry.name}</span>
+                        {isPreviewProvider(linked ?? { id: entry.engine ?? entry.id, name: entry.name }) ? <span className="prov-preview-pill">Preview</span> : null}
+                      </span>
                       {installError ? (
                         <>
                           <br />

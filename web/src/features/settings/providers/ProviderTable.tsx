@@ -10,7 +10,7 @@ import type { PreferenceEdit } from "../../../generated/PreferenceEdit";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
-import { ProviderLogo } from "../../../product/ui/ProviderLogo";
+import { isPreviewProvider, ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { Button } from "../../../ui/controls";
 import { ConfirmDialog } from "../../../ui/Dialog";
 import type { InstanceStore } from "./ProviderInstances";
@@ -139,6 +139,10 @@ export function ProviderTable({ engines, store, onOpen, onEdit, catalog = null }
       && (engine.auth === "logged_out" || engine.start_issue?.kind === "signed_out" || entry?.labels.includes("signed_out"))
       ? engine.sign_in_command
       : null;
+    const preview = isPreviewProvider(engine);
+    const installHint = !engine.installed && (engine.instance_of ?? engine.id) === "deepseek"
+      ? (engine.install_command ?? "npm i -g @deepseek-ai/dsh")
+      : null;
     const statusNode = <Status engine={engine} labelled={entry?.labels.includes("not_found") ?? false} entry={entry} />;
     const labelsNode = <Labels entry={entry} showsCantStart={engine.installed} />;
     const inUseSwitch = row ? (
@@ -181,10 +185,14 @@ export function ProviderTable({ engines, store, onOpen, onEdit, catalog = null }
           </span>
         </span>
         <span role="cell">
-          {openable
-            ? <button type="button" className="set-row-open name" aria-label={accessibleName} onClick={(event) => { event.stopPropagation(); onOpen(engine.id); }}>{title}<ChevronRight size={12} aria-hidden /></button>
-            : <span className="name">{title}</span>}
+          <span className="prov-name-row">
+            {openable
+              ? <button type="button" className="set-row-open name" aria-label={accessibleName} onClick={(event) => { event.stopPropagation(); onOpen(engine.id); }}>{title}<ChevronRight size={12} aria-hidden /></button>
+              : <span className="name">{title}</span>}
+            {preview ? <span className="prov-preview-pill">Preview</span> : null}
+          </span>
           {note ? <span className="sub">{note}</span> : null}
+          {installHint ? <span className="sub mono">{installHint}</span> : null}
           {signedOutCommand ? <span className="sub mono">{signedOutCommand}</span> : null}
           {runningReason ? <span className="sub">{runningReason}</span> : null}
         </span>
@@ -214,7 +222,13 @@ export function ProviderTable({ engines, store, onOpen, onEdit, catalog = null }
   const plainRow = (entry: ProviderEntry) => (
     <div key={entry.id} role="row" className="set-tr">
       <span role="cell"><span className="set-mark set-mark-logo" title={entry.name}><ProviderLogo provider={entry.id} size={16} decorative /></span></span>
-      <span role="cell"><span className="name">{entry.name}</span>{entry.note ? <span className="sub">{entry.note}</span> : null}</span>
+      <span role="cell">
+        <span className="prov-name-row">
+          <span className="name">{entry.name}</span>
+          {isPreviewProvider({ id: entry.id, name: entry.name }) ? <span className="prov-preview-pill">Preview</span> : null}
+        </span>
+        {entry.note ? <span className="sub">{entry.note}</span> : null}
+      </span>
       <span role="cell" /><span role="cell" className="set-states"><Labels entry={entry} /></span><span role="cell" /><span role="cell" />
     </div>
   );

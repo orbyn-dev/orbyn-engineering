@@ -2,6 +2,7 @@ import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import {
   isOllamaProxyModel,
+  isPreviewProvider,
   PROVIDER_BRAND_LABELS,
   ProviderLogo,
   resolveProviderBrand,
@@ -18,6 +19,7 @@ const BRANDS: ProviderBrand[] = [
   "ollama",
   "aider",
   "kimi",
+  "deepseek",
   "custom",
 ];
 
@@ -171,6 +173,11 @@ describe("resolveProviderBrand", () => {
     ["kimi", "kimi"],
     ["kimi-cli", "kimi"],
     ["Kimi Code", "kimi"],
+    ["deepseek", "deepseek"],
+    ["DeepSeek", "deepseek"],
+    ["deepseek-harness", "deepseek"],
+    ["dsh", "deepseek"],
+    ["@deepseek-ai/dsh", "deepseek"],
     ["antigravity", "custom"],
     ["kiro", "custom"],
     ["mistral-vibe", "custom"],
@@ -195,5 +202,23 @@ describe("isOllamaProxyModel", () => {
 
   it("returns false for non-Ollama models", () => {
     expect(isOllamaProxyModel({ id: "gpt-5.4", description: "Default model" })).toBe(false);
+  });
+});
+
+describe("isPreviewProvider", () => {
+  it("returns true for DeepSeek targets and false for GA or unknown targets", () => {
+    expect(isPreviewProvider("deepseek")).toBe(true);
+    expect(isPreviewProvider("DeepSeek")).toBe(true);
+    expect(isPreviewProvider("deepseek-harness")).toBe(true);
+    expect(isPreviewProvider("dsh")).toBe(true);
+    expect(isPreviewProvider("@deepseek-ai/dsh")).toBe(true);
+    expect(isPreviewProvider({ id: "deepseek", name: "DeepSeek Harness" })).toBe(true);
+    expect(isPreviewProvider({ instance_of: "dsh", id: "custom-1" })).toBe(true);
+
+    expect(isPreviewProvider("claude")).toBe(false);
+    expect(isPreviewProvider("codex")).toBe(false);
+    expect(isPreviewProvider({ id: "gemini-cli", name: "Gemini CLI" })).toBe(false);
+    expect(isPreviewProvider(null)).toBe(false);
+    expect(isPreviewProvider(undefined)).toBe(false);
   });
 });

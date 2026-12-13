@@ -3,7 +3,7 @@ import type { EngineModels, ModelInfo } from "../../api/types";
 import type { MockApi } from "../../../mock/api";
 import { installMockFetch } from "../../test-support";
 import { holdFetch, wire } from "../../wire.test-support";
-import { useModelStore, arrangeModels, effortValue, resolveModel, searchRows, shortModelName } from "./modelStore";
+import { useModelStore, arrangeModels, effortOption, effortSelectedValue, effortValue, resolveModel, searchRows, shortModelName } from "./modelStore";
 
 const model = (id: string, over: Partial<ModelInfo> = {}): ModelInfo => ({
   id,
@@ -38,6 +38,32 @@ describe("model lists", () => {
     expect(effortValue(picked, null)?.id).toBe("medium");
     expect(effortValue(picked, "low")?.label).toBe("Low");
     expect(effortValue(model("x"), "low")).toBeNull();
+  });
+
+  it("reads config:reasoning_effort as the effort option and prefers effort when both exist", () => {
+    const reasoningEffort = {
+      id: "config:reasoning_effort",
+      label: "Reasoning",
+      values: [
+        { id: "low", label: "Low", default: false },
+        { id: "medium", label: "Medium", default: true },
+        { id: "high", label: "High", default: false },
+        { id: "max", label: "Max", default: false },
+      ],
+    };
+    const deepseek = model("deepseek-reasoner", { is_default: true, options: [reasoningEffort] });
+    expect(effortOption(deepseek)?.id).toBe("config:reasoning_effort");
+    expect(effortValue(deepseek, null)?.id).toBe("medium");
+    expect(effortValue(deepseek, "max")?.label).toBe("Max");
+
+    const both = model("both", { options: [reasoningEffort, effort] });
+    expect(effortOption(both)?.id).toBe("effort");
+
+    // effortSelectedValue reads from effort when option.id === "effort" and from extras[option.id] otherwise.
+    expect(effortSelectedValue(deepseek, "low", { "config:reasoning_effort": "high" })?.id).toBe("high");
+    expect(effortSelectedValue(deepseek, "low", {})?.id).toBe("medium");
+    expect(effortSelectedValue(both, "low", { "config:reasoning_effort": "high" })?.id).toBe("low");
+    expect(effortSelectedValue(model("none"), "low", { "config:reasoning_effort": "high" })).toBeNull();
   });
 
   it("matches every word and shortens vendor prefixes", () => {
@@ -171,5 +197,42 @@ describe("the lists the service answers", () => {
 
     await useModelStore.getState().revalidate("never-loaded");
     expect(reads("never-loaded")).toEqual([]);
+  });
+
+  it("merges catalog-level EngineModels.options into resolveModel while keeping per-model overrides", () => {
+    const catalogOption = {
+      id: "config:reasoning_effort",
+      label: "Reasoning Effort",
+      values: [
+        { id: "medium", label: "Medium", default: true },
+        { id: "high", label: "High", default: false },
+      ],
+    };
+    const perModelOverride = {
+      id: "config:reasoning_effort",
+      label: "Reasoning Effort",
+      values: [
+        { id: "low", label: "Low", default: true },
+        { id: "max", label: "Max", default: false },
+      ],
+    };
+    const catalog: EngineModels = {
+      engine: "deepseek",
+      source: "live",
+      models: [
+        model("deepseek-reasoner", { is_default: true, options: [] }),
+        model("deepseek-chat", { options: [perModelOverride] }),
+      ],
+      options: [catalogOption],
+      error: null,
+      checked_at: "2026-10-31T09:00:00Z",
+    };
+
+    const inherited = resolveModel(catalog, "deepseek-reasoner");
+    expect(effortOption(inherited)?.id).toBe("config:reasoning_effort");
+    expect(effortSelectedValue(inherited, null, { "config:reasoning_effort": "high" })?.id).toBe("high");
+
+    const overridden = resolveModel(catalog, "deepseek-chat");
+    expect(effortOption(overridden)?.values.map((v) => v.id)).toEqual(["low", "max"]);
   });
 });

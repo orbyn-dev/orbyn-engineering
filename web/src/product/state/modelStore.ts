@@ -92,11 +92,19 @@ export function defaultModel(models: readonly ModelInfo[]): ModelInfo | null {
 
 export function resolveModel(models: EngineModels | null, id: string | null): ModelInfo | null {
   if (!models) return null;
-  return models.models.find((model) => model.id === id) ?? defaultModel(models.models);
+  const found = models.models.find((model) => model.id === id) ?? defaultModel(models.models);
+  if (!found || !models.options?.length) return found;
+  const seen = new Set(found.options.map((option) => option.id));
+  const inherited = models.options.filter((option) => !seen.has(option.id));
+  return inherited.length > 0 ? { ...found, options: [...found.options, ...inherited] } : found;
 }
 
 export function effortOption(model: ModelInfo | null) {
-  return model?.options.find((option) => option.id === "effort") ?? null;
+  return (
+    model?.options.find((option) => option.id === "effort") ??
+    model?.options.find((option) => option.id === "config:reasoning_effort") ??
+    null
+  );
 }
 
 export function effortValue(model: ModelInfo | null, effort: string | null) {
@@ -107,6 +115,18 @@ export function effortValue(model: ModelInfo | null, effort: string | null) {
     option.values.find((value) => value.default) ??
     null
   );
+}
+
+/** Resolves the selected effort value from `effort` or `extras[option.id]` according to `effortOption(model)`. */
+export function effortSelectedValue(
+  model: ModelInfo | null,
+  effort: string | null,
+  extras?: Record<string, string | undefined> | null,
+) {
+  const option = effortOption(model);
+  if (!option) return null;
+  const raw = option.id === "effort" ? effort : (extras?.[option.id] ?? null);
+  return effortValue(model, raw);
 }
 
 export interface PickerRow {
