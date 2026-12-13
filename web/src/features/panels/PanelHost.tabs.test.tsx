@@ -1174,6 +1174,38 @@ describe("unsaved files and the tab menu", () => {
     expect(names()).toContain("notes.md, unsaved changes");
   });
 
+  it("rechecks a discard decision if the buffer changes while another tab is awaiting confirmation", async () => {
+    const user = userEvent.setup();
+    const second = fileTabId({ kind: "thread", path: "other.md" });
+    useUi.setState({ panelTabOrder: [...RIGHT_TAB_IDS, FILE, second] });
+    useEditorSessions.setState({ sessions: {
+      "k-thread-1": unsaved("thread-1"),
+      "k-two": { ...unsaved("thread-1"), key: "k-two", path: "other.md", tabs: [second] },
+    } });
+    panel();
+    await user.click(screen.getByRole("button", { name: "Tab menu" }));
+    await user.click(screen.getByRole("menuitem", { name: "Close all tabs" }));
+    await user.click(screen.getByRole("button", { name: "Don’t save" }));
+    expect(screen.getByRole("dialog", { name: "Save changes to other.md?" })).toBeVisible();
+    act(() => useEditorSessions.getState().patch("k-thread-1", { text: "newer" }));
+    expect(screen.getByRole("dialog", { name: "Save changes to notes.md?" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(useEditorSessions.getState().sessions["k-thread-1"]?.text).toBe("newer");
+    expect(names()).toContain("notes.md, unsaved changes");
+  });
+
+  it("keeps a saving tab open without scheduling a later discard", async () => {
+    const user = userEvent.setup();
+    useEditorSessions.setState({ sessions: { "k-thread-1": { ...unsaved("thread-1"), saving: true } } });
+    panel();
+    await user.click(screen.getByRole("button", { name: "Tab menu" }));
+    await user.click(screen.getByRole("menuitem", { name: "Close all tabs" }));
+    expect(screen.getByText(/A file is saving/)).toBeInTheDocument();
+    expect(names()).toContain("notes.md, unsaved changes");
+    act(() => useEditorSessions.getState().patch("k-thread-1", { saving: false }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("asks before Close other tabs too", async () => {
     const user = userEvent.setup();
     useEditorSessions.setState({ sessions: { [`k-thread-1`]: unsaved("thread-1") } });

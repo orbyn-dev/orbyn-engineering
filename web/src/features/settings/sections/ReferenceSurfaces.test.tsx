@@ -36,7 +36,11 @@ it("keeps diagnostics and update controls without requesting a Network inventory
 
 const group = (kind: string, count: number, megabytes: number) => ({ kind, count, bytes: megabytes * 1_000_000, held: 0, held_in_use: 0 });
 const previewOf = (groups: ReturnType<typeof group>[], partial = false): CleanupPreview =>
-  ({ groups, count: groups.reduce((sum, entry) => sum + entry.count, 0), bytes: 0, partial, entries: [] });
+  ({ groups, count: groups.reduce((sum, entry) => sum + entry.count, 0), bytes: 0, partial,
+    entries: groups.flatMap(({ kind, count }) => Array.from({ length: count }, (_, at) => ({
+      kind, path: `/work/${kind}-${at}`, eligible: true, reason: "Expired", removed: false,
+    }))),
+  });
 /** The retention the person saved: browser files after 14 days and logs after 7. */
 const saveRetention = () => mock.handle("PUT", "/api/preferences", { values: { storage_cleanup: { browser_artifacts_after_days: 14, logs_after_days: 7 } } });
 
@@ -72,6 +76,8 @@ it("s-x-maint-delete, s-x-worktrees-delete: asks before deleting old files, name
   expect(within(ask).getByText("1 · 2 MB")).toBeVisible();
   expect(within(ask).getByText("Settled worktrees")).toBeVisible();
   expect(within(ask).getByText("2 · 310 MB")).toBeVisible();
+  expect(await within(ask).findByText("/work/worktree-1")).toBeVisible();
+  expect(within(ask).getByText("/work/log-0")).toBeVisible();
   expect(screen.getByText("Would delete 3 browser artifacts (48 MB), 1 log (2 MB) and 2 settled worktrees (310 MB)")).toBeVisible();
   await user.click(within(ask).getByRole("button", { name: "Delete now" }));
   await waitFor(() => expect(requested("POST", "/api/storage/cleanup")).toBe(true));
@@ -101,4 +107,16 @@ it("leaves Settled worktrees out when the dry run finds none, and shows a worktr
   await user.click(await screen.findByRole("button", { name: "Delete now…" }));
   const third = await screen.findByRole("dialog", { name: "Delete old files now?" });
   expect(within(third).getByText("2")).toBeVisible();
+});
+
+it("refuses a maintenance cleanup when the worktree count lacks matching paths", async () => {
+  saveRetention();
+  mock.setCleanupPreview({ ...previewOf([group("worktree", 1, 1)]), entries: [] });
+  const user = userEvent.setup();
+  render(<EnvironmentCleanup query={{}} disabled={false} />);
+  await user.click(await screen.findByRole("button", { name: "Delete now…" }));
+  const ask = await screen.findByRole("dialog", { name: "Delete old files now?" });
+  expect(await within(ask).findByText(/Some worktree paths are missing/)).toBeVisible();
+  expect(within(ask).getByRole("button", { name: "Delete now" })).toBeDisabled();
+  expect(requested("POST", "/api/storage/cleanup")).toBe(false);
 });

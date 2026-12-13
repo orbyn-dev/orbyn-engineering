@@ -18,6 +18,7 @@ export interface EditorSession {
   path: string;
   /** Another repository of a multi-repository thread, whose worktree holds `path`; absent for the thread's own checkout, which sends no `repo_id`. */
   repoId?: string;
+  repoName?: string;
   /** The line a link named when the file was opened: the line Add file to message carries. */
   line: number | null;
   /** The tabs showing this file, so the strip can mark them. */

@@ -281,10 +281,22 @@ export function PanelHost({
   const plusButton = usePanelShortcuts(setPlusMenu, mode !== "sheet" ? onToggleMaximize : null);
   const focusTab = (id: RightTab) => requestAnimationFrame(() => list.current?.querySelector<HTMLElement>(tabSelector(id))?.focus());
   // A file with unsaved changes asks before its tab goes, one file at a time: Save, Don't save or Cancel. Closing several asks for each.
-  const [pending, setPending] = useState<{ ids: RightTab[]; then(): void; discard: string[] } | null>(null);
+  const [pending, setPending] = useState<{
+    ids: RightTab[]; then(): void; discard: Map<string, string>; scope: string;
+  } | null>(null);
+  const scope = JSON.stringify([thread.id, cwd]);
+  const closingScope = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    closingScope.current = scope;
+    setPending(null);
+    return () => { closingScope.current = null; };
+  }, [scope]);
   const guardClose = (ids: RightTab[], then: () => void) => {
-    const dirty = ids.filter((id) => isDirty(sessionFor(id)));
-    if (dirty.length > 0) setPending({ ids: dirty, then, discard: [] });
+    if (ids.some((id) => sessionFor(id)?.saving)) {
+      setSaid("A file is saving. Try closing it again after saving finishes.");
+      return;
+    }
+    if (ids.some((id) => isDirty(sessionFor(id)))) setPending({ ids, then, discard: new Map(), scope });
     else then();
   };
   const closeWithFocus = (id: RightTab) => guardClose([id], () => closeNow(id));
@@ -358,16 +370,26 @@ export function PanelHost({
   // A file's own items come first and the tab's own menu stays whole after them; the tab's repository name (its worktree's folder in the task folder) gives the file menu its absolute path.
   const fileItems = useFileTabMenu(thread.id, tab, () => tab && closeWithFocus(tab), closeKey, target?.kind === "thread" && target.repoId !== undefined ? threadRepos?.find((repo) => repo.repo_id === target.repoId)?.name : undefined);
   const menuItems = withFileItems(fileItems, tabMenuItems);
-  const asked = pending?.ids[0];
-  const askedSession = asked ? sessionFor(asked) : undefined;
-  const nextAsked = () => {
-    if (!pending) return;
-    const rest = pending.ids.slice(1);
-    if (rest.length > 0) setPending({ ...pending, ids: rest });
+  // A discard only covers the text the person saw. Recheck every tab after
+  // each decision so a late save or another edit cannot close a newer buffer.
+  const unconfirmed = (current: typeof sessions, discard: Map<string, string>) => {
+    for (const id of pending?.ids ?? []) {
+      if (!isFileTab(id)) continue;
+      const file = sessionOfTab(current, thread.id, cwd, id);
+      if (file && (file.saving || (isDirty(file) && discard.get(file.key) !== file.text))) return file;
+    }
+    return undefined;
+  };
+  const askedSession = pending?.scope === scope ? unconfirmed(sessions, pending.discard) : undefined;
+  const nextAsked = (discard: Map<string, string>) => {
+    if (!pending || closingScope.current !== pending.scope) return;
+    const state = useEditorSessions.getState();
+    if (unconfirmed(state.sessions, discard)) setPending({ ...pending, discard });
     else {
-      // Only now that the whole close goes ahead are the unsaved edits given up.
       setPending(null);
-      for (const key of pending.discard) useEditorSessions.getState().drop(key);
+      for (const [key, text] of discard) {
+        if (state.sessions[key]?.text === text) state.drop(key);
+      }
       pending.then();
     }
   };
@@ -501,15 +523,14 @@ export function PanelHost({
       {pending && askedSession ? (
         <SaveChangesDialog
           key={askedSession.key}
-          path={askedSession.path}
+          path={[askedSession.cwd, askedSession.repoName, askedSession.path].filter(Boolean).join("/")}
+          saving={askedSession.saving}
+          failed={!!askedSession.trouble}
           onCancel={() => setPending(null)}
-          onDiscard={() => {
-            if (pending) pending.discard.push(askedSession.key);
-            nextAsked();
-          }}
+          onDiscard={() => nextAsked(new Map(pending.discard).set(askedSession.key, askedSession.text))}
           onSave={() => {
             void saveSession(askedSession.key).then((saved) => {
-              if (saved) nextAsked();
+              if (saved) nextAsked(pending.discard);
             });
           }}
         />
