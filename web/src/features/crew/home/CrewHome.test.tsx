@@ -360,6 +360,17 @@ describe("CrewHome", () => {
     expect(useCrewProfiles.getState().global.roles).toHaveLength(initialCount);
   });
 
+  it("shows the actual pending question and its source without playing history", async () => {
+    mock.reset("crew-inbox-question");
+    render(<CrewHome />);
+    const question = await screen.findByText("Which target wins when both next and returnTo are set?");
+    const row = question.closest(".ch-summary-row") as HTMLElement;
+    expect(row).toHaveTextContent("Pick the redirect target");
+    expect(within(row).getByRole("button", { name: "Open thread" })).toBeVisible();
+    expect(row.querySelector("[data-reaction]")).toBeNull();
+    expect(await screen.findByText("Is <b>x</b> shown as text?")).toBeVisible();
+  });
+
   it("takes a specific pending decision to its original inbox row without acting on it", async () => {
     const user = userEvent.setup();
     mock.reset("crew-manual-check");

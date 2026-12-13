@@ -1,3 +1,5 @@
+import { useEffect, useRef, useState } from "react";
+import { useConnectionKind } from "../../../product/state/connection";
 import { navigate } from "../../../product/state/route";
 import { Button } from "../../../ui/controls";
 import { BotFace, useBotSessionFocus, type BotRole } from "../bot-faces";
@@ -24,10 +26,46 @@ function openSession(session: { threadId: string; botId: string; role: BotRole; 
   openThread(session.threadId);
 }
 
+/** A server timestamp after the first connected read distinguishes a new request from hydration. */
+function useFreshRequests(needs: NeedsState | undefined) {
+  const connection = useConnectionKind();
+  const baseline = useRef<number | null>(null);
+  const seen = useRef(new Set<string>());
+  const [fresh, setFresh] = useState<Set<string>>(() => new Set());
+  const items = needs?.status === "ready" && !needs.partial.length ? needs.items : null;
+  useEffect(() => {
+    const reset = () => {
+      baseline.current = null;
+      setFresh(new Set());
+    };
+    document.addEventListener("visibilitychange", reset);
+    return () => document.removeEventListener("visibilitychange", reset);
+  }, []);
+  useEffect(() => {
+    if (connection || !items || document.visibilityState === "hidden") {
+      baseline.current = null;
+      setFresh(new Set());
+      return;
+    }
+    const now = Date.now();
+    const previous = baseline.current;
+    const arrivals = new Set<string>();
+    for (const item of items) {
+      if (previous !== null && item.since !== null && item.since > previous && item.since <= now
+        && !seen.current.has(item.id)) arrivals.add(item.id);
+    }
+    seen.current = new Set(items.map((item) => item.id));
+    baseline.current = now;
+    setFresh(arrivals);
+  }, [items, connection]);
+  return fresh;
+}
+
 export function TeamRequests({ needs, onReview }: {
   needs: NeedsState | undefined;
   onReview(id?: string): void;
 }) {
+  const fresh = useFreshRequests(needs);
   if (!needs || needs.status === "loading") return null;
   if (needs.status === "error") {
     return <div className="ch-summary-row" role="alert">Can’t read what needs you<Button small onClick={needs.retry}>Retry</Button></div>;
@@ -40,10 +78,12 @@ export function TeamRequests({ needs, onReview }: {
       {!requests.length && !needs.partial.length ? <span className="ch-summary-copy">No pending requests</span> : null}
       {requests.slice(0, 3).map((item) => (
         <div className="ch-summary-row ch-request" key={item.id}>
-          <BotFace role={botRoleOf(item)} state={botStateForPlainStatus(statusKeyOf(item.kind))} size={32} halo />
+          <BotFace role={botRoleOf(item)} state={botStateForPlainStatus(statusKeyOf(item.kind))} size={32} halo
+            reaction={fresh.has(item.id) ? { id: item.id, kind: "look-up" } : undefined} />
           <div className="ch-summary-copy">
-            <strong>{item.title}</strong>
+            <strong>{item.kind === "questions" && item.cost ? item.cost : item.title}</strong>
             <span>{scrubFrom(item.from, botRoleOf(item))}</span>
+            {item.cost && item.kind !== "questions" ? <span>{item.cost}</span> : null}
           </div>
           <Button small tone="primary" onClick={() => onReview(item.id)}>Review request</Button>
           {item.thread ? <Button small tone="quiet" onClick={() => openThread(item.thread!)}>Open thread</Button> : null}
