@@ -129,6 +129,41 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
     expect(profile.defaultThreadMode).toBe("team");
   });
 
+  it.each([null, "proj-race"])("keeps a newer PUT queued while hydration waits for %s", async (project) => {
+    const mock = createCrewChannelMock();
+    let release!: () => void;
+    const first = new Promise<void>((resolve) => { release = resolve; });
+    const writes: number[] = [];
+    const methods: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const method = init?.method ?? "GET";
+      methods.push(method);
+      const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+      if (method === "PUT") {
+        writes.push(body.max_parallel_bots);
+        if (writes.length === 1) await first;
+      }
+      const res = mock.handle(method, new URL(url, "http://localhost").pathname, body);
+      return jsonResponse(res?.body ?? {}, res?.status ?? 404);
+    });
+    const store = useCrewProfiles.getState();
+    const edit = (maxParallelBots: number) => project
+      ? store.saveProjectProfile(project, { status: "ready", maxParallelBots })
+      : store.setGlobal({ maxParallelBots });
+    edit(4);
+    await vi.waitFor(() => expect(writes).toEqual([4]));
+    const hydration = project ? store.hydrateProject(project) : store.hydrateGlobal();
+    edit(5);
+    release();
+    await hydration;
+    await vi.waitFor(() => expect(useCrewProfileWrites.getState().get(project)?.state).toBe("saved"));
+    expect(methods).toEqual(["PUT", "PUT"]);
+    expect(writes).toEqual([4, 5]);
+    const latest = useCrewProfiles.getState();
+    expect((project ? latest.getProjectProfile(project) : latest.global).maxParallelBots).toBe(5);
+  });
+
   it("persists global and project mutations via PUT and probe via POST", async () => {
     const calls: Array<{ method: string; path: string }> = [];
     const mock = createCrewChannelMock();

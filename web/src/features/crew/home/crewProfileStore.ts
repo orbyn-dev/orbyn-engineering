@@ -280,8 +280,9 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
       projects: {},
 
       async hydrateGlobal(signal) {
+        const beforeWait = globalSeq;
         await globalWriteChain;
-        if (signal?.aborted) return;
+        if (signal?.aborted || beforeWait !== globalSeq) return;
         const seq = ++globalSeq;
         try {
           const wire = await getCrewSettings(signal);
@@ -298,8 +299,9 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
       },
 
       async hydrateProject(projectId, signal) {
+        const beforeWait = projectSeq.get(projectId);
         await (projectWriteChains.get(projectId) ?? Promise.resolve());
-        if (signal?.aborted) return get().getProjectProfile(projectId);
+        if (signal?.aborted || beforeWait !== projectSeq.get(projectId)) return get().getProjectProfile(projectId);
         const seq = nextProjectSeq(projectId);
         try {
           const wire = await getProjectCrewProfile(projectId, signal);
