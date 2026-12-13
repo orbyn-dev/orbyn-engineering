@@ -274,6 +274,6 @@ export interface ThreadLayout {
 }
 
 export const DRAFT_LAYOUT = "draft";
-export type PaletteStart = "root" | "add-project" | "add-project-url" | "add-project-new" | "files" | "search";
+export type PaletteStart = "root" | "add-project" | "add-draft-project" | "add-project-url" | "add-project-new" | "files" | "search";
 
 export const DEFAULT_SIDEBAR_WIDTH = 224;

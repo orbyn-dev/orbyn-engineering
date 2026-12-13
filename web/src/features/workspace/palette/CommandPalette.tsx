@@ -183,7 +183,7 @@ function PullsNote({ status, heading, onRetry }: { status: "loading" | "error"; 
 export function CommandPalette({ start, onClose }: { start: PaletteStart; onClose(): void }) {
   const threads = useWorkspace((state) => state.threads);
   const allProjects = useWorkspace((state) => state.projects.data);
-  const [adding, setAdding] = useState(start === "add-project" || start === "add-project-url" || start === "add-project-new");
+  const [adding, setAdding] = useState(start === "add-draft-project" || start === "add-project" || start === "add-project-url" || start === "add-project-new");
   const [subdialog, setSubdialog] = useState(false);
   const ref = useRef<HTMLDialogElement>(null);
   const [picker, setPicker] = useState<"new-in" | "project-overview" | null>(null);

@@ -555,7 +555,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
           }}
           onAdd={() => {
             setPicker(null);
-            setPalette("add-project");
+            setPalette("add-draft-project");
           }}
         />
       ) : null}

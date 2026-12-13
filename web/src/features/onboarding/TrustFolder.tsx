@@ -3,6 +3,7 @@ import { api } from "./api";
 import { canSendPersonKey } from "../../api/personKey";
 import { toFailure } from "../../lib/useAsync";
 import { navigate, routeHref, type Route } from "../../product/state/route";
+import { useDraftStore } from "../../product/state/draftStore";
 import { useWorkspace } from "../../product/state/workspace";
 import { Button, LinkButton } from "../../ui/controls";
 import { Empty, ErrorState, Loading } from "../../product/ui/states";
@@ -14,6 +15,11 @@ export function TrustFolder({ projectId, threadId }: { projectId: string; thread
   const loaded = useWorkspace((state) => state.projects.data !== null);
   const failure = useWorkspace((state) => state.projects.error);
   const putProject = useWorkspace((state) => state.putProject);
+  const [selection] = useState(() => useDraftStore.getState().pendingTrust);
+  useEffect(() => {
+    // Claim it for this visit only. Leaving or declining cannot retarget a later draft.
+    if (selection && useDraftStore.getState().pendingTrust === selection) useDraftStore.setState({ pendingTrust: null });
+  }, [selection]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -26,9 +32,12 @@ export function TrustFolder({ projectId, threadId }: { projectId: string; thread
   const canTrust = canSendPersonKey();
 
   useEffect(() => {
-    if (project?.trusted && !failure) navigate(next);
+    if (project?.trusted && !failure) {
+      if (!threadId && selection?.projectId === projectId) selection.apply();
+      navigate(next);
+    }
     // `next` is derived from the props in this effect's identity.
-  }, [project?.trusted, failure, projectId, threadId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [project?.trusted, failure, projectId, threadId, selection]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!project || failure) {
     return (
