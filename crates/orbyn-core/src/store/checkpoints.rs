@@ -228,6 +228,15 @@ impl Store {
 
     /// The conversation up to `through`, within budget, keeping the newest text.
     pub fn handoff_text(&self, thread_id: &str, through: i64) -> Result<String> {
+        self.handoff_excluding_runs(thread_id, through, &[])
+    }
+
+    pub(crate) fn handoff_excluding_runs(
+        &self,
+        thread_id: &str,
+        through: i64,
+        excluded: &[String],
+    ) -> Result<String> {
         let mut roles = std::collections::HashMap::new();
         let mut lines: Vec<(String, String)> = Vec::new();
         let mut cursor = 0;
@@ -238,6 +247,13 @@ impl Store {
             for event in batch {
                 if event.seq > through {
                     break 'log;
+                }
+                if event
+                    .run_id
+                    .as_ref()
+                    .is_some_and(|id| excluded.contains(id))
+                {
+                    continue;
                 }
                 match event.event {
                     AgUiEvent::TextMessageStart { message_id, role } => {

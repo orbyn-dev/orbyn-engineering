@@ -590,6 +590,7 @@
     ["POST","/api/threads/{id}/restore","local"],
     ["POST","/api/threads/{id}/rewind","local"],
     ["POST","/api/threads/{id}/runs","local"],
+    ["POST","/api/threads/{id}/runs/{run}/recover-session","local"],
     ["POST","/api/threads/{id}/runs/{run}/changes/restore","local"],
     ["POST","/api/threads/{id}/scripts","person"],
     ["POST","/api/threads/{id}/send-without-approvals","person"],

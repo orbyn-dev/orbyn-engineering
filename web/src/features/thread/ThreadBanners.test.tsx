@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiFailure, api } from "../../api/client";
@@ -160,6 +160,64 @@ it("keeps line 2 to the right-aligned Resume action without a reset time", () =>
 const failed: Thread = { ...thread, lifecycle: { ...thread.lifecycle!, limit: undefined } };
 
 describe("ThreadErrorBanner", () => {
+  it("never blindly retries a busy session when the failed run ID is missing", () => {
+    useThreadLogs.setState({ logs: { t: applyEvents("t", emptyLog, [
+      ...prompt,
+      { ...wire(9, { type: "RUN_ERROR", message: "Codex session busy: wait", code: "engine_failed" }), run_id: null },
+    ]) } });
+    render(<ThreadErrorBanner thread={failed} />);
+    expect(screen.getByText(/failed run could not be identified/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
+  it("offers run-scoped recovery for a busy Codex session without replaying a prompt", async () => {
+    let complete: (run: Run) => void = () => undefined;
+    const recover = vi.spyOn(api, "recoverSession").mockImplementation(() => new Promise<Run>((resolve) => { complete = resolve; }));
+    const start = vi.spyOn(api, "startRun");
+    const refresh = vi.spyOn(useWorkspace.getState(), "refreshThread").mockResolvedValue(undefined as never);
+    useThreadLogs.setState({ logs: { t: applyEvents("t", emptyLog, [
+      { ...wire(9, { type: "RUN_ERROR", message: "Codex session busy: wait", code: "engine_failed" }), run_id: "busy-new" },
+    ]) } });
+    render(<ThreadErrorBanner thread={failed} />);
+    const retry = screen.getByRole("button", { name: "Retry connection" });
+    fireEvent.click(retry);
+    fireEvent.click(retry);
+    expect(recover).toHaveBeenCalledExactlyOnceWith("t", "busy-new", false);
+    expect(start).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Continue in new session" })).toBeDisabled();
+    await act(async () => complete({} as Run));
+    await waitFor(() => expect(refresh).toHaveBeenCalledWith("t"));
+    expect(screen.queryByRole("button", { name: "Retry connection" })).toBeNull();
+  });
+
+  it("supports legacy writer errors, reports recovery failure, and allows a fresh session", async () => {
+    const user = userEvent.setup();
+    const recover = vi.spyOn(api, "recoverSession").mockRejectedValueOnce(new ApiFailure("conflict", "Still in use.", 409)).mockResolvedValueOnce({} as Run);
+    vi.spyOn(useWorkspace.getState(), "refreshThread").mockResolvedValue(undefined as never);
+    useThreadLogs.setState({ logs: { t: applyEvents("t", emptyLog, [
+      { ...wire(9, { type: "RUN_ERROR", message: "thread 12345678-1234-4321-8abc-123456789abc already has an active writer", code: "engine_failed" }), run_id: "busy-legacy" },
+    ]) } });
+    render(<ThreadErrorBanner thread={failed} />);
+    await user.click(screen.getByRole("button", { name: "Retry connection" }));
+    await waitFor(() => expect(useUi.getState().toasts.map((toast) => toast.text)).toContain("Couldn't recover. Still in use."));
+    await user.click(screen.getByRole("button", { name: "Continue in new session" }));
+    expect(recover).toHaveBeenLastCalledWith("t", "busy-legacy", true);
+  });
+
+  it("cancels only the shown failed run without sending anything", async () => {
+    const user = userEvent.setup();
+    const recover = vi.spyOn(api, "recoverSession");
+    const start = vi.spyOn(api, "startRun");
+    useThreadLogs.setState({ logs: { t: applyEvents("t", emptyLog, [
+      { ...wire(9, { type: "RUN_ERROR", message: "Codex session busy: wait", code: "engine_failed" }), run_id: "busy-cancel" },
+    ]) } });
+    render(<ThreadErrorBanner thread={failed} />);
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(recover).not.toHaveBeenCalled();
+    expect(start).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Retry connection" })).toBeNull();
+  });
+
   it("drops Retry from a no-reply failure; Resend on the failed run replaces it", () => {
     failedLog("No reply: the engine finished without answering. Send your message again.");
     render(<ThreadErrorBanner thread={failed} />);

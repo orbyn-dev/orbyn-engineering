@@ -412,6 +412,14 @@ the previous run's bounded shutdown wait. Different sessions proceed independent
 Cancelling a waiting run never starts its turn. External clients still own their
 sessions independently, and Orbyn never takes their writer lease.
 
+After a busy resume, only an explicit choice retries the failed run. The
+local recovery route checks the latest failed run, saved session and event
+sequence again at admission. It uses that run's stored prompt, attachments
+and Crew flag, bypassing message routing. Retrying keeps the saved session.
+Continuing fresh uses the same Orbyn thread with a bounded history handoff
+that omits repeated, rejected copies of the pending message. The original
+Codex session is left alone. Cancel dismisses the offer without starting a run.
+
 ## Timeline rendering
 
 Tool outcomes are distinct from execution exit codes. Drivers publish the existing

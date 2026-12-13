@@ -1092,6 +1092,58 @@ async fn a_lost_codex_session_restarts_fresh_with_the_handoff() {
 }
 
 #[tokio::test]
+async fn a_busy_codex_session_recovers_only_after_explicit_choice() {
+    let dir = TempDir::new();
+    let log = dir.path().join("l");
+    let mut options = engines(false, &log);
+    let (service, thread) = setup(&dir, options_clone(&options), "codex").await;
+    service.admit(&thread, "remember the word heron").await;
+    assert_eq!(service.finished(&thread).await, "completed");
+    service.stop().await;
+    options
+        .env
+        .push(("ORBYN_FAKE_BUSY_SESSION".into(), "1".into()));
+    let service = Service::start(&dir.path().join("data"), options);
+    let failed = service.admit(&thread, "what was the word").await;
+    assert_eq!(service.finished(&thread).await, "failed");
+    let path = format!("/api/threads/{thread}/runs/{failed}/recover-session");
+    let (status, retry) = service.send(&path, json!({"fresh": false})).await;
+    assert_eq!(status, 202, "{retry}");
+    assert_eq!(service.finished(&thread).await, "failed");
+    let (status, _) = service.send(&path, json!({"fresh": true})).await;
+    assert_ne!(
+        status, 202,
+        "the previous attempt cannot be submitted twice"
+    );
+    let retry_id = retry["id"].as_str().unwrap();
+    let (status, recovered) = service
+        .send(
+            &format!("/api/threads/{thread}/runs/{retry_id}/recover-session"),
+            json!({"fresh": true}),
+        )
+        .await;
+    assert_eq!(status, 202, "{recovered}");
+    assert_eq!(service.finished(&thread).await, "completed");
+    let starts = launches(&log, "codex-thread");
+    assert!(starts.last().unwrap().contains("heron"), "{starts:?}");
+    assert!(
+        !starts.last().unwrap().contains("what was the word"),
+        "{starts:?}"
+    );
+    let turns = launches(&log, "codex-turn");
+    assert_eq!(
+        turns.len(),
+        2,
+        "only the first and recovered turns start: {turns:?}"
+    );
+    assert!(
+        turns.last().unwrap().contains("what was the word"),
+        "{turns:?}"
+    );
+    service.stop().await;
+}
+
+#[tokio::test]
 async fn mentions_and_commands_return_real_results() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, engines(true, &dir.path().join("l")), "claude").await;
