@@ -18,7 +18,7 @@ export function reportedAssignments(item: ActivityItem): Assignment[] {
 }
 
 /** Labels are data. No Mermaid syntax, directives, links, HTML, IDs or commands from a report. */
-function caption(text: string, fallback: string) {
+export function caption(text: string, fallback: string) {
   return Array.from(text.replace(/[^\p{L}\p{N}\p{M} .,_-]/gu, " ").replace(/\s+/g, " ").trim()).slice(0, 60).join("") || fallback;
 }
 

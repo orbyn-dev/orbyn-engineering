@@ -131,6 +131,13 @@ describe("the catalog", () => {
     expect(catalog["eng2-crew-activity"]).toMatchObject({ route: "#/crew/activity?project=p-app", scenario: "crew-invoice" });
     expect(catalog["eng2-plan-receipt"]).toMatchObject({ route: "#/threads/t-done", scenario: "invoice-receipt" });
     expect(catalog["eng2-plan-receipt"]?.steps).toContainEqual({ do: "fill", label: "Search activity", value: "Plan revision" });
+    expect(catalog["eng2-run-decisions"]).toMatchObject({
+      route: "#/crew/activity?project=p-app", scenario: "crew-decisions",
+      steps: [
+        { do: "click", role: "button", name: "Diagram this run", exact: true },
+        { do: "click", role: "button", name: "Show evidence for decision 3", exact: true },
+      ],
+    });
     expect(catalog["eng2-run-diagram"]?.steps?.[0]).toMatchObject({ role: "button", name: "Diagram this run" });
   });
 

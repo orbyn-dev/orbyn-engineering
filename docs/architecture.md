@@ -746,6 +746,20 @@ prevents combining it with the old draft.
 `GET /api/threads/{id}/session-plan/history` reads revisions newest first.
 Attaching a plan never starts a run, grants permissions or writes a project file.
 
+**Crew decisions in Activity.** The assignment drawing connects a task to
+the bots that reported it. Those links imply no execution order. For a
+workspace Flow task the decision view reads the existing
+`GET /api/crew/flow/tasks/{id}/gates` response on demand. Match both the
+crew and task to the selected row. The project selected in Activity does
+not establish ownership of a workspace task.
+
+Order decisions by recorded time. Keep ties together and undated records
+separate. The decider identifies a category, never a specific person or
+bot. A passed gate alone says nothing about a merge. Mark partial histories
+and keep gate reasons out of the drawing, Mermaid source and SVG. Editing a
+label changes only the local drawing. It cannot change evidence or approve
+a gate.
+
 **Saving a decision from chat.** In a trusted local session, a person can
 open an editable memory proposal from a finished user or assistant message.
 The proposal starts with that message’s text only. Attachments, neighboring

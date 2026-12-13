@@ -215,9 +215,9 @@ export function createCrewChannelMock() {
       return result;
     },
 
-    seedInvoice(ids: string[]) {
+    seedInvoice(ids: string[], withAssignments = true) {
       for (const thread_id of ids) {
-        const bots: DelegatedBotSummary[] = thread_id === "t-done" ? ["dates", "fixture"].map((id) => ({
+        const bots: DelegatedBotSummary[] = withAssignments && thread_id === "t-done" ? ["dates", "fixture"].map((id) => ({
           thread_id, bot_id: id, bot_name: "Reviewer", role: "reviewer", face_shape: "arch", face_color: "emerald",
           state: "dormant", queue_depth: 0, active_task_id: "task-invoice", worker_thread_id: `t-invoice-${id}`,
           ...(id === "dates" ? { status_label: "Done", last_summary: "Reviewed date validation." }

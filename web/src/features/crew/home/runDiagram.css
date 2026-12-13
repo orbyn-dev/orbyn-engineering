@@ -14,3 +14,25 @@
 .run-diagram label { display: grid; gap: 4px; margin-block: 8px; }
 .run-diagram input, .run-diagram details { min-width: 0; max-width: 100%; }
 .run-diagram pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.run-decisions > div { border-inline-start: 2px solid var(--color-border); padding: 4px 0 10px 12px; }
+.run-decisions > .run-undated {
+  border-inline-start: 0; border-top: 1px solid var(--color-border); margin-top: 6px; padding: 12px 0 0;
+}
+.run-decisions > .run-tied {
+  display: grid; gap: 0 10px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr));
+}
+.run-tied > strong, .run-tied > small { grid-column: 1 / -1; }
+.run-decisions strong, .run-decisions small { display: block; font-size: .875em; color: var(--color-muted); }
+.run-decisions button {
+  display: flex; justify-content: space-between; gap: 6px 12px; flex-wrap: wrap; width: 100%; margin-top: 6px;
+  border: 1px solid var(--color-border); border-radius: 8px; padding: 10px 12px; background: var(--color-surface);
+  font: inherit; color: inherit; text-align: start; cursor: pointer; overflow-wrap: anywhere;
+}
+.run-decisions button:hover { background: var(--color-sunken); }
+.run-decisions button span:last-child { color: var(--color-muted); }
+.run-decision-proof { padding: 12px; border-radius: 8px; background: var(--color-sunken); }
+.run-decision-proof dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; }
+.run-decision-proof dd { margin: 0; }
+.run-decision-proof dt { color: var(--color-muted); }
+.run-decision-proof:focus, .run-decisions button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }

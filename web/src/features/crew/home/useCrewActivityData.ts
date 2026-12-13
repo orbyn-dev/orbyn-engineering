@@ -41,6 +41,7 @@ async function readPage(crew: string, previous: TaskSource | undefined, signal: 
   const rows = previous?.rows ?? [];
   try {
     const page = await flowApi.tasks({ crew, filter: "all", q: "", engine: null, offset }, signal);
+    if (page.crew !== crew) throw new Error("Unexpected task list owner");
     const next = page.next_offset != null && page.next_offset > offset ? page.next_offset : null;
     return { depth: (previous?.depth ?? 0) + 1, rows: [...rows, ...page.tasks], next, truncated: page.truncated };
   } catch (error) {
@@ -167,11 +168,12 @@ export function useCrewActivityData(
   const items = useMemo(() => buildActivityItems(
     flowCrews.data?.filter(({ id }) => prior?.tasks[id]),
     bgRead && bgRead.crews.every((crew) => crew.project_id === project?.id) ? bgRead : null, {
+    unavailableFlowCrews: new Set(Object.entries(prior?.tasks ?? {}).filter(([, page]) => page.error || prior?.flowKey !== flowKey).map(([id]) => id)),
     flowTasksByCrew: Object.fromEntries(Object.entries(prior?.tasks ?? {}).map(([id, page]) => [id, page.rows])),
     threadBots: Object.fromEntries(threads.map((t) => [t.id, prior?.bots[t.id] ?? []])),
     threadTitles: Object.fromEntries(threads.map((t) => [t.id, t.title])),
     projectName: project?.name,
-  }), [flowCrews.data, bgRead, prior, threads, project?.id, project?.name]);
+  }), [flowCrews.data, flowKey, bgRead, prior, threads, project?.id, project?.name]);
   // Use session order, not the completion order of concurrent channel reads.
   const goals = useMemo(() => Object.fromEntries(threads.flatMap(({ id }) => {
     const goal = prior?.goals[id];

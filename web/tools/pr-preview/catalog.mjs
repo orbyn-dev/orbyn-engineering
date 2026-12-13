@@ -290,6 +290,8 @@ export const FRAMES = {
     { do: "contextmenu", selector: ".folder-toggle", text: "orbyn-engineering-app" },
     click("menuitem", "Project overview", { exact: true }),
   ] },
+  "eng2-run-decisions": { route: "#/crew/activity?project=p-app", scenario: "crew-decisions",
+    steps: [click("button", "Diagram this run", { exact: true }), click("button", "Show evidence for decision 3", { exact: true })] },
   "eng2-run-diagram": { route: "#/crew/activity?project=p-app", scenario: "crew-invoice",
     steps: [click("button", "Diagram this run", { exact: true })] },
   "eng2-crew-activity": { route: "#/crew/activity?project=p-app", scenario: "crew-invoice",

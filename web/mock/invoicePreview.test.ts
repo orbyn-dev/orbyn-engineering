@@ -54,3 +54,15 @@ it("eng2-plan-receipt shows an unconfirmed first attempt and one confirmed retry
   api.reset("invoice-session");
   expect(receipts()).toEqual([]);
 });
+
+it("eng2-run-decisions opens a workspace sequence without assignment-only launchers", () => {
+  const api = createMockApi();
+  api.reset("crew-invoice");
+  api.reset("crew-decisions");
+  for (const thread of api.threads.filter((row) => row.project_id === "p-app")) {
+    expect(api.handle("GET", "/api/crew/threads/" + thread.id + "/bots").body).toMatchObject({ bots: [] });
+  }
+  expect(api.handle("GET", "/api/crew/flow/tasks/task-invoice/gates").body).toMatchObject({
+    task: "task-invoice", gates: [{ lane: "Docs" }, { at: "" }, { stage: "checks" }, { lane: "Correctness" }],
+  });
+});

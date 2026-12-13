@@ -459,11 +459,12 @@ export function createMockApi(options: MockOptions = {}) {
       });
       logs["t-done"] = fixtures.invoiceLog();
     }
-    if (next === "invoice-session" || next === "invoice-plan" || next === "crew-invoice") {
+    if (next === "invoice-session" || next === "invoice-plan" || next === "crew-invoice" || next === "crew-decisions") {
       logs["t-done"] = fixtures.invoiceLog();
       threads = threads.map((thread) => thread.id === "t-done"
         ? { ...thread, title: "Check invoice dates", created_at: fixtures.iso(-16400), updated_at: fixtures.iso(-90) } : thread);
       if (next === "invoice-plan") seedInvoicePlan(sessionPlans);
+      if (next === "crew-decisions") crewChannelMock.seedInvoice(threads.map((thread) => thread.id), false);
       if (next === "crew-invoice") {
         for (const { thread, events } of fixtures.invoiceWorkers()) {
           threads.push(thread);
