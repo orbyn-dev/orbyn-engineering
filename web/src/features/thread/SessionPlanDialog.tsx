@@ -11,7 +11,7 @@ import { readSessionPlan, updateSessionPlan } from "./api";
 import { SessionSummary } from "./SessionSummary";
 import { SessionPlanFork } from "./SessionPlanFork";
 import { PlanImport } from "./PlanImport";
-import { PlanHandoff } from "./PlanHandoff";
+import { PlanAssignments } from "./PlanAssignments";
 import { planTitle } from "./proposedPlan";
 import { PlanExport, SessionPlanComparison, SessionPlanHistory } from "./SessionPlanComparison";
 import { SessionPlanFields, validPlan } from "./SessionPlanFields";
@@ -112,6 +112,7 @@ function PlanView({ threadId, initial, proposal, bots, onClose, onNavigate = onC
       <SessionPlanFields plan={draft} onChange={setDraft} />
     </fieldset>}
     {detaching && plan && <>
+      <PlanAssignments threadId={threadId} current={current} canWrite={canWrite} detaching onNavigate={onNavigate} onLatest={setCurrent} />
       <strong>{plan.title}</strong>
       <p>This removes the plan from this session. Previous revisions stay in history. Running work continues.</p>
     </>}
@@ -119,7 +120,6 @@ function PlanView({ threadId, initial, proposal, bots, onClose, onNavigate = onC
       {plan ? <>
         <strong>{plan.title}</strong>
         {plan.steps.length > 0 && <Checklist plan={plan} />}
-        {canWrite && plan.steps.some((step) => !step.completed) && <PlanHandoff onNavigate={onNavigate} threadId={threadId} plan={plan} revision={current.revision} onLatest={setCurrent} />}
         <details><summary>Read plan</summary>
           <div className="sp-source">{plan.markdown}</div>
           {plan.constraints && <div className="sp-source"><strong>Constraints</strong><br />{plan.constraints}</div>}
@@ -127,6 +127,7 @@ function PlanView({ threadId, initial, proposal, bots, onClose, onNavigate = onC
         {proposal && current.revision === initial.revision &&
           <p className="sp-note">This session already has a plan. Detach it before attaching another proposal.</p>}
       </> : <p>No plan attached</p>}
+      <PlanAssignments threadId={threadId} current={current} canWrite={canWrite} onNavigate={onNavigate} onLatest={setCurrent} />
       {(current.revision > 1 || (canWrite && plan)) && <div className="sp-line">
         {current.revision > 1 && <Button onClick={() => show("history")}>Compare revisions</Button>}
         {canWrite && plan && <Button small onClick={() => show("fork")}>Fork plan…</Button>}

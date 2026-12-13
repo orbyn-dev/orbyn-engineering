@@ -71,3 +71,40 @@ async fn session_plan_routes_keep_history_and_refuse_stale_writes() {
         .unwrap();
     assert_eq!(missing.status(), 404);
 }
+
+#[tokio::test]
+async fn session_plan_assignment_reads_are_local_and_crew_preview_only() {
+    for enabled in [false, true] {
+        let dir = TempDir::new();
+        let (service, thread) = setup(
+            &dir,
+            Options {
+                env: vec![(
+                    "ORBYN_CREW_PREVIEW".into(),
+                    if enabled { "1" } else { "0" }.into(),
+                )],
+                ..Options::default()
+            },
+            "codex",
+        )
+        .await;
+        let path = format!("/api/threads/{thread}/session-plan/assignments");
+        let response = service.get(&path).send().await.unwrap();
+        if enabled {
+            assert_eq!(response.status(), 200);
+            assert_eq!(
+                response.json::<serde_json::Value>().await.unwrap(),
+                json!([])
+            );
+            let missing = service
+                .get("/api/threads/missing/session-plan/assignments")
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(missing.status(), 404);
+        } else {
+            assert_eq!(response.status(), 404);
+        }
+        service.stop().await;
+    }
+}

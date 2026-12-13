@@ -283,6 +283,7 @@
     ["GET","/api/threads/{id}/scripts","local"],
     ["GET","/api/threads/{id}/servers","local"],
     ["GET","/api/threads/{id}/session-plan","local"],
+    ["GET","/api/threads/{id}/session-plan/assignments","local"],
     ["GET","/api/threads/{id}/session-plan/history","local"],
     ["GET","/api/threads/{id}/setup","local"],
     ["GET","/api/threads/{id}/task-folder","local"],

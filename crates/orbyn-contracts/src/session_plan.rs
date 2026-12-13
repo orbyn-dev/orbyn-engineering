@@ -50,3 +50,21 @@ pub struct SessionPlanSummary {
     pub updated_at: String,
 }
 }
+
+wire! {
+/// An explicit Crew assignment in the source thread's current project.
+/// Neither dispatch claim nor engine start confirms worker acceptance.
+pub struct SessionPlanAssignment {
+    pub task_id: String,
+    pub plan_id: String,
+    pub revision: u32,
+    pub step_id: String,
+    pub task_state: String,
+    /// Non-final Crew tasks still own the step, even on an older revision.
+    pub active: bool,
+    /// The source has advanced, detached or attached another plan.
+    pub stale: bool,
+    pub claimed_at: Option<String>,
+    pub started_at: Option<String>,
+}
+}

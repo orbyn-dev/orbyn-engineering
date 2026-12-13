@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { SessionPlanAssignment } from "../../generated/SessionPlanAssignment";
 import type { SessionPlan } from "../../generated/SessionPlan";
 import type { SessionPlanState } from "../../generated/SessionPlanState";
 import { useAsync } from "../../lib/useAsync";
@@ -13,6 +14,9 @@ interface Props {
   threadId: string;
   plan: SessionPlan;
   revision: number;
+  active: SessionPlanAssignment[];
+  ready: boolean;
+  onCreated(): void;
   onNavigate(): void;
   onLatest(latest: SessionPlanState): void;
 }
@@ -27,22 +31,27 @@ export function PlanHandoff(props: Props) {
   const [choice, setChoice] = useState("");
   const [target, setTarget] = useState<{ project: string; step: string } | null>(null);
   if (!enabled || failed || !thread || thread.scratch || thread.project_removed || thread.lifecycle?.archived_at || !project?.trusted) return null;
-  const open = plan.steps.filter((step) => !step.completed);
+  const open = plan.steps.filter((step) => !step.completed && !props.active.some((row) => row.step_id === step.id));
   const step = open.find((item) => item.id === choice) ?? open[0];
-  if (!step) return null;
+  if (!step && !receipt) return null;
   return <div className="sp-line">
+    {step && <>
     <select aria-label="Open step for Crew" value={step.id} onChange={(event) => setChoice(event.target.value)}>
       {open.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
     </select>
-    <Button small onClick={() => setTarget({ project: project.id, step: step.id })}>Hand off to Crew</Button>
+    <Button small disabled={!props.ready} onClick={() => setTarget({ project: project.id, step: step.id })}>Hand off to Crew</Button>
+    </>}
     {receipt?.project === project.id && <div role="status">
       {receipt.state === "running" ? "Crew started." : receipt.state === "failed" ? "Crew task could not start." : "Task assigned to Crew."}
       {" "}{receipt.step} · <a href={routeHref({ name: "crew", tab: "activity", task: receipt.taskId, repo: project.id })}
         onClick={props.onNavigate}>Open on the board</a>
     </div>}
-    {target?.project === project.id && target.step === step.id &&
+    {step && target?.project === project.id && target.step === step.id &&
       <StartCrewDialog project={project} onClose={() => setTarget(null)} handoff={{
-        onCreated: (task) => setReceipt({ ...task, project: project.id, step: step.title }),
+        onCreated: (task) => {
+          setReceipt({ ...task, project: project.id, step: step.title });
+          props.onCreated();
+        },
         reference: { source_thread_id: threadId, plan_id: plan.id, revision, step_id: step.id },
         title: step.title,
         constraints: plan.constraints,

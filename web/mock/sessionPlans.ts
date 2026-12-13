@@ -1,3 +1,6 @@
+import type { SessionPlanAssignment } from "../src/generated/SessionPlanAssignment.ts";
+import type { CrewTaskFromBrief } from "../src/generated/CrewTaskFromBrief.ts";
+import type { CrewTaskFromBriefDone } from "../src/generated/CrewTaskFromBriefDone.ts";
 import type { Thread } from "../src/api/types.ts";
 import type { SessionPlanSummary } from "../src/generated/SessionPlanSummary.ts";
 import type { SessionPlanState } from "../src/generated/SessionPlanState.ts";
@@ -6,10 +9,39 @@ import type { UpdateSessionPlan } from "../src/generated/UpdateSessionPlan.ts";
 /** Per-scenario, immutable thread revisions served through the normal HTTP client. */
 export function createSessionPlansMock() {
   const histories = new Map<string, SessionPlanState[]>();
+  const tasks = new Map<string, SessionPlanAssignment[]>();
+  const key = (project: string, thread: string) => JSON.stringify([project, thread]);
   const invalid = { status: 400, body: { code: "invalid_input", message: "Check the plan and its steps." } };
   const conflict = { status: 409, body: { code: "session_plan_conflict", message: "Plan changed." } };
   return {
-    clear: () => histories.clear(),
+    clear() { histories.clear(); tasks.clear(); },
+    assign(threads: Thread[], request: CrewTaskFromBrief, answer: CrewTaskFromBriefDone) {
+      const ref = request.plan_step;
+      if (!ref) return null;
+      const thread = threads.find((item) => item.id === ref.source_thread_id && item.project_id === request.project);
+      if (!thread) return invalid;
+      const current = histories.get(thread.id)?.[0];
+      if (!current?.plan || current.plan.id !== ref.plan_id || current.revision !== ref.revision ||
+        !current.plan.steps.some((step) => step.id === ref.step_id && !step.completed)) return conflict;
+      const id = key(thread.project_id, thread.id);
+      const rows = tasks.get(id) ?? [];
+      if (rows.some((row) => row.active && row.plan_id === ref.plan_id && row.step_id === ref.step_id)) {
+        return { status: 409, body: { code: "conflict", message: "This step already has an active task." } };
+      }
+      const state = answer.card?.state ?? "briefed";
+      const now = answer.card?.updated_at ?? null;
+      rows.unshift({ task_id: answer.task_id, plan_id: ref.plan_id, revision: ref.revision, step_id: ref.step_id,
+        task_state: state, stale: false, active: !["passed", "stopped", "cancelled"].includes(state),
+        claimed_at: state === "running" || state === "routed" ? now : null, started_at: state === "running" ? now : null });
+      tasks.set(id, rows);
+      return null;
+    },
+    assignments(thread: Thread) {
+      const current = histories.get(thread.id)?.[0];
+      return (tasks.get(key(thread.project_id, thread.id)) ?? []).map((row) => ({
+        ...row, stale: row.plan_id !== current?.plan?.id || row.revision !== current?.revision,
+      }));
+    },
     summaries(threads: Thread[], projectId: string): SessionPlanSummary[] {
       return threads.flatMap((thread) => {
         if (thread.project_id !== projectId || thread.scratch || thread.lifecycle?.parent_thread_id || thread.lifecycle?.archived_at) return [];

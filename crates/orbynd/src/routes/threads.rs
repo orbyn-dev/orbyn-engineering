@@ -48,6 +48,10 @@ pub fn routes() -> Router<AppState> {
             get(session_plan).post(update_session_plan),
         )
         .route(
+            "/api/threads/{id}/session-plan/assignments",
+            get(session_plan_assignments),
+        )
+        .route(
             "/api/threads/{id}/session-plan/history",
             get(session_plan_history),
         )
@@ -198,6 +202,14 @@ async fn session_plan(
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
     Ok(Json(state.core.store.session_plan(&id)?))
+}
+
+async fn session_plan_assignments(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    state.core.crew_preview_state()?;
+    Ok(Json(state.core.store.session_plan_assignments(&id)?))
 }
 
 async fn session_plan_history(

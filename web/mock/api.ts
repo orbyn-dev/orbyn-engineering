@@ -301,7 +301,7 @@ export function createMockApi(options: MockOptions = {}) {
 
   const accountMock = createAccountMock();
   const crewMock = createCrewMock();
-  const crewBriefMock = createCrewBriefMock();
+  const crewBriefMock = createCrewBriefMock((request, answer) => sessionPlans.assign(threads, request, answer));
   const crewChannelMock = createCrewChannelMock();
   const codeModeMock = createCodeModeMock();
   const capacityMock = createCapacityMock();
@@ -918,6 +918,9 @@ export function createMockApi(options: MockOptions = {}) {
     if (seg[1] === "threads" && seg[3] === "session-plan") {
       const thread = threads.find((entry) => entry.id === seg[2]);
       if (!thread) return err(404, "not_found", "Thread not found.");
+      if (method === "GET" && seg.length === 5 && seg[4] === "assignments") {
+        return { status: 200, body: sessionPlans.assignments(thread) };
+      }
       return sessionPlans.handle(thread.id, method, seg.slice(4), body);
     }
     const explored = explorerRoute(method, seg, query);

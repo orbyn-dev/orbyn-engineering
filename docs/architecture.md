@@ -758,6 +758,16 @@ cannot resume a held assignment or renew its authority. Use Crew cancellation
 to stop work already dispatched and explicitly assign any replacement task.
 Channel bots receive no implicit Solo plan.
 
+The local Crew Preview read `GET /api/threads/{id}/session-plan/assignments`
+reconciles the source thread against its retained plan revisions in the current
+trusted project. The read uses a single SQLite snapshot. Each row identifies
+the task, plan, revision and stable step, with the task state and optional
+claim and engine-start times. No titles, instructions, worker transcripts or
+private evidence are returned. A claim alone confirms no delivery. An engine
+start confirms no acceptance. A revision change or detach marks an assignment
+stale but leaves it active until Crew records a final state. Only passed,
+cancelled and stopped tasks release the assignment. A read never reissues work.
+
 Each run keeps the engine session and the first turn id it spoke in; for the Claude host
 the turn it keeps is the prompt's message id, because the host's own turn id is a counter
 that never appears in the session file. No run is admitted while a rewind is under way.
