@@ -151,7 +151,9 @@ it("keeps sidebar rows contained at narrow widths and prevents hidden folder-new
   const shellCss = readFileSync(join(process.cwd(), "src/styles/shell.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
   expect(shellCss).toMatch(/\.sidebar-scroll\s*\{[^}]*overflow-x:\s*hidden;/s);
   expect(shellCss).toMatch(/\.thread-row\s*\{[^}]*min-width:\s*0;[^}]*overflow:\s*hidden;/s);
-  expect(shellCss).toMatch(/@container thread-row \(max-width: 240px\)\s*\{\s*\.thread-row:has\(\.row-woke,\s*\.row-pin\) \.row-trailing\s*\{\s*margin-right:\s*0;/);
+  const projects = readFileSync(join(process.cwd(), "src/features/workspace/sidebar/sidebarRedesign.css"), "utf8");
+  expect(projects).toMatch(/@container thread-row \(max-width: 240px\)\s*\{\s*\.thread-row:has\(\.row-woke,\s*\.row-pin\) \.thread-row-title\s*\{\s*flex-basis: calc\(100% - 24px\);/);
+  expect(projects).toMatch(/@container projects-heading [^{]*\{[^@]*\.sidebar-thread-filter\s*\{[^}]*flex-basis: 100%;/);
   expect(shellCss).toMatch(/\.folder-toggle\s*\{[^}]*padding:\s*0 28px 0 18px;/s);
   expect(shellCss).toMatch(/\.folder-head > \.folder-new\s*\{[^}]*opacity:\s*0;[^}]*pointer-events:\s*none;/s);
   expect(shellCss).toMatch(/@media \(hover: none\)\s*\{\s*\.folder-head > \.folder-new\s*\{\s*opacity:\s*1;\s*pointer-events:\s*auto;/);

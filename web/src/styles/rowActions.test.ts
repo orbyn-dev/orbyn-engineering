@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 
-const css = readFileSync(join(process.cwd(), "src/styles/shell.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+const css = ["styles/shell.css", "features/workspace/sidebar/sidebarRedesign.css"]
+  .map((file) => readFileSync(join(process.cwd(), "src", file), "utf8")).join("\n").replace(/\/\*[\s\S]*?\*\//g, "");
 const rule = (selector: string) => css.split("}").find((block) => block.trim().startsWith(`${selector} {`)) ?? "";
 
 it("floats the row actions over the row's right edge with a fade, out of the title's way", () => {
@@ -13,7 +14,7 @@ it("floats the row actions over the row's right edge with a fade, out of the tit
   expect(actions).toMatch(/visibility:\s*hidden/);
   expect(actions).toMatch(/visibility 0s linear var\(--m-fast\)/);
   expect(actions).toMatch(/linear-gradient\(to right, transparent, var\(--row-state\)/);
-  // The thread row anchors them, and the trailing wrapper no longer does.
+  // On unmarked threads the row anchors the strip.
   expect(rule(".thread-row")).toMatch(/position:\s*relative/);
   expect(rule(".row-trailing")).not.toMatch(/position:/);
 });
@@ -29,7 +30,9 @@ it("drops the project chip on a narrow row so the title keeps the room", () => {
 });
 
 it("keeps a marked row's trailing end clear of the action strip, so a woke mark or pin is never under Snooze", () => {
-  expect(css).toMatch(/\.thread-row:has\(\.row-woke, \.row-pin\) \.row-trailing \{\s*margin-right: 70px;/);
+  const marked = ".thread-row:has(.row-woke, .row-pin)";
+  expect(rule(`${marked} .row-trailing`)).toMatch(/position: relative;[^}]*min-width: 42px;/);
+  expect(rule(`${marked} .row-actions`)).toMatch(/inset-inline: 0;[^}]*padding: 0;/);
   expect(css).not.toMatch(/\.row-woke,\s*\.row-pin \{[^}]*z-index/);
 });
 
