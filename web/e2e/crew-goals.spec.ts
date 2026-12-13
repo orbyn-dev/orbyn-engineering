@@ -63,6 +63,8 @@ for (const width of [320, 1440]) {
       }
       const response = await route.fetch();
       const profile: ProjectCrewProfile = await response.json();
+      profile.work_mode = "parallel";
+      profile.max_parallel_bots = 4;
       // The approved frame already has a Codex Reviewer. Preserve it and its name.
       for (const bot of profile.roster) if (bot.role === "reviewer") bot.provider = "codex";
       await route.fulfill({ response, json: profile });
@@ -70,9 +72,10 @@ for (const width of [320, 1440]) {
     await page.goto("/__mock/scenario/crew-goals?to=/%23/crew/setup?project=p-app");
     const roles = page.getByRole("region", { name: "Role mapping" });
     const add = roles.getByRole("button", { name: "Add missing roles" });
-    const second = roles.getByRole("textbox", { name: "Role name for Builder 2" });
+    const qa = roles.getByRole("textbox", { name: "Role name for QA" });
     await expect(roles).toContainText("1 isolated Builder · Codex Reviewer configured");
-    await expect(roles).toContainText("Add 1 Builder and Codex QA for parallel goals.");
+    await expect(roles).toContainText("Add Codex QA for Crew goals.");
+    await expect(roles).toContainText("The lead adds temporary Builders as needed, up to 4 bots total.");
     await expect(add).toBeEnabled();
     await page.evaluate(async () => { await document.fonts.ready; });
     const bounds = await roles.evaluate((card) => {
@@ -90,10 +93,11 @@ for (const width of [320, 1440]) {
     expect(bounds.stacked).toBe(width === 320);
     await page.screenshot({ path: info.outputPath(`setup-${width}.png`), animations: "disabled" });
     await add.press("Enter");
-    await expect(second).toBeFocused();
-    await expect(second).toBeInViewport();
-    await expect(roles.getByRole("status")).toHaveText("Added Builder 2 and QA. Review the roles, then save team setup.");
-    await expect(roles.getByRole("textbox", { name: "Role name for QA" })).toHaveCount(1);
+    await expect(qa).toBeFocused();
+    await expect(qa).toBeInViewport();
+    await expect(roles.getByRole("status")).toHaveText("Added QA. Review the roles, then save team setup.");
+    await expect(qa).toHaveCount(1);
+    await expect(roles.getByRole("textbox", { name: /Role name for Builder/ })).toHaveCount(1);
     await expect(roles.getByRole("textbox", { name: /Role name for Reviewer/ })).toHaveCount(1);
     await expect(add).toHaveCount(0);
     await page.screenshot({ path: info.outputPath(`draft-${width}.png`), animations: "disabled" });
@@ -102,7 +106,7 @@ for (const width of [320, 1440]) {
     await page.goBack();
     await expect(roles).toContainText("1 isolated Builder · Codex Reviewer configured");
     await expect(add).toBeEnabled();
-    await expect(second).toHaveCount(0);
+    await expect(qa).toHaveCount(0);
     expect(writes).toEqual([]);
   });
 
@@ -163,21 +167,22 @@ test("A failed team save keeps the draft and retries only on request", async ({ 
   });
   await page.goto("/__mock/scenario/crew-goals?to=/%23/crew/setup?project=p-app");
   const roles = page.getByRole("region", { name: "Role mapping" });
-  await expect(roles).toContainText("Add 1 Builder, Codex QA, and Codex Reviewer");
+  await expect(roles).toContainText("Add Codex QA and Codex Reviewer for Crew goals.");
   await roles.getByRole("button", { name: "Add missing roles" }).click();
-  const second = roles.getByRole("textbox", { name: "Role name for Builder 2" });
-  await expect(second).toBeFocused();
+  const qa = roles.getByRole("textbox", { name: "Role name for QA" });
+  await expect(qa).toBeFocused();
   const save = page.getByRole("button", { name: "Save team setup" });
   await save.click();
   await expect(page.getByRole("alert").filter({ hasText: "Couldn’t save team setup" })).toBeVisible();
-  await expect(second).toHaveValue("Builder 2");
+  await expect(qa).toHaveValue("QA");
   expect(saves).toHaveLength(1);
   await save.click();
   await expect(page).toHaveURL(/#\/crew\/team$/);
   expect(saves).toHaveLength(2);
   expect(saves[1]?.roster).toEqual(saves[0]?.roster);
+  expect(saves[1]?.roster.filter((bot) => bot.role === "builder")).toHaveLength(1);
   expect(saves[1]?.roster).toEqual(expect.arrayContaining([
-    expect.objectContaining({ name: "Builder 2", role: "builder", provider: "codex", worktree_isolated: true }),
+    expect.objectContaining({ name: "Builder", role: "builder", provider: "codex", worktree_isolated: true }),
     expect.objectContaining({ name: "QA", role: "tester", provider: "codex" }),
     expect.objectContaining({ name: "Reviewer", provider: "claude" }),
     expect.objectContaining({ name: "Reviewer 2", provider: "codex" }),

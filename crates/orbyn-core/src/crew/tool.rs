@@ -85,13 +85,13 @@ pub(crate) fn delegate_tool_spec() -> Value {
 /// bot and prompt schema separate from the lead's plan and receipt calls.
 pub(super) fn enable_goal_actions(spec: &mut Value) {
     spec["description"] = json!(
-        "Delegate with bot, prompt, optional owned_paths and target_repo. For a person's Crew goal request, first use action=plan with steps (work, check, review and optional delivery). Inspect with action=status. Dispatch each ready step with goal_id, step_id, reason, bot and prompt. End the turn after dispatching all ready work. Request authorized delivery or verify an existing pull with action=deliver, goal_id, step_id, reason and delivery. Finish with action=complete, goal_id and summary. If a human decision is essential, use action=ask with goal_id and summary to pause."
+        "Delegate with bot, prompt, optional owned_paths and target_repo. For a person's Crew goal request, first use action=plan with steps (work, check, review and optional delivery). Inspect with action=status. Dispatch each ready step with goal_id, step_id, reason, bot and prompt. End the turn after dispatching all ready work. Before verification use action=integrate with goal_id to merge the recorded writer commits. Request authorized delivery or verify an existing pull with action=deliver, goal_id, step_id, reason and delivery. Finish with action=complete, goal_id and summary. If a human decision is essential, use action=ask with goal_id and summary to pause."
     );
     let schema = &mut spec["inputSchema"];
     schema["required"] = json!([]);
     let fields = &mut schema["properties"];
     fields["action"] =
-        json!({"type":"string", "enum":["plan","status","ask","deliver","complete"]});
+        json!({"type":"string", "enum":["plan","status","ask","integrate","deliver","complete"]});
     fields["steps"] = json!({"type":"array","minItems":3,"maxItems":24,"items":{
         "type":"object","additionalProperties":false,
         "properties":{
