@@ -74,7 +74,7 @@ case "$1 $2" in
   "pr list") case "$*" in
       *--head*) echo "[$(pull 12 T feature main)]" ;;
       *) case "$PWD" in *second-repo*) title="Other (second)";; *) title=Other;; esac
-        echo "[$(pull 3 "$title" h main),$(pull 4 Next i h)]" ;;
+         echo "[$(pull 3 "$title" h main),$(pull 4 Next i h)]" ;;
     esac ;;
   "pr merge") echo MERGED > "$GH_STATE" ;;
   "pr close") [ "$3" = 66 ] && { echo "refused" >&2; exit 1; } ;;

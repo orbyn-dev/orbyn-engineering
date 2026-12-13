@@ -11,11 +11,66 @@ use super::guard::refuse_secret;
 use super::lifecycle::is_final;
 use super::stamp::Stamper;
 use super::start::Caller;
-use super::tool::{invalid, stamp_now};
+use super::tool::{ACCEPT_STEP_TOOL, invalid, stamp_now};
 use crate::app::Core;
 use crate::tools::mcp::McpBinding;
 
 impl Core {
+    /// The general Crew catalog must never advertise acceptance on an unbound thread.
+    pub(crate) fn crew_accept_step_spec(&self, binding: &McpBinding) -> Option<Value> {
+        let scope = &binding.scope;
+        if !self.crew_enabled()
+            || !self
+                .store
+                .offers_crew_step_acceptance(&scope.thread_id, &scope.run_id, &scope.project_id)
+                .ok()?
+            || self.is_channel_bot_thread(&scope.thread_id)
+        {
+            return None;
+        }
+        Some(json!({
+            "name": ACCEPT_STEP_TOOL,
+            "description": "Acknowledge the assigned plan step only if you accept it. This grants no permissions, changes no progress and does not replace crew_report.",
+            "inputSchema": {"type":"object", "properties":{}, "additionalProperties":false}
+        }))
+    }
+
+    pub(crate) fn crew_accept_step_tool(
+        &self,
+        binding: &McpBinding,
+        args: &Value,
+    ) -> Result<Value, CrewError> {
+        if !self.crew_enabled() {
+            return Err(CrewError::new(ErrorCode::UnknownTool, ACCEPT_STEP_TOOL));
+        }
+        if !args.as_object().is_some_and(|args| args.is_empty()) {
+            return Err(invalid("crew_accept_step takes no arguments"));
+        }
+        let unauthorized = || {
+            CrewError::new(
+                ErrorCode::NotAuthorized,
+                "Only the current worker can acknowledge its started plan step.",
+            )
+        };
+        let Caller::Worker { task, .. } = self.crew_caller(binding)? else {
+            return Err(unauthorized());
+        };
+        let scope = &binding.scope;
+        if self.is_channel_bot_thread(&scope.thread_id) {
+            return Err(unauthorized());
+        }
+        let accepted_at = self
+            .store
+            .accept_crew_plan_step(&task.id, &scope.thread_id, &scope.run_id, &scope.project_id)
+            .map_err(|error| match error {
+                crate::error::CoreError::CrewTaskBusy(message) => {
+                    CrewError::new(ErrorCode::InvalidTransition, message)
+                }
+                _ => unauthorized(),
+            })?;
+        Ok(json!({ "accepted_at": accepted_at }))
+    }
+
     /// `crew_report`. The checks run when the worker's turn has ended, never during it. The arguments are the report's draft: `summary`, and optionally
     /// `branch`, `commit`, `claims` and `not_verified`.
     pub async fn crew_report_tool(

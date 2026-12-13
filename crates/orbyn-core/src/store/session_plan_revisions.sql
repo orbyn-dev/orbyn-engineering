@@ -1,4 +1,4 @@
--- Migration 119. A null payload closes this attachment without erasing its history.
+-- Migration 121. A null payload closes this attachment without erasing its history.
 CREATE TABLE session_plan_revisions (
     thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
     revision INTEGER NOT NULL CHECK (revision BETWEEN 1 AND 4294967295),

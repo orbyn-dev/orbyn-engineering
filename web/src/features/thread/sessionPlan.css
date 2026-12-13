@@ -65,3 +65,17 @@
 }
 .session-plan .sp-checks .field { min-width: 0; }
 .session-plan .sp-step .sp-source, .session-plan .sp-pair li .sp-source { margin-block: 6px; }
+
+.session-plan .sp-saved-step { grid-template-columns: auto minmax(0, 1fr); align-items: start; }
+.session-plan .sp-saved-step > svg { margin-top: 3px; }
+.session-plan .sp-step-details > div {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border-radius: var(--radius-7);
+  background: var(--color-sunken);
+  overflow-wrap: anywhere;
+}
+.session-plan .sp-step-details ul { margin-block: 4px 0; padding-inline-start: 18px; }
+.session-plan .sp-step-details .sp-source { margin: 0; max-height: none; overflow: visible; }
+.session-plan .sp-step-details summary:focus-visible { outline: 2px solid var(--color-focus); border-radius: var(--radius-md); }

@@ -4,6 +4,7 @@ import type { WireThreadEvent } from "../../api/types";
 import { useThreadLogs } from "../../product/state/threadLogs";
 import { outcomeType } from "../../product/timeline/snapshots";
 import type { ThreadLog } from "../../product/timeline/types";
+import { CheckpointEvidence, type CheckpointFailure } from "../panels";
 import { Button } from "../../ui/controls";
 
 interface Marker { seq: number; timestamp: number }
@@ -33,6 +34,7 @@ function recap(log: ThreadLog, marker: Marker) {
   if (index < 0 || markerOf(anchor)?.timestamp !== marker.timestamp) return null;
   const updates = log.events.slice(index + 1);
   const failures = new Set<string>();
+  const evidence: CheckpointFailure[] = [];
   let runErrors = 0;
   let lastResult = "";
   for (const [offset, wire] of updates.entries()) {
@@ -40,6 +42,7 @@ function recap(log: ThreadLog, marker: Marker) {
     const event = wire.event;
     if (event.type === "RUN_ERROR") {
       runErrors++;
+      if (wire.run_id) evidence.push({ wire });
       lastResult = "Run failed";
     } else if (event.type === "RUN_FINISHED") {
       const result = outcomeType(event.outcome);
@@ -50,7 +53,9 @@ function recap(log: ThreadLog, marker: Marker) {
       if (!value || typeof value !== "object" || Array.isArray(value) || typeof value.toolCallId !== "string") continue;
       if ((event.name === "tool.outcome" && value.outcome === "failure")
         || (event.name === "tool.finished" && typeof value.exitCode === "number" && value.exitCode !== 0)) {
-        failures.add(JSON.stringify([wire.run_id, value.toolCallId]));
+        const key = JSON.stringify([wire.run_id, value.toolCallId]);
+        if (wire.run_id && value.toolCallId && !failures.has(key)) evidence.push({ wire, callId: value.toolCallId });
+        failures.add(key);
       }
     }
   }
@@ -75,7 +80,7 @@ function recap(log: ThreadLog, marker: Marker) {
     pending && `Approvals reported pending · ${pending}`,
     reports && `Crew reports · ${reports}`,
   ].filter(Boolean);
-  return { count: updates.length, rows };
+  return { count: updates.length, rows, evidence, reported: runErrors + failures.size };
 }
 
 export function SessionCheckpoint({ threadId }: { threadId: string }) {
@@ -102,7 +107,7 @@ function Checkpoint({ threadId, storageKey }: { threadId: string; storageKey: st
       setStored({ marker, error: next ? "Couldn’t save a checkpoint on this device." : "Couldn’t clear the checkpoint on this device." });
     }
   }
-  return <section aria-label="Since you left">
+  return <section aria-label="Since you left" tabIndex={-1}>
     <strong>Since you left</strong>
     {marker && <p className="sp-note">Last marked event · {new Date(marker.timestamp).toLocaleString()}</p>}
     {!latest ? <p>Session history isn’t available here yet.</p> : !marker ? <p>Mark the latest loaded event to compare activity when you return.</p>
@@ -112,6 +117,7 @@ function Checkpoint({ threadId, storageKey }: { threadId: string; storageKey: st
         <p>{changes.count} new {changes.count === 1 ? "event" : "events"} in loaded history</p>
         {changes.rows.length > 0 && <ul>{changes.rows.map((row, i) => <li key={i}>{row}</li>)}</ul>}
       </>}
+    <CheckpointEvidence threadId={threadId} log={log} failures={changes?.evidence} reported={changes?.reported} />
     {error && <p role="alert">{error}</p>}
     <div className="sp-line">
       {latest && (!marker || !changes || changes.count > 0) && <Button small onClick={() => save(latest)}>

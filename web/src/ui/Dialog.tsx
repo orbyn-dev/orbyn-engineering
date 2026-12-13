@@ -51,6 +51,8 @@ export function Dialog({ title, onClose, busy, showClose, className, children, f
       className={["dialog", className ?? ""].filter(Boolean).join(" ")}
       aria-labelledby={titleId}
       onCancel={(event) => {
+        // React bubbles a nested modal's native cancel to its parent dialog.
+        if (event.target !== event.currentTarget) return;
         event.preventDefault();
         if (!busy) onClose();
       }}

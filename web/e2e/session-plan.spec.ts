@@ -57,6 +57,12 @@ test("eng2-session-narrow: long unbroken Markdown and steps wrap at 375px", asyn
   await dialog.getByRole("textbox", { name: "Step 1" }).fill("s".repeat(295));
   await dialog.getByRole("button", { name: "Use as session plan" }).click();
   await dialog.getByText("Read plan", { exact: true }).click();
-  await expect(dialog.getByText(/Next step ·/)).toBeVisible();
+  await expect(dialog.getByText("First open step · " + "s".repeat(295), { exact: true })).toBeVisible();
+  const details = dialog.getByLabel("Step details for " + "s".repeat(295), { exact: true });
+  await details.focus();
+  await expect(details).toBeFocused();
+  await details.press("Space");
+  await expect(dialog.getByText("Prerequisites", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("Dependent steps", { exact: true })).toBeVisible();
   expect(await dialog.locator(".dialog-body").evaluate((body) => body.scrollWidth - body.clientWidth)).toBe(0);
 });

@@ -46,6 +46,11 @@ or fail on the network, and what to click first. Use the design's frame id for a
 
 The invoice example opens the real Activity tab, Session dialog and folder menu. The session preview starts unattached. The narrow preview shows the saved checklist at 375 px. Both comparison revisions belong to the same thread. The Crew example shows two reports for one assignment and an unavailable channel. These scenarios use the development mock only.
 
+The `eng2-crew-handoff` frame shows how to review an updated step without
+retyping a Crew brief. The browser scenario in `plan-handoff-recovery.spec.ts`
+opens a conflicting revision at compact and desktop widths. Confirm the step,
+acceptance check and constraints before submitting again.
+
 The `eng2-plan-conflict` frame uses two desktop windows in the real-service
 `session-continuity.spec.ts` test. Save competing titles and separate Markdown
 and constraint edits. Open **Review combined draft**, choose a title, resize the

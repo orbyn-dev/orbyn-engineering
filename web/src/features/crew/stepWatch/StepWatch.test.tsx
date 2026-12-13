@@ -99,6 +99,39 @@ it("validates twice, preserves the draft and refuses a changed head before start
   expect(wireWrites().map((write) => write.path)).toEqual([path + "/review", path + "/review"]);
 });
 
+it.each(["changed", "assigned"])("keeps the draft and refuses dispatch when the watched step is %s", async (state) => {
+  const user = userEvent.setup();
+  const card = fixture();
+  render(<StepWatchCard watch={card} />);
+  await user.click(screen.getByRole("button", { name: "Review fix with Crew" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Start a crew" }));
+  const goal = dialog.getByLabelText("Goal");
+  await user.clear(goal);
+  await user.type(goal, "Verify totals");
+  if (state === "changed") {
+    vi.spyOn(stepWatchApi, "plan").mockResolvedValueOnce({ revision: 4, plan: null });
+  } else {
+    mock.reset("crew-step-watch-assigned");
+  }
+  const start = dialog.getByRole("button", { name: "Start crew" });
+  await user.click(start);
+  expect(await dialog.findByRole("alert")).toHaveTextContent(state === "changed" ? "rebind the step" : "active Crew task");
+  expect(goal).toHaveValue("Verify totals");
+  expect(start).toBeDisabled();
+  expect(wireWrites().map((write) => write.path)).toEqual([path + "/review", path + "/review"]);
+});
+
+it("closes the preview if a refresh replaces the binding on the same commit", async () => {
+  const user = userEvent.setup();
+  const card = fixture();
+  const { rerender } = render(<StepWatchCard watch={card} />);
+  await user.click(screen.getByRole("button", { name: "Review fix with Crew" }));
+  expect(await screen.findByRole("dialog", { name: "Start a crew" })).toBeVisible();
+  rerender(<StepWatchCard watch={{ ...card, step: { ...card.step!, revision: 4 } }} />);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(wireWrites().map((write) => write.path)).toEqual([path + "/review"]);
+});
+
 it("confirms a scoped fix without transferring raw check names into the brief", async () => {
   const user = userEvent.setup();
   const card = fixture();

@@ -22,6 +22,7 @@ mod crew_channel;
 #[cfg(debug_assertions)]
 mod crew_dev;
 mod crew_escapes;
+mod crew_futures;
 mod crew_lessons;
 mod crew_map;
 mod crew_oracle;

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
@@ -134,4 +135,63 @@ it("reaches the effort pill by Tab and opens its menu with Enter and with Space"
   expect(opened).toHaveBeenCalledTimes(1);
   await user.keyboard(" ");
   expect(opened).toHaveBeenCalledTimes(2);
+});
+
+it("keeps EffortTrigger and TraitsMenu in sync for config:reasoning_effort options without touching effort", async () => {
+  const user = userEvent.setup();
+  const onEffort = vi.fn();
+  const onOption = vi.fn();
+  const deepseekModel = {
+    options: [
+      {
+        id: "config:reasoning_effort",
+        label: "Reasoning effort",
+        values: [
+          { id: "low", label: "Low", default: false },
+          { id: "medium", label: "Medium", default: true },
+          { id: "high", label: "High", default: false },
+        ],
+      },
+    ],
+  } as unknown as ModelInfo;
+
+  function Harness() {
+    const [extras, setExtras] = useState<Record<string, string | undefined>>({});
+    const traits = useTraitsMenu({
+      model: deepseekModel,
+      effort: null,
+      extras,
+      access: null,
+      onEffort,
+      onOption: (option, value) => {
+        onOption(option, value);
+        setExtras((prev) => ({ ...prev, [option]: value }));
+      },
+      onAccess: () => {},
+    });
+    return (
+      <>
+        <EffortTrigger
+          model={deepseekModel}
+          effort={null}
+          extras={extras}
+          access={null}
+          onOpen={(element) => traits.openAt(element, false)}
+        />
+        {traits.menu}
+      </>
+    );
+  }
+
+  render(<Harness />);
+  const trigger = screen.getByRole("button", { name: "Effort: Medium" });
+  await user.click(trigger);
+  await user.click(screen.getByRole("menuitemradio", { name: "High" }));
+
+  expect(onEffort).not.toHaveBeenCalled();
+  expect(onOption).toHaveBeenCalledWith("config:reasoning_effort", "high");
+  expect(screen.getByRole("button", { name: "Effort: High" })).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: "Effort: High" }));
+  expect(screen.getByRole("menuitemradio", { name: "High" })).toHaveAttribute("aria-checked", "true");
 });

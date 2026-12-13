@@ -1,10 +1,12 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import type { AgUiEvent, WireThreadEvent } from "../../api/types";
 import * as origin from "../../api/origin";
 import { useThreadLogs } from "../../product/state/threadLogs";
 import { applyEvents, emptyLog } from "../../product/timeline/projection";
+import { installMockFetch } from "../../test-support";
+import { wireWrites } from "../../wire.test-support";
 import { SessionCheckpoint } from "./SessionCheckpoint";
 
 const event = (seq: number, payload: AgUiEvent = { type: "RAW", source: null, event: "Private value" }): WireThreadEvent => ({
@@ -70,4 +72,112 @@ it("keeps services and threads separate and reports denied storage", async () =>
   vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("Unavailable"); });
   await user.click(screen.getByRole("button", { name: "Set checkpoint" }));
   expect(screen.getByRole("alert")).toHaveTextContent("Couldn’t save a checkpoint");
+});
+
+const startCall = (seq: number, run = "r") => ({
+  ...event(seq, { type: "TOOL_CALL_START", toolCallId: "edit", toolCallName: "Edit" }), run_id: run,
+});
+const output = (seq: number, content: string, run = "r") => ({
+  ...event(seq, { type: "TOOL_CALL_RESULT", toolCallId: "edit", messageId: "result-" + seq, role: "tool", content }), run_id: run,
+});
+const failed = (seq: number, run = "r") => ({
+  ...event(seq, { type: "CUSTOM", name: "tool.outcome", value: { toolCallId: "edit", outcome: "failure" } }), run_id: run,
+});
+const runError = (seq: number, message: string) => event(seq, { type: "RUN_ERROR", message, code: null });
+const review = (name: string) => screen.getByRole("button", { name });
+const evidence = () => within(screen.getByRole("dialog", { name: "Activity evidence" }));
+
+async function mark(...events: WireThreadEvent[]) {
+  installMockFetch();
+  history(...events);
+  const user = userEvent.setup();
+  render(<SessionCheckpoint threadId="t" />);
+  await user.click(review("Set checkpoint"));
+  return user;
+}
+
+it("reviews the original start before the checkpoint, deduplicates failure reports and separates reused call IDs across runs", async () => {
+  const user = await mark(startCall(1), event(2));
+  const log = [startCall(1), event(2), output(3, "Invoice date occurs twice."),
+    event(4, { type: "CUSTOM", name: "tool.finished", value: { toolCallId: "edit", exitCode: 1 } }),
+    failed(5), startCall(6, "retry"), output(7, "Export was replaced.", "retry"), failed(8, "retry")];
+  history(...log, failed(8, "retry"));
+  expect(screen.getByText("Failed calls · 2")).toBeVisible();
+  expect(screen.getAllByRole("button", { name: /Review failed call/ })).toHaveLength(2);
+  await user.click(review("Review failed call · Event 1"));
+  const call = evidence().getByRole("region", { name: "Call evidence" });
+  expect(call).toHaveTextContent("Invoice date occurs twice.");
+  expect(call).not.toHaveTextContent("Export was replaced.");
+  expect(evidence().queryByRole("button", { name: /Inspect stored item|Draft follow-up/ })).toBeNull();
+  history(...log, runError(9, "Unrelated later error"));
+  expect(evidence().getByRole("region", { name: "Call evidence" })).toHaveTextContent("Invoice date occurs twice.");
+  await user.click(review("Back to Session"));
+  await user.click(review("Review failed call · Event 6"));
+  expect(evidence().getByRole("region", { name: "Call evidence" })).toHaveTextContent("Export was replaced.");
+  expect(evidence().queryByText("Invoice date occurs twice.")).toBeNull();
+  expect(wireWrites()).toEqual([]);
+});
+
+it("retains counts without linking missing, wrong-run or ambiguous starts and hides actions for partial histories", async () => {
+  await mark(event(1));
+  for (const events of [[failed(2)], [startCall(2, "other"), failed(3)], [startCall(2), startCall(3), failed(4)]]) {
+    history(event(1), ...events);
+    expect(screen.getByText("Failed calls · 1")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Review failed call/ })).toBeNull();
+  }
+  for (const events of [[startCall(3), failed(4)], [startCall(2), failed(3), { ...event(4), thread_id: "other" }],
+    [startCall(2), failed(3), event(4, { type: "CUSTOM", name: "thread.rewound", value: { through: 1 } })]]) {
+    history(event(1), ...events);
+    expect(screen.queryByRole("button", { name: /Review failed call/ })).toBeNull();
+  }
+});
+
+it("drops open evidence on a rewind and returns to the checkpoint when its button is gone", async () => {
+  const user = await mark(event(1));
+  const log = [event(1), startCall(2), output(3, "Prior output"), failed(4)];
+  history(...log);
+  await user.click(review("Review failed call · Event 2"));
+  expect(evidence().getByText("Prior output")).toBeVisible();
+  history(...log, event(5, { type: "CUSTOM", name: "thread.rewound", value: { through: 1 } }));
+  expect(evidence().getByText("This event is no longer available in the loaded history.")).toBeVisible();
+  expect(evidence().queryByText("Prior output")).toBeNull();
+  await user.click(review("Back to Session"));
+  expect(screen.getByRole("region", { name: "Since you left" })).toHaveFocus();
+  expect(wireWrites()).toEqual([]);
+});
+
+it("keeps run errors individually addressable beyond the first batch and refuses a different run at the same sequence", async () => {
+  const user = await mark(event(1));
+  const errors = Array.from({ length: 9 }, (_, index) => runError(index + 2, "Invoice error number " + index));
+  history(event(1), ...errors);
+  expect(screen.getAllByRole("button", { name: /Review run error/ })).toHaveLength(8);
+  await user.click(review("Show more failures"));
+  await user.click(review("Review run error · Event 10"));
+  expect(evidence().getByText("Invoice error number 8")).toBeVisible();
+  expect(evidence().queryByText("Invoice error number 7")).toBeNull();
+  history(event(1), ...errors.slice(0, 8), { ...runError(10, "Replacement run"), run_id: "replacement" });
+  expect(evidence().getByText("This event is no longer available in the loaded history.")).toBeVisible();
+  expect(evidence().queryByText(/Invoice error number 8|Replacement run/)).toBeNull();
+  expect(wireWrites()).toEqual([]);
+});
+
+it("keeps counts without guessing across a gap before the marker or a missing run identity", async () => {
+  await mark(startCall(1), event(3));
+  history(startCall(1), event(3), failed(4), { ...runError(5, "Unattributed error"), run_id: null });
+  expect(screen.getByText("Failed calls · 1")).toBeVisible();
+  expect(screen.getByText("Run errors · 1")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Review failed call|Review run error/ })).toBeNull();
+});
+
+it.each(["arguments", "result"])("rejects a replacement call with changed %s under the same event identity", async (change) => {
+  const user = await mark(event(1));
+  const args = (path: string) => event(3, { type: "TOOL_CALL_ARGS", toolCallId: "edit", delta: JSON.stringify({ path }) });
+  history(event(1), startCall(2), args("folder/invoices.csv"), output(4, "Prior output"), failed(5));
+  await user.click(review("Review failed call · Event 2"));
+  expect(evidence().getByText("Prior output")).toBeVisible();
+  history(event(1), startCall(2), args(change === "arguments" ? "other/invoices.csv" : "folder/invoices.csv"),
+    output(4, change === "result" ? "Replacement output" : "Prior output"), failed(5));
+  expect(evidence().getByRole("alert")).toHaveTextContent("This event is no longer available in the loaded history.");
+  expect(evidence().queryByText(/Prior output|Replacement output/)).toBeNull();
+  expect(wireWrites()).toEqual([]);
 });

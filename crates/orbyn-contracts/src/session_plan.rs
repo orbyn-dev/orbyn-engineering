@@ -78,6 +78,8 @@ pub struct SessionPlanAssignment {
     pub stale: bool,
     pub claimed_at: Option<String>,
     pub started_at: Option<String>,
+    // The bound worker explicitly acknowledged this revision. No progress or verification is implied.
+    pub accepted_at: Option<String>,
 }
 }
 

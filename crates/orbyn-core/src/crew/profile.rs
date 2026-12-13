@@ -23,6 +23,51 @@ use crate::error::{CoreError, Result};
 use crate::store::Store;
 use crate::util::unix_now;
 
+/// Configured goal roles, independent of the scheduler's live occupancy and leases.
+#[derive(Default)]
+pub(super) struct GoalRosterReadiness<'a> {
+    pub workers: usize,
+    pub writers: Vec<&'a CrewBotConfig>,
+    pub has_codex_tester: bool,
+    pub has_codex_reviewer: bool,
+}
+
+impl GoalRosterReadiness<'_> {
+    /// Parallel coding requires separate checkouts. A single writer can still work serially.
+    pub fn writer_capacity(&self, project_limit: u32, worktrees_enabled: bool) -> usize {
+        let isolated = self
+            .writers
+            .iter()
+            .filter(|bot| worktrees_enabled && bot.worktree_isolated)
+            .count();
+        let serial = usize::from(!self.writers.is_empty());
+        isolated.max(serial).min(project_limit as usize)
+    }
+}
+
+pub(super) fn goal_roster_readiness(profile: &ProjectCrewProfile) -> GoalRosterReadiness<'_> {
+    use super::channel_runner::{is_chief_bot, is_writer_bot_config};
+
+    let mut ready = GoalRosterReadiness::default();
+    for bot in profile
+        .roster
+        .iter()
+        .filter(|b| b.enabled && !is_chief_bot(b))
+    {
+        match bot.role {
+            CrewBotRole::Tester => ready.has_codex_tester |= bot.provider == "codex",
+            CrewBotRole::Reviewer => ready.has_codex_reviewer |= bot.provider == "codex",
+            _ => {
+                ready.workers += 1;
+                if is_writer_bot_config(bot) {
+                    ready.writers.push(bot);
+                }
+            }
+        }
+    }
+    ready
+}
+
 /// Returns true when `catalog` is a non-fallback, error-free model list reported directly by
 /// the engine (`source == "engine"`).
 pub(crate) fn is_authoritative_catalog(catalog: &EngineModels) -> bool {

@@ -71,6 +71,7 @@ pub(crate) fn new(plan: CrewGoalPlan, origin: Option<String>) -> Result<CrewGoal
         id: new_id(),
         plan,
         baseline_head: String::new(),
+        baseline_branch: None,
         checks: Vec::new(),
         origin,
         state: "active".into(),
@@ -216,6 +217,7 @@ pub(crate) fn claim(goal: &mut CrewGoal, claim: Claim<'_>) -> Result<()> {
         started_at: None,
         ended_at: None,
         evidence: None,
+        writer_head: None,
         superseded_at: None,
     });
     goal.updated_at = stamp;

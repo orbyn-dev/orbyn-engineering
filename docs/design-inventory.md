@@ -7,7 +7,7 @@ Dim, and for motion rows a timing check and a filmed reduced-motion fallback.
 
 ## Watch this step · Pass 612
 
-[Orbyn Designs](https://github.com/orbyn-dev/orbyn-designs) tracks these states in [Pass 612](https://github.com/orbyn-dev/orbyn-designs/tree/8c2e30bf54c43e464034e12681f3c55810cc611d) in `artifacts/engineer-designs.html` and `briefs/engineering-design-match`. The match kit uses each frame ID to open the matching app view in Light, Dark and Dim.
+[Orbyn Designs](https://github.com/orbyn-dev/orbyn-designs) tracks these states in [Pass 612](https://github.com/orbyn-dev/orbyn-designs/tree/41619814214ee05e7fbbc4eea42885133b1f9cda) in `artifacts/engineer-designs.html` and `briefs/engineering-design-match`. The match kit uses each frame ID to open the matching app view in Light, Dark and Dim.
 
 | Surface | Frame IDs |
 | --- | --- |
@@ -55,6 +55,35 @@ means no implementation was found. `unverified` means the code was not enough to
 Component paths are under `web/src` and some line numbers are approximate; each phase
 re-verifies its rows. Sources of truth and the token file are in
 [design.md](design.md#sources-of-truth).
+
+## Crew Futures · Planned · Pass 610
+
+The [Engineering gallery](https://github.com/orbyn-dev/orbyn-designs/blob/main/artifacts/engineer-designs.html)
+owns the visual reference. These additions are separate from the Phase 0 counts.
+Review results appear in the Team timeline. Open the other frames through
+**Team → Explore consequences** in a trusted local project. The design and
+implementation are under review.
+
+| Frame ID | App surface | Verification |
+| --- | --- | --- |
+| `crew-futures-review` | Team result, review warnings, decisions and original summary | Independent review state stays separate from turn completion |
+| `crew-futures-entry` | Team composer action and project opt-in | Hidden in Solo and remote sessions |
+| `crew-futures-setup` | Example, experiment and optional model | Storage, read behavior and policy |
+| `crew-futures-preview` | Frozen revision and replay controls | Stale input, cancellation and errors |
+| `crew-futures-paradox` | Two histories before and after the default changes | Keyboard toggle and choice |
+| `crew-futures-recorded` | Saved rule and second replay | Personal choice survives |
+| `crew-futures-history` | Project history, disabled state and recovery | Reopen after reload |
+| `crew-futures-skills` | Guidance and evidence limits | Selected, restricted and missing skills |
+| `crew-futures-rehearse` | Policy lock comparison | Restored choices for both candidates |
+| `crew-futures-combine` | Selected behaviors and combined result | All selected examples pass |
+| `crew-futures-conflict` | Incompatible choices and revision | Counterexample and focus return |
+| `crew-futures-stress` | Bounded offline restarts | First failure and independent repeats |
+| `crew-futures-narrow` | 390px decision and result | No page overflow in Light, Dark or Dim |
+
+Implementation lives in [crew/futures](../web/src/features/crew/futures/) with
+[real-service coverage](../web/e2e/real/crew-futures.spec.ts) and
+[interaction tests](../web/src/features/crew/futures/Futures.test.tsx).
+The real-service spec captures app screenshots separately from the design gallery.
 
 ## Screens (231)
 

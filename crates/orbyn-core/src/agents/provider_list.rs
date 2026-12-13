@@ -28,10 +28,20 @@ const BETA_DETAIL: &[&str] = &[
     "fx",
     "antigravity",
     "grok",
+    "deepseek",
 ];
 
 /// Known engines with a frame of their own. The other unverified ones are listed together.
-const OWN_ROW: &[&str] = &["antigravity", "cursor", "fx", "grok", "kiro", "muse", "pi"];
+const OWN_ROW: &[&str] = &[
+    "antigravity",
+    "cursor",
+    "deepseek",
+    "fx",
+    "grok",
+    "kiro",
+    "muse",
+    "pi",
+];
 
 /// An engine Orbyn has no driver for. Shown so the gap is visible.
 struct Planned {
@@ -133,6 +143,7 @@ fn note(status: &EngineStatus, facts: &ProviderFacts, labels: &[ProviderLabel]) 
     if OWN_ROW.contains(&family) {
         return Some(
             match family {
+                "deepseek" => "Starts over ACP via dsh. Preview.",
                 "fx" => "Starts over ACP. Supervised asks through its own ask mode; its Auto and Full access modes write without asking.",
                 "muse" => "Starts through the engine host. Only tried with a test agent.",
                 "pi" => {

@@ -1,4 +1,4 @@
-import { carryChecks, checkProblem, continuationSteps } from "../src/lib/planChecks.ts";
+import { carryChecks, checkProblem, clearStaleOpenNotes, continuationSteps } from "../src/lib/planChecks.ts";
 import { carryDependencies, ready, validDependencies } from "../src/lib/sessionPlanSteps.ts";
 import type { SessionPlanAssignment } from "../src/generated/SessionPlanAssignment.ts";
 import type { CrewTaskFromBrief } from "../src/generated/CrewTaskFromBrief.ts";
@@ -61,13 +61,14 @@ export function createSessionPlansMock() {
       const id = key(thread.project_id, thread.id);
       const rows = tasks.get(id) ?? [];
       if (rows.some((row) => row.active && row.plan_id === ref.plan_id && row.step_id === ref.step_id)) {
-        return { status: 409, body: { code: "conflict", message: "This step already has an active task." } };
+        return { status: 409, body: { code: "task_busy", message: "This plan step already has a Crew task. Stop it before reassigning." } };
       }
       const state = answer.card?.state ?? "briefed";
       const now = answer.card?.updated_at ?? null;
       rows.unshift({ task_id: answer.task_id, plan_id: ref.plan_id, revision: ref.revision, step_id: ref.step_id,
         task_state: state, stale: false, active: !["passed", "stopped", "cancelled"].includes(state),
-        claimed_at: state === "running" || state === "routed" ? now : null, started_at: state === "running" ? now : null });
+        claimed_at: state === "running" || state === "routed" ? now : null, started_at: state === "running" ? now : null,
+        accepted_at: null });
       tasks.set(id, rows);
       return null;
     },
@@ -137,6 +138,7 @@ export function createSessionPlansMock() {
         const previous = current.plan?.steps ?? [];
         plan.steps = carryChecks(previous, carryDependencies(previous, plan.steps));
         if (!validDependencies(plan.steps) || checkProblem(plan.steps, previous)) return invalid;
+        plan.steps = clearStaleOpenNotes(previous, plan.steps);
         if (!plan.id) plan.id = `plan-${thread}-${current.revision + 1}`;
       }
       const next = { revision: current.revision + 1, plan };

@@ -46,6 +46,7 @@ it.each([
   const rows = within(await screen.findByRole("region", { name: "Crew handoffs" }));
   expect(rows.getByText(message, { exact: false })).toBeVisible();
   expect(rows.getByText(/doesn’t confirm worker acceptance/)).toBeVisible();
+  expect(rows.getByText("Worker acceptance unconfirmed")).toBeVisible();
   expect(screen.getByText("0 of 2 complete")).toBeVisible();
   const picker = within(screen.getByLabelText("Open step for Crew"));
   expect(Boolean(picker.queryByText("Verify exports"))).toBe(state === "passed");

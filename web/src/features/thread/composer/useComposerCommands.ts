@@ -2,7 +2,7 @@ import type { RefObject } from "react";
 import type { ModelInfo, QueuedMessage, Thread } from "../../../api/types";
 import { toFailure } from "../../../lib/useAsync";
 import { useCommand as useSharedCommand } from "../../../product/shell/shortcuts";
-import { effortOption, effortValue } from "../../../product/state/modelStore";
+import { effortOption, effortSelectedValue } from "../../../product/state/modelStore";
 import { navigate } from "../../../product/state/route";
 import { steerWithMark } from "../../../product/state/steerMarks";
 import { isCrewWakePrompt } from "../../../product/timeline/botResult";
@@ -26,6 +26,7 @@ export function useComposerCommands({
   reloadQueue,
   setDraft,
   setEffort,
+  onOption,
   setError,
 }: {
   side: boolean;
@@ -42,6 +43,7 @@ export function useComposerCommands({
   reloadQueue(): void;
   setDraft(threadId: string, text: string): void;
   setEffort(value: string): Promise<void>;
+  onOption(option: string, value: string): void;
   setError(message: string | null): void;
 }) {
   const useOwnCommand = (command: string, handler: () => boolean | void) =>
@@ -87,11 +89,16 @@ export function useComposerCommands({
   });
 
   const stepEffort = (step: 1 | -1) => {
-    const values = effortOption(model)?.values ?? [];
-    if (values.length === 0 || busy) return false;
-    const at = values.findIndex((value) => value.id === effortValue(model, thread.effort ?? null)?.id);
+    const option = effortOption(model);
+    const values = option?.values ?? [];
+    if (!option || values.length === 0 || busy) return false;
+    const current = effortSelectedValue(model, thread.effort ?? null, thread.options);
+    const at = values.findIndex((value) => value.id === current?.id);
     const next = values[(Math.max(at, 0) + step + values.length) % values.length];
-    if (next) void setEffort(next.id);
+    if (next) {
+      if (option.id === "effort") void setEffort(next.id);
+      else onOption(option.id, next.id);
+    }
     return true;
   };
   useOwnCommand("composer.increaseEffort", () => stepEffort(1));

@@ -54,15 +54,21 @@ function changed() {
   return new ApiFailure("watch_changed", "Checks or the plan changed. Review the latest watch before starting Crew.", 409);
 }
 
+const assigned = "This step already has an active Crew task. Open the session to view it.";
+const rebind = "The plan changed. Close this preview and rebind the step.";
+
+function sameTarget(latest: StepWatch, watch: StepWatch) {
+  return latest.id === watch.id && latest.head === watch.head && latest.project_id === watch.project_id &&
+    latest.repo_id === watch.repo_id && latest.number === watch.number && latest.thread_id === watch.thread_id &&
+    latest.step?.plan_id === watch.step?.plan_id && latest.step?.revision === watch.step?.revision &&
+    latest.step?.step_id === watch.step?.step_id && latest.step?.source_thread_id === watch.step?.source_thread_id;
+}
+
 /** Check the evidence both when opening the preview and when the person acts on it. */
 async function verify(watch: StepWatch) {
   if (!watch.head || !/^[a-f0-9]{40,64}$/i.test(watch.head)) throw changed();
   const latest = await stepWatchApi.review(watch, { id: watch.id, head: watch.head });
-  if (latest.id !== watch.id || latest.head !== watch.head || latest.project_id !== watch.project_id ||
-    latest.repo_id !== watch.repo_id || latest.number !== watch.number || latest.thread_id !== watch.thread_id ||
-    latest.step?.plan_id !== watch.step?.plan_id || latest.step?.revision !== watch.step?.revision ||
-    latest.step?.step_id !== watch.step?.step_id || latest.step?.source_thread_id !== watch.step?.source_thread_id ||
-    !latest.active || latest.status !== "failing" || latest.coverage !== "current") throw changed();
+  if (!sameTarget(latest, watch) || !latest.active || latest.status !== "failing" || latest.coverage !== "current") throw changed();
 }
 
 async function reviewPlan(watch: StepWatch) {
@@ -73,13 +79,15 @@ async function reviewPlan(watch: StepWatch) {
   const plan = state.plan;
   const step = plan?.steps.find((item) => item.id === ref.step_id);
   if (ref.source_thread_id !== watch.thread_id || state.revision !== ref.revision || plan?.id !== ref.plan_id ||
-    !step || step.completed) throw changed();
+    !step || step.completed) {
+    throw new ApiFailure("session_plan_conflict", "The plan changed. Rebind the step before starting Crew.", 409);
+  }
   if (!ready(plan.steps, step)) {
     throw new ApiFailure("step_blocked", `${dependencyLabel(plan.steps, step)}. ${blockedHelp}`, 409);
   }
   const assignments = await readAssignments(watch.thread_id);
   if (assignments.some((row) => row.active && row.plan_id === ref.plan_id && row.step_id === ref.step_id)) {
-    throw new ApiFailure("step_assigned", "This step already has an active Crew task. Open the session to view it.", 409);
+    throw new ApiFailure("task_busy", assigned, 409);
   }
   return { title: step.title, acceptance: step.acceptance, constraints: plan.constraints };
 }
@@ -149,12 +157,18 @@ export function StepWatchCard({ watch, inThread = false }: { watch: StepWatch; i
         </>}
         {!inThread && <a href={routeHref({ name: "thread", id: watch.thread_id })}>Open session</a>}
       </div>}
-    {preview && canReview && !remote && watch.active && preview.watch.id === watch.id && preview.watch.head === watch.head &&
-      preview.watch.head && project && <StartCrewDialog project={project} onClose={() => setPreview(null)}
+    {preview && canReview && !remote && watch.active && sameTarget(preview.watch, watch) &&
+      preview.watch.head && project && <StartCrewDialog project={project} onClose={() => {
+        setPreview(null);
+        refreshStepWatches();
+        refreshNeedsYou();
+      }}
       review={{ number: preview.watch.number, head: preview.watch.head, verify: async () => { await reviewPlan(preview.watch); } }}
       handoff={preview.watch.step && preview.plan ? {
         reference: preview.watch.step, ...preview.plan,
-        conflict: <p role="alert">The plan changed. Close this preview and rebind the step.</p>,
+        // A watch is pinned to its accepted revision. Only Rebind step can replace it.
+        reviewed: false,
+        conflict: (busy) => <p role="alert">{busy ? assigned : rebind}</p>,
         onCreated: ({ taskId, state }) => toast(state === "failed" ? "Crew task could not start." :
           state === "running" ? "Crew started." : "Task assigned to Crew.", state === "failed" ? "failed" : "done",
           { label: "Open on the board", run: () => navigate({ name: "crew", tab: "activity", task: taskId, repo: project.id }) }),

@@ -49,6 +49,7 @@ test("Session keeps an unconfirmed Crew handoff through reload and detachment", 
   const handoffs = session.getByRole("region", { name: "Crew handoffs" });
   await expect(handoffs).toContainText("No dispatch claim reported");
   await expect(handoffs).toContainText("doesn’t confirm worker acceptance");
+  await expect(handoffs).toContainText("Worker acceptance unconfirmed");
   await expect(handoffs.getByRole("link", { name: "View Crew task task-mock-1" })).toHaveAttribute("href", board);
   await expect(session).toContainText("0 of 1 complete");
   await expect(session.getByRole("button", { name: "Hand off to Crew" })).toHaveCount(0);
@@ -69,4 +70,47 @@ test("Session keeps an unconfirmed Crew handoff through reload and detachment", 
   await page.keyboard.press("Escape");
   await expect(message).toHaveValue(draft);
   expect(starts).toHaveLength(1);
+});
+
+test("refresh shows a worker’s explicit acceptance without completing or reissuing the step", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 820 });
+  await page.goto("/__mock/scenario/crew?to=/%23/threads/t-done");
+  const path = "/api/threads/t-done/session-plan";
+  const step = { id: "header", title: "Check the CSV header", completed: false };
+  const seed = await page.request.post(path, { data: { expected_revision: 0, plan: {
+    id: "", title: "Invoice export", markdown: "", constraints: "", steps: [step],
+  } } });
+  expect(seed.status()).toBe(200);
+  const { plan } = await seed.json();
+  const writes: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (request.method() === "POST" && (url.pathname === "/api/crew/tasks" || url.pathname === path)) writes.push(url.pathname);
+  });
+  let accepted: string | null = null;
+  await page.route("**" + path + "/assignments", async (route) => {
+    await route.fulfill({ json: [{
+      task_id: "task-header", plan_id: plan.id, step_id: step.id, revision: 1, task_state: "running",
+      active: true, stale: false, claimed_at: "2026-12-13T03:04:00Z", started_at: "2026-12-13T03:04:02Z", accepted_at: accepted,
+    }] });
+  });
+  await page.getByRole("button", { name: "Thread menu", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Session", exact: true }).click();
+  const session = page.getByRole("dialog", { name: "Session plan", exact: true });
+  const handoffs = session.getByRole("region", { name: "Crew handoffs" });
+  const stepDetails = session.getByLabel("Step details for Check the CSV header", { exact: true });
+  await stepDetails.press("Space");
+  await expect(handoffs).toContainText("Engine start reported");
+  await expect(handoffs).toContainText("Worker acceptance unconfirmed");
+  accepted = "2026-12-13T03:04:05Z";
+  await handoffs.getByRole("button", { name: "Refresh handoffs" }).click();
+  for (const area of [handoffs, stepDetails.locator("..")]) {
+    await expect(area.getByText(/Worker accepted revision 1/)).toBeVisible();
+    await expect(area.locator("time")).toHaveAttribute("datetime", accepted);
+    await expect(area).not.toContainText("Worker acceptance unconfirmed");
+  }
+  await expect(session).toContainText("0 of 1 complete");
+  await expect(session.getByRole("button", { name: "Hand off to Crew" })).toHaveCount(0);
+  expect(await session.locator(".dialog-body").evaluate((body) => body.scrollWidth - body.clientWidth)).toBeLessThanOrEqual(1);
+  expect(writes).toEqual([]);
 });

@@ -73,6 +73,25 @@ export function checkLimitProblem(steps: Step[]): string | null {
 export const missingEvidence = "Add an evidence note before marking this step complete.";
 export const staleEvidence = "Requirements changed. Reopen this step or add a fresh evidence note before saving.";
 
+export const clearingEvidence = "Saving this step open clears the previous evidence note. It stays in revision history.";
+
+function reusesNote(step: Step, prior?: Step) {
+  const note = step.evidence?.trim();
+  return !!note && note === prior?.evidence?.trim();
+}
+
+/** Only the new revision loses the stale note. Keep the previous snapshot intact. */
+export function clearStaleOpenNotes(previous: Step[], steps: Step[]) {
+  const saved = new Map(previous.map((step) => [step.id, step]));
+  const changed = changedRequirements(previous, steps);
+  return steps.map((step) => {
+    if (step.completed || !changed.has(step.id) || !reusesNote(step, saved.get(step.id))) return step;
+    const next = { ...step };
+    delete next.evidence;
+    return next;
+  });
+}
+
 export function checkWarnings(steps: Step[], previous: Step[] = []) {
   const saved = new Map(previous.map((step) => [step.id, step]));
   const changed = changedRequirements(previous, steps);
@@ -80,7 +99,9 @@ export function checkWarnings(steps: Step[], previous: Step[] = []) {
   for (const step of steps) {
     const prior = saved.get(step.id);
     const note = step.evidence?.trim();
-    if (prior?.completed && changed.has(step.id) && (!note || note === prior.evidence?.trim())) {
+    if (changed.has(step.id) && reusesNote(step, prior)) {
+      warnings.set(step.id, step.completed ? staleEvidence : clearingEvidence);
+    } else if (prior?.completed && changed.has(step.id) && !note) {
       warnings.set(step.id, staleEvidence);
     } else if (step.acceptance?.trim() && !note) warnings.set(step.id, missingEvidence);
   }

@@ -12,4 +12,4 @@ active: boolean,
 /**
  * The source has advanced, detached or attached another plan.
  */
-stale: boolean, claimed_at: string | null, started_at: string | null, };
+stale: boolean, claimed_at: string | null, started_at: string | null, accepted_at: string | null, };

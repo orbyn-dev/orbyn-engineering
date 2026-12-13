@@ -122,6 +122,18 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/crew/projects/{id}/pinned-ref/reset"),
     ("POST", "/api/crew/projects/{id}/worker-provider/set"),
     ("PUT", "/api/crew/settings"),
+    ("PUT", "/api/crew/projects/{id}/futures"),
+    ("POST", "/api/crew/projects/{id}/futures/preview"),
+    ("POST", "/api/crew/projects/{id}/futures/{experiment}/start"),
+    (
+        "POST",
+        "/api/crew/projects/{id}/futures/{experiment}/decide",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/futures/{experiment}/cancel",
+    ),
+    ("DELETE", "/api/crew/projects/{id}/futures/{experiment}"),
     ("PUT", "/api/crew/projects/{id}/profile"),
     ("DELETE", "/api/crew/projects/{id}/profile"),
     ("POST", "/api/crew/projects/{id}/profile/probe"),
@@ -818,6 +830,36 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "PUT",
         "/api/crew/settings",
         "Crew write behind local_only: the person updates global Crew defaults and default bot roster",
+    ),
+    (
+        "PUT",
+        "/api/crew/projects/{id}/futures",
+        "Crew Futures: person key, local only, Preview, change the project opt-in and cancel active experiments on disable",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/futures/preview",
+        "Crew Futures: person key, local only, Preview, freeze a bounded experiment in a trusted project",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/futures/{experiment}/start",
+        "Crew Futures: person key, local only, Preview, start only the matching frozen input",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/futures/{experiment}/decide",
+        "Crew Futures: person key, local only, Preview, record an owner choice against the current input digest",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/futures/{experiment}/cancel",
+        "Crew Futures: person key, local only, Preview, cancel one experiment belonging to this project",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/futures/{experiment}",
+        "Crew Futures: person key, local only, Preview, delete a stopped experiment belonging to this project",
     ),
     (
         "PUT",

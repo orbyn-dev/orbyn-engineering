@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { SessionPlanStep } from "../../generated/SessionPlanStep";
-import { checkLimitProblem, checkProblem, checkWarnings, staleEvidence } from "../../lib/planChecks";
+import { checkLimitProblem, checkProblem, checkWarnings, clearingEvidence, staleEvidence } from "../../lib/planChecks";
 import { blockedHelp, dependents, ready, validDependencies } from "../../lib/sessionPlanSteps";
 import { PlanPrerequisites } from "./PlanPrerequisites";
 import { Plus, X } from "lucide-react";
@@ -86,7 +86,9 @@ export function SessionPlanFields({ plan, previous, onChange }: {
       {!!referenced.length && <p className="sp-note">Remove this prerequisite from {referenced.map((s) => s.title || "Untitled step").join(", ")} before deleting this step.</p>}
       <StepChecks step={step} number={i + 1} change={(fields) => patch(step.id, fields)} />
       {warning && <p className={step.completed ? "field-error" : "sp-note"} role="status">
-        Step {i + 1} · {warning === staleEvidence && !step.completed ? "Save this step as open or add a fresh evidence note before marking it complete again." : warning}
+        Step {i + 1} · {warning === clearingEvidence ? <>
+          <span>{clearingEvidence}</span> Add a fresh note to mark this step complete now.
+        </> : warning === staleEvidence && !step.completed ? "Save this step as open or add a fresh evidence note before marking it complete again." : warning}
       </p>}
       {plan.steps.length > 1 && <PlanPrerequisites steps={plan.steps} index={i} onChange={(depends_on) => patch(step.id, { depends_on })} />}
     </div>;

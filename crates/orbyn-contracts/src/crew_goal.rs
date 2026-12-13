@@ -32,6 +32,10 @@ pub struct CrewGoal {
     pub plan: CrewGoalPlan,
     #[serde(default)]
     pub baseline_head: String,
+    // Pinned at admission. Older goals without a pin cannot auto-integrate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub baseline_branch: Option<String>,
     #[serde(default)]
     pub checks: Vec<String>,
     /// Sanitized forge selector and default branch pinned before work. Absent for a local patch.
@@ -87,5 +91,9 @@ pub struct CrewGoalAttempt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub superseded_at: Option<String>,
+    // Commit observed by the service for a scoped writer. Never inferred from its report.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub writer_head: Option<String>,
 }
 }

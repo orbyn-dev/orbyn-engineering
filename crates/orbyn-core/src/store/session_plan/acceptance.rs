@@ -85,14 +85,18 @@ pub(super) fn revise(old: &SessionPlan, next: &mut SessionPlan) -> Result<()> {
         .map(|step| step.id.clone())
         .collect();
     let affected = affected(next, changed);
-    for step in &next.steps {
-        if step.completed
-            && affected.contains(&step.id)
-            && let Some(previous) = prior.get(&step.id)
-            && previous.completed
-            && (text(&step.evidence).is_empty() || text(&step.evidence) == text(&previous.evidence))
-        {
-            return Err(CoreError::Invalid("A completed step or its prerequisites changed. Reopen affected steps or add fresh evidence notes.".into()));
+    for step in &mut next.steps {
+        let Some(previous) = prior.get(&step.id).filter(|_| affected.contains(&step.id)) else {
+            continue;
+        };
+        let note = text(&step.evidence);
+        let stale = !note.is_empty() && note == text(&previous.evidence);
+        if step.completed && (stale || (previous.completed && note.is_empty())) {
+            return Err(CoreError::Invalid("A step or its prerequisites changed. Reopen affected steps or add fresh evidence notes.".into()));
+        }
+        if stale {
+            // A later check must not silently reuse evidence from an older requirement.
+            step.evidence = None;
         }
     }
     Ok(())
@@ -237,6 +241,71 @@ mod tests {
         let mut criteria = old.clone();
         criteria.steps[2].acceptance = Some("Check header too".into());
         assert!(revise(&old, &mut criteria).is_err());
+    }
+
+    #[test]
+    fn reopening_changed_work_clears_stale_notes_before_the_next_save() {
+        let f = fixture();
+        let save = |expected_revision, plan| {
+            f.store.update_session_plan(
+                &f.thread,
+                &UpdateSessionPlan {
+                    expected_revision,
+                    plan: Some(plan),
+                },
+            )
+        };
+        let mut plan = draft();
+        plan.steps[0].evidence = Some("Earlier downstream note".into());
+        plan.steps[3].evidence = Some("Still relevant".into());
+        let mut changed = save(0, plan).unwrap().plan.unwrap();
+        changed.steps[2].acceptance = Some("Check every row twice".into());
+        changed.steps[2].evidence = None; // Omission would normally retain the old note.
+        changed.steps[0].evidence = Some(" Earlier downstream note ".into());
+        changed.steps[1].evidence = Some("Fresh note".into());
+        for step in &mut changed.steps[..3] {
+            step.completed = false;
+        }
+        let mut reopened = save(1, changed).unwrap().plan.unwrap();
+        assert!(reopened.steps[2].evidence.is_none());
+        assert!(reopened.steps[0].evidence.is_none());
+        assert_eq!(reopened.steps[1].evidence.as_deref(), Some("Fresh note"));
+        assert_eq!(
+            reopened.steps[3].evidence.as_deref(),
+            Some("Still relevant")
+        );
+        reopened.steps[2].completed = true;
+        assert!(matches!(
+            save(2, reopened.clone()),
+            Err(CoreError::Invalid(_))
+        ));
+        let history = f.store.session_plan_history(&f.thread).unwrap();
+        assert_eq!(history.len(), 2);
+        assert_eq!(
+            history[1].plan.as_ref().unwrap().steps[2]
+                .evidence
+                .as_deref(),
+            Some("PRIVATE-NOTE")
+        );
+        reopened.steps[2].evidence = Some("Checked every row twice".into());
+        assert!(save(2, reopened).is_ok());
+    }
+
+    #[test]
+    fn open_steps_cannot_reuse_old_notes_when_completing_changed_work() {
+        let mut old = draft();
+        old.steps[0].completed = false;
+        old.steps[0].evidence = Some("Prior note".into());
+        let mut changed = old.clone();
+        changed.steps[0].completed = true;
+        changed.steps[0].title = "Review revised output".into();
+        changed.steps[0].evidence = Some(" Prior note ".into());
+        assert!(revise(&old, &mut changed).is_err());
+        changed.steps[0].evidence = Some("Reviewed revised output".into());
+        assert!(revise(&old, &mut changed).is_ok());
+        old.steps[0].evidence = None;
+        changed.steps[0].evidence = None;
+        assert!(revise(&old, &mut changed).is_ok());
     }
 
     #[test]

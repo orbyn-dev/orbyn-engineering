@@ -61,6 +61,7 @@ mod crew_finding_dismissals;
 mod crew_flow;
 #[cfg(test)]
 mod crew_formats_tests;
+mod crew_futures;
 mod crew_goal;
 mod crew_goal_candidate;
 mod crew_guard;
@@ -346,6 +347,14 @@ impl Store {
         write.execute(
             "UPDATE task_runs SET status = 'interrupted' WHERE status = 'starting'",
             [],
+        )?;
+        // Synthetic Futures trials own no external processes. Never resume or pass a lost run.
+        write.execute(
+            "UPDATE crew_futures_experiments
+             SET record = json_set(record, '$.status', 'inconclusive', '$.updatedAt', ?1,
+                 '$.report', json_object('outcome','inconclusive','reason','Service restarted during replay.'))
+             WHERE json_extract(record, '$.status') = 'running'",
+            [now()],
         )?;
         let read = connect(path)?;
         Ok(Self {

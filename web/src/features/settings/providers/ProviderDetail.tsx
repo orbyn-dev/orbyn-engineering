@@ -6,6 +6,7 @@ import { authLabels } from "../../../product/runs/stateLabels";
 import { toFailure } from "../../../lib/useAsync";
 import { navigate } from "../../../product/state/route";
 import { useWorkspace } from "../../../product/state/workspace";
+import { isPreviewProvider } from "../../../product/ui/ProviderLogo";
 import { Button, CopyCommand } from "../../../ui/controls";
 import { ConfirmDialog } from "../../../ui/Dialog";
 import { useCrewFlag } from "../../crew";
@@ -22,6 +23,7 @@ import { EngineHostBanner, EngineHostCard } from "../engineHost/HostCard";
 import { ClaudePathBanner, ClaudePathSettings } from "./ClaudePath";
 import { KeyStorageRow } from "../engineHost/KeyStorage";
 import { EngineGapCard } from "../engineHost/NeedsAttention";
+import "./providersUnified.css";
 
 /** True when an OpenCode version string reports a major version below the 2.0.0 minimum. */
 function isOpenCodeOneX(version: string | null): boolean {
@@ -47,6 +49,8 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
   const family = engine.instance_of ?? engine.id;
   const opencode = family === "opencode";
   const claudePath = engine.id === "claude";
+  const preview = isPreviewProvider(engine);
+  const zeroKey = family === "deepseek";
   // Crew tiers, and the page that holds them, exist only while the service says Crew is on: the
   // tier read answers 404 otherwise, so the row is left out rather than linking to a page this device lacks.
   const crewOn = useCrewFlag();
@@ -64,11 +68,15 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
   // The service's own sentence for a failed or signed-out start already says what happened: it is shown alone, not after the path.
   const issue = engine.start_issue?.message ? engine.start_issue.message.slice(0, 300) : null;
   const signIn = engine.sign_in_command && (engine.auth === "logged_out" || engine.tier === "acp");
+  const deepseekInstallHint = !engine.installed && zeroKey
+    ? (engine.install_command ?? install.installCommand ?? "npm i -g @deepseek-ai/dsh")
+    : null;
   return (
     <>
       <div className="set-back">
         <Button small tone="quiet" icon={<ChevronLeft size={13} aria-hidden />} onClick={onBack}>Providers</Button>
         <h2 className="set-back-title">{engine.name}</h2>
+        {preview ? <span className="prov-preview-pill">Preview</span> : null}
         {instance && !opencode ? <Button small className="set-back-end" onClick={onEdit}>Edit</Button> : null}
       </div>
       {issue || engine.problem ? <SettingsBanner tone="err" actions={<Button small busy={checking} onClick={() => void recheck()}>Check again</Button>}>
@@ -77,6 +85,11 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
       {claudePath ? <ClaudePathBanner /> : <EngineHostBanner engineId={family} />}
       {failure ? <p className="field-error" role="alert">{failure}</p> : null}
       {!engine.installed ? <VendorInstall engine={engine} view={install} checking={checking} onCheck={() => void recheck()} /> : null}
+      {deepseekInstallHint ? (
+        <SettingRow title="Install command" description="Install DeepSeek Harness (dsh) globally, then check again.">
+          <CopyCommand command={deepseekInstallHint} label="Copy install command" />
+        </SettingRow>
+      ) : null}
       <InstallBanner engine={engine} view={install} />
       {failed && install.shown ? <InstallLog command={install.shown.command ?? null} lines={install.shown.output} failed /> : null}
       {opencode && engine.compatibility ? <SettingsBanner icon={<Info size={16} aria-hidden />}>{engine.compatibility.message}</SettingsBanner> : null}
@@ -105,7 +118,18 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
           {signIn && engine.sign_in_command ? <CopyCommand command={engine.sign_in_command} label="Copy sign-in command" /> : null}
           {engine.auth === "logged_out" ? <Button small busy={checking} onClick={() => void recheck()}>Check again</Button> : null}
         </SettingRow>
-        <KeyStorageRow engineId={engine.id} />
+        {zeroKey ? (
+          <SettingRow
+            title="Credentials"
+            description={
+              <span className="prov-zero-key-note">
+                Dynamic <code>DSH_PERMISSION_MODE</code> per run · zero keys stored in Orbyn
+              </span>
+            }
+          />
+        ) : (
+          <KeyStorageRow engineId={engine.id} />
+        )}
         <SettingRow title="Location"><code className="set-path" title={engine.path ?? undefined}>{engine.path ?? "Not found"}</code></SettingRow>
         {claudePath ? <ClaudePathSettings /> : null}
       </SettingGroup>

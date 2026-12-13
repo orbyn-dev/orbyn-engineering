@@ -563,3 +563,6 @@ async fn stop_bot_cancels_only_target_bot_and_stop_all_clears_channel_with_perso
     let parent_run_after_all = served.core.store.run(&parent_run.id).unwrap();
     assert!(!parent_run_after_all.state.is_terminal());
 }
+
+#[path = "crew_futures_tests.rs"]
+mod futures;

@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { SessionPlanState } from "../../generated/SessionPlanState";
 import type { SessionPlanStep } from "../../generated/SessionPlanStep";
-import { carryChecks, changedRequirements, checkLimitProblem, checkProblem, continuationSteps } from "../../lib/planChecks";
+import { carryChecks, changedRequirements, checkLimitProblem, checkProblem, clearStaleOpenNotes, continuationSteps } from "../../lib/planChecks";
 import { installMockFetch } from "../../test-support";
 import { SessionPlanDialog } from "./SessionPlanDialog";
 
@@ -38,7 +38,7 @@ it("requires a nonblank note for a checked requirement and keeps notes private i
   await screen.findByText("Revision 2 saved");
   expect(current().plan?.steps[0]).toMatchObject({ completed: true, acceptance: "CSV opens" });
   expect(screen.getByText("Reviewed locally")).not.toBeVisible();
-  await user.click(screen.getByText("Check and evidence"));
+  await user.click(screen.getByLabelText("Step details for Inspect CSV"));
   expect(screen.getByText("Reviewed locally")).toBeVisible();
   expect(screen.getByText(/doesn’t prove verification/)).toBeVisible();
 });
@@ -87,4 +87,41 @@ it("preserves omitted fields, invalidates transitive requirements and reopens li
   expect(linked.every((step) => !step.completed && !step.evidence)).toBe(true);
   expect(linked[0]?.acceptance).toBe("CSV opens");
   expect(checked.evidence).toBe("Reviewed locally");
+});
+
+it("blocks reuse of a previously open note and warns before clearing it on save", async () => {
+  const user = await revise([{ ...checked, completed: false }]);
+  await user.type(screen.getByLabelText("Step 1"), " again");
+  await user.type(screen.getByLabelText("Evidence note"), " ");
+  expect(screen.getByLabelText("Complete step 1")).toBeDisabled();
+  expect(screen.getByText("Saving this step open clears the previous evidence note. It stays in revision history.")).toBeVisible();
+  const saved = current().plan!;
+  const stale = { ...saved, steps: [{ ...checked, title: "Inspect CSV again" }] };
+  expect(mock.handle("POST", path, { expected_revision: 1, plan: stale }).status).toBe(400);
+  await user.click(button("Save revision"));
+  await screen.findByText("Revision 2 saved");
+  expect(current().plan?.steps[0]).not.toHaveProperty("evidence");
+  const history = mock.handle("GET", path + "/history").body as SessionPlanState[];
+  expect(history[1]?.plan?.steps[0]?.evidence).toBe("Reviewed locally");
+  await user.click(button("Revise plan"));
+  expect(screen.getByLabelText("Complete step 1")).toBeDisabled();
+  await user.click(button("Check and evidence for step 1"));
+  await user.type(screen.getByLabelText("Evidence note"), "Second review");
+  expect(screen.getByLabelText("Complete step 1")).toBeEnabled();
+});
+
+it("clears stale dependent notes but preserves fresh notes, explicit clears and plain completion", () => {
+  const second = { id: "second", title: "Review", completed: true, depends_on: [checked.id] };
+  const last = { id: "last", title: "Report", completed: false, depends_on: [second.id], evidence: "Old report" };
+  const previous = [checked, second, last];
+  const changed = [{ ...checked, acceptance: "Inspect headers", evidence: "New check" },
+    { ...second, evidence: "New review" }, last];
+  expect(checkProblem([...changed.slice(0, 2), { ...last, completed: true }], previous)).toMatch(/fresh evidence/);
+  const saved = clearStaleOpenNotes(previous, changed);
+  expect(saved[2]).not.toHaveProperty("evidence");
+  expect(saved[1]?.evidence).toBe("New review");
+  for (const evidence of ["", "New report"]) {
+    expect(clearStaleOpenNotes(previous, [...changed.slice(0, 2), { ...last, evidence }])[2]?.evidence).toBe(evidence);
+  }
+  expect(checkProblem([{ ...first, title: "New task", completed: true }], [first])).toBeNull();
 });

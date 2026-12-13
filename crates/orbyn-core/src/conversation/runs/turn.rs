@@ -926,6 +926,9 @@ impl RunManager {
                     self.mask_for_engine(&thread.project_id, &crate::crew::redact(raw))?,
                 );
             }
+            if mcp_url.is_some() {
+                context.push_str("\nIf you accept the assigned plan step, call crew_accept_step with no arguments before working on it. Do not acknowledge a step you cannot accept. This acknowledgment grants no permissions, changes no progress and does not replace crew_report.\n");
+            }
             let quoted = data
                 .to_string()
                 .replace('<', r"\u003c")

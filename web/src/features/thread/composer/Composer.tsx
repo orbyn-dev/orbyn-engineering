@@ -62,7 +62,7 @@ import { localCommand, promptHistory, type RecallPosition } from "./composerInpu
 import { accessViewOf, neverAsks, offeredModes, shownAccess, useTraitsMenu } from "./ComposerTraits";
 import { QuestionCard } from "../QuestionCard";
 import { SubagentChips } from "../SubagentBar";
-import { effortOption, effortValue, resolveModel, useEngineModels } from "../../../product/state/modelStore";
+import { effortOption, effortSelectedValue, resolveModel, useEngineModels } from "../../../product/state/modelStore";
 import { QueuedMessages } from "../QueuedMessages";
 import { openSideChat } from "../sideChat";
 import { triggerAt } from "../../../product/composer/skillMention";
@@ -401,8 +401,14 @@ export function Composer({
   const installed = useMemo(() => (allEngines ?? []).filter((entry) => entry.installed), [allEngines]);
   const models = useEngineModels(thread.engine);
   const model = resolveModel(models, thread.model);
-  const effortLevel = effortValue(model, thread.effort ?? null);
+  const effortLevel = effortSelectedValue(model, thread.effort ?? null, thread.options);
   const effortShown = effortOption(model) !== null;
+  const setOption = (option: string, value: string) => {
+    setError(null);
+    api.patchThread(thread.id, { options: { [option]: value } }).then(putThread, (failure: unknown) => {
+      setError(`Couldn't change that. ${toFailure(failure).message}`);
+    });
+  };
   const traits = useTraitsMenu({
     model,
     effort: thread.effort ?? null,
@@ -410,12 +416,7 @@ export function Composer({
     access: unmanaged || accessView.locked ? null : access,
     modes: offeredModes(engine),
     onEffort: (value) => void setEffort(value),
-    onOption: (option, value) => {
-      setError(null);
-      api.patchThread(thread.id, { options: { [option]: value } }).then(putThread, (failure: unknown) => {
-        setError(`Couldn't change that. ${toFailure(failure).message}`);
-      });
-    },
+    onOption: setOption,
     onAccess: (mode) => void setAccess(mode),
   });
   useComposerCommands({
@@ -433,6 +434,7 @@ export function Composer({
     reloadQueue,
     setDraft,
     setEffort,
+    onOption: setOption,
     setError,
   });
 
