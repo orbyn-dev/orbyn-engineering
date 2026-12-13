@@ -9,9 +9,10 @@ use crate::error::{CoreError, Result};
 use crate::tools::mcp::McpBinding;
 use serde_json::Value;
 
-/// The only `orbyn_*` tools a worker may call: its preview tabs, the worktree and environment
-/// it works in, its own attachments, and the three Code Mode tools.
-pub(crate) const ALLOWED: [&str; 10] = [
+/// The only `orbyn_*` and `sem_*` tools a worker may call: its preview tabs, the worktree and
+/// environment it works in, its own attachments, the four read-only `sem_*` tools, and the three
+/// Code Mode tools.
+pub(crate) const ALLOWED: [&str; 14] = [
     "orbyn_worktree_status",
     "orbyn_worktree_list",
     "orbyn_environment_read",
@@ -20,6 +21,10 @@ pub(crate) const ALLOWED: [&str; 10] = [
     // Every `orbyn_preview_*` tool is allowed too; see `allowed`.
     "orbyn_preview_list",
     "orbyn_preview_status",
+    "sem_find",
+    "sem_diff",
+    "sem_impact",
+    "sem_certify",
     // One entry each, never a prefix rule: a worker may search, describe and run a Code Mode
     // script. Every inner call a script makes is re-checked per call by `refuse_for_crew_worker`
     // inside `call_orbyn_tool`, so adding these three names widens nothing a script can reach.
@@ -92,5 +97,26 @@ impl Core {
             Some(message) => Err(CoreError::Invalid(message)),
             None => Ok(()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::worker_refusal;
+    use serde_json::json;
+
+    #[test]
+    fn crew_workers_may_invoke_read_only_sem_tools() {
+        for tool in ["sem_find", "sem_diff", "sem_impact", "sem_certify"] {
+            assert_eq!(
+                worker_refusal(tool, &json!({}), "own-thread"),
+                None,
+                "{tool} should be allowed for crew workers"
+            );
+        }
+        assert_eq!(
+            worker_refusal("sem_unknown", &json!({}), "own-thread"),
+            Some("A crew worker cannot use sem_unknown.".to_owned())
+        );
     }
 }

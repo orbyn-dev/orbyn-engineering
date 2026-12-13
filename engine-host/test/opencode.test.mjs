@@ -79,7 +79,7 @@ test("hello names the family and the pinned SDK version", async () => {
   const hello = await h.next((f) => f.type === "hello");
   assert.equal(hello.family, "opencode");
   assert.equal(hello.sdk.name, "@opencode/client");
-  assert.deepEqual(hello.capabilities, ["steer", "fork", "models", "usage", "readHistory", "stopTask", "background"]);
+  assert.deepEqual(hello.capabilities, ["steer", "fork", "models", "usage", "readHistory", "stopTask", "background", "backgroundReport", "backgroundHold"]);
   const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   assert.equal(pkg.dependencies["@opencode/client"], SDK_VERSION);
   assert.equal(hello.sdk.version, SDK_VERSION);
@@ -586,7 +586,7 @@ test("background transcript: shell and subagent frames with tool call ids; the r
   const shell = "sh_0eb7a4324001OUYfV2HeA220HO";
   assert.deepEqual(frames.map((f) => [f.event.type, f.event.kind, f.event.id]), [["started", "agent", child], ["started", "shell", shell], ["ended", "shell", shell], ["ended", "agent", child]]);
   assert.deepEqual(frames[0].event, { type: "started", id: child, kind: "agent", toolCallId: "call-cccf2157-e8a3-456c-a74f-fccd26fb83eb", description: "Sleep and reply", background: true });
-  assert.deepEqual(frames[1].event, { type: "started", id: shell, kind: "shell", toolCallId: "call_function_s6bjpbvhrlpl_1", command: "sleep 20" });
+  assert.deepEqual(frames[1].event, { type: "started", id: shell, kind: "shell", toolCallId: "call_function_s6bjpbvhrlpl_1", command: "sleep 20", cwd: "<work>" });
   assert.deepEqual(frames[2].event, { type: "ended", id: shell, kind: "shell", status: "exited", exit: 0 });
   assert.deepEqual(frames[3].event, { type: "ended", id: child, kind: "agent", status: "completed" });
 

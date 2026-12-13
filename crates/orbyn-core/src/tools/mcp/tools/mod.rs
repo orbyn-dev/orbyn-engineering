@@ -668,4 +668,6 @@ pub(crate) fn matches_words(haystack: &str, query: &str) -> bool {
 #[cfg(test)]
 mod issue_watch_tests;
 #[cfg(test)]
+mod sem_tests;
+#[cfg(test)]
 mod tests;

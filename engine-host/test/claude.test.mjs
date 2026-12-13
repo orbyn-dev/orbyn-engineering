@@ -80,7 +80,7 @@ async function open(h, extra = {}, request = {}) {
   assert.equal((await h.next((f) => f.id === 2)).ok, true);
 }
 
-const CAPABILITIES = ["steer", "fork", "models", "usage", "readHistory", "readSubagent", "rollback", "stopTask", "background"];
+const CAPABILITIES = ["steer", "fork", "models", "usage", "readHistory", "readSubagent", "rollback", "stopTask", "background", "backgroundReport"];
 const NATIVE_SESSION = "01899f29-45f7-43c3-b963-0f9181ed013f";
 const FIRST_PROMPT = "Respond with exactly: first fixture turn complete";
 

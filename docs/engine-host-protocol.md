@@ -136,8 +136,11 @@ Unknown request types get `ok:false` with `error.name = "UnsupportedRequest"`.
   inside `retry`, only for `rate_limit`) lets the core emit its `Limited { resets_at }` event.
 - `runDone` `result.usage` may also be present on a `cancelled` or `failed` result (the tokens spent before the end); the core treats it as optional on every `reason`.
 - `background` frames report shells, subagents and workflows the engine started, so rule 1 of the
-  run-end contract can hold or report them. The host keeps the run open per the family's rule
-  (see [engine-run-contract.md](engine-run-contract.md)) and sends `runDone` only when the hold ends.
+  run-end contract can hold or report them. Families declare optional v1-compatible capability flags in `hello.capabilities`:
+  - `backgroundReport`: the family emits `background` `started`/`ended` frames (`opencode`, `claude`, `codex`; absent on `cursor`, `pi`, `acp`).
+  - `backgroundHold`: the family defers `closeSession` teardown while background tasks remain open for that session (`opencode`; absent on `claude`, `codex`, `cursor`, `pi`, `acp`).
+  - `stopTask`: the family accepts `stopTask` requests to stop a running background task (`opencode`, `claude`; absent on `codex`, `cursor`, `pi`, `acp`).
+  When a family lacks `backgroundHold` (or when a host exits/crashes with open tasks), the core synthesizes `background.task.ended` with `state: "failed"` so no background task disappears silently.
 - `log` is for protocol-level events the core stores as run diagnostics (T3's `protocolLog`). Never
   put prompt text or tokens in `log`; the host redacts before sending.
 
@@ -175,7 +178,7 @@ answer is the Codex thread id), `send` (`turn/start` with text and image/audio a
 `thread/resume` when unloaded, `thread/turns/list` descending, `thread/revert` before the turn after `toTurn`
 (so `toTurn` is kept and later turns are removed), and a reload),
 `fork` (`thread/fork` at `atTurn`), `readHistory` (`thread/read` with turns, returned as `{turns}`),
-`closeSession`, `models` and `usage`. `stopTask`, `background` and `probe` are not in its capabilities.
+`closeSession`, `models` and `usage`, plus the `backgroundReport` capability flag for subagent threads. `backgroundHold`, `stopTask`, `background` and `probe` are not in its capabilities.
 
 Frames: `delta.update` is Codex's own notification as `{method, params}`, untouched; a `session` frame is
 sent when a thread or turn id becomes known later; `background` events report a subagent thread as
@@ -303,8 +306,8 @@ are a plain-JavaScript port of T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc., c
 ## Claude family
 
 Family `claude` (`src/families/claude.mjs`) runs `query()` of `@anthropic-ai/claude-agent-sdk` over the person's own
-`claude`. Capabilities: `steer`, `fork`, `models`, `usage`, `readHistory`, `readSubagent`, `rollback`, `stopTask` and
-`background`.
+`claude`. Capabilities: `steer`, `fork`, `models`, `usage`, `readHistory`, `readSubagent`, `rollback`, `stopTask`,
+`background` and `backgroundReport` (`backgroundHold` is absent; `closeSession` emits `background` `ended` with `status: "killed"` for any still-open tasks).
 
 - **`rollback`** is allowed only when no run is open. The host closes the live query, sets `resume` to the current engine
   session id and `resumeSessionAt` to the uuid of the last top-level `assistant` message (one with no

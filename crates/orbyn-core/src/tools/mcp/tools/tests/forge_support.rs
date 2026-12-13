@@ -269,15 +269,15 @@ impl IssueSource for FakeIssues {
 
 /// A real `Core` with one git project whose origin names the forge's scope, a fake reader and
 /// the caller's MCP token. `connected` false leaves the project with no reader at all.
-pub(super) struct IssueWorld {
-    pub(super) core: Arc<Core>,
-    pub(super) token: String,
-    pub(super) thread: String,
+pub(in crate::tools::mcp::tools) struct IssueWorld {
+    pub(in crate::tools::mcp::tools) core: Arc<Core>,
+    pub(in crate::tools::mcp::tools) token: String,
+    pub(in crate::tools::mcp::tools) thread: String,
     pub(super) reader: Arc<FakeIssues>,
-    _dir: TempDir,
+    pub(in crate::tools::mcp::tools) _dir: TempDir,
 }
 
-pub(super) async fn issue_world(connected: bool) -> IssueWorld {
+pub(in crate::tools::mcp::tools) async fn issue_world(connected: bool) -> IssueWorld {
     issue_world_reader(
         connected,
         "https://gitlab.example.test/team/app.git",
@@ -400,7 +400,11 @@ impl IssueWorld {
             .unwrap()
     }
 
-    pub(super) async fn call_text(&self, name: &str, args: Value) -> (String, bool) {
+    pub(in crate::tools::mcp::tools) async fn call_text(
+        &self,
+        name: &str,
+        args: Value,
+    ) -> (String, bool) {
         let reply = self
             .rpc("tools/call", json!({ "name": name, "arguments": args }))
             .await;
@@ -414,14 +418,18 @@ impl IssueWorld {
         )
     }
 
-    pub(super) async fn call_json(&self, name: &str, args: Value) -> (Value, bool) {
+    pub(in crate::tools::mcp::tools) async fn call_json(
+        &self,
+        name: &str,
+        args: Value,
+    ) -> (Value, bool) {
         let (text, error) = self.call_text(name, args).await;
         let answer = serde_json::from_str(&text)
             .unwrap_or_else(|why| panic!("{name} answered text that is not JSON ({why}): {text}"));
         (answer, error)
     }
 
-    pub(super) async fn tool_names(&self) -> Vec<String> {
+    pub(in crate::tools::mcp::tools) async fn tool_names(&self) -> Vec<String> {
         self.rpc("tools/list", json!({})).await["result"]["tools"]
             .as_array()
             .unwrap()

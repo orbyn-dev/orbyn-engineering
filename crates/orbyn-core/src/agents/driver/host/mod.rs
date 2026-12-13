@@ -44,6 +44,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock, Weak};
 
 pub use acp::HostAcpAgent;
+pub use connection::{BackgroundEventSink, BackgroundTaskRecord};
 pub use driver::{EnginePath, HostDriver, PathSetting, SavedKeyCheck};
 pub use frames::{ErrorKind, HostSdk, PROTOCOL};
 #[cfg(test)]
@@ -262,6 +263,31 @@ impl HostHub {
     /// Hands the hub the core that owns the person's keys. Called once, when the core is shared.
     pub fn bind(&self, core: &Arc<Core>) {
         let _ = self.core.set(Arc::downgrade(core));
+        let weak = Arc::downgrade(core);
+        let sink: BackgroundEventSink = Arc::new(move |thread_id, event| {
+            let Some(core) = weak.upgrade() else {
+                return;
+            };
+            let _ = core.store.append_thread_event(thread_id, &event);
+            core.crew_channel_observe_event(thread_id, &event);
+        });
+        for slot in &self.slots {
+            if let Slot::Pool(pool) = slot {
+                pool.set_background_sink(sink.clone());
+            }
+        }
+    }
+
+    /// Stops an open background task belonging to `thread_id` on whichever host owns it.
+    pub async fn stop_background_task(&self, thread_id: &str, task_id: &str) -> bool {
+        for slot in &self.slots {
+            if let Slot::Pool(pool) = slot
+                && pool.stop_background_task(thread_id, task_id).await
+            {
+                return true;
+            }
+        }
+        false
     }
 
     /// `inner` run through the host, when its family uses it; otherwise `inner` unchanged.

@@ -1050,6 +1050,20 @@ fn is_safe_read_only_tool(
     })
 }
 
+fn is_sem_read_tool(tool: &str) -> bool {
+    matches!(
+        tool,
+        "sem_find"
+            | "sem_diff"
+            | "sem_impact"
+            | "sem_certify"
+            | "mcp__orbyn_engineering__sem_find"
+            | "mcp__orbyn_engineering__sem_diff"
+            | "mcp__orbyn_engineering__sem_impact"
+            | "mcp__orbyn_engineering__sem_certify"
+    )
+}
+
 fn read_only_tool_paths(ask: &ActionAsk) -> Option<ReadTool> {
     if ask.kind != ActionKind::Tool || ask.target.starts_with("orbyn_") {
         return None;
@@ -1062,8 +1076,8 @@ fn read_only_tool_paths(ask: &ActionAsk) -> Option<ReadTool> {
         {
             return None;
         }
-        true
-    } else {
+        !is_sem_read_tool(ask.target.trim())
+    } else if ask.detail.get("input").is_some() || ask.detail.get("tool").is_some() {
         // Native classify_tool shape: { "tool": <name>, "input": { ... } } with target == tool.
         if !ask.detail.get("input").is_some_and(Value::is_object) {
             return None;
@@ -1075,8 +1089,13 @@ fn read_only_tool_paths(ask: &ActionAsk) -> Option<ReadTool> {
         match tool {
             "Read" | "read" => true,
             "Glob" | "glob" | "Grep" | "grep" | "LS" | "ls" | "list" => false,
+            _ if is_sem_read_tool(tool) => false,
             _ => return None,
         }
+    } else if is_sem_read_tool(ask.target.trim()) {
+        false
+    } else {
+        return None;
     };
 
     let mut paths = Vec::new();
@@ -1102,8 +1121,9 @@ fn read_only_tool_paths(ask: &ActionAsk) -> Option<ReadTool> {
         }
     }
 
-    const PATH_KEYS: [&str; 11] = [
+    const PATH_KEYS: [&str; 12] = [
         "path",
+        "file",
         "file_path",
         "filePath",
         "dir",
@@ -1131,6 +1151,16 @@ fn read_only_tool_paths(ask: &ActionAsk) -> Option<ReadTool> {
             }
         }
     }
+    if !is_acp
+        && ask.detail.get("input").is_none()
+        && let Some(obj) = ask.detail.as_object()
+    {
+        for key in PATH_KEYS {
+            if let Some(val) = obj.get(key) {
+                extract_string_or_array(val, &mut paths, &mut unsafe_input);
+            }
+        }
+    }
 
     let target = ask.target.trim();
     if super::shell::is_path_like(target) || target.contains('/') || target.contains('\\') {
@@ -1138,6 +1168,7 @@ fn read_only_tool_paths(ask: &ActionAsk) -> Option<ReadTool> {
     } else if is_acp
         && !target.is_empty()
         && !matches!(target, "Read" | "read")
+        && !is_sem_read_tool(target)
         && !target.contains(char::is_whitespace)
     {
         // Bare relative filename in ACP title cannot smuggle a relative symlink out of worktree or into N2.
@@ -1605,6 +1636,7 @@ fn is_exempt_mcp_or_crew_tool(tool: &str) -> bool {
     lower.starts_with("mcp__")
         || lower.starts_with("orbyn_")
         || lower.starts_with("crew_")
+        || is_sem_read_tool(&lower)
         || lower.contains("crew_delegate")
 }
 
@@ -3291,6 +3323,164 @@ mod tests {
                 .await
                 .is_allowed()
         );
+
+        core.runs.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn autopilot_approves_sem_read_tools_inside_worktree_and_rejects_escaped_file() {
+        use crate::crew::channel_runner::ActiveChannelBotRun;
+        use orbyn_contracts::{CrewBotRole, DelegationOrigin};
+
+        let dir = TempDir::new();
+        let core = test_core(&dir);
+        let worktree = dir.path().join("repo");
+        std::fs::create_dir_all(worktree.join("src")).unwrap();
+        std::fs::write(worktree.join("src/lib.rs"), "pub fn alpha() {}\n").unwrap();
+        let project = core
+            .store
+            .add_project(NewProject {
+                path: worktree.to_string_lossy().as_ref(),
+                name: "repo",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        {
+            let mut reg = core
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            reg.active_by_child.insert(
+                "bot-sem-1".to_owned(),
+                ActiveChannelBotRun {
+                    parent_thread_id: "parent-1".to_owned(),
+                    project_id: project.id.clone(),
+                    bot_id: "research".to_owned(),
+                    bot_name: "Researcher".to_owned(),
+                    role: CrewBotRole::Researcher,
+                    worktree_isolated: false,
+                    task_id: "task-sem-1".to_owned(),
+                    depth: 0,
+                    origin: DelegationOrigin::ChiefOfStaff,
+                    batch_run_id: Some("run-sem".to_owned()),
+                    caller_thread_id: None,
+                    worktree: Some(worktree.to_string_lossy().into_owned()),
+                    owned_paths: Vec::new(),
+                    waiting_approval: false,
+                    turn_budget: 20,
+                    turns_used: 1,
+                    step_count: 0,
+                    turn_budget_hit: false,
+                },
+            );
+        }
+
+        let bot_sup = scope(
+            "bot-sem-1",
+            &project.id,
+            PermissionMode::Supervised,
+            &worktree,
+        );
+        let bot_full = scope(
+            "bot-sem-1",
+            &project.id,
+            PermissionMode::FullAccess,
+            &worktree,
+        );
+
+        let safe_asks = [
+            classify_tool(
+                "sem_find",
+                &json!({ "query": "alpha", "file": "src/lib.rs" }),
+            ),
+            classify_tool(
+                "sem_impact",
+                &json!({ "target": "alpha", "file": "src/lib.rs" }),
+            ),
+            classify_tool("mcp__orbyn_engineering__sem_certify", &json!({})),
+            ActionAsk {
+                kind: ActionKind::Tool,
+                target: "sem_find".into(),
+                summary: "Use sem_find".into(),
+                detail: json!({ "file": "src/lib.rs" }),
+                paths: Vec::new(),
+            },
+            ActionAsk {
+                kind: ActionKind::Tool,
+                target: "mcp__orbyn_engineering__sem_certify".into(),
+                summary: "Use sem_certify".into(),
+                detail: json!({}),
+                paths: Vec::new(),
+            },
+        ];
+
+        for ask in &safe_asks {
+            assert_eq!(
+                core.crew_review_action(&bot_sup, ask).await,
+                Review::Approved,
+                "expected Supervised auto-approval for {}",
+                ask.target
+            );
+            assert_eq!(
+                core.crew_review_action(&bot_full, ask).await,
+                Review::Pass,
+                "expected FullAccess pass (no subagent denial) for {}",
+                ask.target
+            );
+            assert!(
+                core.gate.request(&bot_full, ask.clone()).await.is_allowed(),
+                "expected FullAccess gate allow for {}",
+                ask.target
+            );
+            assert!(is_exempt_mcp_or_crew_tool(&ask.target));
+        }
+
+        let escaped_asks = [
+            classify_tool(
+                "sem_find",
+                &json!({ "query": "alpha", "file": "../outside.rs" }),
+            ),
+            classify_tool(
+                "sem_impact",
+                &json!({ "target": "alpha", "file": "../outside.rs" }),
+            ),
+            ActionAsk {
+                kind: ActionKind::Tool,
+                target: "sem_find".into(),
+                summary: "Use sem_find".into(),
+                detail: json!({ "file": "../outside.rs" }),
+                paths: Vec::new(),
+            },
+            ActionAsk {
+                kind: ActionKind::Tool,
+                target: "mcp__orbyn_engineering__sem_certify".into(),
+                summary: "Use sem_certify".into(),
+                detail: json!({
+                    "toolCall": {
+                        "kind": "read",
+                        "rawInput": { "file": "../outside.rs" }
+                    }
+                }),
+                paths: Vec::new(),
+            },
+        ];
+
+        for ask in &escaped_asks {
+            let parsed = read_only_tool_paths(ask);
+            assert!(
+                !is_safe_read_only_tool(parsed.as_ref(), &worktree, &worktree),
+                "escaped file must fail safe read-only check for {}",
+                ask.target
+            );
+            assert_ne!(
+                core.crew_review_action(&bot_sup, ask).await,
+                Review::Approved,
+                "escaped file must NOT auto-approve for {}",
+                ask.target
+            );
+        }
 
         core.runs.shutdown().await;
     }

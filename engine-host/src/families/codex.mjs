@@ -608,7 +608,7 @@ export function codexFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEO
   return {
     name: "codex",
     sdk: { name: "codex app-server", version: SDK_VERSION },
-    capabilities: ["steer", "fork", "rollback", "models", "usage", "readHistory"],
+    capabilities: ["steer", "fork", "rollback", "models", "usage", "readHistory", "backgroundReport"],
     create(ctx) {
       const sessions = new Map(); // host sessionId -> session
       const processes = new Map(); // confinement key -> process record

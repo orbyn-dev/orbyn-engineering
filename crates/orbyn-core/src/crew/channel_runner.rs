@@ -170,6 +170,31 @@ fn role_delegation_guidance(role: CrewBotRole) -> &'static str {
     }
 }
 
+fn role_sem_guidance(role: CrewBotRole) -> &'static str {
+    match role {
+        CrewBotRole::Researcher => {
+            "Prefer built-in `sem_find` (exact/callers/refs/context) and `sem_impact` when \
+             available to trace symbols and dependencies; fall back cleanly to standard \
+             search/git when `available` is `false`."
+        }
+        CrewBotRole::Builder => {
+            "Prefer built-in `sem_find`, `sem_impact`, and `sem_diff` when available to scope \
+             callers, affected tests, and entity diffs before reporting; fall back cleanly to \
+             standard search/git when `available` is `false`."
+        }
+        CrewBotRole::Reviewer => {
+            "Prefer built-in `sem_certify`, `sem_diff`, `sem_impact`, and `sem_find` when \
+             available to inspect changed entities, untouched callers, and affected tests; fall \
+             back cleanly to standard search/git when `available` is `false`."
+        }
+        _ => {
+            "Prefer built-in `sem_find`, `sem_diff`, `sem_impact`, and `sem_certify` when \
+             available for symbol, diff, and blast-radius queries; fall back cleanly to standard \
+             search/git when `available` is `false`."
+        }
+    }
+}
+
 fn build_worker_prompt(bot: &CrewBotConfig, task_id: &str, depth: u8, prompt: &str) -> String {
     let depth_note = if depth >= CREW_MAX_DEPTH {
         format!(
@@ -183,9 +208,11 @@ fn build_worker_prompt(bot: &CrewBotConfig, task_id: &str, depth: u8, prompt: &s
              never recurse further."
         )
     };
+    let sem_note = role_sem_guidance(bot.role);
     format!(
         "You are Crew bot **{}** (`@{bot_id}`, role: {:?}) executing delegated task `{task_id}`.\n\
          {depth_note}\n\
+         {sem_note}\n\
          Report concise results, touched files, and verification checks run when finished.\n\n\
          Task:\n{prompt}",
         bot.name,
@@ -533,6 +560,11 @@ impl Core {
              delegated and **end your turn immediately**. Do **NOT** poll or block with `orbyn_thread_wait`, \
              `sleep`, or repeated status reads — Orbyn automatically wakes you in a follow-up turn with a \
              consolidated `<crew-bot-results>` summary once every bot delegated in this turn settles.\n\
+             - **Structural scoping (`sem_*`):** Before splitting work across parallel `Builder` bots \
+             alongside `SingleWriteLease`, use `sem_impact` / `sem_find` when available to map entity \
+             boundaries and affected tests; instruct delegated `Researcher`, `Builder`, and `Reviewer` \
+             bots to prefer built-in `sem_find`, `sem_diff`, `sem_impact`, and `sem_certify` tools when \
+             available, falling back cleanly to standard search/git when `available` is `false`.\n\
              Constraints: `StrictDepthOne` (`max_depth = 1`) and `NoSilentModelSwap` (configured \
              bot providers/models are never silently substituted).\n\n\
              Enabled Crew Bots (call `crew_delegate` with `bot` set to `<bot_id>`):\n",
@@ -1723,6 +1755,71 @@ impl Core {
                 self.crew_channels
                     .sync_bot_compacting(&parent_thread_id, &bot_id, false);
             }
+            AgUiEvent::Custom { name, value } if name == "background.task.started" => {
+                if let Some(task_id) = value.get("taskId").and_then(serde_json::Value::as_str) {
+                    let call_id = value
+                        .get("toolCallId")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| format!("bg:{task_id}"));
+                    let label = value
+                        .get("command")
+                        .and_then(serde_json::Value::as_str)
+                        .or_else(|| value.get("tool").and_then(serde_json::Value::as_str))
+                        .or_else(|| value.get("kind").and_then(serde_json::Value::as_str))
+                        .unwrap_or("background");
+                    self.crew_channels.record_bot_tool_start(
+                        &parent_thread_id,
+                        &bot_id,
+                        &call_id,
+                        label,
+                    );
+                }
+            }
+            AgUiEvent::Custom { name, value } if name == "background.task.progress" => {
+                let elapsed = value
+                    .get("elapsedSecs")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0);
+                let label = if elapsed >= 60 {
+                    format!("Background · {}m", elapsed / 60)
+                } else {
+                    format!("Background · {elapsed}s")
+                };
+                self.crew_channels
+                    .record_bot_status_progress(&parent_thread_id, &bot_id, &label);
+            }
+            AgUiEvent::Custom { name, value } if name == "background.task.ended" => {
+                if let Some(task_id) = value.get("taskId").and_then(serde_json::Value::as_str) {
+                    let call_id = value
+                        .get("toolCallId")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| format!("bg:{task_id}"));
+                    self.crew_channels
+                        .record_bot_tool_end(&parent_thread_id, &bot_id, &call_id);
+                }
+            }
+            AgUiEvent::Custom { name, value } if name == "tool.heartbeat" => {
+                let elapsed = value
+                    .get("elapsed_secs")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0);
+                let tool = value
+                    .get("tools")
+                    .and_then(serde_json::Value::as_array)
+                    .and_then(|tools| tools.first())
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("tool");
+                let duration = if elapsed >= 60 {
+                    format!("{}m", elapsed / 60)
+                } else {
+                    format!("{elapsed}s")
+                };
+                let label = format!("Working · {tool} ({duration})");
+                self.crew_channels
+                    .record_bot_status_progress(&parent_thread_id, &bot_id, &label);
+            }
             _ => {}
         }
     }
@@ -2806,6 +2903,8 @@ mod tests {
     use crate::store::{NewProject, NewThread};
     use crate::testing::TempDir;
 
+    use super::build_worker_prompt;
+
     struct StubDriver {
         models: Vec<ModelInfo>,
     }
@@ -3353,8 +3452,82 @@ mod tests {
             ctx.contains("code edits, feature implementation, and bug fixes"),
             "{ctx}"
         );
+        assert!(
+            ctx.contains("sem_impact")
+                && ctx.contains("sem_find")
+                && ctx.contains("sem_diff")
+                && ctx.contains("sem_certify")
+                && ctx.contains("SingleWriteLease"),
+            "{ctx}"
+        );
         assert!(!ctx.contains("Hidden Bot"), "{ctx}");
         core.runs.shutdown().await;
+    }
+
+    #[test]
+    fn build_worker_prompt_includes_role_aware_sem_guidance() {
+        let make_bot = |id: &str, name: &str, role: CrewBotRole| CrewBotConfig {
+            id: id.into(),
+            name: name.into(),
+            role,
+            face_shape: BotFaceShape::Circle,
+            face_color: "#06B6D4".into(),
+            provider: "alpha".into(),
+            model: "default".into(),
+            effort: BotEffort::Medium,
+            worktree_isolated: false,
+            enabled: true,
+        };
+
+        let researcher = build_worker_prompt(
+            &make_bot("research", "Researcher", CrewBotRole::Researcher),
+            "t-1",
+            0,
+            "Audit auth",
+        );
+        assert!(
+            researcher.contains("sem_find") && researcher.contains("sem_impact"),
+            "{researcher}"
+        );
+        assert!(researcher.contains("available"), "{researcher}");
+
+        let builder = build_worker_prompt(
+            &make_bot("build", "Builder", CrewBotRole::Builder),
+            "t-2",
+            0,
+            "Fix parser",
+        );
+        assert!(
+            builder.contains("sem_find")
+                && builder.contains("sem_impact")
+                && builder.contains("sem_diff"),
+            "{builder}"
+        );
+
+        let reviewer = build_worker_prompt(
+            &make_bot("review", "Reviewer", CrewBotRole::Reviewer),
+            "t-3",
+            0,
+            "Review diff",
+        );
+        assert!(
+            reviewer.contains("sem_certify")
+                && reviewer.contains("sem_diff")
+                && reviewer.contains("sem_impact")
+                && reviewer.contains("sem_find"),
+            "{reviewer}"
+        );
+
+        let custom = build_worker_prompt(
+            &make_bot("custom", "Custom", CrewBotRole::Custom),
+            "t-4",
+            1,
+            "Helper task",
+        );
+        assert!(
+            custom.contains("sem_find") && custom.contains("sem_certify"),
+            "{custom}"
+        );
     }
 
     #[tokio::test]

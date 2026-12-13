@@ -47,7 +47,7 @@ export function claudeFamily({ loadSdk }) {
   return {
     name: "claude",
     sdk: { name: "@anthropic-ai/claude-agent-sdk", version: process.env.ORBYN_CLAUDE_SDK_VERSION ?? "unknown" },
-    capabilities: ["steer", "fork", "models", "usage", "readHistory", "readSubagent", "rollback", "stopTask", "background"],
+    capabilities: ["steer", "fork", "models", "usage", "readHistory", "readSubagent", "rollback", "stopTask", "background", "backgroundReport"],
     // Whether this build carries the SDK, asked once at init. Node caches the import, so a first run does not load it twice.
     probeSdk: () => (probed ??= Promise.resolve().then(loadSdk).then(() => true, () => false)),
     create(ctx) {
@@ -130,15 +130,31 @@ export function claudeFamily({ loadSdk }) {
         if (msg.type === "system" && msg.subtype === "task_started") {
           const holds = msg.task_type === "local_agent" || msg.task_type === "local_workflow";
           if (holds && run) run.held.add(msg.task_id);
+          const kind = msg.task_type === "local_bash" ? "shell" : msg.task_type === "local_workflow" ? "workflow" : "agent";
+          session.openTasks.set(msg.task_id, { kind });
           ctx.send({
             type: "background", sessionId: session.id,
-            event: { type: "started", id: msg.task_id, kind: msg.task_type === "local_bash" ? "shell" : msg.task_type === "local_workflow" ? "workflow" : "agent", toolCallId: msg.tool_use_id },
+            event: {
+              type: "started",
+              id: msg.task_id,
+              kind,
+              toolCallId: msg.tool_use_id,
+              ...(typeof msg.command === "string" && msg.command ? { command: msg.command } : {}),
+              ...(typeof msg.description === "string" && msg.description ? { description: msg.description } : {}),
+              ...(typeof msg.cwd === "string" && msg.cwd ? { cwd: msg.cwd } : {}),
+            },
           });
         } else if (msg.type === "system" && (msg.subtype === "task_notification" || msg.subtype === "task_updated")) {
           const status = msg.status ?? msg.patch?.status;
           if (msg.subtype === "task_notification" || TERMINAL_TASK_STATUSES.has(status)) {
             run?.held.delete(msg.task_id);
-            ctx.send({ type: "background", sessionId: session.id, event: { type: "ended", id: msg.task_id, status } });
+            const entry = session.openTasks.get(msg.task_id);
+            session.openTasks.delete(msg.task_id);
+            ctx.send({
+              type: "background",
+              sessionId: session.id,
+              event: { type: "ended", id: msg.task_id, ...(entry ? { kind: entry.kind } : {}), status },
+            });
           }
         } else if (msg.type === "command_lifecycle" && run && msg.command_uuid === run.uuid) {
           run.lifecycle = true;
@@ -218,7 +234,7 @@ export function claudeFamily({ loadSdk }) {
                 if (!found) throw invalidRequest("resumeAt is not a top-level assistant message of this session.");
                 resumeAt = request.resumeAt;
               }
-              sessions.set(sessionId, { id: sessionId, cwd, options, confinement, resume, resumeAt, engineSessionId: resume, turnHeads: new Map(), run: null });
+              sessions.set(sessionId, { id: sessionId, cwd, options, confinement, resume, resumeAt, engineSessionId: resume, turnHeads: new Map(), openTasks: new Map(), run: null });
               return { engineSessionId: resume ?? null };
             }
             case "send": {
@@ -358,6 +374,16 @@ export function claudeFamily({ loadSdk }) {
             }
             case "closeSession": {
               const session = sessions.get(request.sessionId);
+              if (session) {
+                for (const [taskId, entry] of session.openTasks) {
+                  ctx.send({
+                    type: "background",
+                    sessionId: session.id,
+                    event: { type: "ended", id: taskId, kind: entry.kind, status: "killed" },
+                  });
+                }
+                session.openTasks.clear();
+              }
               session?.inbox?.close();
               session?.query?.close?.();
               sessions.delete(request.sessionId);
