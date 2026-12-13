@@ -32,11 +32,12 @@ export function PanelBody({
   repoName?: string;
   onCloseTab?(tab: RightTab): void;
 }) {
+  const preview = useRef<{ threadId: string; id: string } | null>(null);
   const terminal = useRef<{ threadId: string; group: string } | null>(null);
   const bookmark = useRef<DiffBookmark | null>(null);
   const botId = parseBotTab(tab);
   if (botId !== null) return renderBotTab?.(botId) ?? null;
-  if (tab === "browser") return <BrowserPanel threadId={thread.id} />;
+  if (tab === "browser") return <BrowserPanel key={thread.id} threadId={thread.id} selection={preview} />;
   if (tab === "diff") return <DiffPanel key={thread.id} threadId={thread.id} bookmark={bookmark} />;
   if (isFileTab(tab)) return <FileTab key={tab} id={tab} threadId={thread.id} {...(repoName === undefined ? {} : { repoName })} />;
   if (tab === "memory") return content.memory ?? <ProjectMemoryPanel projectId={thread.project_id} />;

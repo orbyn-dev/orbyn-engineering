@@ -1,5 +1,5 @@
 import { AppWindow, ArrowLeft, ArrowRight, Clock, CloudOff, Crosshair, EyeOff, Hand, Lock, LockOpen, MoreHorizontal, Plus, RotateCw, X } from "lucide-react";
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
 import { changePreviewView, clearPreview, clearPreviewConsole, closePreview, listPreviewTabs, navigatePreview, openPreview, popOutPreview, previewRecordingEndpoint, reloadPreview, resizePreview, setPreviewControl, stepPreviewHistory, stopPreview } from "../api";
 import type { PickedElement, PreviewTab } from "../../../api/types";
 import { useCommand } from "../../../product/shell/shortcuts";
@@ -42,13 +42,16 @@ function OfflineNotice({ onRetry }: { onRetry(): void }) {
   );
 }
 
-export function BrowserPanel({ threadId }: { threadId: string }) {
+/** Only the primary embedded view remembers its selected service tab across tool switches. */
+type PreviewSelection = RefObject<{ threadId: string; id: string } | null>;
+
+export function BrowserPanel({ threadId, selection }: { threadId: string; selection?: PreviewSelection }) {
   const moved = useBrowserPanels((state) => state.moved[threadId]);
   const move = useBrowserPanels((state) => state.move);
   return (
     <div className="browser-panels">
       <section className="browser-view" aria-label="Browser panel">
-        <BrowserView threadId={threadId} excludedTabId={moved} onMove={(id) => move(threadId, id)} />
+        <BrowserView threadId={threadId} selection={selection} excludedTabId={moved} onMove={(id) => move(threadId, id)} />
       </section>
       {moved ? <section className="browser-view" aria-label="Second Browser panel">
         <BrowserView threadId={threadId} onlyTabId={moved} onMove={() => move(threadId, null)} />
@@ -57,8 +60,9 @@ export function BrowserPanel({ threadId }: { threadId: string }) {
   );
 }
 
-export function BrowserView({ threadId, onlyTabId, excludedTabId, onMove, detached = false }: {
+export function BrowserView({ threadId, selection, onlyTabId, excludedTabId, onMove, detached = false }: {
   threadId: string;
+  selection?: PreviewSelection;
   onlyTabId?: string;
   excludedTabId?: string;
   onMove?(tabId: string): void;
@@ -68,7 +72,7 @@ export function BrowserView({ threadId, onlyTabId, excludedTabId, onMove, detach
   const ownsFocus = () => Boolean(chrome.current?.contains(document.activeElement)) ||
     (document.activeElement === document.body && (!onlyTabId || detached));
   const tabs = useAsync(`previews:${threadId}`, (signal) => listPreviewTabs(threadId, signal));
-  const [activeId, setActiveId] = useState<string | null>(null);
+  const [activeId, setActiveId] = useState<string | null>(() => selection?.current?.threadId === threadId ? selection.current.id : null);
   const [draftTab, setDraftTab] = useState(false);
   const [address, setAddress] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -110,6 +114,10 @@ export function BrowserView({ threadId, onlyTabId, excludedTabId, onMove, detach
   }, ownsFocus);
   const list = (tabs.data ?? []).filter((tab) => tab.id !== excludedTabId && (!onlyTabId || tab.id === onlyTabId));
   const active = draftTab ? null : (list.find((tab) => tab.id === activeId) ?? list[0] ?? null);
+  const selectedId = active?.id;
+  useEffect(() => {
+    if (selection && selectedId) selection.current = { threadId, id: selectedId };
+  }, [selection, selectedId, threadId]);
   const consoleEntries = active ? visibleConsoleEntries(active.console, clearedConsoleIds[active.id] ?? 0) : [];
   const consoleErrorCount = consoleEntries.filter((entry) => entry.level === "error").length;
   const clearConsoleForActive = () => {

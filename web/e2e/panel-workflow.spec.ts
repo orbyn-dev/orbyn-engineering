@@ -33,7 +33,7 @@ test("panel-workflow: review, edit, check Terminal and Browser, then recover the
   await openTool(page, "Terminal");
   await expect(panel(page).locator(".terminal-drawer-body")).toBeVisible();
   await openTool(page, "Browser");
-  await expect(panel(page).getByRole("textbox", { name: "Search or enter URL" })).toBeVisible();
+  await expect(panel(page).getByLabel("Search or enter URL")).toBeVisible();
   await openTool(page, "Changes");
   await expect(changed).toHaveAttribute("aria-current", "true");
   await expect.poll(() => main.evaluate((element) => element.scrollTop)).toBe(300);
@@ -50,3 +50,62 @@ test("panel-workflow: review, edit, check Terminal and Browser, then recover the
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(editor).toHaveValue("unsaved draft");
 });
+
+const themes = [
+  ["light", { theme: "light" }],
+  ["dark", { theme: "dark", darkPreset: null }],
+  ["dim", { theme: "dark", darkPreset: "dim" }],
+] as const;
+
+for (const [name, theme] of themes) {
+  test(`panel-workflow: labelled tabs and long paths across all panel widths (${name})`, async ({ page }, info) => {
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.addInitScript((prefs) => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ ...prefs, panelOpen: true })), theme);
+    await page.route(/\/api\/threads\/t-done\/diff(?:\?|$)/, (route) => route.fulfill({
+      json: ["src/auth/flows/redirect.ts", "tests/integration/fixtures/auth/redirect.ts"].map((path) => ({
+        path, patch: "@@ -1 +1 @@\n-return next;\n+return safePath(next);\n", status: "modified", additions: 1, deletions: 1,
+      })),
+    }));
+    await page.goto("/__mock/scenario/default?to=/%23/threads/t-done");
+    const context = panel(page);
+    const capture = async (state: string) => {
+      const path = info.outputPath(`${name}-${state}.png`);
+      await context.screenshot({ path, animations: "disabled" });
+      await info.attach(`${name}-${state}`, { path, contentType: "image/png" });
+    };
+    await expect(context.getByRole("heading", { name: "No tabs open" })).toBeVisible();
+    await capture("empty");
+    for (const tool of ["Details", "Memory", "Activity", "Review", "Browser", "Changes"]) await openTool(page, tool);
+    await expect(context.getByRole("group", { name: "Patch" })).toBeVisible();
+    const handle = context.getByRole("separator", { name: "Resize panel" });
+    for (const width of [320, 380, 520, 720]) {
+      const box = await handle.boundingBox();
+      const bounds = await context.boundingBox();
+      if (!box || !bounds) throw new Error("Missing panel resize handle");
+      const y = box.y + box.height / 2;
+      await page.mouse.move(box.x + box.width / 2, y);
+      await page.mouse.down();
+      await page.mouse.move(bounds.x + bounds.width - width, y, { steps: 4 });
+      await page.mouse.up();
+      await expect.poll(() => context.evaluate((node) => Math.round(node.getBoundingClientRect().width))).toBe(width);
+      await expect(context.getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "true");
+      await expect.poll(() => context.locator(".ctx-tabs").evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+      await capture(String(width));
+      if (width === 380) {
+        for (const label of ["More tabs", "Open a tab"]) {
+          const button = context.getByRole("button", { name: label });
+          await button.click();
+          await expect(page.getByRole("menu", { name: label })).toBeVisible();
+          await capture(label === "More tabs" ? "more" : "add");
+          await page.keyboard.press("Escape");
+          await expect(button).toBeFocused();
+        }
+      }
+    }
+    await openTool(page, "Browser");
+    await page.context().setOffline(true);
+    await expect(context.getByText("You’re offline", { exact: true })).toBeVisible();
+    await capture("offline");
+  });
+}
