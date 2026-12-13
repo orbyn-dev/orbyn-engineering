@@ -55,7 +55,7 @@ test("a task stopped by a trip wire shows in Inbox and opens in Activity", async
 test("changes Settings -> Crew thread mode with the keyboard and the setting sticks", async ({ page }) => {
   await open(page, "crew", "#/settings/crew");
   await expect(page.getByRole("heading", { name: "Default team template" })).toBeVisible();
-  const modeTabs = page.getByRole("tablist", { name: "Default new thread mode" });
+  const modeTabs = page.getByRole("tablist", { name: "Default mode for new threads" });
   const team = modeTabs.getByRole("tab", { name: "Chief of Staff (Team)" });
   const solo = modeTabs.getByRole("tab", { name: "Solo" });
   await expect(team).toHaveAttribute("aria-selected", "true");
@@ -63,7 +63,7 @@ test("changes Settings -> Crew thread mode with the keyboard and the setting sti
   await page.keyboard.press("ArrowRight");
   await expect(solo).toHaveAttribute("aria-selected", "true");
   await page.reload();
-  await expect(page.getByRole("tablist", { name: "Default new thread mode" }).getByRole("tab", { name: "Solo" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tablist", { name: "Default mode for new threads" }).getByRole("tab", { name: "Solo" })).toHaveAttribute("aria-selected", "true");
 });
 
 test("legacy #/crew/background redirects to Crew Home Activity with no legacy 9-tab tables", async ({ page }) => {

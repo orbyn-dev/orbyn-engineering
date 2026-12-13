@@ -620,6 +620,22 @@ write answers the updated `IssueDetail`.
   `tracker_unavailable`) and changes nothing here. Issue text going in is as untrusted as issue text coming
   out: it is sent as a field value, never in an argument position, and never rendered as markup by this side.
 
+### Returning to triage (web only)
+
+State lives in the tabs. Clear filters removes labels and assignee, and Clear search
+removes the text query. Both keep the selected tracker, state and sort. On return
+from detail the queue uses the same query and reloads up to the previous number of
+pages to find the issue. If the issue left the queue, focus moves to the closest
+remaining position.
+
+One shared links read supplies Open thread or a chooser for several threads. An
+unavailable read hides row shortcuts. Start a thread reads the issue again before
+showing its linked work and editable message. The optional Investigation brief
+uses the issue key, title and URL inside the untrusted data markers, then leaves
+space for reproduction, expected behavior and verification. It excludes the body
+and discussion. Switching between the draft and brief preserves both edits while
+the dialog is open. Only Start thread sends the selected message.
+
 ### Saved views (web only)
 
 A Views control sits beside Sort in the Issues toolbar (frames `issues-views-empty`, `-menu`, `-save`, `-save-refused`, `-applied`,

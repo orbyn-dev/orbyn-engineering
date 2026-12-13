@@ -114,6 +114,17 @@ const engineThread = { title: TRANSCRIPT_TITLE, engine: "codex", model: "opus", 
 const TOO_LARGE = "x".repeat(Math.ceil(3.4 * 1024 * 1024));
 
 export const FRAMES = {
+  // Representative offline case from the cross-surface recovery matrix.
+  "eng2-states": { route: "#/pulls", scenario: "pulls", steps: [{ do: "offline" }] },
+  "eng2-pr-list": { route: "#/pulls", scenario: "pulls-resume", steps: [click("button", "View failed check", { exact: true })] },
+  "eng2-pr-detail": { route: pull(202), scenario: "pulls-resume", steps: [click("tab", "Files changed", { prefix: true })] },
+  "eng2-issues": { route: "#/issues", scenario: "issue-triage" },
+  "eng2-investigation": { route: "#/issues/github/orbyn-dev%2Forbyn-engineering/412", scenario: "issue-triage",
+    steps: [click("button", "Start a thread", { exact: true }), click("checkbox", "Investigation brief")] },
+  "eng2-settings": { route: "#/settings/diffs" },
+  "eng2-settings-search": { route: "#/settings/diffs", steps: [{ do: "fill", label: "Search settings", value: "PR" }] },
+  "eng2-crew": { route: "#/crew", scenario: "crew" },
+  "eng2-bot-motion": { route: "#/preview/crew/crew-bot-faces", scenario: "crew" },
   // The shell.
   "shell-home": { route: "#/" },
   "update-sources": { route: "#/", scenario: "updates-unconfigured" },

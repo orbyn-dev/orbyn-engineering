@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { createIssuesMock, trackerFixtures } from "../../../mock/issues";
+import { createIssuesMock, issueFixtures, trackerFixtures } from "../../../mock/issues";
 import { ApiFailure } from "../../api/client";
 import { useUi } from "../../product/state/ui";
 import { MOTION } from "../../lib/motion";
@@ -91,18 +91,21 @@ it("turns the search box and the label word into removable chips with a count an
   expect(screen.getByText("1 of 6 open issues")).toBeVisible();
   expect(screen.getByRole("button", { name: "Remove label:bug" })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Clear filters" }));
+  expect(screen.getByRole("searchbox")).toHaveValue("reload");
+  expect(screen.queryByRole("button", { name: "Remove label:bug" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Clear search" }));
   await waitFor(() => expect(rows()).toHaveLength(6));
   expect(screen.queryByText("1 of 6 open issues")).toBeNull();
 });
 
-it("filters by label and assignee from the panel, and offers only state, labels and assignee", async () => {
+it("filters by label and assignee from the panel, and keeps lifecycle state in the tabs", async () => {
   setIssuesApi(createIssuesMock());
   const user = userEvent.setup();
   render(<IssuesPage />);
   await screen.findByRole("button", { name: "Login sends people back to /home" });
   await user.click(screen.getByRole("button", { name: "Filters" }));
   const panel = await screen.findByRole("dialog", { name: "Filters" });
-  expect(within(panel).getAllByRole("group").map((group) => group.getAttribute("aria-label"))).toEqual(["State", "Labels", "Assignee"]);
+  expect(within(panel).getAllByRole("group").map((group) => group.getAttribute("aria-label"))).toEqual(["Labels", "Assignee"]);
   await user.click(within(panel).getByRole("checkbox", { name: /bug/ }));
   await user.click(within(panel).getByRole("radio", { name: "Unassigned" }));
   await user.click(within(panel).getByRole("button", { name: "Apply" }));
@@ -111,7 +114,7 @@ it("filters by label and assignee from the panel, and offers only state, labels 
   expect(screen.getByRole("button", { name: "Remove Unassigned" })).toBeVisible();
 });
 
-it("says nothing matches and keeps the one way out", async () => {
+it("says nothing matches and keeps independent reset actions", async () => {
   setIssuesApi(createIssuesMock());
   const user = userEvent.setup();
   render(<IssuesPage />);
@@ -189,6 +192,7 @@ it("keeps one column on a phone and moves the tracker and filters into one Filte
   render(<IssuesPage />);
   await screen.findByRole("button", { name: "Login sends people back to /home" });
   expect(screen.queryByRole("button", { name: /^Tracker/ })).toBeNull();
+  expect(screen.getByText("All trackers")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Filters" }));
   const sheet = await screen.findByRole("dialog", { name: "Filters" });
   expect(within(sheet).getByRole("group", { name: "Tracker" })).toBeVisible();
@@ -473,4 +477,33 @@ it("spans the full workspace width without centered 1080px islands on Issues", (
   expect(css).toMatch(/\.iss-toolbar\s*\{[^}]*padding:\s*4px 28px 12px;/s);
   expect(css).toMatch(/\.iss-table\s*\{[^}]*padding:\s*0 28px 24px;/s);
   expect(css).toMatch(/\.iss-detail\s*\{[^}]*padding:\s*8px 28px 32px;/s);
+});
+
+it("expands overflow and opens linked work without navigating to the issue", async () => {
+  const item = issueFixtures()[0]!;
+  item.labels = ["one", "two", "three", "four", "five"].map((name) => ({ name }));
+  item.assignees = ["sam", "mira", "alex", "devon"].map((login) => ({ login }));
+  setIssuesApi(createIssuesMock({ issues: [item] }));
+  const user = userEvent.setup();
+  render(<IssuesPage />);
+  expect(await screen.findByRole("link", { name: "Open thread" })).toHaveAttribute("href", "#/threads/thread-1");
+  expect(screen.queryByText("five")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Show 2 more labels" }));
+  expect(screen.getByText("five")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Show 1 more assignee" }));
+  expect(screen.getByTitle("devon")).toBeInTheDocument();
+  expect(window.location.hash).toBe("#/issues");
+});
+
+it("restores the search and row after returning from a later issue page", async () => {
+  setIssuesApi(createIssuesMock({ pageSize: 1 }));
+  const user = userEvent.setup();
+  render(<IssuesPage />);
+  await user.type(await screen.findByRole("searchbox"), "picker{Enter}");
+  await user.click(await screen.findByRole("button", { name: "Load more" }));
+  const title = "Icon picker search is slow";
+  await user.click(await screen.findByRole("button", { name: title }));
+  await user.click(await screen.findByRole("link", { name: "Back to Issues" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: title })).toHaveFocus());
+  expect(screen.getByRole("searchbox")).toHaveValue("picker");
 });

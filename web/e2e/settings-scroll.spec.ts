@@ -7,7 +7,6 @@ for (const width of [1024, 375]) {
     await page.goto("/#/settings/keybindings");
     const nav = page.getByRole("navigation", { name: "Settings sections" });
     await expect(nav.getByRole("link", { name: "Keybindings" })).toBeVisible();
-    await nav.getByRole("button", { name: "Advanced", exact: true }).click();
     await nav.getByRole("link", { name: "Maintenance", exact: true }).click();
     await expect(page.locator(".browser")).toBeAttached();
     await nav.getByRole("link", { name: "Keybindings" }).click();

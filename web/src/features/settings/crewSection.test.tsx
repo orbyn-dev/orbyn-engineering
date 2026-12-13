@@ -15,14 +15,14 @@ beforeEach(() => {
 const crewCalls = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes("/api/crew"));
 
 describe("the Crew category of Settings", () => {
-  it("is there in the Workspace group while the service says Crew Preview is on", async () => {
+  it("is there in the Agents & automation group while the service says Crew Preview is on", async () => {
     mock.reset("crew");
     useConnection.setState({ crewPreview: true });
     render(<SettingsPage section={null} onClose={() => undefined} />);
     const link = await screen.findByRole("link", { name: "Crew" });
     expect(link).toBeVisible();
-    const workspaceGroup = link.closest(".settings-group-list");
-    expect(workspaceGroup?.querySelector(".settings-group")?.textContent).toBe("Workspace");
+    const agentsGroup = link.closest(".settings-group-list");
+    expect(agentsGroup?.querySelector(".settings-group")?.textContent).toBe("Agents & automation");
   });
 
   it("is not there while it is off or not known yet, and Settings asks no Crew route (a 404 there is logged by the browser)", async () => {

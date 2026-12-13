@@ -114,12 +114,11 @@ export function FailedTrackers({ failed, onRetry, onCopy }: { failed: IssueList[
   );
 }
 
-export const NoMatch = ({ words, onClear }: { words: string; onClear(): void }) => (
+export const NoMatch = ({ words }: { words: string }) => (
   <div className="iss-nomatch">
     <Search size={20} aria-hidden />
     <b>No issue matches</b>
     <p>{words}</p>
-    <Button icon={<X size={14} aria-hidden />} tone="primary" onClick={onClear}>Clear filters</Button>
   </div>
 );
 

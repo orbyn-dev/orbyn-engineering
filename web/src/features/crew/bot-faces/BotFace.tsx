@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react";
 import { useUi } from "../../../product/state/ui";
 import "./botFaces.css";
+import { useFaceMotion } from "./useFaceMotion";
 import { motionPhase } from "./phase";
 import {
   ROLE_META,
@@ -229,6 +230,7 @@ export function BotFace({
   animated,
   animMode,
   phaseSeed,
+  reaction,
   label,
   className,
 }: BotFaceProps) {
@@ -240,6 +242,7 @@ export function BotFace({
     ? "off"
     : animMode ?? (botAnimMode === "expressive" ? "expressive" : "subtle");
 
+  const root = useFaceMotion(isAnimated && resolvedAnimMode !== "off" && size > 24, state, reaction);
   const meta = role === "custom" ? null : ROLE_META[role];
   const resolvedShape: BotShape = role === "custom" ? (shape ?? "squircle") : meta!.shape;
   const headFill = color ?? (meta ? meta.colorVar : "var(--color-primary)");
@@ -257,6 +260,7 @@ export function BotFace({
 
   return (
     <span
+      ref={root}
       className={className ? `bf-root ${className}` : "bf-root"}
       data-role={role}
       data-state={state}
@@ -275,6 +279,10 @@ export function BotFace({
           <g className="bf-shell">
             {renderHeadShape(resolvedShape, headFill, eyeFill)}
             {renderEyes(resolvedShape, state, eyeFill)}
+            {reaction?.kind === "success" && state === "idle" ? (
+              <path className="bf-smile" d={resolvedShape === "diamond" ? "M27 42Q32 47 37 42" : "M27 39Q32 44 37 39"}
+                fill="none" stroke={eyeFill} strokeWidth={2} strokeLinecap="round" />
+            ) : null}
           </g>
         </svg>
       </span>

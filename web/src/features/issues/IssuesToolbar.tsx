@@ -8,7 +8,7 @@ import { Menu } from "../../ui/Menu";
 import { Presence } from "../../ui/Presence";
 import { useSortOffered } from "./api";
 import { useViews, ViewsPanel, viewsLabel } from "./IssueViews";
-import { activeChips, noQuery, parseSearch, shownLine, sortWord, TRACKER_BADGES } from "./model";
+import { activeChips, parseSearch, shownLine, sortWord, TRACKER_BADGES } from "./model";
 
 const STATES = [["open", "Open"], ["closed", "Closed"], ["all", "All"]] as const;
 const ASSIGNEES = [["any", "Anyone"], ["me", "Assigned to me"], ["none", "Unassigned"]] as const;
@@ -53,7 +53,7 @@ function TrackerGroup({ query, trackers, onPick, dismiss }: { query: IssueQuery;
   );
 }
 
-/** State, labels and assignee: the only filters. On a phone the tracker joins them in the one sheet. */
+/** State lives in the tabs. On a phone the tracker joins them in the one sheet. */
 function FilterPanel({ query, trackers, labels, phone, onApply, dismiss }: { query: IssueQuery; trackers: TrackerRow[]; labels: ToolbarProps["labels"]; phone: boolean; onApply(next: IssueQuery): void; dismiss(): void }) {
   const [draft, setDraft] = useState(query);
   const toggle = (name: string) => setDraft({ ...draft, labels: draft.labels.includes(name) ? draft.labels.filter((one) => one !== name) : [...draft.labels, name] });
@@ -61,12 +61,6 @@ function FilterPanel({ query, trackers, labels, phone, onApply, dismiss }: { que
   return (
     <form className="iss-panel" onSubmit={(event: FormEvent) => { event.preventDefault(); onApply(draft); dismiss(); }}>
       {phone ? <TrackerGroup query={draft} trackers={trackers} onPick={(tracker) => setDraft({ ...draft, tracker })} /> : null}
-      <div role="group" aria-label="State" className="iss-group">
-        <b>State</b>
-        {STATES.map(([id, word]) => (
-          <label key={id}><input type="radio" name="iss-state" checked={draft.state === id} onChange={() => setDraft({ ...draft, state: id })} />{word}</label>
-        ))}
-      </div>
       <div role="group" aria-label="Labels" className="iss-group">
         <b>Labels</b>
         {known.length === 0 ? <span className="iss-quiet">No labels in this list</span> : known.map((name) => (
@@ -84,7 +78,7 @@ function FilterPanel({ query, trackers, labels, phone, onApply, dismiss }: { que
         ))}
       </div>
       <div className="iss-panel-foot">
-        <Button small tone="quiet" onClick={() => setDraft({ ...noQuery, tracker: draft.tracker, text: draft.text, sort: draft.sort })}>Clear</Button>
+        <Button small tone="quiet" onClick={() => setDraft({ ...draft, labels: [], assignee: "any" })}>Clear</Button>
         <Button small tone="primary" type="submit">Apply</Button>
       </div>
     </form>
@@ -124,7 +118,7 @@ export function IssuesToolbar(props: ToolbarProps) {
     else if (id === "assignee") onQuery({ ...query, assignee: "any" });
     else onQuery({ ...query, labels: query.labels.filter((label) => `label:${label}` !== id) });
   };
-  const clear = () => { setText(""); onQuery({ ...noQuery, tracker: query.tracker, state: query.state, sort: query.sort }); };
+  const clear = () => onQuery({ ...query, labels: [], assignee: "any" });
   const trackerLabel = query.tracker === null ? "All trackers" : TRACKER_NAMES[query.tracker];
   const sheet = phone && menu?.kind === "filters";
   return (
@@ -142,7 +136,7 @@ export function IssuesToolbar(props: ToolbarProps) {
         {phone ? null : <kbd aria-hidden>/</kbd>}
       </form>
       <div className="iss-ctls">
-        {phone ? null : (
+        {phone ? <span className="iss-quiet">{trackerLabel}</span> : (
           <button type="button" className="iss-ctl" aria-haspopup="dialog" aria-expanded={menu?.kind === "tracker"} aria-label={`Tracker: ${trackerLabel}`} onClick={(event) => toggle("tracker", event.currentTarget)}>
             <span className="iss-badge" aria-hidden>{badge(query.tracker)}</span>{trackerLabel}<ChevronDown size={12} aria-hidden />
           </button>
@@ -197,7 +191,8 @@ export function IssuesToolbar(props: ToolbarProps) {
             <span key={chip.id} className="iss-chip">{chip.label}<button type="button" aria-label={`Remove ${chip.label}`} onClick={() => remove(chip.id)}><X size={11} aria-hidden /></button></span>
           ))}
           {props.shown !== null && counts ? <span className="iss-count" role="status">{shownLine(props.shown, counts, query.state)}</span> : null}
-          <button type="button" className="iss-clear" onClick={clear}>Clear filters</button>
+          {filterCount > 0 ? <button type="button" className="iss-clear" onClick={clear}>Clear filters</button> : null}
+          {query.text ? <button type="button" className="iss-clear" onClick={() => remove("text")}>Clear search</button> : null}
         </div>
       ) : null}
       {menu ? (

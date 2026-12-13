@@ -30,7 +30,7 @@ const ROLES: readonly Exclude<BotRole, "custom">[] = [
   "researcher",
 ];
 const STATES: readonly BotState[] = ["idle", "thinking", "working", "compacting", "waiting", "failed"];
-const SIZES: readonly BotSize[] = [16, 24, 28, 40, 56, 64];
+const SIZES: readonly BotSize[] = [16, 24, 28, 32, 40, 48, 56, 64];
 const SHAPES: readonly BotShape[] = ["diamond", "block", "squircle", "shield", "hex", "cloud"];
 
 const cssText = readFileSync(join(process.cwd(), "src/features/crew/bot-faces/botFaces.css"), "utf8");
@@ -129,6 +129,33 @@ describe("BotFace", () => {
     } else {
       expect(eyes!.querySelectorAll("rect")).toHaveLength(2);
       expect(eyes!.querySelectorAll("path")).toHaveLength(0);
+    }
+  });
+
+  it("does not react to hydration, repeats, interruption, or a tiny icon", () => {
+    const { container, rerender } = render(<BotFace role="builder" state="waiting" />);
+    const face = container.querySelector(".bf-root");
+    expect(face).not.toHaveAttribute("data-reaction");
+    const success = { id: "fresh-task", kind: "success" } as const;
+    rerender(<BotFace role="builder" state="idle" reaction={success} />);
+    expect(face).toHaveAttribute("data-reaction", "success");
+    expect(container.querySelector(".bf-smile")).toBeInTheDocument();
+    rerender(<BotFace role="builder" state="failed" reaction={success} />);
+    expect(face).not.toHaveAttribute("data-reaction");
+    expect(container.querySelector(".bf-smile")).toBeNull();
+    rerender(<BotFace role="builder" state="idle" reaction={success} />);
+    expect(face).not.toHaveAttribute("data-reaction");
+    rerender(<BotFace role="builder" state="waiting" size={24} reaction={{ id: "another", kind: "look-up" }} />);
+    expect(face).not.toHaveAttribute("data-reaction");
+  });
+
+  it("keeps explicit reactions still under reduced motion", () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    try {
+      const { container } = render(<BotFace role="reviewer" state="waiting" reaction={{ id: "request", kind: "look-up" }} />);
+      expect(container.querySelector(".bf-root")).not.toHaveAttribute("data-reaction");
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 
@@ -249,7 +276,13 @@ describe("BotStatusPill", () => {
 describe("botFaces.css animation and token rules", () => {
   it("defines only GPU-composited transform and opacity inside @keyframes", () => {
     const keyframeBlocks = [...cssText.matchAll(/@keyframes\s+([a-z0-9-]+)\s*\{([\s\S]*?\})\s*\}/gi)];
-    expect(keyframeBlocks.length).toBe(19);
+    // Check the exact motion inventory, including the replacement for the old waiting loops.
+    const expected = [
+      "blink", "look", "halo-think", "bob", "halo-work", "dot-pulse", "compact", "spin",
+      "breathe", "float", "tilt", "sheen", "crown", "visor", "accent", "eye-focus", "halo-compact",
+      "attend", "focus", "nod", "smile", "send", "glance",
+    ];
+    expect(keyframeBlocks.map((match) => match[1]).sort()).toEqual(expected.map((name) => `bf-${name}`).sort());
     for (const [, name, body = ""] of keyframeBlocks) {
       const properties = [...body.matchAll(/([a-z-]+)\s*:/gi)].map((m) => m[1]!.toLowerCase());
       expect(properties.length, name).toBeGreaterThan(0);
@@ -359,6 +392,17 @@ describe("readCrewFlowCrewsSafe", () => {
 });
 
 describe("BotFacesPreview and preview route", () => {
+  it("replays the preview’s sample events only on demand", () => {
+    const { container } = render(<BotFacesPreview />);
+    expect(container.querySelector("[data-reaction]")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Replay reactions" }));
+    for (const kind of ["look-up", "focus", "success", "send", "receive"]) {
+      expect(container.querySelector(`[data-reaction="${kind}"]`)).toBeInTheDocument();
+    }
+    fireEvent.click(screen.getByRole("button", { name: /Bot animations:/i }));
+    expect(container.querySelector("[data-reaction]")).toBeNull();
+  });
+
   it("resolves dev preview routes for bot-faces and renders interactive animation toggle", () => {
     expect(crewPreviewRoute("#/preview/crew/bot-faces")).toBe("bot-faces");
     expect(crewPreviewRoute("#/preview/crew/crew-bot-faces")).toBe("crew-bot-faces");

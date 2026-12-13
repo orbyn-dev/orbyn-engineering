@@ -31,6 +31,7 @@ import {
   modelOptionsForProvider,
   modelsForProvider,
   useCrewProfiles,
+  useCrewProfileWrites,
 } from "./crewProfileStore";
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -42,6 +43,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 describe("crewProfileStore live API hydration, persistence, and offline fallback", () => {
   beforeEach(() => {
+    useCrewProfileWrites.setState(new Map(), true);
     useCrewProfiles.setState({
       global: structuredClone(DEFAULT_CREW_GLOBAL),
       projects: {},
@@ -125,6 +127,41 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
     expect(profile.staleReasons).toEqual(["Reviewer provider signed out"]);
     expect(profile.checks).toEqual(["cargo test"]);
     expect(profile.defaultThreadMode).toBe("team");
+  });
+
+  it.each([null, "proj-race"])("keeps a newer PUT queued while hydration waits for %s", async (project) => {
+    const mock = createCrewChannelMock();
+    let release!: () => void;
+    const first = new Promise<void>((resolve) => { release = resolve; });
+    const writes: number[] = [];
+    const methods: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const method = init?.method ?? "GET";
+      methods.push(method);
+      const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+      if (method === "PUT") {
+        writes.push(body.max_parallel_bots);
+        if (writes.length === 1) await first;
+      }
+      const res = mock.handle(method, new URL(url, "http://localhost").pathname, body);
+      return jsonResponse(res?.body ?? {}, res?.status ?? 404);
+    });
+    const store = useCrewProfiles.getState();
+    const edit = (maxParallelBots: number) => project
+      ? store.saveProjectProfile(project, { status: "ready", maxParallelBots })
+      : store.setGlobal({ maxParallelBots });
+    edit(4);
+    await vi.waitFor(() => expect(writes).toEqual([4]));
+    const hydration = project ? store.hydrateProject(project) : store.hydrateGlobal();
+    edit(5);
+    release();
+    await hydration;
+    await vi.waitFor(() => expect(useCrewProfileWrites.getState().get(project)?.state).toBe("saved"));
+    expect(methods).toEqual(["PUT", "PUT"]);
+    expect(writes).toEqual([4, 5]);
+    const latest = useCrewProfiles.getState();
+    expect((project ? latest.getProjectProfile(project) : latest.global).maxParallelBots).toBe(5);
   });
 
   it("persists global and project mutations via PUT and probe via POST", async () => {
@@ -217,6 +254,27 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
     expect(probed.status).toBe("proposed");
     expect(probed.workMode).toBe("parallel");
     expect(useCrewProfiles.getState().projects["proj-probe-work-mode"]?.workMode).toBe("parallel");
+  });
+
+  it("tracks pending and failed project saves independently, including a failed reset", async () => {
+    const requests = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Offline"));
+    const store = useCrewProfiles.getState();
+    store.saveProjectProfile("p-edit", { status: "ready", defaultThreadMode: "solo" });
+    store.resetProjectToDefaults("p-reset");
+    const status = (id: string) => useCrewProfileWrites.getState().get(id);
+    expect(status("p-edit")?.state).toBe("saving");
+    expect(status("p-reset")?.state).toBe("saving");
+    await vi.waitFor(() => expect(status("p-edit")?.state).toBe("failed"));
+    await vi.waitFor(() => expect(status("p-reset")?.state).toBe("failed"));
+    const failure = status("p-reset");
+    if (failure?.state !== "failed") throw new Error("Expected a failed reset");
+    const mock = createCrewChannelMock();
+    requests.mockImplementation(async () => jsonResponse(mock.handle("DELETE", "/api/crew/projects/p-reset/profile")!.body));
+    failure.retry();
+    await vi.waitFor(() => expect(status("p-reset")?.state).toBe("saved"));
+    expect(requests.mock.calls.at(-1)?.[1]?.method).toBe("DELETE");
+    expect(status("p-edit")?.state).toBe("failed");
+    expect(store.getProjectProfile("p-edit").defaultThreadMode).toBe("solo");
   });
 
   it("gracefully falls back to local Zustand state when offline", async () => {

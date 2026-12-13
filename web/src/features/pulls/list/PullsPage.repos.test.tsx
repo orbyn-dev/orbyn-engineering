@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { pullsApi } from "../../../api/pulls";
 import type { PullList, PullRequest } from "../../../api/types";
 import type { RepoRow } from "../../../generated/RepoRow";
+import { QueueScope } from "../../../lib/useQueueReturn";
 import { forgetKept } from "../../../lib/keptData";
 import { useWorkspace } from "../../../product/state/workspace";
 import { PullsPage } from "./PullsPage";
@@ -92,6 +93,40 @@ async function chooseMultiRepoProject(repos: RepoRow[] = REPOS) {
 }
 
 describe("per-repository pull requests (#2735)", () => {
+  it("waits for the saved repository before returning focus to a PR with the same number in two repositories", async () => {
+    const repos = deferred<RepoRow[]>();
+    const planner = deferred<PullRequest[]>();
+    const primaryPull = pr(3, { title: "Primary change" });
+    const plannerPull = pr(3, { title: "Planner change" });
+    vi.mocked(pullsApi.list).mockResolvedValue({ pulls: [{ project_id: "eng", pull: primaryPull }], failed: [] });
+    vi.spyOn(pullsApi, "projectRepos").mockResolvedValueOnce(REPOS).mockReturnValue(repos.promise);
+    const reads = vi.spyOn(pullsApi, "projectPulls").mockImplementation(async (_project, _q, _sig, id) =>
+      !id ? [primaryPull] : id === "r-planner" ? [plannerPull] : [],
+    );
+    const view = render(<QueueScope><PullsPage /></QueueScope>);
+    fireEvent.click(await screen.findByRole("button", { name: "All projects" }));
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: /^orbyn-engineering/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "All repositories" }));
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: /^orbyn-planner/ }));
+    const target = (await screen.findByText("Planner change")).closest("button")!;
+    expect(target).toHaveAttribute("data-queue-key", "eng@r-planner:3");
+    fireEvent.click(target);
+    view.rerender(<QueueScope>{null}</QueueScope>);
+
+    // Recreate the address-keyed screen with a cold repository read. The general list wins the race.
+    forgetKept();
+    window.history.replaceState(null, "", "#/pulls");
+    reads.mockImplementation(async (_project, _q, _sig, id) => id === "r-planner" ? planner.promise : []);
+    view.rerender(<QueueScope><PullsPage /></QueueScope>);
+    const wrong = (await screen.findByText("Primary change")).closest("button")!;
+    await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+    expect(wrong).not.toHaveFocus();
+    await act(async () => repos.resolve(REPOS));
+    expect(screen.getByRole("button", { name: "orbyn-planner" })).toBeInTheDocument();
+    await act(async () => planner.resolve([plannerPull]));
+    await waitFor(() => expect(screen.getByText("Planner change").closest("button")).toHaveFocus());
+  });
+
   it("pulls-repo-menu & pulls-repo-one: shows Repository button only for multi-repo projects, lists counts, and scopes rows/sublines", async () => {
     vi.spyOn(pullsApi, "projectPulls").mockImplementation(async (_project, _q, _sig, repoId) => {
       if (!repoId) return [pr(142, { title: "Return to the page people came from", head: "fix/login", author: "riley" }), pr(139, { title: "Project icon picker", author: "mika" })];
@@ -145,7 +180,7 @@ describe("per-repository pull requests (#2735)", () => {
     expect(menu.querySelector(".pulls-repo-scroll")).not.toBeNull();
     // 0 count renders with data-zero muted flag.
     const emptyItem = within(menu).getByRole("menuitemradio", { name: /^orbyn-repo-8/ });
-    expect(emptyItem.querySelector(".pulls-k[data-zero]")).toHaveTextContent("0");
+    await waitFor(() => expect(emptyItem.querySelector(".pulls-k[data-zero]")).toHaveTextContent("0"));
 
     fireEvent.change(search, { target: { value: "repo-8" } });
     // All repositories stays pinned first even while filtering.

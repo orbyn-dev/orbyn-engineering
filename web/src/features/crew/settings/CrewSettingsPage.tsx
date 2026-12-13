@@ -18,6 +18,7 @@ import {
   isAuthoritativeEngineModels,
   normalizeProviderName,
   useCrewProfiles,
+  useCrewProfileWrites,
   type BotAnimMode,
   type CrewRoleConfig,
   type CrewThreadMode,
@@ -29,12 +30,13 @@ import "./crewSettings.css";
 
 const TURN_LIMIT_OPTIONS = [12, 24, 40, 60] as const;
 
-function SettingLine({ id, title, description, children }: { id?: string; title: string; description: string; children: ReactNode }) {
+function SettingLine({ id, title, description, scope, children }: { id?: string; title: string; description: string; scope?: string; children: ReactNode }) {
   return (
     <div id={id} tabIndex={id ? -1 : undefined} className="crew-setting-row">
       <div className="crew-setting-text">
         <span className="crew-setting-title">{title}</span>
         <span className="crew-setting-desc">{description}</span>
+        {scope ? <span className="crew-setting-desc">{scope}</span> : null}
       </div>
       <div className="crew-setting-control">{children}</div>
     </div>
@@ -94,6 +96,17 @@ function CrewAdvancedGroup({ id, label, summary, defaultOpen = false, children }
       </div>
     </section>
   );
+}
+
+function CrewSaveFeedback({ projectId, label }: { projectId: string | null; label: string }) {
+  const status = useCrewProfileWrites((writes) => writes.get(projectId));
+  if (!status) return null;
+  if (status.state === "failed") {
+    return <div role="alert" className="field-error">
+      Couldn’t save changes for {label}. <Button small onClick={status.retry}>Retry</Button>
+    </div>;
+  }
+  return <span role="status" className="crew-setting-desc">{label} · {status.state === "saving" ? "Saving…" : "Saved"}</span>;
 }
 
 export function CrewSettingsPage() {
@@ -165,6 +178,10 @@ export function CrewSettingsPage() {
     hasProjectOverride && scopedProfile?.defaultThreadMode
       ? scopedProfile.defaultThreadMode
       : global.defaultThreadMode;
+  const modeOverridden = hasProjectOverride && scopedProfile?.defaultThreadMode != null;
+  const modeScope = selectedProject
+    ? `${selectedProject.name} · ${activeDefaultThreadMode === "team" ? "Team" : "Solo"} · ${modeOverridden ? "Project override" : "Inherited"}`
+    : "Applies to projects without a mode override";
   const activeTurnLimit =
     hasProjectOverride && scopedProfile?.turnLimit
       ? scopedProfile.turnLimit
@@ -284,12 +301,16 @@ export function CrewSettingsPage() {
             <span className="crew-scope-helper">Choose a specific project to edit a per-project override</span>
           )}
         </div>
+        <CrewSaveFeedback projectId={null} label="All projects" />
+        {selectedProject ? <CrewSaveFeedback projectId={selectedProject.id} label={selectedProject.name} /> : null}
       </section>
 
       <div className="crew-basics-list">
-        <SettingLine id="crew-default-new-thread-mode" title="Default new thread mode" description="Start every new thread with your project team, or chat with a single model.">
+        <SettingLine id="crew-default-new-thread-mode" title="Default mode for new threads" scope={modeScope}
+          description="New threads start with Crew or a single model. Existing threads keep their current mode.">
+          {modeOverridden ? <Button small tone="quiet" onClick={() => patchScopedProject({ defaultThreadMode: null })}>Use inherited value</Button> : null}
           <CrewSegmented<CrewThreadMode>
-            label="Default new thread mode"
+            label="Default mode for new threads"
             value={activeDefaultThreadMode}
             options={[{ value: "team", label: "Chief of Staff (Team)" }, { value: "solo", label: "Solo" }]}
             onChange={(next) =>
@@ -300,14 +321,14 @@ export function CrewSettingsPage() {
           />
         </SettingLine>
 
-        <SettingLine id="crew-auto-setup-new-projects" title="Auto-setup new projects" description="Let Chief of Staff detect installed providers and propose a team when a project isn't set up yet.">
+        <SettingLine id="crew-auto-setup-new-projects" title="Auto-setup new projects" scope="Applies to all new projects" description="Let Chief of Staff detect installed providers and propose a team when a project isn't set up yet.">
           <div className="crew-switch-wrap">
             <span className="crew-switch-label">{global.autoSetupProjects ? "On" : "Off"}</span>
             <input type="checkbox" role="switch" aria-label="Auto-setup new projects" checked={global.autoSetupProjects} onChange={(event) => setGlobal({ autoSetupProjects: event.target.checked })} />
           </div>
         </SettingLine>
 
-        <SettingLine id="crew-bot-face-animations" title="Bot face animations" description="Always respects your system Reduced Motion setting.">
+        <SettingLine id="crew-bot-face-animations" title="Bot face animations" scope="Applies to all projects" description="Always respects your system Reduced Motion setting.">
           <CrewSegmented<BotAnimMode>
             label="Bot face animations"
             value={global.botAnimations}

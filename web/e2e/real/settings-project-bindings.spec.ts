@@ -43,7 +43,7 @@ for (const row of ROWS) {
     await expect.poll(async () => pref(row.key, projectId)).toMatchObject({ value: !row.initial, source: "project" });
     expect(await pref(row.key)).toEqual(environment);
 
-    await page.getByRole("button", { name: `Reset ${row.title} to default`, exact: true }).click();
+    await page.getByRole("button", { name: `Use inherited value for ${row.title}`, exact: true }).click();
     await expect.poll(async () => (await pref(row.key, projectId))?.source).not.toBe("project");
     expect((await pref(row.key, projectId))?.value).toBe(row.initial);
     await expect(toggle).toHaveAttribute("aria-checked", String(row.initial));
