@@ -14,7 +14,7 @@ export function historyScan(now: number): HistoryScan {
 }
 
 export const acpRegistry: AcpRegistryEntry[] = [
-  { id: "gemini", name: "Gemini CLI", version: "0.31.0", description: "Google", installable: ["npx"], engine: "gemini-acp" },
+  { id: "gemini", name: "Gemini CLI", version: "0.31.0", description: "Google", installable: ["npx"], engine: "gemini" },
   { id: "goose", name: "Goose", version: "1.2.0", description: "Block", installable: ["binary"], engine: null },
   { id: "opencode", name: "OpenCode", version: "0.9.4", description: "SST", installable: ["npx"], engine: null },
   { id: "kimi", name: "Kimi Code", version: "1.0.0", description: "Moonshot", installable: ["binary"], engine: null },

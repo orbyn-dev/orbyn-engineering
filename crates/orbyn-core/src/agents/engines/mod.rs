@@ -490,7 +490,18 @@ impl EngineManager {
                 drivers.push(self.custom_driver(engine.as_custom())?);
             }
         }
+        let custom_ids: HashSet<String> = custom.iter().map(|own| own.id.clone()).collect();
         for engine in custom {
+            if let Some(registry_id) = engine.id.strip_prefix("acp-")
+                && let Some(known_id) =
+                    crate::agents::acp_registry::built_in_engine_for_registry_agent(registry_id)
+                && (drivers
+                    .iter()
+                    .any(|existing| existing.descriptor().id == known_id)
+                    || custom_ids.contains(known_id))
+            {
+                continue;
+            }
             drivers.push(self.custom_driver(engine)?);
         }
         for instance in self.instances()? {
@@ -947,7 +958,15 @@ impl EngineManager {
             let program = path.to_string_lossy();
             if matches!(
                 family.as_str(),
-                "opencode" | "kiro" | "fx" | "antigravity" | "muse" | "pi" | "grok" | "deepseek"
+                "opencode"
+                    | "kiro"
+                    | "fx"
+                    | "antigravity"
+                    | "muse"
+                    | "pi"
+                    | "grok"
+                    | "gemini"
+                    | "deepseek"
             ) && probe.version.is_none()
             {
                 probe.version = probe::probe_cli(&program, &["--version"]).await.version;
@@ -1691,5 +1710,7 @@ fn wants_update(status: &EngineStatus) -> bool {
             .is_some_and(|latest| status.version.as_deref() != Some(latest))
 }
 
+#[cfg(test)]
+mod gemini_tests;
 #[cfg(test)]
 mod tests;

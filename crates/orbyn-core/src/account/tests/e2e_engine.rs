@@ -505,7 +505,11 @@ async fn three_pcs_sync_encrypted_usage_snapshots_across_all_providers() {
     assert_eq!(combined.selected_device.as_deref(), Some("all"));
 
     let names: Vec<&str> = combined.engines.iter().map(|e| e.engine.as_str()).collect();
-    let mut expected_order: Vec<&str> = FIRST_CLASS_PROVIDERS.to_vec();
+    let mut expected_order: Vec<&str> = FIRST_CLASS_PROVIDERS
+        .iter()
+        .copied()
+        .filter(|id| *id != "gemini")
+        .collect();
     expected_order.push("acme-acp");
     assert_eq!(names, expected_order);
 

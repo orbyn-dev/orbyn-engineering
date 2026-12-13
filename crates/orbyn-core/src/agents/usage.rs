@@ -67,7 +67,7 @@ pub const STANDARD_TIER: &str = "standard";
 pub(crate) const CURSOR: &str = "cursor";
 
 /// First-class provider IDs in canonical display order. Custom ACP engines sort alphabetically after these.
-pub const FIRST_CLASS_PROVIDERS: [&str; 11] = [
+pub const FIRST_CLASS_PROVIDERS: [&str; 12] = [
     "claude",
     "codex",
     "muse",
@@ -79,6 +79,7 @@ pub const FIRST_CLASS_PROVIDERS: [&str; 11] = [
     "acp",
     "antigravity",
     "grok",
+    "gemini",
 ];
 
 /// The tiers history names. Anything else is counted as `other`, never dropped.

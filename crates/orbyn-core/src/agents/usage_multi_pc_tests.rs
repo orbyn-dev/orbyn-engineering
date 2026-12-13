@@ -448,7 +448,11 @@ async fn three_pcs_merge_all_providers_filter_devices_and_preserve_privacy() {
             .unwrap();
         assert_eq!(report.selected_device.as_deref(), Some("all"));
         let names: Vec<&str> = report.engines.iter().map(|e| e.engine.as_str()).collect();
-        let mut expected_order: Vec<&str> = FIRST_CLASS_PROVIDERS.to_vec();
+        let mut expected_order: Vec<&str> = FIRST_CLASS_PROVIDERS
+            .iter()
+            .copied()
+            .filter(|id| *id != "gemini")
+            .collect();
         expected_order.push("acme-acp");
         assert_eq!(names, expected_order);
         assert_eq!(names[0], "claude");

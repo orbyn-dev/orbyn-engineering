@@ -342,6 +342,12 @@ describe("CrewProjectSetup", () => {
     expect(
       builderProviderSelect.closest(".ch-provider-picker")?.querySelector("svg.provider-logo"),
     ).toHaveAttribute("data-provider", "claude");
+    expect(within(builderProviderSelect).getByRole("option", { name: "Gemini CLI" })).toBeInTheDocument();
+    await user.selectOptions(builderProviderSelect, "Gemini CLI");
+    expect(
+      builderProviderSelect.closest(".ch-provider-picker")?.querySelector("svg.provider-logo"),
+    ).toHaveAttribute("data-provider", "gemini");
+    await user.selectOptions(builderProviderSelect, "Claude SDK");
     expect(screen.getByLabelText("Builder model")).toHaveValue("sonnet");
     await user.selectOptions(screen.getByLabelText("Builder model"), "opus");
     await user.selectOptions(screen.getByLabelText("Builder effort"), "Max");
