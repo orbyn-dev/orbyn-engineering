@@ -125,13 +125,40 @@ async fn gitlab_azure_and_forgejo_list_and_merge_through_their_own_clis() {
         assert_eq!(pulls[0]["state"], "open", "{program}");
         assert_eq!(pulls[0]["head"], "h", "{program}");
         assert_eq!(pulls[0]["author"], "a", "{program}");
-        let (code, body) = f
-            .service
-            .send(
-                &format!("/api/projects/{project}/pulls/5/merge"),
-                json!({ "method": "squash", "delete_branch": true }),
-            )
-            .await;
+        let url = format!("/api/projects/{project}/pulls/5/merge");
+        let mut options = json!({ "method": "squash" });
+        if *program == "tea" {
+            // A separate pre-read cannot pin a tea merge. No unsupported option
+            // may be dropped to make the request succeed through the legacy CLI.
+            for (key, value) in [
+                (
+                    "expected_head",
+                    json!("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+                ),
+                ("delete_branch", json!(true)),
+                ("auto", json!(true)),
+                ("subject", json!("Subject")),
+                ("body", json!("Body")),
+                ("strip_credits", json!(true)),
+                ("remove_agent_credits", json!(true)),
+            ] {
+                let mut guarded = options.clone();
+                guarded[key] = value;
+                let (code, body) = f.service.send(&url, guarded).await;
+                assert_eq!(
+                    (code, body["code"].as_str()),
+                    (422, Some("unsupported")),
+                    "tea {key}: {body}"
+                );
+                assert!(
+                    !f.log().contains("tea pulls merge"),
+                    "tea mutated for {key}"
+                );
+            }
+        } else {
+            options["delete_branch"] = json!(true);
+        }
+        let (code, body) = f.service.send(&url, options).await;
         assert_eq!(code, 202, "{program}: {body}");
     }
     let log = f.log();
@@ -171,16 +198,10 @@ const HEAD_CLIS: &[(&str, &str, &str, &str)] = &[
         "repos pr show",
         "", // handled by AZURE_LIFECYCLE
     ),
-    (
-        "tea",
-        "https://codeberg.org/o/r.git",
-        "api repos",
-        r#"{"head":{"sha":"HEAD"}}"#,
-    ),
 ];
 
 #[tokio::test]
-async fn forges_without_a_head_flag_read_the_head_before_they_merge() {
+async fn gitlab_rebase_and_azure_read_the_head_before_they_merge() {
     let f = fixture().await;
     let dir = f
         .checkout
@@ -256,7 +277,7 @@ async fn forges_without_a_head_flag_read_the_head_before_they_merge() {
         assert_eq!(merged(&f.log()), before, "{program}");
 
         // Azure always obtains a source commit for the pinned PATCH and checks the result.
-        // The legacy command paths do not pre-read without an expected head.
+        // GitLab rebase skips the pre-read without an expected head.
         std::fs::write(bin.join("head"), "cccccccccccccccccccccccccccccccccccccccc").unwrap();
         let _ = std::fs::remove_file(bin.join("unreadable"));
         let reads = f.log().matches(read).count();
