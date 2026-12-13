@@ -374,6 +374,8 @@ export function useThreadBotPanelTabs({
           threadId={thread.id}
           projectId={thread.project_id}
           worktree={bot.worktree ?? thread.worktree?.branch ?? null}
+          subagents={bot.subagents}
+          helpers={bot.helpers}
           onStop={(targetBotId) => {
             const stop = onStopBot
               ? Promise.resolve(onStopBot(targetBotId))
