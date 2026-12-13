@@ -29,15 +29,7 @@ fn real_view(id: &str) -> crate::crew::EngineView {
     view
 }
 
-const UNMANAGED: [&str; 7] = [
-    "kiro",
-    "droid",
-    "glm",
-    "mistral-vibe",
-    "omp",
-    "deepseek",
-    "pi",
-];
+const UNMANAGED: [&str; 6] = ["kiro", "droid", "glm", "mistral-vibe", "omp", "pi"];
 
 #[test]
 fn every_known_engine_that_cannot_ask_is_in_the_list_below_and_reviewer_only() {

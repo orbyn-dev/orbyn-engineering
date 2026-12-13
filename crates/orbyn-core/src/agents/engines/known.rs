@@ -75,8 +75,12 @@ pub const KNOWN_ENGINES: &[KnownEngine] = &[
         name: "DeepSeek",
         programs: &["dsh"],
         args: &["--profile", "acp"],
+        // Safe baseline permission mode for read-only probes, `models_result`, `run_one_shot`,
+        // and `sessions::perform` so an ambient `danger-full-access` never leaks.
         env: &[("DSH_PERMISSION_MODE", "workspace-write")],
-        asks: false,
+        // DeepSeek Harness `PermissionPresetService` maps `workspace-write` (`workspace-write` + `ask`)
+        // vs `danger-full-access` (`danger-full-access` + `never`); per-run `mode_env` selects the mode.
+        asks: true,
         not_from: &[],
     },
     KnownEngine {
@@ -366,6 +370,33 @@ pub fn mode_args(id: &str, mode: PermissionMode) -> &'static [&'static str] {
     }
 }
 
+/// Environment variables an agent takes for the run's permission mode, overriding any ambient setting.
+pub fn mode_env(id: &str, mode: PermissionMode) -> &'static [(&'static str, &'static str)] {
+    match (id, mode) {
+        ("deepseek", PermissionMode::FullAccess) => {
+            &[("DSH_PERMISSION_MODE", "danger-full-access")]
+        }
+        ("deepseek", _) => &[("DSH_PERMISSION_MODE", "workspace-write")],
+        _ => &[],
+    }
+}
+
+pub fn npm_package(id: &str) -> Option<&'static str> {
+    match id {
+        "deepseek" => Some("@deepseek-ai/dsh"),
+        _ => None,
+    }
+}
+
+pub fn manual_hint(id: &str) -> Option<&'static str> {
+    match id {
+        "deepseek" => Some(
+            "Install or update DeepSeek Harness with `npm i -g @deepseek-ai/dsh`, then refresh.",
+        ),
+        _ => None,
+    }
+}
+
 pub fn effort_launch(id: &str) -> Option<&'static EffortLaunch> {
     (id == "cline").then_some(&CLINE_THINKING)
 }
@@ -543,16 +574,43 @@ mod tests {
             .collect();
         assert_eq!(
             silent,
-            [
-                "deepseek",
-                "droid",
-                "glm",
-                "kiro",
-                "mistral-vibe",
-                "omp",
-                "pi"
-            ]
+            ["droid", "glm", "kiro", "mistral-vibe", "omp", "pi"]
         );
+    }
+
+    #[test]
+    fn deepseek_asks_and_states_its_permission_mode_env_at_launch() {
+        let deepseek = known_engine("deepseek").unwrap();
+        assert!(deepseek.asks);
+        assert_eq!(deepseek.programs, ["dsh"]);
+        assert_eq!(deepseek.args, ["--profile", "acp"]);
+        assert_eq!(deepseek.env, [("DSH_PERMISSION_MODE", "workspace-write")]);
+        for mode in [
+            PermissionMode::Supervised,
+            PermissionMode::AutoEdits,
+            PermissionMode::Auto,
+            PermissionMode::NoApprovals,
+        ] {
+            assert_eq!(
+                mode_env("deepseek", mode),
+                [("DSH_PERMISSION_MODE", "workspace-write")],
+                "{mode:?}"
+            );
+        }
+        assert_eq!(
+            mode_env("deepseek", PermissionMode::FullAccess),
+            [("DSH_PERMISSION_MODE", "danger-full-access")]
+        );
+        assert!(mode_env("fx", PermissionMode::FullAccess).is_empty());
+        assert_eq!(npm_package("deepseek"), Some("@deepseek-ai/dsh"));
+        assert!(npm_package("fx").is_none());
+        assert_eq!(
+            manual_hint("deepseek"),
+            Some(
+                "Install or update DeepSeek Harness with `npm i -g @deepseek-ai/dsh`, then refresh."
+            )
+        );
+        assert!(manual_hint("fx").is_none());
     }
 
     #[test]

@@ -78,6 +78,90 @@ fn model_config(session: &Value) -> Option<&Value> {
     in_category
         .find(|option| option.get("id").and_then(Value::as_str) == Some("model"))
         .or(first)
+        .or_else(|| {
+            config_options(session)
+                .find(|option| option.get("id").and_then(Value::as_str) == Some("model"))
+        })
+}
+
+fn is_select_config(option: &Value) -> bool {
+    option
+        .get("type")
+        .and_then(Value::as_str)
+        .is_none_or(|kind| kind == "select")
+        && option.get("id").and_then(Value::as_str).is_some()
+}
+
+fn effort_config(session: &Value) -> Option<&Value> {
+    let selects = || config_options(session).filter(|option| is_select_config(option));
+    selects()
+        .find(|option| option.get("id").and_then(Value::as_str) == Some("reasoning_effort"))
+        .or_else(|| {
+            selects().find(|option| {
+                matches!(
+                    option.get("category").and_then(Value::as_str),
+                    Some("thought_level" | "reasoning" | "reasoning_effort" | "thinking")
+                )
+            })
+        })
+}
+
+fn resolve_effort_value(option: &Value, family: &str, effort: &str) -> Result<String> {
+    let offered: Vec<&str> = config_values(option)
+        .into_iter()
+        .filter_map(|entry| entry.get("value").and_then(Value::as_str))
+        .collect();
+    if offered.is_empty() || offered.contains(&effort) {
+        return Ok(effort.to_owned());
+    }
+    if family == "deepseek" {
+        let aliases: &[&str] = match effort {
+            "none" => &["off", "none"],
+            "minimal" => &["low", "minimal"],
+            "xhigh" => &["xhigh", "max", "high"],
+            "max" => &["max", "xhigh", "high"],
+            _ => &[],
+        };
+        if let Some(alias) = aliases
+            .iter()
+            .copied()
+            .find(|alias| offered.contains(alias))
+        {
+            return Ok(alias.to_owned());
+        }
+    }
+    Err(CoreError::UnsupportedOption(format!(
+        "This agent no longer offers {effort} for {EFFORT}."
+    )))
+}
+
+pub(super) async fn select_effort(
+    rpc: &RpcClient,
+    id: &str,
+    session: &Value,
+    family: &str,
+    effort: &str,
+    explicit_options: &std::collections::BTreeMap<String, String>,
+) -> Result<Value> {
+    let Some(option) = effort_config(session) else {
+        return Ok(session.clone());
+    };
+    let Some(config_id) = option.get("id").and_then(Value::as_str) else {
+        return Ok(session.clone());
+    };
+    if explicit_options.contains_key(&format!("{CONFIG_PREFIX}{config_id}")) {
+        return Ok(session.clone());
+    }
+    let resolved = resolve_effort_value(option, family, effort)?;
+    let params = json!({ "sessionId": id, "configId": config_id, "value": resolved });
+    let reply = rpc
+        .call("session/set_config_option", params, CALL_TIMEOUT)
+        .await?;
+    Ok(if reply.get("configOptions").is_some() {
+        reply
+    } else {
+        session.clone()
+    })
 }
 
 /// A config option's choices. They can be flat or sorted into named groups.
@@ -472,5 +556,116 @@ mod tests {
         assert_eq!(models[0].options[0].values[0].id, "low");
         assert!(models[0].options[0].values[0].default);
         assert!(models[1].options.is_empty());
+    }
+
+    #[test]
+    fn model_config_falls_back_to_id_model_without_category() {
+        let session = json!({
+            "configOptions": [
+                {
+                    "id": "model",
+                    "name": "Model",
+                    "type": "select",
+                    "currentValue": "deepseek-chat",
+                    "options": [
+                        { "value": "deepseek-chat", "name": "DeepSeek Chat" },
+                        { "value": "deepseek-reasoner", "name": "DeepSeek Reasoner" }
+                    ]
+                },
+                {
+                    "id": "reasoning_effort",
+                    "name": "Reasoning Effort",
+                    "type": "select",
+                    "currentValue": "medium",
+                    "options": [
+                        { "value": "off", "name": "Off" },
+                        { "value": "medium", "name": "Medium" },
+                        { "value": "max", "name": "Max" }
+                    ]
+                }
+            ]
+        });
+        let config = model_config(&session).expect("model config fallback");
+        assert_eq!(config.get("id").and_then(Value::as_str), Some("model"));
+        let models = parse_models(&session);
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[0].id, "deepseek-chat");
+        assert!(models[0].is_default);
+        assert_eq!(models[1].id, "deepseek-reasoner");
+        assert!(!models[1].is_default);
+        let options = parse_session_options(&session);
+        assert!(options.iter().all(|o| o.id != "config:model"));
+        assert!(options.iter().any(|o| o.id == "config:reasoning_effort"));
+    }
+
+    #[test]
+    fn effort_option_lookup_alias_resolution_and_unlisted_rejection() {
+        let deepseek_session = json!({
+            "configOptions": [
+                {
+                    "id": "reasoning_effort",
+                    "type": "select",
+                    "options": [
+                        { "value": "off", "name": "Off" },
+                        { "value": "low", "name": "Low" },
+                        { "value": "medium", "name": "Medium" },
+                        { "value": "high", "name": "High" },
+                        { "value": "max", "name": "Max" }
+                    ]
+                }
+            ]
+        });
+        let option = effort_config(&deepseek_session).expect("reasoning_effort option");
+        assert_eq!(
+            option.get("id").and_then(Value::as_str),
+            Some("reasoning_effort")
+        );
+        assert_eq!(
+            resolve_effort_value(option, "deepseek", "medium").unwrap(),
+            "medium"
+        );
+        assert_eq!(
+            resolve_effort_value(option, "deepseek", "none").unwrap(),
+            "off"
+        );
+        assert_eq!(
+            resolve_effort_value(option, "deepseek", "minimal").unwrap(),
+            "low"
+        );
+        assert_eq!(
+            resolve_effort_value(option, "deepseek", "xhigh").unwrap(),
+            "max"
+        );
+        assert_eq!(
+            resolve_effort_value(option, "deepseek", "max").unwrap(),
+            "max"
+        );
+        assert!(matches!(
+            resolve_effort_value(option, "deepseek", "turbo"),
+            Err(CoreError::UnsupportedOption(_))
+        ));
+
+        let category_session = json!({
+            "configOptions": [
+                {
+                    "id": "thinking",
+                    "category": "thought_level",
+                    "options": [{ "value": "low" }, { "value": "high" }]
+                }
+            ]
+        });
+        let cat_option = effort_config(&category_session).expect("thought_level option");
+        assert_eq!(
+            cat_option.get("id").and_then(Value::as_str),
+            Some("thinking")
+        );
+        assert_eq!(
+            resolve_effort_value(cat_option, "other", "high").unwrap(),
+            "high"
+        );
+        assert!(matches!(
+            resolve_effort_value(cat_option, "other", "xhigh"),
+            Err(CoreError::UnsupportedOption(_))
+        ));
     }
 }

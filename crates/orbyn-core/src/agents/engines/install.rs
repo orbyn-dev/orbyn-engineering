@@ -10,6 +10,7 @@ pub const INSTALLABLE_IDS: &[&str] = &[
     "pi",
     "fx",
     "cursor",
+    "deepseek",
 ];
 
 /// A non-interactive command to install a missing engine on this platform.
@@ -112,6 +113,7 @@ pub fn install_plan_for(id: &str, windows: bool) -> Option<InstallPlan> {
             "cursor",
             "curl -fsSL https://cursor.com/install | bash",
         )),
+        ("deepseek", _) => Some(npm_global(&["install", "-g", "@deepseek-ai/dsh"])),
         _ => None,
     }
 }
@@ -169,6 +171,7 @@ mod tests {
                 "/bin/sh",
                 "curl -fsSL https://cursor.com/install | bash",
             ),
+            ("deepseek", "npm", "npm install -g @deepseek-ai/dsh"),
         ];
         for (id, program, display) in cases {
             let plan =
@@ -234,6 +237,11 @@ mod tests {
             pi.display_command,
             "npm install -g --ignore-scripts @earendil-works/pi-coding-agent"
         );
+
+        let deepseek = install_plan_for("deepseek", true).unwrap();
+        assert_eq!(deepseek.program, "npm");
+        assert_eq!(deepseek.args, ["install", "-g", "@deepseek-ai/dsh"]);
+        assert_eq!(deepseek.display_command, "npm install -g @deepseek-ai/dsh");
 
         assert!(install_plan_for("fx", true).is_none());
         assert!(install_plan_for("cursor", true).is_none());

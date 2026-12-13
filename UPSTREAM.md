@@ -22,6 +22,7 @@ Each keeps its own login and license.
 | [Claude Code](https://github.com/anthropics/claude-code) CLI | The Claude driver (`stream-json`) and `engine-host` Claude family (via `@anthropic-ai/claude-agent-sdk`). |
 | [Codex](https://github.com/openai/codex) CLI | The Codex driver and `engine-host` Codex family, through `codex app-server`. |
 | OpenCode, Muse, Pi and `kiro-cli` | Run as external CLIs through `engine-host` families (`opencode`, `muse`, `pi`, and `acp` for `kiro-cli` when enabled). |
+| [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (`@deepseek-ai/dsh`, MIT) | External CLI run via `dsh --profile acp` through the ACP driver and `engine-host` `acp` family. |
 | ACP and AG-UI agents, such as [OpenBot](https://github.com/CopilotKit/openbot) | Any agent you add as a provider instance. |
 | [agent-desktop](https://github.com/vercel-labs/agent-desktop), Apache-2.0 | The optional computer gateway, when it is on your `PATH` or set in `ORBYN_AGENT_DESKTOP`. |
 | `agent-device` (optional) | Optional device automation CLI installed via `POST /api/devices/tools/agent-device/install`. |
