@@ -897,9 +897,19 @@ async fn an_acp_run_ignores_another_sessions_updates_and_unknown_replies() {
 #[tokio::test]
 async fn an_acp_turn_that_stopped_early_or_unexplained_is_not_success() {
     for (tag, expected) in [
-        ("refusal", "it refused to continue"),
-        ("max_tokens", "it ran out of tokens"),
-        ("no-stop-reason", "it did not say why"),
+        (
+            "refusal",
+            "The provider refused this request due to content-filter or policy restrictions. \
+             Modify your prompt or run /compact to clear earlier context, then try again.",
+        ),
+        (
+            "max_tokens",
+            "The agent stopped before finishing: it ran out of tokens.",
+        ),
+        (
+            "no-stop-reason",
+            "The agent stopped before finishing: it did not say why.",
+        ),
     ] {
         let dir = TempDir::new();
         let (service, _) = setup(&dir, Options::default(), "codex").await;
@@ -911,12 +921,9 @@ async fn an_acp_turn_that_stopped_early_or_unexplained_is_not_success() {
         service.admit(&thread, &format!("[{tag}]")).await;
         assert_eq!(service.finished(&thread).await, "failed", "{tag}");
         let events = service.all_events(&thread).await;
-        assert!(
-            events
-                .iter()
-                .any(|event| event.to_string().contains(expected)),
-            "{tag}: {events:?}"
-        );
+        let last = events.last().unwrap();
+        assert_eq!(last["event"]["type"], "RUN_ERROR", "{tag}: {events:?}");
+        assert_eq!(last["event"]["message"], expected, "{tag}: {events:?}");
     }
 }
 

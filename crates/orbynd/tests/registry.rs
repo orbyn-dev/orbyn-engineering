@@ -124,10 +124,10 @@ async fn a_checked_binary_installs_runs_a_turn_and_removes_cleanly() {
         .as_array()
         .unwrap()
         .iter()
-        .filter_map(|entry| entry["id"].as_str())
+        .map(|entry| entry["id"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["good", "wrong", "unsummed", "climber"], "{all}");
-    assert_eq!(all[0]["installable"], json!(["binary"]));
+    assert_eq!(names, ["climber", "good", "unsummed", "wrong"], "{all}");
+    assert_eq!(all[1]["installable"], json!(["binary"]));
     assert_eq!(all[2]["installable"], json!([]), "no digest, no install");
     let found = service.json("/api/acp/registry?q=helpful").await;
     assert_eq!(found.as_array().unwrap().len(), 1);
