@@ -183,16 +183,32 @@ pub(in super::super) async fn pull_checks(
     Ok(checks)
 }
 
+pub(in super::super) async fn open_dependencies(
+    repo: &Repository<'_>,
+    number: u64,
+) -> Result<Vec<Option<u64>>> {
+    match repo.pages(&format!("issues/{number}/dependencies")).await {
+        Ok(rows) => Ok(rows
+            .iter()
+            .filter(|row| field(row, "state") != "closed")
+            .map(|row| row["number"].as_u64().filter(|id| *id > 0))
+            .collect()),
+        Err(CoreError::NotFound(_)) => Ok(Vec::new()),
+        Err(err) => Err(err),
+    }
+}
+
 pub(in super::super) async fn pull_detail(cwd: &Path, number: u64) -> Result<PullRequestDetail> {
     let repo = Repository::open(cwd).await?;
     let value = repo.pull(number).await?;
     let pull = summary(&repo, &value)?;
     let comments_path = format!("issues/{number}/comments");
     let timeline_path = format!("issues/{number}/timeline");
-    let (checks, comments, events) = tokio::join!(
+    let (checks, comments, events, dependencies) = tokio::join!(
         statuses(&repo, &value),
         repo.array(&comments_path),
-        repo.pages(&timeline_path)
+        repo.pages(&timeline_path),
+        open_dependencies(&repo, number)
     );
     // A denied auxiliary read must not hide the PR itself or imply a green build.
     let auto_merge = pull.state == "open"
@@ -234,9 +250,18 @@ pub(in super::super) async fn pull_detail(cwd: &Path, number: u64) -> Result<Pul
         body: field(&value, "body").to_owned(),
         checks: json!(checks.ok()),
         comments: json!(comments.ok()),
-        mergeable: value["mergeable"]
-            .as_bool()
-            .map(|v| if v { "mergeable" } else { "conflicting" }.into()),
+        mergeable: match value["mergeable"].as_bool() {
+            Some(false) => Some("conflicting".into()),
+            Some(true) => match dependencies {
+                Ok(open) if !open.is_empty() => Some("blocked".into()),
+                Ok(_) => Some("mergeable".into()),
+                Err(_) => Some("unknown".into()),
+            },
+            None => match dependencies {
+                Ok(open) if !open.is_empty() => Some("blocked".into()),
+                _ => None,
+            },
+        },
         reviewers: value["requested_reviewers"]
             .as_array()
             .into_iter()
