@@ -1,12 +1,13 @@
 import { SyncFooter, useSignedInAccount } from "../../account";
 import { useLayoutWidth } from "../../../lib/useLayout";
-import { Brain, ChartColumn, Clock, GitPullRequest, Settings, SquarePen } from "lucide-react";
-import { Fragment, useRef, useState, type ReactNode } from "react";
+import { Brain, ChartColumn, ChevronRight, Clock, Folder, GitPullRequest, Plus, Search, Settings } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { routeHref, type Route } from "../../../product/state/route";
 import { useSidebarWidth } from "../../../product/shell/sidebarWidth";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { ProviderLogo, resolveProviderBrand, type ProviderBrand } from "../../../product/ui/ProviderLogo";
+import { IconButton } from "../../../ui/controls";
 import { UpdatePill } from "../app-chrome/Updates";
 import { CrewNavRow } from "../../crew";
 import { IssuesNav } from "../../issues";
@@ -14,6 +15,7 @@ import { PullsCount } from "../../pulls";
 import { SkillsNav } from "../../skills";
 import { undoLabel, undoLatest, useUndoNotice } from "./threadUndo";
 import "./sidebarEngines.css";
+import "./sidebarRedesign.css";
 
 const MIN_WIDTH = 180;
 const MAX_WIDTH = 420;
@@ -79,38 +81,27 @@ function UndoNotice() {
   );
 }
 
-const navRows: { label: string; icon: ReactNode; route: Route; current(route: Route): boolean }[] = [
-  {
-    label: "New thread",
-    icon: <SquarePen size={15} aria-hidden />,
-    route: { name: "new", projectId: null },
-    current: (route) => route.name === "new" || route.name === "home",
-  },
-  {
-    label: "Pull requests",
-    icon: <GitPullRequest size={15} aria-hidden />,
-    route: { name: "pulls" },
-    current: (route) => route.name === "pulls",
-  },
-  {
-    label: "Usage",
-    icon: <ChartColumn size={15} aria-hidden />,
-    route: { name: "usage" },
-    current: (route) => route.name === "usage",
-  },
-  {
-    label: "Scheduled",
-    icon: <Clock size={15} aria-hidden />,
-    route: { name: "tasks" },
-    current: (route) => route.name === "tasks" || (route.name === "settings" && route.section === "tasks"),
-  },
-  {
-    label: "Memory",
-    icon: <Brain size={15} aria-hidden />,
-    route: { name: "memory" },
-    current: (route) => route.name === "memory",
-  },
-];
+export function SidebarTopBar({ route, onQuickJump }: { route: Route; onQuickJump: () => void }) {
+  const isMac = /mac/i.test(navigator.platform);
+  return (
+    <div className="sidebar-search sidebar-toprow">
+      <button type="button" className="search-trigger" onClick={onQuickJump}>
+        <Search size={14} aria-hidden />
+        <span>Quick jump</span>
+        <kbd>{isMac ? "⌘K" : "Ctrl K"}</kbd>
+      </button>
+      <a
+        className="sidebar-new-btn"
+        href={routeHref({ name: "new", projectId: null })}
+        aria-label="New thread"
+        title={isMac ? "New thread (⌘N)" : "New thread (Ctrl+N)"}
+        aria-current={route.name === "new" || route.name === "home" ? "page" : undefined}
+      >
+        <Plus size={15} aria-hidden />
+      </a>
+    </div>
+  );
+}
 
 function NavRow({
   label,
@@ -134,16 +125,146 @@ function NavRow({
 
 /** The labelled places to go. Console, Ledger and Reading list them under the search row. */
 export function SidebarNav({ route, ledger: _ledger }: { route: Route; ledger?: boolean }) {
+  const workspaceRoute =
+    route.name === "skills" ||
+    route.name === "tasks" ||
+    (route.name === "settings" && route.section === "tasks") ||
+    route.name === "memory" ||
+    route.name === "usage";
+  const [workspaceOpen, setWorkspaceOpen] = useState(workspaceRoute);
+  useEffect(() => {
+    if (workspaceRoute) setWorkspaceOpen(true);
+  }, [workspaceRoute]);
+
   return (
     <div className="sidebar-nav">
-      {navRows.map((row) => (
-        <Fragment key={row.label}>
-          <NavRow label={row.label} icon={row.icon} route={row.route} current={row.current(route)} />
-          {row.label === "Pull requests" ? <><IssuesNav current={route.name === "issues"} /><CrewNavRow route={route} /></> : null}
-        </Fragment>
-      ))}
-      <div className="side-label">Tools</div>
-      <SkillsNav route={route} showHeader={false} />
+      <CrewNavRow route={route} />
+      <NavRow
+        label="Pull requests"
+        icon={<GitPullRequest size={15} aria-hidden />}
+        route={{ name: "pulls" }}
+        current={route.name === "pulls"}
+      />
+      <IssuesNav current={route.name === "issues"} />
+      <button
+        type="button"
+        className="sidebar-ws-btn"
+        aria-expanded={workspaceOpen}
+        onClick={() => setWorkspaceOpen((was) => !was)}
+      >
+        <ChevronRight size={13} className="chev" aria-hidden />
+        <span>Workspace</span>
+      </button>
+      {workspaceOpen ? (
+        <div className="sidebar-ws-list">
+          <SkillsNav route={route} showHeader={false} />
+          <NavRow
+            label="Scheduled"
+            icon={<Clock size={14} aria-hidden />}
+            route={{ name: "tasks" }}
+            current={route.name === "tasks" || (route.name === "settings" && route.section === "tasks")}
+          />
+          <NavRow
+            label="Memory"
+            icon={<Brain size={14} aria-hidden />}
+            route={{ name: "memory" }}
+            current={route.name === "memory"}
+          />
+          <NavRow
+            label="Usage"
+            icon={<ChartColumn size={14} aria-hidden />}
+            route={{ name: "usage" }}
+            current={route.name === "usage"}
+          />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function SidebarProjectsHeader({
+  files,
+  activeOnly,
+  onActiveOnlyChange,
+  onToggleFiles,
+  onAddProject,
+  filterSlot,
+}: {
+  files: boolean;
+  activeOnly: boolean;
+  onActiveOnlyChange: (activeOnly: boolean) => void;
+  onToggleFiles: () => void;
+  onAddProject: () => void;
+  filterSlot: ReactNode;
+}) {
+  const allTabRef = useRef<HTMLButtonElement>(null);
+  const activeTabRef = useRef<HTMLButtonElement>(null);
+  const selectTab = (nextActive: boolean, moveFocus = false) => {
+    onActiveOnlyChange(nextActive);
+    if (moveFocus) (nextActive ? activeTabRef : allTabRef).current?.focus();
+  };
+  const onFilterKeyDown = (event: React.KeyboardEvent) => {
+    if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+      event.preventDefault();
+      selectTab(!activeOnly, true);
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      selectTab(false, true);
+    } else if (event.key === "End") {
+      event.preventDefault();
+      selectTab(true, true);
+    }
+  };
+
+  return (
+    <div className="side-label sidebar-proj-hd">
+      <span>Projects</span>
+      <span className="side-label-tools sidebar-proj-ctrls">
+        {!files ? (
+          <div className="sidebar-thread-filter" role="tablist" aria-label="Thread filter" onKeyDown={onFilterKeyDown}>
+            <button
+              ref={allTabRef}
+              type="button"
+              role="tab"
+              className="sidebar-filter-tab"
+              tabIndex={!activeOnly ? 0 : -1}
+              aria-selected={!activeOnly}
+              onClick={() => selectTab(false)}
+            >
+              All
+            </button>
+            <button
+              ref={activeTabRef}
+              type="button"
+              role="tab"
+              className="sidebar-filter-tab"
+              tabIndex={activeOnly ? 0 : -1}
+              aria-selected={activeOnly}
+              onClick={() => selectTab(true)}
+            >
+              Active
+            </button>
+          </div>
+        ) : null}
+        <button
+          type="button"
+          className="sidebar-hd-ic"
+          aria-label="Toggle project files"
+          aria-pressed={files}
+          title={files ? "Back to threads" : "Files"}
+          onClick={onToggleFiles}
+        >
+          <Folder size={13} aria-hidden />
+        </button>
+        {!files ? (
+          <>
+            {filterSlot}
+            <IconButton label="Add project" onClick={onAddProject}>
+              <Plus size={14} aria-hidden />
+            </IconButton>
+          </>
+        ) : null}
+      </span>
     </div>
   );
 }

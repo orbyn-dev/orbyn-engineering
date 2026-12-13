@@ -103,6 +103,8 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["PUT", "/api/crew/projects/{id}/profile"],
   ["POST", "/api/crew/projects/{id}/profile/probe"],
   ["POST", "/api/crew/threads/{id}/channel/post"],
+  ["POST", "/api/crew/threads/{id}/bots/{bot_id}/stop"],
+  ["POST", "/api/crew/threads/{id}/stop-all"],
   ["POST", "/api/crew/flow/tasks/{id}/lanes"],
   ["POST", "/api/crew/flow/tasks/{id}/lanes/cancel"],
   ["POST", "/api/crew/review/{task_id}/consent"],
@@ -199,8 +201,9 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   // Terminal sockets: the key travels as a subprotocol, never in the URL.
   ["GET", "/ws/terminal/{thread_id}"],
   ["GET", "/ws/terminal/{thread_id}/{terminal}"],
-  // Threads: console, terminals, scripts, files, computer use, pull requests, permission mode.
+  // Threads: console, terminals, scripts, files, computer use, pull requests, permission mode, background tasks.
   ["PATCH", "/api/threads/{id}"],
+  ["POST", "/api/threads/{id}/background-tasks/{task_id}/stop"],
   ["POST", "/api/threads/{id}/branches"],
   ["POST", "/api/threads/{id}/branches/switch"],
   ["POST", "/api/threads/{id}/computer"],

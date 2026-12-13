@@ -1,0 +1,63 @@
+import { createContext, createElement, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+
+// The shell remounts each address. Keep only the current queue's place across its list and detail screens.
+const QueueContext = createContext<Map<() => unknown, unknown> | null>(null);
+
+export function QueueScope({ children }: { children: ReactNode }) {
+  const [places] = useState(() => new Map<() => unknown, unknown>());
+  return createElement(QueueContext.Provider, { value: places }, children);
+}
+
+export function useQueuePlace<T>(create: () => T): T {
+  const places = useContext(QueueContext);
+  const [place] = useState(() => (places?.get(create) as T | undefined) ?? create());
+  useEffect(() => {
+    places?.set(create, place);
+  }, [places, create, place]);
+  return place;
+}
+
+export interface QueueBookmark {
+  key: string;
+  index: number;
+  mainTop: number;
+  listTop: number;
+}
+
+/** Keep a route's place only until its detail closes. A refreshed queue can move or lose a row. */
+export function useQueueReturn(selector: string, ready: boolean, savedPlace?: RefObject<QueueBookmark | null>) {
+  const local = useRef<QueueBookmark | null>(null);
+  const bookmark = savedPlace ?? local;
+  useEffect(() => {
+    if (!ready || !bookmark.current) return;
+    const saved = bookmark.current;
+    const frame = requestAnimationFrame(() => {
+      bookmark.current = null;
+      const buttons = [...document.querySelectorAll<HTMLElement>(selector)];
+      const button = buttons.find((item) => item.dataset.queueKey === saved.key) ?? buttons[Math.min(saved.index, buttons.length - 1)];
+      if (!button) {
+        document.querySelector<HTMLElement>("[data-page-title]")?.focus();
+        return;
+      }
+      const main = button.closest("main");
+      const list = button.closest<HTMLElement>("[data-queue]");
+      if (main) main.scrollTop = saved.mainTop;
+      if (list) list.scrollTop = saved.listTop;
+      button.setAttribute("data-focus-kept", "true");
+      button.addEventListener("blur", () => button.removeAttribute("data-focus-kept"), { once: true });
+      button.focus({ preventScroll: true });
+      button.scrollIntoView?.({ block: "nearest" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [selector, ready, bookmark]);
+
+  return (key: string) => {
+    const buttons = [...document.querySelectorAll<HTMLElement>(selector)];
+    const index = buttons.findIndex((item) => item.dataset.queueKey === key);
+    const button = buttons[index];
+    if (button) bookmark.current = {
+      key, index, mainTop: button.closest("main")?.scrollTop ?? 0,
+      listTop: button.closest<HTMLElement>("[data-queue]")?.scrollTop ?? 0,
+    };
+  };
+}

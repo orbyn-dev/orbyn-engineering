@@ -1,6 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { reposApi, setReposApi } from "../features/repos";
 import { coolAllThreads, useThreadLogs } from "../product/state/threadLogs";
 import { useUi } from "../product/state/ui";
 import { installMockFetch } from "../test-support";
@@ -17,7 +18,10 @@ beforeEach(() => {
   useUi.getState().setPrefs({ welcomeDone: true });
   window.location.hash = "#/threads/t-approval";
 });
-afterEach(() => coolAllThreads());
+afterEach(() => {
+  coolAllThreads();
+  setReposApi(null);
+});
 
 describe("thread-switch: the first switch finds the thread already read", () => {
   it("thread-switch: hovering a sidebar row starts its log read once, however often the pointer comes back", async () => {
@@ -65,6 +69,9 @@ describe("thread-switch: the first switch finds the thread already read", () => 
   });
 
   it("thread-switch: keeps document panel-motion steady and deduplicates /repos across thread-header readers", async () => {
+    // Both ordinary threads return 404 for /repos. Establish that the project offers repositories
+    // first, so this exercises overlapping header reads rather than the feature-off shortcut.
+    expect(await reposApi().list("p-app")).not.toBeNull();
     const user = userEvent.setup();
     render(<App />);
     const nav = await screen.findByRole("navigation", { name: "Workspace" });

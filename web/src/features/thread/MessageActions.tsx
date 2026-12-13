@@ -7,7 +7,7 @@ import { useUi } from "../../product/state/ui";
 import { engineById, useWorkspace } from "../../product/state/workspace";
 import { useComposerChips } from "../../product/state/composerChipStore";
 import { IconButton } from "../../ui/controls";
-import { chipId } from "../../product/composer/composerContext";
+import { CHIP_EXCERPT_LIMIT, chipId } from "../../product/composer/composerContext";
 import { ConfirmDialog } from "../../ui/Dialog";
 import { RestoreFilesDialog } from "../panels";
 
@@ -40,13 +40,18 @@ export function MessageActions({ text, runId, role }: { text: string; runId: str
     });
   };
   /** A selection in this reply wins; otherwise the whole reply is cited. */
-  const cite = () => {
+  const cite = (button: HTMLButtonElement) => {
     if (!threadId) return;
-    const selected = window.getSelection()?.toString().trim() ?? "";
-    const excerpt = (selected || text).trim().slice(0, 4000);
+    const reply = button.closest(".msg-assistant");
+    const selection = window.getSelection();
+    const range = selection?.rangeCount === 1 ? selection.getRangeAt(0) : null;
+    const selected = range && reply?.contains(range.commonAncestorContainer) ? range.toString().trim() : "";
+    const source = selected || text.trim();
+    // Avoid splitting a surrogate pair at the composer limit.
+    const excerpt = source.slice(0, CHIP_EXCERPT_LIMIT).replace(/[\uD800-\uDBFF]$/, "");
     if (!excerpt) return;
     useComposerChips.getState().add(threadId, { id: chipId(), kind: "citation", threadId, text: excerpt });
-    pushToast("Cited in your message");
+    pushToast(source.length > excerpt.length ? "Cited the first 4,000 characters" : "Cited in your message");
   };
   const fork = async () => {
     if (!threadId || !runId) return;
@@ -70,7 +75,11 @@ export function MessageActions({ text, runId, role }: { text: string; runId: str
         {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
       </IconButton>
       {role === "assistant" && threadId ? (
-        <IconButton label="Cite in your message" onClick={cite}>
+        <IconButton
+          label="Cite in your message"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={(event) => cite(event.currentTarget)}
+        >
           <Quote size={14} aria-hidden />
         </IconButton>
       ) : null}

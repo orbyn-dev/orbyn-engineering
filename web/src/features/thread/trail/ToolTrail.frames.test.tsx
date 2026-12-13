@@ -262,6 +262,7 @@ describe("the tool-call frames", () => {
     expect(block.querySelector(".co")).toHaveAttribute("tabindex", "0");
     const less = within(block).getByRole("button", { name: /^Show less/ });
     expect(less.querySelector(".mt")).toHaveTextContent("24 lines · scrolls here");
+    expect(within(block).getByRole("button", { name: /^Open full log/ }).querySelector(".mt")).toHaveTextContent(/^24 lines$/);
     expect(names()).toEqual([`${E2E} 19s`, "Read auth/a.ts 0.4s"]);
     expect(visible()[1]).toHaveAttribute("aria-expanded", "false");
   });
@@ -403,6 +404,9 @@ describe("the tool-call frames", () => {
     expect(wrap).toHaveAttribute("aria-pressed", "false");
     expect(wrap.querySelector(".mt")).toHaveTextContent("Scrolls sideways");
     expect(block.querySelector(".co")).toHaveClass("nowrap");
+    expect(block.querySelector(".co")).toHaveAttribute("tabindex", "0");
+    await userEvent.click(wrap);
+    expect(block.querySelector(".co")).not.toHaveAttribute("tabindex");
   });
 
   it("tc-group-counts: several searches, MCP calls and fetches read as one counted row each, and the fetch group opens to its single rows", async () => {

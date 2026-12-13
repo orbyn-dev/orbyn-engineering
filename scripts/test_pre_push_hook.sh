@@ -54,13 +54,13 @@ setup() {
   (
     cd "$tmp/work" || exit 1
     git config user.email t@example.com; git config user.name t
-    mkdir -p .githooks scripts crates/x web/src/generated docs
+    mkdir -p .githooks scripts crates/x web/src/generated engine-host/src docs
     cp "$here/.githooks/pre-push" .githooks/pre-push
     for s in test_check_rust_arch check_rust_arch test_check_ci_required_names check_ci_required_names \
              test_ci_timing test_main_red; do
       printf 'import os, sys\nsys.exit(int(os.environ.get("STUB_PY_FAIL") == "%s"))\n' "$s" > "scripts/$s.py"
     done
-    echo base > crates/x/lib.rs; echo base > web/src/a.ts; echo base > web/src/generated/Device.ts; echo base > docs/a.md
+    echo base > crates/x/lib.rs; echo base > web/src/a.ts; echo base > web/src/generated/Device.ts; echo base > engine-host/src/a.mjs; echo base > engine-host/entitlements.plist; echo base > docs/a.md
     git add -A; git commit -q -m base
     git remote add origin "$tmp/origin.git"
     git push -q origin main 2>/dev/null
@@ -141,6 +141,32 @@ setup
 mkdir "$tmp/work/web/node_modules"
 STUB_NPM_FAIL=1 run_hook web/src/a.ts; code=$?
 assert "web check failure blocks" test "$code" -ne 0
+
+setup
+run_hook engine-host/src/a.mjs; code=$?
+assert "engine-host without node_modules passes" test "$code" -eq 0
+assert "engine-host skip is announced with the reason" has "SKIPPED engine-host check.*node_modules is missing" "$tmp/out"
+assert "engine-host skip does not run npm" lacks "npm" "$STUB_LOG"
+assert "engine-host only change skips rust checks" lacks "cargo" "$STUB_LOG"
+assert "engine-host only change skips the scripts unit tests" lacks "node" "$STUB_LOG"
+
+setup
+mkdir "$tmp/work/engine-host/node_modules"
+run_hook engine-host/src/a.mjs; code=$?
+assert "engine-host with node_modules runs npm test" has "npm test" "$STUB_LOG"
+assert "engine-host check passes when npm passes" test "$code" -eq 0
+
+setup
+mkdir "$tmp/work/engine-host/node_modules"
+STUB_NPM_FAIL=1 run_hook engine-host/src/a.mjs; code=$?
+assert "engine-host check failure blocks" test "$code" -ne 0
+
+setup
+mkdir "$tmp/work/engine-host/node_modules"
+run_hook engine-host/entitlements.plist; code=$?
+assert "engine-host entitlements change runs rust checks" has "cargo fmt --all --check" "$STUB_LOG"
+assert "engine-host entitlements change runs engine-host tests" has "npm test" "$STUB_LOG"
+assert "engine-host entitlements change passes when both pass" test "$code" -eq 0
 
 setup
 run_hook docs/a.md; code=$?

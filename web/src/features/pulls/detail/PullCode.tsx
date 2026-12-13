@@ -1,5 +1,5 @@
 import { FileDiff, MessageSquarePlus, Search, SquarePen, X } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { PullFile, ReviewLineComment } from "../../../api/types";
 import { pullChanged } from "../model/pullTopics";
 import { numberRows, parsePatch, splitRows, type Row, type SplitPair } from "../../../lib/diffPatch";
@@ -11,7 +11,7 @@ import { Button, IconButton } from "../../../ui/controls";
 import { Segmented } from "../../../ui/Segmented";
 import { ErrorState, Loading } from "../../../product/ui/states";
 import { pullsApi, pullsIn } from "../api";
-import { repoPart, usePullRepo } from "./pullRepo";
+import { repoPart, useFileReader, usePullRepo } from "./pullRepo";
 
 interface PatchLine {
   text: string;
@@ -138,7 +138,7 @@ function FileRow({
   };
   return (
     <details open={open && !file.viewed}>
-      <summary>
+      <summary tabIndex={0}>
         <FileDiff size={14} aria-hidden />
         <span>{file.path}</span>
         <span className="diff-add">+{file.additions}</span>
@@ -223,6 +223,8 @@ export function PullCode({
   projectId,
   number,
   headBranch,
+  head,
+  expected,
   shared,
   onReviewed,
 }: {
@@ -230,6 +232,8 @@ export function PullCode({
   number: number;
   /** The pull request's head branch, to prefer a matching worktree when opening a file. */
   headBranch?: string;
+  head?: string;
+  expected?: number | null;
   /** The page already reads the changed files; the tab shows that read, not its own. */
   shared?: ReturnType<typeof useAsync<PullFile[]>>;
   onReviewed(): void;
@@ -238,14 +242,16 @@ export function PullCode({
   const changed = pullChanged(projectId, number);
   const repoId = usePullRepo(), api = pullsIn(repoId);
   const revisions = useAsync(`pull-revisions:${projectId}${repoPart(repoId)}:${number}`, (signal) => api.revisions(projectId, number, signal), { refreshOn: changed });
-  const own = useAsync(`pull-files:${projectId}${repoPart(repoId)}:${number}:${revision}`, (signal) =>
-    revision ? api.commitFiles(projectId, revision, signal) : shared ? Promise.resolve([]) : api.files(projectId, number, signal),
-    { refreshOn: revision ? undefined : changed },
+  const readFiles = useFileReader(projectId, number, head);
+  const own = useAsync(`pull-files:${projectId}${repoPart(repoId)}:${number}:${revision || head || ""}`, (signal, how) =>
+    revision ? api.commitFiles(projectId, revision, signal) : shared ? Promise.resolve([]) : readFiles(signal, how),
+    { refreshOn: revision ? undefined : changed, fresh: !revision },
   );
   const files = revision || !shared ? own : shared;
   const [drafts, setDrafts] = useState<ReviewLineComment[]>([]);
   const [body, setBody] = useState("");
   const [find, setFind] = useState("");
+  const root = useRef<HTMLDivElement>(null);
   const [layout, setLayout] = useState<"unified" | "split">("unified");
   const [busy, setBusy] = useState(false);
   const pushToast = useUi((state) => state.pushToast);
@@ -261,11 +267,21 @@ export function PullCode({
     : project?.trusted === false;
   if (files.status === "loading") return <Loading label="Loading files" rows={4} />;
   if (files.status === "error") {
-    return <ErrorState compact title="Couldn't load the files" failure={files.error} onRetry={files.reload} />;
+    return <ErrorState compact title="Couldn't load the files" failure={files.error} onRetry={files.reloadNow} />;
   }
   const viewed = files.data.filter((file) => file.viewed).length;
   const query = find.trim().toLowerCase();
   const shown = query ? files.data.filter((file) => file.path.toLowerCase().includes(query)) : files.data;
+  const partial = expected != null && expected !== files.data.length;
+  const nextFile = shown.findIndex((file) => !file.viewed);
+  const jump = () => {
+    const section = root.current?.querySelectorAll<HTMLDetailsElement>(":scope > details")[nextFile];
+    if (!section) return;
+    section.open = true;
+    const heading = section.querySelector("summary");
+    heading?.focus({ preventScroll: true });
+    heading?.scrollIntoView?.({ block: "start" });
+  };
   const names = files.data.map((file) => file.path);
   const sentence = names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
   const mark = (file: PullFile, next: boolean) => {
@@ -321,7 +337,7 @@ export function PullCode({
     }
   };
   return (
-    <div className="pull-files">
+    <div className="pull-files" ref={root}>
       {revisions.data && revisions.data.length > 1 ? (
         <select aria-label="Revision" value={revision} onChange={(event) => setRevision(event.target.value)}>
           <option value="">All changes</option>
@@ -352,10 +368,35 @@ export function PullCode({
           </p>
         ) : (
           <p className="pull-filter-count" role="status">
-            {query ? `${shown.length} of ${files.data.length} files` : `Viewed ${viewed} of ${files.data.length}`}
+            {query ? `${shown.length} of ${files.data.length} files` : partial ? `${files.data.length} files loaded` : `${viewed} of ${files.data.length} files viewed`}
+            {!partial && files.data.length > 0 ? <progress aria-label="Review progress" value={viewed} max={files.data.length} /> : null}
           </p>
         )}
       </div>
+      {!revision ? (
+        <div className="pull-resume">
+          {partial ? (
+            <>
+              <span role="alert">File list incomplete. Loaded {files.data.length} of {expected} files. Review progress is unavailable.</span>
+              <Button small onClick={() => void files.reloadNow()}>Retry</Button>
+            </>
+          ) : files.data.length === 0 ? (
+            <span>No changed files</span>
+          ) : nextFile >= 0 ? (
+            <>
+              <Button small tone="primary" onClick={jump}>{viewed ? "Continue review" : "Start review"}</Button>
+              {query ? <span>{viewed} of {files.data.length} files viewed</span> : null}
+            </>
+          ) : viewed === files.data.length ? (
+            <span>All files viewed</span>
+          ) : (
+            <>
+              <span>The filter “{find.trim()}” hides the remaining files.</span>
+              <Button small onClick={() => setFind("")}>Show remaining files</Button>
+            </>
+          )}
+        </div>
+      ) : null}
       {query && shown.length === 0 ? (
         <div className="pull-files-none">
           <Search size={16} aria-hidden />

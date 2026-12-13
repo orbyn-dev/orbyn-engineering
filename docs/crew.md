@@ -2484,9 +2484,17 @@ Phase 2-3 (`#3068`-`#3072`, `#3074`, `5c2d6eaf3`) implements the contracts, dete
 
 ### Bot faces and GPU motion (`#3071`, `#3074`)
 
-- **Components (`web/src/features/crew/bot-faces/`):** `<BotFace />` supports 7 `BotRole` variants (`chief_of_staff` diamond, `builder` block, `designer` squircle, `reviewer` shield, `qa` hex, `researcher` cloud, `custom`), 6 `BotSize` steps (`16 | 24 | 28 | 40 | 56 | 64`), and 6 `BotState` states (`idle | thinking | working | compacting | waiting | failed`). `<BotStatusPill />` provides elevated and compact pills, and `useBotSessionFocus` clears focus on `hashchange` away from the thread.
-- **Styles and motion:** `botFaces.css` defines 9 GPU-only `transform`/`opacity` `@keyframes` with `prefers-reduced-motion: reduce` support, `botFacesPreview.css` isolates preview styles, and `web/src/styles/tokens.css` defines `--bot-*` Light/Dark/Dim tokens. Animations follow `useUi.botAnimations` and Crew `global.botAnimations`.
+- **Components (`web/src/features/crew/bot-faces/`):** `<BotFace />` supports 7 `BotRole` variants (`chief_of_staff` diamond, `builder` block, `designer` squircle, `reviewer` shield, `qa` hex, `researcher` cloud, `custom`), 8 `BotSize` steps (`16 | 24 | 28 | 32 | 40 | 48 | 56 | 64`), and 6 `BotState` states (`idle | thinking | working | compacting | waiting | failed`). `<BotStatusPill />` provides elevated and compact pills, and `useBotSessionFocus` clears focus on `hashchange` away from the thread.
+- **Styles and motion:** `botFaces.css` defines GPU-only `transform`/`opacity` `@keyframes` with `prefers-reduced-motion: reduce` support, `botFacesPreview.css` isolates preview styles, and `web/src/styles/tokens.css` defines `--bot-*` Light/Dark/Dim tokens. Animations follow `useUi.botAnimations` and Crew `global.botAnimations`.
 - **Safe readers:** `readCrewThreadBotsSafe` and `readCrewFlowCrewsSafe` live in `web/src/features/crew/bot-faces/flowBots.ts`; `BotFaceShim` was removed in `#3074`.
+
+### Returning to Team
+
+The [Team overview](../web/src/features/crew/home/TeamOverview.tsx) lists pending requests, current assignments, configured roles and recent results in that order. **Review request** focuses the original Inbox item. The Inbox owns every decision and still enforces its permission checks. The overview uses the window’s shared Inbox across projects. Session and result links use the selected project’s parent threads and the original bot identity. **Bot details** contains the model and role editor. A disconnected session shows the last thread update. A terminal label such as **Done** says the run finished. It says nothing about checks or approval.
+
+The [presence reader](../web/src/features/crew/home/useCrewTeamPresence.ts) compares consecutive visible, connected samples for the same bot and worker. It resets its baseline after reconnecting, changing projects or returning to the window. A tracked task entering work or a wait gets one expression. A task observed executing or compacting must settle with an explicit **Done** and no error before its face can smile. Waiting holds a static upward gaze. A failure interrupts any reaction. Small 16 and 24 px faces stay still, and offscreen loops pause.
+
+Open `#/preview/crew/bot-faces` and choose **Replay reactions** to compare sample expressions. The paired handoff appears only in this preview. Neither the Team snapshot nor the thread channel supplies a paired sender and recipient event. Two bots changing state together is insufficient evidence for that reaction.
 
 ### Nested left sidebar and gate redirect (`#3071`, `#3074`)
 

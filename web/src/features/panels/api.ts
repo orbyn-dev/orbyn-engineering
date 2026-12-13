@@ -21,8 +21,8 @@ export type PreviewSize = { width: number; height: number };
 export type PreviewView = { zoom?: number; appearance?: string; mobile?: boolean };
 export type PreviewInput = { kind: string; x?: number; y?: number; delta_y?: number; text?: string };
 
-export function listPreviewTabs(threadId: string, signal?: AbortSignal) {
-  return request<PreviewTab[]>("GET", previews(threadId), undefined, signal);
+export function listPreviewTabs(threadId: string, signal?: AbortSignal, fresh = false) {
+  return request<PreviewTab[]>("GET", previews(threadId), undefined, signal, { share: true, fresh });
 }
 
 export function openPreview(threadId: string, body: { url: string; width: number; height: number; private?: boolean; profile?: string }) {
@@ -106,6 +106,10 @@ export function listThreadServers(threadId: string, signal?: AbortSignal) {
 
 export function stopThreadServer(threadId: string, pid: number) {
   return request<void>("POST", `${thread(threadId)}/servers/${pid}/stop`);
+}
+
+export function stopBackgroundTask(threadId: string, taskId: string) {
+  return request<void>("POST", `${thread(threadId)}/background-tasks/${q(taskId)}/stop`);
 }
 
 /** `repoId` names the repository of a multi-repository thread whose worktree holds the repo-relative `path`; left out, it is the primary repository (docs/multi-repo.md, "Per-repository Git routes"). `full` opens a file past the plain read's cap (`max_bytes`), up to the service's hard limit (`413 file_too_large` above it). */

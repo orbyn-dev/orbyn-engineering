@@ -4,7 +4,7 @@ import type { Thread, WireThreadEvent } from "../../../api/types";
 import { useWorkspace } from "../../../product/state/workspace";
 import { applyEvents, emptyLog } from "../../../product/timeline/projection";
 import { arrangeTimeline, runningTools, type TimelineEntry } from "../../../product/timeline/timeline";
-import type { MessageItem, RunSpan, ThreadItem, ThreadLog, ToolItem } from "../../../product/timeline/types";
+import type { MessageItem, RunSpan, ThreadItem, ThreadLog, ToolHeartbeat, ToolItem } from "../../../product/timeline/types";
 import { refreshNeedsYou } from "../../crew";
 import { api } from "../api";
 import {
@@ -28,6 +28,7 @@ export interface BotSessionTranscriptState {
   entries: TimelineEntry[];
   runs: Readonly<Record<string, RunSpan>>;
   runningTools: ToolItem[];
+  toolHeartbeat: ToolHeartbeat | null;
   live: boolean;
   loading: boolean;
   fallbackToolCalls: BotToolCallItem[];
@@ -374,6 +375,7 @@ export function useBotSessionTranscript(
     entries,
     runs: log.runs,
     runningTools: activeTools,
+    toolHeartbeat: live ? log.toolHeartbeat : null,
     live,
     loading,
     fallbackToolCalls,

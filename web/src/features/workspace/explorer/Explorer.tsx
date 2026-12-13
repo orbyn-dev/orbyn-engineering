@@ -65,7 +65,7 @@ interface MenuState {
 }
 
 /** The explorer: every project, its threads and its worktrees, and the files of any worktree unfolded. */
-export function Explorer({ route }: { route: Route }) {
+export function Explorer({ route, embedded = false }: { route: Route; embedded?: boolean }) {
   const visible = useVisibleProjects();
   const projects = useMemo(() => visible ?? [], [visible]);
   const projectsState = useWorkspace((state) => state.projects);
@@ -467,12 +467,14 @@ export function Explorer({ route }: { route: Route }) {
 
   return (
     <>
-      <div className="sidebar-seg">
-        <LeftBarSwitch />
-      </div>
-      <div className="side-label">
-        <span>Projects</span>
-        <span className="side-label-tools">
+      {embedded ? null : (
+        <div className="sidebar-seg">
+          <LeftBarSwitch />
+        </div>
+      )}
+      <div className={embedded ? "explorer-embedded-tools" : "side-label"}>
+        {embedded ? null : <span>Projects</span>}
+        <span className={embedded ? "explorer-embedded-actions" : "side-label-tools"}>
           {ops.offered ? (
             <IconButton
               label="New"

@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api, ApiFailure } from "../../api/client";
 import type { EngineStatus, Thread } from "../../api/types";
+import { useComposerChips } from "../../product/state/composerChipStore";
 import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
 import { MessageActions, ThreadScope } from "./MessageActions";
@@ -140,4 +141,35 @@ it("turns Edit from here off while a turn runs, and keeps Copy", async () => {
   expect(screen.getByRole("button", { name: "Copy message" })).toBeEnabled();
   await user.click(edit);
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it.each(["inside", "outside", "across"])("cites only a selection fully inside this reply (%s)", async (scope) => {
+  useComposerChips.setState({ chips: {} });
+  render(<ThreadScope value="t">
+    <div className="msg-assistant">Other reply</div>
+    <div className="msg-assistant">
+      <p>Chosen reply</p>
+      <MessageActions text="Chosen reply" runId="r" role="assistant" />
+    </div>
+  </ThreadScope>);
+  const other = screen.getByText("Other reply").firstChild!;
+  const chosen = screen.getByText("Chosen reply").firstChild!;
+  const selection = window.getSelection()!;
+  selection.setBaseAndExtent(scope === "inside" ? chosen : other, 0, scope === "outside" ? other : chosen, 6);
+  await userEvent.click(screen.getByRole("button", { name: "Cite in your message" }));
+  expect(useComposerChips.getState().chips.t).toMatchObject([
+    { kind: "citation", text: scope === "inside" ? "Chosen" : "Chosen reply" },
+  ]);
+  expect(useUi.getState().toasts.at(-1)?.text).toBe("Cited in your message");
+  selection.removeAllRanges();
+});
+
+it("announces a truncated citation when activated by keyboard", async () => {
+  useComposerChips.setState({ chips: {} });
+  const prefix = "a".repeat(4000);
+  render(<ThreadScope value="t"><MessageActions text={prefix + "more"} runId="r" role="assistant" /></ThreadScope>);
+  screen.getByRole("button", { name: "Cite in your message" }).focus();
+  await userEvent.keyboard("{Enter}");
+  expect(useComposerChips.getState().chips.t).toMatchObject([{ kind: "citation", text: prefix }]);
+  expect(useUi.getState().toasts.at(-1)?.text).toBe("Cited the first 4,000 characters");
 });

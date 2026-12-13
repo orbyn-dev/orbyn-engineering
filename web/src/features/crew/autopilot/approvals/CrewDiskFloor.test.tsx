@@ -92,11 +92,10 @@ describe("Settings › Crew › Free disk space Crew needs", () => {
     expect(screen.queryByText("Saved")).toBeNull();
   });
 
-  it("is inside the Advanced disclosure on Settings › Crew", async () => {
+  it("is not mounted inside the Advanced disclosure on Settings › Crew", async () => {
     const user = userEvent.setup();
     render(<CrewSettingsSection />);
     await user.click(screen.getByRole("button", { name: "Advanced" }));
-    const input = await screen.findByRole("textbox", { name: TITLE });
-    expect(input).toBeVisible();
+    expect(screen.queryByRole("textbox", { name: TITLE })).toBeNull();
   });
 });

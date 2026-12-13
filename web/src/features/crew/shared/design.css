@@ -260,7 +260,16 @@
 .cx-t13mk svg{width:12px;height:12px;flex:none}
 .cx-t13row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .cx-t14pg{display:flex;flex-direction:column;gap:12px;padding:12px 20px 18px;min-width:0;overflow:visible;container-type:inline-size}
-/* Beside Settings' list a 640px window leaves the page about 320px: the tiles stack and the table's rows stack their cells, as the dashboard's do, and the facts box's fixed 96px key column wraps a label over three lines, so it is one column too. The frames that keep the column draw a 640px page; below this width none does. */
+/* Settings moves its navigation above the page at 640px. Keep these mobile
+   layouts stacked even when the page no longer shares its width with a rail. */
+@media (max-width:640px){
+  .cx-coverage-page .cx-t15map,
+  .cx-coverage-page .cx-fbx .cx-fkv,
+  .cx-escape-log .cx-t10g,
+  .cx-escape-log .cx-t10g.cx-t10two{grid-template-columns:minmax(0,1fr)}
+  .cx-coverage-page .cx-t10hd .cx-t10sp{flex-basis:100%;margin-left:0;min-width:0}
+}
+/* Also stack tiles, facts and tables in narrow containers beside a rail. */
 @container (max-width:460px){.cx-t14pg .cx-t10g,.cx-t14pg .cx-t10g.cx-t10two{grid-template-columns:minmax(0,1fr)!important}.cx-t14pg .cx-aptb{grid-template-columns:minmax(0,1fr)!important}.cx-t14pg .cx-aptb>div.cx-h{display:none}.cx-t14pg .cx-aptb>div[style*="grid-column"]{grid-column:auto!important}.cx-t14pg .cx-fbx .cx-fkv{grid-template-columns:minmax(0,1fr)!important}.cx-t14pg .cx-t15plan{grid-template-columns:minmax(0,1fr)!important}.cx-t14pg .cx-t15plan>div.cx-h{display:none}.cx-t14pg .cx-t15plan>div:nth-child(-n+3){border-top:1px solid var(--color-border)}.cx-t14pg .cx-t15plan>div:nth-child(4){border-top:0}}
 .cx-t14pg>*{flex:none}
 .cx-t14two{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:12px;align-items:start;min-width:0}

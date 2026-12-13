@@ -51,6 +51,10 @@ pub fn routes() -> Router<AppState> {
         .route("/api/threads/order", post(reorder_threads))
         .route("/api/threads/{id}/title", post(regenerate_title))
         .route("/api/threads/{id}/delegate", post(delegate))
+        .route(
+            "/api/threads/{id}/background-tasks/{task_id}/stop",
+            post(stop_background_task),
+        )
         .route("/api/threads/batch", post(batch_threads))
         .route("/api/threads/{id}/setup", get(thread_setup))
         .route("/api/threads/{id}/setup/cancel", post(cancel_setup))
@@ -79,6 +83,14 @@ async fn adopt_scratch(
     ApiJson(body): ApiJson<AdoptScratch>,
 ) -> ApiResult<impl IntoResponse> {
     Ok(Json(state.core.adopt_scratch(&id, body.name.as_deref())?))
+}
+
+async fn stop_background_task(
+    State(state): State<AppState>,
+    Path((id, task_id)): Path<(String, String)>,
+) -> ApiResult<impl IntoResponse> {
+    state.core.stop_background_task(&id, &task_id).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]

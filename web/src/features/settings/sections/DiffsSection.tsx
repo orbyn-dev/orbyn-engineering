@@ -10,7 +10,7 @@ function DiffViewRow() {
   const layout = useUi((state) => state.diffLayout);
   const setPrefs = useUi((state) => state.setPrefs);
   return (
-    <SettingRow title={settingsLabel("diffs-diff-view")}>
+    <SettingRow title={settingsLabel("diffs-diff-view")} note="Applies to this device">
       <Segmented
         label="Diff view"
         value={layout}
@@ -28,7 +28,7 @@ function DiffViewRow() {
 function IgnoreWhitespaceRow() {
   const on = useUi((state) => state.diffIgnoreWhitespace);
   const setPrefs = useUi((state) => state.setPrefs);
-  return <Toggle title={settingsLabel("diffs-ignore-whitespace-changes")} on={on} set={(next) => setPrefs({ diffIgnoreWhitespace: next })} />;
+  return <Toggle title={settingsLabel("diffs-ignore-whitespace-changes")} description="Applies to this device" on={on} set={(next) => setPrefs({ diffIgnoreWhitespace: next })} />;
 }
 
 export function DiffsSection() {
@@ -40,7 +40,7 @@ export function DiffsSection() {
         <DiffViewRow />
         <IgnoreWhitespaceRow />
       </SettingGroup>
-      <PreferenceGroups groups={[{ title: "", rows: [{
+      <PreferenceGroups groups={[{ title: "Pull requests", rows: [{
         key: "pull_request_merge_method",
         title: settingsLabel("diffs-merge-method"),
         options: [
@@ -51,7 +51,7 @@ export function DiffsSection() {
         ],
       }] }]} />
       <SettingGroup>
-        <SettingRow title={settingsLabel("diffs-open-pull-request-links-here")} description="In the Pull requests page, or on the host">
+        <SettingRow title={settingsLabel("diffs-open-pull-request-links-here")} description="In the Pull requests page, or on the host" note="Applies to this device">
           <Segmented
             label="Open pull request links here"
             value={inApp ? "app" : "host"}
@@ -69,6 +69,11 @@ export function DiffsSection() {
             title: "",
             rows: [
               { key: "remove_agent_credits_on_merge", title: settingsLabel("diffs-remove-agent-credits-on-merge"), description: "Strips agent credit lines from the merged commit message" },
+            ],
+          },
+          {
+            title: "Review guides",
+            rows: [
               {
                 key: "review_guides_enabled",
                 title: settingsLabel("diffs-review-guides"),

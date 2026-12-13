@@ -10,6 +10,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { Sidebar } from "./Sidebar";
 import { SidebarRail } from "./SidebarChrome";
+import { setThreadBotsAdapter } from "./threadBots";
 
 const project = (id: string, name: string): Project => ({
   id, name, path: `/code/${name}`, trusted: true, is_git: true, created_at: "2026-01-01T00:00:00Z", managed: false, scratch: false,
@@ -37,6 +38,7 @@ beforeEach(() => {
   useUi.setState({ workspaceLayout: "console", leftBarView: "threads", groups: {}, projectFilter: [], projectFolders: true, sidebarWidth: DEFAULT_SIDEBAR_WIDTH, sidebarWidthCustom: false });
 });
 afterEach(() => {
+  setThreadBotsAdapter(null);
   delete document.documentElement.dataset.windowFrame;
   cleanup();
 });
@@ -62,9 +64,9 @@ it("shell-project-controls: Projects get filter and add buttons, a chosen-icon o
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
   expect(screen.getByRole("button", { name: /Quick jump/ })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Search threads" })).toBeNull();
-  const tools = screen.getByRole("button", { name: "Filter threads by project" }).closest(".side-label-tools")!;
-  expect([...tools.querySelectorAll("button")].map((button) => button.getAttribute("aria-label"))).toEqual([
-    "Filter threads by project", "Add project",
+  const tools = screen.getByRole("button", { name: "Filter threads by project" }).closest<HTMLElement>(".side-label-tools")!;
+  expect(within(tools).getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual([
+    "Toggle project files", "Filter threads by project", "Add project",
   ]);
   const first = screen.getByRole("button", { name: /orbyn-engineering/ }).closest("li")!;
   expect(first.querySelector(".project-swatch")).not.toBeNull();
@@ -250,4 +252,118 @@ it("renders the sidebar footer Engines pill with 13px ProviderLogo marks when ac
   });
   rerender(<Sidebar route={{ name: "home" }} />);
   expect(screen.queryByRole("link", { name: /active engine/ })).toBeNull();
+});
+
+it("filters threads inline under their project folder when Active is selected and toggles Workspace open/closed", async () => {
+  const running: Thread = {
+    ...thread("frame-sb-run", "Running deploy", "frame-sb-p1"),
+    active_run: { id: "r1", thread_id: "frame-sb-run", state: "running", error: null, started_at: new Date().toISOString(), ended_at: null },
+  };
+  const failed: Thread = {
+    ...thread("frame-sb-fail", "Broken migration", "frame-sb-p1"),
+    last_run_state: "failed",
+  };
+  const idle = thread("frame-sb-idle", "Finished cleanup", "frame-sb-p1");
+  useWorkspace.setState({
+    threadIds: {
+      "frame-sb-p1": { data: [running.id, failed.id, idle.id], error: null, loading: false },
+      "frame-sb-p2": { data: [], error: null, loading: false },
+    },
+    threads: { [running.id]: running, [failed.id]: failed, [idle.id]: idle },
+  });
+  useUi.setState({ workingSection: true });
+
+  const { rerender } = render(<Sidebar route={{ name: "home" }} />);
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+
+  expect(screen.getByRole("link", { name: /Finished cleanup/ })).toBeVisible();
+  expect(screen.getByRole("link", { name: /Running deploy/ })).toBeVisible();
+  expect(screen.getByRole("link", { name: /Broken migration/ })).toBeVisible();
+
+  fireEvent.click(screen.getByRole("tab", { name: "Active" }));
+  expect(screen.getByRole("tab", { name: "Active" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.queryByRole("link", { name: /Finished cleanup/ })).toBeNull();
+  expect(screen.getByRole("link", { name: /Running deploy/ })).toBeVisible();
+  expect(screen.getByRole("link", { name: /Broken migration/ })).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Working/ })).toBeNull();
+
+  const wsBtn = screen.getByRole("button", { name: "Workspace" });
+  expect(wsBtn).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(wsBtn);
+  expect(wsBtn).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByRole("link", { name: /Skills/ })).toBeVisible();
+  fireEvent.click(wsBtn);
+  expect(wsBtn).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByRole("link", { name: /Skills/ })).toBeNull();
+
+  rerender(<Sidebar route={{ name: "skills" }} />);
+  const wsOnSkills = screen.getByRole("button", { name: "Workspace" });
+  expect(wsOnSkills).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByRole("link", { name: /Skills/ })).toBeVisible();
+  // Clicking Workspace while on a workspace route collapses it cleanly without drift.
+  fireEvent.click(wsOnSkills);
+  expect(wsOnSkills).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByRole("link", { name: /Skills/ })).toBeNull();
+});
+
+it("Active filter omits empty project folders, keeps an idle parent with an active Crew bot, and preserves roving tabIndex when the selected thread is hidden", async () => {
+  const idleSelected = thread("frame-sb-sel", "Selected idle thread", "frame-sb-p1");
+  const botParent = thread("frame-sb-parent", "Parent with working bot", "frame-sb-p1");
+  useWorkspace.setState({
+    threadIds: {
+      "frame-sb-p1": { data: [idleSelected.id, botParent.id], error: null, loading: false },
+      "frame-sb-p2": { data: [], error: null, loading: false },
+    },
+    threads: { [idleSelected.id]: idleSelected, [botParent.id]: botParent },
+  });
+  setThreadBotsAdapter({
+    read: () => ({
+      byThread: new Map([
+        [
+          botParent.id,
+          [{ id: "b1", parentThreadId: botParent.id, role: "builder", name: "Builder", state: "working", statusLabel: "Working" }],
+        ],
+      ]),
+      unconfiguredProjects: new Set(),
+    }),
+  });
+
+  render(<Sidebar route={{ name: "thread", id: idleSelected.id }} />);
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+
+  // Both folders render in All mode, and the selected thread owns tabIndex 0.
+  expect(screen.getByRole("button", { name: /orbyn-planner/ })).toBeVisible();
+  expect(screen.getByRole("link", { name: /Selected idle thread/ })).toHaveAttribute("tabindex", "0");
+
+  fireEvent.click(screen.getByRole("tab", { name: "Active" }));
+  // Empty project folder is omitted, idle selected thread is hidden, idle parent with active Crew bot remains and gets tabIndex 0.
+  expect(screen.queryByRole("button", { name: /orbyn-planner/ })).toBeNull();
+  expect(screen.queryByRole("link", { name: /Selected idle thread/ })).toBeNull();
+  const visibleParent = screen.getByRole("link", { name: /Parent with working bot/ });
+  expect(visibleParent).toBeVisible();
+  expect(visibleParent).toHaveAttribute("tabindex", "0");
+});
+
+it("All | Active tablist responds to ArrowRight and ArrowLeft with roving tabIndex", async () => {
+  render(<Sidebar route={{ name: "home" }} />);
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+
+  const allTab = screen.getByRole("tab", { name: "All" });
+  const activeTab = screen.getByRole("tab", { name: "Active" });
+  expect(allTab).toHaveAttribute("aria-selected", "true");
+  expect(allTab).toHaveAttribute("tabindex", "0");
+  expect(activeTab).toHaveAttribute("tabindex", "-1");
+
+  allTab.focus();
+  fireEvent.keyDown(allTab, { key: "ArrowRight" });
+  expect(activeTab).toHaveAttribute("aria-selected", "true");
+  expect(activeTab).toHaveAttribute("tabindex", "0");
+  expect(activeTab).toHaveFocus();
+  expect(allTab).toHaveAttribute("tabindex", "-1");
+
+  fireEvent.keyDown(activeTab, { key: "ArrowLeft" });
+  expect(allTab).toHaveAttribute("aria-selected", "true");
+  expect(allTab).toHaveAttribute("tabindex", "0");
+  expect(allTab).toHaveFocus();
+  expect(activeTab).toHaveAttribute("tabindex", "-1");
 });

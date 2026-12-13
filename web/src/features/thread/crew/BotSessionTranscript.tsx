@@ -1,7 +1,8 @@
 import { AlertCircle, Eye, FileEdit, Terminal } from "lucide-react";
 import { memo, useEffect, useRef } from "react";
+import { formatHeartbeatStatus } from "../../../product/timeline/backgroundTasks";
 import type { TimelineEntry } from "../../../product/timeline/timeline";
-import type { RunSpan, ToolItem } from "../../../product/timeline/types";
+import type { RunSpan, ToolHeartbeat, ToolItem } from "../../../product/timeline/types";
 import { OpenStateScope } from "../../../ui/openState";
 import { Markdown } from "../../content";
 import { TimelineRow } from "../items";
@@ -14,6 +15,7 @@ export interface BotSessionTranscriptProps {
   entries: readonly TimelineEntry[];
   runs?: Readonly<Record<string, RunSpan>>;
   runningTools: ToolItem[];
+  toolHeartbeat?: ToolHeartbeat | null;
   live: boolean;
   loading: boolean;
   fallbackToolCalls: readonly BotToolCallItem[];
@@ -45,7 +47,9 @@ function emptyLiveCopyOf(bot: DelegatedBotSummaryExt): string {
 function liveFooterCopyOf(
   bot: DelegatedBotSummaryExt,
   runningTools: readonly ToolItem[],
+  toolHeartbeat?: ToolHeartbeat | null,
 ): string {
+  if (toolHeartbeat) return formatHeartbeatStatus(toolHeartbeat);
   if (runningTools.length === 1) return `Running ${runningTools[0]!.name}…`;
   if (runningTools.length > 1) return `Running ${runningTools.length} tools…`;
   if (bot.state === "compacting") return "Compacting context…";
@@ -65,6 +69,7 @@ export function BotSessionTranscript({
   entries,
   runs,
   runningTools,
+  toolHeartbeat,
   live,
   loading,
   fallbackToolCalls,
@@ -169,7 +174,7 @@ export function BotSessionTranscript({
               {live ? (
                 <div className="crew-chat-live" role="status" aria-live="polite">
                   <span className="crew-spin-sm" aria-hidden="true" />
-                  <span>{liveFooterCopyOf(bot, runningTools)}</span>
+                  <span>{liveFooterCopyOf(bot, runningTools, toolHeartbeat)}</span>
                 </div>
               ) : null}
             </div>

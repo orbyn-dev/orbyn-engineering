@@ -232,7 +232,7 @@ describe("redact-settings-narrow", () => {
     const { container } = render(<SettingsPage section="secrets" onClose={() => undefined} />);
 
     await screen.findByText("Where values are hidden");
-    expect(screen.getByRole("searchbox", { name: "Search settings" })).toHaveAttribute("placeholder", "Find a setting");
+    expect(screen.getByRole("searchbox", { name: "Search settings" })).toHaveAttribute("placeholder", "Search settings");
     const nav = screen.getByRole("navigation", { name: "Settings sections" });
     expect(within(nav).getByRole("link", { name: "Secrets" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("heading", { level: 1, name: "Secrets" })).toBeInTheDocument();

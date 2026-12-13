@@ -9,7 +9,7 @@ test.beforeEach(async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/#/threads/t-done");
-  await page.getByRole("tab", { name: "Files" }).click();
+  await page.getByRole("button", { name: "Toggle project files" }).click();
   await expect(tree(page)).toBeVisible();
 });
 
@@ -154,17 +154,17 @@ test("the arrow keys walk the tree, and the last view is remembered across a rel
   await expect(page.getByRole("tab", { name: "guide.md", selected: true })).toBeFocused();
   await page.reload();
   await expect(tree(page)).toBeVisible();
-  await expect(page.getByRole("tab", { name: "Files" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("button", { name: "Toggle project files" })).toHaveAttribute("aria-pressed", "true");
 });
 
-test("at the minimum width the switch is two icons and file names shorten in the middle", async ({ page }) => {
+test("at the minimum width the files toggle is an icon button and file names shorten in the middle", async ({ page }) => {
   await page.evaluate(() => {
     const prefs = JSON.parse(localStorage.getItem("orbyn.prefs.v1") ?? "{}");
     localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ ...prefs, sidebarWidth: 180 }));
   });
   await page.reload();
   await expect(tree(page)).toBeVisible();
-  await expect(page.getByRole("tab", { name: "Files" })).toHaveText("");
+  await expect(page.getByRole("button", { name: "Toggle project files" })).toHaveText("");
   await row(page, /^src/).click();
   await row(page, /^auth/).click();
   const long = row(page, /^redirect\.test\.ts/);

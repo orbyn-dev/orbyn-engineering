@@ -155,6 +155,8 @@ test("multi-select settles in bulk, and press-drag settles a range", async ({ pa
 });
 
 test("usage reads the real report and limits", async ({ page }) => {
+  const workspace = page.getByRole("button", { name: "Workspace" });
+  if ((await workspace.getAttribute("aria-expanded")) !== "true") await workspace.click();
   await page.getByRole("link", { name: "Usage" }).click();
   const usage = page.getByRole("region", { name: "Usage" });
   await expect(usage.getByRole("radio", { name: "30 days" })).toBeChecked();
@@ -297,7 +299,6 @@ test("every settings section loads from the real service", async ({ page }) => {
   });
   await page.goto(`${service.page}#/settings/general`);
   const nav = page.getByRole("navigation", { name: "Settings sections" });
-  await nav.getByRole("button", { name: "Advanced", exact: true }).click();
   for (const name of ["Chat", "Diffs & pull requests", "Keybindings", "Scheduled tasks", "Source control", "Worktrees", "Maintenance", "Labs", "About", "Archive"]) {
     await nav.getByRole("link", { name, exact: true }).click();
     await expect(page.locator(".settings-head")).toContainText(name);

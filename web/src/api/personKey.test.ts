@@ -25,6 +25,8 @@ describe("which requests carry the person key", () => {
     expect(sendsPersonKey("POST", "/api/projects/p/worktrees/w/file-actions")).toBe(true);
     expect(sendsPersonKey("post", "/api/approvals/a1/decide?x=1")).toBe(true);
     expect(sendsPersonKey("POST", "/api/threads/t1/console")).toBe(true);
+    expect(sendsPersonKey("POST", "/api/threads/t1/background-tasks/bg1/stop")).toBe(true);
+    expect(sendsPersonKey("GET", "/api/threads/t1/background-tasks/bg1/stop")).toBe(false);
     expect(sendsPersonKey("PATCH", "/api/threads/t1")).toBe(true);
     expect(sendsPersonKey("PUT", "/api/threads/t1/files/content")).toBe(true);
     expect(sendsPersonKey("POST", "/api/threads/t1/files/mutate")).toBe(true);
@@ -116,6 +118,27 @@ describe("which requests carry the person key", () => {
     // The field-level routes are the only local rows in the list.
     const local = PERSON_ROUTES.filter(([method, pattern]) => table.protected.some(([m, p, kind]) => m === method && p === pattern && kind === "local"));
     expect(local.map(([method, pattern]) => `${method} ${pattern}`).sort()).toEqual(["POST /agui/threads/{id}", "POST /api/projects/{id}/pulls/{number}/checkout", "POST /api/threads/{id}/runs"]);
+  });
+});
+
+describe("Crew thread stop routes", () => {
+  it("sends the person key only on exact stop POSTs", async () => {
+    shell(vi.fn(async () => "shell-key"));
+    const cases = [
+      ["POST", "/api/crew/threads/t1/bots/b1/stop", "shell-key"],
+      ["POST", "/api/crew/threads/t1/stop-all", "shell-key"],
+      ["GET", "/api/crew/threads/t1/bots/b1/stop", null],
+      ["GET", "/api/crew/threads/t1/stop-all", null],
+      ["POST", "/api/crew/threads/t1/bots/stop", null],
+      ["POST", "/api/crew/threads/t1/bots/b1/stop/extra", null],
+      ["POST", "/api/crew/threads/t1/stop-all/extra", null],
+    ] as const;
+    for (const [method, path, expected] of cases) {
+      const sent = ok();
+      vi.stubGlobal("fetch", sent);
+      await request(method, path);
+      expect(sentHeaders(sent).get(PERSON_HEADER), `${method} ${path}`).toBe(expected);
+    }
   });
 });
 

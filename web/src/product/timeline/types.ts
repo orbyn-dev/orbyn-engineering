@@ -164,6 +164,36 @@ export interface SubagentActivity {
   recentText?: string | null;
 }
 
+/** One background task tracked from `background.task.{started,progress,ended}` events. */
+export type BackgroundTaskKind = "shell" | "agent" | "workflow";
+export type BackgroundTaskStatus = "running" | "finished" | "failed" | "stopped";
+
+export interface BackgroundTaskState {
+  taskId: string;
+  toolCallId?: string | null;
+  kind: BackgroundTaskKind;
+  command?: string | null;
+  tool?: string | null;
+  cwd?: string | null;
+  startedAt: string;
+  endedAt?: string;
+  state: BackgroundTaskStatus;
+  exitCode?: number | null;
+  reason?: string | null;
+  outputTail?: string | null;
+  logPath?: string | null;
+  stoppable: boolean;
+  elapsedSecs?: number;
+}
+
+/** Latest in-flight tool heartbeat from `tool.heartbeat`. */
+export interface ToolHeartbeat {
+  inFlight: number;
+  elapsedSecs: number;
+  tools: readonly string[];
+  at: string;
+}
+
 export interface ThreadLog {
   /** Every accepted event, ascending by seq. */
   events: readonly WireThreadEvent[];
@@ -173,6 +203,10 @@ export interface ThreadLog {
   timeline: readonly TimelineEntry[];
   runs: Readonly<Record<string, RunSpan>>;
   subagents: readonly SubagentActivity[];
+  /** Background tasks started/updated/ended on this thread, keyed by `taskId`. */
+  backgroundTasks: Readonly<Record<string, BackgroundTaskState>>;
+  /** Latest active tool heartbeat, or null when no tools are in flight. */
+  toolHeartbeat: ToolHeartbeat | null;
   /** The latest usage report, as the engine sent it. */
   usage: JsonValue | null;
   /** What each run's message carried, kept until that run's message starts. */

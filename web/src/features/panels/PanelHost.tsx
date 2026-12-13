@@ -1,8 +1,8 @@
-import { CloudOff, FolderOpen, Maximize2, Minimize2, MoreHorizontal, RefreshCw, X } from "lucide-react";
+import { Check, CloudOff, FolderOpen, Maximize2, Minimize2, MoreHorizontal, RefreshCw, X } from "lucide-react";
 import type { KeyboardEvent, ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { captureFocusReturn } from "../../ui/focusReturn";
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Thread } from "../../api/types";
 import { isBotTab, isDynamicTab, isFileTab, parseBotTab, parseFileTab, useUi, type BuiltinTab, type RightTab } from "../../product/state/ui";
 import { Button, IconButton } from "../../ui/controls";
@@ -19,11 +19,12 @@ import { closeTabShortcut, commandShortcut, formatShortcut } from "../../product
 import { usePanelShortcuts } from "./usePanelShortcuts";
 import { PanelEmpty } from "./strip/PanelEmpty";
 import { PanelResizer } from "./strip/PanelResizer";
+import "./strip/panelWorkflow.css";
 import { PanelTabBar } from "./strip/PanelTabBar";
 import { crewViewsItem, deviceLauncherItem } from "./strip/launcher";
 import { moveIndex, useTabDrag } from "./strip/tabDrag";
 import { repoLabel, useThreadRepos } from "../repos";
-import { FLUSH_TABS, LAUNCHER_COMMANDS, NEEDS_NETWORK, PRIMARY_TAB_IDS, RIGHT_TABS, WAITING_LINE, orderChanged, tabOf, tabSlots, visibleTabs } from "./strip/tabs";
+import { FLUSH_TABS, LAUNCHER_COMMANDS, NEEDS_NETWORK, PRIMARY_TAB_IDS, RIGHT_TABS, WAITING_LINE, fileTabFolders, orderChanged, tabOf, tabSlots, visibleTabs } from "./strip/tabs";
 import { PANEL_DEFAULT } from "./strip/panelWidth";
 import { useConnectionKind } from "../../product/state/connection";
 import { useLayoutWidth } from "../../lib/useLayout";
@@ -113,7 +114,10 @@ export function PanelHost({
   // A file of another repository names its repository on its tab and under its title; the thread's repositories are asked only while one is open.
   const hasRepoTab = rowIds.some((id) => { const file = parseFileTab(id); return file?.kind === "thread" && file.repoId !== undefined; });
   const threadRepos = useThreadRepos(thread.id, 0, hasRepoTab).repos;
-  const repoName = (repoId: string): string | undefined => { const found = threadRepos?.find((repo) => repo.repo_id === repoId); return found ? repoLabel(found.name) : undefined; };
+  const repoName = useCallback((repoId: string): string | undefined => {
+    const found = threadRepos?.find((repo) => repo.repo_id === repoId);
+    return found ? repoLabel(found.name) : undefined;
+  }, [threadRepos]);
   // The line beside the open file's name: the worktree it is in, and for another project's, which project.
   const target = tab ? parseFileTab(tab) : null;
   // An issue tab has no folder: only a file of another worktree has names to look up.
@@ -177,14 +181,37 @@ export function PanelHost({
   });
 
   const reset: MenuItem = { label: "Reset tab order", icon: <RefreshCw size={14} aria-hidden />, separatorBefore: true, onSelect: resetTabs };
-  // The "..." menu: the tabs that do not fit, by name. The one chosen takes the last visible slot.
-  const hiddenTabs: MenuItem[] = hidden.map((id) => {
+  const cwd = useWorkspace((state) => state.threads[thread.id]?.cwd ?? "");
+  const sessions = useEditorSessions((state) => state.sessions);
+  const sessionFor = (id: RightTab) => (isFileTab(id) ? sessionOfTab(sessions, thread.id, cwd, id) : undefined);
+  // Closed file tabs leave the order, so this includes every file folded into More tabs too.
+  const folders = useMemo(() => fileTabFolders(order, repoName), [order, repoName]);
+  const tabMeta = (id: RightTab) => {
     const botId = parseBotTab(id);
     const custom = botId !== null ? botTabMeta?.(botId) : null;
-    const { label, icon: Icon } = tabOf(id, repoName);
+    const fallback = tabOf(id, repoName);
+    const file = parseFileTab(id);
+    const path = file && "path" in file ? file.path : undefined;
+    const folder = folders.get(id);
+    const label = custom?.label ?? (folder ? `${folder} · ${fallback.label}` : fallback.label);
+    const dirty = isDirty(sessionFor(id));
+    const count = id === "devices" && waiting > 0 ? waiting : undefined;
     return {
-      label: custom?.label ?? label,
-      icon: custom?.icon ?? <Icon size={14} aria-hidden />,
+      label, title: path, hideIcon: Boolean(folder), icon: fallback.icon, iconNode: custom?.icon, dirty, waiting: count,
+      ariaLabel: dirty ? `${label}, unsaved changes` : count ? `${label}, ${count} request${count === 1 ? "" : "s"} waiting` : label,
+    };
+  };
+  const hiddenAttention = hidden.some((id) => (id === "devices" && waiting > 0) || isDirty(sessionFor(id)));
+  const hiddenTabs: MenuItem[] = hidden.map((id) => {
+    const { label, title, ariaLabel, dirty, waiting: requests, icon: Icon, iconNode } = tabMeta(id);
+    return {
+      label: ariaLabel,
+      title,
+      icon: iconNode ?? <Icon size={14} aria-hidden />,
+      content: <span className="panel-menu-row">
+        <span>{label}</span>
+        {dirty || requests ? <span className="panel-menu-status" data-attention>{dirty ? "Unsaved" : "Waiting"}</span> : null}
+      </span>,
       onSelect: () => {
         setPromoted(id);
         toggle(id);
@@ -192,12 +219,25 @@ export function PanelHost({
       },
     };
   });
+  const markOpen = (id: BuiltinTab, item: MenuItem): MenuItem => {
+    if (!rowIds.includes(id)) return item;
+    const current = id === tab;
+    return {
+      ...item,
+      selected: current,
+      title: item.disabled ? item.title : current ? "Current tab" : "Open",
+      content: <span className="panel-menu-row">
+        {item.content ?? <span>{item.label}</span>}
+        {current ? <Check size={14} aria-hidden /> : <span className="panel-menu-status">Open</span>}
+      </span>,
+    };
+  };
   // The "+" lists everything that can be opened; choosing one already open shows it. Reset tab order shows once the order has changed.
   // A phone does not show the Devices row; a missing route or no tools draws it disabled, a failure leaves it out.
-  const devicesItem: MenuItem[] = phone || devices.state === "loading" || devices.state === "failed" ? [] : [{
+  const devicesItem: MenuItem[] = phone || devices.state === "loading" || devices.state === "failed" ? [] : [markOpen("devices", {
     ...deviceLauncherItem(devices.enabled, devices.reason),
     onSelect: () => reopenTab("devices"),
-  }];
+  })];
   const launcherItem = (id: BuiltinTab): MenuItem | null => {
     const entry = RIGHT_TABS.find((one) => one.id === id);
     if (!entry) return null;
@@ -205,13 +245,13 @@ export function PanelHost({
     if (id === "gate" && !gateOffered) return null;
     const Icon = entry.icon;
     const key = LAUNCHER_COMMANDS[id] ? commandShortcut(keymap.data?.rules, LAUNCHER_COMMANDS[id]!) : null;
-    return {
+    return markOpen(id, {
       label: entry.label,
       icon: <Icon size={14} aria-hidden />,
       shortcut: key ? formatShortcut(key) : undefined,
       disabled: gitless && id === "diff",
       onSelect: () => reopenTab(id),
-    };
+    });
   };
   const openFileItem: MenuItem = {
     label: "Open file…",
@@ -241,9 +281,6 @@ export function PanelHost({
   const plusButton = usePanelShortcuts(setPlusMenu, mode !== "sheet" ? onToggleMaximize : null);
   const focusTab = (id: RightTab) => requestAnimationFrame(() => list.current?.querySelector<HTMLElement>(tabSelector(id))?.focus());
   // A file with unsaved changes asks before its tab goes, one file at a time: Save, Don't save or Cancel. Closing several asks for each.
-  const cwd = useWorkspace((state) => state.threads[thread.id]?.cwd ?? "");
-  const sessions = useEditorSessions((state) => state.sessions);
-  const sessionFor = (id: RightTab) => (isFileTab(id) ? sessionOfTab(sessions, thread.id, cwd, id) : undefined);
   const [pending, setPending] = useState<{ ids: RightTab[]; then(): void; discard: string[] } | null>(null);
   const guardClose = (ids: RightTab[], then: () => void) => {
     const dirty = ids.filter((id) => isDirty(sessionFor(id)));
@@ -364,22 +401,9 @@ export function PanelHost({
         listRef={list}
         shown={shown}
         active={tab}
-        tabMeta={(id) => {
-          const botId = parseBotTab(id);
-          const custom = botId !== null ? botTabMeta?.(botId) : null;
-          const fallback = tabOf(id, repoName);
-          const label = custom?.label ?? fallback.label;
-          const dirty = isDirty(sessionFor(id));
-          const count = id === "devices" && waiting > 0 ? waiting : undefined;
-          return {
-            label,
-            icon: fallback.icon,
-            iconNode: custom?.icon,
-            dirty,
-            waiting: count,
-            ariaLabel: dirty ? `${label}, unsaved changes` : count ? `${label}, ${count} request${count === 1 ? "" : "s"} waiting` : label,
-          };
-        }}
+        tabMeta={tabMeta}
+        hiddenCount={hidden.length}
+        hiddenAttention={hiddenAttention}
         domId={domId}
         panelPrefix="context-"
         drag={drag}
@@ -430,7 +454,7 @@ export function PanelHost({
       />
       {tab !== null && isFileTab(tab) ? (
         <div className="ctx-title">
-          <b>{tabOf(tab, repoName).label}</b>
+          <b title={tabMeta(tab).title}>{tabOf(tab, repoName).label}</b>
           {subtitle ? <span className="ctx-sub">{subtitle}</span> : null}
           <EditorTitleExtras threadId={thread.id} tabId={tab} onSave={() => { const own = sessionFor(tab); return own ? saveSession(own.key) : undefined; }} />
         </div>

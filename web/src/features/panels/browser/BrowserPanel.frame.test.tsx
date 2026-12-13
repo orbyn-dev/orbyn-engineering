@@ -1,7 +1,7 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { PreviewTab } from "../../../api/types";
-import { BrowserView } from "./BrowserPanel";
+import { BrowserPanel, BrowserView } from "./BrowserPanel";
 
 class FakeSocket {
   onmessage: ((event: { data: string }) => void) | null = null;
@@ -45,4 +45,20 @@ it("panel-browser: shows the page chips with a + inside the one Browser tab, the
   const recording = screen.getByRole("region", { name: "Page recording" });
   expect(within(recording).getByRole("status")).toHaveTextContent("Recording…");
   expect(within(recording).getByRole("button", { name: "Stop recording" })).toBeVisible();
+});
+
+it("panel-workflow-browser: restores the selected page and falls back if it closed", async () => {
+  const first = tab("a", "Storybook", "http://localhost:5173/");
+  serve([first, tab("b", "Acme", "http://localhost:5173/login")]);
+  const selection = { current: null };
+  const view = <BrowserPanel threadId="t" selection={selection} />;
+  const initial = render(view);
+  fireEvent.click(await screen.findByRole("tab", { name: "Acme" }));
+  initial.unmount();
+  const returned = render(view);
+  expect(await screen.findByRole("tab", { name: "Acme" })).toHaveAttribute("aria-selected", "true");
+  returned.unmount();
+  serve([first]);
+  render(view);
+  expect(await screen.findByRole("tab", { name: "Storybook" })).toHaveAttribute("aria-selected", "true");
 });

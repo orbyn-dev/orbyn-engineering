@@ -36,6 +36,16 @@ describe("a refresh the person pressed", () => {
     return () => (fetchMock.mock.calls as unknown as [string][]).map(([url]) => url);
   };
 
+  it("refreshes file marks and failed checks in the selected repository", async () => {
+    const seen = urls();
+    await pullsIn("second repo").files("p", 7, undefined, undefined, true);
+    await pullsIn("second repo").checks("p", 7, undefined, undefined, true);
+    expect(seen()).toEqual([
+      "/api/projects/p/pulls/7/files?refresh=1&repo_id=second%20repo",
+      "/api/projects/p/pulls/7/checks?refresh=1&repo_id=second%20repo",
+    ]);
+  });
+
   it("asks for a real read of the list, the detail and the forges", async () => {
     const seen = urls();
     await pullsApi.list("open", "", undefined, undefined, true);
