@@ -18,8 +18,8 @@ use crate::store::AuditRecord;
 use crate::store::project_repos::RepoRecord;
 use crate::util::{canonicalize, new_id};
 use orbyn_contracts::{
-    AddRepoFolder, CloneRepo, CreateRepo, RepoClone, RepoCloneState, RepoRow, RepoScan, ReposView,
-    ScanRepos,
+    AddRepoFolder, CloneRepo, CreateRepo, PublishLinkedRepository, RepoClone, RepoCloneState,
+    RepoRow, RepoScan, ReposView, ScanRepos,
 };
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
@@ -548,18 +548,62 @@ impl Core {
         self.store.repo_delete(repo_id)
     }
 
-    /// Publishing to a host is not built yet.
-    pub async fn publish_repo(&self, project_id: &str, repo_id: &str) -> Result<RepoRow> {
+    /// Publishing a linked checkout never defaults to the project's repository
+    /// or the primary route's legacy GitHub provider.
+    pub async fn publish_repo(
+        &self,
+        project_id: &str,
+        repo_id: &str,
+        request: &PublishLinkedRepository,
+        actor: &str,
+    ) -> Result<RepoRow> {
+        use crate::source_control::git::{checkout_root, primary_checkout};
         on(self)?;
-        let row = self.row_of(project_id, repo_id).await?;
-        if !row.trusted {
+        let project = self.store.project(project_id)?;
+        let record = self
+            .store
+            .repo(project_id, repo_id)?
+            .ok_or_else(|| CoreError::NotFound("linked repository".into()))?;
+        if !record.trusted {
             return Err(CoreError::RepoUntrusted(
                 "Trust this repository before publishing it.".into(),
             ));
         }
-        Err(CoreError::Unsupported(
-            "Publishing a repository arrives in a later update.".into(),
-        ))
+        if !project.trusted {
+            return Err(CoreError::FolderUntrusted);
+        }
+        if !matches!(
+            request.publication.forge.as_deref(),
+            Some("azure" | "forgejo")
+        ) {
+            return Err(CoreError::Unsupported(
+                "Choose Azure DevOps or Forgejo to publish a linked repository.".into(),
+            ));
+        }
+        let cwd = Path::new(&record.path);
+        // Git walks up to a parent checkout when the selected folder loses its
+        // .git. A worktree would also install origin for its other checkouts.
+        if !record.is_git
+            || record.clone_state.is_some()
+            || canonicalize(cwd)? != cwd
+            || checkout_root(cwd).await? != cwd
+            || primary_checkout(cwd).await? != cwd
+            || (project.is_git && primary_checkout(Path::new(&project.path)).await? == cwd)
+        {
+            return Err(CoreError::Invalid(
+                "Choose a separate Git repository with its own checkout.".into(),
+            ));
+        }
+        self.publish_checkout(
+            cwd,
+            &record.name,
+            &request.publication,
+            Some(&request.expected_branch),
+            actor,
+        )
+        .await?;
+        self.scm_reads.project_all_changed(project_id);
+        Ok(self.repo_row(&record).await)
     }
 
     /// A folder or a `.code-workspace` file the person picked: what repositories it holds. Reads only.

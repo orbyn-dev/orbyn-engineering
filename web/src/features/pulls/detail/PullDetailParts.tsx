@@ -1,3 +1,4 @@
+import { allows, hostLink } from "./pullHost";
 import type { ReactNode } from "react";
 import type { PullRequestDetail } from "../../../api/types";
 import type { ApiFailure } from "../../../api/client";
@@ -61,41 +62,42 @@ export function pullMenuItems({
   act(action: string, done: string): Promise<void>;
   checkout(worktree: boolean): Promise<void>;
 }): MenuItem[] {
+  const link = hostLink(current);
   return [
     ...(page
       ? [
           { label: "Edit title", onSelect: () => setEditing(pull.title) },
           { label: "Work on this", onSelect: () => void work() },
-          { label: `Open on ${forge === "The host" ? "the forge" : forge}`, disabled: connection === "offline", onSelect: () => void window.open(pull.url, "_blank", "noreferrer") },
+          ...(link ? [{ label: `Open on ${forge === "The host" ? "the forge" : forge}`, disabled: connection === "offline", onSelect: () => void window.open(link, "_blank", "noreferrer") }] : []),
           ...(open ? [{ label: "Close pull request", destructive: true, onSelect: () => setConfirm("close") }] : []),
         ]
       : []),
     ...(open
       ? [
-          pull.draft
+          ...(allows(current, "draft") ? [pull.draft
             ? { label: "Ready for review", onSelect: () => void update({ draft: false }, "Ready for review") }
-            : { label: "Convert to draft", onSelect: () => void update({ draft: true }, "Converted to draft") },
+            : { label: "Convert to draft", onSelect: () => void update({ draft: true }, "Converted to draft") }] : []),
           ...(baseChangeAllowed(current) ? [{ label: "Change base branch", onSelect: () => setChangingBase(true) }] : []),
-          { label: "Update branch", onSelect: () => void act("update_branch", "Branch updated") },
-          { label: "Update with rebase", onSelect: () => void act("rebase", "Branch rebased") },
-          {
+          ...(allows(current, "update_branch") ? [{ label: "Update branch", onSelect: () => void act("update_branch", "Branch updated") }] : []),
+          ...(allows(current, "rebase") ? [{ label: "Update with rebase", onSelect: () => void act("rebase", "Branch rebased") }] : []),
+          ...(allows(current, "maintainer_edits") ? [{
             label: current.maintainer_can_modify ? "Stop maintainer edits" : "Allow maintainer edits",
             onSelect: () =>
               void update({ maintainer_can_modify: !current.maintainer_can_modify }, "Maintainer edits changed"),
-          },
+          }] : []),
         ]
       : []),
     { label: "Check out here", separatorBefore: true, onSelect: () => void checkout(false) },
     { label: "Check out in a worktree", onSelect: () => void checkout(true) },
-    ...(pull.state === "merged"
+    ...(allows(current, "revert") && pull.state === "merged"
       ? [{ label: "Revert changes", onSelect: () => void act("revert", "Revert opened") }]
       : []),
-    {
+    ...(allows(current, "delete_branch") ? [{
       label: "Delete branch",
       destructive: true,
       separatorBefore: true,
       onSelect: () => setConfirm("delete_branch"),
-    },
+    }] : []),
   ];
 }
 

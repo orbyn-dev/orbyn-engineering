@@ -65,7 +65,7 @@ const view = (entry) => ({
   baseRefOid: "bbbbbbb",
   additions: 3,
   deletions: 1,
-  changedFiles: 1,
+  changedFiles: entry.files?.length ?? 0,
   maintainerCanModify: false,
   autoMergeRequest: null,
   ...entry,

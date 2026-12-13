@@ -166,10 +166,32 @@ pub struct PublishProject {
     #[ts(optional)]
     pub name: Option<String>,
     pub private: bool,
-    /// `github`, the default, or `gitlab`.
+    /// `github` (default), `gitlab`, `azure` or `forgejo`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub forge: Option<String>,
+    /// Azure organization URL or the exact HTTPS base of a signed-in Forgejo instance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub host_url: Option<String>,
+    /// Existing Azure DevOps project name or ID. Its visibility is never changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub project: Option<String>,
+    /// The active Forgejo account whose personal namespace will own the repository.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub owner: Option<String>,
+}
+}
+
+wire! {
+/// Publish the branch the person reviewed in Settings for this linked checkout.
+pub struct PublishLinkedRepository {
+    pub expected_branch: String,
+    #[serde(flatten)]
+    #[ts(flatten)]
+    pub publication: PublishProject,
 }
 }
 

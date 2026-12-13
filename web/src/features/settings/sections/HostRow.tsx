@@ -17,6 +17,12 @@ export function HostRow({ forge, off, busy, offline, onTurn, onRescan }: {
 }) {
   const button = useRef<HTMLButtonElement>(null);
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  const setup = forge.id === "azure" || forge.id === "forgejo";
+  const hint = off || forge.problem ? null
+    : forge.id === "azure" && !forge.installed ? "Install Azure CLI and run az extension add --name azure-devops."
+    : forge.id === "forgejo" && !forge.installed ? "Install gt 2 or later, or tea for basic access."
+    : forge.id === "forgejo" && forge.program === "tea" ? "Install gt 2 or later for code review."
+    : null;
   const sub = forge.problem ?? forge.accounts.join(", ");
   return (
     <div role="row" className="set-tr set-host" data-off={off || undefined}>
@@ -24,10 +30,11 @@ export function HostRow({ forge, off, busy, offline, onTurn, onRescan }: {
       <span role="cell">
         <span className="name">{forge.name}</span>
         {sub ? <><br /><span className="sub">{sub}</span></> : null}
+        {hint ? <><br /><span className="sub">{hint}</span></> : null}
       </span>
       <span role="cell">
         {off ? <span className="set-off"><i aria-hidden />Off</span>
-          : forge.problem && !forge.signed_in ? <span className="set-pill warn">Can’t reach {forge.name}</span>
+          : forge.problem && !forge.signed_in ? <span className="set-pill warn">{setup ? "Setup required" : "Can’t reach " + forge.name}</span>
           : forge.signed_in ? <span className="set-pill"><Check size={13} aria-hidden />Signed in</span>
           : <span className="set-pill">{forge.installed ? "Not signed in" : "Not installed"}</span>}
       </span>

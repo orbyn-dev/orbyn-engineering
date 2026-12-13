@@ -375,6 +375,10 @@ fn pull_review(args: &Value) -> Result<SubmitReview> {
         pull_comment_body(args)?.to_owned()
     };
     Ok(SubmitReview {
+        expected_head: args
+            .get("head_sha")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
         event: event.to_owned(),
         body,
         comments: Vec::new(),
@@ -502,12 +506,27 @@ fn pull_detail_value(detail: &PullRequestDetail, body: String) -> Value {
 fn pull_checks_value(number: u64, checks: &[PullCheck]) -> Value {
     json!({
         "number": number,
-        "checks": checks.iter().map(|check| json!({
-            "name": check.name,
-            "state": check.state,
-            "workflow": check.workflow,
-            "url": check.url,
-        })).collect::<Vec<_>>(),
+        "checks": checks.iter().map(|check| {
+            let mut row = json!({
+                "name": check.name,
+                "state": check.state,
+                "workflow": check.workflow,
+                "url": check.url,
+            });
+            if let Some(selector) = &check.action_selector {
+                row["action_selector"] = json!(selector);
+            }
+            for (key, flag) in [
+                ("can_view_log", check.can_view_log),
+                ("can_rerun", check.can_rerun),
+                ("blocking", check.blocking),
+            ] {
+                if let Some(flag) = flag {
+                    row[key] = json!(flag);
+                }
+            }
+            row
+        }).collect::<Vec<_>>(),
         "note": PULL_NOTE,
     })
 }

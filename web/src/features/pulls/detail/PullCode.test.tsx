@@ -1,9 +1,10 @@
+import { PullHost } from "./pullHost";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiFailure } from "../../../api/client";
 import { pullsApi } from "../../../api/pulls";
-import type { PullFile } from "../../../api/types";
+import type { PullFile, PullRequestDetail } from "../../../api/types";
 import { useAsync } from "../../../lib/useAsync";
 import { fileTabId, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
@@ -487,5 +488,87 @@ describe("eng2-pr-detail", () => {
     expect(pullsApi.files).toHaveBeenLastCalledWith("p", 7, expect.anything(), undefined, true);
     expect(screen.queryByText("All files viewed")).toBeNull();
     expect(await screen.findByRole("button", { name: "Start review" })).toBeVisible();
+  });
+});
+
+const inlineReview = (head: string) => (
+  <PullHost.Provider value={{ forge: "azure", capabilities: ["review"], head_sha: head,
+    pull: { number: 7, url: "https://dev.azure.com/acme/tools/_git/app/pullrequest/7" } } as PullRequestDetail}>
+    <Shared load={async () => files()} />
+  </PullHost.Provider>
+);
+
+async function draftComment() {
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Comment on line 1 of auth/login.ts" }));
+  await user.type(screen.getByRole("textbox", { name: "Comment for line 1" }), "Needs a guard.");
+  await user.click(screen.getByRole("button", { name: "Add to review" }));
+}
+
+it("does not submit inline drafts against a newer commit after refresh", async () => {
+  const view = render(inlineReview("old"));
+  await draftComment();
+  view.rerender(inlineReview("new"));
+  expect(screen.getByText(/Review the latest changes/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Submit comments" })).toBeNull();
+  expect(pullsApi.review).not.toHaveBeenCalled();
+});
+
+it("pins the displayed commit and blocks replay after a partially delivered review", async () => {
+  vi.mocked(pullsApi.review).mockRejectedValue(new ApiFailure("review_incomplete", "Check the discussion.", 409));
+  render(inlineReview("original"));
+  await draftComment();
+  fireEvent.click(screen.getByRole("button", { name: "Submit comments" }));
+  expect(await screen.findByText(/Some comments may already be on the host/)).toBeVisible();
+  expect(pullsApi.review).toHaveBeenCalledWith("p", 7, "comment", "", [expect.objectContaining({ line: 1 })], undefined, "original");
+  expect(screen.getByRole("link", { name: "Open in Azure DevOps" })).toHaveAttribute("href", "https://dev.azure.com/acme/tools/_git/app/pullrequest/7");
+  expect(screen.queryByRole("button", { name: "Submit comments" })).toBeNull();
+  expect(screen.getByText(/Needs a guard/)).toBeVisible();
+});
+
+describe.each(["azure", "forgejo"] as const)("%s file marks", (forge) => {
+  const page = (head: string, onStale = vi.fn()) => (
+    <PullHost.Provider value={{ forge, capabilities: ["review"], head_sha: head } as PullRequestDetail}>
+      <PullCode projectId="p" number={7} onReviewed={vi.fn()} onStale={onStale} />
+    </PullHost.Provider>
+  );
+
+  it("uses the displayed commit and opaque viewer scope and clears progress on a push", async () => {
+    vi.mocked(pullsApi.files)
+      .mockResolvedValueOnce([file({ viewed_scope: "opaque" })])
+      .mockResolvedValueOnce([file({ viewed_scope: "opaque", viewed: true })])
+      .mockResolvedValue([file({ viewed_scope: "new" })]);
+    const view = render(page("first"));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Viewed auth/login.ts" }));
+    expect(pullsApi.files).toHaveBeenCalledWith("p", 7, expect.anything(), undefined, true, "first");
+    expect(pullsApi.setViewed).toHaveBeenCalledWith("p", 7, ["auth/login.ts"], true, undefined,
+      { expected_head: "first", viewed_scope: "opaque" });
+    expect(await screen.findByText("All files viewed")).toBeVisible();
+    expect(pullsApi.files).toHaveBeenLastCalledWith("p", 7, expect.anything(), undefined, false, "first");
+    view.rerender(page("second"));
+    expect(screen.queryByText("All files viewed")).toBeNull();
+    expect(await screen.findByRole("checkbox", { name: "Viewed auth/login.ts" })).not.toBeChecked();
+    expect(pullsApi.files).toHaveBeenLastCalledWith("p", 7, expect.anything(), undefined, true, "second");
+  });
+
+  it("keeps inline review available without offering unverified progress", async () => {
+    vi.mocked(pullsApi.files).mockResolvedValue([file()]);
+    render(page("first"));
+    expect(await screen.findByRole("button", { name: "Comment on line 1 of auth/login.ts" })).toBeEnabled();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(screen.queryByText("Start review")).toBeNull();
+  });
+
+  it("refreshes detail and reads marks again without replaying a stale write", async () => {
+    vi.mocked(pullsApi.files).mockResolvedValueOnce([file({ viewed_scope: "old" })]).mockResolvedValue([file()]);
+    vi.mocked(pullsApi.setViewed).mockRejectedValueOnce(new ApiFailure("pull_head_changed", "Refresh.", 409));
+    const onStale = vi.fn();
+    render(page("first", onStale));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Viewed auth/login.ts" }));
+    await waitFor(() => expect(onStale).toHaveBeenCalledOnce());
+    expect(pullsApi.files).toHaveBeenCalledTimes(2);
+    expect(pullsApi.setViewed).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("checkbox")).toBeNull();
   });
 });

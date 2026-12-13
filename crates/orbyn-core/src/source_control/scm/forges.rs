@@ -4,7 +4,7 @@ use crate::app::Core;
 use crate::error::{CoreError, Result};
 use crate::source_control::forge::{self, ALL_FORGES, Forge};
 use crate::source_control::git::git;
-use orbyn_contracts::{ForgeStatus, PublishProject};
+use orbyn_contracts::{ForgeStatus, PublishProject, RepositoryForgeAccess, SetRepositoryForge};
 use std::path::Path;
 
 /// Whether a host id is not in the person's turned-off list.
@@ -43,6 +43,55 @@ impl Core {
         ensure_host_enabled_for(&self.disabled_source_control_hosts()?, forge)
     }
 
+    /// Check only the selected trusted repository. Never infer a write grant.
+    pub async fn source_control_repository_access(
+        &self,
+        project_id: &str,
+    ) -> Result<RepositoryForgeAccess> {
+        self.check_repository_access(project_id, None).await
+    }
+
+    async fn check_repository_access(
+        &self,
+        project_id: &str,
+        expected_origin: Option<&str>,
+    ) -> Result<RepositoryForgeAccess> {
+        let project = self.repo_project(project_id)?;
+        forge::access::inspect(
+            Path::new(&project.path),
+            &self.disabled_source_control_hosts()?,
+            expected_origin,
+        )
+        .await
+    }
+
+    pub async fn set_repository_forge(
+        &self,
+        project_id: &str,
+        request: SetRepositoryForge,
+        actor: &str,
+    ) -> Result<RepositoryForgeAccess> {
+        let project = self.repo_project(project_id)?;
+        if request.mapping == "forgejo" {
+            self.ensure_host_enabled(Forge::Forgejo)?;
+        }
+        self.scm_audit(
+            actor,
+            "git.repository_forge",
+            &self.pull_repo_id(project_id),
+            None,
+        )?;
+        forge::access::save(Path::new(&project.path), &request).await?;
+        self.scm_reads.everything_changed();
+        let result = self
+            .check_repository_access(project_id, Some(&request.origin_id))
+            .await?;
+        if result.mapping != request.mapping {
+            return Err(CoreError::SettingsConflict);
+        }
+        Ok(result)
+    }
+
     /// Creates the remote and pushes, through the origin-less project's chosen forge.
     pub async fn publish_project(
         &self,
@@ -54,13 +103,32 @@ impl Core {
         if !project.trusted {
             return Err(CoreError::FolderUntrusted);
         }
-        let cwd = Path::new(&project.path);
+        self.publish_checkout(
+            Path::new(&project.path),
+            &project.name,
+            request,
+            None,
+            actor,
+        )
+        .await
+    }
+
+    /// Both publication routes authorize the selected folder first. Never look up
+    /// a different checkout after that choice has been made.
+    pub(crate) async fn publish_checkout(
+        &self,
+        cwd: &Path,
+        default_name: &str,
+        request: &PublishProject,
+        expected_branch: Option<&str>,
+        actor: &str,
+    ) -> Result<()> {
         if git(cwd, &["remote", "get-url", "origin"]).await.is_ok() {
             return Err(CoreError::Invalid(
                 "This project already has a remote.".into(),
             ));
         }
-        let name = request.name.as_deref().unwrap_or(&project.name);
+        let name = request.name.as_deref().unwrap_or(default_name);
         if name.starts_with('-') {
             return Err(CoreError::Invalid(
                 "That is not a valid repository name.".into(),
@@ -69,15 +137,22 @@ impl Core {
         let forge = match request.forge.as_deref() {
             None | Some("github") => Forge::GitHub,
             Some("gitlab") => Forge::GitLab,
+            Some("azure") => Forge::Azure,
+            Some("forgejo") => Forge::Forgejo,
             Some(_) => {
                 return Err(CoreError::Unsupported(
-                    "Only GitHub and GitLab can publish from Orbyn.".into(),
+                    "Choose GitHub, GitLab, Azure DevOps or Forgejo to publish.".into(),
                 ));
             }
         };
         self.ensure_host_enabled(forge)?;
         self.scm_audit(actor, "git.publish", name, None)?;
-        forge::publish(forge, cwd, name, request.private).await
+        match forge {
+            Forge::Azure | Forge::Forgejo => {
+                forge::publish::create_and_push(forge, cwd, name, request, expected_branch).await
+            }
+            _ => forge::publish(forge, cwd, name, request.private).await,
+        }
     }
 
     /// Every forge and what its CLI says about itself. The last answer is served at once

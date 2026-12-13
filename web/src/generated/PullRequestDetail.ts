@@ -2,7 +2,15 @@
 import type { JsonValue } from "../../../crates/orbyn-contracts/bindings/serde_json/JsonValue";
 import type { PullRequest } from "./PullRequest";
 
-export type PullRequestDetail = { pull: PullRequest, body: string, 
+export type PullRequestDetail = { 
+/**
+ * Source control host. Omitted for clients using the original provider defaults.
+ */
+forge?: string, 
+/**
+ * Adapter actions for this connection. The host still enforces permissions.
+ */
+capabilities?: Array<string>, pull: PullRequest, body: string, 
 /**
  * The forge's own records, which differ by forge.
  */

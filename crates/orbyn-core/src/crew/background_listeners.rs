@@ -302,7 +302,7 @@ impl Core {
                     continue;
                 }
             };
-            let Ok(context) = CrewRepository::from_remote(&remote) else {
+            let Ok(context) = CrewRepository::for_checkout(root, &remote).await else {
                 tracing::debug!(project = %project.name, "the origin remote is not a forge Orbyn can read CI from");
                 continue;
             };

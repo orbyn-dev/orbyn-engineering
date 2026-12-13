@@ -273,8 +273,9 @@ test("New issue: the tracker menu, title, description, a label and an assignee m
   const made = (await answer.json()) as { key: string };
   expect(creates()).toBe(1);
   // Forgejo takes labels by id and assignees by login.
-  expect(writesSince(from)).toEqual([["POST /issues", { title, body, labels: [2], assignees: ["grace"] }]]);
-  expect(forgejo.issue(Number(made.key))).toMatchObject({ title, body, state: "open", assignees: ["grace"] });
+  const postedBody = `${body}\n\nCo-authored with [Orbyn Engineering](https://orbyn.dev/) (@OrbynEngineering)`;
+  expect(writesSince(from)).toEqual([["POST /issues", { title, body: postedBody, labels: [2], assignees: ["grace"] }]]);
+  expect(forgejo.issue(Number(made.key))).toMatchObject({ title, body: postedBody, state: "open", assignees: ["grace"] });
 
   await expect(dialog).toBeHidden();
   await expect(page).toHaveURL(new RegExp(`#/issues/forgejo/${encodeURIComponent(SCOPE)}/${made.key}$`));

@@ -520,6 +520,26 @@ impl Core {
         self.cached_checks(project_id, number, refresh).await
     }
 
+    /// A request pinned to a displayed revision must not share the PR-only cache.
+    pub async fn pull_checks_at(
+        &self,
+        project_id: &str,
+        number: u64,
+        refresh: bool,
+        expected_head: Option<&str>,
+    ) -> Result<Vec<PullCheck>> {
+        let Some(head) = expected_head else {
+            return self.pull_checks(project_id, number, refresh).await;
+        };
+        if !forge::crew::is_commit(head) {
+            return Err(CoreError::Invalid(
+                "expected_head must be a full commit SHA.".into(),
+            ));
+        }
+        let (project, forge) = self.pull_site(project_id).await?;
+        forge::pull_checks_at(forge, Path::new(&project.path), number, Some(head)).await
+    }
+
     pub async fn approve_workflow(&self, project_id: &str, run: u64, actor: &str) -> Result<()> {
         let (project, forge) = self.pull_site(project_id).await?;
         self.scm_audit(actor, "git.workflow_approve", &run.to_string(), None)?;
@@ -539,11 +559,13 @@ impl Core {
         check: &str,
     ) -> Result<String> {
         let (project, forge) = self.pull_site(project_id).await?;
-        if forge != Forge::GitHub {
-            return Err(forge.unsupported("read a check log"));
-        }
-        let run = self.check_run(project_id, number, check).await?;
-        let log = forge::check_log(forge, Path::new(&project.path), run).await?;
+        let cwd = Path::new(&project.path);
+        let log = if forge == Forge::GitHub {
+            let run = self.check_run(project_id, number, check).await?;
+            forge::check_log(forge, cwd, run).await?
+        } else {
+            forge::verified_job_log(forge, cwd, number, check).await?
+        };
         let redacted = Redactor::locked().labelled(&log);
         Ok(tail_safely(&redacted, CHECK_LOG_BYTES))
     }
@@ -558,12 +580,17 @@ impl Core {
         actor: &str,
     ) -> Result<()> {
         let (project, forge) = self.pull_site(project_id).await?;
-        if forge != Forge::GitHub {
-            return Err(forge.unsupported("re-run a check"));
-        }
-        let run = self.check_run(project_id, number, check).await?;
+        let cwd = Path::new(&project.path);
+        let run = match forge {
+            Forge::GitHub => Some(self.check_run(project_id, number, check).await?),
+            Forge::Forgejo => None,
+            _ => return Err(forge.unsupported("re-run a check")),
+        };
         self.scm_audit(actor, "git.ci_rerun", &number.to_string(), None)?;
-        let outcome = forge::rerun_failed(forge, Path::new(&project.path), run).await;
+        let outcome = match run {
+            Some(run) => forge::rerun_failed(forge, cwd, run).await,
+            None => forge::rerun_verified_job(forge, cwd, number, check).await,
+        };
         self.scm_reads.pull_changed(project_id, number);
         outcome
     }
@@ -607,11 +634,47 @@ impl Core {
         number: u64,
         refresh: bool,
     ) -> Result<Vec<PullFile>> {
-        self.cached_files(project_id, number, refresh).await
+        self.pull_files_at(project_id, number, refresh, None).await
     }
 
-    /// Counts by change kind over the same file rows the files read serves, so it adds
-    /// no forge read of its own; `refresh` reads those rows again first.
+    /// Scoped local marks cannot use a PR-only cache, even on a non-refresh read.
+    pub async fn pull_files_at(
+        &self,
+        project_id: &str,
+        number: u64,
+        refresh: bool,
+        expected_head: Option<&str>,
+    ) -> Result<Vec<PullFile>> {
+        let (project, provider) = self.pull_site(project_id).await?;
+        if !forge::viewed::scoped(provider) {
+            // A pinned request came from a scoped detail. The origin or CLI may
+            // have changed since then, so never fall back to a PR-only cache.
+            if expected_head.is_some() {
+                return Err(CoreError::PullHeadChanged);
+            }
+            return self.cached_files(project_id, number, refresh).await;
+        }
+        let repo_id = self.pull_repo_id(project_id);
+        let mut read = forge::viewed::read(
+            provider,
+            Path::new(&project.path),
+            project_id,
+            &repo_id,
+            number,
+            expected_head,
+        )
+        .await?;
+        if let Some(scope) = read.scope {
+            let kept = self.store.viewed_files(project_id, &scope, number)?;
+            for file in &mut read.files {
+                file.viewed = kept.contains(&file.path);
+                file.viewed_scope = Some(scope.clone());
+            }
+        }
+        Ok(read.files)
+    }
+
+    /// Counts by change kind over the same file rows as the files read.
     pub async fn pull_change_breakdown(
         &self,
         project_id: &str,

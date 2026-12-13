@@ -12,6 +12,7 @@ import { IssueTrackersSettings } from "../../issues";
 import { useWorkspace } from "../../../product/state/workspace";
 import { useSettingsScope } from "../rows/SettingsScopeContext";
 import { SourceControlWriting } from "./SourceControlWriting";
+import { RepositoryAccess } from "./RepositoryAccess";
 import { HostRow } from "./HostRow";
 import { useHostSwitch } from "./useHostSwitch";
 
@@ -26,6 +27,8 @@ function useOpenProjectId(): string | null {
 
 export function SourceControlSection() {
   const projectId = useOpenProjectId();
+  const scope = useSettingsScope();
+  const current = useWorkspace((state) => state.projects.data?.find((project) => project.id === projectId));
   const forges = useAsync("forges", (signal) => listForges(signal));
   const offline = useConnection((state) => state.offline);
   const hosts = useHostSwitch(forges.reload);
@@ -111,6 +114,12 @@ export function SourceControlSection() {
           ))}
         </div>
       )}
+      <RepositoryAccess
+        project={scope?.loading || scope?.error || scope?.catalog?.selection.kind === "unavailable" ? undefined : current}
+        offline={offline}
+        forgejoOff={hosts.off.includes("forgejo") || forges.data?.some((host) => host.id === "forgejo" && host.enabled === false)}
+        scanning={forges.refreshing || hosts.busy !== null}
+      />
     </>
   );
 }

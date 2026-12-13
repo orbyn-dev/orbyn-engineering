@@ -74,19 +74,20 @@ test("connect stores the host with the real token", async () => {
 test("create sends one POST with label ids and assignee logins, answers the new issue, and a read returns it", async () => {
   const from = forgejo.requests.length;
   const created = await service.api<Detail>("POST", "/api/issues/item/create", { ...base, title: "  Crash on resume  ", body: "Steps: resume twice.", labels: ["docs"], assignees: ["ada"] });
-  expect(created).toMatchObject({ key: "3", title: "Crash on resume", body: "Steps: resume twice." });
+  const postedBody = "Steps: resume twice.\n\nCo-authored with [Orbyn Engineering](https://orbyn.dev/) (@OrbynEngineering)";
+  expect(created).toMatchObject({ key: "3", title: "Crash on resume", body: postedBody });
   expect(created.labels).toEqual([{ name: "docs" }]);
   expect(created.assignees).toEqual([{ login: "ada" }]);
   expect(created.comments).toEqual([]);
 
   // Label names are looked up first (Forgejo writes labels by id), then one POST; the title arrives trimmed.
   expect(since(from).map(line)).toEqual(["GET /labels", "POST /issues"]);
-  expect(writes(from)[0]?.body).toEqual({ title: "Crash on resume", body: "Steps: resume twice.", labels: [2], assignees: ["ada"] });
+  expect(writes(from)[0]?.body).toEqual({ title: "Crash on resume", body: postedBody, labels: [2], assignees: ["ada"] });
   expect(since(from).every((request) => request.authorized)).toBe(true);
   expect(forgejo.issue(3)).toMatchObject({ title: "Crash on resume", state: "open", assignees: ["ada"] });
 
   const read = await service.api<Detail>("GET", `/api/issues/item?${qs}&key=3`);
-  expect(read).toMatchObject({ key: "3", title: "Crash on resume", body: "Steps: resume twice." });
+  expect(read).toMatchObject({ key: "3", title: "Crash on resume", body: postedBody });
   expect(read.labels).toEqual([{ name: "docs" }]);
 });
 

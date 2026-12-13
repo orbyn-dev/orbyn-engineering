@@ -1,6 +1,8 @@
 //! Uncached, commit-bound forge receipts for the Core-owned Crew queue.
 //! All CLI calls use the forge process owner; credentials stay with the CLI.
 
+pub(crate) mod goals;
+
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -19,6 +21,17 @@ pub struct CrewRepository {
 }
 
 impl CrewRepository {
+    /// The legacy queue and advisory review support only GitHub and GitLab.
+    /// A saved custom Forgejo origin must never enter either path as Enterprise,
+    /// including during recovery of an older intent.
+    pub(crate) async fn for_checkout(cwd: &Path, remote: &str) -> Result<Self> {
+        let selected = Self::from_remote(remote)?;
+        if super::is_custom_forgejo(cwd, remote).await? {
+            return Err(invalid("Forgejo requires a verified goal receipt"));
+        }
+        Ok(selected)
+    }
+
     pub fn from_remote(remote: &str) -> Result<Self> {
         #[cfg(test)]
         if Path::new(remote).is_absolute() && Path::new(remote).is_dir() {

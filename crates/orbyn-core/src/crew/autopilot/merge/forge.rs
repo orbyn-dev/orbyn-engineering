@@ -119,7 +119,7 @@ impl Core {
                     )
                 })?;
             let remote = text(&git(&target.repo, &["remote", "get-url", "origin"]).await?);
-            let selected = CrewRepository::from_remote(&remote)?;
+            let selected = CrewRepository::for_checkout(&target.repo, &remote).await?;
             let candidate = self
                 .store
                 .crew_results(task_id)?
@@ -156,7 +156,7 @@ impl Core {
             return self.crew_queue_merge(task_id, target, now).await;
         }
         let remote = text(&git(&target.repo, &["remote", "get-url", "origin"]).await?);
-        let selected = CrewRepository::from_remote(&remote)?;
+        let selected = CrewRepository::for_checkout(&target.repo, &remote).await?;
         let base = crew_base(&selected, &target.repo, &target.branch).await?;
         if let Some(correction) = self.store.crew_correction_for_task(task_id)? {
             if correction.repo != target.repo.to_string_lossy()
@@ -429,7 +429,9 @@ impl Core {
         {
             return self.forge_needs_person(intent, "the forge target or candidate changed");
         }
-        let selected = CrewRepository::from_remote(&intent.remote)?;
+        let selected =
+            CrewRepository::for_checkout(std::path::Path::new(&intent.repo), &intent.remote)
+                .await?;
         if let Some(outcome) = self
             .reconcile_forge_intent(entry, target, intent, now)
             .await?
@@ -780,7 +782,9 @@ impl Core {
         ) {
             return Ok(None);
         }
-        let context = CrewRepository::from_remote(&intent.remote)?;
+        let context =
+            CrewRepository::for_checkout(std::path::Path::new(&intent.repo), &intent.remote)
+                .await?;
         let number = match intent.pull {
             Some(number) => Some(number),
             None => crew_find_pull(&context, &target.repo, &intent.source, &intent.branch).await?,
