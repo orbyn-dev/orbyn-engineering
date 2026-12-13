@@ -165,9 +165,10 @@ export function createHttpIssuesApi(): IssuesApi {
       // person's: refused here, before anything is sent. One call creates one issue.
       const problem = createProblem(input) ?? assigneeIdsProblem(input.tracker, input.assignees ?? [], candidates);
       if (problem) throw new Error(problem);
-      const optional: Pick<CreateIssue, "body" | "template"> = {
+      const optional: Pick<CreateIssue, "body" | "template" | "project_id"> = {
         ...(input.body !== undefined ? { body: input.body } : {}),
         ...(input.template !== undefined ? { template: input.template } : {}),
+        ...(input.project_id !== undefined ? { project_id: input.project_id } : {}),
       };
       const body = {
         tracker: input.tracker, scope: input.scope, title: input.title, labels: input.labels ?? [], assignees: input.assignees ?? [],

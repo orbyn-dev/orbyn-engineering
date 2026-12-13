@@ -87,6 +87,7 @@ export const SETTINGS: readonly SettingSearchItem[] = [
   {"id": "worktrees-naming", "title": "Branch naming", "section": "worktrees"},
   {"id": "worktrees-branch-prefix", "title": "Branch prefix", "section": "worktrees"},
   {"id": "worktrees-branch-name-instructions", "title": "Branch name instructions", "section": "worktrees"},
+  {"id": "source-control-coauthor-attribution", "title": "Co-authored attribution", "section": "source-control", "keywords": "co-author co-authored-by attribution trailer credits commit pull request issue"},
   {"id": "source-control-automatic-pull", "title": "Automatically pull", "section": "source-control"},
   {"id": "source-control-writing-style", "title": "Writing style", "section": "source-control"},
   {"id": "labs-multiline-rows", "title": "Multiline rows", "section": "labs"},

@@ -5,6 +5,8 @@ export type PreferenceSaveResult = { saved: true; row: ScopedPreferenceRow | und
 export interface PreferenceControl {
   disabled: boolean;
   mixed: boolean;
+  all: boolean;
+  hasOverride: boolean;
   commit(edit: PreferenceEdit): Promise<PreferenceSaveResult>;
 }
 

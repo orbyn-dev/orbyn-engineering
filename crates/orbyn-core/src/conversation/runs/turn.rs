@@ -773,6 +773,7 @@ impl RunManager {
             library_thread,
             route: &route,
             skill_tools: descriptor.capabilities.mcp,
+            coauthor_attribution: self.coauthor_attribution_for(&thread.project_id),
             files: &files,
             handoff: handoff.as_deref(),
             crew_coordinator: crew_coordinator.as_deref(),

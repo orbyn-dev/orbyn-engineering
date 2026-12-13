@@ -352,6 +352,9 @@ pub struct CreateIssue {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub template: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub project_id: Option<String>,
 }
 }
 
@@ -637,6 +640,7 @@ mod tests {
         assert_eq!(input.body, None);
         assert!(input.labels.is_empty() && input.assignees.is_empty());
         assert_eq!(input.template, None);
+        assert_eq!(input.project_id, None);
     }
 
     #[test]
