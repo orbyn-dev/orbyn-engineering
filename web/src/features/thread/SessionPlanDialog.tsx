@@ -1,4 +1,4 @@
-import { blockedHelp, dependencyLabel, ready } from "../../lib/sessionPlanSteps";
+import { blockedHelp, dependencyLabel, dependents, ready } from "../../lib/sessionPlanSteps";
 import { canSendPersonKey } from "../../api/personKey";
 import { Check, Circle } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
@@ -15,7 +15,7 @@ import { PlanContinuations } from "./PlanContinuations";
 import { SessionPlanFork } from "./SessionPlanFork";
 import { PlanMergeReview } from "./PlanMergeReview";
 import { PlanImport } from "./PlanImport";
-import { PlanAssignments } from "./PlanAssignments";
+import { PlanAssignments, StepOwner, type StepOwnership } from "./PlanAssignments";
 import { planTitle } from "./proposedPlan";
 import { PlanExport, SessionPlanComparison, SessionPlanHistory } from "./SessionPlanComparison";
 import { SessionDraftFiles } from "./SessionDraftFiles";
@@ -132,20 +132,19 @@ function PlanView({ threadId, initial, target, proposal, bots, onClose, onNaviga
       <p>This removes the plan from this session. Previous revisions stay in history. Running work continues.</p>
     </>}
     {view === "summary" && <>
-      {plan ? <>
+      <PlanAssignments threadId={threadId} current={current} canWrite={canWrite} onNavigate={onNavigate} onLatest={(latest) => {
+        setNotice("");
+        setCurrent((before) => latest.revision > before.revision ? latest : before);
+      }} summary={(ownership) => plan ? <>
         <strong>{plan.title}</strong>
-        {plan.steps.length > 0 && <Checklist plan={plan} focusId={target?.revision === current.revision ? target.step_id : undefined} />}
+        {plan.steps.length > 0 && <Checklist key={current.revision} ownership={ownership} plan={plan} focusId={target?.revision === current.revision ? target.step_id : undefined} />}
         <details><summary>Read plan</summary>
           <div className="sp-source">{plan.markdown}</div>
           {plan.constraints && <div className="sp-source"><strong>Constraints</strong><br />{plan.constraints}</div>}
         </details>
         {proposal && current.revision === initial.revision &&
           <p className="sp-note">This session already has a plan. Detach it before attaching another proposal.</p>}
-      </> : <p>No plan attached</p>}
-      <PlanAssignments threadId={threadId} current={current} canWrite={canWrite} onNavigate={onNavigate} onLatest={(latest) => {
-        setNotice("");
-        setCurrent((before) => latest.revision > before.revision ? latest : before);
-      }} />
+      </> : <p>No plan attached</p>} />
       {current.revision > 0 && <div className="sp-line">
         {current.revision > 1 && <Button onClick={() => show("history")}>Compare revisions</Button>}
         <PlanContinuations threadId={threadId} current={current} canWrite={canWrite} onNavigate={onNavigate} />
@@ -182,30 +181,46 @@ function PlanView({ threadId, initial, target, proposal, bots, onClose, onNaviga
   </Dialog>;
 }
 
-function Checklist({ plan, focusId }: { plan: SessionPlan; focusId?: string }) {
-  const next = plan.steps.find((step) => ready(plan.steps, step));
+function Checklist({ plan, focusId, ownership }: { plan: SessionPlan; focusId?: string; ownership: StepOwnership }) {
+  const next = ownership.status === "ready"
+    ? plan.steps.find((step) => ready(plan.steps, step) && !ownership.active.some((row) => row.step_id === step.id))
+    : plan.steps.find((step) => !step.completed);
   const complete = plan.steps.filter((step) => step.completed).length;
   return <>
     <div className="sp-line"><strong>Active plan</strong><span>{complete} of {plan.steps.length} complete</span></div>
     <progress className="sp-progress" aria-label="Completed steps" value={complete} max={plan.steps.length} />
-    {next && <p className="sp-note">Next step · {next.title}</p>}
+    {next && <p className="sp-note">{ownership.status === "ready" ? "Next step" : "First open step"} · {next.title}</p>}
     <details open={!!focusId || plan.steps.length <= 6}><summary>Checklist</summary>
     {plan.steps.map((step) => {
       const Icon = step.completed ? Check : Circle;
       const focus = step.id === focusId;
-      return <div key={step.id} className="sp-step" data-dialog-focus={focus || undefined} tabIndex={focus ? -1 : undefined}>
+      return <div key={step.id} className="sp-step sp-saved-step" data-dialog-focus={focus || undefined} tabIndex={focus ? -1 : undefined}>
         <Icon size={14} aria-label={step.completed ? "Complete" : "Open"} /><div>{step.title}
           {!!step.depends_on?.length && <small className="sp-note">{dependencyLabel(plan.steps, step)}</small>}
-          {(step.acceptance?.trim() || step.evidence?.trim()) && <details>
-            <summary aria-label={`Check and evidence for ${step.title}`}>Check and evidence</summary>
-            <StepCheckText step={step} />
-            {step.evidence?.trim() && <p className="sp-note">Private to this session and its draft files. A note doesn’t prove verification.</p>}
-          </details>}
+          <details className="sp-step-details">
+            <summary aria-label={`Step details for ${step.title}`}>Step details</summary>
+            <div>
+              <StepOwner ownership={ownership} stepId={step.id} />
+              <StepRelations title="Prerequisites" steps={plan.steps.filter((other) => step.depends_on?.includes(other.id))} />
+              <StepRelations title="Dependent steps" steps={dependents(plan.steps, step.id)} />
+              <StepCheckText step={step} />
+              {step.evidence?.trim() && <p className="sp-note">Private to this session and its draft files. A note doesn’t prove verification.</p>}
+            </div>
+          </details>
         </div></div>;
     })}
     </details>
     {plan.steps.some((step) => !step.completed && !ready(plan.steps, step)) && <p className="sp-note">{blockedHelp}</p>}
   </>;
+}
+
+function StepRelations({ title, steps }: { title: string; steps: SessionPlan["steps"] }) {
+  return <div>
+    <strong>{title}</strong>
+    {steps.length ? <ul aria-label={title}>
+      {steps.map((step) => <li key={step.id}>{step.title} · {step.completed ? "Complete" : "Open"}</li>)}
+    </ul> : <div className="sp-note">None</div>}
+  </div>;
 }
 
 /** A conflict can be compared or cancelled. Only explicitly choosing latest discards the draft. */

@@ -38,7 +38,7 @@ it("requires a nonblank note for a checked requirement and keeps notes private i
   await screen.findByText("Revision 2 saved");
   expect(current().plan?.steps[0]).toMatchObject({ completed: true, acceptance: "CSV opens" });
   expect(screen.getByText("Reviewed locally")).not.toBeVisible();
-  await user.click(screen.getByText("Check and evidence"));
+  await user.click(screen.getByLabelText("Step details for Inspect CSV"));
   expect(screen.getByText("Reviewed locally")).toBeVisible();
   expect(screen.getByText(/doesn’t prove verification/)).toBeVisible();
 });

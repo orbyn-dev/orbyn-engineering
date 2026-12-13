@@ -261,7 +261,7 @@ test("a saved prerequisite blocks stale completion and unlocks only after the re
     await save.click();
     await expect(summary).toContainText("Revision 3 saved");
     await expect(summary).not.toContainText("Waiting for Resolve two failed date edits");
-    await expect(summary).toContainText("Next step · Verify the download");
+    await expect(summary).toContainText("First open step · Verify the download");
     await revise(page);
     await verify.check();
     await save.click();
@@ -429,7 +429,10 @@ test("acceptance checks carry forward while evidence and dependent completion st
     await page.reload();
     await open.click();
     await expect(session).toContainText("2 of 2 complete");
-    await session.getByLabel("Check and evidence for Review dates", { exact: true }).click();
+    const sourceDetails = session.getByLabel("Step details for Review dates", { exact: true });
+    await sourceDetails.focus();
+    await expect(sourceDetails).toBeFocused();
+    await sourceDetails.press("Enter");
     await expect(session.getByText(acceptance)).toBeVisible();
     await expect(session.getByText(evidence)).toBeVisible();
     await session.getByRole("button", { name: "Continue in new session…" }).click();
@@ -443,7 +446,7 @@ test("acceptance checks carry forward while evidence and dependent completion st
     await open.click();
     await expect(session).toContainText("0 of 2 complete");
     await expect(session).toContainText("Waiting for Review dates");
-    await session.getByLabel("Check and evidence for Review dates", { exact: true }).click();
+    await session.getByLabel("Step details for Review dates", { exact: true }).click();
     await expect(session).toContainText(acceptance);
     await expect(session).not.toContainText(evidence);
     const [link] = await service.api<SessionPlanContinuation[]>("GET", path + "/continuations");

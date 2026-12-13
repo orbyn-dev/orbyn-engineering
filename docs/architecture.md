@@ -869,6 +869,12 @@ start confirms no acceptance. A revision change or detach marks an assignment
 stale but leaves it active until Crew records a final state. Only passed,
 cancelled and stopped tasks release the assignment. A read never reissues work.
 
+The saved checklist uses that same read to link active tasks by plan and step ID,
+including the revision each task holds. Next step skips active assignments and
+unmet prerequisites. While ownership is unknown, First open step reports checklist
+order only. Step details show direct prerequisites, dependent steps, the acceptance
+check and the private note. Opening details sends no data to Crew.
+
 Each run keeps the engine session and the first turn id it spoke in; for the Claude host
 the turn it keeps is the prompt's message id, because the host's own turn id is a counter
 that never appears in the session file. No run is admitted while a rewind is under way.
