@@ -87,5 +87,9 @@ pub struct CrewGoalAttempt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub superseded_at: Option<String>,
+    // Commit observed by the service for a scoped writer. Never inferred from its report.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub writer_head: Option<String>,
 }
 }

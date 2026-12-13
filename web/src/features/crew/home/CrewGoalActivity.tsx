@@ -9,7 +9,7 @@ import { Button, LinkButton } from "../../../ui/controls";
 import { ConfirmDialog } from "../../../ui/Dialog";
 import { controlCrewGoal, getThreadBots, startCrewGoal, subscribeThreadChannel } from "./crewChannelApi";
 import { CrewGoalRows } from "./CrewGoalRows";
-import { goalLabels } from "./goalRows";
+import { goalActivitySummary, goalLabels } from "./goalRows";
 import "./crewGoal.css";
 
 export function CrewGoalActivity({
@@ -99,6 +99,7 @@ function GoalPanel({ goal, threadId, update, refresh, stale }: {
   const [error, setError] = useState<string>();
   const remote = useConnection((state) => state.remote);
   const thread = useWorkspace((state) => state.threads[threadId]);
+  const activity = stale ? "" : goalActivitySummary(goal);
   const planning = goal.state === "planning";
   const retryable = goal.state === "plan_failed" || goal.state === "exhausted";
   const paused = goal.state === "paused";
@@ -160,6 +161,7 @@ function GoalPanel({ goal, threadId, update, refresh, stale }: {
         </div>
       </div>
       <p><strong>Acceptance</strong> · {goal.plan.acceptance}</p>
+      {activity && <small>{activity}</small>}
       {goal.summary && <p>{goal.summary}</p>}
       {planning && <p role="status">The lead is preparing the plan.</p>}
       {goal.state === "plan_failed" && <p role="status">The lead finished without a valid plan. Try again with the same goal or edit it in chat.</p>}

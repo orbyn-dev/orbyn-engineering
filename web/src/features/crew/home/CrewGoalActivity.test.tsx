@@ -9,7 +9,7 @@ import { parseRoute, routeHref } from "../../../product/state/route";
 import { useWorkspace } from "../../../product/state/workspace";
 import * as channel from "./crewChannelApi";
 import { CrewGoalActivity } from "./CrewGoalActivity";
-import { attemptBars, goalRows, goalWindow } from "./goalRows";
+import { attemptBars, goalActivitySummary, goalRows, goalWindow } from "./goalRows";
 
 const thread: Thread = {
   id: "t-done", project_id: "p-app", title: "Export invoices", engine: "claude", model: "opus", cwd: "/r",
@@ -39,6 +39,33 @@ describe("Crew goal history", () => {
     expect(rows.find((row) => row.step.id === "review")?.waitingFor.map((step) => step.id)).toEqual(["csv", "examples"]);
     expect(rows.find((row) => row.step.id === "boundary")).toMatchObject({ state: "recovering", attempts: [{ state: "succeeded" }, { state: "running" }] });
     expect(rows.find((row) => row.step.id === "docs")).toMatchObject({ state: "queued", waitingFor: [] });
+  });
+
+  it("counts current distinct workers and queued steps, never old retries or incomplete starts", () => {
+    const running = goal.attempts.find((attempt) => attempt.state === "running")!;
+    const extra = { ...running, task_id: "next", bot_id: "web", step_id: "dates" };
+    const summary = (...attempts: typeof goal.attempts) =>
+      goalActivitySummary({ ...goal, attempts: [...goal.attempts, ...attempts] });
+    expect(summary()).toBe("1 bot working · 1 task queued");
+    expect(summary(extra)).toBe("2 bots working in parallel · 1 task queued");
+    expect(summary({ ...extra, bot_id: running.bot_id })).toBe(summary());
+    expect(summary({ ...extra, started_at: null })).toBe(summary());
+    expect(summary({ ...extra, ended_at: goal.updated_at })).toBe(summary());
+    expect(summary({ ...extra, superseded_at: goal.updated_at })).toBe(summary());
+    expect(summary(extra, { ...extra, task_id: "retry", state: "queued", started_at: null }))
+      .toBe("1 bot working · 2 tasks queued");
+    expect(goalActivitySummary({ ...goal, attempts: [] })).toBe("");
+    expect(goalActivitySummary({ ...goal, attempts: [running] })).toBe("1 bot working");
+    expect(goalActivitySummary({ ...goal, state: "stopped" })).toBe("");
+  });
+
+  it("hides the live count when the stream goes stale while retaining the timeline", async () => {
+    render(<CrewGoalActivity projectId="p-app" requested={thread.id} />);
+    await screen.findByText("1 bot working · 1 task queued");
+    const handlers = vi.mocked(channel.subscribeThreadChannel).mock.calls[0]![1];
+    act(() => handlers.onError?.(new Error("disconnected")));
+    expect(screen.queryByText(/bot working/)).toBeNull();
+    expect(screen.getByRole("radio", { name: "Timeline" })).toBeVisible();
   });
 
   it("scales overlapping starts on a single clock and leaves missing evidence blank", () => {
