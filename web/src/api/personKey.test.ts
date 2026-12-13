@@ -119,6 +119,27 @@ describe("which requests carry the person key", () => {
   });
 });
 
+describe("Crew thread stop routes", () => {
+  it("sends the person key only on exact stop POSTs", async () => {
+    shell(vi.fn(async () => "shell-key"));
+    const cases = [
+      ["POST", "/api/crew/threads/t1/bots/b1/stop", "shell-key"],
+      ["POST", "/api/crew/threads/t1/stop-all", "shell-key"],
+      ["GET", "/api/crew/threads/t1/bots/b1/stop", null],
+      ["GET", "/api/crew/threads/t1/stop-all", null],
+      ["POST", "/api/crew/threads/t1/bots/stop", null],
+      ["POST", "/api/crew/threads/t1/bots/b1/stop/extra", null],
+      ["POST", "/api/crew/threads/t1/stop-all/extra", null],
+    ] as const;
+    for (const [method, path, expected] of cases) {
+      const sent = ok();
+      vi.stubGlobal("fetch", sent);
+      await request(method, path);
+      expect(sentHeaders(sent).get(PERSON_HEADER), `${method} ${path}`).toBe(expected);
+    }
+  });
+});
+
 describe("the Crew and Code Mode cancel routes", () => {
   it("send the key on the exact cancel route, whatever the method or the trailing path says", async () => {
     shell(vi.fn(async () => "shell-key"));
