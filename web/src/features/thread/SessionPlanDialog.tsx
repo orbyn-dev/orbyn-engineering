@@ -11,6 +11,7 @@ import { Button } from "../../ui/controls";
 import { Dialog } from "../../ui/Dialog";
 import { readSessionPlan, updateSessionPlan } from "./api";
 import { SessionSummary } from "./SessionSummary";
+import { PlanProgressSummary } from "./PlanProgressSummary";
 import { PlanContinuations } from "./PlanContinuations";
 import { SessionPlanFork } from "./SessionPlanFork";
 import { PlanMergeReview } from "./PlanMergeReview";
@@ -190,6 +191,7 @@ function Checklist({ plan, focusId, ownership }: { plan: SessionPlan; focusId?: 
     <div className="sp-line"><strong>Active plan</strong><span>{complete} of {plan.steps.length} complete</span></div>
     <progress className="sp-progress" aria-label="Completed steps" value={complete} max={plan.steps.length} />
     {next && <p className="sp-note">{ownership.status === "ready" ? "Next step" : "First open step"} · {next.title}</p>}
+    <PlanProgressSummary steps={plan.steps} ownership={ownership} />
     <details open={!!focusId || plan.steps.length <= 6}><summary>Checklist</summary>
     {plan.steps.map((step) => {
       const Icon = step.completed ? Check : Circle;

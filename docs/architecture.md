@@ -816,6 +816,8 @@ Before navigation, repeat the request with the original query and exact match as
 
 A person chooses **Continue in new session** for an attached plan. The checkpoint includes its accepted document, constraints, step IDs, criteria and completion flags after reopening work that depended on private evidence. Remaining completed steps are carried progress. They provide no new verification or Gate evidence. A portable **Fork plan** instead begins with open steps and creates no service-side link.
 
+The Session plan summary counts each step once. Active Crew assignments take priority and show the checklist state alongside the step. While assignment data is unavailable, the summary labels its counts as checklist-only. The continuation preview explains which steps reopen because a private note stays behind and which reopen through a prerequisite. Active assignments stay in the original session. Opening either view makes no change to the plan.
+
 | Route | Access and effect |
 | --- | --- |
 | `POST /api/threads/{id}/session-plan/continue` | Person only. `ContinueSessionPlan` takes `plan_id` and `expected_revision`. Returns a `SessionPlanContinuation` containing the source thread, plan and revision, target thread and plan, and creation time. |

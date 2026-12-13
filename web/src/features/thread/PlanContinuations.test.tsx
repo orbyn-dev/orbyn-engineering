@@ -111,3 +111,47 @@ it("previews reopened work and excludes evidence from the linked session", async
   expect(target.plan?.steps[0]?.acceptance).toBe("Preserve header");
   expect(target.plan?.steps.every((step) => !step.completed && !step.evidence)).toBe(true);
 });
+
+it("explains direct and transitive reopenings before a single explicit write, keeping independent progress", async () => {
+  const secret = "PRIVATE source receipt 412";
+  const steps = [
+    { id: "dates", title: "Inspect dates", completed: true, acceptance: "Check timezone", evidence: secret },
+    { id: "export", title: "Generate CSV", completed: true, depends_on: ["dates"] },
+    { id: "verify", title: "Verify totals", completed: true, depends_on: ["export"] },
+    { id: "docs", title: "Read docs", completed: true },
+    { id: "share", title: "Share results", completed: false, evidence: "PRIVATE unfinished receipt" },
+  ];
+  const update = api.handle("POST", path, { expected_revision: saved.revision, plan: { ...saved.plan!, steps } });
+  expect(update.status).toBe(200);
+  saved = update.body as SessionPlanState;
+  const { user, dialog, create, navigate } = await preview();
+  expect(dialog.getByText(/1 of 5 steps marked complete · 4 remaining · 3 reopen/)).toBeVisible();
+  expect(dialog.getByText(/Check Crew handoffs in the original session before repeating work/)).toBeVisible();
+  const rows = dialog.getAllByRole("listitem");
+  expect(rows).toHaveLength(5);
+  expect(rows[0]).toHaveTextContent("Inspect dates · Reopens");
+  expect(rows[0]).toHaveTextContent("Its private evidence note stays in this session.");
+  expect(rows[0]).toHaveTextContent("Check timezone");
+  for (const [index, title] of [[1, "Generate CSV"], [2, "Verify totals"]] as const) {
+    expect(rows[index]).toHaveTextContent(title + " · Reopens");
+    expect(rows[index]).toHaveTextContent("A prerequisite reopens.");
+  }
+  expect(rows[3]).toHaveTextContent("Read docs · Complete");
+  expect(rows[4]).toHaveTextContent("Share results · Open");
+  expect(dialog.queryByText(/PRIVATE/)).toBeNull();
+  expect(wireWrites()).toEqual([]);
+  expect(links()).toEqual([]);
+  await user.click(create);
+  await dialog.findByRole("button", { name: "Open linked session" });
+  expect(wireWrites()).toEqual([{ method: "POST", path: path + "/continue", body: request() }]);
+  expect(navigate).not.toHaveBeenCalled();
+  const targetPath = "/api/threads/" + links()[0]!.target_thread_id + "/session-plan";
+  const target = api.handle("GET", targetPath).body as SessionPlanState;
+  expect(target.plan?.steps.map((step) => step.completed)).toEqual([false, false, false, true, false]);
+  expect(target.plan?.steps[0]?.acceptance).toBe("Check timezone");
+  expect(target.plan?.steps[2]?.depends_on).toEqual(["export"]);
+  expect(target.plan?.steps.every((step) => !step.evidence)).toBe(true);
+  expect(JSON.stringify(target)).not.toContain("PRIVATE");
+  expect(api.handle("GET", path).body).toEqual(saved);
+  expect(saved.plan?.steps[0]?.evidence).toBe(secret);
+});

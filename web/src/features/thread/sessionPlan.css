@@ -78,4 +78,17 @@
 }
 .session-plan .sp-step-details ul { margin-block: 4px 0; padding-inline-start: 18px; }
 .session-plan .sp-step-details .sp-source { margin: 0; max-height: none; overflow: visible; }
-.session-plan .sp-step-details summary:focus-visible { outline: 2px solid var(--color-focus); border-radius: var(--radius-md); }
+.session-plan :is(.sp-step-details, .sp-progress-summary) summary:focus-visible { outline: 2px solid var(--color-focus); border-radius: var(--radius-md); }
+
+.session-plan .sp-progress-summary .sp-stack {
+  padding: 10px;
+  gap: 8px;
+  background: var(--color-sunken);
+  border-radius: var(--radius-7);
+  overflow-wrap: anywhere;
+}
+.session-plan .sp-progress-summary ul { margin-block: 4px 0; padding-inline-start: 18px; }
+.session-plan .sp-progress-summary li + li { margin-top: 4px; }
+@media (max-width: 640px) {
+  .session-plan .sp-progress-summary summary { padding-block: 12px; }
+}
