@@ -11,7 +11,7 @@
 //! - `NoSidebarSpam`: delegated bot sessions belong strictly to `parent_thread_id` and are
 //!   surfaced only via per-thread `DelegatedBotSummary` records + SSE broadcasts.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use orbyn_contracts::{
@@ -68,9 +68,21 @@ struct ThreadChannelRecord {
     reviewer_approved: bool,
     checks_passed: bool,
     review_rounds: u32,
+    /// A new ID on every completed builder batch prevents replay of a prior approval.
+    review_id: Option<String>,
+    /// Snapshot the child for each task at report time. A later turn may move a bot.
+    builder_threads: BTreeMap<String, String>,
+    builder_starts: HashMap<String, super::channel_runner::BuilderStart>,
 }
 
 impl ThreadChannelRecord {
+    fn begin_builder_work(&mut self) {
+        self.has_substantial_builder_diff = true;
+        self.reviewer_approved = false;
+        self.checks_passed = false;
+        self.review_id = None;
+    }
+
     fn sorted_bots(&self) -> Vec<DelegatedBotSummary> {
         let mut list: Vec<DelegatedBotSummary> = self.bots.values().cloned().collect();
         list.sort_by(|a, b| a.bot_id.cmp(&b.bot_id));
@@ -101,7 +113,8 @@ impl ThreadChannelRecord {
 
     fn sync_roles_from(&mut self, profile: &ProjectCrewProfile) {
         self.project_id = Some(profile.project_id.clone());
-        for bot in &profile.roster {
+        self.known_roles.clear();
+        for bot in profile.roster.iter().filter(|bot| bot.enabled) {
             self.known_roles.insert(bot.id.clone(), bot.role);
         }
     }
@@ -411,7 +424,7 @@ pub(crate) fn is_continue_command(text: &str) -> bool {
 }
 
 fn is_builder_writer(cfg: &CrewBotConfig) -> bool {
-    cfg.role == CrewBotRole::Builder || cfg.worktree_isolated
+    super::channel_runner::is_writer_bot_config(cfg)
 }
 
 type StopAllHook = Arc<dyn Fn(&str) + Send + Sync>;
@@ -797,7 +810,17 @@ impl ThreadChannelService {
                     );
                     rec.bots.insert(cfg.id.clone(), summary);
                     rec.last_mode = Some(recorded_mode);
-                    let next_state = Self::next_state_for_dispatch(rec.state, &[cfg]);
+                    if is_builder_writer(cfg) {
+                        rec.begin_builder_work();
+                        if let Some(task) =
+                            rec.tasks.iter_mut().find(|t| t.task_id == reply_task_id)
+                        {
+                            task.is_builder_root = true;
+                            task.reported = false;
+                            task.failed = false;
+                        }
+                    }
+                    let next_state = Self::next_state_for_dispatch(rec, &[cfg]);
                     rec.state = next_state;
                     (next_state, rec.sorted_bots())
                 };
@@ -960,21 +983,25 @@ impl ThreadChannelService {
     }
 
     fn next_state_for_dispatch(
-        current: ThreadChannelState,
+        rec: &ThreadChannelRecord,
         targets: &[&CrewBotConfig],
     ) -> ThreadChannelState {
         if targets.iter().any(|cfg| is_builder_writer(cfg)) {
             return ThreadChannelState::Dispatched;
         }
-        if current == ThreadChannelState::Reviewing
+        if rec.review_id.is_some()
+            && rec.state != ThreadChannelState::Verifying
             && targets.iter().all(|cfg| cfg.role == CrewBotRole::Reviewer)
         {
             return ThreadChannelState::Reviewing;
         }
-        if current == ThreadChannelState::Verifying
-            && targets.iter().all(|cfg| cfg.role == CrewBotRole::Tester)
-        {
-            return ThreadChannelState::Verifying;
+        // Read-only side work cannot supersede a pending review. In particular,
+        // starting a tester never grants that bot the authority to close it.
+        if matches!(
+            rec.state,
+            ThreadChannelState::Reviewing | ThreadChannelState::Verifying
+        ) {
+            return rec.state;
         }
         ThreadChannelState::Dispatched
     }
@@ -1077,7 +1104,14 @@ impl ThreadChannelService {
             summary.last_error = None;
         }
         rec.last_mode = Some(recorded_mode);
-        rec.state = ThreadChannelState::Dispatched;
+        if let Some(cfg) = profile.roster.iter().find(|b| b.id == bot_id) {
+            if is_builder_writer(cfg) {
+                rec.begin_builder_work();
+            }
+            rec.state = Self::next_state_for_dispatch(rec, &[cfg]);
+        } else {
+            rec.state = ThreadChannelState::Dispatched;
+        }
         Ok(Some((task_id, bot_id, rec.sorted_bots())))
     }
 
@@ -1129,9 +1163,7 @@ impl ThreadChannelService {
                 turns_used: 0,
             });
             if builder_root {
-                rec.has_substantial_builder_diff = true;
-                rec.reviewer_approved = false;
-                rec.checks_passed = false;
+                rec.begin_builder_work();
             }
             let summary = summary_from_config(
                 thread_id,
@@ -1144,7 +1176,7 @@ impl ThreadChannelService {
             rec.bots.insert(cfg.id.clone(), summary);
             bot_ids.push(cfg.id.clone());
         }
-        let next_state = Self::next_state_for_dispatch(rec.state, targets);
+        let next_state = Self::next_state_for_dispatch(rec, targets);
         rec.state = next_state;
         Ok((next_state, bot_ids, rec.sorted_bots()))
     }
@@ -1249,8 +1281,18 @@ impl ThreadChannelService {
                 }
                 bot.last_error = last_error;
             }
+            if rec.known_roles.get(bot_id) == Some(&CrewBotRole::Reviewer)
+                && matches!(
+                    rec.state,
+                    ThreadChannelState::Reviewing | ThreadChannelState::Verifying
+                )
+            {
+                rec.reviewer_approved = false;
+                rec.checks_passed = false;
+                rec.state = ThreadChannelState::Idle;
+            }
             if rec.state == ThreadChannelState::Dispatched
-                && !rec.has_substantial_builder_diff
+                && (!rec.has_substantial_builder_diff || rec.review_id.is_some())
                 && !rec.any_live_bots()
             {
                 rec.state = ThreadChannelState::Idle;
@@ -1297,12 +1339,52 @@ impl ThreadChannelService {
             let Some(rec) = threads.get_mut(thread_id) else {
                 return;
             };
-            if let Some(task) = rec.tasks.iter_mut().rev().find(|t| t.task_id == task_id) {
-                task.failed = true;
-                task.paused = false;
+            let failed_role = rec
+                .tasks
+                .iter_mut()
+                .rev()
+                .find(|t| t.task_id == task_id)
+                .map(|task| {
+                    task.failed = true;
+                    task.paused = false;
+                    (
+                        task.is_builder_root,
+                        rec.known_roles.get(&task.bot_id).copied(),
+                    )
+                });
+            let failed_reviewer = matches!(failed_role, Some((_, Some(CrewBotRole::Reviewer))));
+            let failed_builder = matches!(failed_role, Some((true, _)));
+            if failed_builder {
+                rec.builder_threads.remove(task_id);
             }
             let any_surviving_builder = rec.tasks.iter().any(|t| t.is_builder_root && !t.failed);
-            if rec.has_substantial_builder_diff && !any_surviving_builder {
+            if failed_reviewer
+                && matches!(
+                    rec.state,
+                    ThreadChannelState::Reviewing | ThreadChannelState::Verifying
+                )
+            {
+                rec.reviewer_approved = false;
+                rec.checks_passed = false;
+                rec.state = ThreadChannelState::Idle;
+                Some((rec.state, rec.sorted_bots()))
+            } else if failed_builder
+                && any_surviving_builder
+                && rec.state == ThreadChannelState::Dispatched
+                && rec
+                    .tasks
+                    .iter()
+                    .filter(|t| t.is_builder_root && !t.failed)
+                    .all(|t| t.reported)
+            {
+                // A failed last sibling has no success callback. Keep surviving work
+                // available to a later reviewer, explicitly unverified meanwhile.
+                rec.review_id = Some(new_id());
+                rec.reviewer_approved = false;
+                rec.checks_passed = false;
+                rec.state = ThreadChannelState::Idle;
+                Some((rec.state, rec.sorted_bots()))
+            } else if rec.has_substantial_builder_diff && !any_surviving_builder {
                 rec.has_substantial_builder_diff = false;
                 if rec.state == ThreadChannelState::Dispatched && !rec.any_live_bots() {
                     rec.state = ThreadChannelState::Idle;
@@ -1319,28 +1401,74 @@ impl ThreadChannelService {
         }
     }
 
-    /// Settles `Reviewing -> Idle` when a project roster has no enabled `Reviewer` bot configured
-    /// so single-bot projects are never left permanently wedged in `Reviewing`.
-    pub fn settle_without_reviewer(&self, thread_id: &str) -> ThreadChannelState {
-        let payload = {
+    /// Preserve the original baseline through a paused turn or retry.
+    pub(super) fn record_builder_start(
+        &self,
+        thread_id: &str,
+        task_id: &str,
+        start: super::channel_runner::BuilderStart,
+    ) {
+        let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
+        if let Some(rec) = threads.get_mut(thread_id)
+            && rec
+                .tasks
+                .iter()
+                .any(|task| task.is_builder_root && task.task_id == task_id)
+        {
+            rec.builder_starts
+                .entry(task_id.to_owned())
+                .or_insert(start);
+        }
+    }
+
+    pub(super) fn review_starts(
+        &self,
+        thread_id: &str,
+        id: &str,
+    ) -> Option<Vec<(String, super::channel_runner::BuilderStart)>> {
+        let threads = self.threads.lock().expect("channel_router mutex poisoned");
+        let rec = threads.get(thread_id)?;
+        if rec.review_id.as_deref() != Some(id) {
+            return None;
+        }
+        rec.builder_threads
+            .iter()
+            .map(|(task, child)| Some((child.clone(), rec.builder_starts.get(task)?.clone())))
+            .collect()
+    }
+
+    /// The proof must cover every builder checkout in this batch, including nested worktrees.
+    pub(super) fn review_scope(&self, thread_id: &str) -> Option<(String, Vec<String>)> {
+        let threads = self.threads.lock().expect("channel_router mutex poisoned");
+        let rec = threads.get(thread_id)?;
+        Some((
+            rec.review_id.clone()?,
+            rec.builder_threads.values().cloned().collect(),
+        ))
+    }
+
+    /// Release the channel without certifying a diff. A later Reviewer can retry the same
+    /// batch, while a new writer invalidates the review ID.
+    pub(super) fn settle_unverified(&self, thread_id: &str, review_id: &str) {
+        let bots = {
             let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
             let Some(rec) = threads.get_mut(thread_id) else {
-                return ThreadChannelState::Idle;
+                return;
             };
-            if rec.state == ThreadChannelState::Reviewing && !rec.any_live_bots() {
-                rec.has_substantial_builder_diff = false;
-                rec.state = ThreadChannelState::Idle;
-                Some((rec.state, rec.sorted_bots()))
-            } else {
-                None
+            if rec.review_id.as_deref() != Some(review_id)
+                || !matches!(
+                    rec.state,
+                    ThreadChannelState::Reviewing | ThreadChannelState::Verifying
+                )
+            {
+                return;
             }
+            rec.reviewer_approved = false;
+            rec.checks_passed = false;
+            rec.state = ThreadChannelState::Idle;
+            rec.sorted_bots()
         };
-        if let Some((state, bots)) = payload {
-            self.emit(thread_id, state, bots);
-            state
-        } else {
-            self.thread_bots(thread_id).state
-        }
+        self.emit(thread_id, ThreadChannelState::Idle, bots);
     }
 
     /// Implements Region C `Failed -> Running` retry or reassignment on `ThreadChannelService`,
@@ -1386,9 +1514,7 @@ impl ThreadChannelService {
                 });
             }
             if builder_root {
-                rec.has_substantial_builder_diff = true;
-                rec.reviewer_approved = false;
-                rec.checks_passed = false;
+                rec.begin_builder_work();
             }
             let mut summary = summary_from_config(
                 thread_id,
@@ -1402,7 +1528,7 @@ impl ThreadChannelService {
             );
             summary.last_error = None;
             rec.bots.insert(target_bot.id.clone(), summary);
-            let next_state = Self::next_state_for_dispatch(rec.state, &[target_bot]);
+            let next_state = Self::next_state_for_dispatch(rec, &[target_bot]);
             rec.state = next_state;
             (next_state, rec.sorted_bots())
         };
@@ -1416,6 +1542,7 @@ impl ThreadChannelService {
         &self,
         thread_id: &str,
         task_id: &str,
+        child_thread_id: &str,
     ) -> Result<ThreadChannelState> {
         let (state, bots) = {
             let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
@@ -1434,12 +1561,15 @@ impl ThreadChannelService {
                 .find(|t| t.task_id == task_id && t.is_builder_root)
                 .ok_or_else(|| CoreError::NotFound(format!("builder task '{task_id}'")))?;
             task.reported = true;
+            rec.builder_threads
+                .insert(task_id.to_owned(), child_thread_id.to_owned());
             let all_reported = rec
                 .tasks
                 .iter()
                 .filter(|t| t.is_builder_root && !t.failed)
                 .all(|t| t.reported);
             if all_reported {
+                rec.review_id = Some(new_id());
                 rec.state = ThreadChannelState::Reviewing;
             }
             (rec.state, rec.sorted_bots())
@@ -1455,9 +1585,10 @@ impl ThreadChannelService {
     /// - Enforces bounded review rounds (`MAX_REVIEW_ROUNDS`).
     /// - `RequestChanges` -> `Reviewing -> Dispatched` (bounded fix turn).
     /// - `Approve` -> `Reviewing -> Verifying`.
-    pub fn record_review_verdict(
+    pub(super) fn record_review_verdict(
         &self,
         thread_id: &str,
+        review_id: &str,
         reviewer_bot_id: &str,
         verdict: ReviewVerdict,
     ) -> Result<ThreadChannelState> {
@@ -1471,6 +1602,11 @@ impl ThreadChannelService {
                     "cannot record review verdict in state {:?}; expected Reviewing",
                     rec.state
                 )));
+            }
+            if rec.review_id.as_deref() != Some(review_id) {
+                return Err(CoreError::Invalid(
+                    "This review is stale. Review the latest batch.".into(),
+                ));
             }
             let is_author = rec
                 .tasks
@@ -1497,13 +1633,12 @@ impl ThreadChannelService {
                     rec.review_rounds += 1;
                     rec.reviewer_approved = false;
                     rec.checks_passed = false;
-                    for task in rec.tasks.iter_mut().filter(|t| t.is_builder_root) {
-                        task.reported = false;
-                    }
+                    // New fix turns get new IDs. Keep the prior reports in scope but
+                    // never wait on their already-finished turns to report again.
+                    rec.review_id = None;
                     rec.state = ThreadChannelState::Dispatched;
                 }
                 ReviewVerdict::Approve => {
-                    rec.review_rounds += 1;
                     rec.reviewer_approved = true;
                     rec.state = ThreadChannelState::Verifying;
                 }
@@ -1514,44 +1649,41 @@ impl ThreadChannelService {
         Ok(state)
     }
 
-    /// Records `AnswerKey` verification result (`Verifying -> Idle` on pass, `Verifying -> Dispatched` on failure).
-    pub fn record_verification_result(
+    /// Only the proof checker can produce a verified batch. Recheck its identity
+    /// while holding the channel lock, after any asynchronous checkout reads.
+    pub(super) fn record_verified_review(
         &self,
         thread_id: &str,
-        checks_passed: bool,
-    ) -> Result<ThreadChannelState> {
-        let (state, bots) = {
+        proof: super::channel_runner::VerifiedReview,
+    ) -> Result<()> {
+        let bots = {
             let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
             let rec = threads
                 .get_mut(thread_id)
                 .ok_or_else(|| CoreError::NotFound(format!("thread '{thread_id}'")))?;
-            if rec.state != ThreadChannelState::Verifying {
-                return Err(CoreError::Invalid(format!(
-                    "cannot record verification in state {:?}; expected Verifying",
-                    rec.state
-                )));
-            }
-            if !rec.reviewer_approved {
+            if rec.state != ThreadChannelState::Verifying
+                || !rec.reviewer_approved
+                || rec.review_id.as_deref() != Some(proof.review_id())
+                || rec.any_live_bots()
+            {
                 return Err(CoreError::Invalid(
-                    "IndependentReviewGate: cannot verify before independent Reviewer APPROVE"
-                        .into(),
+                    "IndependentReviewGate: the review changed or workers are still active.".into(),
                 ));
             }
-            if checks_passed {
-                rec.checks_passed = true;
-                rec.state = ThreadChannelState::Idle;
-            } else {
-                rec.checks_passed = false;
-                rec.reviewer_approved = false;
-                for task in rec.tasks.iter_mut().filter(|t| t.is_builder_root) {
-                    task.reported = false;
-                }
-                rec.state = ThreadChannelState::Dispatched;
+            rec.checks_passed = true;
+            rec.has_substantial_builder_diff = false;
+            rec.state = ThreadChannelState::Idle;
+            rec.review_id = None;
+            rec.builder_threads.clear();
+            rec.builder_starts.clear();
+            rec.review_rounds = 0;
+            for task in &mut rec.tasks {
+                task.is_builder_root = false;
             }
-            (rec.state, rec.sorted_bots())
+            rec.sorted_bots()
         };
-        self.emit(thread_id, state, bots);
-        Ok(state)
+        self.emit(thread_id, ThreadChannelState::Idle, bots);
+        Ok(())
     }
 
     /// Enforces `IndependentReviewGate` when closing a substantial builder diff.
@@ -1736,9 +1868,7 @@ impl ThreadChannelService {
                 turns_used: 0,
             });
             if builder_root {
-                rec.has_substantial_builder_diff = true;
-                rec.reviewer_approved = false;
-                rec.checks_passed = false;
+                rec.begin_builder_work();
             }
 
             let mut summary = summary_from_config(
@@ -1755,7 +1885,7 @@ impl ThreadChannelService {
                 summary.owned_paths = owned_paths;
             }
             rec.bots.insert(cfg.id.clone(), summary);
-            let next_state = Self::next_state_for_dispatch(rec.state, &[cfg]);
+            let next_state = Self::next_state_for_dispatch(rec, &[cfg]);
             rec.state = next_state;
             (next_state, snap, rec.sorted_bots())
         };
@@ -1784,6 +1914,23 @@ impl ThreadChannelService {
             (rec.state, rec.sorted_bots())
         };
         self.emit(thread_id, payload.0, payload.1);
+    }
+
+    pub(super) fn sync_review_finished(
+        &self,
+        thread_id: &str,
+        bot_id: &str,
+        status: &str,
+        summary: Option<String>,
+    ) {
+        self.update_bot_and_emit(thread_id, bot_id, |bot| {
+            if bot.state != BotSessionState::Dormant || bot.status_label != "Checking" {
+                return false;
+            }
+            bot.status_label = status.to_owned();
+            bot.last_summary = summary;
+            true
+        });
     }
 
     /// Syncs a bot summary when its session enters `Acquiring` and emits a live SSE event.
@@ -1941,7 +2088,7 @@ impl ThreadChannelService {
             bot.last_error = last_error;
 
             if rec.state == ThreadChannelState::Dispatched
-                && !rec.has_substantial_builder_diff
+                && (!rec.has_substantial_builder_diff || rec.review_id.is_some())
                 && !rec.any_live_bots()
             {
                 rec.state = ThreadChannelState::Idle;
@@ -1962,7 +2109,11 @@ impl ThreadChannelService {
             rec.reviewer_approved = false;
             rec.checks_passed = false;
             rec.review_rounds = 0;
+            rec.review_id = None;
+            rec.builder_threads.clear();
+            rec.builder_starts.clear();
             for task in &mut rec.tasks {
+                task.is_builder_root = false;
                 task.paused = false;
             }
             for bot in rec.bots.values_mut() {
@@ -2238,47 +2389,181 @@ mod tests {
 
         // Report builder task -> Reviewing
         assert_eq!(
-            svc.report_builder_task("th-direct", &builder_task).unwrap(),
+            svc.report_builder_task("th-direct", &builder_task, "builder-child")
+                .unwrap(),
             ThreadChannelState::Reviewing
         );
 
         // Designer (non-Reviewer role) CANNOT approve review!
         assert!(
-            svc.record_review_verdict("th-direct", "designer", ReviewVerdict::Approve)
-                .is_err()
+            svc.record_review_verdict(
+                "th-direct",
+                &svc.review_scope("th-direct").unwrap().0,
+                "designer",
+                ReviewVerdict::Approve
+            )
+            .is_err()
         );
 
         // Bounded review rounds: 3 RequestChanges succeed, 4th is refused (escalate to human)
         for _ in 0..MAX_REVIEW_ROUNDS {
             assert_eq!(
-                svc.record_review_verdict("th-direct", "reviewer", ReviewVerdict::RequestChanges)
-                    .unwrap(),
+                svc.record_review_verdict(
+                    "th-direct",
+                    &svc.review_scope("th-direct").unwrap().0,
+                    "reviewer",
+                    ReviewVerdict::RequestChanges
+                )
+                .unwrap(),
                 ThreadChannelState::Dispatched
             );
             assert_eq!(
-                svc.report_builder_task("th-direct", &builder_task).unwrap(),
+                svc.report_builder_task("th-direct", &builder_task, "builder-child")
+                    .unwrap(),
                 ThreadChannelState::Reviewing
             );
         }
         let err = svc
-            .record_review_verdict("th-direct", "reviewer", ReviewVerdict::RequestChanges)
+            .record_review_verdict(
+                "th-direct",
+                &svc.review_scope("th-direct").unwrap().0,
+                "reviewer",
+                ReviewVerdict::RequestChanges,
+            )
             .unwrap_err();
         assert!(err.to_string().contains("bounded review limit"));
 
-        // Approve + checks PASS -> Idle -> close succeeds
+        // Approval alone cannot close the batch. Missing proof releases the slot
+        // but leaves the independent gate closed to a false success.
         assert_eq!(
-            svc.record_review_verdict("th-direct", "reviewer", ReviewVerdict::Approve)
-                .unwrap(),
+            svc.record_review_verdict(
+                "th-direct",
+                &svc.review_scope("th-direct").unwrap().0,
+                "reviewer",
+                ReviewVerdict::Approve
+            )
+            .unwrap(),
             ThreadChannelState::Verifying
         );
+        let id = svc.review_scope("th-direct").unwrap().0;
+        svc.settle_unverified("th-direct", &id);
+        assert_eq!(svc.thread_bots("th-direct").state, ThreadChannelState::Idle);
+        assert!(svc.close_substantial_work("th-direct").is_err());
+        svc.post("th-direct", &post_req("@reviewer retry"), &profile, &global)
+            .unwrap();
         assert_eq!(
-            svc.record_verification_result("th-direct", true).unwrap(),
-            ThreadChannelState::Idle
+            svc.thread_bots("th-direct").state,
+            ThreadChannelState::Reviewing
         );
-        assert_eq!(
-            svc.close_substantial_work("th-direct").unwrap(),
-            ThreadChannelState::Idle
+        assert!(
+            svc.record_review_verdict("th-direct", "stale", "reviewer", ReviewVerdict::Approve)
+                .is_err()
         );
+    }
+
+    #[test]
+    fn failed_last_parallel_builder_releases_the_batch_without_approving_survivors() {
+        let scheduler = Arc::new(BotDrainScheduler::new());
+        let svc = ThreadChannelService::new(scheduler.clone());
+        let mut profile = ready_profile();
+        let mut second = profile.roster[0].clone();
+        second.id = "second".into();
+        profile.roster.push(second.clone());
+        let first = &profile.roster[0];
+        let thread = "parallel-failure";
+        let (a, _, _) = svc
+            .dispatch_bot_delegation(thread, &profile, first, "a", vec![], 0)
+            .unwrap();
+        let (b, _, _) = svc
+            .dispatch_bot_delegation(thread, &profile, &second, "b", vec![], 0)
+            .unwrap();
+        for (bot, id) in [(first, &a), (&second, &b)] {
+            scheduler.try_acquire(thread, &bot.id, 4).unwrap();
+            scheduler.grant_execution(thread, &bot.id).unwrap();
+            let snap = scheduler.complete_turn(thread, &bot.id).unwrap();
+            svc.sync_bot_finished(thread, &bot.id, &snap, "Ended".into(), None, None);
+            if id == &a {
+                svc.report_builder_task(thread, id, "first-child").unwrap();
+                assert!(svc.review_scope(thread).is_none());
+            } else {
+                svc.mark_task_failed(thread, id);
+            }
+        }
+        assert_eq!(svc.thread_bots(thread).state, ThreadChannelState::Idle);
+        assert_eq!(svc.review_scope(thread).unwrap().1, vec!["first-child"]);
+        assert!(svc.close_substantial_work(thread).is_err());
+    }
+
+    #[test]
+    fn cancelled_review_and_tester_completion_never_supply_a_checks_result() {
+        let scheduler = Arc::new(BotDrainScheduler::new());
+        let svc = ThreadChannelService::new(scheduler.clone());
+        let mut profile = ready_profile();
+        let mut tester = profile.roster[1].clone();
+        tester.id = "tester".into();
+        tester.role = CrewBotRole::Tester;
+        profile.roster.push(tester.clone());
+        let builder = &profile.roster[0];
+        let reviewer = &profile.roster[1];
+        let thread = "review-cancellation";
+        let dispatch = |bot: &CrewBotConfig| {
+            let (task, _, _) = svc
+                .dispatch_bot_delegation(thread, &profile, bot, "check", vec![], 0)
+                .unwrap();
+            scheduler.try_acquire(thread, &bot.id, 4).unwrap();
+            scheduler.grant_execution(thread, &bot.id).unwrap();
+            task
+        };
+        let complete = |bot: &CrewBotConfig| {
+            let snap = scheduler.complete_turn(thread, &bot.id).unwrap();
+            svc.sync_bot_finished(
+                thread,
+                &bot.id,
+                &snap,
+                "Done".into(),
+                Some("checks failed".into()),
+                None,
+            );
+        };
+        let builder_task = dispatch(builder);
+        complete(builder);
+        svc.report_builder_task(thread, &builder_task, "child")
+            .unwrap();
+        let original = svc.review_scope(thread).unwrap().0;
+        let reviewer_task = dispatch(reviewer);
+        svc.pause_bot_task(
+            thread,
+            &reviewer.id,
+            &reviewer_task,
+            "Stopped".into(),
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(svc.thread_bots(thread).state, ThreadChannelState::Idle);
+        assert!(svc.close_substantial_work(thread).is_err());
+
+        dispatch(reviewer);
+        complete(reviewer);
+        svc.record_review_verdict(thread, &original, &reviewer.id, ReviewVerdict::Approve)
+            .unwrap();
+        dispatch(&tester);
+        complete(&tester);
+        assert_eq!(svc.thread_bots(thread).state, ThreadChannelState::Verifying);
+        assert!(svc.close_substantial_work(thread).is_err());
+
+        let fix = dispatch(builder);
+        complete(builder);
+        svc.report_builder_task(thread, &fix, "child").unwrap();
+        let fresh = svc.review_scope(thread).unwrap().0;
+        assert_ne!(original, fresh);
+        svc.settle_unverified(thread, &original);
+        assert_eq!(svc.thread_bots(thread).state, ThreadChannelState::Reviewing);
+        assert!(
+            svc.record_review_verdict(thread, &original, &reviewer.id, ReviewVerdict::Approve)
+                .is_err()
+        );
+        assert!(svc.close_substantial_work(thread).is_err());
     }
 
     #[test]

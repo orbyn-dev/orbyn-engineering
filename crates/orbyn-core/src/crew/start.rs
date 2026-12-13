@@ -374,7 +374,28 @@ impl Core {
                 ));
             }
         }
-        let thread = selected_thread.as_ref().unwrap_or(thread);
+        // The caller can name a review batch, never a path. Resolve only after
+        // validating the persisted bus lead, and keep its identity for policy.
+        let team = Box::pin(self.team_review_checkout(&bus_lead, &brief))
+            .await
+            .map_err(invalid)?;
+        if team.is_some()
+            && (links.review.is_some() || links.fix.is_some() || selected_thread.is_some())
+        {
+            return Err(invalid(
+                "Team verification requires a separate read-only task",
+            ));
+        }
+        let team_thread = team.as_ref().map(|checkout| {
+            let mut selected = bus_lead.clone();
+            selected.cwd = checkout.cwd.clone();
+            selected.worktree = None;
+            selected
+        });
+        let thread = team_thread
+            .as_ref()
+            .or(selected_thread.as_ref())
+            .unwrap_or(thread);
         // Only the core's recorded fix launch may install this internal byte check.
         for check in &key.checks {
             if check.id.as_str() == "chk-fix-touched" || check.params["name"] == "crew-fix-touched"
@@ -459,6 +480,9 @@ impl Core {
         // task. They are read before the task exists so a refusal that needs the router's answer (the daily budget) sees
         // exactly the route the task would get.
         let (base, classes) = self.crew_path_classes(thread, &brief, true).await;
+        // Classes describe the current candidate. Diff checks and inherited
+        // repository checks must start before the builder's committed changes.
+        let base = team.as_ref().map(|checkout| checkout.base.clone()).or(base);
         // Issue #795: the repository's own checks join the key of every task that writes, read at the commit
         // this task starts from. It is added here, after H1, H2 and H11 above, and before anything is stored:
         // the check holds fixed text and none of the file's lines, so no text from the repository can reach
@@ -675,6 +699,7 @@ impl Core {
                 base.as_deref(),
                 lessons.block.as_deref(),
                 correction_subject.as_deref(),
+                team.as_ref(),
                 &key.protected_paths,
             )
             .await
@@ -840,6 +865,7 @@ impl Core {
         base: Option<&str>,
         lessons: Option<&str>,
         correction_subject: Option<&str>,
+        team: Option<&super::channel_runner::TeamReviewCheckout>,
         protected: &[orbyn_contracts::CrewPathPattern],
     ) -> Result<Value, CrewError> {
         // Before anything is started: a worker that cannot be restricted is refused; the task
@@ -876,6 +902,34 @@ impl Core {
         // the lead's checkout, and a correction review keeps the checkout it recorded. The launch
         // asked the same question before it recorded the baselines, so its decision and this one
         // are one.
+        if let Some(expected) = team {
+            let persisted = self.store.thread(&lead.id).map_err(internal)?;
+            if Box::pin(self.team_review_checkout(&persisted, brief))
+                .await
+                .map_err(invalid)?
+                .as_ref()
+                != Some(expected)
+            {
+                return Err(invalid(
+                    "The Team review changed before verification could start.",
+                ));
+            }
+            // A borrowed checkout stays owned by the builder. Never create,
+            // transfer ownership of, or clean it up as a verifier worktree.
+            let thread = self
+                .attach_crew_worker_selected(
+                    &lead.id,
+                    &task,
+                    brief.id.as_str(),
+                    Some(&expected.base),
+                    Some(&expected.cwd),
+                    None,
+                )
+                .await?;
+            return Ok(
+                json!({ "thread": thread.id, "member": member, "commit": expected.commit, "base": expected.base }),
+            );
+        }
         let own_checkout = self.writer_worktree_wanted(brief, correction_subject);
         let worktree = match own_checkout {
             true => self.crew_writer_worktree(lead, brief, member, base).await?,

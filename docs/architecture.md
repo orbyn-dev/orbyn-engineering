@@ -2927,6 +2927,48 @@ and verification passes; `CoSDirect` settles to `Idle` when the parent run finis
 with no live bots, and saving a `Ready` profile transitions waiting `SetupGate`
 threads out to `Routing`.
 
+**Team review evidence.** A substantial builder batch has its own review ID.
+The independent reviewer returns one JSON object with `reviewId`, `summary`
+and `verdict`. A verdict of `request_changes` sends the findings back.
+An `approve` verdict also names the full `commit` and the protocol `task`.
+The lead links that verification task with the exact brief input
+`team-review:<reviewId>`. The service resolves a read-only Test brief to the recorded builder
+checkout containing every successful builder head. Divergent heads require
+integration first. The worker borrows that checkout without owning it and
+returns the candidate commit and pre-builder base. The comparison must have
+a nonempty tree delta. The core checks the lead, project, current review
+batch, clean checkouts, answer key, latest code gate and passing evidence
+for every required check at the reviewed commit.
+A missing reviewer, free-form response or completed tester turn supplies
+no approval. An unverified result conveys no merge authority.
+
+**Explore consequences.** In a local Team thread, a person may opt a trusted
+project into Futures. The service owns the opt-in, previews, runs, cancellation,
+decisions and deletion under `/api/crew/projects/{id}/futures`. Reads are local
+and writes require a person. The project starts disabled. Disabling cancels
+proposed and running work while preserving the local history. Migration 118
+adds a settings row and at most 100 experiment records per project. A person
+can delete a stopped record. Restart marks interrupted runs inconclusive.
+
+Each preview freezes a synthetic setting, operation, optional thread and
+declarative settings model, revision, budget and guidance inventory. A Git
+candidate needs a clean, stable checkout. A non-Git project can explore only
+the versioned synthetic model. The service rechecks the digest on start,
+completion and decision. A stale result requires a new preview. Retrying an
+identical decision is harmless. A conflicting final choice cannot overwrite
+the recorded rule. A deferral may be revisited.
+
+The local runner explores at most 16 histories of up to two actions each.
+It can also rehearse a policy lock on two frozen storage designs, combine
+selected behaviors or probe an offline restart. It uses fresh in-memory
+state, never executes target or skill code, and starts no provider. Its
+60-second replay limit and incomplete observations yield inconclusive
+results. The stored report describes a supplied model. It cannot certify
+the application or infer lost intent from old records. Skill selection
+reflects the active profile and available thread change records. A skill
+digest establishes content identity only. Copying a brief or recording a
+rule never dispatches work or grants permission.
+
 A run writes only inside its selected checkout. The gate denies a file change
 outside it before policy runs, comparing canonical absolute paths after resolving
 `..` and symlinks, so no rule or person can widen it. A relative path is resolved

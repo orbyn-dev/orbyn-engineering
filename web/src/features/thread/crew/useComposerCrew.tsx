@@ -4,6 +4,7 @@ import { create } from "zustand";
 import { ApiFailure } from "../../../api/client";
 import type { Thread } from "../../../api/types";
 import {
+  FuturesAction,
   postThreadChannel,
   useCrewFlag,
   useCrewProfiles,
@@ -292,17 +293,22 @@ export function useComposerCrew(
     && profileStatus !== "ready";
 
   const modeToggle: ReactNode = crewEnabled ? (
-    <ThreadModeToggle
-      mode={mode}
-      disabled={busy}
-      onChange={(next) => {
-        activeThreadModes.set(thread.id, { mode: next, soloOnce: false });
-        setModeOverride(next);
-        setSoloOnce(false);
-        rememberInitialThreadMode(thread.id, next);
-        notifyModeListeners(thread.id);
-      }}
-    />
+    <>
+      <ThreadModeToggle
+        mode={mode}
+        disabled={busy}
+        onChange={(next) => {
+          activeThreadModes.set(thread.id, { mode: next, soloOnce: false });
+          setModeOverride(next);
+          setSoloOnce(false);
+          rememberInitialThreadMode(thread.id, next);
+          notifyModeListeners(thread.id);
+        }}
+      />
+      {mode === "team" && thread.project_id && !thread.scratch && !thread.project_removed && !thread.lifecycle?.archived_at && (
+        <FuturesAction key={thread.id} projectId={thread.project_id} threadId={thread.id} />
+      )}
+    </>
   ) : null;
 
   const setupBanner: ReactNode = showSetupBanner ? (

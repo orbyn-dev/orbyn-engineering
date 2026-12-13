@@ -450,6 +450,36 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
     ),
     (
         "PUT",
+        "/api/crew/projects/{id}/futures",
+        "Crew Futures: person key, local only, Preview, change the project opt-in and cancel active experiments on disable",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/futures/preview",
+        "Crew Futures: person key, local only, Preview, freeze a bounded experiment in a trusted project",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/futures/{experiment}/start",
+        "Crew Futures: person key, local only, Preview, start only the matching frozen input",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/futures/{experiment}/decide",
+        "Crew Futures: person key, local only, Preview, record an owner choice against the current input digest",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/futures/{experiment}/cancel",
+        "Crew Futures: person key, local only, Preview, cancel one experiment belonging to this project",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/futures/{experiment}",
+        "Crew Futures: person key, local only, Preview, delete a stopped experiment belonging to this project",
+    ),
+    (
+        "PUT",
         "/api/crew/projects/{id}/profile",
         "core crew_save_project_profile: Preview, person transport, known project, enforces Region A transitions, StrictDepthOne max_depth=1, and NoSilentModelSwap, audited in same transaction; local only",
     ),
@@ -567,6 +597,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .merge(super::crew_backtest::writes())
         .merge(super::crew_capacity::writes())
         .merge(super::crew_channel::writes())
+        .merge(super::crew_futures::routes())
         .merge(super::crew_escapes::writes())
         .merge(super::crew_lessons::writes())
         .merge(super::crew_oracle::writes())

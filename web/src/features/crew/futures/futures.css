@@ -1,0 +1,151 @@
+.dialog.futures-dialog {
+  width: min(610px, calc(100vw - 24px));
+}
+.futures-dialog .dialog-body {
+  gap: 16px;
+  font-size: var(--text-body);
+  line-height: 1.5;
+  overscroll-behavior: contain;
+}
+.futures-dialog .dialog-body > * {
+  flex-shrink: 0;
+  min-width: 0;
+}
+.futures-dialog :is(p, h3, ol, ul, pre) { margin: 0; }
+.futures-dialog :is(ol, ul) { padding-inline-start: 20px; }
+.futures-dialog :is(h3, strong, summary, legend) {
+  color: var(--color-text);
+  font-weight: 500;
+}
+.futures-dialog h3 { display: flex; align-items: center; gap: 6px; font-size: var(--text-lead); }
+.futures-dialog h3:focus { outline: none; }
+.futures-dialog :is(select, input:not([type="checkbox"])) {
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-borderStrong);
+  border-radius: var(--radius-md);
+  color: var(--color-text);
+  min-height: var(--control-h);
+  padding-inline: var(--control-pad-x);
+  width: 100%;
+  font: inherit;
+}
+.futures-dialog :is(select, input, button, summary):focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+.futures-dialog :is(select, input):disabled { opacity: 0.65; }
+.futures-dialog fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.futures-dialog fieldset label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  color: var(--color-textSoft);
+}
+.futures-dialog input[type="checkbox"] { accent-color: var(--color-primary); }
+.futures-line, .futures-actions, .futures-scope {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.futures-line { justify-content: space-between; }
+.futures-actions { justify-content: flex-end; }
+.futures-scope, .futures-heading p, .futures-skill, .futures-row small { font-size: var(--text-meta); }
+.futures-dialog [role="alert"] { color: var(--color-danger); }
+.futures-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(205px, 100%), 1fr));
+  gap: 12px;
+}
+.futures-fields > * { min-width: 0; }
+.futures-note, .futures-heading, .futures-decision, .futures-history {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.futures-note {
+  background-color: var(--color-sunken);
+  border-radius: var(--radius-lg);
+  padding: 14px;
+}
+.futures-note .btn { justify-self: start; }
+.futures-heading { gap: 3px; }
+.futures-decision, .futures-history { padding-top: 12px; border-top: 1px solid var(--color-divider); }
+.futures-result { color: var(--color-text); font-size: var(--text-lead); }
+.futures-row {
+  display: flex;
+  justify-content: space-between;
+  text-align: start;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 12px;
+  padding: 8px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-muted);
+  font: inherit;
+  cursor: pointer;
+}
+.futures-row:hover { background: var(--color-hover); }
+.futures-row small { display: block; }
+.futures-table-wrap { border: 1px solid var(--color-borderStrong); border-radius: var(--radius-md); overflow: hidden; }
+.futures-dialog table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  text-align: start;
+  color: var(--color-text);
+  font-size: var(--text-small);
+}
+.futures-dialog :is(td, th) { padding: 9px; text-align: start; font-weight: 400; }
+.futures-dialog th { font-weight: 500; }
+.futures-dialog thead { background: var(--color-sunken); color: var(--color-textSoft); }
+.futures-dialog tbody tr { border-top: 1px solid var(--color-divider); }
+.futures-dialog summary { cursor: pointer; padding: 4px 0; }
+.futures-dialog summary::marker { color: var(--color-muted); }
+.futures-dialog pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--text-meta);
+  padding: 10px;
+  max-height: 240px;
+  overflow: auto;
+  border-radius: var(--radius-md);
+  color: var(--color-textSoft);
+  background: var(--color-sunken);
+}
+.futures-skill {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--color-divider);
+}
+.futures-skill > span:nth-child(3) { width: 100%; }
+@media (max-width: 480px) {
+  .futures-dialog .dialog-body { padding-inline: 14px; }
+  .futures-dialog .dialog-head { padding-inline: 14px; }
+  .futures-dialog :is(td, th) { padding: 6px 4px; font-size: var(--text-meta); }
+}
+.futures-dialog .futures-model {
+  display: grid;
+  gap: 10px;
+  min-inline-size: 0;
+  margin-top: 12px;
+}
+.futures-model legend { padding: 0 0 6px; }
+.futures-model .field label { min-height: 0; }
+.futures-properties {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 4px 12px;
+  margin: 0;
+}
+.futures-properties dd { margin: 0; color: var(--color-text); }
+.futures-dialog textarea { width: 100%; margin-top: 8px; }

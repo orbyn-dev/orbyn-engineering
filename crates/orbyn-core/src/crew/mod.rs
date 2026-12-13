@@ -37,6 +37,7 @@ mod filters;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fixtures;
 mod flow;
+pub mod futures;
 mod gather;
 mod guard;
 mod http_probe;

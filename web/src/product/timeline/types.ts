@@ -116,6 +116,11 @@ export interface BotResultItem extends ItemBase {
   summary: string | null;
   error: string | null;
   fallbackMessageId: string | null;
+  /** Core-owned review state is separate from completion of the bot turn and its raw summary. */
+  reviewRequired?: boolean;
+  reviewerBotId?: string | null;
+  reviewWarning?: string | null;
+  reviewDecision?: string | null;
 }
 
 export type ThreadItem =
