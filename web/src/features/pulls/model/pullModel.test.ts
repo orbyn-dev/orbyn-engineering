@@ -191,6 +191,7 @@ describe("the pull request page", () => {
     [{ review_state: "changes_requested" }, "mergeable", false, "changes"],
     [{ review_state: "review_required" }, "mergeable", true, "review"],
     [{ review_state: "approved", checks_state: "pass" }, "mergeable", false, "approved"],
+    [{ review_state: "approved", checks_state: "pass" }, "blocked", false, "open"],
     [{ checks_state: "pending" }, "mergeable", false, "running"],
   ] as const)("opens %j in the %s state", (over, mergeable, asked, state) => {
     expect(pageState(pull(over as Partial<PullListEntry["pull"]>), mergeable, asked)).toBe(state);
@@ -202,6 +203,7 @@ describe("the pull request page", () => {
     [{ draft: true }, "mergeable", false, false, "Mark it ready for review to merge."],
     [{}, "mergeable", true, false, "Merge needs a connection."],
     [{}, "conflicting", false, false, "Resolve the conflict to merge."],
+    [{ review_state: "approved", checks_state: "pass" }, "blocked", false, false, "Merge is blocked by an open dependency."],
     [{ checks_state: "fail" }, "mergeable", false, false, "Merge is blocked by a failing check."],
     [{ checks_state: "pending" }, "mergeable", false, false, "Checks are still running."],
     [{ review_state: "review_required" }, "mergeable", false, false, "Merge needs an approval."],
@@ -239,6 +241,7 @@ describe("who a review waits on", () => {
   it("says only what the service says about conflicts", () => {
     expect(conflictWords("conflicting")).toBe("Yes");
     expect(conflictWords("mergeable")).toBe("None");
+    expect(conflictWords("blocked")).toBe("\u2014");
     expect(conflictWords("unknown")).toBe("\u2014");
     expect(conflictWords(null)).toBe("\u2014");
   });

@@ -134,6 +134,12 @@ async fn gt_merge_pins_head_and_requires_a_final_commit() {
                     return Ok(String::new());
                 }
                 assert!(args.contains(&"GET"));
+                if args
+                    .last()
+                    .is_some_and(|url| url.contains("/issues/5/dependencies"))
+                {
+                    return Ok("[]".into());
+                }
                 let after = writes.load(Ordering::SeqCst) > 0;
                 let done = after && outcome == "done";
                 Ok(json!({"number":5,"html_url":"https://codeberg.org/org/repo/pulls/5","state":if done{"closed"}else{"open"},"merged":done,"head":{"sha":if after && outcome=="moved"{OTHER}else{HEAD}},"base":{"ref":"main"},"merge_commit_sha":OTHER}).to_string())
@@ -399,4 +405,216 @@ async fn forgejo_loopback_review_lifecycle() {
             .head,
         head
     );
+}
+
+#[tokio::test]
+async fn gt_merge_refuses_open_or_unverified_dependencies_without_merging() {
+    let dir = checkout("https://codeberg.org/org/repo.git");
+    for case in ["open", "open_no_number", "error", "not_found"] {
+        let posts = Arc::new(AtomicUsize::new(0));
+        let writes = posts.clone();
+        let fixture = Arc::new(
+            move |forge: Forge, _: &Path, args: &[&str], _input: Option<&str>| {
+                assert_eq!(forge, Forge::Forgejo);
+                if args == ["--version"] {
+                    return Ok("gt version 2.1.0".into());
+                }
+                if args.starts_with(&["auth", "status"]) {
+                    return Ok(json!([{"host":"https://codeberg.org","user":"ada","active":true,"credential_available":true}]).to_string());
+                }
+                let url = args.last().unwrap();
+                if args.contains(&"POST") {
+                    writes.fetch_add(1, Ordering::SeqCst);
+                    return Ok(String::new());
+                }
+                if url.contains("/issues/5/dependencies") {
+                    return match case {
+                        "open" => Ok(json!([
+                            {"number": 1, "state": "open"},
+                            {"number": 2, "state": "open"},
+                            {"number": 3, "state": "closed"}
+                        ])
+                        .to_string()),
+                        "open_no_number" => Ok(json!([{"state": "open"}]).to_string()),
+                        "error" => Err(CoreError::Git(
+                            "Forgejo did not confirm the operation. Refresh before retrying."
+                                .into(),
+                        )),
+                        "not_found" => Err(CoreError::NotFound("Forgejo resource".into())),
+                        _ => unreachable!(),
+                    };
+                }
+                let done = writes.load(Ordering::SeqCst) > 0;
+                Ok(json!({
+                    "number": 5,
+                    "html_url": "https://codeberg.org/org/repo/pulls/5",
+                    "state": if done { "closed" } else { "open" },
+                    "merged": done,
+                    "head": {"sha": HEAD},
+                    "base": {"ref": "main"},
+                    "merge_commit_sha": OTHER
+                })
+                .to_string())
+            },
+        );
+        let result = GT_AVAILABLE
+            .scope(
+                true,
+                with_crew_input_fixture(
+                    fixture,
+                    merge(Forge::Forgejo, dir.path(), 5, &options(HEAD)),
+                ),
+            )
+            .await;
+        match case {
+            "open" => {
+                assert!(
+                    matches!(&result, Err(CoreError::Invalid(msg)) if msg.contains("#1, #2")),
+                    "{case}: {result:?}"
+                );
+                assert_eq!(posts.load(Ordering::SeqCst), 0);
+            }
+            "open_no_number" => {
+                assert!(
+                    matches!(&result, Err(CoreError::Invalid(msg)) if msg.contains("Merge is blocked by an open dependency.")),
+                    "{case}: {result:?}"
+                );
+                assert_eq!(posts.load(Ordering::SeqCst), 0);
+            }
+            "error" => {
+                assert!(
+                    matches!(&result, Err(CoreError::Git(msg)) if msg.contains("Could not verify pull request dependencies")),
+                    "{case}: {result:?}"
+                );
+                assert_eq!(posts.load(Ordering::SeqCst), 0);
+            }
+            "not_found" => {
+                assert!(result.is_ok(), "{case}: {result:?}");
+                assert_eq!(posts.load(Ordering::SeqCst), 1);
+            }
+            _ => unreachable!(),
+        }
+    }
+}
+
+#[tokio::test]
+async fn gt_merge_reconciles_lost_response_only_for_verified_merge() {
+    let dir = checkout("https://codeberg.org/org/repo.git");
+    for case in ["reconciled", "moved", "still_open", "missing_sha"] {
+        let posts = Arc::new(AtomicUsize::new(0));
+        let writes = posts.clone();
+        let fixture = Arc::new(
+            move |forge: Forge, _: &Path, args: &[&str], _input: Option<&str>| {
+                assert_eq!(forge, Forge::Forgejo);
+                if args == ["--version"] {
+                    return Ok("gt version 2.1.0".into());
+                }
+                if args.starts_with(&["auth", "status"]) {
+                    return Ok(json!([{"host":"https://codeberg.org","user":"ada","active":true,"credential_available":true}]).to_string());
+                }
+                let url = args.last().unwrap();
+                if args.contains(&"POST") {
+                    writes.fetch_add(1, Ordering::SeqCst);
+                    return Err(CoreError::Git("connection reset".into()));
+                }
+                if url.contains("/issues/5/dependencies") {
+                    return Ok("[]".into());
+                }
+                let after = writes.load(Ordering::SeqCst) > 0;
+                let merged = after && matches!(case, "reconciled" | "missing_sha");
+                let sha = if after && case == "moved" {
+                    OTHER
+                } else {
+                    HEAD
+                };
+                let merge_sha = if case == "missing_sha" { "" } else { OTHER };
+                Ok(json!({
+                    "number": 5,
+                    "html_url": "https://codeberg.org/org/repo/pulls/5",
+                    "state": if merged { "closed" } else { "open" },
+                    "merged": merged,
+                    "head": {"sha": sha},
+                    "base": {"ref": "main"},
+                    "merge_commit_sha": merge_sha
+                })
+                .to_string())
+            },
+        );
+        let result = GT_AVAILABLE
+            .scope(
+                true,
+                with_crew_input_fixture(
+                    fixture,
+                    merge(Forge::Forgejo, dir.path(), 5, &options(HEAD)),
+                ),
+            )
+            .await;
+        match case {
+            "reconciled" => assert!(result.is_ok(), "{case}: {result:?}"),
+            "moved" => assert!(
+                matches!(result, Err(CoreError::PullHeadChanged)),
+                "{case}: {result:?}"
+            ),
+            "still_open" | "missing_sha" => assert!(
+                matches!(&result, Err(CoreError::Git(msg)) if msg == "connection reset"),
+                "{case}: {result:?}"
+            ),
+            _ => unreachable!(),
+        }
+        assert_eq!(posts.load(Ordering::SeqCst), 1);
+    }
+}
+
+#[tokio::test]
+async fn azure_merge_reconciles_lost_response_only_for_verified_completion() {
+    let dir = checkout("https://dev.azure.com/org/p/_git/r");
+    for case in ["reconciled", "moved", "still_active", "missing_sha"] {
+        let patches = Arc::new(AtomicUsize::new(0));
+        let writes = patches.clone();
+        let fixture = Arc::new(move |forge: Forge, _: &Path, args: &[&str]| {
+            assert_eq!(forge, Forge::Azure);
+            let repository = json!({"id":REPO,"name":"r","project":{"id":PROJECT,"name":"p"}});
+            if args.contains(&"repositories") {
+                return Ok(repository.to_string());
+            }
+            if args.contains(&"PATCH") {
+                writes.fetch_add(1, Ordering::SeqCst);
+                return Err(CoreError::Git("connection reset".into()));
+            }
+            let after = writes.load(Ordering::SeqCst) > 0;
+            let completed = after && matches!(case, "reconciled" | "missing_sha");
+            let head_sha = if after && case == "moved" {
+                OTHER
+            } else {
+                HEAD
+            };
+            let mut row = json!({
+                "pullRequestId": 5,
+                "repository": repository,
+                "status": if completed { "completed" } else { "active" },
+                "sourceRefName": "refs/heads/fix",
+                "targetRefName": "refs/heads/main",
+                "lastMergeSourceCommit": {"commitId": head_sha}
+            });
+            if completed && case == "reconciled" {
+                row["lastMergeCommit"] = json!({"commitId": OTHER});
+            }
+            Ok(row.to_string())
+        });
+        let result =
+            with_crew_fixture(fixture, merge(Forge::Azure, dir.path(), 5, &options(HEAD))).await;
+        match case {
+            "reconciled" => assert!(result.is_ok(), "{case}: {result:?}"),
+            "moved" => assert!(
+                matches!(result, Err(CoreError::PullHeadChanged)),
+                "{case}: {result:?}"
+            ),
+            "still_active" | "missing_sha" => assert!(
+                matches!(&result, Err(CoreError::Git(msg)) if msg == "connection reset"),
+                "{case}: {result:?}"
+            ),
+            _ => unreachable!(),
+        }
+        assert_eq!(patches.load(Ordering::SeqCst), 1);
+    }
 }
