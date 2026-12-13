@@ -40,15 +40,21 @@ function affected(steps: Step[], ids: Set<string>) {
   return ids;
 }
 
+/** Direct changes use the same comparison for revision review and evidence validation. */
+export function requirementChanges(prior: Step, step: Step) {
+  const deps = new Set(prior.depends_on);
+  const title = step.title !== prior.title;
+  const acceptance = (step.acceptance ?? "").trim() !== (prior.acceptance ?? "").trim();
+  const prerequisites = deps.size !== (step.depends_on?.length ?? 0) || !!step.depends_on?.some((id) => !deps.has(id));
+  return title || acceptance || prerequisites ? { title, acceptance, prerequisites } : null;
+}
+
 export function changedRequirements(previous: Step[], steps: Step[]): Set<string> {
   const saved = new Map(previous.map((step) => [step.id, step]));
   const changed = new Set<string>();
   for (const step of steps) {
     const prior = saved.get(step.id);
-    if (!prior) continue;
-    const deps = new Set(prior.depends_on);
-    if (step.title !== prior.title || (step.acceptance ?? "").trim() !== (prior.acceptance ?? "").trim() ||
-        deps.size !== (step.depends_on?.length ?? 0) || step.depends_on?.some((id) => !deps.has(id))) changed.add(step.id);
+    if (prior && requirementChanges(prior, step)) changed.add(step.id);
   }
   return affected(steps, changed);
 }
@@ -75,7 +81,7 @@ export const staleEvidence = "Requirements changed. Reopen this step or add a fr
 
 export const clearingEvidence = "Saving this step open clears the previous evidence note. It stays in revision history.";
 
-function reusesNote(step: Step, prior?: Step) {
+export function reusesNote(step: Step, prior?: Step) {
   const note = step.evidence?.trim();
   return !!note && note === prior?.evidence?.trim();
 }

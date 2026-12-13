@@ -760,6 +760,12 @@ criteria before quoting them. A linked continuation keeps the criteria,
 strips every note and reopens checked steps with nonblank notes and their
 dependents. It leaves the source unchanged.
 
+When revising a saved plan, the editor shows which requirements changed
+and which steps depend on them. **Reopen affected steps** clears completion
+only for those steps in the draft. It leaves independent progress and draft
+notes intact. Saving applies the evidence rules above against the expected
+revision. Editing a draft does not interrupt an active Crew assignment.
+
 **Step prerequisites.** An attached plan holds up to 100 steps. Each step has
 a unique ID of 1–64 characters. Its optional `depends_on` array names up to
 99 distinct other step IDs in the same plan. Display order has no effect on

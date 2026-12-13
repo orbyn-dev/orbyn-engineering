@@ -34,6 +34,9 @@
 .session-plan .sp-stack > *, .session-plan .sp-step > * { min-width: 0; max-width: 100%; }
 .session-plan :is(input, textarea, select) { box-sizing: border-box; }
 .session-plan .sp-source { max-height: 36vh; overflow-y: auto; }
+.session-plan .sp-impact { overflow-wrap: anywhere; scroll-margin-block-start: 6px; }
+.session-plan .sp-impact:focus { outline: 2px solid var(--color-focus); outline-offset: 2px; border-radius: var(--radius-md); }
+.session-plan .sp-impact .sp-source { max-height: none; overflow: visible; }
 .session-plan .sp-step[data-dialog-focus]:focus {
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
