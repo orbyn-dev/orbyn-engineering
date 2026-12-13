@@ -167,3 +167,7 @@
   z-index: 2;
   background: var(--color-background);
 }
+.context .x2main [data-row],
+.context .x2main .gut {
+  scroll-margin-block-start: var(--patch-header-height, 0px);
+}

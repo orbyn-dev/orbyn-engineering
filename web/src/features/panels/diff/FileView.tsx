@@ -88,13 +88,13 @@ export function FileView({ file, lines, threadId, origin, needle, current, full,
     const scroller = heading?.closest<HTMLElement>(".x2main");
     if (!heading || !scroller) return;
     // The toolbar wraps at narrow widths. A previous Find match and a focused gutter must clear every row.
-    const measure = () => { scroller.style.scrollPaddingBlockStart = `${heading.offsetHeight}px`; };
+    const measure = () => { scroller.style.setProperty("--patch-header-height", `${heading.offsetHeight}px`); };
     measure();
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
     observer?.observe(heading);
     return () => {
       observer?.disconnect();
-      scroller.style.removeProperty("scroll-padding-block-start");
+      scroller.style.removeProperty("--patch-header-height");
     };
   }, []);
   const renderedPref = useUi((state) => state.diffMarkdownRendered);
