@@ -34,6 +34,7 @@ import { openAttentionTerminal, PanelHost, TaskGateBar, TerminalAttention, Termi
 import { threadRunState, useThreadBranch } from "../workspace";
 import { Composer } from "./composer/Composer";
 import { DetailsPanel } from "./details/DetailsPanel";
+import { SessionFollowTitle, useSessionHeader } from "./SessionFollow";
 import { SessionButton, ThreadHeaderMenu } from "./ThreadHeaderMenu";
 import { ArchivedBanner, CompactingStep, useThreadChip } from "./ThreadStates";
 import { FamilyChip, FamilyLine, FamilyPanel } from "../family";
@@ -98,16 +99,14 @@ export function TopBar({
   const branch = liveBranch ?? thread.worktree?.branch ?? projectBranch;
   const state = threadRunState(thread);
   const narrow = layout === "phone";
-  const connection = useConnectionKind();
+  const { connection, follow } = useSessionHeader(thread, project);
   const chip = useThreadChip(thread);
 
   return (
     <header className="topbar">
       {narrow ? <NarrowBack /> : null}
       <div className="crumbs">
-        <h1 tabIndex={-1} data-page-title title={thread.title}>
-          {thread.title}
-        </h1>
+        <SessionFollowTitle thread={thread} bots={bots} summary={follow} narrow={narrow} />
         <span className="page-sub">
           {branch ? (
             <span className="page-sub-item topbar-branch" title={branch}>
@@ -143,6 +142,7 @@ export function TopBar({
           <PanelRight size={16} aria-hidden />
         </IconButton>
         <ThreadHeaderMenu
+          sessionHint={narrow ? follow : null}
           bots={bots}
           thread={thread}
           onToggleDetails={onToggleDetails}
@@ -483,6 +483,7 @@ export function ThreadView({ id }: { id: string }) {
         data-chat-width={chatWidth}
       >
         <TopBar
+          key={JSON.stringify([thread.project_id, thread.id])}
           thread={thread}
           project={project}
           detailsShown={panelOpen && panelTab === "details"}

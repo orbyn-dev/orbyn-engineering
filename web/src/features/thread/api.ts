@@ -1,6 +1,6 @@
 // The one door this feature uses to reach the API client. Named operations and
 // hooks live here; no file in the feature calls the transport directly.
-import { request } from "../../api/client";
+import { ApiFailure, request } from "../../api/client";
 import type { LocalServer, ProjectFileView, QuestionRequest, ScheduledTask, TerminalInfo } from "../../api/types";
 
 import type { SessionPlanState } from "../../generated/SessionPlanState";
@@ -15,8 +15,25 @@ export const readSessionPlan = (id: string, signal?: AbortSignal) =>
 export const readPlanHistory = (id: string, signal?: AbortSignal) =>
   request<SessionPlanState[]>("GET", `${sessionPlanPath(id)}/history`, undefined, signal);
 
-export const updateSessionPlan = (id: string, body: UpdateSessionPlan) =>
-  request<SessionPlanState>("POST", sessionPlanPath(id), body);
+const planListeners = new Set<(id: string) => void>();
+
+export function onSessionPlanChanged(listener: (id: string) => void) {
+  planListeners.add(listener);
+  return () => { planListeners.delete(listener); };
+}
+
+export async function updateSessionPlan(id: string, body: UpdateSessionPlan) {
+  try {
+    const saved = await request<SessionPlanState>("POST", sessionPlanPath(id), body);
+    for (const listener of planListeners) listener(id);
+    return saved;
+  } catch (error) {
+    if (error instanceof ApiFailure && error.status === 409) {
+      for (const listener of planListeners) listener(id);
+    }
+    throw error;
+  }
+}
 
 export function listScheduledTasks(signal?: AbortSignal) {
   return request<ScheduledTask[]>("GET", "/api/tasks", undefined, signal);
