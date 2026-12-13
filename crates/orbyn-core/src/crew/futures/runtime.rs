@@ -1,9 +1,11 @@
 use std::{collections::HashSet, path::Path, sync::Arc, time::Duration};
 
 use orbyn_contracts::{
-    FuturesChoice as Choice, FuturesDecision, FuturesExperiment as Experiment, FuturesFixture,
-    FuturesModel, FuturesOperation as Operation, FuturesPolicy, FuturesPreview, FuturesProject,
-    FuturesReadBehavior, FuturesStart, FuturesStatus as Status, FuturesStorage, Project,
+    CrewDecisionScopeInput, DecisionEvidenceCheckKind, DecisionEvidenceResult, DecisionSaveKind,
+    DecisionScopeKind, DecisionSourceKind, FuturesChoice as Choice, FuturesDecision,
+    FuturesExperiment as Experiment, FuturesFixture, FuturesModel, FuturesOperation as Operation,
+    FuturesPolicy, FuturesPreview, FuturesProject, FuturesReadBehavior, FuturesStart,
+    FuturesStatus as Status, FuturesStorage, Project, RecordDecisionRequest,
 };
 use serde_json::{Value, json};
 use tokio::time::{Instant, timeout_at};
@@ -483,7 +485,7 @@ impl Core {
             .map_err(|_| {
                 CoreError::Stale("The decision could not be verified in time.".into())
             })??;
-        self.store.futures_transition(project, id, "decide", |row| {
+        self.store.futures_transition_in_tx(project, id, "decide", |tx, row| {
             if row.decision.as_ref() == Some(&body) {
                 return Ok(());
             }
@@ -496,6 +498,87 @@ impl Core {
             } else {
                 Status::Recorded
             };
+            let should_promote = body.save_kind == Some(DecisionSaveKind::ProjectRule)
+                && matches!(body.choice, Choice::Preserve | Choice::Policy | Choice::Custom);
+            if should_promote {
+                let fixture_kind = match &row.operation {
+                    Operation::Paradox { fixture }
+                    | Operation::Rehearse { fixture }
+                    | Operation::Combine { fixture, .. }
+                    | Operation::Stress { fixture } => *fixture,
+                };
+                let setting_key = match fixture_kind {
+                    FuturesFixture::Theme => "theme",
+                    FuturesFixture::Notifications => "notifications",
+                    FuturesFixture::Permissions => "permissions",
+                };
+                let (choice_kind, rule_summary) = match body.choice {
+                    Choice::Preserve => (
+                        "preserve".to_owned(),
+                        format!("Preserve explicit user choice for {setting_key} over default changes"),
+                    ),
+                    Choice::Policy => (
+                        "policy".to_owned(),
+                        format!("Follow current default policy for {setting_key}"),
+                    ),
+                    Choice::Custom => (
+                        "custom".to_owned(),
+                        body.rule.clone().unwrap_or_default(),
+                    ),
+                    Choice::Defer | Choice::Dismiss => unreachable!(),
+                };
+                let title = row
+                    .model
+                    .as_ref()
+                    .map(|m| m.label.clone())
+                    .unwrap_or_else(|| format!("{setting_key} policy decision"));
+                let decision_req = RecordDecisionRequest {
+                    domain: "settings".into(),
+                    setting_key: Some(setting_key.into()),
+                    title,
+                    rule_summary,
+                    choice_kind,
+                    rationale: Some(format!("Promoted from Futures experiment {}", row.id)),
+                    assumptions: Some(vec!["Synthetic settings model replay".into()]),
+                    invalidation_conditions: Some(vec![format!(
+                        "Re-check when {setting_key} storage or default policy changes"
+                    )]),
+                    source_kind: Some(DecisionSourceKind::FuturesExperiment),
+                    source_ref_id: Some(row.id.clone()),
+                    origin_revision: Some(row.revision.clone()),
+                    scopes: Some(vec![CrewDecisionScopeInput {
+                        scope_kind: DecisionScopeKind::SettingKey,
+                        scope_value: setting_key.into(),
+                    }]),
+                };
+                let replay_outcome = row
+                    .report
+                    .as_ref()
+                    .and_then(|r| r.get("decisionReplay"))
+                    .and_then(|d| d.get("outcome"))
+                    .and_then(Value::as_str);
+                let evidence_result = match replay_outcome {
+                    Some("settled" | "preserved" | "completed") => DecisionEvidenceResult::Pass,
+                    Some("regression") => DecisionEvidenceResult::Fail,
+                    _ => DecisionEvidenceResult::Unknown,
+                };
+                let check_id = format!("futures:{}", row.id);
+                let initial_evidence = crate::store::crew_decisions::InitialEvidence {
+                    check_id: &check_id,
+                    check_kind: DecisionEvidenceCheckKind::FuturesReplay,
+                    tested_revision: &row.revision,
+                    config_digest: &row.digest,
+                    result: evidence_result,
+                    evidence_uri: None,
+                };
+                crate::store::crew_decisions::record_decision_in_tx(
+                    tx,
+                    project,
+                    &decision_req,
+                    "person",
+                    Some(initial_evidence),
+                )?;
+            }
             row.decision = Some(body);
             Ok(())
         })

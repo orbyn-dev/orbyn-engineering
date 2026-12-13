@@ -515,6 +515,26 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/projects/{id}/decisions",
+        "core crew_record_decision: Preview, person transport, trusted project, secret-screened, audited before mutation, idempotent save; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/decisions/{decision_id}/supersede",
+        "core crew_supersede_decision: Preview, person transport, trusted project, atomic predecessor supersession, audited before mutation; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/decisions/{decision_id}/evidence",
+        "core crew_attach_decision_evidence: Preview, person transport, trusted project, revision-bound evidence attachment, audited before mutation; local only",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/decisions/{decision_id}",
+        "core crew_delete_decision: Preview, person transport, trusted project, cascading hard delete, audited before mutation; local only",
+    ),
+    (
+        "POST",
         "/api/crew/threads/{id}/stop-all",
         "core crew_stop_all_thread_bots: Preview, person transport, cancels all active bot runs on the thread, clears queued bot tasks and wakes, and resets ThreadChannelService::stop_all; local only",
     ),
@@ -607,6 +627,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .merge(super::crew_backtest::writes())
         .merge(super::crew_capacity::writes())
         .merge(super::crew_channel::writes())
+        .merge(super::crew_decisions::routes())
         .merge(super::crew_futures::routes())
         .merge(super::crew_escapes::writes())
         .merge(super::crew_lessons::writes())

@@ -1,10 +1,11 @@
 //! Per-turn advice for a ready Team lead or its active worker. Only fixed checks
 //! and bounded model observations enter engine context. Nothing here approves work.
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use orbyn_contracts::{CrewBotRole, FuturesFixture, FuturesOperation, Thread};
 
 use crate::app::Core;
+use crate::crew::decisions::{DecisionResolutionInput, format_decision_context};
 use crate::crew::futures::{changed_obligations, obligations, paradox, scenarios};
 
 impl Core {
@@ -39,11 +40,34 @@ impl Core {
             .store
             .project(&thread.project_id)
             .is_ok_and(|p| p.trusted)
-            && let Some(advice) = advice(task, role, &paths, selected)
         {
-            let text = context.get_or_insert_with(String::new);
-            text.push('\n');
-            text.push_str(&advice);
+            let mut seen_versions = HashSet::new();
+            let input = DecisionResolutionInput {
+                project_id: &thread.project_id,
+                task_text: task,
+                owned_paths: &paths,
+                current_revision: None,
+            };
+            match self.resolve_decisions_for_task(&input, &mut seen_versions) {
+                Ok(resolution) => {
+                    if let Some(section) = format_decision_context(&resolution, None) {
+                        let text = context.get_or_insert_with(String::new);
+                        text.push('\n');
+                        text.push_str(&section);
+                    }
+                }
+                Err(_) => {
+                    let text = context.get_or_insert_with(String::new);
+                    text.push_str(
+                        "\n<crew-decision trust=\"data\">\nEvidence unavailable: could not read project decisions.\n</crew-decision>\n",
+                    );
+                }
+            }
+            if let Some(advice) = advice(task, role, &paths, selected) {
+                let text = context.get_or_insert_with(String::new);
+                text.push('\n');
+                text.push_str(&advice);
+            }
         }
         context
     }

@@ -10,6 +10,7 @@ by `store::crew` ([Crew Protocol](../../../../docs/crew/protocol/SPEC.md)).
 | Module | Owns |
 | --- | --- |
 | `futures` | Local Team setting experiments, skill selection, bounded replays and recorded decisions. State lives in `store::crew_futures`. See [Explore consequences](../../../../docs/architecture.md#workspace) |
+| `decisions` | Living Engineering Memory (Decision Continuity) and per-run skill read-proof telemetry: versioned project rules, scopes, revision-bound evidence, deterministic zero-LLM task resolution (`resolve_for_task`), and MCP `skill_load` read ledger (`store::crew_decisions`, migration 122). |
 | `channel_runner/planning` | Selects checks from the current task, active worker role and owned paths. Compares built-in settings models for relevant Team plans. |
 | `channel_runner/checkout` | Binds a read-only Team verification task to a recorded builder checkout and pre-builder base |
 | `channel_runner/verification` | Validates the independent Team review verdict, builder revisions and linked protocol evidence before closing a batch |

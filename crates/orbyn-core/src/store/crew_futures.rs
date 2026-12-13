@@ -101,18 +101,31 @@ impl Store {
         action: &str,
         change: impl FnOnce(&mut Experiment) -> Result<()>,
     ) -> Result<Experiment> {
+        self.futures_transition_in_tx(project, id, action, |_, record| change(record))
+    }
+
+    /// Same checked transition as [`Self::futures_transition`], exposing the open transaction so
+    /// atomic side effects (such as promoting a Futures decision into a binding project rule)
+    /// share one commit boundary.
+    pub(crate) fn futures_transition_in_tx(
+        &self,
+        project: &str,
+        id: &str,
+        action: &str,
+        change: impl FnOnce(&Transaction<'_>, &mut Experiment) -> Result<()>,
+    ) -> Result<Experiment> {
         self.commit(|tx, _| {
             check(tx, project)?;
             let mut record = get(tx, project, id)?;
             let before = record.clone();
-            change(&mut record)?;
+            change(tx, &mut record)?;
             if record != before {
                 record.updated_at = now();
+                audit(tx, project, action, id)?;
                 tx.execute(
                     "UPDATE crew_futures_experiments SET record = ?3 WHERE project_id = ?1 AND id = ?2",
                     params![project, id, serde_json::to_string(&record)?],
                 )?;
-                audit(tx, project, action, id)?;
             }
             Ok(record)
         })

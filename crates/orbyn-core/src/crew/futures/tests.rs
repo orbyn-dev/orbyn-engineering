@@ -183,6 +183,7 @@ async fn futures_decisions_recheck_revision_after_successful_replay() {
         digest: record.digest,
         choice: FuturesChoice::Defer,
         rule: None,
+        save_kind: None,
     };
     let deferred = core
         .crew_futures_decide(id, &record.id, decision.clone())
@@ -250,6 +251,7 @@ async fn futures_custom_decision_masks_person_patterns_and_retries_the_masked_ch
         digest: record.digest.clone(),
         choice,
         rule,
+        save_kind: None,
     };
     for rejected in [
         choice(FuturesChoice::Preserve, None),
