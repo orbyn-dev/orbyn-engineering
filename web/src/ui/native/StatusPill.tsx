@@ -1,7 +1,7 @@
 import { Check } from "lucide-react";
 import type { JSX } from "react";
 
-export type StatusPillTone = "working" | "done" | "waiting" | "failed" | "purple" | "preview" | "idle";
+export type StatusPillTone = "working" | "done" | "waiting" | "failed" | "preview" | "idle";
 
 export interface StatusPillProps {
   tone: StatusPillTone;
@@ -9,7 +9,7 @@ export interface StatusPillProps {
   className?: string;
 }
 
-const DOT_TONES = new Set<StatusPillTone>(["working", "waiting", "failed", "purple"]);
+const DOT_TONES = new Set<StatusPillTone>(["working", "waiting", "failed"]);
 
 export function StatusPill({ tone, label, className }: StatusPillProps): JSX.Element {
   const classes = className
