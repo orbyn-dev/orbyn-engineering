@@ -39,15 +39,40 @@ typography):
 node web/scripts/ide/export-ide-themes.mjs --out desktop/src-gpui/themes
 ```
 
-## Local RSCode Linking Prerequisites
+## Self-Contained macOS Bundle (`Orbyn IDE.app`)
+
+End users launch `Orbyn IDE.app` directly with **zero manual installs** — no
+Zig, Bun, or VS Code installation is required on the user's machine. Zig, Bun,
+and the VS Code `1.150.0` checkout are build-time and packaging inputs only;
+`bundle-macos.sh` embeds `rscode`, `orbynd`, `bun`, the ADE web bundle, Orbyn
+IDE themes, `NOTICE.txt`, and runtime extension-host assets into a single
+self-contained macOS `.app` bundle.
+
+Package `Orbyn IDE.app` in one command from the repository root using a built
+[`orbyn-dev/rscode` (`feat/orbyn-ade-ide-host`)](https://github.com/orbyn-dev/rscode/tree/feat/orbyn-ade-ide-host)
+checkout:
+
+```bash
+RSCODE_DIR=/path/to/rscode \
+VSCODE_SRC=/path/to/vscode-1.150.0 \
+desktop/src-gpui/scripts/bundle-macos.sh
+```
+
+The script writes `Orbyn IDE.app` to `desktop/src-gpui/target/bundle` (override
+with `OUT_DIR` or `--out-dir`), builds `target/debug/orbynd` or `web/dist` if
+missing (override with `ORBYND_BIN` / `WEB_DIST` / `BUN_BIN`), and prints the
+exact path to the finished `.app` bundle.
+
+## Build-Time & Packaging Prerequisites
 
 Building and running the standalone `orbyn-gpui-host` crate requires only Rust
-1.90+. Linking against a full local `rokartur/rscode` checkout (pinned reference
-revision `1a82b327c26ce46cacb1a2ed9abfacde41ff2999`, Apache-2.0 + MIT, zero GPL)
-additionally requires:
+1.90+. Building [`orbyn-dev/rscode` (`feat/orbyn-ade-ide-host`)](https://github.com/orbyn-dev/rscode/tree/feat/orbyn-ade-ide-host)
+(based on `rokartur/rscode`, pinned reference revision
+`1a82b327c26ce46cacb1a2ed9abfacde41ff2999`, Apache-2.0 + MIT, zero GPL) and
+packaging `Orbyn IDE.app` additionally requires (at build/packaging time only):
 
 - Zig `0.17`
-- Bun
+- Bun (bundled inside `Orbyn IDE.app/Contents/Resources/bin/bun` for end users)
 - Visual Studio Code `1.150.0` source tree pointed to by `$VSCODE_SRC`
 
 ## Verification
