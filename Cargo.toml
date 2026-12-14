@@ -44,8 +44,36 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 ulid = "3"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects"] }
 
-# Pack verification hashes every file; keep debug builds and tests quick.
+# Keep exact file:line backtraces in dev/test while cutting DWARF debuginfo and link time.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = 0
+
+# Pack verification, SQLite, crypto, image, regex and JSON run hot in dev builds and tests.
 [profile.dev.package.sha2]
+opt-level = 2
+
+[profile.dev.package.rusqlite]
+opt-level = 2
+
+[profile.dev.package.libsqlite3-sys]
+opt-level = 2
+
+[profile.dev.package.ed25519-dalek]
+opt-level = 2
+
+[profile.dev.package.argon2]
+opt-level = 2
+
+[profile.dev.package.image]
+opt-level = 2
+
+[profile.dev.package.regex]
+opt-level = 2
+
+[profile.dev.package.serde_json]
 opt-level = 2
 
 [profile.release]

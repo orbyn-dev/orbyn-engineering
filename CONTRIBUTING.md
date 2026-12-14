@@ -271,6 +271,14 @@ The end-to-end suite runs in Playwright's headless shell, never your installed
 Chrome. Launch the packaged app after changes to the desktop shell; a passing build
 has hidden a crash on startup before.
 
+### Optional local speedups
+
+None of these tools are required, and every command above works without them:
+
+- **`sccache`**: caches compiled Rust crates across worktrees (`RUSTC_WRAPPER=sccache`).
+- **`cargo-nextest`**: runs Rust tests faster in parallel using the repo's `.config/nextest.toml` (`cargo nextest run --workspace`).
+- **Fast linker (`lld` / `mold`)**: speeds up Linux debug and test links via `RUSTFLAGS="-C link-arg=-fuse-ld=lld"` (or `mold`). Windows already uses `rust-lld`, and macOS uses Apple's linker.
+
 ## Pull requests
 
 - Open one pull request when a section, or a coherent group of about 20 rows, is

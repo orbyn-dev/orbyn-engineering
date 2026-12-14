@@ -1,0 +1,24 @@
+# Nextest profiles and concurrency groups for local runs and CI.
+[store]
+dir = "target/nextest"
+
+[test-groups]
+# Browser and preview tests launch headless Chromium or webviews; cap concurrency so
+# they do not contend while the rest of the workspace runs at full parallelism.
+browser-tests = { max-threads = 2 }
+
+[profile.default]
+slow-timeout = { period = "30s", terminate-after = 4 }
+status-level = "pass"
+final-status-level = "flaky"
+
+[[profile.default.overrides]]
+filter = 'package(orbynd) & binary(devices_preview) & (test(/^preview::/) | test(/^web_links::/))'
+test-group = "browser-tests"
+
+[profile.ci]
+fail-fast = false
+retries = 1
+slow-timeout = { period = "30s", terminate-after = 4 }
+status-level = "pass"
+final-status-level = "flaky"
