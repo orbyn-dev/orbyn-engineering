@@ -1,5 +1,8 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, type RefObject } from "react";
-import { captureFocusReturn, moveFocus, tabbables, watchOutside, type CloseCause, type FocusReturn, type PopoverKind } from "./focusReturn";
+import { useCallback, useEffect, useId, useInsertionEffect, useLayoutEffect, useMemo, useRef, type RefObject } from "react";
+import { captureFocusReturn, moveFocus, tabbables, watchOverlay, type CloseCause, type FocusReturn, type PopoverKind } from "./focusReturn";
+
+/** Active popover roots keyed by hook id, so nested-owner walks avoid document.querySelector. */
+const popoverRoots = new Map<string, HTMLElement>();
 
 export interface PopoverStop {
   /** The stop's element. */
@@ -38,21 +41,48 @@ export function usePopover({ kind, root, trigger, active = true, closing, stops,
   const state = useRef<{ focusReturn: FocusReturn | null; moved: boolean }>({ focusReturn: null, moved: false });
   const id = useId();
   const markedRoot = useRef<HTMLElement | null>(null);
-  // Taken as it opens, while rendering, before anything inside takes focus.
-  if (!active) state.current = { focusReturn: null, moved: false };
-  else if (!state.current.focusReturn) state.current.focusReturn = captureFocusReturn(trigger?.() ?? undefined);
-
   const latest = useRef({ active, closing, onClose, stops, trigger, kind });
   latest.current = { active, closing, onClose, stops, trigger, kind };
 
+  const preOpenTrigger = useRef<HTMLElement | null>(null);
+
+  // Snapshot the pre-open activeElement before DOM mutations / autoFocus / child layout effects.
+  useInsertionEffect(() => {
+    if (!active) {
+      preOpenTrigger.current = null;
+    } else if (!state.current.focusReturn) {
+      const activeEl = document.activeElement;
+      preOpenTrigger.current =
+        activeEl instanceof HTMLElement &&
+        activeEl !== document.body &&
+        !activeEl.closest("[data-menu-root], [data-popover-root]")
+          ? activeEl
+          : null;
+    }
+  }, [active]);
+
+  // Capture focus return in layout effect rather than during render to avoid render-phase DOM reads.
+  useLayoutEffect(() => {
+    if (!active) {
+      state.current = { focusReturn: null, moved: false };
+    } else if (!state.current.focusReturn) {
+      const preOpen = preOpenTrigger.current;
+      preOpenTrigger.current = null;
+      state.current.focusReturn = captureFocusReturn(latest.current.trigger?.() ?? undefined, preOpen);
+    }
+  }, [active]);
+
   const dismiss = useCallback((cause: CloseCause, target?: EventTarget | null) => {
     const current = state.current;
-    const { active: isActive, closing: isClosing, onClose: close } = latest.current;
-    if (!isActive || isClosing || current.moved || !current.focusReturn) return;
+    const { active: isActive, closing: isClosing, onClose: close, trigger: getTrigger } = latest.current;
+    if (!isActive || isClosing || current.moved) return;
+    const focusReturn =
+      current.focusReturn ??
+      (current.focusReturn = captureFocusReturn(getTrigger?.() ?? undefined, preOpenTrigger.current));
     current.moved = true;
     // Do not cancel `afterOutsideClick` on popover unmount: non-Presence callers unmount
     // synchronously inside `close()` while the trigger stays connected and expects focus return.
-    moveFocus(current.focusReturn, cause, target);
+    moveFocus(focusReturn, cause, target);
     close();
   }, []);
 
@@ -65,9 +95,14 @@ export function usePopover({ kind, root, trigger, active = true, closing, stops,
         previous.removeAttribute("data-popover-root");
         previous.removeAttribute("data-popover-owner");
       }
+      if (popoverRoots.get(id) === previous) popoverRoots.delete(id);
       markedRoot.current = element;
     }
-    if (!element) return;
+    if (!element) {
+      popoverRoots.delete(id);
+      return;
+    }
+    popoverRoots.set(id, element);
     if (element.getAttribute("data-popover-root") !== id) {
       element.setAttribute("data-popover-root", id);
     }
@@ -89,6 +124,7 @@ export function usePopover({ kind, root, trigger, active = true, closing, stops,
       element.removeAttribute("data-popover-root");
       element.removeAttribute("data-popover-owner");
     }
+    if (popoverRoots.get(id) === element) popoverRoots.delete(id);
     markedRoot.current = null;
   }, [id]);
 
@@ -149,7 +185,6 @@ export function usePopover({ kind, root, trigger, active = true, closing, stops,
         close("tab");
       }
     };
-    document.addEventListener("keydown", onKeyDown, true);
     // A menu, or a popover opened from inside this one, is a portal: pressing in it is not leaving.
     const inMenu = (target: EventTarget | null) => {
       if (!(target instanceof Element)) return false;
@@ -158,18 +193,20 @@ export function usePopover({ kind, root, trigger, active = true, closing, stops,
       for (let depth = 0; popover && depth < 8; depth += 1) {
         if (popover.dataset.popoverRoot === id) return true;
         const owner = popover.dataset.popoverOwner;
-        popover = owner ? document.querySelector<HTMLElement>(`[data-popover-root="${CSS.escape(owner)}"]`) : null;
+        if (!owner) return false;
+        const known = popoverRoots.get(owner);
+        popover =
+          known?.isConnected && known.dataset.popoverRoot === owner
+            ? known
+            : document.querySelector<HTMLElement>(`[data-popover-root="${CSS.escape(owner)}"]`);
       }
       return false;
     };
-    const stop = watchOutside(
-      (target) => inRoot(target) || inTrigger(target) || inMenu(target),
-      (cause, target) => dismiss(cause, target),
-    );
-    return () => {
-      stop();
-      document.removeEventListener("keydown", onKeyDown, true);
-    };
+    return watchOverlay({
+      inside: (target) => inRoot(target) || inTrigger(target) || inMenu(target),
+      onOutside: (cause, target) => dismiss(cause, target),
+      onKeyDown,
+    });
   }, [active, closing, dismiss, root, id]);
 
   // Closed from outside (the trigger toggling it): the same as Escape, unless focus moved on already.
