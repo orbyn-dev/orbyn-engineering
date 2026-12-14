@@ -26,18 +26,13 @@
     "crates/orbyn-core/src/repos/tests.rs": 1995,
     "crates/orbyn-core/src/source_control/forge/tests.rs": 1621,
     "crates/orbyn-core/src/source_control/git.rs": 1636,
-    "crates/orbyn-core/src/tools/mcp/tools/tests.rs": 3327,
-    "crates/orbyn-host/src/child_env.rs": 1570,
-    "crates/orbynd/src/routes/classes.rs": 1506,
-    "crates/orbynd/src/routes/crew/crew.rs": 1661,
-    "crates/orbynd/tests/crew/crew_live_delegation.rs": 2794,
-    "crates/orbynd/tests/engines/drivers.rs": 1502
+    "crates/orbyn-core/src/tools/mcp/tools/tests.rs": 3327
   },
   "orbynd_git_spawns": {},
   "orbynd_store_refs": {},
   "unrouted_spawns": {
     "crates/orbyn-core/src/crew/autopilot/merge/gitops.rs": 1,
-    "crates/orbyn-host/src/child_env.rs": 1,
+    "crates/orbyn-host/src/child_env/mod.rs": 1,
     "crates/orbynd/src/bin/orbyn_fake_engine/acp.rs": 2,
     "crates/orbynd/src/bin/orbyn_fake_engine/shared.rs": 1
   }
