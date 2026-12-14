@@ -16,6 +16,16 @@ use crate::testing::{TempDir, library, run_git};
 
 use self::multi_repo_support::{multi_thread, repo_thread, two_repos, two_trusted};
 
+fn assert_invalid<T: std::fmt::Debug>(res: crate::error::Result<T>, sub: &str) {
+    assert!(
+        matches!(res, Err(CoreError::Invalid(ref m)) if m.contains(sub)),
+        "{res:?}"
+    );
+}
+fn assert_not_found<T: std::fmt::Debug>(res: crate::error::Result<T>) {
+    assert!(matches!(res, Err(CoreError::NotFound(_))), "{res:?}");
+}
+
 async fn core(dir: &TempDir, flag: bool) -> Arc<Core> {
     let root = library(&dir.path().join("library"));
     let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
@@ -120,39 +130,24 @@ async fn a_folder_inside_orbyns_data_or_the_library_or_a_relative_path_is_refuse
     let id = project(&core, &dir).await;
     let inside = dir.path().join("data").join("sneaky");
     std::fs::create_dir_all(&inside).unwrap();
-    for path in [
-        path_text(&inside),
-        path_text(&dir.path().join("library")),
-        "relative/path".to_owned(),
-        path_text(&dir.path().join("missing")),
+    for (path, is_invalid) in [
+        (path_text(&inside), true),
+        (path_text(&dir.path().join("library")), false),
+        ("relative/path".to_owned(), false),
+        (path_text(&dir.path().join("missing")), false),
     ] {
-        assert!(
-            core.add_repo_folder(&id, AddRepoFolder { path: path.clone() })
-                .await
-                .is_err(),
-            "{path}"
-        );
+        let res = core
+            .add_repo_folder(&id, AddRepoFolder { path: path.clone() })
+            .await;
+        if is_invalid {
+            assert_invalid(res, "inside Orbyn's own data");
+        } else {
+            assert!(matches!(res, Err(CoreError::WorkspaceRefused(_))));
+        }
     }
-    assert!(
-        core.scan_repos(
-            &id,
-            ScanRepos {
-                path: path_text(&inside)
-            }
-        )
-        .await
-        .is_err()
-    );
-    assert!(
-        core.scan_repos(
-            &id,
-            ScanRepos {
-                path: "relative".into()
-            }
-        )
-        .await
-        .is_err()
-    );
+    let scan = |p| core.scan_repos(&id, ScanRepos { path: p });
+    assert_invalid(scan(path_text(&inside)).await, "inside Orbyn's own data");
+    assert_invalid(scan("relative".into()).await, "absolute path");
 }
 
 #[tokio::test]
@@ -189,11 +184,10 @@ async fn a_created_repository_lives_under_the_clone_directory_and_a_number_is_ad
         );
     }
     for name in ["..", "", "///"] {
-        assert!(
+        assert_invalid(
             core.create_repo(&id, CreateRepo { name: name.into() })
-                .await
-                .is_err(),
-            "{name:?}"
+                .await,
+            "Choose another repository name",
         );
     }
 }
@@ -278,7 +272,7 @@ async fn a_clone_that_fails_stays_listed_with_its_message_and_leaves_no_folder()
     // Trusting a repository that did not clone is refused until it exists; removing it is fine.
     core.remove_repo(&id, &row.id).unwrap();
     assert_eq!(core.repos_view(&id).await.unwrap().repositories.len(), 1);
-    assert!(core.cancel_repo_clone(&id, "no-such").is_err());
+    assert_not_found(core.cancel_repo_clone(&id, "no-such"));
 }
 
 #[tokio::test]
@@ -422,7 +416,7 @@ async fn a_repo_id_names_the_repository_a_file_call_reads_and_writes() {
     // A path that leaves the named repository is refused, as is one that names a sibling.
     for path in ["../main/a.txt", "/etc/passwd"] {
         let escaped = crate::in_repo(Some(added.id.clone()), core.read_file(&thread, path)).await;
-        assert!(escaped.is_err(), "{path}");
+        assert_invalid(escaped, "outside this checkout");
     }
 }
 
@@ -713,11 +707,7 @@ async fn an_unknown_untrusted_or_flagged_off_repository_is_refused_at_every_entr
         })
         .unwrap()
         .id;
-    assert!(
-        crate::in_repo(Some(project.clone()), core.read_file(&plain, "a.txt"))
-            .await
-            .is_err()
-    );
+    assert_not_found(crate::in_repo(Some(project.clone()), core.read_file(&plain, "a.txt")).await);
     assert!(core.read_file(&plain, "a.txt").await.is_ok());
     assert!(core.preview_file(&plain, "a.txt").is_ok());
     assert!(matches!(
@@ -948,7 +938,7 @@ async fn a_failure_part_way_leaves_no_worktree_branch_or_thread() {
             start_input(&[(&project, "main"), (&other_id, "main")]),
         )
         .await;
-    assert!(error.is_err());
+    assert_invalid(error, "is not a branch");
     assert!(!branches(&main).contains("orbyn/"), "{}", branches(&main));
     assert!(
         std::fs::read_dir(dir.path().join("data/threads")).map_or(true, |mut d| d.next().is_none())
@@ -983,16 +973,16 @@ async fn a_third_repository_joins_a_thread_on_its_branch_and_the_eighth_is_the_l
         .await
         .unwrap();
     // A new empty repository has no commit, so it has no branch to cut from.
-    assert!(
+    assert!(matches!(
         core.add_thread_repo(
             &thread.id,
             orbyn_contracts::AddThreadRepo {
                 repo_id: extra.id.clone()
             }
         )
-        .await
-        .is_err()
-    );
+        .await,
+        Err(CoreError::Git(_))
+    ));
     let made = repo(&dir.path().join("made"));
     let row = core
         .add_repo_folder(
@@ -1281,7 +1271,7 @@ async fn deleting_a_repo_thread_removes_clean_worktrees_keeps_branches_and_keeps
     core.delete_thread_and_worktrees(&thread.id, "tester")
         .await
         .unwrap();
-    assert!(core.store.thread(&thread.id).is_err(), "the thread is gone");
+    assert_not_found(core.store.thread(&thread.id));
     assert!(!clean.exists(), "a clean worktree is removed");
     assert!(
         dirty.join("notes.txt").exists(),
@@ -1309,8 +1299,11 @@ async fn a_repository_leaves_a_thread_only_when_it_is_not_primary_and_holds_noth
         .await
         .unwrap();
     let branch = core.task_folder(&thread.id).await.unwrap().branch;
-    assert!(core.remove_thread_repo(&thread.id, &project).await.is_err());
-    assert!(core.remove_thread_repo(&thread.id, "nope").await.is_err());
+    assert_invalid(
+        core.remove_thread_repo(&thread.id, &project).await,
+        "primary repository",
+    );
+    assert_not_found(core.remove_thread_repo(&thread.id, "nope").await);
     let worktree = core
         .store
         .thread_repos(&thread.id)

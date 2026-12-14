@@ -88,10 +88,16 @@ fn the_gate_still_refuses_codex_but_the_confined_launch_path_does_not() {
     );
     // Without the private home it refuses rather than running unconfined.
     spec.confine.as_mut().unwrap().codex_home = None;
-    assert!(confined_home(&spec, true).is_err());
+    assert!(matches!(
+        confined_home(&spec, true),
+        Err(crate::error::CoreError::EngineUnavailable(ref msg)) if msg.contains("private Codex home")
+    ));
     // A crew worker with no rules at all is never started unconfined.
     spec.confine = None;
-    assert!(confined_home(&spec, true).is_err());
+    assert!(matches!(
+        confined_home(&spec, true),
+        Err(crate::error::CoreError::EngineUnavailable(ref msg)) if msg.contains("rules are missing")
+    ));
 }
 
 #[test]
