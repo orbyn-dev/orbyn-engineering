@@ -273,6 +273,7 @@ impl RenderOnce for MultiProviderComposer {
                 .w_full()
                 .child(
                     TextInput::new((self.id.clone(), "text-input"), entity)
+                        .borderless(true)
                         .min_height(44.0)
                         .max_height(160.0),
                 )
