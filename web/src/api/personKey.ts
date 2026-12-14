@@ -316,6 +316,15 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["POST", "/api/memory/{id}/approve"],
   ["DELETE", "/api/memory/{id}"],
   ["POST", "/api/memory/{id}/restore"],
+  // Local artifact inspection: Person-class because it reads a local file path on this device.
+  ["POST", "/api/tools/inspect-artifact"],
+  // Private security reviews (migration 127): owner-only local reports; every read and write is Person-class.
+  ["POST", "/api/projects/{id}/security-reviews/preview"],
+  ["GET", "/api/projects/{id}/security-reviews"],
+  ["POST", "/api/projects/{id}/security-reviews"],
+  ["GET", "/api/projects/{id}/security-reviews/{report_id}"],
+  ["DELETE", "/api/projects/{id}/security-reviews/{report_id}"],
+  ["PATCH", "/api/projects/{id}/security-reviews/{report_id}/findings/{finding_id}"],
 ];
 
 /**

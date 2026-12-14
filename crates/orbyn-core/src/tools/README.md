@@ -12,7 +12,9 @@ What a running agent can call: Orbyn's per-run MCP server, its tools and the ski
 | `skills` | Skills read in place from the workspace library |
 | `local_skills` | The device-local skills area an approved Crew proposal writes into: one folder per skill slug, a `SKILL.md` with front matter and its own revision, written atomically, delivered through the MCP skills tools only |
 | `claude_skills` | Claude Code's own skills, where its CLI reads them |
+| `inspect_artifact` | Bounded, read-only local artifact metadata inspection for one person-selected regular file (format, architectures, unverified signing header presence) |
 | `pi_skills` | Pi's own skills (`$PI_CODING_AGENT_DIR/skills`, `~/.agents/skills`, trusted checkout `.pi/skills` / `.agents/skills`) discovered for the composer |
+| `security_review` | Explicit, person-only private security review over selected redacted changed files, stored in owner-only local tables separate from shared Activity, Memory, threads, runs and search |
 | `workflow_scripts` | The script a Claude Code workflow runs, for display |
 
 The old paths `tools::mcp_tools` and `tools::mcp_apps` still resolve as aliases in `mod.rs`. Tests of the tools sit in `mcp/tools/tests.rs`.

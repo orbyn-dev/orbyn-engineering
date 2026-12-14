@@ -5071,6 +5071,8 @@ every method, path and which routes need a credential.
 | `GET /api/crew/oracle`, `/report`, `/tasks/:id`, `POST /api/crew/oracle/{settings,tasks/:id/run}` | Opt-in Crew Oracle settings & runs (`#3013`, migration 115; reads `Local`, writes `Person`) |
 | `GET /api/crew/flow/tasks/:id/lanes[/:lane_id]`, `POST /api/crew/flow/tasks/:id/lanes[/cancel]`, `POST /api/crew/review/:task_id/remove-lane` | Crew reviewer lane reads (`Local`) and writes (`Person`, `#3000`, migration 114; see [crew.md](crew.md)) |
 | `GET /api/crew/flow/messages`, `POST /api/crew/flow/messages/send` | Crew Swim Lanes messaging (`#3016`; `Local` read, `Person` write) |
+| `POST /api/tools/inspect-artifact` | `Person` (desktop-only). Local, zero-retention artifact metadata inspection for Mach-O, ELF, PE, and ZIP packages; reads headers/metadata in memory on this device only and never executes, uploads, or persists file contents or full paths. |
+| `POST /api/projects/:id/security-reviews/preview`, `GET, POST /api/projects/:id/security-reviews`, `GET, DELETE /api/projects/:id/security-reviews/:report_id`, `PATCH /api/projects/:id/security-reviews/:report_id/findings/:finding_id` | `Person` (migration 127, `private_security_reviews.sql`). Owner-only local private security reviews for trusted projects: exact redacted scope preview with explicit confirmation and idempotency key, isolated per-owner report storage, finding disposition updates, and hard deletion. |
 | `POST /auth/session` | Exchange a remote access key for a cookie (`204`) |
 | `POST /agui/threads/:id` | External AG-UI endpoint (`RunAgentInput` in, SSE out) |
 | `POST /mcp/:thread_token` | Per-run MCP server |
