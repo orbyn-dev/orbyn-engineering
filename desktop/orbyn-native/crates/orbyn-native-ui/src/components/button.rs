@@ -27,14 +27,16 @@ pub enum ButtonSize {
     Sm,
     #[default]
     Md,
+    Lg,
 }
 
 impl ButtonSize {
-    /// Logical height in pixels (`Sm = 26px`, `Md = 32px`).
+    /// Logical height in pixels (`Sm = 26px`, `Md = 32px`, `Lg = 38px`).
     pub const fn height_px(self) -> f32 {
         match self {
             Self::Sm => 26.0,
             Self::Md => 32.0,
+            Self::Lg => 38.0,
         }
     }
 
@@ -42,7 +44,8 @@ impl ButtonSize {
     pub const fn padding_x_px(self) -> f32 {
         match self {
             Self::Sm => 10.0,
-            Self::Md => 12.0,
+            Self::Md => 14.0,
+            Self::Lg => 18.0,
         }
     }
 
@@ -51,6 +54,7 @@ impl ButtonSize {
         match self {
             Self::Sm => 12.0,
             Self::Md => 13.0,
+            Self::Lg => 14.0,
         }
     }
 }
@@ -65,9 +69,17 @@ pub struct ButtonPalette {
     pub border: RgbaColor,
 }
 
+const fn hairline_border(mode: ThemeMode) -> RgbaColor {
+    match mode {
+        ThemeMode::Light => RgbaColor::from_hex_alpha(0x00_00_00, 0.08),
+        ThemeMode::Dark | ThemeMode::Dim => RgbaColor::from_hex_alpha(0xff_ff_ff, 0.10),
+    }
+}
+
 impl ButtonVariant {
     /// Resolves semantic colors for `self` against the active theme palette and mode.
     pub fn palette_for_mode(self, mode: ThemeMode, colors: &ThemeColors) -> ButtonPalette {
+        let hairline = hairline_border(mode);
         match self {
             Self::Primary => ButtonPalette {
                 bg: colors.accent,
@@ -82,19 +94,31 @@ impl ButtonVariant {
                 fg: colors.on_accent,
                 border: colors.accent,
             },
-            Self::Secondary => ButtonPalette {
-                bg: colors.elevated,
-                hover_bg: colors.hover,
-                active_bg: colors.active,
-                fg: colors.ink,
-                border: colors.border_strong,
-            },
+            Self::Secondary => {
+                let (bg, hover_bg, active_bg) = match mode {
+                    ThemeMode::Light => (
+                        RgbaColor::from_hex(0xff_ff_ff),
+                        RgbaColor::from_hex_alpha(0x00_00_00, 0.04),
+                        RgbaColor::from_hex_alpha(0x00_00_00, 0.07),
+                    ),
+                    ThemeMode::Dark | ThemeMode::Dim => {
+                        (colors.elevated, colors.hover, colors.active)
+                    }
+                };
+                ButtonPalette {
+                    bg,
+                    hover_bg,
+                    active_bg,
+                    fg: colors.ink,
+                    border: hairline,
+                }
+            }
             Self::Ghost => ButtonPalette {
                 bg: RgbaColor::from_hex_alpha(0x00_00_00, 0.0),
                 hover_bg: colors.hover,
                 active_bg: colors.active,
                 fg: colors.ink,
-                border: RgbaColor::from_hex_alpha(0x00_00_00, 0.0),
+                border: hairline,
             },
             Self::Danger => {
                 // WCAG AA (>= 4.5:1) against #ffffff across Light, Dark, and Dim.
@@ -127,11 +151,13 @@ impl ButtonVariant {
 
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
-/// Native GPUI button with Light/Dark/Dim token styling, disabled state, and click handler.
+/// Native GPUI button with Light/Dark/Dim hairline pill styling, optional icon, disabled state,
+/// and click handler.
 #[derive(IntoElement)]
 pub struct OrbynButton {
     id: ElementId,
     label: SharedString,
+    icon: Option<SharedString>,
     variant: ButtonVariant,
     size: ButtonSize,
     disabled: bool,
@@ -145,12 +171,19 @@ impl OrbynButton {
         Self {
             id: id.into(),
             label: label.into(),
+            icon: None,
             variant: ButtonVariant::Secondary,
             size: ButtonSize::Md,
             disabled: false,
             full_width: false,
             on_click: None,
         }
+    }
+
+    /// Prepends an optional leading icon glyph before the button label.
+    pub fn icon(mut self, icon: impl Into<SharedString>) -> Self {
+        self.icon = Some(icon.into());
+        self
     }
 
     /// Sets the visual emphasis variant.
@@ -193,10 +226,6 @@ impl RenderOnce for OrbynButton {
         let palette = self
             .variant
             .palette_for_mode(theme.mode, &theme.tokens.colors);
-        let radius = match self.size {
-            ButtonSize::Sm => theme.tokens.radii.sm,
-            ButtonSize::Md => theme.tokens.radii.md,
-        };
 
         let bg: Hsla = to_gpui_hsla(palette.bg);
         let hover_bg: Hsla = to_gpui_hsla(palette.hover_bg);
@@ -208,18 +237,24 @@ impl RenderOnce for OrbynButton {
             .id(self.id)
             .h(px(self.size.height_px()))
             .px(px(self.size.padding_x_px()))
-            .rounded(px(radius))
+            .rounded_full()
             .bg(bg)
             .border_1()
             .border_color(border)
             .flex()
             .items_center()
             .justify_center()
+            .gap(px(6.0))
             .whitespace_nowrap()
             .text_size(px(self.size.font_size_px()))
             .font_weight(FontWeight::MEDIUM)
-            .text_color(fg)
-            .child(self.label);
+            .text_color(fg);
+
+        if let Some(icon) = self.icon {
+            el = el.child(div().text_size(px(self.size.font_size_px())).child(icon));
+        }
+
+        el = el.child(self.label);
 
         if self.full_width {
             el = el.w_full();
@@ -250,7 +285,9 @@ mod tests {
     fn button_sizes_match_spec_heights() {
         assert_eq!(ButtonSize::Sm.height_px(), 26.0);
         assert_eq!(ButtonSize::Md.height_px(), 32.0);
+        assert_eq!(ButtonSize::Lg.height_px(), 38.0);
         assert!(ButtonSize::Sm.font_size_px() < ButtonSize::Md.font_size_px());
+        assert!(ButtonSize::Md.font_size_px() < ButtonSize::Lg.font_size_px());
     }
 
     #[test]
@@ -275,6 +312,19 @@ mod tests {
     }
 
     #[test]
+    fn secondary_and_ghost_use_hairline_borders_and_pure_white_light_fill() {
+        let light_colors = ThemeColors::for_mode(ThemeMode::Light);
+        let light_sec = ButtonVariant::Secondary.palette_for_mode(ThemeMode::Light, &light_colors);
+        assert_eq!(light_sec.bg, RgbaColor::from_hex(0xff_ff_ff));
+        assert!((light_sec.border.a - 0.08).abs() < 1e-6);
+
+        let dark_colors = ThemeColors::for_mode(ThemeMode::Dark);
+        let dark_ghost = ButtonVariant::Ghost.palette_for_mode(ThemeMode::Dark, &dark_colors);
+        assert_eq!(dark_ghost.bg.a, 0.0);
+        assert!((dark_ghost.border.a - 0.10).abs() < 1e-6);
+    }
+
+    #[test]
     fn danger_button_meets_wcag_aa_contrast_across_all_modes() {
         for mode in ThemeMode::ALL {
             let colors = ThemeColors::for_mode(mode);
@@ -291,5 +341,7 @@ mod tests {
     fn default_variant_is_secondary_and_size_is_md() {
         assert_eq!(ButtonVariant::default(), ButtonVariant::Secondary);
         assert_eq!(ButtonSize::default(), ButtonSize::Md);
+        let with_icon = OrbynButton::new("btn-icon", "Run").icon("▶");
+        assert_eq!(with_icon.icon.as_deref(), Some("▶"));
     }
 }

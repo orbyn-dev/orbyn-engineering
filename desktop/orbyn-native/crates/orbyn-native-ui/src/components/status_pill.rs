@@ -45,6 +45,8 @@ impl StatusTone {
     }
 
     /// Resolves `(indicator_color, bg_tint, text_color, border_color)` for the active theme.
+    ///
+    /// Status pills are borderless; the fourth tuple slot is transparent for backwards compatibility.
     pub fn colors(self, colors: &ThemeColors) -> (RgbaColor, RgbaColor, RgbaColor, RgbaColor) {
         let accent = match self {
             Self::Working => colors.bot.build,
@@ -55,13 +57,14 @@ impl StatusTone {
             Self::Idle => colors.ink_muted,
         };
         let bg = match self {
-            Self::Idle => colors.hover,
-            _ => RgbaColor { a: 0.14, ..accent },
+            Self::Idle => RgbaColor {
+                a: 0.06,
+                ..colors.ink_muted
+            },
+            Self::Failed => RgbaColor { a: 0.09, ..accent },
+            _ => RgbaColor { a: 0.10, ..accent },
         };
-        let border = match self {
-            Self::Idle => colors.border,
-            _ => RgbaColor { a: 0.28, ..accent },
-        };
+        let border = RgbaColor::from_hex_alpha(0x00_00_00, 0.0);
         let text = match self {
             Self::Idle => colors.ink_muted,
             _ => accent,
@@ -69,32 +72,60 @@ impl StatusTone {
         (accent, bg, text, border)
     }
 
-    /// Resolves `(indicator, bg, text, border)` as GPUI [`Hsla`] using [`semantic_tints`].
+    /// Resolves `(indicator, bg, text, border)` as GPUI [`Hsla`] using whisper-light fills.
+    ///
+    /// Status pills are rendered borderless; the fourth tuple slot is transparent for compatibility.
     pub fn hs_colors(self, mode: ThemeMode, colors: &ThemeColors) -> (Hsla, Hsla, Hsla, Hsla) {
         let tints = semantic_tints(mode);
-        match self {
-            Self::Working => (
-                tints.accent,
-                tints.accent_bg,
-                tints.accent,
-                tints.accent_border,
-            ),
-            Self::Done => (tints.green, tints.green_bg, tints.green, tints.green_border),
-            Self::Waiting => (tints.amber, tints.amber_bg, tints.amber, tints.amber_border),
-            Self::Failed => (tints.red, tints.red_bg, tints.red, tints.red_border),
-            Self::Preview => (
-                tints.purple,
-                tints.purple_bg,
-                tints.purple,
-                tints.purple_border,
-            ),
-            Self::Idle => (
-                to_gpui_hsla(colors.ink_muted),
-                to_gpui_hsla(colors.hover),
-                to_gpui_hsla(colors.ink_muted),
-                to_gpui_hsla(colors.border),
-            ),
-        }
+        let transparent = to_gpui_hsla(RgbaColor::from_hex_alpha(0x00_00_00, 0.0));
+        let bg = match (self, mode) {
+            (Self::Working, ThemeMode::Light) => {
+                to_gpui_hsla(RgbaColor::from_hex_alpha(0x25_63_eb, 0.10))
+            }
+            (Self::Working, ThemeMode::Dark | ThemeMode::Dim) => {
+                to_gpui_hsla(RgbaColor::from_hex_alpha(0x3b_82_f6, 0.14))
+            }
+            (Self::Done, ThemeMode::Light) => {
+                to_gpui_hsla(RgbaColor::from_hex_alpha(0x16_a3_4a, 0.10))
+            }
+            (Self::Done, ThemeMode::Dark | ThemeMode::Dim) => {
+                to_gpui_hsla(RgbaColor::from_hex_alpha(0x22_c5_5e, 0.14))
+            }
+            (Self::Waiting, ThemeMode::Light) => {
+                to_gpui_hsla(RgbaColor::from_hex_alpha(0xd9_77_06, 0.10))
+            }
+            (Self::Waiting, ThemeMode::Dark | ThemeMode::Dim) => {
+                to_gpui_hsla(RgbaColor::from_hex_alpha(0xf5_9e_0b, 0.13))
+            }
+            (Self::Failed, ThemeMode::Light) => {
+                to_gpui_hsla(RgbaColor::from_hex_alpha(0xdc_26_26, 0.09))
+            }
+            (Self::Failed, ThemeMode::Dark | ThemeMode::Dim) => {
+                to_gpui_hsla(RgbaColor::from_hex_alpha(0xef_44_44, 0.13))
+            }
+            (Self::Preview, ThemeMode::Light) => {
+                to_gpui_hsla(RgbaColor::from_hex_alpha(0x7c_3a_ed, 0.10))
+            }
+            (Self::Preview, ThemeMode::Dark | ThemeMode::Dim) => {
+                to_gpui_hsla(RgbaColor::from_hex_alpha(0xa8_55_f7, 0.15))
+            }
+            (Self::Idle, ThemeMode::Light) => {
+                to_gpui_hsla(RgbaColor::from_hex_alpha(0x00_00_00, 0.05))
+            }
+            (Self::Idle, ThemeMode::Dark | ThemeMode::Dim) => {
+                to_gpui_hsla(RgbaColor::from_hex_alpha(0xff_ff_ff, 0.07))
+            }
+        };
+
+        let fg = match self {
+            Self::Working => tints.accent,
+            Self::Done => tints.green,
+            Self::Waiting => tints.amber,
+            Self::Failed => tints.red,
+            Self::Preview => tints.purple,
+            Self::Idle => to_gpui_hsla(colors.ink_muted),
+        };
+        (fg, bg, fg, transparent)
     }
 }
 
@@ -128,7 +159,7 @@ impl StatusPill {
 impl RenderOnce for StatusPill {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = read_theme_or_default(cx);
-        let (dot_color, bg_color, text_color, border_color) =
+        let (dot_color, bg_color, text_color, _border) =
             self.tone.hs_colors(theme.mode, &theme.tokens.colors);
         let label = self
             .label
@@ -137,13 +168,13 @@ impl RenderOnce for StatusPill {
         let indicator = match self.tone {
             StatusTone::Done => div()
                 .text_size(px(10.0))
-                .font_weight(FontWeight::BOLD)
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(dot_color)
                 .child("✓")
                 .into_any_element(),
             _ => div()
-                .size(px(6.0))
-                .rounded(px(999.0))
+                .size(px(5.5))
+                .rounded_full()
                 .bg(dot_color)
                 .into_any_element(),
         };
@@ -151,10 +182,8 @@ impl RenderOnce for StatusPill {
         div()
             .h(px(20.0))
             .px(px(8.0))
-            .rounded(px(999.0))
+            .rounded_full()
             .bg(bg_color)
-            .border_1()
-            .border_color(border_color)
             .flex()
             .items_center()
             .gap(px(5.0))
@@ -193,6 +222,11 @@ mod tests {
                 assert!(bg.is_valid());
                 assert!(fg.is_valid());
                 assert!(border.is_valid());
+                assert_eq!(border.a, 0.0, "status pills must remain borderless");
+
+                let (_h_dot, h_bg, _h_fg, h_border) = tone.hs_colors(mode, &colors);
+                assert!(h_bg.a > 0.0 && h_bg.a <= 0.16);
+                assert_eq!(h_border.a, 0.0);
             }
         }
     }

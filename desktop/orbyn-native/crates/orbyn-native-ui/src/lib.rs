@@ -11,12 +11,13 @@ pub mod theme_context;
 
 pub use bot_face::{BotExpression, BotFace, BotRole, BotRolePalette};
 pub use components::{
-    ButtonPalette, ButtonSize, ButtonVariant, CommandItem, CommandPalette, DisclosureRow,
-    KEYBOARD_LARGE_STEP_PX, KEYBOARD_STEP_PX, MeterTone, NativeSelect, OrbynButton, PaneSplitter,
-    ProviderBadge, ProviderKind, ProviderLogo, SegmentOption, SegmentedControl, SelectOption,
-    SplitAxis, SplitterState, StatusPill, StatusTone, Toast, ToastStack, ToastTone, UsageMeter,
-    clamp_percent, fuzzy_filter_commands, resolve_selected_label, resolved_chevron_angle_rad,
-    selected_option_index, tone_for_percent,
+    ButtonPalette, ButtonSize, ButtonVariant, CommandItem, CommandPalette, ContextMenu,
+    ContextMenuItem, ContextMenuSection, DisclosureRow, KEYBOARD_LARGE_STEP_PX, KEYBOARD_STEP_PX,
+    MeterTone, NativeSelect, OrbynButton, PaneSplitter, ProviderBadge, ProviderKind, ProviderLogo,
+    SegmentOption, SegmentedControl, SelectOption, SplitAxis, SplitterState, StatusPill,
+    StatusTone, TextInput, TextInputBuffer, TextInputEvent, TextInputState, Toast, ToastStack,
+    ToastTone, ToggleSwitch, UsageMeter, clamp_percent, fuzzy_filter_commands,
+    resolve_selected_label, resolved_chevron_angle_rad, selected_option_index, tone_for_percent,
 };
 pub use motion::{
     BotFaceFrame, ReduceMotionFade, SpringDynamics, SpringPreset, SpringTrack,
