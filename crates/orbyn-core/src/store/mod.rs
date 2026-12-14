@@ -1,5 +1,4 @@
 //! Durable state: transactional local SQLite operations; followers wake only after commit.
-
 mod account_sync;
 mod agent_projects;
 mod approvals;
@@ -85,6 +84,7 @@ pub(crate) use crew_merge_corrections::ForgeCorrection;
 #[cfg(test)]
 mod code_run_waits_tests;
 pub(crate) mod code_runs;
+pub(crate) mod crew_maintenance;
 mod crew_manual_checks;
 #[cfg(test)]
 mod crew_manual_checks_tests;
@@ -113,6 +113,7 @@ mod crew_review_controls;
 #[cfg(test)]
 mod crew_review_migration_tests;
 mod crew_review_publications;
+pub(crate) mod crew_routines;
 mod crew_run_signatures;
 mod crew_runs;
 mod crew_schema;
@@ -142,8 +143,7 @@ pub use issue_watches::{IssueWatchRow, IssueWatchUpdate};
 pub use issues::TrackerConnection;
 pub(crate) use issues::{tracker_of, tracker_text as tracker_name};
 mod migrations;
-/// The ordered schema list, so an edge test can build a database at a chosen older version from
-/// the same list a start applies. Test support only: nothing in a normal build reads it.
+/// Ordered schema list for test-support database construction at older versions.
 #[cfg(any(test, feature = "test-support"))]
 pub use migrations::MIGRATIONS;
 mod native_sessions;

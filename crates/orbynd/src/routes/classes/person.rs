@@ -463,6 +463,26 @@ pub const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/projects/{id}/routines",
+        "Crew Routines: person key, local only, Preview, create a cycle-checked conditional routine chain in a trusted project",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/routines/{routine_id}",
+        "Crew Routines: person key, local only, Preview, delete a conditional routine chain in a trusted project",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/maintenance/features",
+        "Crew Maintenance: person key, local only, Preview, register or update a tracked feature health record in a trusted project",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/maintenance/features/{feature_id}/watcher",
+        "Crew Maintenance: person key, local only, Preview, enable or disable a feature watcher while preserving verification evidence",
+    ),
+    (
+        "POST",
         "/api/crew/projects/{id}/continuity/policy",
         "Crew Continuity: person key, local only, Preview, configure strict or explicitly authorized fallback targets for a bot in a trusted project",
     ),

@@ -136,6 +136,7 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (127, include_str!("sql/private_security_reviews.sql")),
     (128, include_str!("crew_continuity.sql")),
     (129, include_str!("sql/crew_always_on_and_grants.sql")),
+    (130, include_str!("sql/crew_routines_and_maintenance.sql")),
 ];
 // What each install, update and removal of an engine did: when, whether it worked, why not, the
 // command shown to a person and the installer's last lines (already redacted). Bounded per engine
@@ -157,7 +158,6 @@ CREATE TABLE engine_installs (
 );
 CREATE INDEX engine_installs_by_engine ON engine_installs (engine, finished_at DESC);
 "#;
-
 // The account's settings sync, per zone: the cursor and the capture switch, the local copy
 // of the zone's record with each field's stamp (and whether this device applied it: only a field
 // that came from the account is ever applied, and once), the outbox of fields not yet uploaded (one row

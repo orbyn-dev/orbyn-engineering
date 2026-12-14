@@ -110,6 +110,13 @@ pub const ENFORCED: &[(&str, &str)] = &[
         "POST",
         "/api/crew/projects/{id}/always-on/observations/{obs_id}/dismiss",
     ),
+    ("POST", "/api/crew/projects/{id}/routines"),
+    ("DELETE", "/api/crew/projects/{id}/routines/{routine_id}"),
+    ("POST", "/api/crew/projects/{id}/maintenance/features"),
+    (
+        "POST",
+        "/api/crew/projects/{id}/maintenance/features/{feature_id}/watcher",
+    ),
     ("POST", "/api/crew/projects/{id}/continuity/policy"),
     (
         "POST",

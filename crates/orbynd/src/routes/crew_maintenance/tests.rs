@@ -1,0 +1,149 @@
+//! HTTP transport tests for Autonomous Engineering Maintenance (`/api/crew/projects/{id}/maintenance`).
+
+use std::sync::Arc;
+
+use orbyn_core::crew::fixtures;
+use orbyn_core::{Core, CoreConfig};
+use serde_json::{Value, json};
+
+use crate::http::AppState;
+use crate::http::access::Access;
+use crate::routes::fixture::{Server, TempDir};
+use crate::routes::router;
+
+struct Served {
+    port: u16,
+    core: Arc<Core>,
+    dir: std::path::PathBuf,
+    _served: Server,
+}
+
+async fn serve() -> Served {
+    let folder = TempDir::new("orbynd-crew-maintenance");
+    let dir = folder.path().to_owned();
+    let mut config = CoreConfig::new(dir.clone(), "http://127.0.0.1:1".into());
+    config.crew_preview = true;
+    config.crew_confine_workers = false;
+    let core = Arc::new(Core::open(config).unwrap());
+    let app = router(AppState {
+        core: core.clone(),
+        access: Arc::new(Access::new("token", vec![], None).with_person_key(Some("person-key"))),
+        remote: false,
+        ui_dir: None,
+        images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
+    });
+    let served = Server::start(app, folder);
+    let port = served.port();
+    Served {
+        port,
+        core,
+        dir,
+        _served: served,
+    }
+}
+
+impl Served {
+    async fn call(
+        &self,
+        method: &str,
+        path: &str,
+        person: bool,
+        body: Option<Value>,
+    ) -> (u16, Value) {
+        let url = format!("http://127.0.0.1:{}{path}", self.port);
+        let mut req = reqwest::Client::new()
+            .request(method.parse().unwrap(), url)
+            .bearer_auth("token");
+        if person {
+            req = req.header("x-orbyn-person", "person-key");
+        }
+        if let Some(payload) = body {
+            req = req.json(&payload);
+        }
+        let resp = req.send().await.unwrap();
+        let status = resp.status().as_u16();
+        let text = resp.text().await.unwrap();
+        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
+    }
+}
+
+#[tokio::test]
+async fn maintenance_http_trust_person_gate_and_watcher_toggle() {
+    let served = serve().await;
+    let project = fixtures::project(
+        &served.core,
+        &served.dir.to_string_lossy(),
+        "MaintHttp",
+        false,
+    );
+    let base = format!("/api/crew/projects/{}/maintenance", project.id);
+    let features_url = format!("{base}/features");
+
+    // Untrusted project refused even with person key.
+    assert_eq!(served.call("GET", &base, true, None).await.0, 403);
+
+    served
+        .core
+        .store
+        .trust_project(&project.id, "test")
+        .unwrap();
+
+    // Local GET succeeds once trusted.
+    let (status, empty) = served.call("GET", &base, false, None).await;
+    assert_eq!(status, 200, "{empty}");
+    assert_eq!(empty["features"], json!([]));
+
+    let payload = json!({
+        "featureKey": "checkout",
+        "title": "Checkout Flow",
+        "boundPaths": ["src/checkout"],
+        "verifiedRevision": "rev-1",
+        "evidenceUri": "artifact://checkout-v1"
+    });
+
+    // Non-person register refused (403).
+    assert_eq!(
+        served
+            .call("POST", &features_url, false, Some(payload.clone()))
+            .await
+            .0,
+        403
+    );
+
+    // Person register succeeds.
+    let (status, created) = served
+        .call("POST", &features_url, true, Some(payload))
+        .await;
+    assert_eq!(status, 201, "{created}");
+    assert_eq!(created["healthState"], json!("verified"));
+    let feature_id = created["id"].as_str().unwrap().to_owned();
+
+    let watcher_url = format!("{features_url}/{feature_id}/watcher");
+    // Non-person watcher toggle refused.
+    assert_eq!(
+        served
+            .call(
+                "POST",
+                &watcher_url,
+                false,
+                Some(json!({ "enabled": false }))
+            )
+            .await
+            .0,
+        403
+    );
+
+    // Person watcher disable succeeds and preserves evidenceUri + verifiedRevision.
+    let (status, toggled) = served
+        .call(
+            "POST",
+            &watcher_url,
+            true,
+            Some(json!({ "enabled": false })),
+        )
+        .await;
+    assert_eq!(status, 200, "{toggled}");
+    assert_eq!(toggled["watcherEnabled"], json!(false));
+    assert_eq!(toggled["verifiedRevision"], json!("rev-1"));
+    assert_eq!(toggled["evidenceUri"], json!("artifact://checkout-v1"));
+}

@@ -528,6 +528,26 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/projects/{id}/routines",
+        "core create_crew_routine_chain: Preview, person transport, trusted project, static DAG cycle rejection, quiet hours validation, fail-closed approval, audited before mutation; local only",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/routines/{routine_id}",
+        "core delete_crew_routine_chain: Preview, person transport, trusted project, audited before deletion; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/maintenance/features",
+        "core register_feature_health: Preview, person transport, trusted project, secret-screened, audited before mutation; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/maintenance/features/{feature_id}/watcher",
+        "core set_feature_watcher_enabled: Preview, person transport, trusted project, toggles watcher while preserving all evidence, audited before mutation; local only",
+    ),
+    (
+        "POST",
         "/api/crew/threads/{id}/stop-all",
         "core crew_stop_all_thread_bots: Preview, person transport, cancels all active bot runs on the thread, clears queued bot tasks and wakes, and resets ThreadChannelService::stop_all; local only",
     ),

@@ -18,6 +18,7 @@ mod crew_always_on;
 mod crew_areas;
 mod crew_backtest;
 mod crew_board;
+mod crew_briefing;
 mod crew_capacity;
 mod crew_channel;
 mod crew_continuity;
@@ -29,6 +30,7 @@ mod crew_futures;
 #[cfg(test)]
 mod crew_guards;
 mod crew_lessons;
+mod crew_maintenance;
 mod crew_map;
 mod crew_oracle;
 mod crew_skill_proposals;
