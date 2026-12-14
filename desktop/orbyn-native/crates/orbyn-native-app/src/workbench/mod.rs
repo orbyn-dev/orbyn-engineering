@@ -27,9 +27,11 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, px,
 };
 pub use orbyn_native_theme::ThemeMode;
-use orbyn_native_theme::ThemeTokens;
+use orbyn_native_theme::{RgbaColor, ThemeTokens};
 use orbyn_native_ui::{OrbynThemeContext, to_gpui_hsla};
 use tokio::sync::mpsc;
+
+use crate::assets::icon_path;
 
 use code_syntax::{JumpTarget, parse_jump_target};
 #[cfg(test)]
@@ -94,25 +96,11 @@ impl WorkbenchState {
 
     /// Opens `path` with `source` in the code viewer, syncs explorer/diff selection, and switches to Code mode.
     pub fn open_file(&mut self, path: &str, source: &str) {
-        let (resolved, cache) = if source.is_empty() {
-            resolve_source_or_placeholder(&self.file_sources, path)
-        } else {
-            (source.to_owned(), true)
-        };
-        if cache && !resolved.is_empty() {
-            self.file_sources.insert(path.to_owned(), resolved.clone());
-        }
+        let resolved = resolve_if_needed(&mut self.file_sources, path, source);
         self.explorer.selected_path = Some(path.to_owned());
         self.active_file_path = Some(path.to_owned());
         self.code_viewer.open_source(path, &resolved);
-        let pos = self
-            .diff_viewer
-            .files
-            .iter()
-            .position(|f| f.display_path() == path);
-        if let Some(i) = pos {
-            self.diff_viewer.set_active_file(i);
-        }
+        sync_diff_active_file(&mut self.diff_viewer, path);
         self.pane_mode = WorkbenchPaneMode::Code;
         self.event_log.push(format!("open_file:{path}"));
     }
@@ -165,51 +153,33 @@ pub struct WorkbenchView {
     pub diff_viewer: Entity<DiffViewerView>,
     pub code_viewer: Entity<CodeViewerView>,
     pub terminal: Entity<TerminalDockView>,
+    mono_font_family: SharedString,
 }
 
 impl WorkbenchView {
     /// Builds child GPUI view entities from `state` and wires child action callbacks.
     pub fn new(mut state: WorkbenchState, cx: &mut Context<Self>) -> Self {
         let (tx, mut rx) = mpsc::unbounded_channel::<WorkbenchAction>();
-        let prev_open = state.explorer.on_open_file.take();
-        state.explorer.on_open_file = Some(wrap_str_cb(prev_open, tx.clone(), |s| {
-            WorkbenchAction::OpenFile(s.to_owned())
-        }));
-        let prev_editor = state.diff_viewer.on_open_in_editor.take();
-        let tx_editor = tx.clone();
-        state.diff_viewer.on_open_in_editor = Some(Arc::new(move |path, line| {
-            if let Some(cb) = &prev_editor {
-                cb(path, line);
-            }
-            let _ = tx_editor.send(WorkbenchAction::OpenInEditor(path.to_owned(), line));
-        }));
-        let prev_stage = state.diff_viewer.on_stage_hunk.take();
-        let tx_stage = tx.clone();
-        state.diff_viewer.on_stage_hunk = Some(Arc::new(move |path, id, staged| {
-            if let Some(cb) = &prev_stage {
-                cb(path, id, staged);
-            }
-            let _ = tx_stage.send(WorkbenchAction::StageHunk(path.to_owned(), id, staged));
-        }));
-        let prev_sel = state.terminal.on_add_selection.take();
-        state.terminal.on_add_selection = Some(wrap_str_cb(prev_sel, tx, |s| {
-            WorkbenchAction::AddSelection(s.to_owned())
-        }));
+        wire_callbacks(&mut state, tx);
         if state.terminal.adapter.is_none() {
             state.terminal.attach_default_pty();
         }
         cx.spawn(async move |this, cx| {
             while let Some(action) = rx.recv().await {
-                let ok = this.update(cx, |view, cx| {
-                    view.apply_action(action, cx);
-                    cx.notify();
-                });
-                if ok.is_err() {
+                if this
+                    .update(cx, |v, cx| {
+                        v.apply_action(action, cx);
+                        cx.notify();
+                    })
+                    .is_err()
+                {
                     break;
                 }
             }
         })
         .detach();
+        let mono_font_family =
+            crate::shell::resolve_mono_font_family(&cx.text_system().all_font_names());
         Self {
             pane_mode: state.pane_mode,
             active_file_path: state.active_file_path,
@@ -217,9 +187,11 @@ impl WorkbenchView {
             composer_draft_selections: state.composer_draft_selections,
             event_log: state.event_log,
             explorer: cx.new(|cx| ExplorerView::new(state.explorer, cx)),
-            diff_viewer: cx.new(|_| DiffViewerView::new(state.diff_viewer)),
-            code_viewer: cx.new(|_| CodeViewerView::new(state.code_viewer)),
+            diff_viewer: cx.new(|_| DiffViewerView::new(state.diff_viewer).with_show_path(false)),
+            code_viewer: cx
+                .new(|_| CodeViewerView::new(state.code_viewer).with_embedded_header(false)),
             terminal: cx.new(|cx| TerminalDockView::new(state.terminal, cx)),
+            mono_font_family,
         }
     }
 
@@ -230,21 +202,19 @@ impl WorkbenchView {
 
     fn apply_action(&mut self, action: WorkbenchAction, cx: &mut Context<Self>) {
         match action {
-            WorkbenchAction::OpenFile(path) => {
-                let (source, cache) = resolve_source_or_placeholder(&self.file_sources, &path);
-                self.open_file_resolved(&path, &source, cache, cx);
-            }
+            WorkbenchAction::OpenFile(path) => self.open_file(&path, "", cx),
             WorkbenchAction::OpenInEditor(path, line) => {
-                let (source, cache) = resolve_source_or_placeholder(&self.file_sources, &path);
-                self.open_file_resolved(&path, &source, cache, cx);
-                if let Some(ln) = line.filter(|&n| n > 0 && (n as usize) <= source.lines().count())
-                {
-                    let target = JumpTarget {
-                        path,
-                        line: ln,
-                        column: None,
-                    };
-                    self.jump_in_code_viewer(target, cx);
+                self.open_file(&path, "", cx);
+                let count = self.code_viewer.read(cx).state.lines.len();
+                if let Some(ln) = line.filter(|&n| n > 0 && (n as usize) <= count) {
+                    self.jump_in_code_viewer(
+                        JumpTarget {
+                            path,
+                            line: ln,
+                            column: None,
+                        },
+                        cx,
+                    );
                 }
             }
             WorkbenchAction::StageHunk(path, id, staged) => {
@@ -279,42 +249,19 @@ impl WorkbenchView {
 
     /// Opens `path` with `source` in the child code viewer and syncs explorer/diff entities.
     pub fn open_file(&mut self, path: &str, source: &str, cx: &mut Context<Self>) {
-        let (resolved, cache) = if source.is_empty() {
-            resolve_source_or_placeholder(&self.file_sources, path)
-        } else {
-            (source.to_owned(), true)
-        };
-        self.open_file_resolved(path, &resolved, cache, cx);
-    }
-
-    fn open_file_resolved(
-        &mut self,
-        path: &str,
-        source: &str,
-        cache: bool,
-        cx: &mut Context<Self>,
-    ) {
-        if cache && !source.is_empty() {
-            self.file_sources.insert(path.to_owned(), source.to_owned());
-        }
+        let resolved = resolve_if_needed(&mut self.file_sources, path, source);
         self.active_file_path = Some(path.to_owned());
         self.pane_mode = WorkbenchPaneMode::Code;
-        self.explorer.update(cx, |view, cx| {
-            view.state_mut().selected_path = Some(path.to_owned());
+        self.explorer.update(cx, |v, cx| {
+            v.state_mut().selected_path = Some(path.to_owned());
             cx.notify();
         });
-        self.code_viewer.update(cx, |view, cx| {
-            view.state.open_source(path, source);
+        self.code_viewer.update(cx, |v, cx| {
+            v.state.open_source(path, &resolved);
             cx.notify();
         });
-        self.diff_viewer.update(cx, |view, cx| {
-            let pos = view
-                .state
-                .files
-                .iter()
-                .position(|f| f.display_path() == path);
-            if let Some(i) = pos {
-                view.state.set_active_file(i);
+        self.diff_viewer.update(cx, |v, cx| {
+            if sync_diff_active_file(&mut v.state, path) {
                 cx.notify();
             }
         });
@@ -349,23 +296,16 @@ impl WorkbenchView {
         }
     }
 
-    fn render_mode_strip(
-        &self,
-        tokens: &ThemeTokens,
-        term_on: bool,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let c = tokens.colors;
+    fn render_mode_strip(&self, t: &ThemeTokens, term_on: bool, cx: &mut Context<Self>) -> Div {
+        let c = t.colors;
         let label = self
             .active_file_path
             .clone()
             .unwrap_or_else(|| "Workbench".into());
         let mut switch = div()
             .p(px(2.0))
-            .rounded(px(tokens.radii.sm))
-            .bg(to_gpui_hsla(c.elevated))
-            .border_1()
-            .border_color(to_gpui_hsla(c.border_strong))
+            .rounded(px(t.radii.pill))
+            .bg(to_gpui_hsla(c.hover))
             .flex()
             .items_center()
             .gap(px(2.0));
@@ -374,7 +314,7 @@ impl WorkbenchView {
             ("workbench-mode-code", "Code", WorkbenchPaneMode::Code),
         ] {
             switch = switch.child(
-                mode_chip(id, text, self.pane_mode == mode, tokens).on_click(cx.listener(
+                mode_chip(id, text, None, self.pane_mode == mode, t).on_click(cx.listener(
                     move |v, _, _, cx| {
                         v.set_pane_mode(mode);
                         cx.notify();
@@ -382,33 +322,40 @@ impl WorkbenchView {
                 )),
             );
         }
-        let term_btn = mode_chip("workbench-toggle-terminal", "Terminal", term_on, tokens)
-            .on_click(cx.listener(|v, _, _, cx| {
-                v.terminal.update(cx, |t, cx| {
-                    t.state.visible = !t.state.visible;
-                    cx.notify();
-                });
+        let term_btn = mode_chip(
+            "workbench-toggle-terminal",
+            "Terminal",
+            Some("terminal"),
+            term_on,
+            t,
+        )
+        .px(px(10.0))
+        .py(px(4.0))
+        .bg(to_gpui_hsla(if term_on { c.active } else { c.hover }))
+        .on_click(cx.listener(|v, _, _, cx| {
+            v.terminal.update(cx, |t, cx| {
+                t.state.visible = !t.state.visible;
                 cx.notify();
-            }));
+            });
+            cx.notify();
+        }));
         let mut right = div().flex().items_center().gap(px(8.0)).child(switch);
         if !self.composer_draft_selections.is_empty() {
             right = right.child(
                 div()
                     .px(px(8.0))
                     .py(px(2.0))
-                    .rounded(px(tokens.radii.pill))
-                    .bg(to_gpui_hsla(c.elevated))
-                    .border_1()
-                    .border_color(to_gpui_hsla(c.border))
-                    .text_size(px(tokens.typography.micro))
+                    .rounded(px(t.radii.pill))
+                    .bg(to_gpui_hsla(c.hover))
+                    .text_size(px(t.typography.micro))
                     .text_color(to_gpui_hsla(c.ink_muted))
                     .child(format!("{} sel", self.composer_draft_selections.len())),
             );
         }
         div()
-            .h(px(36.0))
+            .h(px(38.0))
             .w_full()
-            .px(px(12.0))
+            .px(px(14.0))
             .bg(to_gpui_hsla(c.surface))
             .border_b_1()
             .border_color(to_gpui_hsla(c.border))
@@ -420,12 +367,14 @@ impl WorkbenchView {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .font_family(tokens.typography.mono_font)
+                    .font_family(self.mono_font_family.clone())
                     .font_features(FontFeatures::disable_ligatures())
-                    .text_size(px(tokens.typography.caption))
+                    .text_size(px(t.typography.caption))
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(to_gpui_hsla(c.ink))
                     .whitespace_nowrap()
                     .overflow_hidden()
+                    .text_ellipsis()
                     .child(label),
             )
             .child(right.child(term_btn))
@@ -468,11 +417,6 @@ impl Render for WorkbenchView {
                 WorkbenchPaneMode::Diff => self.diff_viewer.clone().into_any_element(),
                 WorkbenchPaneMode::Code => self.code_viewer.clone().into_any_element(),
             };
-            let sidebar = div()
-                .w(px(EXPLORER_SIDEBAR_WIDTH_PX))
-                .h_full()
-                .child(self.explorer.clone());
-            let main = div().flex_1().min_w_0().h_full().child(pane);
             root = root.child(
                 div()
                     .flex_1()
@@ -480,12 +424,37 @@ impl Render for WorkbenchView {
                     .w_full()
                     .flex()
                     .flex_row()
-                    .child(sidebar)
-                    .child(main),
+                    .child(
+                        div()
+                            .w(px(EXPLORER_SIDEBAR_WIDTH_PX))
+                            .h_full()
+                            .child(self.explorer.clone()),
+                    )
+                    .child(div().flex_1().min_w_0().h_full().child(pane)),
             );
         }
         root.child(self.terminal.clone())
     }
+}
+
+fn resolve_if_needed(sources: &mut HashMap<String, String>, path: &str, source: &str) -> String {
+    let (resolved, cache) = if source.is_empty() {
+        resolve_source_or_placeholder(sources, path)
+    } else {
+        (source.to_owned(), true)
+    };
+    if cache && !resolved.is_empty() {
+        sources.insert(path.to_owned(), resolved.clone());
+    }
+    resolved
+}
+
+fn sync_diff_active_file(diff: &mut DiffViewerState, path: &str) -> bool {
+    if let Some(i) = diff.files.iter().position(|f| f.display_path() == path) {
+        diff.set_active_file(i);
+        return true;
+    }
+    false
 }
 
 fn parse_valid_jump(spec: &str, source: &str) -> Option<JumpTarget> {
@@ -494,40 +463,80 @@ fn parse_valid_jump(spec: &str, source: &str) -> Option<JumpTarget> {
 
 type StrCallback = Arc<dyn Fn(&str) + Send + Sync>;
 
-fn wrap_str_cb(
-    prev: Option<StrCallback>,
-    tx: mpsc::UnboundedSender<WorkbenchAction>,
-    make: fn(&str) -> WorkbenchAction,
-) -> StrCallback {
-    Arc::new(move |value| {
-        if let Some(cb) = &prev {
-            cb(value);
+fn wire_callbacks(state: &mut WorkbenchState, tx: mpsc::UnboundedSender<WorkbenchAction>) {
+    let wrap = |prev: Option<StrCallback>,
+                tx: mpsc::UnboundedSender<WorkbenchAction>,
+                make: fn(&str) -> WorkbenchAction|
+     -> StrCallback {
+        Arc::new(move |value| {
+            if let Some(cb) = &prev {
+                cb(value);
+            }
+            let _ = tx.send(make(value));
+        })
+    };
+    state.explorer.on_open_file = Some(wrap(state.explorer.on_open_file.take(), tx.clone(), |s| {
+        WorkbenchAction::OpenFile(s.to_owned())
+    }));
+    let (prev_e, tx_e) = (state.diff_viewer.on_open_in_editor.take(), tx.clone());
+    state.diff_viewer.on_open_in_editor = Some(Arc::new(move |p, ln| {
+        if let Some(cb) = &prev_e {
+            cb(p, ln);
         }
-        let _ = tx.send(make(value));
-    })
+        let _ = tx_e.send(WorkbenchAction::OpenInEditor(p.to_owned(), ln));
+    }));
+    let (prev_s, tx_s) = (state.diff_viewer.on_stage_hunk.take(), tx.clone());
+    state.diff_viewer.on_stage_hunk = Some(Arc::new(move |p, id, st| {
+        if let Some(cb) = &prev_s {
+            cb(p, id, st);
+        }
+        let _ = tx_s.send(WorkbenchAction::StageHunk(p.to_owned(), id, st));
+    }));
+    state.terminal.on_add_selection = Some(wrap(state.terminal.on_add_selection.take(), tx, |s| {
+        WorkbenchAction::AddSelection(s.to_owned())
+    }));
 }
 
 fn mode_chip(
     id: &'static str,
     label: &'static str,
+    icon: Option<&'static str>,
     active: bool,
-    tokens: &ThemeTokens,
+    t: &ThemeTokens,
 ) -> Stateful<Div> {
-    let c = tokens.colors;
+    let c = t.colors;
     let (bg, fg, weight) = if active {
-        (c.active, c.ink, FontWeight::MEDIUM)
+        (c.elevated, c.ink, FontWeight::MEDIUM)
     } else {
-        (c.surface, c.ink_muted, FontWeight::NORMAL)
+        (
+            RgbaColor::from_hex_alpha(0, 0.0),
+            c.ink_muted,
+            FontWeight::NORMAL,
+        )
     };
-    div()
+    let hover_bg = if active { bg } else { c.hover };
+    let mut el = div()
         .id(SharedString::from(id))
         .px(px(10.0))
         .py(px(3.0))
-        .rounded(px(tokens.radii.xs))
+        .rounded(px(t.radii.pill))
         .bg(to_gpui_hsla(bg))
-        .text_size(px(tokens.typography.caption))
+        .flex()
+        .items_center()
+        .gap(px(5.0))
+        .text_size(px(t.typography.caption))
         .font_weight(weight)
         .text_color(to_gpui_hsla(fg))
         .cursor_pointer()
-        .child(label)
+        .hover(move |s| s.bg(to_gpui_hsla(hover_bg)).text_color(to_gpui_hsla(c.ink)));
+    if let Some(name) = icon {
+        el = el.child(
+            gpui::svg()
+                .path(icon_path(name))
+                .size(px(13.0))
+                .flex_shrink_0()
+                .text_color(to_gpui_hsla(fg)),
+        );
+    }
+    el.child(label)
 }

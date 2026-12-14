@@ -163,6 +163,7 @@ fn terminal_splitter_defaults_to_240px_and_clamps_drag_and_keyboard_nudges() {
 fn terminal_dock_tabs_modes_selection_callback_and_workbench_state_coordination() {
     let mut dock = TerminalDockState::new(800.0);
     assert_eq!(dock.tabs.len(), 1);
+    assert_eq!(dock.tabs[0].title, "orbyn-engineering");
     assert_eq!(dock.active_tab_id, 1);
 
     let tab2 = dock.new_tab("build");

@@ -2,12 +2,14 @@
 //! GPUI view for the virtualized IDE explorer (`#3391`).
 
 use gpui::{
-    Context, Div, FocusHandle, FontFeatures, FontWeight, InteractiveElement, IntoElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, Render, ScrollEvent, ScrollHandle,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, px,
+    AppContext, Context, Div, Entity, FontFeatures, FontWeight, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, Render, ScrollEvent, ScrollHandle, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, px,
 };
-use orbyn_native_theme::ThemeTokens;
-use orbyn_native_ui::{OrbynThemeContext, to_gpui_hsla};
+use orbyn_native_theme::{RgbaColor, ThemeTokens};
+use orbyn_native_ui::{OrbynThemeContext, TextInput, TextInputEvent, TextInputState, to_gpui_hsla};
+
+use crate::assets::icon_path;
 
 use super::explorer::{ExplorerRow, ExplorerRowKind, ExplorerState, GitStatusBadge};
 
@@ -15,16 +17,31 @@ use super::explorer::{ExplorerRow, ExplorerRowKind, ExplorerState, GitStatusBadg
 pub struct ExplorerView {
     state: ExplorerState,
     scroll_handle: ScrollHandle,
-    filter_focus: FocusHandle,
+    filter_input: Entity<TextInputState>,
+    mono_font_family: SharedString,
 }
 
 impl ExplorerView {
     /// Creates an [`ExplorerView`] wrapping `state`.
     pub fn new(state: ExplorerState, cx: &mut Context<Self>) -> Self {
+        let mono_font_family =
+            crate::shell::resolve_mono_font_family(&cx.text_system().all_font_names());
+        let initial_query = state.filter_query.clone();
+        let filter_input =
+            cx.new(|cx| TextInputState::single_line(cx, "Filter files...").value(initial_query));
+        cx.subscribe(&filter_input, |view, _, ev: &TextInputEvent, cx| {
+            let query = match ev {
+                TextInputEvent::Change(text) | TextInputEvent::Submit(text) => text,
+            };
+            view.state.set_filter(query);
+            cx.notify();
+        })
+        .detach();
         Self {
             state,
             scroll_handle: ScrollHandle::new(),
-            filter_focus: cx.focus_handle(),
+            filter_input,
+            mono_font_family,
         }
     }
 
@@ -99,28 +116,60 @@ impl ExplorerView {
 
         match row.kind {
             ExplorerRowKind::Folder { expanded, .. } => {
-                let chevron = if expanded { "▾" } else { "▸" };
+                let chevron = if expanded {
+                    "chevron-down"
+                } else {
+                    "chevron-right"
+                };
+                let folder = if expanded { "folder-open" } else { "folder" };
                 el.child(
-                    div()
-                        .w(px(10.0))
-                        .text_color(to_gpui_hsla(c.ink_muted))
-                        .child(chevron),
+                    gpui::svg()
+                        .path(icon_path(chevron))
+                        .size(px(12.0))
+                        .flex_shrink_0()
+                        .text_color(to_gpui_hsla(c.ink_muted)),
+                )
+                .child(
+                    gpui::svg()
+                        .path(icon_path(folder))
+                        .size(px(14.0))
+                        .flex_shrink_0()
+                        .text_color(to_gpui_hsla(row_fg)),
                 )
                 .child(div().min_w_0().flex_1().text_ellipsis().child(row.label))
             }
             ExplorerRowKind::File { badge } => {
                 el = el
-                    .child(div().w(px(10.0)))
-                    .child(div().text_color(to_gpui_hsla(c.ink_muted)).child("•"))
+                    .child(div().w(px(12.0)).flex_shrink_0())
+                    .child(
+                        gpui::svg()
+                            .path(icon_path("file-code"))
+                            .size(px(14.0))
+                            .flex_shrink_0()
+                            .text_color(to_gpui_hsla(row_fg)),
+                    )
                     .child(div().min_w_0().flex_1().text_ellipsis().child(row.label));
                 if let Some(badge) = badge {
                     let badge_color = badge_tint(badge, tokens);
+                    let badge_bg = RgbaColor {
+                        a: if matches!(badge, GitStatusBadge::Untracked) {
+                            0.08
+                        } else {
+                            0.12
+                        },
+                        ..badge_color
+                    };
                     el = el.child(
                         div()
                             .ml_auto()
-                            .font_family(tokens.typography.mono_font)
+                            .px(px(5.0))
+                            .py(px(1.0))
+                            .rounded(px(tokens.radii.pill))
+                            .bg(to_gpui_hsla(badge_bg))
+                            .font_family(self.mono_font_family.clone())
                             .font_features(FontFeatures::disable_ligatures())
-                            .text_size(px(10.5))
+                            .text_size(px(10.0))
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(to_gpui_hsla(badge_color))
                             .child(badge.short_code()),
                     );
@@ -133,108 +182,64 @@ impl ExplorerView {
 
     fn render_header(&self, tokens: ThemeTokens) -> Div {
         let c = tokens.colors;
-        div()
-            .px(px(4.0))
-            .pb(px(4.0))
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(
-                div()
-                    .text_size(px(12.5))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(to_gpui_hsla(c.ink))
-                    .child("Explorer"),
-            )
-            .child(
-                div()
-                    .px(px(6.0))
-                    .py(px(2.0))
-                    .rounded(px(tokens.radii.pill))
-                    .bg(to_gpui_hsla(c.hover))
-                    .border_1()
-                    .border_color(to_gpui_hsla(c.border))
-                    .font_family(tokens.typography.mono_font)
-                    .font_features(FontFeatures::disable_ligatures())
-                    .text_size(px(10.5))
-                    .text_color(to_gpui_hsla(c.ink_muted))
-                    .child("Virtualized"),
-            )
+        div().px(px(6.0)).pb(px(4.0)).flex().items_center().child(
+            div()
+                .text_size(px(12.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(to_gpui_hsla(c.ink))
+                .child("Explorer"),
+        )
     }
 
-    fn render_filter_bar(
-        &self,
-        tokens: ThemeTokens,
-        focused: bool,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    fn render_filter_bar(&self, tokens: ThemeTokens, cx: &mut Context<Self>) -> Div {
         let c = tokens.colors;
         let has_filter = !self.state.filter_query.is_empty();
-        let filter_label = if has_filter {
-            self.state.filter_query.clone()
-        } else {
-            "Filter files...".to_string()
-        };
-        let filter_fg = if has_filter { c.ink } else { c.ink_muted };
-        let border_col = if focused { c.accent } else { c.border };
-
         let mut bar = div()
-            .id("explorer-filter-bar")
-            .h(px(30.0))
             .w_full()
-            .px(px(9.0))
-            .rounded(px(tokens.radii.md))
-            .bg(to_gpui_hsla(c.hover))
-            .border_1()
-            .border_color(to_gpui_hsla(border_col))
             .flex()
             .items_center()
-            .gap(px(7.0))
-            .text_size(px(12.0))
-            .cursor_text()
-            .track_focus(&self.filter_focus)
-            .tab_index(0)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|view, _event: &MouseDownEvent, window, cx| {
-                    window.focus(&view.filter_focus, cx);
-                    cx.notify();
-                }),
-            )
-            .on_key_down(cx.listener(|view, event: &KeyDownEvent, _window, cx| {
-                if handle_filter_key(&mut view.state, &event.keystroke) {
-                    cx.stop_propagation();
-                    cx.notify();
-                }
-            }))
-            .child(div().text_color(to_gpui_hsla(c.ink_muted)).child("⌕"))
+            .gap(px(6.0))
             .child(
-                div()
-                    .min_w_0()
-                    .flex_1()
-                    .text_ellipsis()
-                    .text_color(to_gpui_hsla(filter_fg))
-                    .child(filter_label),
-            );
-
+                gpui::svg()
+                    .path(icon_path("search"))
+                    .size(px(13.0))
+                    .flex_shrink_0()
+                    .text_color(to_gpui_hsla(c.ink_muted)),
+            )
+            .child(div().flex_1().min_w_0().child(
+                TextInput::new("explorer-filter-input", &self.filter_input).min_height(24.0),
+            ));
         if has_filter {
             bar = bar.child(
                 div()
                     .id("explorer-clear-filter")
+                    .size(px(22.0))
+                    .rounded(px(tokens.radii.sm))
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .cursor_pointer()
-                    .text_color(to_gpui_hsla(c.ink_muted))
+                    .hover(move |s| s.bg(to_gpui_hsla(c.hover)))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(|view, _event, _window, cx| {
+                        view.filter_input.update(cx, |input, cx| input.clear(cx));
                         view.state.set_filter("");
                         cx.notify();
                     }))
-                    .child("×"),
+                    .child(
+                        gpui::svg()
+                            .path(icon_path("x"))
+                            .size(px(12.0))
+                            .flex_shrink_0()
+                            .text_color(to_gpui_hsla(c.ink_muted)),
+                    ),
             );
         }
         bar
     }
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn handle_filter_key(state: &mut ExplorerState, ks: &gpui::Keystroke) -> bool {
     if ks.key == "escape" {
         if !state.filter_query.is_empty() {
@@ -298,7 +303,7 @@ fn badge_tint(badge: GitStatusBadge, tokens: ThemeTokens) -> orbyn_native_theme:
 }
 
 impl Render for ExplorerView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let bounds_h = f32::from(self.scroll_handle.bounds().size.height);
         if bounds_h > 0.0 {
             let offset_y = (-f32::from(self.scroll_handle.offset().y)).max(0.0);
@@ -346,7 +351,7 @@ impl Render for ExplorerView {
             .flex_col()
             .gap(px(6.0))
             .child(self.render_header(tokens))
-            .child(self.render_filter_bar(tokens, self.filter_focus.is_focused(window), cx))
+            .child(self.render_filter_bar(tokens, cx))
             .child(list)
     }
 }
