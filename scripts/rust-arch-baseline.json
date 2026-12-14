@@ -7,8 +7,6 @@
     "crates/orbyn-core/src/agents/driver/codex/tests.rs": 1685,
     "crates/orbyn-core/src/agents/earlier.rs": 1556,
     "crates/orbyn-core/src/agents/engines/tests.rs": 1958,
-    "crates/orbyn-core/src/conversation/checkpoints.rs": 1709,
-    "crates/orbyn-core/src/conversation/runs/tests.rs": 2903,
     "crates/orbyn-core/src/crew/autopilot/hard.rs": 1607,
     "crates/orbyn-core/src/crew/autopilot/merge/api.rs": 2009,
     "crates/orbyn-core/src/crew/oracle/api.rs": 1579,
@@ -19,8 +17,7 @@
     "crates/orbyn-core/src/project/workspace.rs": 2147,
     "crates/orbyn-core/src/repos/tests.rs": 1995,
     "crates/orbyn-core/src/source_control/forge/tests.rs": 1621,
-    "crates/orbyn-core/src/source_control/git.rs": 1636,
-    "crates/orbyn-core/src/tools/mcp/tools/tests.rs": 3327
+    "crates/orbyn-core/src/source_control/git.rs": 1636
   },
   "orbynd_git_spawns": {},
   "orbynd_store_refs": {},
