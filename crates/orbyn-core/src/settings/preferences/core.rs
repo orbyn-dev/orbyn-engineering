@@ -1,0 +1,261 @@
+use std::collections::BTreeMap;
+
+use orbyn_contracts::{ModelSelection, PreferenceView};
+use serde_json::{Value, json};
+
+use super::*;
+use crate::app::Core;
+use crate::error::{CoreError, Result};
+use crate::store::AuditRecord;
+
+impl Core {
+    pub(crate) fn project_lifecycle_settings(
+        &self,
+    ) -> Result<BTreeMap<String, (Option<i64>, bool)>> {
+        let snapshot = self.store.settings_snapshot()?;
+        snapshot
+            .projects
+            .iter()
+            .map(|project| {
+                let views = scoped::resolved_views(&snapshot, &BTreeMap::new(), Some(&project.id))?;
+                let value = |key: &str| {
+                    &views
+                        .iter()
+                        .find(|view| view.key == key)
+                        .expect("fixed catalog")
+                        .value
+                };
+                let days = value("auto_settle_after_days")
+                    .as_i64()
+                    .map(|days| days * 24 * 60 * 60);
+                Ok((
+                    project.id.clone(),
+                    (
+                        days,
+                        value("auto_settle_keep_pull_requests") == &json!(true),
+                    ),
+                ))
+            })
+            .collect()
+    }
+
+    /// Every setting as it applies globally, or in `project_id`.
+    pub fn preferences(&self, project_id: Option<&str>) -> Result<Vec<PreferenceView>> {
+        stored_preferences(&self.store, project_id)
+    }
+
+    /// One setting's effective value.
+    pub fn preference(&self, key: &str, project_id: Option<&str>) -> Result<Value> {
+        stored_preference(&self.store, key, project_id)
+    }
+
+    /// Validates every value, then commits all preference changes in one transaction.
+    pub fn set_preferences(
+        &self,
+        project_id: Option<&str>,
+        values: &BTreeMap<String, Value>,
+    ) -> Result<()> {
+        if let Some(id) = project_id {
+            self.store.project(id)?;
+        }
+        for (key, value) in values {
+            let definition = writable(key)?;
+            if project_id.is_some() && !definition.project {
+                return Err(CoreError::Invalid(format!("{key} is not set per project.")));
+            }
+            if key == CREW_MIN_FREE_GB && value.is_null() {
+                return Err(CoreError::Invalid("Enter a number from 1 to 500.".into()));
+            }
+            if !value.is_null() {
+                check(definition, value)?;
+                refuse_agent_device_access(key, value)?;
+                if key == crate::agents::text_models::SETTING {
+                    crate::agents::text_models::check_offered(&self.engines, value)?;
+                }
+            }
+            if key == crate::agents::engines::instances::PREFERENCE && !value.is_null() {
+                let list = crate::agents::engines::instances::parse(value)?;
+                self.engines.check_instances(&list)?;
+            }
+        }
+        // The whole batch has passed, so a refused batch never leaves a change in the log.
+        if let Some(floor) = values.get(CREW_MIN_FREE_GB) {
+            self.store.append_audit(&AuditRecord {
+                actor: "user".into(),
+                action: "crew.disk_floor.set".into(),
+                target: "crew_min_free_gb".into(),
+                decision: None,
+                source: "user".into(),
+                thread_id: None,
+                run_id: None,
+                detail: json!({"gb": floor}),
+            })?;
+        }
+        let _cleanup_policy =
+            self.cleanup_policy_write(values.keys().map(String::as_str), project_id.is_none())?;
+        let gate = values
+            .contains_key(crate::agents::engines::instances::PREFERENCE)
+            .then(|| self.engines.configuration_gate())
+            .transpose()?;
+        self.store.change_settings(|snapshot| {
+            if let Some(id) = project_id
+                && !snapshot.projects.iter().any(|project| project.id == id)
+            {
+                return Err(CoreError::NotFound("project".into()));
+            }
+            let mut writes = Vec::new();
+            for (key, value) in values {
+                scoped::prepare_write(
+                    &mut writes,
+                    key,
+                    project_id,
+                    (!value.is_null()).then_some(value),
+                );
+            }
+            Ok(((), writes))
+        })?;
+        drop(gate);
+        self.apply_login_preference()
+    }
+
+    /// Owner-only write for `CREW_BACKTEST_SETTINGS` (`SERVICE_OWNED` keeps generic preference routes and MCP tools out).
+    pub(crate) fn set_crew_backtest_settings_internal(
+        &self,
+        project_id: &str,
+        value: Value,
+    ) -> Result<()> {
+        let definition = definition(CREW_BACKTEST_SETTINGS)?;
+        check(definition, &value)?;
+        self.store.project(project_id)?;
+        let audit = crate::crew::backtest::settings_audit_record(project_id, &value);
+        self.store.append_audit(&audit)?;
+        self.store.change_settings(|snapshot| {
+            if !snapshot
+                .projects
+                .iter()
+                .any(|project| project.id == project_id)
+            {
+                return Err(CoreError::NotFound("project".into()));
+            }
+            let mut writes = Vec::new();
+            scoped::prepare_write(
+                &mut writes,
+                CREW_BACKTEST_SETTINGS,
+                Some(project_id),
+                Some(&value),
+            );
+            Ok(((), writes))
+        })
+    }
+
+    /// Spawning has no store, so this preference is handed to it directly.
+    pub(crate) fn apply_login_preference(&self) -> Result<()> {
+        let prefer = self.preference("prefer_saved_login", None)?;
+        crate::host::child_env::set_prefer_saved_login(prefer == json!(true));
+        Ok(())
+    }
+
+    /// The project's default model with its effort and options, when it applies to
+    /// this engine. Effort and options belong to that model and to no other.
+    pub fn project_default_selection(
+        &self,
+        engine: &str,
+        project_id: &str,
+    ) -> Result<Option<ModelSelection>> {
+        let text = |key: &str| -> Result<String> {
+            Ok(self
+                .preference(key, Some(project_id))?
+                .as_str()
+                .unwrap_or_default()
+                .to_owned())
+        };
+        let default_engine = text("default_engine")?;
+        let model = text("default_model")?;
+        if !(default_engine.is_empty() || default_engine == engine) || model.is_empty() {
+            return Ok(None);
+        }
+        let effort = text("default_effort")?;
+        let options = self
+            .preference("default_model_options", Some(project_id))?
+            .as_object()
+            .map(|options| {
+                options
+                    .iter()
+                    .filter_map(|(id, value)| Some((id.clone(), value.as_str()?.to_owned())))
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(Some(ModelSelection {
+            model: Some(model),
+            effort: (!effort.is_empty()).then_some(effort),
+            options,
+        }))
+    }
+
+    /// Refuses an engine this project turned off.
+    pub fn check_engine_enabled(&self, engine: &str, project_id: &str) -> Result<()> {
+        self.engines.check_enabled(engine)?;
+        let disabled = self.preference("disabled_engines", Some(project_id))?;
+        let off = disabled
+            .as_array()
+            .is_some_and(|list| list.iter().any(|item| item.as_str() == Some(engine)));
+        if off {
+            return Err(CoreError::Invalid(format!(
+                "{} is turned off for this project.",
+                self.engines.display_name(engine)
+            )));
+        }
+        Ok(())
+    }
+
+    /// The engine's models with custom ones added and hidden ones removed, in the
+    /// saved order, then the engine's own.
+    pub async fn engine_models(
+        &self,
+        id: &str,
+        refresh: bool,
+    ) -> Result<orbyn_contracts::EngineModels> {
+        let mut models = self.engines.models(id, refresh).await?;
+        let list = |key: &str| -> Result<Vec<Value>> {
+            Ok(self
+                .preference(key, None)?
+                .as_array()
+                .cloned()
+                .unwrap_or_default())
+        };
+        for custom in list("custom_models")? {
+            let field = |key: &str| custom.get(key).and_then(Value::as_str);
+            let (Some(engine), Some(model)) = (field("engine"), field("id")) else {
+                continue;
+            };
+            if engine == id && !models.models.iter().any(|known| known.id == model) {
+                models.models.push(orbyn_contracts::ModelInfo {
+                    id: model.to_owned(),
+                    label: field("label").unwrap_or(model).to_owned(),
+                    description: None,
+                    is_default: false,
+                    custom: true,
+                    options: Vec::new(),
+                    input_modalities: Vec::new(),
+                    upgrade: None,
+                });
+            }
+        }
+        let named = |model: &str| json!(format!("{id}:{model}"));
+        let hidden = list("hidden_models")?;
+        models
+            .models
+            .retain(|model| !hidden.contains(&named(&model.id)));
+        let order = list("model_order")?;
+        models.models.sort_by_key(|model| {
+            order
+                .iter()
+                .position(|entry| *entry == named(&model.id))
+                .unwrap_or(usize::MAX)
+        });
+        let remembered = self.store.remembered_selection(id)?;
+        models.remembered =
+            (!crate::agents::selection::is_empty(&remembered)).then_some(remembered);
+        Ok(models)
+    }
+}

@@ -1,24 +1,17 @@
 //! Engine registry, status and updates. Updates run only through the installer
 //! that provably owns the binary, and never while a run is active.
 
-pub mod catalog_cache;
+mod catalog;
 mod escapes;
 pub mod host_status;
-pub mod install;
-pub mod instances;
-pub mod known;
-pub mod maintenance;
+mod lifecycle;
 mod manager;
-pub mod manifest;
-pub mod notice;
-pub mod outcomes;
-pub(crate) mod pi_args;
-pub mod probe;
 #[cfg(any(test, feature = "test-support"))]
 pub mod stand_in;
-pub mod start_issue;
-pub mod vendor_pages;
-pub mod warm;
+
+pub(crate) use catalog::pi_args;
+pub use catalog::{catalog_cache, instances, known, manifest, vendor_pages};
+pub use lifecycle::{install, maintenance, notice, outcomes, probe, start_issue, warm};
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -29,7 +22,7 @@ use std::time::Duration;
 use orbyn_contracts::{AuthState, CustomEngine, EngineTier, InstallerKind, ProviderInstance};
 use orbyn_contracts::{EngineModels, EngineStatus, EngineUpdateProgress};
 
-use self::escapes::strip_escapes;
+pub(in crate::agents::engines) use self::escapes::strip_escapes;
 #[cfg(test)]
 use self::manager::models::MODELS_KEY_CHECK;
 use self::manager::models::{CachedModels, MODELS_FRESH, MODELS_MAX_AGE};
@@ -231,13 +224,11 @@ impl EngineManager {
     }
 }
 
-pub(super) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+pub(in crate::agents::engines) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-#[cfg(test)]
-mod gemini_tests;
 #[cfg(test)]
 mod tests;
