@@ -24,6 +24,17 @@ const makeProject = (id: string, name: string): Project => ({
 
 let mock: MockApi;
 
+async function pickModel(
+  user: ReturnType<typeof userEvent.setup>,
+  triggerLabel: string,
+  provider: string,
+  optionLabel = "Provider default",
+) {
+  await user.click(screen.getByRole("button", { name: triggerLabel }));
+  const group = within(screen.getByRole("dialog", { name: triggerLabel })).getByRole("group", { name: provider });
+  await user.click(within(group).getByRole("option", { name: optionLabel }));
+}
+
 beforeEach(() => {
   mock = installMockFetch();
   mock.reset("crew");
@@ -323,7 +334,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     expect(document.getElementById("crew-free-disk-space")).toBeNull();
   });
 
-  it("renders Provider default, live engine model IDs, unrecognized options, and selects live default on provider change", async () => {
+  it("renders Provider default, live engine model IDs, unrecognized options, and picks Claude Sonnet 4.6 via cross-provider picker", async () => {
     const user = userEvent.setup();
     const claudeCatalog: EngineModels = {
       engine: "claude",
@@ -367,31 +378,23 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
 
     render(<CrewSettingsPage />);
 
-    const chiefModelSelect = screen.getByRole("combobox", { name: "Model for Chief of Staff" });
-    expect(chiefModelSelect).toHaveValue("legacy-display-name");
-    expect(
-      within(chiefModelSelect).getByRole("option", { name: "legacy-display-name (unrecognized)" }),
-    ).toBeInTheDocument();
-    expect(
-      within(chiefModelSelect).getByRole("option", { name: "Provider default" }),
-    ).toHaveValue("default");
+    const chiefTrigger = screen.getByRole("button", { name: "Model for Chief of Staff" });
+    expect(chiefTrigger).toHaveAttribute("data-model", "legacy-display-name");
+    await user.click(chiefTrigger);
+    const claudeGroup = within(screen.getByRole("dialog", { name: "Model for Chief of Staff" })).getByRole("group", { name: "Claude SDK" });
+    expect(within(claudeGroup).getByRole("option", { name: "legacy-display-name (unrecognized)" })).toHaveAttribute("aria-selected", "true");
+    expect(within(claudeGroup).getByRole("option", { name: "Provider default" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
 
-    const builderModelSelect = screen.getByRole("combobox", { name: "Model for Builder" });
-    expect(builderModelSelect).toHaveValue("default");
+    expect(screen.getByRole("button", { name: "Model for Builder" })).toHaveAttribute("data-model", "default");
 
-    await user.selectOptions(
-      screen.getByRole("combobox", { name: "Provider for Builder" }),
-      "Claude SDK",
-    );
+    await pickModel(user, "Model for Builder", "Claude SDK", "Claude Sonnet 4.6");
     expect(useCrewProfiles.getState().global.roles.find((r) => r.id === "build")).toMatchObject({
       provider: "Claude SDK",
       model: "claude-sonnet-4-6",
     });
 
-    await user.selectOptions(
-      screen.getByRole("combobox", { name: "Model for Chief of Staff" }),
-      "claude-opus-4-6",
-    );
+    await pickModel(user, "Model for Chief of Staff", "Claude SDK", "Claude Opus 4.6");
     expect(useCrewProfiles.getState().global.roles.find((r) => r.id === "chief")?.model).toBe(
       "claude-opus-4-6",
     );
@@ -533,7 +536,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     ]);
 
     // Switching Reviewer from Claude High to OpenCode resets effort to Default and updates ProviderLogo
-    await user.selectOptions(screen.getByRole("combobox", { name: "Provider for Reviewer" }), "OpenCode");
+    await pickModel(user, "Model for Reviewer", "OpenCode", "Big Pickle");
     expect(useCrewProfiles.getState().global.roles.find((r) => r.id === "review")?.effort).toBe("Default");
     const updatedLogos = Array.from(table.querySelectorAll<SVGSVGElement>(".crew-model-combo svg.provider-logo"));
     expect(updatedLogos[2]).toHaveAttribute("data-provider", "opencode");
@@ -735,10 +738,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     render(<CrewSettingsPage />);
 
     const table = screen.getByRole("table", { name: "Default team template" });
-    await user.selectOptions(
-      screen.getByRole("combobox", { name: "Provider for Researcher" }),
-      "DeepSeek",
-    );
+    await pickModel(user, "Model for Researcher", "DeepSeek", "DeepSeek Reasoner");
 
     expect(useCrewProfiles.getState().global.roles.find((r) => r.id === "research")).toMatchObject({
       provider: "DeepSeek",
