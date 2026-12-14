@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-exclude = ["desktop/src-tauri", "desktop/src-gpui"]
+exclude = ["desktop/src-tauri", "desktop/src-gpui", "desktop/orbyn-native"]
 members = ["crates/orbyn-contracts", "crates/orbyn-util", "crates/orbyn-host", "crates/orbyn-store", "crates/orbyn-core", "crates/orbyn-code-sandbox", "crates/orbynd"]
 
 [workspace.package]
