@@ -7,7 +7,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use orbyn_contracts as wire;
 
-use crate::http::{ApiResult, AppState};
+use crate::http::{ApiJson, ApiResult, AppState};
 
 #[cfg(test)]
 mod tests;
@@ -38,7 +38,7 @@ async fn state(
 async fn register_feature(
     State(state): State<AppState>,
     Path(project): Path<String>,
-    Json(req): Json<wire::RegisterFeatureHealthRequest>,
+    ApiJson(req): ApiJson<wire::RegisterFeatureHealthRequest>,
 ) -> ApiResult<(StatusCode, Json<wire::CrewFeatureHealth>)> {
     let feature = state.core.register_feature_health(&project, req)?;
     Ok((StatusCode::CREATED, Json(feature)))
@@ -47,7 +47,7 @@ async fn register_feature(
 async fn set_watcher(
     State(state): State<AppState>,
     Path((project, feature_id)): Path<(String, String)>,
-    Json(req): Json<wire::SetFeatureWatcherRequest>,
+    ApiJson(req): ApiJson<wire::SetFeatureWatcherRequest>,
 ) -> ApiResult<Json<wire::CrewFeatureHealth>> {
     Ok(Json(state.core.set_feature_watcher_enabled(
         &project,

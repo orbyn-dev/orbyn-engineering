@@ -171,6 +171,26 @@ fn repair_loop_cap_and_watcher_disable_preserves_evidence() {
     assert!(!d3.allowed);
     assert_eq!(d3.attempts_for_revision, 2);
 
+    // A new failing revision gets fresh repair attempts (scoped per repair_revision),
+    // while the same new revision stays capped at 2.
+    let d_new_1 = core
+        .request_bounded_repair(&project_id, &feat.id, "rev-11b")
+        .unwrap();
+    assert!(d_new_1.allowed);
+    assert_eq!(d_new_1.attempts_for_revision, 1);
+
+    let d_new_2 = core
+        .request_bounded_repair(&project_id, &feat.id, "rev-11b")
+        .unwrap();
+    assert!(d_new_2.allowed);
+    assert_eq!(d_new_2.attempts_for_revision, 2);
+
+    let d_new_3 = core
+        .request_bounded_repair(&project_id, &feat.id, "rev-11b")
+        .unwrap();
+    assert!(!d_new_3.allowed);
+    assert_eq!(d_new_3.attempts_for_revision, 2);
+
     // Disabling the watcher preserves ALL evidence and health state!
     let disabled = core
         .set_feature_watcher_enabled(&project_id, &feat.id, false)
@@ -201,4 +221,74 @@ fn repair_loop_cap_and_watcher_disable_preserves_evidence() {
         .mark_features_at_risk_for_change(&project_id, &["src/search/query.rs".into()], &[], &[])
         .unwrap();
     assert!(affected.is_empty());
+}
+
+#[test]
+fn register_feature_health_rejects_verified_without_evidence_uri() {
+    let (core, dir) = open_core();
+    let project_id = trusted_project(&core, &dir);
+
+    // Initial registration with verified_revision but no evidence_uri is refused.
+    assert!(matches!(
+        core.register_feature_health(
+            &project_id,
+            RegisterFeatureHealthRequest {
+                feature_key: "payments".into(),
+                title: "Payments".into(),
+                bound_decision_ids: vec![],
+                bound_check_ids: vec!["check-pay".into()],
+                bound_paths: vec!["src/payments".into()],
+                bound_design_frames: vec![],
+                verified_revision: Some("rev-1".into()),
+                watcher_enabled: Some(true),
+                evidence_uri: None,
+            },
+        ),
+        Err(CoreError::Invalid(_))
+    ));
+
+    // Register with real evidence, invalidate it, then verify re-registering without
+    // evidence_uri cannot overwrite Invalidated -> Verified.
+    let feat = core
+        .register_feature_health(
+            &project_id,
+            RegisterFeatureHealthRequest {
+                feature_key: "payments".into(),
+                title: "Payments".into(),
+                bound_decision_ids: vec![],
+                bound_check_ids: vec!["check-pay".into()],
+                bound_paths: vec!["src/payments".into()],
+                bound_design_frames: vec![],
+                verified_revision: Some("rev-1".into()),
+                watcher_enabled: Some(true),
+                evidence_uri: Some("artifact://pay-v1".into()),
+            },
+        )
+        .unwrap();
+    core.record_feature_revalidation(
+        &project_id,
+        &feat.id,
+        "rev-2",
+        false,
+        Some("artifact://pay-v2-fail"),
+    )
+    .unwrap();
+
+    assert!(matches!(
+        core.register_feature_health(
+            &project_id,
+            RegisterFeatureHealthRequest {
+                feature_key: "payments".into(),
+                title: "Payments".into(),
+                bound_decision_ids: vec![],
+                bound_check_ids: vec!["check-pay".into()],
+                bound_paths: vec!["src/payments".into()],
+                bound_design_frames: vec![],
+                verified_revision: Some("rev-2".into()),
+                watcher_enabled: Some(true),
+                evidence_uri: None,
+            },
+        ),
+        Err(CoreError::Invalid(_))
+    ));
 }

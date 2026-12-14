@@ -148,7 +148,12 @@ impl Core {
             _ => None,
         };
 
-        // Never mark a feature Verified without a recorded verified revision.
+        // Never mark a feature Verified without deterministic evidence_uri.
+        if verified_revision.is_some() && evidence_uri.is_none() {
+            return Err(CoreError::Invalid(
+                "verified feature requires evidence_uri; model confidence is not proof.".into(),
+            ));
+        }
         let health_state = if verified_revision.is_some() {
             FeatureHealthState::Verified
         } else {

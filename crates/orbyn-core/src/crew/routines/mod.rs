@@ -1,26 +1,24 @@
 //! Connected Conditional Routines engine (Phase 6).
 //!
 //! Safety invariants:
-//! - Rejects cycles statically via `dag::makes_loop` before persistence.
+//! - Rejects cycles statically via `dag::makes_loop` atomically inside IMMEDIATE transactions.
 //! - Caps runtime chain hops at `MAX_CHAIN_HOPS = 4`.
 //! - Deduplicates by `(routine_id, source_revision)` with 7-day receipts (`crew_routine_receipts`)
-//!   so replaying the same event produces 0 new work.
+//!   atomically inside one transaction so replaying the same event produces 0 new work.
 //! - Honours per-routine UTC quiet hours (`quiet_hours_start..quiet_hours_end`).
 //! - Pauses for human approval (`PausedForApproval`) whenever `requires_approval` is true
 //!   or the action is mutating (`PrepareCorrection`, `PrepareLinkedPr`) and `!has_approval`.
 
 pub mod dag;
 
-use orbyn_contracts::{
-    CreateRoutineChainRequest, CrewRoutineChain, RoutineReceiptStatus, RoutineTriggerOutcome,
-};
+use orbyn_contracts::{CreateRoutineChainRequest, CrewRoutineChain, RoutineTriggerOutcome};
 use serde_json::json;
 
 use crate::app::Core;
 use crate::crew::guard::find_secret;
 use crate::error::{CoreError, Result};
-use crate::store::crew_routines::{CreateRoutineChainParams, RecordRoutineReceiptParams};
-use crate::util::{format_unix, new_id, now, parse_time, unix_now};
+use crate::store::crew_routines::{CreateRoutineChainParams, EvaluateRoutineTriggerParams};
+use crate::util::{format_unix, new_id, now, unix_now};
 
 #[cfg(test)]
 mod tests;
@@ -134,15 +132,8 @@ impl Core {
             .map(str::trim)
             .filter(|s| !s.is_empty());
 
-        let existing = self.store.list_crew_routine_chains(project_id)?;
-        if dag::makes_loop(&existing, &id, next_id) {
-            return Err(CoreError::Invalid(
-                "routine chain would create a cycle.".into(),
-            ));
-        }
-
         // Fail closed: default to requiring human approval, and always require approval
-        // for mutating actions.
+        // for mutating actions. Cycle detection runs atomically inside the store transaction.
         let requires_approval =
             req.requires_approval.unwrap_or(true) || req.action_kind.is_mutating();
         let enabled = req.enabled.unwrap_or(true);
@@ -165,8 +156,8 @@ impl Core {
             })
     }
 
-    /// Updates `next_routine_id` for an existing routine chain after statically checking
-    /// for cycles via `dag::makes_loop`.
+    /// Updates `next_routine_id` for an existing routine chain, enforcing `dag::makes_loop`
+    /// atomically inside the store's IMMEDIATE transaction.
     pub fn link_crew_routine_chain(
         &self,
         project_id: &str,
@@ -177,16 +168,6 @@ impl Core {
         self.routines_access(project_id)?;
         let actor = validate_safe_text(actor, 80, "actor")?;
         let next_id = next_routine_id.map(str::trim).filter(|s| !s.is_empty());
-
-        let existing = self.store.list_crew_routine_chains(project_id)?;
-        if !existing.iter().any(|c| c.id == routine_id) {
-            return Err(CoreError::NotFound("routine_chain".into()));
-        }
-        if dag::makes_loop(&existing, routine_id, next_id) {
-            return Err(CoreError::Invalid(
-                "routine chain link would create a cycle.".into(),
-            ));
-        }
 
         let ts = now();
         self.store
@@ -199,10 +180,11 @@ impl Core {
             .delete_crew_routine_chain(project_id, routine_id, "person")
     }
 
-    /// Evaluates and records a conditional routine trigger with full safety guards:
+    /// Atomically evaluates and records a conditional routine trigger with full safety guards:
     /// - Enforces `hop_count < MAX_CHAIN_HOPS` (`4`).
     /// - Deduplicates by `(routine_id, source_revision)` across a 7-day receipt window.
-    /// - Respects quiet hours (`quiet_hours_start..quiet_hours_end`).
+    /// - Respects quiet hours (`quiet_hours_start..quiet_hours_end`) without overwriting
+    ///   an explicitly approved `PausedForApproval` receipt.
     /// - Pauses (`PausedForApproval`) whenever approval is required and missing.
     pub fn trigger_routine_chain(
         &self,
@@ -221,92 +203,23 @@ impl Core {
             ));
         }
 
-        let chain = self.store.get_crew_routine_chain(project_id, routine_id)?;
-        if !chain.enabled {
-            return Ok(RoutineTriggerOutcome::Disabled);
-        }
-
-        if hop_count >= MAX_CHAIN_HOPS {
-            self.store.audit_crew_routine_event(
-                project_id,
-                "hop_limit_exceeded",
-                "crew",
-                json!({
-                    "routineId": routine_id,
-                    "sourceRevision": revision,
-                    "hopCount": hop_count,
-                    "maxHops": MAX_CHAIN_HOPS,
-                }),
-            )?;
-            return Ok(RoutineTriggerOutcome::HopLimitExceeded);
-        }
-
         let now_unix = unix_now();
         let now_ts = format_unix(now_unix);
         let cutoff_ts = format_unix(now_unix - RECEIPT_RETENTION_SECS);
-        let _ = self
-            .store
-            .prune_expired_routine_receipts(project_id, &cutoff_ts)?;
-
-        if let Some(existing) = self
-            .store
-            .get_crew_routine_receipt(project_id, routine_id, &revision)?
-        {
-            let within_window = parse_time(&existing.recorded_at)
-                .map(|recorded_unix| now_unix - recorded_unix < RECEIPT_RETENTION_SECS)
-                .unwrap_or(true);
-            if within_window {
-                // Replaying the same event produces 0 new work, except when an operator
-                // explicitly approves a previously paused receipt.
-                if !(existing.status == RoutineReceiptStatus::PausedForApproval && has_approval) {
-                    return Ok(RoutineTriggerOutcome::AlreadyProcessed);
-                }
-            }
-        }
-
-        if is_in_quiet_hours(
-            current_hour_utc,
-            chain.quiet_hours_start,
-            chain.quiet_hours_end,
-        ) {
-            self.store
-                .record_crew_routine_receipt(RecordRoutineReceiptParams {
-                    routine_id,
-                    project_id,
-                    source_revision: &revision,
-                    hop_count,
-                    status: RoutineReceiptStatus::SkippedQuietHours,
-                    recorded_at: &now_ts,
-                    actor: "crew",
-                })?;
-            return Ok(RoutineTriggerOutcome::SkippedQuietHours);
-        }
-
-        let needs_approval = chain.requires_approval || chain.action_kind.is_mutating();
-        if needs_approval && !has_approval {
-            self.store
-                .record_crew_routine_receipt(RecordRoutineReceiptParams {
-                    routine_id,
-                    project_id,
-                    source_revision: &revision,
-                    hop_count,
-                    status: RoutineReceiptStatus::PausedForApproval,
-                    recorded_at: &now_ts,
-                    actor: "crew",
-                })?;
-            return Ok(RoutineTriggerOutcome::PausedForApproval);
-        }
 
         self.store
-            .record_crew_routine_receipt(RecordRoutineReceiptParams {
-                routine_id,
+            .evaluate_and_record_routine_trigger(&EvaluateRoutineTriggerParams {
                 project_id,
+                routine_id,
                 source_revision: &revision,
                 hop_count,
-                status: RoutineReceiptStatus::Dispatched,
-                recorded_at: &now_ts,
-                actor: if has_approval { "person" } else { "crew" },
-            })?;
-        Ok(RoutineTriggerOutcome::Dispatched)
+                max_hops: MAX_CHAIN_HOPS,
+                current_hour_utc,
+                has_approval,
+                now_unix,
+                now_ts: &now_ts,
+                cutoff_ts: &cutoff_ts,
+                retention_secs: RECEIPT_RETENTION_SECS,
+            })
     }
 }

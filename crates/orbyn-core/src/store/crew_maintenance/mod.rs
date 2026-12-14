@@ -347,6 +347,7 @@ impl Store {
                      SET health_state = 'restored',
                          verified_revision = ?1,
                          last_checked_at = ?2,
+                         repair_revision = NULL,
                          repair_attempts_for_rev = 0,
                          evidence_uri = COALESCE(?3, evidence_uri),
                          updated_at = ?2
@@ -385,7 +386,18 @@ impl Store {
         self.commit(|tx, _| {
             check_trusted(tx, project_id)?;
             let current = fetch_feature(tx, project_id, feature_id)?;
-            if current.repair_attempts_for_rev >= max_attempts {
+            let current_repair_rev: Option<String> = tx.query_row(
+                "SELECT repair_revision FROM crew_feature_health WHERE project_id = ?1 AND id = ?2",
+                params![project_id, feature_id],
+                |row| row.get(0),
+            )?;
+            let same_revision = current_repair_rev.as_deref() == Some(revision);
+            let prior_attempts = if same_revision {
+                current.repair_attempts_for_rev
+            } else {
+                0
+            };
+            if prior_attempts >= max_attempts {
                 audit(
                     tx,
                     project_id,
@@ -394,13 +406,13 @@ impl Store {
                     json!({
                         "featureId": feature_id,
                         "revision": revision,
-                        "attempts": current.repair_attempts_for_rev,
+                        "attempts": prior_attempts,
                         "maxAttempts": max_attempts,
                     }),
                 )?;
-                return Ok((false, current.repair_attempts_for_rev));
+                return Ok((false, prior_attempts));
             }
-            let next_attempts = current.repair_attempts_for_rev.saturating_add(1);
+            let next_attempts = prior_attempts.saturating_add(1);
             audit(
                 tx,
                 project_id,
@@ -416,9 +428,15 @@ impl Store {
             )?;
             tx.execute(
                 "UPDATE crew_feature_health
-                 SET repair_attempts_for_rev = ?1, updated_at = ?2
-                 WHERE project_id = ?3 AND id = ?4",
-                params![i64::from(next_attempts), updated_at, project_id, feature_id],
+                 SET repair_revision = ?1, repair_attempts_for_rev = ?2, updated_at = ?3
+                 WHERE project_id = ?4 AND id = ?5",
+                params![
+                    revision,
+                    i64::from(next_attempts),
+                    updated_at,
+                    project_id,
+                    feature_id
+                ],
             )?;
             Ok((true, next_attempts))
         })

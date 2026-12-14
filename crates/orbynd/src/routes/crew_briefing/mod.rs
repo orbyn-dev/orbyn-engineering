@@ -7,7 +7,7 @@ use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use orbyn_contracts as wire;
 
-use crate::http::{ApiResult, AppState};
+use crate::http::{ApiJson, ApiResult, AppState};
 
 #[cfg(test)]
 mod tests;
@@ -35,7 +35,7 @@ async fn briefing(
 async fn create_routine(
     State(state): State<AppState>,
     Path(project): Path<String>,
-    Json(req): Json<wire::CreateRoutineChainRequest>,
+    ApiJson(req): ApiJson<wire::CreateRoutineChainRequest>,
 ) -> ApiResult<(StatusCode, Json<wire::CrewRoutineChain>)> {
     let created = state
         .core

@@ -1,15 +1,18 @@
 //! Durable state for Connected Conditional Routines and 7-day deduplication receipts.
-//! Every mutation verifies project trust and writes an append-only audit row BEFORE mutating.
+//! Every mutation verifies project trust, enforces cycle/dedup invariants atomically inside
+//! an IMMEDIATE SQLite transaction, and writes an append-only audit row BEFORE mutating.
 
 use orbyn_contracts::{
     CrewRoutineChain, CrewRoutineReceipt, RoutineActionKind, RoutineReceiptStatus,
-    RoutineTriggerKind,
+    RoutineTriggerKind, RoutineTriggerOutcome,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::json;
 
 use super::{AuditRecord, Store, ensure_live, insert_audit, project_row};
+use crate::crew::routines::{dag, is_in_quiet_hours};
 use crate::error::{CoreError, Result};
+use crate::util::parse_time;
 
 const MAX_ROUTINES_PER_PROJECT: usize = 200;
 const MAX_RECEIPTS_PER_QUERY: usize = 200;
@@ -30,15 +33,19 @@ pub struct CreateRoutineChainParams<'a> {
     pub now_ts: &'a str,
 }
 
-/// Parameters for recording a routine execution receipt.
-pub struct RecordRoutineReceiptParams<'a> {
-    pub routine_id: &'a str,
+/// Parameters for atomically evaluating and recording a conditional routine trigger.
+pub struct EvaluateRoutineTriggerParams<'a> {
     pub project_id: &'a str,
+    pub routine_id: &'a str,
     pub source_revision: &'a str,
     pub hop_count: u32,
-    pub status: RoutineReceiptStatus,
-    pub recorded_at: &'a str,
-    pub actor: &'a str,
+    pub max_hops: u32,
+    pub current_hour_utc: u8,
+    pub has_approval: bool,
+    pub now_unix: i64,
+    pub now_ts: &'a str,
+    pub cutoff_ts: &'a str,
+    pub retention_secs: i64,
 }
 
 fn check_trusted(tx: &Transaction<'_>, project_id: &str) -> Result<()> {
@@ -156,35 +163,85 @@ fn fetch_chain(conn: &Connection, project_id: &str, routine_id: &str) -> Result<
     }
 }
 
+fn list_chains_in_conn(conn: &Connection, project_id: &str) -> Result<Vec<CrewRoutineChain>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, project_id, name, trigger_kind, next_routine_id, action_kind,
+                requires_approval, quiet_hours_start, quiet_hours_end, enabled,
+                created_by, created_at, updated_at
+         FROM crew_routine_chains
+         WHERE project_id = ?1
+         ORDER BY created_at ASC, id ASC
+         LIMIT ?2",
+    )?;
+    let mut rows = stmt.query(params![project_id, MAX_ROUTINES_PER_PROJECT as i64])?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next()? {
+        out.push(chain_from_row(row)?);
+    }
+    Ok(out)
+}
+
+fn fetch_receipt_in_conn(
+    conn: &Connection,
+    project_id: &str,
+    routine_id: &str,
+    source_revision: &str,
+) -> Result<Option<CrewRoutineReceipt>> {
+    let mut stmt = conn.prepare(
+        "SELECT routine_id, project_id, source_revision, hop_count, status, recorded_at
+         FROM crew_routine_receipts
+         WHERE project_id = ?1 AND routine_id = ?2 AND source_revision = ?3",
+    )?;
+    let mut rows = stmt.query(params![project_id, routine_id, source_revision])?;
+    match rows.next()? {
+        Some(row) => Ok(Some(receipt_from_row(row)?)),
+        None => Ok(None),
+    }
+}
+
+fn upsert_receipt(
+    tx: &Transaction<'_>,
+    p: &EvaluateRoutineTriggerParams<'_>,
+    status: RoutineReceiptStatus,
+    actor: &str,
+) -> Result<()> {
+    audit(
+        tx,
+        p.project_id,
+        "receipt",
+        actor,
+        json!({
+            "routineId": p.routine_id,
+            "sourceRevision": p.source_revision,
+            "hopCount": p.hop_count,
+            "status": status.as_str(),
+        }),
+    )?;
+    tx.execute(
+        "INSERT INTO crew_routine_receipts (
+            routine_id, project_id, source_revision, hop_count, status, recorded_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(routine_id, source_revision) DO UPDATE SET
+            hop_count = excluded.hop_count,
+            status = excluded.status,
+            recorded_at = excluded.recorded_at",
+        params![
+            p.routine_id,
+            p.project_id,
+            p.source_revision,
+            i64::from(p.hop_count),
+            status.as_str(),
+            p.now_ts,
+        ],
+    )?;
+    Ok(())
+}
+
 impl Store {
     pub fn list_crew_routine_chains(&self, project_id: &str) -> Result<Vec<CrewRoutineChain>> {
         let conn = self.reader();
         check_trusted_conn(&conn, project_id)?;
-        let mut stmt = conn.prepare(
-            "SELECT id, project_id, name, trigger_kind, next_routine_id, action_kind,
-                    requires_approval, quiet_hours_start, quiet_hours_end, enabled,
-                    created_by, created_at, updated_at
-             FROM crew_routine_chains
-             WHERE project_id = ?1
-             ORDER BY created_at ASC, id ASC
-             LIMIT ?2",
-        )?;
-        let mut rows = stmt.query(params![project_id, MAX_ROUTINES_PER_PROJECT as i64])?;
-        let mut out = Vec::new();
-        while let Some(row) = rows.next()? {
-            out.push(chain_from_row(row)?);
-        }
-        Ok(out)
-    }
-
-    pub fn get_crew_routine_chain(
-        &self,
-        project_id: &str,
-        routine_id: &str,
-    ) -> Result<CrewRoutineChain> {
-        let conn = self.reader();
-        check_trusted_conn(&conn, project_id)?;
-        fetch_chain(&conn, project_id, routine_id)
+        list_chains_in_conn(&conn, project_id)
     }
 
     pub fn create_crew_routine_chain(
@@ -193,18 +250,19 @@ impl Store {
     ) -> Result<CrewRoutineChain> {
         self.commit(|tx, _| {
             check_trusted(tx, p.project_id)?;
-            if let Some(next_id) = p.next_routine_id {
-                fetch_chain(tx, p.project_id, next_id)?;
-            }
-            let count: i64 = tx.query_row(
-                "SELECT COUNT(*) FROM crew_routine_chains WHERE project_id = ?1",
-                [p.project_id],
-                |row| row.get(0),
-            )?;
-            if count >= MAX_ROUTINES_PER_PROJECT as i64 {
+            let existing = list_chains_in_conn(tx, p.project_id)?;
+            if existing.len() >= MAX_ROUTINES_PER_PROJECT {
                 return Err(CoreError::Invalid(format!(
                     "project routine chain limit ({MAX_ROUTINES_PER_PROJECT}) reached."
                 )));
+            }
+            if let Some(next_id) = p.next_routine_id {
+                fetch_chain(tx, p.project_id, next_id)?;
+            }
+            if dag::makes_loop(&existing, p.id, p.next_routine_id) {
+                return Err(CoreError::Invalid(
+                    "routine chain would create a cycle.".into(),
+                ));
             }
             audit(
                 tx,
@@ -259,6 +317,12 @@ impl Store {
             if let Some(next_id) = next_routine_id {
                 fetch_chain(tx, project_id, next_id)?;
             }
+            let existing = list_chains_in_conn(tx, project_id)?;
+            if dag::makes_loop(&existing, routine_id, next_routine_id) {
+                return Err(CoreError::Invalid(
+                    "routine chain link would create a cycle.".into(),
+                ));
+            }
             audit(
                 tx,
                 project_id,
@@ -303,26 +367,6 @@ impl Store {
         })
     }
 
-    pub fn get_crew_routine_receipt(
-        &self,
-        project_id: &str,
-        routine_id: &str,
-        source_revision: &str,
-    ) -> Result<Option<CrewRoutineReceipt>> {
-        let conn = self.reader();
-        check_trusted_conn(&conn, project_id)?;
-        let mut stmt = conn.prepare(
-            "SELECT routine_id, project_id, source_revision, hop_count, status, recorded_at
-             FROM crew_routine_receipts
-             WHERE project_id = ?1 AND routine_id = ?2 AND source_revision = ?3",
-        )?;
-        let mut rows = stmt.query(params![project_id, routine_id, source_revision])?;
-        match rows.next()? {
-            Some(row) => Ok(Some(receipt_from_row(row)?)),
-            None => Ok(None),
-        }
-    }
-
     pub fn list_crew_routine_receipts_by_status(
         &self,
         project_id: &str,
@@ -349,79 +393,79 @@ impl Store {
         Ok(out)
     }
 
-    pub fn prune_expired_routine_receipts(
+    /// Atomically evaluates hop limit, 7-day receipt deduplication, quiet hours, and
+    /// human approval gating inside one IMMEDIATE SQLite transaction (zero TOCTOU).
+    pub fn evaluate_and_record_routine_trigger(
         &self,
-        project_id: &str,
-        cutoff_ts: &str,
-    ) -> Result<usize> {
-        self.commit(|tx, _| {
-            check_trusted(tx, project_id)?;
-            let removed = tx.execute(
-                "DELETE FROM crew_routine_receipts
-                 WHERE project_id = ?1 AND recorded_at < ?2",
-                params![project_id, cutoff_ts],
-            )?;
-            Ok(removed)
-        })
-    }
-
-    pub fn record_crew_routine_receipt(
-        &self,
-        p: RecordRoutineReceiptParams<'_>,
-    ) -> Result<CrewRoutineReceipt> {
+        p: &EvaluateRoutineTriggerParams<'_>,
+    ) -> Result<RoutineTriggerOutcome> {
         self.commit(|tx, _| {
             check_trusted(tx, p.project_id)?;
-            fetch_chain(tx, p.project_id, p.routine_id)?;
-            audit(
-                tx,
-                p.project_id,
-                "receipt",
-                p.actor,
-                json!({
-                    "routineId": p.routine_id,
-                    "sourceRevision": p.source_revision,
-                    "hopCount": p.hop_count,
-                    "status": p.status.as_str(),
-                }),
-            )?;
-            tx.execute(
-                "INSERT INTO crew_routine_receipts (
-                    routine_id, project_id, source_revision, hop_count, status, recorded_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-                 ON CONFLICT(routine_id, source_revision) DO UPDATE SET
-                    hop_count = excluded.hop_count,
-                    status = excluded.status,
-                    recorded_at = excluded.recorded_at",
-                params![
-                    p.routine_id,
+            let chain = fetch_chain(tx, p.project_id, p.routine_id)?;
+            if !chain.enabled {
+                return Ok(RoutineTriggerOutcome::Disabled);
+            }
+            if p.hop_count >= p.max_hops {
+                audit(
+                    tx,
                     p.project_id,
-                    p.source_revision,
-                    i64::from(p.hop_count),
-                    p.status.as_str(),
-                    p.recorded_at,
-                ],
-            )?;
-            Ok(CrewRoutineReceipt {
-                routine_id: p.routine_id.to_owned(),
-                project_id: p.project_id.to_owned(),
-                source_revision: p.source_revision.to_owned(),
-                hop_count: p.hop_count,
-                status: p.status,
-                recorded_at: p.recorded_at.to_owned(),
-            })
-        })
-    }
+                    "hop_limit_exceeded",
+                    "crew",
+                    json!({
+                        "routineId": p.routine_id,
+                        "sourceRevision": p.source_revision,
+                        "hopCount": p.hop_count,
+                        "maxHops": p.max_hops,
+                    }),
+                )?;
+                return Ok(RoutineTriggerOutcome::HopLimitExceeded);
+            }
 
-    pub fn audit_crew_routine_event(
-        &self,
-        project_id: &str,
-        action: &str,
-        actor: &str,
-        detail: serde_json::Value,
-    ) -> Result<()> {
-        self.commit(|tx, _| {
-            check_trusted(tx, project_id)?;
-            audit(tx, project_id, action, actor, detail)
+            tx.execute(
+                "DELETE FROM crew_routine_receipts
+                 WHERE project_id = ?1 AND recorded_at < ?2",
+                params![p.project_id, p.cutoff_ts],
+            )?;
+
+            let mut resuming_approved_pause = false;
+            if let Some(existing) =
+                fetch_receipt_in_conn(tx, p.project_id, p.routine_id, p.source_revision)?
+            {
+                let within_window = parse_time(&existing.recorded_at)
+                    .map(|recorded_unix| p.now_unix - recorded_unix < p.retention_secs)
+                    .unwrap_or(true);
+                if within_window {
+                    if existing.status == RoutineReceiptStatus::PausedForApproval && p.has_approval
+                    {
+                        resuming_approved_pause = true;
+                    } else {
+                        return Ok(RoutineTriggerOutcome::AlreadyProcessed);
+                    }
+                }
+            }
+
+            // Never overwrite a PausedForApproval receipt with SkippedQuietHours when the
+            // human owner explicitly approves and resumes it.
+            if !resuming_approved_pause
+                && is_in_quiet_hours(
+                    p.current_hour_utc,
+                    chain.quiet_hours_start,
+                    chain.quiet_hours_end,
+                )
+            {
+                upsert_receipt(tx, p, RoutineReceiptStatus::SkippedQuietHours, "crew")?;
+                return Ok(RoutineTriggerOutcome::SkippedQuietHours);
+            }
+
+            let needs_approval = chain.requires_approval || chain.action_kind.is_mutating();
+            if needs_approval && !p.has_approval {
+                upsert_receipt(tx, p, RoutineReceiptStatus::PausedForApproval, "crew")?;
+                return Ok(RoutineTriggerOutcome::PausedForApproval);
+            }
+
+            let actor = if p.has_approval { "person" } else { "crew" };
+            upsert_receipt(tx, p, RoutineReceiptStatus::Dispatched, actor)?;
+            Ok(RoutineTriggerOutcome::Dispatched)
         })
     }
 }

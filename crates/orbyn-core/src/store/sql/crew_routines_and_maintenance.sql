@@ -48,6 +48,7 @@ CREATE TABLE crew_feature_health (
     bound_design_frames_json TEXT NOT NULL CHECK(json_valid(bound_design_frames_json)),
     verified_revision TEXT,
     last_checked_at TEXT,
+    repair_revision TEXT,
     repair_attempts_for_rev INTEGER NOT NULL DEFAULT 0,
     watcher_enabled INTEGER NOT NULL CHECK(watcher_enabled IN (0,1)) DEFAULT 1,
     evidence_uri TEXT,

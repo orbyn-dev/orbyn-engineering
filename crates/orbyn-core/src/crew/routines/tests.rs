@@ -185,4 +185,33 @@ fn hop_limit_dedup_quiet_hours_and_approval_gate_enforced() {
             .unwrap(),
         RoutineTriggerOutcome::AlreadyProcessed
     );
+
+    // Explicitly approving a PausedForApproval receipt during quiet hours dispatches
+    // cleanly instead of overwriting PausedForApproval with SkippedQuietHours.
+    let quiet_mutating = core
+        .create_crew_routine_chain(
+            &project_id,
+            CreateRoutineChainRequest {
+                name: "Quiet-hours linked PR".into(),
+                trigger_kind: RoutineTriggerKind::CiFailure,
+                next_routine_id: None,
+                action_kind: RoutineActionKind::PrepareLinkedPr,
+                requires_approval: Some(true),
+                quiet_hours_start: Some(22),
+                quiet_hours_end: Some(6),
+                enabled: Some(true),
+            },
+            "person",
+        )
+        .unwrap();
+    assert_eq!(
+        core.trigger_routine_chain(&project_id, &quiet_mutating.id, "rev-q1", 0, 14, false)
+            .unwrap(),
+        RoutineTriggerOutcome::PausedForApproval
+    );
+    assert_eq!(
+        core.trigger_routine_chain(&project_id, &quiet_mutating.id, "rev-q1", 0, 23, true)
+            .unwrap(),
+        RoutineTriggerOutcome::Dispatched
+    );
 }
