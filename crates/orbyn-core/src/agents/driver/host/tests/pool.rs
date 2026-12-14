@@ -68,7 +68,7 @@ async fn a_protocol_mismatch_is_final_and_names_both_numbers() {
         }
     );
     // nothing restarts it
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    tokio::task::yield_now().await;
     assert_eq!(rig.pool.status().await.restart_count, 0);
     assert!(rig.pool.acquire().await.is_err());
 }
@@ -136,7 +136,7 @@ async fn five_restarts_in_five_minutes_make_the_family_unavailable_until_asked()
     let refusal = rig.pool.acquire().await.unwrap_err();
     assert!(refusal.0.contains("unavailable"));
     // no restarts until the person asks
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    tokio::task::yield_now().await;
     assert_eq!(rig.pool.status().await.restart_count, 5);
     rig.pool.retry().await;
     assert_eq!(rig.pool.state(), HostState::Crashed);

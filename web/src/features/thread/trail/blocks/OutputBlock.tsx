@@ -11,7 +11,7 @@ import {
   isDroppedOutputNotice,
   lineCount,
   parseDroppedMetadata,
-} from "../../toolCalls";
+} from "../../tools/toolCalls";
 import { MoreBar } from "./BlockParts";
 
 export function OutputBlock({ item, running }: { item: ToolItem; running: boolean }) {

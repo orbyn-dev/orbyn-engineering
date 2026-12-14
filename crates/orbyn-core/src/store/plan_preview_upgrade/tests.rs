@@ -1,6 +1,6 @@
 use rusqlite::{Connection, params};
 
-use crate::store::{migrate, migrations::MIGRATIONS};
+use crate::store::{migrate, migrations::MIGRATIONS, store_sql as sql};
 
 fn at_118(conn: &Connection) {
     conn.execute_batch(
@@ -28,29 +28,29 @@ fn apply(conn: &Connection, version: i64, sql: &str) {
 }
 
 const PLAN_SQL: [&str; 3] = [
-    include_str!("../session_plan_revisions.sql"),
-    include_str!("../crew_plan_steps.sql"),
-    include_str!("../session_plan_continuations.sql"),
+    sql!("threads/session_plan_revisions.sql"),
+    sql!("crew_planning/crew_plan_steps.sql"),
+    sql!("threads/session_plan_continuations.sql"),
 ];
 
 // Fixtures use the historical SQL directly, independent of the current ledger order.
 fn shipped(conn: &Connection, latest: i64) {
     at_118(conn);
     if latest >= 119 {
-        apply(conn, 119, include_str!("../crew_goals.sql"));
+        apply(conn, 119, sql!("crew_planning/crew_goals.sql"));
         conn.execute_batch(
             r#"INSERT INTO crew_goals(id, thread_id, body) VALUES ('goal', 's', '{"id":"goal","state":"active"}');"#,
         ).unwrap();
     }
     if latest >= 120 {
-        apply(conn, 120, include_str!("../crew_futures.sql"));
+        apply(conn, 120, sql!("crew_planning/crew_futures.sql"));
         conn.execute_batch(
             r#"INSERT INTO crew_futures_settings VALUES ('p', 1);
                INSERT INTO crew_futures_experiments VALUES ('exp', 'p', '{"id":"exp","sample":42}');"#,
         ).unwrap();
     }
     if latest >= 121 {
-        apply(conn, 121, include_str!("../thread_parent_run.sql"));
+        apply(conn, 121, sql!("threads/thread_parent_run.sql"));
         conn.execute_batch(
             "INSERT INTO threads (id, project_id, title, engine, cwd, created_at, updated_at,
                                   parent_thread_id, relation, parent_run_id)
@@ -59,7 +59,7 @@ fn shipped(conn: &Connection, latest: i64) {
         .unwrap();
     }
     if latest >= 122 {
-        apply(conn, 122, include_str!("../crew_decisions.sql"));
+        apply(conn, 122, sql!("crew_planning/crew_decisions.sql"));
         conn.execute_batch(
             "INSERT INTO crew_decisions
              (id, project_id, domain, setting_key, title, current_version_id, created_at, updated_at)
@@ -365,8 +365,7 @@ fn preview_ddl_can_cross_checkouts_without_accepting_schema_drift() {
     }
     let mut conn = Connection::open_in_memory().unwrap();
     at_118(&conn);
-    let drift =
-        include_str!("../session_plan_revisions.sql").replace("payload TEXT", "payload BLOB");
+    let drift = sql!("threads/session_plan_revisions.sql").replace("payload TEXT", "payload BLOB");
     apply(&conn, 119, &drift);
     assert!(migrate(&mut conn).is_err());
     assert_eq!(
@@ -474,12 +473,12 @@ fn a_failure_recording_126_rolls_back_the_whole_window_and_retries_after_reopen(
 #[test]
 fn complete_objects_in_an_unrecognized_order_do_not_claim_preview_versions() {
     for ddl in [
-        include_str!("../crew_futures.sql"),
-        include_str!("../thread_parent_run.sql"),
-        include_str!("../crew_decisions.sql"),
+        sql!("crew_planning/crew_futures.sql"),
+        sql!("threads/thread_parent_run.sql"),
+        sql!("crew_planning/crew_decisions.sql"),
         PLAN_SQL[1],
         PLAN_SQL[2],
-        include_str!("../step_watches.sql"),
+        sql!("threads/step_watches.sql"),
     ] {
         let mut conn = Connection::open_in_memory().unwrap();
         at_118(&conn);
@@ -514,7 +513,7 @@ fn later_versions_may_extend_the_schema_but_never_authorize_shifting_a_partial_l
 
 fn watch_preview(conn: &Connection, first: i64, latest: i64) {
     preview(conn, first, latest - 1);
-    apply(conn, latest, include_str!("../step_watches.sql"));
+    apply(conn, latest, sql!("threads/step_watches.sql"));
     conn.execute_batch(
         r#"INSERT INTO step_watches VALUES
             ('w', 's', 'p', 'secondary', 37, 'github.com/example/repo', 1, 8, 2,
@@ -639,7 +638,7 @@ fn a_contiguous_ledger_cannot_authorize_an_unreleased_watch_combination() {
 
 #[test]
 fn partial_or_malformed_parent_run_schema_cannot_claim_version_121() {
-    let official = include_str!("../thread_parent_run.sql");
+    let official = sql!("threads/thread_parent_run.sql");
     for ddl in [
         "ALTER TABLE threads ADD COLUMN parent_run_id TEXT;".to_owned(),
         "CREATE INDEX threads_by_parent_run ON threads(parent_thread_id);".to_owned(),
@@ -668,7 +667,7 @@ fn partial_or_malformed_parent_run_schema_cannot_claim_version_121() {
 fn an_unrecorded_parent_run_migration_cannot_replace_a_preview_marker() {
     let mut conn = Connection::open_in_memory().unwrap();
     preview(&conn, 121, 123);
-    conn.execute_batch(include_str!("../thread_parent_run.sql"))
+    conn.execute_batch(sql!("threads/thread_parent_run.sql"))
         .unwrap();
     let before = snapshot(&conn);
     assert!(migrate(&mut conn).is_err());

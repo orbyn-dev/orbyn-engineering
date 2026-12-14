@@ -1,0 +1,142 @@
+import type { ReactNode } from "react";
+import type { PullRequest, PullRequestDetail } from "../../../../api/types";
+import { Loading } from "../../../../product/ui/states";
+import { tabKeys } from "../../../../ui/tabKeys";
+import { ProofFromCrewCard, RunTab } from "../../../crew";
+import { bodyOpensWith } from "../../model/pullModel";
+import { ProviderNotice } from "../ProviderNotice";
+import { PullCode } from "../PullCode";
+import { PullConversation } from "../PullConversation";
+import { FilesCard } from "../PullDetailBlocks";
+import { PAGE_LABELS, type Tab } from "../PullDetailParts";
+import { PullGuide } from "../PullGuide";
+import { ChangeBreakdownCard } from "../PullLinkedCards";
+import type { useFileList } from "../pullRepo";
+import { Checks } from "../PullSummaryCards";
+import { TimelineList, type TimelineRead } from "../PullTimeline";
+import { RequestedChangesEntry } from "../RequestChanges";
+import type { usePullChecks } from "../usePullChecks";
+import type { usePullReview } from "../usePullReview";
+
+export interface PullPageBodyProps {
+  projectId: string;
+  number: number;
+  repoId: string | undefined;
+  page: boolean;
+  tab: Tab;
+  setTab: (next: Tab) => void;
+  tabsId: string;
+  pageOrder: readonly Tab[];
+  counts: Partial<Record<Tab, number | null | undefined>>;
+  current: PullRequestDetail;
+  pull: PullRequest;
+  head: string;
+  files: PullRequestDetail["changed_files"];
+  additions: PullRequestDetail["additions"];
+  deletions: PullRequestDetail["deletions"];
+  scoped: boolean;
+  fileList: ReturnType<typeof useFileList>;
+  checkList: ReturnType<typeof usePullChecks>;
+  review: ReturnType<typeof usePullReview>["review"];
+  requested: ReturnType<typeof usePullReview>["requested"];
+  activity: TimelineRead;
+  runTask: string | null;
+  runPending: boolean;
+  runResolved: boolean;
+  description: ReactNode;
+  side: ReactNode;
+  reloadDetail: () => void;
+  reloadDetailNow: () => void;
+}
+
+export function PullPageBody({
+  projectId,
+  number,
+  repoId,
+  page,
+  tab,
+  setTab,
+  tabsId,
+  pageOrder,
+  counts,
+  current,
+  pull,
+  head,
+  files,
+  additions,
+  deletions,
+  scoped,
+  fileList,
+  checkList,
+  review,
+  requested,
+  activity,
+  runTask,
+  runPending,
+  runResolved,
+  description,
+  side,
+  reloadDetail,
+  reloadDetailNow,
+}: PullPageBodyProps) {
+  return (
+    <>
+      <div className="pull-page-tabs" role="tablist" aria-label="Pull request" onKeyDown={(event) => tabKeys(event, (at) => setTab(pageOrder[at] ?? "summary"))}>
+        {pageOrder.map((entry) => (
+          <button
+            key={entry}
+            type="button"
+            role="tab"
+            id={`${tabsId}-${entry}`}
+            aria-controls={`${tabsId}-panel`}
+            aria-selected={tab === entry}
+            tabIndex={tab === entry ? 0 : -1}
+            onClick={() => setTab(entry)}
+          >
+            {PAGE_LABELS[entry]}
+            {counts[entry] !== undefined && counts[entry] !== null ? ` \u00b7 ${counts[entry]}` : ""}
+          </button>
+        ))}
+      </div>
+      <div className="pull-page-body" role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-${tab}`}>
+      {tab === "guide" || tab === "code" || tab === "timeline" || tab === "checks" || (tab === "run" && (runTask !== null || runPending)) ? (
+        <div className="pull-cols">
+          <div className="pull-main">
+            {tab === "guide" ? (
+              <PullGuide projectId={projectId} number={number} headSha={current.head_sha} />
+            ) : tab === "code" ? (
+              <PullCode review={review} projectId={projectId} number={number} headBranch={pull.head} head={head} expected={files} shared={fileList} onReviewed={reloadDetail} onStale={reloadDetailNow} />
+            ) : tab === "timeline" ? (
+              <>
+                <PullConversation review={review} projectId={projectId} number={number} />
+                <TimelineList events={activity} />
+              </>
+            ) : tab === "run" && runTask !== null ? (
+              <RunTab task={runTask} pull={number} currentHead={current.head_sha} />
+            ) : tab === "run" ? (
+              <Loading label="Opening the run page" />
+            ) : (
+              <Checks shared={scoped ? checkList : undefined} projectId={projectId} number={number} pull={pull} />
+            )}
+          </div>
+          <div className="pull-side">{side}</div>
+        </div>
+      ) : (
+        <div className="pull-cols">
+          <div className="pull-main">
+            <div className="pull-card pull-summary">
+              {bodyOpensWith(current.body, "Summary") ? null : <b>Summary</b>}
+              {description}
+            </div>
+            {page && !repoId ? <ProofFromCrewCard taskId={runTask} runResolved={runResolved} currentHead={current.head_sha} onOpenRun={() => setTab("run")} /> : null}
+            {requested !== null ? <RequestedChangesEntry note={requested} /> : null}
+            <ChangeBreakdownCard projectId={projectId} number={number} />
+            {scoped && fileList.error ? <ProviderNotice section="Files" error={fileList.error} retry={fileList.error.code === "pull_head_changed" ? reloadDetailNow : fileList.reloadNow} /> : <FilesCard files={fileList.data ?? []} additions={additions === null ? null : Number(additions)} deletions={deletions === null ? null : Number(deletions)} />}
+          </div>
+          <div className="pull-side">{side}</div>
+        </div>
+      )}
+    </div>
+    </>
+  );
+}

@@ -1,310 +1,52 @@
-import {
-  Brain,
-  GitBranch,
-  CircleCheck,
-  Loader2,
-  PanelRight,
-  ShieldAlert,
-  Target,
-} from "lucide-react";
+import { ShieldAlert } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { api } from "./api";
-import { toFailure } from "../../lib/useAsync";
-import { useCommand } from "../../product/shell/shortcuts";
-import type { Project, RunState, Thread } from "../../api/types";
-import { relativeTime } from "../../lib/format";
-import { runStateLabels } from "../../product/runs/stateLabels";
+import type { Project } from "../../api/types";
 import { useLingering, useSettledAfter } from "../../lib/lingering";
+import { panelOverlays, useLayoutWidth } from "../../lib/useLayout";
 import { usePanelMotion } from "../../product/panels/panelAnimations";
-import { isWide, panelOverlays, useLayoutWidth } from "../../lib/useLayout";
-import { useEscapeClose } from "../../ui/useEscapeClose";
+import { useCommand } from "../../product/shell/shortcuts";
 import { useSidebarDrawer } from "../../product/shell/sidebarDrawer";
 import { markReachable, markUnreachable, useConnectionKind } from "../../product/state/connection";
 import { routeHref } from "../../product/state/route";
 import { useThreadLogs, useThreadStream } from "../../product/state/threadLogs";
-import { BranchShortcut, GitActions } from "./GitControl";
-import { LedgerPin } from "./LedgerPin";
 import { useUi } from "../../product/state/ui";
 import { engineById, useWorkspace } from "../../product/state/workspace";
-import { IconButton, LinkButton } from "../../ui/controls";
-import { Empty, ErrorState, Loading, NarrowBack } from "../../product/ui/states";
 import { StarterPrompts } from "../../product/ui/StarterPrompts";
-import { openAttentionTerminal, PanelHost, TaskGateBar, TerminalAttention, TerminalBar } from "../panels";
-import { threadRunState, useThreadBranch } from "../workspace";
-import { Composer } from "./composer/Composer";
-import { DetailsPanel } from "./details/DetailsPanel";
-import { SessionFollowTitle, useSessionHeader } from "./SessionFollow";
-import { SessionButton, ThreadHeaderMenu } from "./ThreadHeaderMenu";
-import { ArchivedBanner, CompactingStep, useThreadChip } from "./ThreadStates";
-import { FamilyChip, FamilyLine, FamilyPanel } from "../family";
-import { IssueChip } from "../issues";
+import { Empty, ErrorState, Loading } from "../../product/ui/states";
+import { LinkButton } from "../../ui/controls";
+import { useEscapeClose } from "../../ui/useEscapeClose";
+import { CrewSummaryCard } from "../crew";
+import { FamilyPanel } from "../family";
 import { ProjectMemoryPanel } from "../memory";
-import { ReposChip } from "../repos";
-import { PullChip } from "./PullChip";
-import { composerSettled, useComposerDock } from "./heroTransition";
-import { liveRunTools } from "../../product/timeline/liveRunTools";
-import { SideChatPanel } from "./SideChatPanel";
-import { openSideChat } from "./sideChat";
-import { QuestionCard } from "./QuestionCard";
-import { SubagentBar } from "./SubagentBar";
-import { ContextFullBanner, ImportedThreadMarker, ImportedThreadPill, LimitBanner, ThreadErrorBanner, isContextNearlyFull } from "./ThreadBanners";
-import { ConnectionStatus, ServiceDownBanner } from "./ConnectionStatus";
-import { WorktreeSetupCard } from "./WorktreeSetupCard";
-import { ThreadFind } from "./ThreadFind";
+import { openAttentionTerminal, PanelHost, TaskGateBar, TerminalAttention, TerminalBar } from "../panels";
+import { ArchivedBanner, CompactingStep } from "./ThreadStates";
 import { Transcript } from "./Transcript";
-import { EarlierMessages } from "./earlier/EarlierMessages";
-import { FavoriteEditorShortcut } from "./OpenInEditor";
-import { ProjectActionShortcuts } from "./ProjectActionShortcuts";
-import { RedactionOffChip } from "./RedactionOffChip";
-import { ThreadEngineMarks } from "./ThreadEngineMarks";
-import { CrewSummaryCard, isBotWaitingApproval } from "../crew";
-import type { DelegatedBotSummary } from "../../generated/DelegatedBotSummary";
-import { ThreadBotStrip } from "./crew/ThreadBotStrip";
-import { botStatusLabelOf, isDelegatedBotLive } from "./crew/botMapping";
+import { ServiceDownBanner } from "./banners/ConnectionStatus";
+import { ContextFullBanner, ImportedThreadMarker, LimitBanner, ThreadErrorBanner, isContextNearlyFull } from "./banners/ThreadBanners";
+import { WorktreeSetupCard } from "./banners/WorktreeSetupCard";
+import { Composer } from "./composer/Composer";
 import { CrewGoalLink, ThreadDelegationCard } from "./crew/ThreadDelegationCard";
+import { isDelegatedBotLive } from "./crew/botMapping";
 import { useThreadBotPanelTabs } from "./crew/useThreadBotPanelTabs";
-import { useThreadCrewChannel, type ThreadCrewChannel } from "./crew/useThreadCrewChannel";
+import { useThreadCrewChannel } from "./crew/useThreadCrewChannel";
+import { DetailsPanel } from "./details/DetailsPanel";
+import { EarlierMessages } from "./earlier/EarlierMessages";
+import { FavoriteEditorShortcut } from "./header/OpenInEditor";
+import { ProjectActionShortcuts } from "./header/ProjectActionShortcuts";
+import { composerSettled, useComposerDock } from "./heroTransition";
+import { QuestionCard } from "./prompts/QuestionCard";
+import { SubagentBar } from "./prompts/SubagentBar";
+import { LedgerPin } from "./session/LedgerPin";
 import { useVisit } from "./useVisit";
+import { SideChatPanel } from "./view/SideChatPanel";
+import { ThreadFind } from "./view/ThreadFind";
+import { GoalLine, RunStatusLine } from "./view/ThreadStatusLines";
+import { TopBar } from "./view/ThreadTopBar";
+import { openSideChat } from "./view/sideChat";
+import { useProactivePanels } from "./view/useProactivePanels";
 
-export function TopBar({
-  thread,
-  project,
-  detailsShown: _detailsShown,
-  panelShown,
-  onToggleDetails,
-  onTogglePanel,
-  bots, handoff,
-  selectedBotId,
-  onSelectBot,
-}: {
-  thread: Thread;
-  project: Project | null;
-  detailsShown: boolean;
-  panelShown: boolean;
-  onToggleDetails(): void;
-  onTogglePanel(): void;
-  bots?: readonly DelegatedBotSummary[];
-  handoff?: ThreadCrewChannel["handoff"];
-  selectedBotId?: string | null;
-  onSelectBot?: (botId: string | null) => void;
-}) {
-  const layout = useLayoutWidth();
-  const openPanelTab = useUi((state) => state.openPanelTab);
-  const togglePanel = useUi((state) => state.togglePanel);
-  const projectBranch = useWorkspace(
-    (state) => state.managed.data?.targets.find((t) => t.project_id === thread.project_id)?.branch ?? null,
-  );
-  // The checkout's own branch while the explorer follows it; until then the thread's, or its project's as the shell last read it.
-  const liveBranch = useThreadBranch(thread);
-  const branch = liveBranch ?? thread.worktree?.branch ?? projectBranch;
-  const state = threadRunState(thread);
-  const narrow = layout === "phone";
-  const { connection, follow } = useSessionHeader(thread, project);
-  const chip = useThreadChip(thread);
-
-  return (
-    <header className="topbar">
-      {narrow ? <NarrowBack /> : null}
-      <div className="crumbs">
-        <SessionFollowTitle thread={thread} bots={bots} summary={follow} narrow={narrow} />
-        <span className="page-sub">
-          {branch ? (
-            <span className="page-sub-item topbar-branch" title={branch}>
-              <GitBranch size={13} aria-hidden />
-              <span className="topbar-branch-name">{branch}</span>
-            </span>
-          ) : null}
-          <RedactionOffChip projectId={thread.project_id} />
-          <ThreadEngineMarks thread={thread} />
-          {project ? (
-            <span className="page-sub-item topbar-project" title={project.path}>
-              {project.name}
-            </span>
-          ) : null}
-          <ImportedThreadPill thread={thread} />
-          <FamilyLine thread={thread} />
-          {connection ? <ConnectionStatus /> : chip ?? (thread.active_run && state ? <span className="page-sub-item">{runStateLabels[state]}</span> : null)}
-        </span>
-        <ReposChip thread={thread} />
-        <IssueChip thread={thread} />
-        <PullChip thread={thread} />
-        <FamilyChip thread={thread} bots={bots} />
-      </div>
-      {bots && bots.length > 0 && onSelectBot ? (
-        <ThreadBotStrip bots={bots} handoff={handoff} selectedBotId={selectedBotId ?? null} onSelectBot={onSelectBot} />
-      ) : null}
-      <GitActions thread={thread} />
-      {branch ? <BranchShortcut thread={thread} /> : null}
-      <SessionButton threadId={thread.id} bots={bots} showButton={isWide(layout)} />
-      <div className="layout-toggles" role="group" aria-label="Layout">
-        {/* A plain button on the phone: the sheet replaces the whole thread, header included, so it is never shown pressed. */}
-        <IconButton label="Show side panel" data-panel-toggle pressed={narrow ? undefined : panelShown} onClick={onTogglePanel}>
-          <PanelRight size={16} aria-hidden />
-        </IconButton>
-        <ThreadHeaderMenu
-          sessionHint={narrow ? follow : null}
-          bots={bots}
-          thread={thread}
-          onToggleDetails={onToggleDetails}
-          onToggleTerminal={() => togglePanel("terminal")}
-          onOpenMemory={() => openPanelTab("memory")}
-        />
-      </div>
-    </header>
-  );
-}
-
-const statusSentence = (state: RunState, tools: number): string => {
-  if (state === "running") {
-    if (tools === 0) return "Thinking";
-    return tools === 1 ? "Waiting on 1 tool" : `Waiting on ${tools} tools`;
-  }
-  return runStateLabels[state];
-};
-
-/** The server's run state, with the Stop action, at the end of the conversation. */
-/** The goal at the end of the thread, and the words that change it. */
-function GoalLine({ thread, canPause }: { thread: Thread; canPause: boolean }) {
-  const goal = thread.goal;
-  const refreshThread = useWorkspace((store) => store.refreshThread);
-  const pushToast = useUi((store) => store.pushToast);
-  if (!goal) return null;
-  const send = (prompt: string) => {
-    (thread.active_run ? api.enqueue(thread.id, prompt, []) : api.startRun(thread.id, prompt)).then(
-      () => void refreshThread(thread.id),
-      (failure: unknown) => pushToast(`Couldn't change the goal. ${toFailure(failure).message}`),
-    );
-  };
-  const paused = goal.status === "paused";
-  return (
-    <p className="end-line">
-      <Target size={14} aria-hidden />
-      <span className="end-line-text">
-        Goal: {goal.objective}
-        {goal.status === "active" ? "" : ` (${goal.status.replace(/_/g, " ")})`}
-      </span>
-      {canPause ? (
-        <button type="button" className="text-action" onClick={() => send(paused ? "/goal resume" : "/goal pause")}>
-          {paused ? "Resume" : "Pause"}
-        </button>
-      ) : null}
-      <button type="button" className="text-action" onClick={() => send("/goal clear")}>
-        Clear
-      </button>
-    </p>
-  );
-}
-
-function RunStatusLine({
-  thread,
-  activeBots = [],
-}: {
-  thread: Thread;
-  activeBots?: readonly DelegatedBotSummary[];
-}) {
-  const state = threadRunState(thread);
-  const active = thread.active_run;
-  const log = useThreadLogs((store) => store.logs[thread.id]);
-  const tools = useMemo(() => liveRunTools(log, active, thread.id), [log, active, thread.id]);
-  const putThread = useWorkspace((store) => store.putThread);
-
-  if (!active && activeBots.length > 0) {
-    const allWaiting = activeBots.every((bot) => isBotWaitingApproval(bot));
-    const verb = allWaiting ? "waiting" : "working";
-    const label = activeBots.length === 1 ? `1 bot ${verb}` : `${activeBots.length} bots ${verb}`;
-    const detail = activeBots.map((bot) => `${bot.bot_name} (${botStatusLabelOf(bot)})`).join(", ");
-    return (
-      <div className="thread-state run-status-row" role="status">
-        <Loader2 size={14} className="spin" aria-hidden />
-        <span className="run-status">{label}</span>
-        <span className="run-status-detail">{detail}</span>
-      </div>
-    );
-  }
-
-  if (!state) return <div className="thread-state" role="status" />;
-  if (!active) {
-    // Failed and cancelled runs already have a notice in the log.
-    const settledAt = thread.lifecycle?.settled_at;
-    return (
-      <div className="thread-state" role="status">
-        <span className={state === "interrupted" ? "run-status" : "sr-only"}>{runStateLabels[state]}</span>
-        {settledAt ? (
-          <p className="end-line">
-            <CircleCheck size={14} aria-hidden />
-            Settled {relativeTime(settledAt).toLowerCase()}
-            <button
-              type="button"
-              className="text-action"
-              onClick={() => {
-                void api.patchThread(thread.id, { settled: false }).then(putThread);
-              }}
-            >
-              Unsettle
-            </button>
-          </p>
-        ) : null}
-      </div>
-    );
-  }
-
-  // The approval row itself says what the run is waiting for.
-  if (state === "awaiting_approval") {
-    return (
-      <div className="thread-state" role="status">
-        <span className="sr-only">Approval</span>
-      </div>
-    );
-  }
-
-  return (
-    <div className="thread-state run-status-row" role="status">
-      {tools.length === 0 ? <Brain size={14} aria-hidden /> : <Loader2 size={14} className="spin" aria-hidden />}
-      <span className="run-status">{statusSentence(state, tools.length)}</span>
-      {tools.length > 0 ? (
-        <span className="run-status-detail">{tools.map((tool) => tool.name).join(", ")}</span>
-      ) : null}
-    </div>
-  );
-}
-
-const PROACTIVE_FILES = 3;
-const PROACTIVE_LINES = 50;
-
-/** Runs that already had their chance, so closing the panel or coming back never reopens it. */
-const proactiveHandled = new Set<string>();
-const lastDiffCache = new WeakMap<readonly import("../../product/timeline/types").ThreadItem[], import("../../product/timeline/types").DiffSummaryItem | undefined>();
-
-function lastDiffItem(items: readonly import("../../product/timeline/types").ThreadItem[] | undefined) {
-  if (!items) return undefined;
-  if (lastDiffCache.has(items)) return lastDiffCache.get(items);
-  const found = items.findLast((item) => item.kind === "diff");
-  const diff = found?.kind === "diff" ? found : undefined;
-  lastDiffCache.set(items, diff);
-  return diff;
-}
-
-/** Opens Changes after a turn that touched a lot, unless the setting is off or a panel is up. */
-function useProactivePanels(threadId: string, runId: string | null) {
-  const live = useRef(new Set<string>());
-  const items = useThreadLogs((state) => state.logs[threadId]?.items);
-  const changed = useMemo(() => lastDiffItem(items), [items]);
-  useEffect(() => {
-    if (runId) live.current.add(runId);
-  }, [runId]);
-  useEffect(() => {
-    if (runId || changed?.kind !== "diff" || !changed.runId || proactiveHandled.has(changed.runId)) return;
-    // A fast turn can end before this view sees it run, so one sent from here counts too.
-    const sentHere = useThreadLogs.getState().prompts[threadId]?.some((prompt) => prompt.runId === changed.runId);
-    if (!sentHere && !live.current.has(changed.runId)) return;
-    proactiveHandled.add(changed.runId);
-    const ui = useUi.getState();
-    if (!ui.proactivePanels || ui.panelOpen === true) return;
-    const lines = changed.files.reduce((sum, file) => sum + (file.additions ?? 0) + (file.deletions ?? 0), 0);
-    if (changed.files.length >= PROACTIVE_FILES || lines >= PROACTIVE_LINES) ui.togglePanel("diff");
-  }, [threadId, runId, changed]);
-}
+export { TopBar } from "./view/ThreadTopBar";
 
 function DraftHero({
   project,

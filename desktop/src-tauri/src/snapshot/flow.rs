@@ -253,48 +253,90 @@ mod tests {
     use super::*;
 
     const OWN: &str = "com.example.own";
-    type Seen = Arc<Mutex<Vec<(String, Value)>>>;
+    type Seen = Arc<SeenEvents>;
     /// A capture outcome a case runs, and the failure reason it must report.
     type Case = (fn() -> Result<Captured, Failure>, &'static str);
+
+    #[derive(Default)]
+    struct SeenEvents {
+        events: Mutex<Vec<(String, Value)>>,
+        changed: std::sync::Condvar,
+    }
 
     struct FakeEvents(Seen);
 
     impl Events for FakeEvents {
         fn emit(&self, name: &str, payload: Value) {
-            self.0.lock().unwrap().push((name.to_owned(), payload));
+            self.0
+                .events
+                .lock()
+                .unwrap()
+                .push((name.to_owned(), payload));
+            self.0.changed.notify_all();
         }
     }
 
-    struct Fake(fn() -> Result<Captured, Failure>, Duration);
+    struct Signal(Mutex<bool>, std::sync::Condvar);
+
+    impl Signal {
+        fn new() -> Arc<Self> {
+            Arc::new(Self(Mutex::new(false), std::sync::Condvar::new()))
+        }
+
+        fn open(&self) {
+            *self.0.lock().unwrap() = true;
+            self.1.notify_all();
+        }
+
+        fn wait_timeout(&self, timeout: Duration) -> bool {
+            let guard = self.0.lock().unwrap();
+            let (_guard, result) = self
+                .1
+                .wait_timeout_while(guard, timeout, |open| !*open)
+                .unwrap();
+            !result.timed_out()
+        }
+    }
+
+    struct OpenOnDrop(Arc<Signal>);
+
+    impl Drop for OpenOnDrop {
+        fn drop(&mut self) {
+            self.0.open();
+        }
+    }
+
+    struct Fake(fn() -> Result<Captured, Failure>, Option<Arc<Signal>>);
 
     impl Capturer for Fake {
         fn capture_frontmost(
             &self,
             _is_excluded: &dyn Fn(&str, &str) -> bool,
         ) -> Result<Captured, Failure> {
-            std::thread::sleep(self.1);
+            if let Some(hold) = &self.1 {
+                let guard = hold.0.lock().unwrap();
+                let _guard = hold.1.wait_while(guard, |open| !*open).unwrap();
+            }
             (self.0)()
         }
     }
 
-    fn ready() -> Result<Captured, Failure> {
+    fn sample(accessible_text: Option<&str>) -> Result<Captured, Failure> {
         Ok(Captured {
             png: b"png bytes".to_vec(),
             app_name: "Notes".to_owned(),
             window_title: "Weekly plan".to_owned(),
             app_id: "com.apple.Notes".to_owned(),
-            accessible_text: None,
+            accessible_text: accessible_text.map(str::to_owned),
         })
     }
 
+    fn ready() -> Result<Captured, Failure> {
+        sample(None)
+    }
+
     fn ready_with_text() -> Result<Captured, Failure> {
-        Ok(Captured {
-            png: b"png bytes".to_vec(),
-            app_name: "Notes".to_owned(),
-            window_title: "Weekly plan".to_owned(),
-            app_id: "com.apple.Notes".to_owned(),
-            accessible_text: Some("Line one\nLine two".to_owned()),
-        })
+        sample(Some("Line one\nLine two"))
     }
 
     fn excluded() -> Result<Captured, Failure> {
@@ -322,7 +364,7 @@ mod tests {
     }
 
     fn set_up(limit: Duration) -> (Seen, Flow) {
-        let seen: Seen = Arc::new(Mutex::new(Vec::new()));
+        let seen: Seen = Arc::new(SeenEvents::default());
         let mut flow = Flow::new(
             Arc::new(Mutex::new(Pending::default())),
             Arc::new(Gate::default()),
@@ -333,7 +375,8 @@ mod tests {
     }
 
     fn names(seen: &Seen) -> String {
-        seen.lock()
+        seen.events
+            .lock()
             .unwrap()
             .iter()
             .map(|(name, _)| name.as_str())
@@ -341,35 +384,55 @@ mod tests {
             .join(",")
     }
 
-    fn start(flow: &Flow, outcome: fn() -> Result<Captured, Failure>, sleep: Duration) -> String {
+    fn run_with(flow: &Flow, id: String, cancelled: Arc<AtomicBool>, capturer: Box<dyn Capturer>) {
+        let settings = Settings {
+            snapshot_enabled: true,
+            ..Settings::default()
+        };
+        flow.run(id, cancelled, capturer, settings, OWN.to_owned());
+    }
+
+    fn start_held(
+        flow: &Flow,
+        outcome: fn() -> Result<Captured, Failure>,
+        hold: Option<Arc<Signal>>,
+    ) -> String {
         let (id, cancelled) = flow.begin().unwrap();
-        flow.run(
+        run_with(
+            flow,
             id.clone(),
             cancelled.unwrap(),
-            Box::new(Fake(outcome, sleep)),
-            Settings {
-                snapshot_enabled: true,
-                ..Settings::default()
-            },
-            OWN.to_owned(),
+            Box::new(Fake(outcome, hold)),
         );
         id
     }
 
+    fn start(flow: &Flow, outcome: fn() -> Result<Captured, Failure>) -> String {
+        start_held(flow, outcome, None)
+    }
+
+    fn spawn_held(flow: &Flow) -> (OpenOnDrop, std::thread::JoinHandle<String>) {
+        let hold = Signal::new();
+        let release = OpenOnDrop(Arc::clone(&hold));
+        let flow = flow.clone();
+        let join = std::thread::spawn(move || start_held(&flow, ready, Some(hold)));
+        (release, join)
+    }
+
     fn wait_for_id(seen: &Seen) -> String {
-        for _ in 0..250 {
-            if let Some((_, payload)) = seen.lock().unwrap().first() {
-                return payload["id"].as_str().unwrap().to_owned();
-            }
-            std::thread::sleep(Duration::from_millis(2));
-        }
-        panic!("no started event");
+        let events = seen.events.lock().unwrap();
+        let (events, result) = seen
+            .changed
+            .wait_timeout_while(events, Duration::from_secs(5), |events| events.is_empty())
+            .unwrap();
+        assert!(!result.timed_out(), "no started event");
+        events[0].1["id"].as_str().unwrap().to_owned()
     }
 
     #[test]
     fn ready_is_stored_once_and_excluded_keeps_nothing() {
         let (seen, flow) = set_up(Duration::from_secs(1));
-        let id = start(&flow, ready, Duration::ZERO);
+        let id = start(&flow, ready);
         assert_eq!(names(&seen), "snapshot://started,snapshot://ready");
         let mut pending = flow.pending.lock().unwrap();
         let capture = pending.take(&id).unwrap();
@@ -377,10 +440,10 @@ mod tests {
         assert!(pending.take(&id).is_none());
 
         let (seen, flow) = set_up(Duration::from_secs(1));
-        let id = start(&flow, excluded, Duration::ZERO);
+        let id = start(&flow, excluded);
         assert_eq!(names(&seen), "snapshot://started,snapshot://excluded");
         assert_eq!(
-            seen.lock().unwrap()[1].1,
+            seen.events.lock().unwrap()[1].1,
             json!({ "id": id, "app_name": "1Password" })
         );
         assert!(flow.pending.lock().unwrap().is_empty());
@@ -389,7 +452,7 @@ mod tests {
     #[test]
     fn accessible_text_reaches_the_pending_capture() {
         let (seen, flow) = set_up(Duration::from_secs(1));
-        let id = start(&flow, ready_with_text, Duration::ZERO);
+        let id = start(&flow, ready_with_text);
         assert_eq!(names(&seen), "snapshot://started,snapshot://ready");
         let mut pending = flow.pending.lock().unwrap();
         let capture = pending.take(&id).unwrap();
@@ -406,9 +469,9 @@ mod tests {
         ];
         for (outcome, reason) in cases {
             let (seen, flow) = set_up(Duration::from_secs(1));
-            let _ = start(&flow, outcome, Duration::ZERO);
+            let _ = start(&flow, outcome);
             assert_eq!(names(&seen), "snapshot://started,snapshot://failed");
-            assert_eq!(seen.lock().unwrap()[1].1["reason"], reason);
+            assert_eq!(seen.events.lock().unwrap()[1].1["reason"], reason);
             assert!(flow.pending.lock().unwrap().is_empty());
         }
     }
@@ -416,12 +479,10 @@ mod tests {
     #[test]
     fn a_discard_during_the_capture_emits_nothing_more() {
         let (seen, flow) = set_up(Duration::from_secs(1));
-        let running = {
-            let flow = flow.clone();
-            std::thread::spawn(move || start(&flow, ready, Duration::from_millis(500)))
-        };
+        let (hold, running) = spawn_held(&flow);
         let id = wait_for_id(&seen);
         assert!(flow.gate.cancel(&id));
+        hold.0.open();
         running.join().unwrap();
         assert_eq!(names(&seen), "snapshot://started");
         assert!(flow.pending.lock().unwrap().is_empty());
@@ -430,25 +491,19 @@ mod tests {
     #[test]
     fn a_capture_can_start_right_after_a_discard() {
         let (seen, flow) = set_up(Duration::from_secs(1));
-        let running = {
-            let flow = flow.clone();
-            std::thread::spawn(move || start(&flow, ready, Duration::from_millis(500)))
-        };
+        let (hold, running) = spawn_held(&flow);
         let first = wait_for_id(&seen);
         assert!(flow.gate.cancel(&first));
+        hold.0.open();
 
         let (second, cancelled) = flow.begin().unwrap();
         assert_ne!(second, first);
         let cancelled = cancelled.expect("a discard releases the slot");
-        flow.run(
+        run_with(
+            &flow,
             second.clone(),
             cancelled,
-            Box::new(Fake(ready, Duration::ZERO)),
-            Settings {
-                snapshot_enabled: true,
-                ..Settings::default()
-            },
-            OWN.to_owned(),
+            Box::new(Fake(ready, None)),
         );
         running.join().unwrap();
 
@@ -464,14 +519,12 @@ mod tests {
     #[test]
     fn a_second_start_is_ignored() {
         let (seen, flow) = set_up(Duration::from_secs(1));
-        let running = {
-            let flow = flow.clone();
-            std::thread::spawn(move || start(&flow, ready, Duration::from_millis(500)))
-        };
+        let (hold, running) = spawn_held(&flow);
         let id = wait_for_id(&seen);
         let (second, cancelled) = flow.begin().unwrap();
         assert_eq!(second, id);
         assert!(cancelled.is_none());
+        hold.0.open();
         running.join().unwrap();
         assert_eq!(names(&seen), "snapshot://started,snapshot://ready");
         assert_eq!(flow.pending.lock().unwrap().len(), 1);
@@ -480,9 +533,11 @@ mod tests {
     #[test]
     fn a_slow_capture_times_out() {
         let (seen, flow) = set_up(Duration::from_millis(20));
-        let _ = start(&flow, ready, Duration::from_millis(200));
+        let hold = Signal::new();
+        let _release = OpenOnDrop(Arc::clone(&hold));
+        let _ = start_held(&flow, ready, Some(hold));
         assert_eq!(names(&seen), "snapshot://started,snapshot://failed");
-        assert_eq!(seen.lock().unwrap()[1].1["reason"], "timeout");
+        assert_eq!(seen.events.lock().unwrap()[1].1["reason"], "timeout");
         assert!(flow.pending.lock().unwrap().is_empty());
     }
 
@@ -491,6 +546,8 @@ mod tests {
     struct Stoppable {
         stop: Arc<AtomicBool>,
         ended: Arc<AtomicBool>,
+        stop_sig: Arc<Signal>,
+        ended_sig: Arc<Signal>,
     }
 
     impl Capturer for Stoppable {
@@ -498,16 +555,15 @@ mod tests {
             &self,
             _is_excluded: &dyn Fn(&str, &str) -> bool,
         ) -> Result<Captured, Failure> {
-            let started = Instant::now();
-            while !self.stop.load(Ordering::SeqCst) && started.elapsed() < Duration::from_secs(5) {
-                std::thread::sleep(Duration::from_millis(2));
-            }
+            self.stop_sig.wait_timeout(Duration::from_secs(5));
             self.ended.store(true, Ordering::SeqCst);
+            self.ended_sig.open();
             (ready)()
         }
 
         fn cancel(&self) {
             self.stop.store(true, Ordering::SeqCst);
+            self.stop_sig.open();
         }
     }
 
@@ -516,29 +572,27 @@ mod tests {
         let (seen, flow) = set_up(Duration::from_millis(20));
         let stop = Arc::new(AtomicBool::new(false));
         let ended = Arc::new(AtomicBool::new(false));
+        let stop_sig = Signal::new();
+        let ended_sig = Signal::new();
         let (id, cancelled) = flow.begin().unwrap();
-        flow.run(
+        run_with(
+            &flow,
             id,
             cancelled.unwrap(),
             Box::new(Stoppable {
                 stop: Arc::clone(&stop),
                 ended: Arc::clone(&ended),
+                stop_sig,
+                ended_sig: Arc::clone(&ended_sig),
             }),
-            Settings {
-                snapshot_enabled: true,
-                ..Settings::default()
-            },
-            OWN.to_owned(),
         );
         assert_eq!(names(&seen), "snapshot://started,snapshot://failed");
-        assert_eq!(seen.lock().unwrap()[1].1["reason"], "timeout");
+        assert_eq!(seen.events.lock().unwrap()[1].1["reason"], "timeout");
         assert!(stop.load(Ordering::SeqCst), "the flow asked it to stop");
-        for _ in 0..500 {
-            if ended.load(Ordering::SeqCst) {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(2));
-        }
+        assert!(
+            ended_sig.wait_timeout(Duration::from_secs(1)),
+            "the capture thread ended"
+        );
         assert!(ended.load(Ordering::SeqCst), "the capture thread ended");
         assert!(flow.pending.lock().unwrap().is_empty());
     }

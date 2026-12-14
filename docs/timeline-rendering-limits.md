@@ -162,7 +162,7 @@ projects; no service read, contract or route changed.
   its own run span (`runs[runId].endedAt == null`), never from the page's live flag,
   so a later live run cannot turn an older turn's missing calls into running ones.
 
-Tests: `web/src/features/thread/toolCalls.test.ts` covers the turn counts, an
+Tests: `web/src/features/thread/tools/toolCalls.test.ts` covers the turn counts, an
 interrupted and a normally ended run, plurals and a call still running;
 `web/src/features/thread/trail/ToolTrail.test.tsx` renders the failed row with and
 without a code, the no-result, interrupted and answered older-log rows, the count line

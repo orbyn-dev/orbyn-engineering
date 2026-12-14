@@ -259,7 +259,7 @@ impl ShellBridge {
         });
     }
 
-    fn publish(&self, event: ShellEvent) {
+    pub(crate) fn publish(&self, event: ShellEvent) {
         let mut held = lock(&self.held);
         if self.events.send(event.clone()).is_err() {
             if held.len() == HELD_EVENTS {

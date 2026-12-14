@@ -173,7 +173,8 @@ fn role_grants_fail_closed_expire_revoke_and_deny_reviewer_write() {
             .unwrap()
     );
 
-    // Teardown with revoke_grants=true revokes active grants on cancellation.
+    // Teardown with revoke_grants=true revokes ONLY (project_id, existing.role) grants,
+    // leaving concurrent grants for other roles intact.
     let ws = core
         .provision_role_workspace(
             &project_id,
@@ -185,13 +186,26 @@ fn role_grants_fail_closed_expire_revoke_and_deny_reviewer_write() {
             },
         )
         .unwrap();
-    let _active_grant = core
+    let _frontend_grant = core
         .grant_role_app_access(
             &project_id,
             CreateRoleGrantRequest {
                 role: WorkspaceRole::Frontend,
                 app_id: "figma".into(),
                 scope: RoleGrantScope::Read,
+                ttl_secs: 600,
+            },
+            "person",
+            Some("2026-12-14T04:00:00Z"),
+        )
+        .unwrap();
+    let _backend_grant = core
+        .grant_role_app_access(
+            &project_id,
+            CreateRoleGrantRequest {
+                role: WorkspaceRole::Backend,
+                app_id: "postgres-dev".into(),
+                scope: RoleGrantScope::Write,
                 ttl_secs: 600,
             },
             "person",
@@ -213,6 +227,71 @@ fn role_grants_fail_closed_expire_revoke_and_deny_reviewer_write() {
             )
             .unwrap()
     );
+    assert!(
+        core.check_role_app_access(
+            &project_id,
+            WorkspaceRole::Backend,
+            "postgres-dev",
+            RoleGrantScope::Write,
+            Some("2026-12-14T04:00:10Z"),
+        )
+        .unwrap()
+    );
+    // Torn-down workspace refuses takeover.
+    assert!(
+        core.crew_take_workspace_control(&project_id, &ws.id, "viewer-alice")
+            .is_err()
+    );
+}
+
+#[test]
+fn workspace_rejects_path_traversal_and_reconciles_stale_takeover_status() {
+    let (core, _dir, project_id) = test_core();
+
+    for bad_run_id in ["../escape", "/abs/path", "nested/run", "..", "a\\b"] {
+        let err = core
+            .provision_role_workspace(
+                &project_id,
+                ProvisionRoleWorkspaceRequest {
+                    run_id: bad_run_id.into(),
+                    role: WorkspaceRole::Qa,
+                    worktree_path: None,
+                    memory_budget_mb: None,
+                },
+            )
+            .unwrap_err();
+        assert!(
+            matches!(err, crate::error::CoreError::Invalid(_)),
+            "expected Invalid for run_id={bad_run_id:?}, got {err:?}"
+        );
+    }
+
+    // Reconcile DB paused_for_takeover back to active when in-memory takeover is gone
+    // (simulating 65s dead-man's switch expiry or process restart).
+    let ws = core
+        .provision_role_workspace(
+            &project_id,
+            ProvisionRoleWorkspaceRequest {
+                run_id: "run-reconcile".into(),
+                role: WorkspaceRole::Qa,
+                worktree_path: None,
+                memory_budget_mb: None,
+            },
+        )
+        .unwrap();
+    let _ = core
+        .crew_take_workspace_control(&project_id, &ws.id, "viewer-alice")
+        .unwrap();
+    // Simulate process restart / dead-man's switch clearing in-memory takeover.
+    core.crew_takeovers.remove_workspace(&ws.id);
+
+    let state = core.crew_workspaces_state(&project_id).unwrap();
+    let refreshed = state
+        .workspaces
+        .iter()
+        .find(|w| w.id == ws.id)
+        .expect("workspace present");
+    assert_eq!(refreshed.status, RoleWorkspaceStatus::Active);
 }
 
 #[test]

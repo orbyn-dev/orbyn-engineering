@@ -6,11 +6,18 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const STOP_GRACE: Duration = Duration::from_secs(5);
+const REAP_POLL: Duration = Duration::from_millis(50);
 
 pub(super) struct StartupGuard {
     child: Arc<Mutex<Child>>,
     stopping: Arc<AtomicBool>,
     armed: bool,
+    #[cfg(test)]
+    grace: Duration,
+    #[cfg(test)]
+    poll: Duration,
+    #[cfg(test)]
+    on_exit: Option<std::sync::mpsc::Sender<()>>,
 }
 
 impl StartupGuard {
@@ -19,6 +26,30 @@ impl StartupGuard {
             child,
             stopping,
             armed: true,
+            #[cfg(test)]
+            grace: STOP_GRACE,
+            #[cfg(test)]
+            poll: REAP_POLL,
+            #[cfg(test)]
+            on_exit: None,
+        }
+    }
+
+    #[cfg(test)]
+    fn with_reap(
+        child: Arc<Mutex<Child>>,
+        stopping: Arc<AtomicBool>,
+        grace: Duration,
+        poll: Duration,
+        on_exit: std::sync::mpsc::Sender<()>,
+    ) -> Self {
+        Self {
+            child,
+            stopping,
+            armed: true,
+            grace,
+            poll,
+            on_exit: Some(on_exit),
         }
     }
 
@@ -31,7 +62,17 @@ impl Drop for StartupGuard {
     fn drop(&mut self) {
         if self.armed {
             self.stopping.store(true, Ordering::SeqCst);
+            #[cfg(not(test))]
             reap_after_grace(self.child.clone());
+            #[cfg(test)]
+            {
+                let done = self.on_exit.take();
+                reap_after_grace_with(self.child.clone(), self.grace, self.poll, move || {
+                    if let Some(done) = done {
+                        let _ = done.send(());
+                    }
+                });
+            }
         }
     }
 }
@@ -39,21 +80,34 @@ impl Drop for StartupGuard {
 /// The caller closes the parent pipe first. Poll without holding the child lock
 /// across the grace period, then kill and reap if the service has not exited.
 pub(super) fn reap_after_grace(child: Arc<Mutex<Child>>) {
+    reap_after_grace_with(child, STOP_GRACE, REAP_POLL, || {});
+}
+
+fn reap_after_grace_with(
+    child: Arc<Mutex<Child>>,
+    grace: Duration,
+    poll: Duration,
+    on_exit: impl FnOnce() + Send + 'static,
+) {
     std::thread::spawn(move || {
-        let deadline = Instant::now() + STOP_GRACE;
+        let deadline = Instant::now() + grace;
         loop {
             if let Ok(mut child) = child.lock() {
                 match child.try_wait() {
-                    Ok(Some(_)) => return,
+                    Ok(Some(_)) => {
+                        on_exit();
+                        return;
+                    }
                     _ if Instant::now() >= deadline => {
                         let _ = child.kill();
                         let _ = child.wait();
+                        on_exit();
                         return;
                     }
                     _ => {}
                 }
             }
-            std::thread::sleep(Duration::from_millis(50));
+            std::thread::sleep(poll);
         }
     });
 }
@@ -69,7 +123,9 @@ mod tests {
     fn fixture() {
         if std::env::var_os("ORBYN_STARTUP_CHILD_FIXTURE").is_some() {
             println!("fixture ready");
-            std::thread::sleep(Duration::from_secs(60));
+            loop {
+                std::thread::park();
+            }
         }
     }
 
@@ -117,19 +173,26 @@ mod tests {
     fn failed_startup_marks_stopping_and_reaps_a_child_that_ignores_eof() {
         let child = child();
         let stopping = Arc::new(AtomicBool::new(false));
-        let guard = StartupGuard::new(child.clone(), stopping.clone());
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let guard = StartupGuard::with_reap(
+            child.clone(),
+            stopping.clone(),
+            Duration::from_millis(20),
+            Duration::from_millis(2),
+            done_tx,
+        );
         let stdin = child.lock().unwrap().stdin.take();
         drop(stdin);
         drop(guard);
         assert!(stopping.load(Ordering::SeqCst));
-        let deadline = Instant::now() + Duration::from_secs(8);
-        while child.lock().unwrap().try_wait().unwrap().is_none() {
-            if Instant::now() >= deadline {
-                let _ = child.lock().unwrap().kill();
-                panic!("startup failure left its child alive");
-            }
-            std::thread::sleep(Duration::from_millis(20));
+        if done_rx.recv_timeout(Duration::from_secs(8)).is_err() {
+            let _ = child.lock().unwrap().kill();
+            panic!("startup failure left its child alive");
         }
+        assert!(
+            child.lock().unwrap().try_wait().unwrap().is_some(),
+            "startup failure left its child alive"
+        );
     }
 
     #[test]
@@ -153,18 +216,29 @@ mod tests {
         let child = spawn("fixture_exits_on_eof", "ORBYN_STARTUP_CHILD_EOF_FIXTURE");
         let stdin = child.lock().unwrap().stdin.take();
         drop(stdin);
-        reap_after_grace(child.clone());
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
         let started = Instant::now();
-        let status = loop {
-            if let Some(status) = child.lock().unwrap().try_wait().unwrap() {
-                break status;
-            }
-            assert!(
-                started.elapsed() < STOP_GRACE / 2,
-                "the child that closed on EOF was still alive halfway through the grace"
-            );
-            std::thread::sleep(Duration::from_millis(20));
-        };
+        reap_after_grace_with(
+            child.clone(),
+            STOP_GRACE,
+            Duration::from_millis(2),
+            move || {
+                let _ = done_tx.send(());
+            },
+        );
+        done_rx
+            .recv_timeout(STOP_GRACE / 2)
+            .expect("the child that closed on EOF was still alive halfway through the grace");
+        assert!(
+            started.elapsed() < STOP_GRACE / 2,
+            "the child that closed on EOF was still alive halfway through the grace"
+        );
+        let status = child
+            .lock()
+            .unwrap()
+            .try_wait()
+            .unwrap()
+            .expect("reaper exited after reaping child");
         assert!(status.success(), "it exited by itself: {status}");
     }
 }

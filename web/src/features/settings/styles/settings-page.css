@@ -1,0 +1,475 @@
+/* Settings: a page in the frame, section list on the left, the open section on the right */
+.settings-page {
+  --settings-side-w: 224px;
+  display: grid;
+  grid-template-columns: var(--settings-side-w, 224px) minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+  background: var(--color-background);
+  color: var(--color-text);
+}
+.settings-side {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  /* The title bar floats over the top 44px of the page: "Search settings" starts 12px below it, nothing in its row. */
+  padding: calc(var(--titlebar-h) + 12px) 10px 12px;
+  overflow-y: auto;
+  background: var(--color-sidebar);
+  border-right: 1px solid var(--color-border);
+}
+.settings-search {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  margin-bottom: 8px;
+  padding: 0 10px;
+  border-radius: var(--radius-md);
+  background: var(--color-sunken);
+  color: var(--color-muted);
+}
+.settings-search > svg {
+  flex-shrink: 0;
+  color: var(--color-faint);
+}
+.settings-search input {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: var(--text-nav);
+}
+.settings-search input::-webkit-search-cancel-button {
+  display: none;
+}
+.settings-clear-search {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--hit);
+  height: var(--hit);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-muted);
+}
+.settings-clear-search:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+.settings-search input:focus-visible {
+  outline: none;
+}
+.settings-search:focus-within {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
+}
+.settings-group {
+  margin: 0;
+  padding: 12px 8px 4px;
+  color: var(--color-muted);
+  font-size: var(--text-label);
+  font-weight: 400;
+}
+.settings-nav {
+  overflow-y: auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.settings-group-list {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.settings-nav a {
+  display: flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--radius-md);
+  color: var(--color-textSoft);
+  font-size: var(--text-nav);
+  text-decoration: none;
+  transition:
+    background-color var(--m-fast) var(--m-io),
+    color var(--m-fast) var(--m-io);
+}
+.settings-nav .settings-search-result {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  height: auto;
+  min-height: 40px;
+  padding-block: 6px;
+  overflow-wrap: anywhere;
+}
+.settings-search-result small {
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+}
+.settings-nav a:hover {
+  background: var(--color-hover);
+}
+.settings-nav a[aria-current="page"] {
+  background: var(--color-selected);
+  color: var(--color-text);
+}
+.settings-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--color-background);
+}
+.settings-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex: none;
+  width: 100%;
+  max-width: none;
+  margin-inline: 0;
+  padding: 8px 32px 6px;
+}
+.shell:has(> .titlebar[data-bar="float"]) .settings-page .settings-head {
+  padding-right: 32px;
+}
+/* The one page-title rule. Settings draws its title twice: the visible .settings-title span and the page's own
+   h1, which stays for the screen reader. Both are the page title, so both take this rule and a measuring tool
+   reads one size for the title whichever of them it lands on. */
+.settings-title,
+.settings-main > h1 {
+  font-size: var(--text-page);
+  font-weight: 500;
+  letter-spacing: -0.015em;
+  line-height: 28px;
+}
+.settings-scroll {
+  /* Keep visually hidden loading labels inside this scroller's clipping boundary. */
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.settings-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  width: 100%;
+  max-width: none;
+  margin-inline: 0;
+  padding: 6px 32px 48px;
+}
+.settings-scope {
+  padding: 2px 0 8px;
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+}
+.settings-scope-line,
+p.settings-scope {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.settings-scope .btn {
+  min-height: 28px;
+  padding: 0 10px;
+  border: 0;
+  background: var(--color-sunken);
+  font-size: var(--text-nav);
+  font-weight: 400;
+}
+/* Controls in a settings row: quiet fills, no outlines */
+.settings-main .btn {
+  min-height: 30px;
+  padding: 0 12px;
+  border: 0;
+  background: var(--color-sunken);
+  color: var(--color-textSoft);
+  font-size: var(--text-nav);
+  font-weight: 400;
+}
+.settings-main .btn:hover:not(:disabled) {
+  background: var(--color-hover);
+}
+.settings-main .btn-primary {
+  background: var(--color-primary);
+  color: var(--color-onAccent);
+  font-weight: 500;
+}
+.settings-main .btn-primary:hover:not(:disabled) {
+  background: var(--color-primaryHover);
+}
+.settings-main .btn-danger {
+  color: var(--color-danger);
+}
+.settings-main .btn-quiet {
+  background: transparent;
+}
+.settings-main input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]),
+.settings-main select,
+.settings-main textarea {
+  min-height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-10);
+  background: var(--color-sunken);
+  font-size: var(--text-nav);
+}
+.settings-main select {
+  border-radius: var(--radius-md);
+}
+.settings-main textarea {
+  min-height: 64px;
+  padding: 6px 10px;
+  background-clip: padding-box;
+}
+.settings-main textarea::-webkit-scrollbar-track {
+  margin-block: 8px;
+}
+.layout-cards {
+  display: flex;
+  gap: 12px;
+  padding: 6px 0 8px;
+}
+.layout-card {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: var(--color-sunken);
+  color: var(--color-text);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--m-fast) var(--m-io),
+    color var(--m-fast) var(--m-io),
+    box-shadow var(--m-fast) var(--m-io);
+}
+.layout-card[aria-checked="true"] {
+  box-shadow: inset 0 0 0 2px var(--color-primary);
+}
+.layout-card b {
+  font-size: var(--text-nav);
+  font-weight: 500;
+}
+.layout-card > span:last-child {
+  color: var(--color-muted);
+  font-size: var(--text-label);
+}
+.layout-mini {
+  display: grid;
+  gap: 3px;
+  height: 74px;
+  padding: 4px;
+  border-radius: var(--radius-md);
+  background: var(--color-background);
+  box-shadow: 0 0 0 1px var(--color-border);
+}
+.layout-mini i {
+  display: block;
+  border-radius: var(--radius-xs);
+  background: var(--color-sunken);
+}
+.layout-mini i.lead {
+  background: var(--color-warnSoft);
+  box-shadow: inset 0 0 0 1px var(--color-warnBorder);
+}
+.layout-mini i[data-span] {
+  grid-row: span 2;
+}
+.layout-mini i[data-inset] {
+  margin: 0 18%;
+}
+.section-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: var(--button-h);
+}
+.settings-body > .section-bar {
+  justify-content: flex-end;
+  min-height: 0;
+}
+.setting-group {
+  display: flex;
+  flex-direction: column;
+}
+/* The one section-heading style (Components v30, type-scale-pages): 13/500/19 in ink, so a settings group, a
+   Usage section and a skill's section read alike. */
+.setting-group > h2,
+.settings-body .section > h2 {
+  padding: 16px 0 6px;
+  font-size: var(--text-small);
+  font-weight: 500;
+  line-height: 19px;
+}
+.setting-group-desc {
+  padding: 0 0 6px;
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+  line-height: 18px;
+}
+.setting-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 52px;
+  padding: 8px 0;
+  border-top: 1px solid var(--color-border);
+}
+.setting-line:last-child {
+  border-bottom: 1px solid var(--color-border);
+}
+/* A segmented control cannot shrink: when the page next to the Settings list is narrow (even in a wide window), it drops under the text instead of sitting on it. */
+.setting-line:has(.segmented) {
+  flex-wrap: wrap;
+}
+.setting-line:has(.segmented) > .setting-line-text {
+  flex: 1 1 180px;
+}
+.setting-line:not(.setting-line-stacked) {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+.setting-line:not(.setting-line-stacked) > .setting-line-text {
+  flex: 1 1 180px;
+}
+.setting-line:has(.segmented) > .setting-line-control {
+  max-width: 100%;
+}
+.setting-line-stacked {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 4px;
+}
+.setting-line-stacked .setting-line-control {
+  display: block;
+  max-width: none;
+}
+.setting-line-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.setting-line-title {
+  font-size: var(--text-body);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.setting-line-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.setting-inheritance-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.setting-inheritance-actions:empty {
+  display: none;
+}
+.setting-inheritance-actions .icon-btn {
+  width: var(--hit);
+  height: var(--hit);
+  min-height: var(--hit);
+  color: var(--color-muted);
+}
+.setting-inheritance-actions .icon-btn[data-overridden] {
+  color: var(--color-accentText);
+}
+.preference-control {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.setting-overrides {
+  margin-top: 8px;
+  font-size: var(--text-meta);
+  color: var(--color-muted);
+}
+.setting-overrides summary {
+  cursor: pointer;
+}
+.setting-overrides > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+}
+.setting-line-control:has(> .setting-overrides) {
+  display: block;
+}
+.setting-inheritance-popup {
+  position: fixed;
+  z-index: 100;
+  width: min(288px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-raised);
+  background-clip: padding-box;
+  color: var(--color-text);
+  box-shadow: 0 8px 24px var(--color-shadow);
+  font-size: var(--text-body);
+}
+.setting-inheritance-popup::-webkit-scrollbar-track {
+  margin-block: 8px;
+}
+.setting-inheritance-popup ol {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.setting-inheritance-popup li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 12px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  color: var(--color-muted);
+}
+.setting-inheritance-popup li[aria-current="true"] {
+  color: var(--color-text);
+  background: var(--color-hover);
+  font-weight: 500;
+}
+.setting-inheritance-value {
+  display: flex;
+  align-items: center;
+  justify-content: end;
+  gap: 6px;
+  max-width: 160px;
+  overflow-wrap: anywhere;
+}
+.setting-inheritance-value svg {
+  flex: none;
+  color: var(--color-accentText);
+}

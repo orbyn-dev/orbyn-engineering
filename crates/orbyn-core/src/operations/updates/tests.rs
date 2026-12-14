@@ -10,13 +10,15 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use super::*;
-use crate::CoreConfig;
-use crate::agents::driver::{
-    EngineDescriptor, EngineDriver, EngineEvent, EngineOutcome, EngineProbe, RunHandle, RunSpec,
-    UpdatePlan,
+use crate::{
+    CoreConfig,
+    agents::driver::{
+        EngineDescriptor, EngineDriver, EngineEvent, EngineOutcome, EngineProbe, RunHandle,
+        RunSpec, UpdatePlan,
+    },
+    app::Core,
+    testing::{TempDir, library, run_git},
 };
-use crate::app::Core;
-use crate::testing::{TempDir, library, run_git};
 
 struct Fake {
     update: &'static str,
@@ -495,31 +497,30 @@ async fn install_needs_a_newer_version() {
         f.core.updates.apply_app("t").await,
         Err(CoreError::UpdateUnavailable(_))
     ));
-    assert!(
-        f.core.runs.admit(&f.thread, "go", "t").is_ok(),
-        "no hold remains"
-    );
+    assert!(f.core.runs.admit(&f.thread, "go", "t").is_ok());
 }
 
-#[tokio::test]
-async fn the_setting_turns_background_checks_off() {
-    let f = fixture("exit 0").await;
+fn disable_background_checks(f: &Fixture) {
     let settings = ServerSettings {
         background_update_checks: Some(false),
         ..f.core.store.settings().unwrap()
     };
     f.core.store.save_settings(&settings, "t").unwrap();
+}
+
+#[tokio::test]
+async fn the_setting_turns_background_checks_off() {
+    let f = fixture("exit 0").await;
+    disable_background_checks(&f);
     upstream_commit(&f.upstream);
     let stop = CancellationToken::new();
-    let checks = {
-        let (updates, stop) = (f.core.updates.clone(), stop.clone());
-        tokio::spawn(async move { updates.run_checks(stop).await })
-    };
+    let (updates, token) = (f.core.updates.clone(), stop.clone());
+    let checks = tokio::spawn(async move { updates.run_checks(token).await });
     tokio::time::sleep(Duration::from_millis(50)).await;
     stop.cancel();
     checks.await.unwrap();
-    assert_eq!(f.core.updates.status().await.library.behind, 0);
-    assert!(f.core.updates.status().await.checked_at.is_none());
+    let status = f.core.updates.status().await;
+    assert_eq!((status.library.behind, status.checked_at), (0, None));
 }
 
 /// Turns one setting on or off the way the Settings screen does.
@@ -533,12 +534,17 @@ async fn scheduled_engine_reads(f: &Fixture) -> u64 {
     // A first status fills the kept list; only a refresh reads the CLI after that.
     f.core.engines.statuses(false).await.unwrap();
     let before = f.fake.probes.load(std::sync::atomic::Ordering::Relaxed);
+    let mut watch = f.core.updates.watch();
     let stop = CancellationToken::new();
-    let checks = {
-        let (updates, stop) = (f.core.updates.clone(), stop.clone());
-        tokio::spawn(async move { updates.run_checks(stop).await })
-    };
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    let (updates, token) = (f.core.updates.clone(), stop.clone());
+    let checks = tokio::spawn(async move { updates.run_checks(token).await });
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while f.core.updates.status().await.checked_at.is_none() {
+            assert!(watch.changed().await, "update watch closed early");
+        }
+    })
+    .await
+    .expect("scheduled check should finish");
     stop.cancel();
     checks.await.unwrap();
     f.fake.probes.load(std::sync::atomic::Ordering::Relaxed) - before
@@ -556,11 +562,7 @@ async fn provider_checks_off_skips_engine_versions_but_still_checks_the_library_
 #[tokio::test]
 async fn background_checks_off_still_reads_engine_versions_when_provider_checks_are_on() {
     let f = fixture_with("exit 0", true).await;
-    let settings = ServerSettings {
-        background_update_checks: Some(false),
-        ..f.core.store.settings().unwrap()
-    };
-    f.core.store.save_settings(&settings, "t").unwrap();
+    disable_background_checks(&f);
     upstream_commit(&f.upstream);
     assert!(scheduled_engine_reads(&f).await > 0);
     assert_eq!(f.core.updates.status().await.library.behind, 0);
@@ -581,10 +583,8 @@ async fn offline_sends_the_desktop_shell_no_automatic_check() {
     let f = fixture("exit 0").await;
     let mut lines = f.core.updates.attach_shell();
     let stop = CancellationToken::new();
-    let checks = {
-        let (updates, stop) = (f.core.updates.clone(), stop.clone());
-        tokio::spawn(async move { updates.run_checks(stop).await })
-    };
+    let (updates, token) = (f.core.updates.clone(), stop.clone());
+    let checks = tokio::spawn(async move { updates.run_checks(token).await });
     tokio::time::sleep(Duration::from_millis(50)).await;
     stop.cancel();
     checks.await.unwrap();

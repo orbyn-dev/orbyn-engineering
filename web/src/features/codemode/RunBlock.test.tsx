@@ -7,8 +7,8 @@ import type { ToolItem } from "../../product/timeline/types";
 import { forgetOpenState, OpenStateScope } from "../../ui/openState";
 import { codeRun } from "../../../mock/codemode";
 import { installMockFetch } from "../../test-support";
-import { TimelineRow } from "../thread/items";
-import { TimelineThread } from "../thread/timelineThread";
+import { TimelineRow } from "../thread/timeline/items";
+import { TimelineThread } from "../thread/timeline/timelineThread";
 import { resetCodeRuns } from "./useCodeRun";
 import type { CodeRunCall, CodeRunRecord } from "./types";
 

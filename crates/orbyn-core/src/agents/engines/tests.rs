@@ -1055,7 +1055,7 @@ async fn provider_checks_off_keeps_the_list_but_a_refresh_still_reads() {
         cached.checked -= MODELS_KEY_CHECK + Duration::from_secs(1);
     }
     let kept = slow.engines.models("slow", false).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    slow.engines.model_reads.settle().await;
     assert_eq!(kept.models[0].label, "Slow Model 0");
     assert_eq!(
         slow.reads(),

@@ -7,8 +7,8 @@ import type { PlanItem } from "../../../product/timeline/types";
 import { Collapsible } from "../../../ui/Collapsible";
 import { useOpenState } from "../../../ui/openState";
 import { openActivityAt } from "../../panels";
-import { useThreadOfTimeline, useTimelineRuns } from "../timelineThread";
-import { pluralize } from "../toolCalls";
+import { useThreadOfTimeline, useTimelineRuns } from "../timeline/timelineThread";
+import { pluralize } from "../tools/toolCalls";
 import { BlockHead, FooterText } from "./blocks/BlockParts";
 
 const WINDOW = 7;

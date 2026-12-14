@@ -265,7 +265,10 @@ mod tests {
             "200 characters may be more than 200 bytes"
         );
         let over = "\u{e9}".repeat(MAX_LABEL_CHARS + 1);
-        assert!(IssueQuery::from_pairs(&pairs(&[("label", &over)])).is_err());
+        assert!(matches!(
+            IssueQuery::from_pairs(&pairs(&[("label", &over)])),
+            Err(CoreError::Invalid(ref msg)) if msg.contains("too long")
+        ));
     }
 
     #[test]
@@ -280,12 +283,21 @@ mod tests {
             ("limit", "x"),
             ("q", "a\nb"),
         ] {
-            assert!(IssueQuery::from_pairs(&pairs(&[bad])).is_err(), "{bad:?}");
+            assert!(
+                matches!(
+                    IssueQuery::from_pairs(&pairs(&[bad])),
+                    Err(CoreError::Invalid(_))
+                ),
+                "{bad:?}"
+            );
         }
         let many: Vec<(String, String)> = (0..21)
             .map(|i| ("label".to_owned(), format!("l{i}")))
             .collect();
-        assert!(IssueQuery::from_pairs(&many).is_err());
+        assert!(matches!(
+            IssueQuery::from_pairs(&many),
+            Err(CoreError::Invalid(ref msg)) if msg.contains("at most")
+        ));
     }
 
     #[test]

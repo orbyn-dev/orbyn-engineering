@@ -12,6 +12,7 @@ use orbyn_contracts::{
 use serde_json::{Value, json};
 
 use super::harness::{Turn, World, bind, brief, key, report, world, world_with};
+use crate::crew::{LEASE_RELEASE_TOOL, LEASE_REQUEST_TOOL};
 
 const DOCS: &str = "docs/**";
 /// Ten minutes past the first call, whole seconds in UTC as a lease expiry must be: later than the request, and inside
@@ -249,6 +250,13 @@ async fn a_request_refuses_a_path_another_member_holds() {
     );
 }
 
+async fn assert_pending<F: std::future::Future<Output = (Value, bool)> + Unpin>(
+    fut: &mut F,
+    what: &str,
+) {
+    assert!(futures_util::poll!(fut).is_pending(), "{what}");
+}
+
 /// H10: the live-lease check and the grant are one step. While one grant holds the lock, a
 /// member's request and a start's grants both wait: each would pass its check against the store as
 /// it stands, and both would then be stored.
@@ -275,7 +283,7 @@ async fn a_grant_waits_for_the_one_in_flight() {
     // other brief holds.
     let mut request = Box::pin(w.call(
         &token,
-        crate::crew::LEASE_REQUEST_TOOL,
+        LEASE_REQUEST_TOOL,
         json!({ "paths": [DOCS], "mode": "read", "expires_at": future() }),
     ));
     let mut start = Box::pin(w.start(
@@ -286,11 +294,10 @@ async fn a_grant_waits_for_the_one_in_flight() {
         })),
         key(),
     ));
-    tokio::select! {
-        biased;
-        answer = &mut request => panic!("the request ran while a grant held the lock: {answer:?}"),
-        answer = &mut start => panic!("a start ran while a grant held the lock: {answer:?}"),
-        _ = tokio::time::sleep(Duration::from_millis(300)) => {}
+    for _ in 0..8 {
+        assert_pending(&mut request, "the request ran while a grant held the lock").await;
+        assert_pending(&mut start, "a start ran while a grant held the lock").await;
+        tokio::task::yield_now().await;
     }
     drop(held);
     let (answer, refused) = request.await;
@@ -313,12 +320,17 @@ async fn a_grant_waits_for_the_one_in_flight() {
     );
 }
 
-/// A lease expiry for later, as the request tool takes it: whole seconds in UTC.
-fn expiry_in(seconds: i64) -> String {
-    time::OffsetDateTime::from_unix_timestamp(crate::util::unix_now() + seconds)
+/// A lease expiry at `unix_seconds` in UTC, as the request tool takes it.
+fn utc_at(unix_seconds: i64) -> String {
+    time::OffsetDateTime::from_unix_timestamp(unix_seconds)
         .unwrap()
         .format(&time::format_description::well_known::Rfc3339)
         .unwrap()
+}
+
+/// A lease expiry for later, as the request tool takes it: whole seconds in UTC.
+fn expiry_in(seconds: i64) -> String {
+    utc_at(crate::util::unix_now() + seconds)
 }
 
 /// H10: the request reads the clock again once it has the grant lock, so a request whose expiry
@@ -331,18 +343,17 @@ async fn a_request_rechecks_its_expiry_after_the_wait() {
     let id = started["task"].as_str().unwrap().to_owned();
     let token = worker_token(&w, &id);
 
+    if time::OffsetDateTime::now_utc().millisecond() >= 700 {
+        tokio::time::sleep(Duration::from_millis(350)).await;
+    }
     let held = w.core.crew_lease_grants.lock().await;
-    let expires_at = expiry_in(2);
-    let mut request = Box::pin(w.call(
-        &token,
-        crate::crew::LEASE_REQUEST_TOOL,
-        json!({ "paths": [DOCS], "mode": "read", "expires_at": expires_at }),
-    ));
-    tokio::select! {
-        biased;
-        answer = &mut request => panic!("the request ran while a grant held the lock: {answer:?}"),
-        // Past the expiry the request carried in: it must read the clock again before it stores.
-        _ = tokio::time::sleep(Duration::from_millis(2_200)) => {}
+    let expires_unix = crate::util::unix_now() + 1;
+    let args = json!({ "paths": [DOCS], "mode": "read", "expires_at": utc_at(expires_unix) });
+    let mut request = Box::pin(w.call(&token, LEASE_REQUEST_TOOL, args));
+    // Past the expiry the request carried in: it must read the clock again before it stores.
+    while crate::util::unix_now() < expires_unix {
+        assert_pending(&mut request, "the request ran while a grant held the lock").await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
     }
     drop(held);
     let (answer, refused) = request.await;
@@ -366,23 +377,15 @@ async fn a_release_waits_for_the_grant_in_flight() {
     let (answer, refused) = w
         .call(
             &token,
-            crate::crew::LEASE_REQUEST_TOOL,
+            LEASE_REQUEST_TOOL,
             json!({ "paths": [DOCS], "mode": "read", "expires_at": future() }),
         )
         .await;
     assert!(!refused, "{answer}");
 
     let held = w.core.crew_lease_grants.lock().await;
-    let mut release = Box::pin(w.call(
-        &token,
-        crate::crew::LEASE_RELEASE_TOOL,
-        json!({ "paths": [DOCS] }),
-    ));
-    tokio::select! {
-        biased;
-        answer = &mut release => panic!("the release ran while a grant held the lock: {answer:?}"),
-        _ = tokio::time::sleep(Duration::from_millis(300)) => {}
-    }
+    let mut release = Box::pin(w.call(&token, LEASE_RELEASE_TOOL, json!({ "paths": [DOCS] })));
+    assert_pending(&mut release, "release ran while locked").await;
     drop(held);
     let (answer, refused) = release.await;
     assert!(!refused, "{answer}");
@@ -417,7 +420,7 @@ async fn a_request_and_a_start_race_for_the_same_path() {
     let held = w.core.crew_lease_grants.lock().await;
     let mut request = Box::pin(w.call(
         &token,
-        crate::crew::LEASE_REQUEST_TOOL,
+        LEASE_REQUEST_TOOL,
         json!({ "paths": [DOCS], "mode": "read", "expires_at": future() }),
     ));
     let mut start = Box::pin(w.start(
@@ -428,11 +431,10 @@ async fn a_request_and_a_start_race_for_the_same_path() {
         })),
         key(),
     ));
-    tokio::select! {
-        biased;
-        answer = &mut request => panic!("the request ran while a grant held the lock: {answer:?}"),
-        answer = &mut start => panic!("a start ran while a grant held the lock: {answer:?}"),
-        _ = tokio::time::sleep(Duration::from_millis(300)) => {}
+    for _ in 0..8 {
+        assert_pending(&mut request, "the request ran while a grant held the lock").await;
+        assert_pending(&mut start, "a start ran while a grant held the lock").await;
+        tokio::task::yield_now().await;
     }
     drop(held);
     let (answer, request_refused) = request.await;
@@ -472,14 +474,10 @@ async fn a_request_waiting_for_a_grant_stores_nothing_after_the_run_end() {
     let held = w.core.crew_lease_grants.lock().await;
     let mut request = Box::pin(w.call(
         &token,
-        crate::crew::LEASE_REQUEST_TOOL,
+        LEASE_REQUEST_TOOL,
         json!({ "paths": [DOCS], "mode": "read", "expires_at": future() }),
     ));
-    tokio::select! {
-        biased;
-        answer = &mut request => panic!("the request ran while a grant held the lock: {answer:?}"),
-        _ = tokio::time::sleep(Duration::from_millis(300)) => {}
-    }
+    assert_pending(&mut request, "the request ran while a grant held the lock").await;
     // The task ends while the request waits: it goes final, then its run-end cleanup reads the
     // live leases and writes the brief's own grant released.
     let stopped = w

@@ -20,6 +20,9 @@ use tauri::AppHandle;
 use url::Url;
 
 mod page_js;
+mod policy;
+
+pub use policy::is_loopback;
 
 /// The most one image may weigh: the service's own limit, repeated here so an oversized capture
 /// is refused before it crosses the channel.
@@ -359,20 +362,6 @@ pub fn is_check_window(label: &str) -> bool {
     label.starts_with(CHECK_WINDOW)
 }
 
-/// True for a page the check may load: plain HTTP on this machine, and nothing else. Loopback is
-/// an address, not a name that looks like one: `127.0.0.1.example.com` is someone else's host.
-pub fn is_loopback(url: &Url) -> bool {
-    if url.scheme() != "http" {
-        return false;
-    }
-    match url.host() {
-        Some(url::Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
-        Some(url::Host::Ipv4(address)) => address.is_loopback(),
-        Some(url::Host::Ipv6(address)) => address.is_loopback(),
-        None => false,
-    }
-}
-
 /// The status the page's own document answered, for the job that asks for no image: one plain GET
 /// to the same loopback URL, sent once, following no redirect, so the status read is the one that
 /// address gave. A job that wants an image reads its status from its own capture's navigation
@@ -588,28 +577,6 @@ mod tests {
             Duration::from_millis(1)
         );
         assert_eq!(socket_time(Duration::from_secs(2)), Duration::from_secs(2));
-    }
-
-    #[test]
-    fn only_plain_http_on_this_machine_loads() {
-        assert!(is_loopback(&url("http://127.0.0.1:5173/")));
-        assert!(is_loopback(&url("http://127.5.5.5:1/index.html")));
-        assert!(is_loopback(&url("http://localhost:8080/x?y=1")));
-        assert!(is_loopback(&url("http://[::1]:9/")));
-        // A name that looks loopback is someone else's host, and https is not this check's.
-        assert!(!is_loopback(&url("http://127.0.0.1.evil.com/")));
-        assert!(!is_loopback(&url("http://10.0.0.1:80/")));
-        assert!(!is_loopback(&url("https://127.0.0.1:443/")));
-        assert!(!is_loopback(&url("file:///etc/passwd")));
-        assert!(!is_loopback(&url("about:blank")));
-    }
-
-    #[test]
-    fn a_redirect_that_leaves_this_machine_is_refused() {
-        // The navigation rule, applied to what a page would be redirected to.
-        let landing = url("https://example.com/landing");
-        assert!(!is_loopback(&landing));
-        assert!(is_loopback(&url("http://127.0.0.1:5173/landing")));
     }
 
     #[test]
@@ -953,31 +920,27 @@ mod tests {
     fn a_peer_that_trickles_past_the_deadline_is_the_timeout() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
+        let (finish, done) = mpsc::channel::<()>();
         std::thread::spawn(move || {
             let Ok((mut stream, _)) = listener.accept() else {
                 return;
             };
             let mut request = [0u8; 1024];
             let _ = stream.read(&mut request);
-            // One byte every 20 ms: each gap is far shorter than the job's limit, so only a limit
-            // checked before every read stops the loop reading the whole answer and reporting it.
-            let mut answer = b"HTTP/1.1 200 OK\r\n".to_vec();
-            for pad in 0..20 {
-                answer.extend_from_slice(format!("X-Pad-{pad}: {}\r\n", "p".repeat(16)).as_bytes());
+            // Send the status line immediately so the read loop is mid-header, then hold the
+            // terminating CRLF behind the channel until the client's deadline fires.
+            if stream.write_all(b"HTTP/1.1 200 OK\r\n").is_err() {
+                return;
             }
-            answer.extend_from_slice(b"\r\n");
-            for byte in answer {
-                if stream.write_all(&[byte]).is_err() {
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
+            let _ = done.recv_timeout(Duration::from_secs(10));
+            let _ = stream.write_all(b"\r\n");
         });
-        let deadline = Instant::now() + Duration::from_millis(300);
+        let deadline = Instant::now() + Duration::from_millis(20);
         assert_eq!(
             document_status(&url(&format!("http://127.0.0.1:{port}/")), deadline),
             Err(TIMEOUT.to_owned())
         );
+        let _ = finish.send(());
     }
 
     #[test]

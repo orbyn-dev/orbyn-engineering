@@ -127,6 +127,22 @@ impl BrowserTakeoverCoordinator {
         released
     }
 
+    /// Validates a release request's `lease_id` without mutating state, so callers can
+    /// commit durable audit + DB updates BEFORE mutating in-memory takeover state.
+    pub fn verify_release_lease(&self, workspace_id: &str, lease_id: Option<&str>) -> Result<()> {
+        let Some(expected) = lease_id else {
+            return Ok(());
+        };
+        let map = self.lock_entries();
+        let matches = map
+            .get(workspace_id)
+            .is_some_and(|entry| entry.lease_id.as_deref() == Some(expected));
+        if !matches {
+            return Err(CoreError::WorkspaceRefused("invalid_takeover_lease".into()));
+        }
+        Ok(())
+    }
+
     /// Releases human control. When `lease_id` is `Some`, verifies it matches the active
     /// lease; when `None` (authenticated person override), releases unconditionally.
     pub fn release_control(

@@ -7,8 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ToolItem } from "../../../product/timeline/types";
 import { setViewportWidth } from "../../../test-support";
 import { forgetOpenState, OpenStateScope } from "../../../ui/openState";
-import { TimelineThread } from "../timelineThread";
-import { callRuns } from "../toolCalls";
+import { TimelineThread } from "../timeline/timelineThread";
+import { callRuns } from "../tools/toolCalls";
 import { TrailRun } from "./ToolTrail";
 
 const BASE = Date.parse("2026-11-08T10:00:00.000Z");

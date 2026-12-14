@@ -282,29 +282,29 @@ fn only_a_forges_no_such_pull_request_answer_is_matched() {
 #[tokio::test]
 async fn a_finished_forge_cli_does_not_leave_helpers_running() {
     let dir = crate::testing::TempDir::new();
-    // Git runs ! aliases through its shell on both supported platforms, so it
-    // stands in for a CLI whose helper outlives it.
+    let pid_file = dir.path().join("pid");
     let mut builder = Command::new("git");
+    #[cfg(unix)]
+    let alias = format!(
+        "alias.detach=!perl -e 'open(F, \">{p}.tmp\"); print F $$; close F; rename(\"{p}.tmp\", \"{p}\"); sleep 600' & while [ ! -f '{p}' ]; do :; done",
+        p = pid_file.display()
+    );
+    #[cfg(windows)]
+    let alias = {
+        builder.env("ORBYN_FORGE_PID_FILE", &pid_file);
+        "alias.detach=!powershell -NoProfile -NonInteractive -Command '$p = Start-Process -FilePath $env:ComSpec -ArgumentList \"/d\",\"/c\",\"ping -n 60 127.0.0.1 >nul\" -PassThru -WindowStyle Hidden; Set-Content -LiteralPath $env:ORBYN_FORGE_PID_FILE -Value $p.Id'"
+            .to_owned()
+    };
     builder
-        .args([
-            "-c",
-            "alias.detach=!(sleep 1; echo escaped > escaped) &",
-            "detach",
-        ])
+        .args(["-c", &alias, "detach"])
         .current_dir(dir.path())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let output = tokio::time::timeout(Duration::from_secs(5), run_owned(builder, None))
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(output.status.success());
-    tokio::time::sleep(Duration::from_millis(1500)).await;
-    assert!(
-        !dir.path().join("escaped").exists(),
-        "the CLI's helper outlived it"
-    );
+    let out = tokio::time::timeout(Duration::from_secs(5), run_owned(builder, None)).await;
+    assert!(out.unwrap().unwrap().status.success());
+    let pid = crate::testing::sleeper_pid(&pid_file).await;
+    crate::testing::assert_process_reaped(pid, "the forge CLI").await;
 }
 
 #[test]

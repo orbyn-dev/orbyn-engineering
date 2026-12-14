@@ -1,0 +1,359 @@
+use super::super::*;
+use super::helpers::{NO_REPLY, shows_work, split_leftover};
+use super::pump_events::PumpState;
+use super::trackers::{HumanWaitTracker, InFlightTools, LastStepTracker};
+
+impl RunManager {
+    /// Commits engine events in order until the engine finishes or the run is
+    /// cancelled, then brings the engine down before reporting the outcome.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn pump(
+        &self,
+        thread: &Thread,
+        scope: &RunScope,
+        handle: RunHandle,
+        mut events: mpsc::Receiver<EngineEvent>,
+        stops: &Stops,
+        expects_reply: bool,
+        is_compact: bool,
+    ) -> EngineOutcome {
+        let cancel = &stops.cancel;
+        let mut cancelling = false;
+        let last_context_window = self
+            .store
+            .usage(&thread.id)
+            .ok()
+            .flatten()
+            .and_then(|u| u.context_window);
+        let whole = crate::settings::preferences::stored_preference(
+            &self.store,
+            "response_streaming_mode",
+            Some(&thread.project_id),
+        )
+        .is_ok_and(|mode| mode == "turn");
+        // What this run was asked to return (M20), and the assistant's words as they go by.
+        let request = self
+            .results
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&scope.run_id)
+            .cloned();
+        // A note taken for this turn is on the timeline before anything the engine says.
+        let sent = self
+            .notes_sent
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&scope.run_id);
+        if let Some(sent) = sent
+            && let Some(outcome) = self.write_events(scope, vec![sent])
+        {
+            tracing::debug!(?outcome, "could not record an app note");
+        }
+        let crew = self.crew.get().and_then(std::sync::Weak::upgrade);
+        let wait_tracker = HumanWaitTracker::new(crew.clone(), scope.thread_id.clone());
+        let mut state = PumpState {
+            replied: false,
+            user_messages: std::collections::HashSet::new(),
+            last_context_window,
+            emitted_compacting: false,
+            compacted: false,
+            compaction_failed: false,
+            compacted_after_tokens: None,
+            shaper: EventShaper::new(whole),
+            request,
+            answer: result::AnswerText::default(),
+            link_collector: link_scan::LinkCollector::default(),
+            crew,
+            wait_tracker,
+            in_flight_tools: InFlightTools::default(),
+            last_step: LastStepTracker::default(),
+            is_compact,
+        };
+        let early_outcome = if is_compact {
+            let compacting = AgUiEvent::Custom {
+                name: "context.compacting".into(),
+                value: json!({ "trigger": "manual" }),
+            };
+            if let Some(core) = &state.crew {
+                core.crew_channel_observe_event(&scope.thread_id, &compacting);
+            }
+            let err = self.write_events(scope, vec![compacting]);
+            if err.is_none() {
+                state.emitted_compacting = true;
+            }
+            err
+        } else {
+            None
+        };
+        let stop_deadline = tokio::time::sleep(Duration::MAX / 4);
+        tokio::pin!(stop_deadline);
+        // Only a delegated run, which nobody is watching, is stopped for going quiet.
+        let delegated = thread
+            .lifecycle
+            .as_ref()
+            .is_some_and(|l| l.relation.as_deref() == Some("subagent"));
+        let silence = tokio::time::sleep(SILENCE_LIMIT);
+        tokio::pin!(silence);
+        let tool_deadline = tokio::time::sleep(Duration::MAX / 4);
+        tokio::pin!(tool_deadline);
+        let tool_heartbeat = tokio::time::sleep(Duration::MAX / 4);
+        tokio::pin!(tool_heartbeat);
+        let mut stalled_base: Option<String> = None;
+        let outcome = if let Some(early) = early_outcome {
+            early
+        } else {
+            loop {
+                let text_due = state.shaper.due();
+                tokio::select! {
+                    biased;
+                    () = stops.force.cancelled() => {
+                        cancelling = true;
+                        break EngineOutcome::Cancelled;
+                    }
+                    () = cancel.cancelled(), if !cancelling => {
+                        cancelling = true;
+                        stop_deadline
+                            .as_mut()
+                            .reset(tokio::time::Instant::now() + STOP_TIMEOUT);
+                        // A blocked engine must hear its denial before it can stop.
+                        if let Err(error) = self.gate.expire_run(&thread.id, &scope.run_id, "system:cancel") {
+                            tracing::warn!(%error, "could not expire approvals on cancel");
+                        }
+                        if let Err(error) = self.questions.expire_run(&thread.id, &scope.run_id, "system:cancel") {
+                            tracing::warn!(%error, "could not expire questions on cancel");
+                        }
+                        handle.cancel.cancel();
+                    }
+                    () = &mut stop_deadline, if cancelling => break EngineOutcome::Cancelled,
+                    () = &mut silence, if delegated && !cancelling && state.in_flight_tools.is_empty() => {
+                        // Waiting on a person is not silence.
+                        // A turn held open for a quiet workflow is waiting, not stuck.
+                        let waiting = self.store.run(&scope.run_id).is_ok_and(|run| {
+                            run.state == RunState::AwaitingApproval
+                        }) || self.workflow_running(&thread.id, &scope.run_id);
+                        silence.as_mut().reset(tokio::time::Instant::now() + SILENCE_LIMIT);
+                        if !waiting {
+                            let base: String =
+                                "This delegated run stopped responding, so it was ended.".into();
+                            stalled_base = Some(base.clone());
+                            break EngineOutcome::Failed(base);
+                        }
+                    }
+                    () = &mut tool_deadline, if delegated && !cancelling && !state.in_flight_tools.is_empty() => {
+                        let waiting = self.store.run(&scope.run_id).is_ok_and(|run| {
+                            run.state == RunState::AwaitingApproval
+                        }) || self.workflow_running(&thread.id, &scope.run_id);
+                        if waiting {
+                            tool_deadline
+                                .as_mut()
+                                .reset(tokio::time::Instant::now() + TOOL_SILENCE_LIMIT);
+                        } else {
+                            let base = state.in_flight_tools.stalled_message();
+                            stalled_base = Some(base.clone());
+                            break EngineOutcome::Failed(base);
+                        }
+                    }
+                    () = &mut tool_heartbeat, if !cancelling && !state.in_flight_tools.is_empty() => {
+                        let now = tokio::time::Instant::now();
+                        tool_heartbeat
+                            .as_mut()
+                            .reset(now + TOOL_HEARTBEAT_INTERVAL);
+                        let heartbeat = state.in_flight_tools.heartbeat_event(now);
+                        if let Some(core) = &state.crew {
+                            core.crew_channel_observe_event(&scope.thread_id, &heartbeat);
+                        }
+                        if let Some(outcome) = self.write_events(scope, vec![heartbeat]) {
+                            break outcome;
+                        }
+                    }
+                    () = sleep_until_due(text_due), if text_due.is_some() => {
+                        if let Some(outcome) = self.write_events(scope, state.shaper.flush()) {
+                            break outcome;
+                        }
+                    }
+                    event = events.recv() => {
+                        silence.as_mut().reset(tokio::time::Instant::now() + SILENCE_LIMIT);
+                        let Some(event) = event else {
+                            break if cancelling {
+                                EngineOutcome::Cancelled
+                            } else {
+                                EngineOutcome::Failed("The engine stopped without finishing.".into())
+                            };
+                        };
+                        // A leftover turn's events are shown like any other, but are not the engine answering.
+                        let (event, own_turn) = split_leftover(event);
+                        // Anything else keeps its place after the text before it.
+                        if !matches!(event, EngineEvent::Agui(_))
+                            && let Some(outcome) = self.write_events(scope, state.shaper.flush())
+                        {
+                            break outcome;
+                        }
+                        state.replied |= shows_work(&event, &mut state.user_messages) && own_turn;
+                        match event {
+                            EngineEvent::Agui(event) => {
+                                state.observe_agui_timers(
+                                    &event,
+                                    own_turn,
+                                    tool_heartbeat.as_mut(),
+                                    tool_deadline.as_mut(),
+                                );
+                                if let Some(outcome) = state.handle_agui_event(self, thread, scope, event, own_turn) {
+                                    break outcome;
+                                }
+                            }
+                            EngineEvent::SteerFailed(steer) => {
+                                self.requeue_steer(scope, &steer);
+                                // If the crew bus handed this text live, its record is corrected now:
+                                // the text really goes with the next turn. A steer the bus did not hand
+                                // over writes no delivery row.
+                                if let Some(core) = &state.crew {
+                                    core.crew_steer_failed(&scope.thread_id, &steer);
+                                }
+                            }
+                            EngineEvent::Limited { resets_at } => {
+                                self.limit_signals().insert(scope.run_id.clone(), resets_at);
+                            }
+                            EngineEvent::Session(session) => {
+                                if let Err(error) = self.store.set_engine_session(&scope.run_id, &session) {
+                                    tracing::warn!(%error, "could not store the engine session");
+                                }
+                            }
+                            EngineEvent::Turn(turn) => {
+                                if let Err(error) = self.store.set_engine_turn(&scope.run_id, &turn) {
+                                    tracing::debug!(%error, "could not keep the engine turn");
+                                }
+                            }
+                            EngineEvent::Item(item) => {
+                                if let Err(error) = self.store.record_item(&scope.run_id, &item) {
+                                    tracing::debug!(%error, "could not keep an engine item");
+                                }
+                                // A guarded Crew command the engine reports finished gets its exit status in the ledger.
+                                if item.exit_code.is_some()
+                                    && let Some(core) = &state.crew
+                                {
+                                    core.guard_exit_seen(&scope.thread_id, &item);
+                                }
+                            }
+                            EngineEvent::Files(paths) => {
+                                crate::conversation::file_changes::finished(&self.store, scope, &paths).await;
+                            }
+                            EngineEvent::Usage(usage) => {
+                                if let Some(outcome) = state.handle_usage_event(self, thread, scope, usage) {
+                                    break outcome;
+                                }
+                            }
+                            EngineEvent::Commands(commands) => {
+                                if let Err(error) = self.store.set_engine_commands(&thread.engine, &commands) {
+                                    tracing::debug!(%error, "could not keep engine commands");
+                                }
+                            }
+                            EngineEvent::Goal(goal) => {
+                                if let Err(error) = self.store.set_goal(&thread.id, goal.as_ref()) {
+                                    tracing::debug!(%error, "could not keep the goal");
+                                }
+                            }
+                            EngineEvent::Question(ask) => {
+                                let desk = self.questions.clone();
+                                let run_id = scope.run_id.clone();
+                                let tracker = state.wait_tracker.clone();
+                                tokio::spawn(async move {
+                                    let answers = desk
+                                        .ask_with_wait(&run_id, ask.questions, |waiting| {
+                                            tracker.observe(waiting);
+                                        })
+                                        .await;
+                                    let _ = ask.reply.send(answers);
+                                });
+                            }
+                            EngineEvent::Permission(request) => {
+                                self.answer(scope, request, state.wait_tracker.clone());
+                            }
+                            EngineEvent::McpApp(app) => {
+                                if let Some(marker) = self.store_app(&thread.id, &app)
+                                    && let Some(outcome) = self.write_events(scope, state.shaper.push(marker))
+                                {
+                                    break outcome;
+                                }
+                            }
+                            EngineEvent::Leftover(_) => {}
+                            EngineEvent::Finished(EngineOutcome::Completed)
+                                if expects_reply && !state.replied =>
+                            {
+                                break EngineOutcome::Failed(NO_REPLY.into());
+                            }
+                            EngineEvent::Finished(outcome) => break outcome,
+                        }
+                    }
+                }
+            }
+        };
+        state
+            .finalize(
+                self,
+                thread,
+                scope,
+                handle,
+                events,
+                stops,
+                outcome,
+                cancelling,
+                stalled_base,
+            )
+            .await
+    }
+
+    /// Writes events in order. Returns how the run ends if it can no longer write.
+    pub(super) fn write_events(
+        &self,
+        scope: &RunScope,
+        events: Vec<AgUiEvent>,
+    ) -> Option<EngineOutcome> {
+        for event in events {
+            // Only the service may attest a skill read or a prepared/included plan.
+            if matches!(&event, AgUiEvent::Custom { name, .. } if matches!(name.as_str(),
+                "skill.loaded" | "session_plan.prepared" | "session_plan.included"))
+            {
+                continue;
+            }
+            match self.store.append_run_event(&scope.run_id, &event) {
+                Ok(_) => {}
+                Err(CoreError::RunClosed | CoreError::StaleOwner) => {
+                    return Some(EngineOutcome::Cancelled);
+                }
+                Err(error) => return Some(EngineOutcome::Failed(error.public_message())),
+            }
+        }
+        None
+    }
+
+    /// Runs the gate on its own task so a long wait does not stall the event log.
+    /// Signals `tracker` only when the gate actually queues a durable human approval
+    /// and clears it immediately when that approval resolves.
+    fn answer(&self, scope: &RunScope, request: PermissionRequest, tracker: HumanWaitTracker) {
+        let gate = self.gate.clone();
+        let scope = scope.clone();
+        tokio::spawn(async move {
+            let PermissionRequest {
+                kind,
+                target,
+                summary,
+                detail,
+                paths,
+                reply,
+            } = request;
+            let ask = ActionAsk {
+                kind,
+                target,
+                summary,
+                detail,
+                paths,
+            };
+            let verdict = gate
+                .request_with_wait(&scope, ask, |waiting| {
+                    tracker.observe(waiting);
+                })
+                .await;
+            let _ = reply.send(verdict);
+        });
+    }
+}

@@ -141,9 +141,21 @@ pub struct AcquireRunnerLeaseRequest {
 
 wire! {
 #[serde(rename_all = "camelCase")]
+pub struct RunnerLeaseSummary {
+    pub project_id: String,
+    pub job_key: String,
+    pub owner_host: String,
+    pub acquired_at: String,
+    pub expires_at: String,
+    pub stuck_deadline_at: String,
+}
+}
+
+wire! {
+#[serde(rename_all = "camelCase")]
 pub struct AlwaysOnState {
     pub project_id: String,
     pub observations: Vec<AlwaysOnObservation>,
-    pub runner_leases: Vec<RunnerLease>,
+    pub runner_leases: Vec<RunnerLeaseSummary>,
 }
 }
