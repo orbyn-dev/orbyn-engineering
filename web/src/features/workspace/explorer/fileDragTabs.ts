@@ -12,7 +12,7 @@ function under(folder: string, path: string): string | null {
 
 /** One open tab under a moved folder, with where it moves to; null when it is outside that folder. */
 function movedTarget(target: FileTarget, place: FolderPlace, cwd: string, oldPath: string, newPath: string): FileTarget | null {
-  if (target.kind === "issue" || target.kind === "worktree") return null;
+  if (target.kind !== "thread" && target.kind !== "explorer") return null;
   if (place.checkout) {
     if (target.kind !== "thread" || target.repoId !== place.checkout.repoId) return null;
     const rest = under(oldPath, target.path);

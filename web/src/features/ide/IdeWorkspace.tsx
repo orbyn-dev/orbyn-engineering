@@ -25,6 +25,7 @@ function fileTabInfo(id: FileTabId): { label: string; title: string } {
     return { label, title: label };
   }
   if (target.kind === "worktree") return { label: "Worktree", title: "Worktree" };
+  if (target.kind === "attachment") return { label: target.name, title: target.name };
   return { label: fileName(target.path), title: target.path };
 }
 

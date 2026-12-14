@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Thread } from "../../../api/types";
 import type { SentAttachment } from "../../../product/timeline/types";
-import { useUi } from "../../../product/state/ui";
+import { fileTabId, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { TimelineThread } from "../timeline/timelineThread";
 import { SentFiles, sentPaths } from "./SentFiles";
@@ -20,7 +20,10 @@ const view = (text: string, attachments: readonly SentAttachment[] = [{ id: "a1"
     </TimelineThread>,
   );
 
-beforeEach(() => useWorkspace.setState({ threads: { t: thread } }));
+beforeEach(() => {
+  useWorkspace.setState({ threads: { t: thread } });
+  useUi.setState({ panelOpen: false, panelTab: null, panelTabOrder: [] });
+});
 afterEach(() => vi.restoreAllMocks());
 
 it("reads typed mentions as paths, not email addresses", () => {
@@ -31,22 +34,25 @@ it("reads typed mentions as paths, not email addresses", () => {
   expect(sentPaths("@src/lib/a.ts again @src/lib/a.ts")).toEqual(["src/lib/a.ts"]);
 });
 
-it("x-chat-attach: shows what the message carried and reveals a typed path", async () => {
+it("x-chat-attach: shows what the message carried with file-type icons and reveals a typed path", async () => {
   const user = userEvent.setup();
   view("see @src/lib/a.ts");
-  expect(screen.getByRole("button", { name: "Open notes.txt" })).toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "Show src/lib/a.ts" }));
+  const chip = screen.getByRole("button", { name: "Open notes.txt" });
+  expect(chip).toBeInTheDocument();
+  expect(chip.querySelector("svg[data-file-kind='text']")).not.toBeNull();
+  const pathChip = screen.getByRole("button", { name: "Show src/lib/a.ts" });
+  expect(pathChip.querySelector("svg[data-file-kind='script']")).not.toBeNull();
+  await user.click(pathChip);
   expect(useUi.getState().fileReveal).toMatchObject({ path: "src/lib/a.ts", line: null, threadId: "t", cwd: "/repo" });
 });
 
-it("previews a text attachment from the service", async () => {
+it("opens a non-image attachment in the right-side viewer tab", async () => {
   const user = userEvent.setup();
-  const fetchMock = answer(new Blob(["hello"], { type: "text/plain" }));
-  vi.stubGlobal("fetch", fetchMock);
   view("read it");
   await user.click(screen.getByRole("button", { name: "Open notes.txt" }));
-  expect(await screen.findByText("hello")).toBeInTheDocument();
-  expect(fetchMock).toHaveBeenCalledWith("/api/attachments/a1/content", expect.objectContaining({ credentials: "same-origin" }));
+  const expectedTab = fileTabId({ kind: "attachment", id: "a1", name: "notes.txt", mime: "text/plain" });
+  expect(useUi.getState().panelOpen).toBe(true);
+  expect(useUi.getState().panelTab).toBe(expectedTab);
 });
 
 const png = () => answer(new Blob([new Uint8Array([1])], { type: "image/png" }));
@@ -56,7 +62,7 @@ const shots = [
   { id: "a4", name: "login-error.log", mime: "text/plain", size: 9 },
 ];
 
-it("x-chat-attach: draws a sent image as a thumbnail in its message's gallery and releases the object URL", async () => {
+it("x-chat-attach: draws a sent image as a thumbnail in its message's gallery, opens it in the panel, and releases the object URL", async () => {
   const user = userEvent.setup();
   const revoke = vi.fn();
   let n = 0;
@@ -64,11 +70,11 @@ it("x-chat-attach: draws a sent image as a thumbnail in its message's gallery an
   URL.revokeObjectURL = revoke;
   vi.stubGlobal("fetch", png());
   const mounted = view("look", shots.slice(0, 1));
-  const thumb = await screen.findByRole("button", { name: "Expand Phone screen" });
+  const thumb = await screen.findByRole("button", { name: "Open Phone screen" });
   expect(within(thumb).getByRole("img", { name: "Phone screen" })).toHaveAttribute("src", "blob:shot1");
   await user.click(thumb);
-  expect(await screen.findByRole("dialog", { name: "Phone screen" })).toBeInTheDocument();
-  expect(screen.queryByText("1 of 1")).toBeNull();
+  expect(useUi.getState().panelOpen).toBe(true);
+  expect(useUi.getState().panelTab).toBe(fileTabId({ kind: "attachment", id: "a2", name: "Phone screen", mime: "image/png" }));
   mounted.unmount();
   await waitFor(() => expect(revoke).toHaveBeenCalledWith("blob:shot1"));
 });
@@ -87,34 +93,21 @@ it("says where a sent Snap Shot came from, as text", async () => {
   expect(await screen.findByText("Snap Shot · Safari · Acme · Sign in")).toBeVisible();
 });
 
-it("pages through the message's images and leaves a file that is not a picture as a chip", async () => {
+it("opens gallery images and file chips in their respective right-panel attachment tabs", async () => {
   const user = userEvent.setup();
   let n = 0;
   URL.createObjectURL = vi.fn(() => `blob:shot${++n}`);
   URL.revokeObjectURL = vi.fn();
   vi.stubGlobal("fetch", png());
   view("look", shots);
-  expect(screen.getByRole("button", { name: "Open login-error.log" })).toBeInTheDocument();
-  await user.click(await screen.findByRole("button", { name: "Expand Network list" }));
-  expect(await screen.findByText("2 of 2")).toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "Next" }));
-  expect(screen.getByText("1 of 2")).toBeInTheDocument();
+  await user.click(await screen.findByRole("button", { name: "Open Network list" }));
+  expect(useUi.getState().panelTab).toBe(fileTabId({ kind: "attachment", id: "a3", name: "Network list", mime: "image/png" }));
+  await user.click(screen.getByRole("button", { name: "Open login-error.log" }));
+  expect(useUi.getState().panelTab).toBe(fileTabId({ kind: "attachment", id: "a4", name: "login-error.log", mime: "text/plain" }));
 });
 
 it("says so in the thumbnail when an image cannot be loaded", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 404, json: async () => ({ code: "not_found", message: "Gone." }) })));
   view("look", shots.slice(0, 1));
   expect(await screen.findByText("Image unavailable · Phone screen")).toBeInTheDocument();
-});
-
-it("says why a chip could not be opened", async () => {
-  const user = userEvent.setup();
-  vi.stubGlobal("fetch", vi.fn(async () => ({
-    ok: false,
-    status: 404,
-    json: async () => ({ code: "not_found", message: "That attachment is gone." }),
-  })));
-  view("read it");
-  await user.click(screen.getByRole("button", { name: "Open notes.txt" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("That attachment is gone.");
 });

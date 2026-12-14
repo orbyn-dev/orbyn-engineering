@@ -117,8 +117,8 @@ export function PanelHost({
   }, [threadRepos]);
   // The line beside the open file's name: the worktree it is in, and for another project's, which project.
   const target = tab ? parseFileTab(tab) : null;
-  // An issue tab has no folder: only a file of another worktree has names to look up.
-  const placed = target && target.kind !== "thread" && target.kind !== "issue" ? target : null;
+  // An issue or attachment tab has no folder: only a file of another worktree has names to look up.
+  const placed = target && (target.kind === "explorer" || target.kind === "worktree") ? target : null;
   const names = useFileTabNames(placed ? placed.projectId : "", placed ? placed.worktreeId : "", thread.id);
   // A folder outside Git has nothing to compare with: Changes is offered greyed out, and the empty panel says why.
   // A Jujutsu checkout is no Git repository either, but has changes to show: only a folder with neither is gitless.
@@ -127,6 +127,7 @@ export function PanelHost({
   const gitless = notGit && jj.status === "ready" && jj.data === null;
   const subtitle =
     target === null ? null
+    : target.kind === "attachment" ? "Attachment"
     : target.kind === "thread" ? (target.repoId !== undefined ? (repoName(target.repoId) ?? null) : (thread.worktree?.branch ?? null))
     : placed === null || !names.worktree ? null
     : placed.projectId === thread.project_id || !names.project ? names.worktree : `${names.project} · ${names.worktree}`;
@@ -214,7 +215,7 @@ export function PanelHost({
     const custom = botId !== null ? botTabMeta?.(botId) : null;
     const fallback = tabOf(id, repoName);
     const file = parseFileTab(id);
-    const path = file && "path" in file ? file.path : undefined;
+    const path = file && "path" in file ? file.path : file?.kind === "attachment" ? file.name : undefined;
     const folder = folders.get(id);
     const label = custom?.label ?? (folder ? `${folder} · ${fallback.label}` : fallback.label);
     const dirty = dirtySet.has(id);

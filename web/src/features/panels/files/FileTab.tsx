@@ -15,6 +15,7 @@ import { EditorLoading } from "../editor/EditorShell";
 import { EditorSurface } from "../editor/EditorSurface";
 import { useEditorSessions } from "../editor/editorSessions";
 import { Viewer } from "./FileViewer";
+import { AttachmentViewer } from "./attachment/AttachmentViewer";
 import { OutsideFileViewer, fullPathOf, isFullPath } from "./OutsideFileViewer";
 
 type ExplorerTarget = Extract<FileTarget, { kind: "explorer" }>;
@@ -208,6 +209,7 @@ export function FileTab({ id, threadId, repoName: named }: { id: FileTabId; thre
   const repoName = named === undefined ? undefined : plain(named);
   if (target.kind === "issue") return <IssuePanel tracker={target.tracker} scope={target.scope} issueKey={target.key} />;
   if (target.kind === "worktree") return <MissingWorktree target={target} threadId={threadId} />;
+  if (target.kind === "attachment") return <AttachmentViewer attachmentId={target.id} name={target.name} mime={target.mime} />;
   if (target.kind === "thread") {
     if (threadId === null) return null;
     // The primary repository's file is still the thread's own tab, which now names the repository; another repository's tab
