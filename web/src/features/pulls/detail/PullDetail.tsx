@@ -116,7 +116,7 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
   }, [tab]);
   const activity = useTimelineEvents(projectId, number, activityWanted);
   const { review, reviewNotice, reviewing, setReviewing, requested, card } = usePullReview(
-    detail.data, detail.reloadNow, page ? [checkList.reload, fileList.reloadNow] : [],
+    detail.data, detail.reloadNow, page ? [checkList.reloadNow, fileList.reloadNow] : [],
     () => { void detail.reload(); void extras.reloadNow(); },
     () => activityWanted ? void activity.reloadNow() : setActivityWanted(true),
   );

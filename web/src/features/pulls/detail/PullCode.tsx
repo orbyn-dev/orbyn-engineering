@@ -369,7 +369,6 @@ export function PullCode({
       pushToast("Review submitted");
       onReviewed();
     } catch (failure) {
-      setUnconfirmed(true);
       // Several host requests can make up one review. Never replay a partially delivered batch.
       const problem = toFailure(failure);
       if (problem.code === "review_incomplete" || (draftHead && (problem.code === "pull_head_changed"
