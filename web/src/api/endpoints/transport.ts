@@ -1,8 +1,8 @@
-import { inBackground, inLane, laneFor } from "../lanes";
-import { serviceUrl } from "../origin";
-import { forgetPersonKey, personKeyHeaders } from "../personKey";
-import { forgetSharedReads, sharedKey, sharedRead } from "../singleFlight";
-import { readToken } from "../token";
+import { inBackground, inLane, laneFor } from "../lanes.ts";
+import { serviceUrl } from "../origin.ts";
+import { forgetPersonKey, personKeyHeaders } from "../personKey.ts";
+import { forgetSharedReads, sharedKey, sharedRead } from "../singleFlight.ts";
+import { readToken } from "../token.ts";
 
 /** A failed request. `code` is the server's stable code, or a local one below. */
 export class ApiFailure extends Error {

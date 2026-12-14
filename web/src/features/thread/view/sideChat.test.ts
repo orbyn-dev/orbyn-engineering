@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { beforeEach, expect, it } from "vitest";
 import { useUi } from "../../../product/state/ui";
 import { showSideChat } from "./sideChat";

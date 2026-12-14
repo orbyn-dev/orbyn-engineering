@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { parallelInvoiceGoal } from "../../../../mock/crewGoal";
 import type { CrewGoal } from "../../../generated/CrewGoal";

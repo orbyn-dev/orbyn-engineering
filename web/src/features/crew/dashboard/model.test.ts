@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { AutopilotTrust } from "../../../generated/AutopilotTrust";
 import type { DashboardHistory } from "./contract";

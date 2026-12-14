@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, describe, expect, it } from "vitest";
 import { realPhotoConversionApi } from "./photoConversionClient";
 import { conversionKindOf, MAX_IMAGE_BYTES, photoConversionApi, setPhotoConversionApi, type PhotoConversionApi } from "./photoConversion";

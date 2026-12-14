@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expectTypeOf, expect, it } from "vitest";
 import type { FlowFact } from "../../../generated/FlowFact";
 import type { FlowMessage } from "../../../generated/FlowMessage";

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { capTail, cleanCommand, durationWords, filterBlockLines, findTextMatches, lastLines, rerunText, runningClock, stripTerminalText } from "./blockText";
 

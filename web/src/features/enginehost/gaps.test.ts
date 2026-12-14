@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from "vitest";
 import type { EngineStatus } from "../../api/types";
 import type { HostRow } from "./contract";

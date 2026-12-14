@@ -1,4 +1,4 @@
-import { ApiFailure } from "../../../api/client";
+import { ApiFailure } from "../../../api/client.ts";
 import type { IssueCandidates, IssueComment, IssueDetail, IssuePerson, IssueReactionCount, IssueState, IssueTemplate, IssueUpdateInput, TrackerKind } from "../contract";
 
 /**

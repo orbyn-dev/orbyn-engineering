@@ -1,5 +1,5 @@
-import { ApiFailure, authHeaders, failureFrom, NETWORK_ERROR, request } from "./transport";
-import { serviceUrl } from "../origin";
+import { ApiFailure, authHeaders, failureFrom, NETWORK_ERROR, request } from "./transport.ts";
+import { serviceUrl } from "../origin.ts";
 import type { CreateBranch } from "../../generated/CreateBranch";
 import type { JjStatus } from "../../generated/JjStatus";
 import type { McpAppToolInfo } from "../../generated/McpAppToolInfo";
