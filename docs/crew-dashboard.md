@@ -114,7 +114,7 @@ The service answers them from records it already keeps (`crates/orbyn-core/src/c
 
 ## As built (service)
 
-- Route: `GET /api/crew/dashboard` in `crates/orbynd/src/routes/crew.rs`, listed in `crates/orbynd/tests/routes.json`. Read: `Core::crew_dashboard`
+- Route: `GET /api/crew/dashboard` in `crates/orbynd/src/routes/crew/crew.rs`, listed in `crates/orbynd/tests/routes.json`. Read: `Core::crew_dashboard`
   in `crates/orbyn-core/src/crew/dashboard.rs`. Types: `crates/orbyn-contracts/src/crew_dashboard.rs` (`CrewDashboard` and its rows).
 - The project menu's counts: `GET /api/crew/dashboard/projects`, read by `Core::crew_dashboard_projects` and counted by one query
   (`Store::crew_merge_counts_since`, grouped by the lead thread's project and bounded to the window in SQL), over the service's own
@@ -123,7 +123,7 @@ The service answers them from records it already keeps (`crates/orbyn-core/src/c
   Tests: `crew::tests::dashboard`'s `the_projects_read_counts_every_repository_and_only_the_window` (the count equals the
   one-repository read's `merges` for every window), `..._refuses_a_window_it_does_not_serve_and_the_flag_being_off`, `..._writes_nothing`,
   `..._says_when_the_menu_lists_more_repositories_than_one_answer_holds` and `..._answers_history_unreadable_when_the_records_cannot_be_read`,
-  plus `crates/orbynd/src/routes/crew_dashboard_tests.rs` (`the_projects_read_needs_the_flag_the_token_and_answers_a_row_for_every_repository`).
+  plus `crates/orbynd/src/routes/crew/crew_dashboard_tests.rs` (`the_projects_read_needs_the_flag_the_token_and_answers_a_row_for_every_repository`).
 - Weeks: one row per week from the first week with a merge to the week of `as_of`, or to the week of a merge stamped after `as_of` (it is still counted in
   `merges`), at most 14 (newest kept), so a quiet week is a zero bar and never a missing one and the weeks add up to `merges`. `title`, `name` and `model`
   are redacted, have the task's answer-key text withheld and the person's Settings › Secrets patterns masked, and are capped at 200 characters; the page
@@ -144,7 +144,7 @@ The service answers them from records it already keeps (`crates/orbyn-core/src/c
   `what_waits_elsewhere_is_the_one_needs_you_field` for the Review queue's share of the same field.
 - Tests: `crates/orbyn-core/src/crew/tests/dashboard.rs` (window, project, weeks, offsets, question scoping, answer-key and person-pattern scrubbing,
   cost units, reverts and certainty, checks, cycle, truncation, refusals, and that the read writes nothing), unit tests beside the read, and
-  `crates/orbynd/src/routes/crew_dashboard_tests.rs` (gate, local-only, token, request shape, not-found, unreadable history, and the empty answer).
+  `crates/orbynd/src/routes/crew/crew_dashboard_tests.rs` (gate, local-only, token, request shape, not-found, unreadable history, and the empty answer).
 
 ## As built (web)
 

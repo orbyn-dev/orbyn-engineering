@@ -538,11 +538,11 @@ Not verified: every route and field against a real service other than the H26 de
 **Service (built; its device tools ran against a real iOS simulator, parity H26, and nothing else has run against real tools).** `crates/orbyn-core/src/devices` owns the list, detail and action calls, the fixed
 argv table, the one-writer set, tool inspection, the agent-device install, the agent-access state and the request/grant decisions;
 `crates/orbyn-core/src/agents/agent_access.rs` owns the run's token file and shim and the engine environment that names them;
-`crates/orbynd/src/routes/devices.rs` owns `GET /api/devices`, `GET /api/devices/{id}`, `POST /api/devices/{id}/actions`,
+`crates/orbynd/src/routes/devices/devices.rs` owns `GET /api/devices`, `GET /api/devices/{id}`, `POST /api/devices/{id}/actions`,
 `POST /api/devices/{id}/start`, `POST /api/devices/{id}/restart`, `POST /api/devices/{id}/shutdown`, `GET /api/devices/tools`,
 `POST /api/devices/tools/agent-device/install`, `GET /api/devices/{id}/tools`, `PUT /api/devices/{id}/tools`,
 `GET /api/devices/{id}/elements`, `POST /api/devices/{id}/push` and `GET /api/devices/agent-access`, and
-`crates/orbynd/src/routes/agent_device.rs` owns the shim, answer, switch and revoke routes below. The contracts are `Device`,
+`crates/orbynd/src/routes/devices/agent_device.rs` owns the shim, answer, switch and revoke routes below. The contracts are `Device`,
 `PlatformStatus`, `DeviceList`, `DeviceDetail`, `DeviceActionType`, `DeviceActionInput`, `DeviceActionOutput`, `DeviceToolRow`,
 `DeviceToolList`, `DeviceToolState`, `DeviceToolInstallState`, `DeviceToolInstallResult`, `AgentAccessState`, `AgentDeviceRequest`,
 `AgentDeviceGrant`, `AgentGrantScope`, `AgentGrantBy`, `AgentDeviceStatus`, `AgentDeviceDecision`, `AgentDeviceRequestInput`,
