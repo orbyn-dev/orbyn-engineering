@@ -461,7 +461,7 @@ pub(crate) fn default_provider_accounts() -> Vec<ProviderAccount> {
         ProviderAccount {
             id: "deepseek".into(),
             name: "DeepSeek".into(),
-            detail: "API Key".into(),
+            detail: "dsh · ACP (Preview)".into(),
             status: ProviderConnectionStatus::NotInstalled,
         },
     ]

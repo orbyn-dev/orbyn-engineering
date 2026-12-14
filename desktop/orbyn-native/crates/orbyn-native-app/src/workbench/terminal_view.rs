@@ -146,6 +146,11 @@ impl TerminalDockView {
         let (c, r, tp) = (t.colors, t.radii, t.typography);
         let (on, tid) = (tab.id == self.state.active_tab_id, tab.id);
         let fg = if on { c.ink } else { c.ink_muted };
+        let dot_color = match self.state.pty_status {
+            PtyConnectionStatus::Connected => c.success,
+            PtyConnectionStatus::Connecting => c.warning,
+            PtyConnectionStatus::Disconnected | PtyConnectionStatus::Closed => c.ink_muted,
+        };
         let close = div()
             .id(SharedString::from(format!("term-tab-close-{tid}")))
             .size(px(16.0))
@@ -180,20 +185,25 @@ impl TerminalDockView {
             .on_click(cx.listener(move |v, _e, _w, cx| {
                 v.state.select_tab(tid);
                 cx.notify();
-            }))
-            .child(
-                svg()
-                    .path(icon_path("terminal"))
-                    .size(px(13.0))
-                    .flex_shrink_0()
-                    .text_color(to_gpui_hsla(fg)),
-            )
-            .child(mono(tp.caption, fg, self.mono_font_family.clone()).child(tab.title.clone()))
-            .child(close);
+            }));
         if on {
-            el = el.bg(to_gpui_hsla(c.active));
+            el = el.bg(to_gpui_hsla(c.active)).child(
+                div()
+                    .size(px(6.0))
+                    .flex_shrink_0()
+                    .rounded(px(r.pill))
+                    .bg(to_gpui_hsla(dot_color)),
+            );
         }
-        el
+        el.child(
+            svg()
+                .path(icon_path("terminal"))
+                .size(px(13.0))
+                .flex_shrink_0()
+                .text_color(to_gpui_hsla(fg)),
+        )
+        .child(mono(tp.caption, fg, self.mono_font_family.clone()).child(tab.title.clone()))
+        .child(close)
     }
 
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
