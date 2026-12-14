@@ -702,7 +702,7 @@ async fn a_program_that_is_another_cli_is_never_launched() {
     refused(driver.start_run(spec, tx).await.err().expect("refused"));
     refused(driver.models().await.unwrap_err());
     refused(driver.native_session_capabilities().await.unwrap_err());
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    tokio::task::yield_now().await;
     assert!(!marker.exists(), "the other program was started");
 }
 

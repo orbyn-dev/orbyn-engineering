@@ -14,14 +14,14 @@
     "crates/orbyn-core/src/conversation/checkpoints.rs": 1709,
     "crates/orbyn-core/src/conversation/runs/tests.rs": 2919,
     "crates/orbyn-core/src/conversation/runs/turn.rs": 1908,
-    "crates/orbyn-core/src/crew/autopilot/hard.rs": 1634,
+    "crates/orbyn-core/src/crew/autopilot/hard.rs": 1607,
     "crates/orbyn-core/src/crew/autopilot/merge/api.rs": 2022,
     "crates/orbyn-core/src/crew/autopilot/review.rs": 3513,
     "crates/orbyn-core/src/crew/bot_drain.rs": 2153,
     "crates/orbyn-core/src/crew/channel_router.rs": 3634,
     "crates/orbyn-core/src/crew/channel_runner.rs": 8089,
     "crates/orbyn-core/src/crew/oracle/api.rs": 1579,
-    "crates/orbyn-core/src/crew/profile.rs": 2165,
+    "crates/orbyn-core/src/crew/profile.rs": 2152,
     "crates/orbyn-core/src/crew/start.rs": 1522,
     "crates/orbyn-core/src/crew/tests/autopilot.rs": 2126,
     "crates/orbyn-core/src/crew/tests/autopilot_areas.rs": 1615,
@@ -47,7 +47,7 @@
     "crates/orbynd/tests/devices_preview/preview.rs": 1520,
     "crates/orbynd/tests/engines/drivers.rs": 1518,
     "desktop/src-tauri/src/browser/macos.rs": 2081,
-    "desktop/src-tauri/src/browser/windows.rs": 1651
+    "desktop/src-tauri/src/browser/windows.rs": 1644
   },
   "orbynd_git_spawns": {},
   "orbynd_store_refs": {

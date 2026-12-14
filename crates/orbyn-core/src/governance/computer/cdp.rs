@@ -1232,8 +1232,8 @@ mod tests {
     #[tokio::test]
     async fn browser_startup_failure_retains_the_childs_stderr() {
         // The Rust test runner refuses browser flags, so this needs no browser or engine.
-        let profile =
-            std::env::temp_dir().join(format!("browser-stderr-{}", crate::util::new_id()));
+        let dir = crate::testing::TempDir::new();
+        let profile = dir.path().join("profile");
         let error = BrowserSession::launch(
             &std::env::current_exe().unwrap(),
             &profile,
@@ -1243,7 +1243,6 @@ mod tests {
         .err()
         .expect("the test runner cannot launch as a browser")
         .to_string();
-        std::fs::remove_dir_all(profile).unwrap();
         assert!(error.contains("exited before opening its debugging port"));
         assert!(error.contains("Unrecognized option"), "{error}");
     }

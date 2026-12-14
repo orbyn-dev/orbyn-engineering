@@ -77,6 +77,29 @@ pub struct Swr<V> {
     same: fn(&V, &V) -> bool,
     notify: OnceLock<Notify>,
     state: Arc<Mutex<State<V>>>,
+    #[cfg(test)]
+    active: Arc<std::sync::atomic::AtomicUsize>,
+    #[cfg(test)]
+    settled: Arc<tokio::sync::Notify>,
+}
+
+#[cfg(test)]
+struct SettleGuard {
+    active: Arc<std::sync::atomic::AtomicUsize>,
+    settled: Arc<tokio::sync::Notify>,
+}
+
+#[cfg(test)]
+impl Drop for SettleGuard {
+    fn drop(&mut self) {
+        if self
+            .active
+            .fetch_sub(1, std::sync::atomic::Ordering::AcqRel)
+            == 1
+        {
+            self.settled.notify_waiters();
+        }
+    }
 }
 
 fn lock<V>(state: &Mutex<State<V>>) -> MutexGuard<'_, State<V>> {
@@ -118,6 +141,10 @@ impl<V: Clone + PartialEq + Send + Sync + 'static> Swr<V> {
                 entries: HashMap::new(),
                 next: 0,
             })),
+            #[cfg(test)]
+            active: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            #[cfg(test)]
+            settled: Arc::new(tokio::sync::Notify::new()),
         }
     }
 
@@ -199,7 +226,11 @@ impl<V: Clone + PartialEq + Send + Sync + 'static> Swr<V> {
                 let notify = self.notify.get().cloned();
                 let topic = topic.to_owned();
                 let mut flight = flight;
+                #[cfg(test)]
+                let settle_guard = self.track_task();
                 tokio::spawn(async move {
+                    #[cfg(test)]
+                    let _settle_guard = settle_guard;
                     let landed = match flight.wait_for(Option::is_some).await {
                         Ok(answer) => matches!(answer.as_deref(), Some(Ok(_))),
                         Err(_) => false,
@@ -289,7 +320,11 @@ impl<V: Clone + PartialEq + Send + Sync + 'static> Swr<V> {
         let notify = self.notify.get().cloned();
         let (keep, same) = (self.keep, self.same);
         let (key, topic) = (key.to_owned(), topic.to_owned());
+        #[cfg(test)]
+        let settle_guard = self.track_task();
         tokio::spawn(async move {
+            #[cfg(test)]
+            let _settle_guard = settle_guard;
             let guard = FlightGuard {
                 state: shared.clone(),
                 key: key.clone(),
@@ -415,6 +450,27 @@ impl<V: Clone + PartialEq + Send + Sync + 'static> Swr<V> {
     pub(crate) fn age_all(&self, by: Duration) {
         for entry in lock(&self.state).entries.values_mut() {
             entry.at = entry.at.checked_sub(by).unwrap_or(entry.at);
+        }
+    }
+
+    #[cfg(test)]
+    fn track_task(&self) -> SettleGuard {
+        self.active
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        SettleGuard {
+            active: self.active.clone(),
+            settled: self.settled.clone(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn settle(&self) {
+        loop {
+            let notified = self.settled.notified();
+            if self.active.load(std::sync::atomic::Ordering::Acquire) == 0 {
+                return;
+            }
+            notified.await;
         }
     }
 

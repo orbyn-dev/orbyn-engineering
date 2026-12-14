@@ -252,8 +252,8 @@ mod tests {
 
     #[test]
     fn support_files_are_unique_and_never_collect_adjacent_data() {
-        let root = std::env::temp_dir().join(format!("orbyn-triage-{}", crate::util::new_id()));
-        std::fs::create_dir(&root).unwrap();
+        let tmp = crate::testing::TempDir::new();
+        let root = tmp.path();
         for name in [
             "service.json",
             "service.log",
@@ -262,8 +262,8 @@ mod tests {
         ] {
             std::fs::write(root.join(name), "PRIVATE_SENTINEL").unwrap();
         }
-        let first = prepare(&root).unwrap();
-        let second = prepare(&root).unwrap();
+        let first = prepare(root).unwrap();
+        let second = prepare(root).unwrap();
         assert_ne!(first.directory, second.directory);
         let context = std::fs::read_to_string(first.context).unwrap();
         assert!(context.contains("Server: not checked"));
@@ -275,15 +275,14 @@ mod tests {
             std::fs::read_to_string(root.join("service.json")).unwrap(),
             "PRIVATE_SENTINEL"
         );
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn preparation_error_does_not_replace_existing_files() {
-        let path = std::env::temp_dir().join(format!("orbyn-triage-{}", crate::util::new_id()));
+        let tmp = crate::testing::TempDir::new();
+        let path = tmp.path().join("triage");
         std::fs::write(&path, "keep").unwrap();
         assert!(prepare(&path).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "keep");
-        std::fs::remove_file(path).unwrap();
     }
 }

@@ -391,18 +391,30 @@ mod macos_tests {
     use super::*;
     use crate::agents::driver::pipes::spawn_engine_confined;
 
+    struct RawTempDir(PathBuf);
+    impl RawTempDir {
+        fn new(prefix: &str) -> Self {
+            Self(std::env::temp_dir().join(format!("{prefix}{}", crate::util::new_id())))
+        }
+    }
+    impl Drop for RawTempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
     /// A data folder reached through the `/var` link, with a store, a service handle, the
     /// worker's run folder, another run's folder and a checkout inside the data folder.
     struct Setup {
-        _guard: PathBuf,
+        _guard: RawTempDir,
         data: PathBuf,
         rules: Confinement,
     }
 
     fn setup() -> Setup {
         // Not canonicalised on purpose: `/var/folders/...` is a link to `/private/var`.
-        let base = std::env::temp_dir().join(format!("orbyn-confine-{}", crate::util::new_id()));
-        let data = base.join("data");
+        let _guard = RawTempDir::new("orbyn-confine-");
+        let data = _guard.0.join("data");
         for dir in [
             "runs/mine",
             "runs/other",
@@ -428,15 +440,9 @@ mod macos_tests {
         )
         .unwrap();
         Setup {
-            _guard: base,
+            _guard,
             data,
             rules,
-        }
-    }
-
-    impl Drop for Setup {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self._guard);
         }
     }
 
@@ -643,7 +649,9 @@ mod macos_tests {
     /// path rule covers. Only the folders inside the test's own temp folder are tried.
     #[test]
     fn the_data_folder_and_every_folder_above_it_cannot_be_renamed() {
-        let base = std::env::temp_dir().join(format!("orbyn-confine-up-{}", crate::util::new_id()));
+        // Not canonicalised on purpose: exercises the `/var` symlink in ancestor rules.
+        let guard = RawTempDir::new("orbyn-confine-up-");
+        let base = &guard.0;
         let data = base.join("home/Library/App Support/Orbyn");
         std::fs::create_dir_all(data.join("runs/mine")).unwrap();
         std::fs::create_dir_all(base.join("home/unrelated")).unwrap();
@@ -654,35 +662,21 @@ mod macos_tests {
         let cwd = data_real.join("runs/mine");
         // Every folder from the data folder up to `/` has a rule; none holds a path in the text.
         assert_eq!(macos::above_len(&rules), data_real.ancestors().count());
+        let (b, d) = (base_real.display(), data_real.display());
         for ancestor in data_real
             .ancestors()
             .take_while(|a| a.starts_with(&base_real))
         {
-            let out = run(
-                &rules,
-                &cwd,
-                &format!("mv '{0}' '{0}-moved'", ancestor.display()),
-            );
-            assert!(!out.status.success(), "{} was renamed", ancestor.display());
+            let src = ancestor.display();
+            let out = run(&rules, &cwd, &format!("mv '{src}' '{src}-moved'"));
+            assert!(!out.status.success(), "{src} was renamed");
             assert!(ancestor.exists());
         }
-        let out = run(
-            &rules,
-            &cwd,
-            &format!("cat '{}/service.json'", data_real.display()),
-        );
+        let out = run(&rules, &cwd, &format!("cat '{d}/service.json'"));
         assert!(!out.status.success() && out.stdout.is_empty());
         // An unrelated sibling folder still moves.
-        let out = run(
-            &rules,
-            &cwd,
-            &format!(
-                "mv '{0}/home/unrelated' '{0}/home/moved'",
-                base_real.display()
-            ),
-        );
-        assert!(out.status.success(), "{out:?}");
-        let _ = std::fs::remove_dir_all(&base);
+        let mv = format!("mv '{b}/home/unrelated' '{b}/home/moved'");
+        assert!(run(&rules, &cwd, &mv).status.success());
     }
 
     /// The rules for a worker whose Claude folder is `config`, run in the data folder's checkout.
@@ -708,7 +702,7 @@ mod macos_tests {
     }
 
     fn base_of(s: &Setup) -> PathBuf {
-        s._guard.clone()
+        s._guard.0.clone()
     }
 
     #[test]

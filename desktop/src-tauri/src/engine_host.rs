@@ -21,14 +21,7 @@ pub(crate) fn beside(app_dir: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn temp(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("orbyn-engine-host-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
+    use crate::testing::TempDir;
 
     fn file_name() -> &'static str {
         if cfg!(windows) {
@@ -40,28 +33,28 @@ mod tests {
 
     #[test]
     fn a_missing_host_is_none() {
-        let dir = temp("missing");
-        assert_eq!(beside(&dir), None);
+        let dir = TempDir::new("engine-host-missing");
+        assert_eq!(beside(dir.path()), None);
     }
 
     #[test]
     fn an_empty_placeholder_is_none() {
-        let dir = temp("empty");
-        std::fs::write(dir.join(file_name()), b"").unwrap();
-        assert_eq!(beside(&dir), None);
+        let dir = TempDir::new("engine-host-empty");
+        std::fs::write(dir.path().join(file_name()), b"").unwrap();
+        assert_eq!(beside(dir.path()), None);
     }
 
     #[test]
     fn a_real_file_is_found() {
-        let dir = temp("real");
-        std::fs::write(dir.join(file_name()), b"x").unwrap();
-        assert_eq!(beside(&dir), Some(dir.join(file_name())));
+        let dir = TempDir::new("engine-host-real");
+        std::fs::write(dir.path().join(file_name()), b"x").unwrap();
+        assert_eq!(beside(dir.path()), Some(dir.path().join(file_name())));
     }
 
     #[test]
     fn a_folder_of_that_name_is_none() {
-        let dir = temp("folder");
-        std::fs::create_dir(dir.join(file_name())).unwrap();
-        assert_eq!(beside(&dir), None);
+        let dir = TempDir::new("engine-host-folder");
+        std::fs::create_dir(dir.path().join(file_name())).unwrap();
+        assert_eq!(beside(dir.path()), None);
     }
 }
