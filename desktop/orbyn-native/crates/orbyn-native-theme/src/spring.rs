@@ -1,4 +1,5 @@
-//! 120fps damped harmonic oscillator (spring physics) solver for native motion.
+//! 120fps damped harmonic oscillator (spring physics) solver and motion tokens
+//! synced with `motion` in `native-tokens.json`.
 
 use serde::{Deserialize, Serialize};
 
@@ -16,10 +17,26 @@ pub struct SpringConfig {
 }
 
 impl SpringConfig {
-    /// Fast, crisp UI transition (slightly underdamped).
+    /// Fast, crisp UI transition (`motion.springs.snappy` in `native-tokens.json`).
     pub const SNAPPY: Self = Self {
-        stiffness: 420.0,
+        stiffness: 480.0,
+        damping: 34.0,
+        mass: 1.0,
+        precision: 0.001,
+    };
+
+    /// Smooth drawer and panel slide (`motion.springs.drawer` in `native-tokens.json`).
+    pub const DRAWER: Self = Self {
+        stiffness: 360.0,
         damping: 32.0,
+        mass: 1.0,
+        precision: 0.001,
+    };
+
+    /// Expressive bot handoff spring (`motion.springs.handoff` in `native-tokens.json`).
+    pub const HANDOFF: Self = Self {
+        stiffness: 280.0,
+        damping: 24.0,
         mass: 1.0,
         precision: 0.001,
     };
@@ -44,6 +61,70 @@ impl SpringConfig {
 impl Default for SpringConfig {
     fn default() -> Self {
         Self::SNAPPY
+    }
+}
+
+/// Reduced-motion fallback configuration (`motion.reduceMotion` in `native-tokens.json`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ReduceMotionConfig {
+    pub duration_ms: u32,
+    pub easing: &'static str,
+    pub disable_translation: bool,
+}
+
+impl ReduceMotionConfig {
+    /// Canonical 120ms linear reduced-motion fallback with translation disabled.
+    pub const DEFAULT: Self = Self {
+        duration_ms: 120,
+        easing: "linear",
+        disable_translation: true,
+    };
+
+    /// Computes normalized linear progress in `[0.0, 1.0]` for `elapsed_ms`.
+    pub fn linear_progress(&self, elapsed_ms: f32) -> f32 {
+        if !elapsed_ms.is_finite() || elapsed_ms < 0.0 {
+            return 0.0;
+        }
+        if self.duration_ms == 0 {
+            return 1.0;
+        }
+        if elapsed_ms == 0.0 {
+            return 0.0;
+        }
+        (elapsed_ms / self.duration_ms as f32).clamp(0.0, 1.0)
+    }
+}
+
+impl Default for ReduceMotionConfig {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+/// Complete motion token bundle (`motion` in `native-tokens.json`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct MotionTokens {
+    pub fps_target: u32,
+    pub snappy: SpringConfig,
+    pub drawer: SpringConfig,
+    pub handoff: SpringConfig,
+    pub reduce_motion: ReduceMotionConfig,
+}
+
+impl MotionTokens {
+    /// Canonical 120fps motion tokens synced with `native-tokens.json`.
+    pub const DEFAULT: Self = Self {
+        fps_target: 120,
+        snappy: SpringConfig::SNAPPY,
+        drawer: SpringConfig::DRAWER,
+        handoff: SpringConfig::HANDOFF,
+        reduce_motion: ReduceMotionConfig::DEFAULT,
+    };
+}
+
+impl Default for MotionTokens {
+    fn default() -> Self {
+        Self::DEFAULT
     }
 }
 
@@ -120,6 +201,30 @@ impl SpringState {
             true
         }
     }
+
+    /// Evaluates the 120ms linear reduced-motion interpolation from `start` to `target`.
+    ///
+    /// Returns `true` while the linear transition is still active, or `false` once settled.
+    pub fn step_linear(
+        &mut self,
+        start: f32,
+        target: f32,
+        elapsed_ms: f32,
+        cfg: ReduceMotionConfig,
+    ) -> bool {
+        if !start.is_finite() || !target.is_finite() || !elapsed_ms.is_finite() {
+            return false;
+        }
+        let progress = cfg.linear_progress(elapsed_ms);
+        self.velocity = 0.0;
+        if progress >= 1.0 {
+            self.value = target;
+            false
+        } else {
+            self.value = start + (target - start) * progress;
+            true
+        }
+    }
 }
 
 #[cfg(test)]
@@ -138,18 +243,50 @@ mod tests {
     }
 
     #[test]
-    fn snappy_spring_converges_smoothly_at_120fps() {
+    fn linear_reduce_motion_interpolates_over_120ms() {
+        let cfg = ReduceMotionConfig::default();
+        assert_eq!(cfg.linear_progress(-10.0), 0.0);
+        assert_eq!(cfg.linear_progress(0.0), 0.0);
+        assert!((cfg.linear_progress(60.0) - 0.5).abs() < 1e-6);
+        assert_eq!(cfg.linear_progress(120.0), 1.0);
+        assert_eq!(cfg.linear_progress(240.0), 1.0);
+
+        let zero_duration = ReduceMotionConfig {
+            duration_ms: 0,
+            ..cfg
+        };
+        assert_eq!(zero_duration.linear_progress(0.0), 1.0);
+        assert_eq!(zero_duration.linear_progress(-1.0), 0.0);
+
         let mut spring = SpringState::at(0.0);
-        let mut steps = 0;
-        while spring.step(1.0, DT_120FPS, SpringConfig::SNAPPY, false) && steps < 600 {
-            steps += 1;
-        }
-        assert!(
-            steps > 10 && steps < 300,
-            "expected convergence in 10..300 frames at 120fps, took {steps}"
-        );
-        assert_eq!(spring.value, 1.0);
+        assert!(spring.step_linear(0.0, 10.0, 60.0, cfg));
+        assert!((spring.value - 5.0).abs() < 1e-6);
         assert_eq!(spring.velocity, 0.0);
+
+        assert!(!spring.step_linear(0.0, 10.0, 120.0, cfg));
+        assert_eq!(spring.value, 10.0);
+        assert_eq!(spring.velocity, 0.0);
+    }
+
+    #[test]
+    fn canonical_springs_converge_smoothly_at_120fps() {
+        for cfg in [
+            SpringConfig::SNAPPY,
+            SpringConfig::DRAWER,
+            SpringConfig::HANDOFF,
+        ] {
+            let mut spring = SpringState::at(0.0);
+            let mut steps = 0;
+            while spring.step(1.0, DT_120FPS, cfg, false) && steps < 600 {
+                steps += 1;
+            }
+            assert!(
+                steps > 10 && steps < 360,
+                "expected convergence in 10..360 frames at 120fps for {cfg:?}, took {steps}"
+            );
+            assert_eq!(spring.value, 1.0);
+            assert_eq!(spring.velocity, 0.0);
+        }
     }
 
     #[test]
@@ -206,6 +343,9 @@ mod tests {
         assert_eq!(spring.value, 0.25);
 
         assert!(!spring.step(f32::NAN, DT_120FPS, SpringConfig::SNAPPY, true));
+        assert_eq!(spring.value, 0.25);
+
+        assert!(!spring.step_linear(0.0, f32::NAN, 60.0, ReduceMotionConfig::default()));
         assert_eq!(spring.value, 0.25);
     }
 }

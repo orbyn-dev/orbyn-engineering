@@ -1,190 +1,36 @@
 //! OS-native platform abstractions for Orbyn Native (backdrop, window chrome,
-//! reduced motion preference, system tray, and native file dialogs).
+//! menu bar, reduced motion preference, system tray popover, and native file dialogs).
 
-use std::path::PathBuf;
-
-use serde::{Deserialize, Serialize};
-
-/// Native window backdrop treatment requested from the OS compositor.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum WindowBackdrop {
-    /// macOS `NSVisualEffectView` vibrancy.
-    MacOsVibrancy,
-    /// Windows 11 DWM Mica backdrop.
-    WindowsMica,
-    /// Solid opaque background (Linux / fallback / high-contrast).
-    Solid,
-}
-
-impl WindowBackdrop {
-    /// Human-readable label for diagnostics and status UI.
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::MacOsVibrancy => "macOS Vibrancy",
-            Self::WindowsMica => "Windows Mica",
-            Self::Solid => "Solid",
-        }
-    }
-}
-
-/// Runtime platform characteristics used to adapt chrome, shortcuts, and motion.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct PlatformInfo {
-    pub os_name: &'static str,
-    pub shortcut_modifier: &'static str,
-    pub uses_leading_traffic_lights: bool,
-    pub default_backdrop: WindowBackdrop,
-    reduce_motion_pref: bool,
-}
-
-impl PlatformInfo {
-    /// Detects platform metadata for the current host OS.
-    pub fn current() -> Self {
-        current_platform_info()
-    }
-
-    /// Returns `true` when the user or environment prefers reduced motion.
-    pub const fn reduce_motion(&self) -> bool {
-        self.reduce_motion_pref
-    }
-
-    /// Formats a primary keyboard shortcut using the OS modifier (e.g. `⌘K` or `Ctrl+K`).
-    pub fn format_shortcut(&self, key: &str) -> String {
-        if self.shortcut_modifier == "⌘" {
-            format!("⌘{key}")
-        } else {
-            format!("{}+{key}", self.shortcut_modifier)
-        }
-    }
-
-    /// Leading titlebar inset in logical pixels to clear macOS traffic-light buttons.
-    pub const fn titlebar_leading_inset_px(&self) -> f32 {
-        if self.uses_leading_traffic_lights {
-            76.0
-        } else {
-            14.0
-        }
-    }
-}
-
-fn env_prefers_reduce_motion() -> bool {
-    std::env::var("ORBYN_REDUCE_MOTION")
-        .ok()
-        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
-}
-
+pub mod chrome;
+pub mod dialog;
+pub mod error;
+pub mod fallback;
 #[cfg(target_os = "macos")]
-fn current_platform_info() -> PlatformInfo {
-    PlatformInfo {
-        os_name: "macos",
-        shortcut_modifier: "⌘",
-        uses_leading_traffic_lights: true,
-        default_backdrop: WindowBackdrop::MacOsVibrancy,
-        reduce_motion_pref: env_prefers_reduce_motion(),
-    }
-}
-
+pub mod macos;
+pub mod menu;
+pub mod motion;
+pub mod shell;
+pub mod tray;
 #[cfg(target_os = "windows")]
-fn current_platform_info() -> PlatformInfo {
-    PlatformInfo {
-        os_name: "windows",
-        shortcut_modifier: "Ctrl",
-        uses_leading_traffic_lights: false,
-        default_backdrop: WindowBackdrop::WindowsMica,
-        reduce_motion_pref: env_prefers_reduce_motion(),
-    }
-}
+pub mod windows;
 
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-fn current_platform_info() -> PlatformInfo {
-    PlatformInfo {
-        os_name: std::env::consts::OS,
-        shortcut_modifier: "Ctrl",
-        uses_leading_traffic_lights: false,
-        default_backdrop: WindowBackdrop::Solid,
-        reduce_motion_pref: env_prefers_reduce_motion(),
-    }
-}
-
-/// Visual state badge for the OS system tray / menu bar icon.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub enum TrayStatus {
-    #[default]
-    Idle,
-    Working,
-    NeedsAttention,
-    Disconnected,
-}
-
-/// Trait abstracting OS menu-bar / system-tray integration.
-pub trait TrayBridge: Send + Sync {
-    /// Updates the tray icon badge state.
-    fn set_status(&self, status: TrayStatus) -> Result<(), String>;
-    /// Updates the tray hover tooltip text.
-    fn set_tooltip(&self, tooltip: &str) -> Result<(), String>;
-}
-
-/// No-op tray bridge used in headless tests or before OS tray wiring is attached.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct NoopTrayBridge;
-
-impl TrayBridge for NoopTrayBridge {
-    fn set_status(&self, _status: TrayStatus) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn set_tooltip(&self, _tooltip: &str) -> Result<(), String> {
-        Ok(())
-    }
-}
-
-/// File type filter for native open/save dialogs.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FileFilter {
-    pub name: String,
-    pub extensions: Vec<String>,
-}
-
-/// Options for opening one or more files / folders via a native OS dialog.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OpenFileOptions {
-    pub title: Option<String>,
-    pub starting_directory: Option<PathBuf>,
-    pub allow_multiple: bool,
-    pub can_choose_directories: bool,
-    pub filters: Vec<FileFilter>,
-}
-
-/// Options for saving a file via a native OS dialog.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SaveFileOptions {
-    pub title: Option<String>,
-    pub starting_directory: Option<PathBuf>,
-    pub default_name: Option<String>,
-    pub filters: Vec<FileFilter>,
-}
-
-/// Trait abstracting native OS file/folder pickers.
-pub trait FileDialogBridge: Send + Sync {
-    /// Prompts the user to pick one or more files/folders.
-    fn open_files(&self, options: &OpenFileOptions) -> Result<Vec<PathBuf>, String>;
-    /// Prompts the user to choose a save destination path.
-    fn save_file(&self, options: &SaveFileOptions) -> Result<Option<PathBuf>, String>;
-}
-
-/// No-op file dialog bridge returning empty selections without spawning UI.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct NoopFileDialogBridge;
-
-impl FileDialogBridge for NoopFileDialogBridge {
-    fn open_files(&self, _options: &OpenFileOptions) -> Result<Vec<PathBuf>, String> {
-        Ok(Vec::new())
-    }
-
-    fn save_file(&self, _options: &SaveFileOptions) -> Result<Option<PathBuf>, String> {
-        Ok(None)
-    }
-}
+pub use chrome::{BackdropMaterial, OsKind, PlatformInfo, WindowBackdrop, WindowChromeMetrics};
+pub use dialog::{
+    FileDialogBridge, FileFilter, NoopFileDialogBridge, OpenFileOptions, SaveFileOptions,
+};
+pub use error::PlatformError;
+pub use fallback::FallbackPlatformShell;
+#[cfg(target_os = "macos")]
+pub use macos::{MacOsFileDialogBridge, MacOsPlatformShell, MacOsTrayController};
+pub use menu::{MenuBarSpec, MenuItemSpec, MenuSpec};
+pub use motion::{detect_reduce_motion, os_prefers_reduce_motion};
+pub use shell::{PlatformShell, create_platform_shell};
+pub use tray::{
+    NoopTrayBridge, NoopTrayController, TrayBridge, TrayController, TrayMenuItem,
+    TrayPopoverAnchor, TrayPopoverState, TrayStatus,
+};
+#[cfg(target_os = "windows")]
+pub use windows::{WindowsFileDialogBridge, WindowsPlatformShell, WindowsTrayController};
 
 #[cfg(test)]
 mod tests {
@@ -201,7 +47,12 @@ mod tests {
             assert!(info.uses_leading_traffic_lights);
             assert_eq!(info.default_backdrop, WindowBackdrop::MacOsVibrancy);
             assert_eq!(info.format_shortcut("K"), "⌘K");
-            assert!(info.titlebar_leading_inset_px() >= 70.0);
+            assert!((info.titlebar_leading_inset_px() - 76.0).abs() < f32::EPSILON);
+            assert!((info.titlebar_height_px() - 38.0).abs() < f32::EPSILON);
+            assert_eq!(
+                info.chrome_metrics(),
+                WindowChromeMetrics::for_os(OsKind::MacOs)
+            );
         }
 
         #[cfg(target_os = "windows")]
@@ -211,6 +62,7 @@ mod tests {
             assert!(!info.uses_leading_traffic_lights);
             assert_eq!(info.default_backdrop, WindowBackdrop::WindowsMica);
             assert_eq!(info.format_shortcut("K"), "Ctrl+K");
+            assert!((info.titlebar_height_px() - 40.0).abs() < f32::EPSILON);
         }
 
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -219,7 +71,140 @@ mod tests {
             assert!(!info.uses_leading_traffic_lights);
             assert_eq!(info.default_backdrop, WindowBackdrop::Solid);
             assert_eq!(info.format_shortcut("K"), "Ctrl+K");
+            assert!((info.titlebar_height_px() - 40.0).abs() < f32::EPSILON);
         }
+    }
+
+    #[test]
+    fn chrome_metrics_match_canonical_os_specs() {
+        let mac = WindowChromeMetrics::for_os(OsKind::MacOs);
+        assert!((mac.titlebar_height_px - 38.0).abs() < f32::EPSILON);
+        assert!((mac.leading_inset_px - 76.0).abs() < f32::EPSILON);
+        assert!((mac.trailing_caption_width_px - 0.0).abs() < f32::EPSILON);
+        assert_eq!(mac.backdrop, BackdropMaterial::MacOsVibrancySidebar);
+        assert_eq!(mac.shortcut_glyph, "⌘");
+        assert!(mac.uses_native_menu_bar);
+
+        let win = WindowChromeMetrics::for_os(OsKind::Windows);
+        assert!((win.titlebar_height_px - 40.0).abs() < f32::EPSILON);
+        assert!((win.leading_inset_px - 12.0).abs() < f32::EPSILON);
+        assert!((win.trailing_caption_width_px - 138.0).abs() < f32::EPSILON);
+        assert_eq!(win.backdrop, BackdropMaterial::WindowsMica);
+        assert_eq!(win.shortcut_glyph, "Ctrl");
+        assert!(!win.uses_native_menu_bar);
+
+        let linux = WindowChromeMetrics::for_os(OsKind::Linux);
+        assert!((linux.titlebar_height_px - 40.0).abs() < f32::EPSILON);
+        assert!((linux.leading_inset_px - 12.0).abs() < f32::EPSILON);
+        assert!((linux.trailing_caption_width_px - 0.0).abs() < f32::EPSILON);
+        assert_eq!(linux.backdrop, BackdropMaterial::Solid);
+        assert_eq!(linux.shortcut_glyph, "Ctrl");
+        assert!(!linux.uses_native_menu_bar);
+
+        let other = WindowChromeMetrics::for_os(OsKind::Other);
+        assert_eq!(other, linux);
+    }
+
+    #[test]
+    fn default_orbyn_menu_bar_spec_matches_os_conventions() {
+        let expected_titles = ["Orbyn", "File", "Edit", "View", "Window", "Help"];
+
+        let mac_bar = MenuBarSpec::default_orbyn(OsKind::MacOs);
+        let mac_titles: Vec<&str> = mac_bar.menus.iter().map(|m| m.title.as_str()).collect();
+        assert_eq!(mac_titles, expected_titles);
+        assert!(mac_bar.menus.iter().any(|menu| {
+            menu.items.iter().any(|item| {
+                matches!(
+                    item,
+                    MenuItemSpec::Action {
+                        id,
+                        shortcut: Some(shortcut),
+                        enabled: true,
+                        ..
+                    } if id == "view.command_palette" && shortcut == "⌘K"
+                )
+            })
+        }));
+
+        let win_bar = MenuBarSpec::default_orbyn(OsKind::Windows);
+        let win_titles: Vec<&str> = win_bar.menus.iter().map(|m| m.title.as_str()).collect();
+        assert_eq!(win_titles, expected_titles);
+        assert!(win_bar.menus.iter().any(|menu| {
+            menu.items.iter().any(|item| {
+                matches!(
+                    item,
+                    MenuItemSpec::Action {
+                        id,
+                        shortcut: Some(shortcut),
+                        enabled: true,
+                        ..
+                    } if id == "view.command_palette" && shortcut == "Ctrl+K"
+                )
+            })
+        }));
+    }
+
+    #[test]
+    fn noop_tray_controller_state_machine_is_deterministic() {
+        let controller = NoopTrayController::new();
+        assert!(!controller.is_attached());
+        assert_eq!(controller.popover_state(), TrayPopoverState::Closed);
+
+        let anchor = TrayPopoverAnchor {
+            x: 1200.0,
+            y: 28.0,
+            width: 32.0,
+            height: 22.0,
+        };
+        let opened = controller.show_popover(Some(anchor));
+        assert_eq!(
+            opened,
+            Ok(TrayPopoverState::Open {
+                anchor: Some(anchor)
+            })
+        );
+        assert_eq!(
+            controller.popover_state(),
+            TrayPopoverState::Open {
+                anchor: Some(anchor)
+            }
+        );
+
+        let closed = controller.toggle_popover();
+        assert_eq!(closed, Ok(TrayPopoverState::Closed));
+        assert_eq!(controller.popover_state(), TrayPopoverState::Closed);
+
+        let reopened = controller.toggle_popover();
+        assert_eq!(
+            reopened,
+            Ok(TrayPopoverState::Open {
+                anchor: Some(anchor)
+            })
+        );
+
+        let hidden = controller.hide_popover();
+        assert_eq!(hidden, Ok(TrayPopoverState::Closed));
+
+        assert!(controller.set_status(TrayStatus::NeedsAttention).is_ok());
+        assert_eq!(controller.status(), TrayStatus::NeedsAttention);
+
+        assert!(controller.set_tooltip("Orbyn — 1 approval waiting").is_ok());
+        assert_eq!(controller.tooltip(), "Orbyn — 1 approval waiting");
+
+        let items = vec![
+            TrayMenuItem {
+                id: "tray.open".to_owned(),
+                label: "Open Orbyn".to_owned(),
+                enabled: true,
+            },
+            TrayMenuItem {
+                id: "tray.quit".to_owned(),
+                label: "Quit".to_owned(),
+                enabled: true,
+            },
+        ];
+        assert_eq!(controller.set_menu_items(&items), Ok(()));
+        assert_eq!(controller.menu_items(), items);
     }
 
     #[test]
@@ -234,13 +219,106 @@ mod tests {
     }
 
     #[test]
-    fn backdrop_labels_are_non_empty() {
+    fn backdrop_labels_and_mappings_are_consistent() {
         for backdrop in [
             WindowBackdrop::MacOsVibrancy,
             WindowBackdrop::WindowsMica,
             WindowBackdrop::Solid,
         ] {
             assert!(!backdrop.label().is_empty());
+        }
+
+        assert_eq!(
+            BackdropMaterial::MacOsVibrancySidebar.to_window_backdrop(),
+            WindowBackdrop::MacOsVibrancy
+        );
+        assert_eq!(
+            BackdropMaterial::WindowsMica.to_window_backdrop(),
+            WindowBackdrop::WindowsMica
+        );
+        assert_eq!(
+            BackdropMaterial::WindowsAcrylic.to_window_backdrop(),
+            WindowBackdrop::WindowsMica
+        );
+        assert_eq!(
+            BackdropMaterial::Solid.to_window_backdrop(),
+            WindowBackdrop::Solid
+        );
+        for material in [
+            BackdropMaterial::MacOsVibrancySidebar,
+            BackdropMaterial::WindowsMica,
+            BackdropMaterial::WindowsAcrylic,
+            BackdropMaterial::Solid,
+        ] {
+            assert!(!material.label().is_empty());
+        }
+    }
+
+    #[test]
+    fn reduce_motion_env_parser_handles_truthy_falsy_and_unknown() {
+        use crate::motion::parse_reduce_motion_env;
+
+        for truthy in ["1", "true", "TRUE", " yes "] {
+            assert_eq!(parse_reduce_motion_env(truthy), Some(true));
+        }
+        for falsy in ["0", "false", "FALSE", " no "] {
+            assert_eq!(parse_reduce_motion_env(falsy), Some(false));
+        }
+        for unknown in ["", "auto", "maybe"] {
+            assert_eq!(parse_reduce_motion_env(unknown), None);
+        }
+    }
+
+    #[test]
+    fn fallback_platform_shell_provides_complete_contract() {
+        let shell = FallbackPlatformShell::new(OsKind::Linux);
+        assert_eq!(shell.os_kind(), OsKind::Linux);
+        assert_eq!(
+            shell.chrome_metrics(),
+            WindowChromeMetrics::for_os(OsKind::Linux)
+        );
+        assert_eq!(shell.menu_bar_spec().menus.len(), 6);
+        assert_eq!(shell.install_menu_bar(&shell.menu_bar_spec()), Ok(()));
+        assert!(!shell.tray().is_attached());
+        assert_eq!(
+            shell.file_dialogs().open_files(&OpenFileOptions::default()),
+            Ok(vec![])
+        );
+    }
+
+    #[test]
+    fn create_platform_shell_works_on_current_host_and_guards_main_thread() {
+        let shell = create_platform_shell();
+        assert_eq!(shell.os_kind(), OsKind::current());
+        assert_eq!(shell.chrome_metrics(), WindowChromeMetrics::current());
+        assert_eq!(shell.menu_bar_spec().menus.len(), 6);
+
+        // Exercises live OS accessibility API (e.g. NSWorkspace on macOS) without crashing.
+        let _reduce_motion = shell.reduce_motion();
+        let _os_reduce_motion = os_prefers_reduce_motion();
+        let info = shell.info();
+        assert_eq!(info.chrome_metrics(), WindowChromeMetrics::current());
+
+        // Worker threads on macOS must cleanly return MainThreadRequired without panicking.
+        #[cfg(target_os = "macos")]
+        {
+            let result = std::thread::spawn(|| {
+                let worker_shell = create_platform_shell();
+                let menu_err = worker_shell.install_menu_bar(&worker_shell.menu_bar_spec());
+                let tray_err = worker_shell.tray().show_popover(None);
+                let dialog_err = worker_shell
+                    .file_dialogs()
+                    .open_files(&OpenFileOptions::default());
+                (menu_err, tray_err, dialog_err)
+            })
+            .join();
+
+            let Ok((menu_err, tray_err, dialog_err)) = result else {
+                panic!("worker thread must not panic when calling macOS shell APIs");
+            };
+            assert_eq!(menu_err, Err(PlatformError::MainThreadRequired));
+            assert_eq!(tray_err, Err(PlatformError::MainThreadRequired));
+            assert!(dialog_err.is_err());
         }
     }
 }

@@ -1,8 +1,14 @@
-//! Canonical Orbyn Light, Dark, and Dim theme tokens sourced from `web/src/styles/tokens.css`.
+//! Top-level Orbyn theme mode, typography tokens, and unified [`ThemeTokens`] bundle
+//! synced with `desktop/orbyn-native/tokens/native-tokens.json`.
 
 use serde::{Deserialize, Serialize};
 
-use crate::color::RgbaColor;
+pub use crate::layout::{LayoutTokens, PaneSizes, RadiusScale, SpacingScale};
+pub use crate::palette::{
+    BorderColors, BotStateColors, ButtonColors, RoleColors, SemanticColors, ShadowTokens,
+    SurfaceColors, TextColors, ThemeColors,
+};
+use crate::spring::MotionTokens;
 
 /// Supported Orbyn Native visual themes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -27,7 +33,7 @@ impl ThemeMode {
         }
     }
 
-    /// Stable identifier matching `web/src/styles/tokens.css` theme presets.
+    /// Stable identifier matching `themes.<id>` in `native-tokens.json`.
     pub const fn id(self) -> &'static str {
         match self {
             Self::Light => "light",
@@ -51,137 +57,12 @@ impl ThemeMode {
     }
 }
 
-/// Semantic Orbyn Bot role colors (chief, build, designer, review, qa, research).
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct BotStateColors {
-    pub chief: RgbaColor,
-    pub build: RgbaColor,
-    pub designer: RgbaColor,
-    pub review: RgbaColor,
-    pub qa: RgbaColor,
-    pub research: RgbaColor,
-}
-
-/// Core semantic color palette for an Orbyn theme.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct ThemeColors {
-    pub canvas: RgbaColor,
-    pub surface: RgbaColor,
-    pub elevated: RgbaColor,
-    pub border: RgbaColor,
-    pub border_strong: RgbaColor,
-    pub ink: RgbaColor,
-    pub ink_muted: RgbaColor,
-    pub accent: RgbaColor,
-    pub on_accent: RgbaColor,
-    pub success: RgbaColor,
-    pub warning: RgbaColor,
-    pub danger: RgbaColor,
-    pub hover: RgbaColor,
-    pub active: RgbaColor,
-    pub bot: BotStateColors,
-}
-
-impl ThemeColors {
-    /// Canonical Orbyn Light palette (`:root` in `web/src/styles/tokens.css`).
-    pub const fn light() -> Self {
-        Self {
-            canvas: RgbaColor::from_hex(0xff_ff_ff),
-            surface: RgbaColor::from_hex(0xf6_f6_f6),
-            elevated: RgbaColor::from_hex(0xff_ff_ff),
-            border: RgbaColor::from_hex_alpha(0x00_00_00, 0.07),
-            border_strong: RgbaColor::from_hex_alpha(0x00_00_00, 0.12),
-            ink: RgbaColor::from_hex_alpha(0x00_00_00, 0.92),
-            ink_muted: RgbaColor::from_hex_alpha(0x00_00_00, 0.60),
-            accent: RgbaColor::from_hex(0x11_11_11),
-            on_accent: RgbaColor::from_hex(0xff_ff_ff),
-            success: RgbaColor::from_hex(0x04_6c_4e),
-            warning: RgbaColor::from_hex(0xc2_71_0a),
-            danger: RgbaColor::from_hex(0xc2_20_20),
-            hover: RgbaColor::from_hex_alpha(0x00_00_00, 0.035),
-            active: RgbaColor::from_hex_alpha(0x00_00_00, 0.065),
-            bot: BotStateColors {
-                chief: RgbaColor::from_hex(0xf5_9e_0b),
-                build: RgbaColor::from_hex(0x25_63_eb),
-                designer: RgbaColor::from_hex(0xdb_27_77),
-                review: RgbaColor::from_hex(0x05_96_69),
-                qa: RgbaColor::from_hex(0x08_91_b2),
-                research: RgbaColor::from_hex(0x7c_3a_ed),
-            },
-        }
-    }
-
-    /// Canonical Orbyn Dark palette (`:root[data-theme="dark"]`).
-    pub const fn dark() -> Self {
-        Self {
-            canvas: RgbaColor::from_hex(0x0a_0a_0a),
-            surface: RgbaColor::from_hex(0x00_00_00),
-            elevated: RgbaColor::from_hex(0x141416),
-            border: RgbaColor::from_hex_alpha(0xff_ff_ff, 0.075),
-            border_strong: RgbaColor::from_hex_alpha(0xff_ff_ff, 0.14),
-            ink: RgbaColor::from_hex_alpha(0xff_ff_ff, 0.94),
-            ink_muted: RgbaColor::from_hex_alpha(0xff_ff_ff, 0.58),
-            accent: RgbaColor::from_hex(0xff_ff_ff),
-            on_accent: RgbaColor::from_hex(0x00_00_00),
-            success: RgbaColor::from_hex(0x34_d3_99),
-            warning: RgbaColor::from_hex(0xfb_bf_24),
-            danger: RgbaColor::from_hex(0xf0_52_52),
-            hover: RgbaColor::from_hex_alpha(0xff_ff_ff, 0.05),
-            active: RgbaColor::from_hex_alpha(0xff_ff_ff, 0.085),
-            bot: BotStateColors {
-                chief: RgbaColor::from_hex(0xfb_bf_24),
-                build: RgbaColor::from_hex(0x3b_82_f6),
-                designer: RgbaColor::from_hex(0xec_48_99),
-                review: RgbaColor::from_hex(0x10_b9_81),
-                qa: RgbaColor::from_hex(0x22_d3_ee),
-                research: RgbaColor::from_hex(0x8b_5c_f6),
-            },
-        }
-    }
-
-    /// Canonical Orbyn Dim palette (`:root[data-theme="dark"][data-preset="dim"]`).
-    pub const fn dim() -> Self {
-        Self {
-            canvas: RgbaColor::from_hex(0x161616),
-            surface: RgbaColor::from_hex(0x10_10_10),
-            elevated: RgbaColor::from_hex(0x22_22_22),
-            border: RgbaColor::from_hex_alpha(0xff_ff_ff, 0.08),
-            border_strong: RgbaColor::from_hex_alpha(0xff_ff_ff, 0.14),
-            ink: RgbaColor::from_hex_alpha(0xff_ff_ff, 0.92),
-            ink_muted: RgbaColor::from_hex_alpha(0xff_ff_ff, 0.64),
-            accent: RgbaColor::from_hex(0xf2_f2_f2),
-            on_accent: RgbaColor::from_hex(0x10_10_10),
-            success: RgbaColor::from_hex(0x6e_e7_b7),
-            warning: RgbaColor::from_hex(0xe8_b2_4c),
-            danger: RgbaColor::from_hex(0xef_6c_61),
-            hover: RgbaColor::from_hex_alpha(0xff_ff_ff, 0.04),
-            active: RgbaColor::from_hex_alpha(0xff_ff_ff, 0.08),
-            bot: BotStateColors {
-                chief: RgbaColor::from_hex(0xfb_bf_24),
-                build: RgbaColor::from_hex(0x3b_82_f6),
-                designer: RgbaColor::from_hex(0xec_48_99),
-                review: RgbaColor::from_hex(0x10_b9_81),
-                qa: RgbaColor::from_hex(0x22_d3_ee),
-                research: RgbaColor::from_hex(0x8b_5c_f6),
-            },
-        }
-    }
-
-    /// Returns the palette for the requested [`ThemeMode`].
-    pub const fn for_mode(mode: ThemeMode) -> Self {
-        match mode {
-            ThemeMode::Light => Self::light(),
-            ThemeMode::Dark => Self::dark(),
-            ThemeMode::Dim => Self::dim(),
-        }
-    }
-}
-
 /// Canonical Orbyn font families and text sizes (in logical pixels).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct TypographyTokens {
     pub ui_font: &'static str,
     pub mono_font: &'static str,
+    pub mono_ligatures: bool,
     pub micro: f32,
     pub caption: f32,
     pub meta: f32,
@@ -191,73 +72,25 @@ pub struct TypographyTokens {
     pub display: f32,
 }
 
+impl TypographyTokens {
+    /// Canonical Orbyn typography tokens synced with `meta.fonts` in `native-tokens.json`.
+    pub const DEFAULT: Self = Self {
+        ui_font: "Geist",
+        mono_font: "JetBrains Mono",
+        mono_ligatures: false,
+        micro: 10.0,
+        caption: 11.5,
+        meta: 12.0,
+        body: 13.0,
+        title: 16.0,
+        heading: 20.0,
+        display: 26.0,
+    };
+}
+
 impl Default for TypographyTokens {
     fn default() -> Self {
-        Self {
-            ui_font: "Geist",
-            mono_font: "JetBrains Mono",
-            micro: 10.0,
-            caption: 11.5,
-            meta: 12.0,
-            body: 13.0,
-            title: 16.0,
-            heading: 20.0,
-            display: 26.0,
-        }
-    }
-}
-
-/// Standard spacing scale in logical pixels.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct SpacingScale {
-    pub xxs: f32,
-    pub xs: f32,
-    pub sm: f32,
-    pub md: f32,
-    pub lg: f32,
-    pub xl: f32,
-    pub xxl: f32,
-    pub titlebar_height: f32,
-    pub sidebar_width: f32,
-}
-
-impl Default for SpacingScale {
-    fn default() -> Self {
-        Self {
-            xxs: 2.0,
-            xs: 4.0,
-            sm: 8.0,
-            md: 12.0,
-            lg: 16.0,
-            xl: 24.0,
-            xxl: 32.0,
-            titlebar_height: 44.0,
-            sidebar_width: 224.0,
-        }
-    }
-}
-
-/// Corner radius scale in logical pixels matching `web/src/styles/tokens.css`.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct RadiusScale {
-    pub xs: f32,
-    pub sm: f32,
-    pub md: f32,
-    pub lg: f32,
-    pub xl: f32,
-    pub pill: f32,
-}
-
-impl Default for RadiusScale {
-    fn default() -> Self {
-        Self {
-            xs: 4.0,
-            sm: 6.0,
-            md: 8.0,
-            lg: 12.0,
-            xl: 16.0,
-            pill: 999.0,
-        }
+        Self::DEFAULT
     }
 }
 
@@ -269,17 +102,24 @@ pub struct ThemeTokens {
     pub typography: TypographyTokens,
     pub spacing: SpacingScale,
     pub radii: RadiusScale,
+    pub pane_sizes: PaneSizes,
+    pub layout: LayoutTokens,
+    pub motion: MotionTokens,
 }
 
 impl ThemeTokens {
     /// Builds the full token set for `mode`.
     pub fn for_mode(mode: ThemeMode) -> Self {
+        let layout = LayoutTokens::default();
         Self {
             mode,
             colors: ThemeColors::for_mode(mode),
             typography: TypographyTokens::default(),
-            spacing: SpacingScale::default(),
-            radii: RadiusScale::default(),
+            spacing: layout.spacing,
+            radii: layout.radii,
+            pane_sizes: layout.pane_sizes,
+            layout,
+            motion: MotionTokens::default(),
         }
     }
 }
@@ -358,6 +198,7 @@ mod tests {
         let typo = TypographyTokens::default();
         assert_eq!(typo.ui_font, "Geist");
         assert_eq!(typo.mono_font, "JetBrains Mono");
+        assert!(!typo.mono_ligatures);
         assert!(typo.micro < typo.body && typo.body < typo.heading);
     }
 }
