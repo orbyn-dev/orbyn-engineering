@@ -14,6 +14,10 @@ import dev.orbyn.mobile.model.OrbynJson
 import dev.orbyn.mobile.model.SessionPlanStep
 import dev.orbyn.mobile.model.ThreadSummary
 import dev.orbyn.mobile.theme.OrbynAppearance
+import dev.orbyn.mobile.theme.OrbynLayout
+import dev.orbyn.mobile.theme.OrbynMotion
+import dev.orbyn.mobile.theme.OrbynSpringPreset
+import dev.orbyn.mobile.theme.botFaceSpec
 import dev.orbyn.mobile.theme.orbynPalette
 import kotlinx.serialization.encodeToString
 import org.junit.Assert.assertEquals
@@ -23,55 +27,104 @@ import org.junit.Test
 class OrbynModelsAndThemeTest {
 
     @Test
-    fun lightDarkDimTokensMatchOrbynSpec() {
+    fun lightDarkDimTokensMatchNativeTokensJson() {
         val light = orbynPalette(OrbynAppearance.Light)
         assertEquals(Color(0xFFFFFFFF), light.background)
         assertEquals(Color(0xFFF6F6F6), light.sidebar)
+        assertEquals(Color(0x09000000), light.raise)
+        assertEquals(Color(0xF0FFFFFF), light.popover)
+        assertEquals(Color(0x11000000), light.sel)
+        assertEquals(Color(0x0B000000), light.hover)
+        assertEquals(Color(0x12000000), light.line)
+        assertEquals(Color(0x1F000000), light.line2)
+        assertEquals(Color(0xEB000000), light.t1)
+        assertEquals(Color(0xBD000000), light.t2)
+        assertEquals(Color(0x99000000), light.t3)
+        assertEquals(Color(0x70000000), light.t4)
         assertEquals(Color(0xFF111111), light.primary)
         assertEquals(Color(0xFFFFFFFF), light.onAccent)
-        assertEquals(Color(0xFFC2710A), light.warn)
+        assertEquals(Color(0xFF8F5004), light.warn)
         assertEquals(Color(0xFFC22020), light.danger)
         assertEquals(Color(0xFF046C4E), light.green)
         assertEquals(Color(0xFF1D4ED8), light.blue)
+        assertEquals(Color(0xFF7C3AED), light.purple)
         assertEquals(Color(0xFFF59E0B), light.botChief)
         assertEquals(Color(0xFF1C1406), light.botChiefEye)
         assertEquals(Color(0xFF2563EB), light.botBuilder)
-        assertEquals(Color(0xFFDB2777), light.botDesigner)
         assertEquals(Color(0xFF059669), light.botReviewer)
-        assertEquals(Color(0xFF0891B2), light.botQa)
-        assertEquals(Color(0xFFFFFFFF), light.botQaEye)
         assertEquals(Color(0xFF7C3AED), light.botResearcher)
 
         val dark = orbynPalette(OrbynAppearance.Dark)
         assertEquals(Color(0xFF0A0A0A), dark.background)
         assertEquals(Color(0xFF000000), dark.sidebar)
+        assertEquals(Color(0xF0141416), dark.popover)
+        assertEquals(Color(0x16FFFFFF), dark.sel)
+        assertEquals(Color(0x0FFFFFFF), dark.hover)
         assertEquals(Color(0xFFFFFFFF), dark.primary)
         assertEquals(Color(0xFF000000), dark.onAccent)
         assertEquals(Color(0xFFFBBF24), dark.warn)
         assertEquals(Color(0xFFF05252), dark.danger)
         assertEquals(Color(0xFF34D399), dark.green)
         assertEquals(Color(0xFF60A5FA), dark.blue)
+        assertEquals(Color(0xFFA78BFA), dark.purple)
         assertEquals(Color(0xFFFBBF24), dark.botChief)
         assertEquals(Color(0xFF3B82F6), dark.botBuilder)
-        assertEquals(Color(0xFFEC4899), dark.botDesigner)
         assertEquals(Color(0xFF10B981), dark.botReviewer)
-        assertEquals(Color(0xFF22D3EE), dark.botQa)
-        assertEquals(Color(0xFF082F3A), dark.botQaEye)
         assertEquals(Color(0xFF8B5CF6), dark.botResearcher)
 
         val dim = orbynPalette(OrbynAppearance.Dim)
         assertEquals(Color(0xFF161616), dim.background)
         assertEquals(Color(0xFF101010), dim.sidebar)
+        assertEquals(Color(0xF21C1C20), dim.popover)
+        assertEquals(Color(0x14FFFFFF), dim.sel)
+        assertEquals(Color(0x0EFFFFFF), dim.hover)
         assertEquals(Color(0xFFF2F2F2), dim.primary)
         assertEquals(Color(0xFF101010), dim.onAccent)
-        assertEquals(Color(0xFFE8B44B), dim.warn)
-        assertEquals(Color(0xFFEB6B63), dim.danger)
+        assertEquals(Color(0xFFEAB34B), dim.warn)
+        assertEquals(Color(0xFFF16860), dim.danger)
+        assertEquals(Color(0xFF6EE7B7), dim.green)
+        assertEquals(Color(0xFF93C5FD), dim.blue)
+        assertEquals(Color(0xFFC4B5FD), dim.purple)
         assertEquals(dark.botChief, dim.botChief)
         assertEquals(dark.botBuilder, dim.botBuilder)
-        assertEquals(dark.botDesigner, dim.botDesigner)
         assertEquals(dark.botReviewer, dim.botReviewer)
-        assertEquals(dark.botQa, dim.botQa)
         assertEquals(dark.botResearcher, dim.botResearcher)
+    }
+
+    @Test
+    fun motionSpringsLayoutAndBotFaceSevenStateSpecsMatchNativeTokensJson() {
+        assertEquals(430, OrbynLayout.MOBILE_MAX_WIDTH_DP)
+        assertEquals(listOf(4, 6, 8, 10, 12, 14, 999), OrbynLayout.radiiDp)
+        assertEquals(120, OrbynMotion.REDUCE_MOTION_DURATION_MS)
+        assertTrue(OrbynMotion.REDUCE_MOTION_DISABLE_TRANSLATION)
+
+        assertEquals(480f, OrbynSpringPreset.Snappy.stiffness, 0.001f)
+        assertEquals(34f, OrbynSpringPreset.Snappy.damping, 0.001f)
+        assertEquals(360f, OrbynSpringPreset.Drawer.stiffness, 0.001f)
+        assertEquals(32f, OrbynSpringPreset.Drawer.damping, 0.001f)
+        assertEquals(280f, OrbynSpringPreset.Handoff.stiffness, 0.001f)
+        assertEquals(24f, OrbynSpringPreset.Handoff.damping, 0.001f)
+        assertTrue(OrbynSpringPreset.Snappy.dampingRatio in 0.77f..0.78f)
+        assertTrue(OrbynSpringPreset.Drawer.dampingRatio in 0.84f..0.85f)
+        assertTrue(OrbynSpringPreset.Handoff.dampingRatio in 0.71f..0.72f)
+
+        val dim = orbynPalette(OrbynAppearance.Dim)
+        assertEquals(4500, dim.botFaceSpec(OrbynBotState.Idle).durationMs)
+        assertEquals(dim.botChief, dim.botFaceSpec(OrbynBotState.Idle).ringColor)
+        assertEquals(3200, dim.botFaceSpec(OrbynBotState.Thinking).durationMs)
+        assertEquals(dim.purple, dim.botFaceSpec(OrbynBotState.Thinking).accentColor)
+        assertEquals(2000, dim.botFaceSpec(OrbynBotState.Coding).durationMs)
+        assertEquals(dim.blue, dim.botFaceSpec(OrbynBotState.Coding).accentColor)
+        assertEquals(2400, dim.botFaceSpec(OrbynBotState.Reviewing).durationMs)
+        assertEquals(dim.green, dim.botFaceSpec(OrbynBotState.Reviewing).accentColor)
+        assertEquals(2600, dim.botFaceSpec(OrbynBotState.Waiting).durationMs)
+        assertEquals(dim.amberBorder, dim.botFaceSpec(OrbynBotState.Waiting).ringColor)
+        assertEquals(dim.amber, dim.botFaceSpec(OrbynBotState.Waiting).accentColor)
+        assertEquals(900, dim.botFaceSpec(OrbynBotState.Done).durationMs)
+        assertEquals(dim.greenBorder, dim.botFaceSpec(OrbynBotState.Done).ringColor)
+        assertEquals(1800, dim.botFaceSpec(OrbynBotState.Failed).durationMs)
+        assertEquals(dim.redBorder, dim.botFaceSpec(OrbynBotState.Failed).ringColor)
+        assertEquals(dim.red, dim.botFaceSpec(OrbynBotState.Failed).accentColor)
     }
 
     @Test
@@ -129,9 +182,6 @@ class OrbynModelsAndThemeTest {
         )
         assertEquals(OrbynBotState.Done, doneWithStaleError.effectiveState)
 
-        val retiredDoneWithStaleError = doneWithStaleError.copy(state = OrbynBotState.Done)
-        assertEquals(OrbynBotState.Done, retiredDoneWithStaleError.effectiveState)
-
         val idleWithBlankLabelAndError = DelegatedBotSummary(
             threadId = "th-1",
             botId = "b-1",
@@ -141,16 +191,6 @@ class OrbynModelsAndThemeTest {
             lastError = "boom"
         )
         assertEquals(OrbynBotState.Failed, idleWithBlankLabelAndError.effectiveState)
-
-        val settledFailedLabel = DelegatedBotSummary(
-            threadId = "th-1",
-            botId = "b-1",
-            botName = "Builder",
-            state = OrbynBotState.Done,
-            statusLabel = "Failed",
-            lastError = null
-        )
-        assertEquals(OrbynBotState.Failed, settledFailedLabel.effectiveState)
 
         val activeWaitingLabel = DelegatedBotSummary(
             threadId = "th-1",

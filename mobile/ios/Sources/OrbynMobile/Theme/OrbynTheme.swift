@@ -2,7 +2,7 @@ import CoreText
 import Foundation
 import SwiftUI
 
-/// Appearance presets matching Orbyn web (`tokens.css`).
+/// Appearance presets matching `native-tokens.json`.
 public enum OrbynAppearance: String, CaseIterable, Codable, Sendable, Equatable, Hashable, Identifiable {
     case light
     case dark
@@ -34,7 +34,7 @@ public enum OrbynAppearance: String, CaseIterable, Codable, Sendable, Equatable,
     }
 }
 
-/// Exact sRGB color token preserving its canonical hex representation.
+/// Exact sRGB color token preserving its canonical hex or rgba representation.
 public struct OrbynColorToken: Sendable, Equatable, Hashable {
     public let hex: String
     public let red: Double
@@ -50,6 +50,14 @@ public struct OrbynColorToken: Sendable, Equatable, Hashable {
         self.green = Double((value >> 8) & 0xFF) / 255.0
         self.blue = Double(value & 0xFF) / 255.0
         self.alpha = alpha
+    }
+
+    public init(r: Int, g: Int, b: Int, a: Double) {
+        self.red = Double(r) / 255.0
+        self.green = Double(g) / 255.0
+        self.blue = Double(b) / 255.0
+        self.alpha = a
+        self.hex = String(format: "#%02X%02X%02X", r, g, b)
     }
 
     public init(red: Double, green: Double, blue: Double, alpha: Double, hex: String) {
@@ -75,39 +83,106 @@ public struct OrbynBotRolePalette: Sendable, Equatable {
     public let eye: OrbynColorToken
 }
 
-/// Full color token palette for a given `OrbynAppearance`.
+public struct OrbynBotStatePalette: Sendable, Equatable {
+    public let ring: OrbynColorToken
+    public let accent: OrbynColorToken
+}
+
+public struct OrbynBotStateSpec: Sendable, Equatable {
+    public let label: String
+    public let animation: String
+    public let durationMs: Int
+
+    public var durationSeconds: Double {
+        Double(durationMs) / 1000.0
+    }
+
+    public static func forState(_ state: OrbynBotState) -> OrbynBotStateSpec {
+        switch state {
+        case .idle:
+            return OrbynBotStateSpec(label: "Idle", animation: "blink-breathe", durationMs: 4500)
+        case .thinking:
+            return OrbynBotStateSpec(label: "Thinking", animation: "orbital-glance", durationMs: 3200)
+        case .coding:
+            return OrbynBotStateSpec(label: "Coding", animation: "rhythmic-pulse", durationMs: 2000)
+        case .reviewing:
+            return OrbynBotStateSpec(label: "Reviewing", animation: "scan-sweep", durationMs: 2400)
+        case .waiting:
+            return OrbynBotStateSpec(label: "Waiting", animation: "amber-breathe", durationMs: 2600)
+        case .done:
+            return OrbynBotStateSpec(label: "Done", animation: "spring-settle", durationMs: 900)
+        case .failed:
+            return OrbynBotStateSpec(label: "Failed", animation: "calm-alert", durationMs: 1800)
+        }
+    }
+}
+
+/// Full token palette aligned to `native-tokens.json`.
 public struct OrbynThemeTokens: Sendable, Equatable {
     public let appearance: OrbynAppearance
-    public let background: OrbynColorToken
-    public let surface: OrbynColorToken
-    public let sidebar: OrbynColorToken
-    public let sunken: Color
-    public let border: Color
-    public let borderStrong: Color
-    public let text: Color
-    public let textSoft: Color
-    public let muted: Color
-    public let faint: Color
-    public let primary: OrbynColorToken
-    public let onAccent: OrbynColorToken
-    public let warn: OrbynColorToken
-    public let warnSoft: Color
-    public let warnBorder: Color
-    public let danger: OrbynColorToken
-    public let dangerSoft: Color
-    public let dangerBorder: Color
-    public let onDanger: OrbynColorToken
+    // Surfaces
+    public let bg: OrbynColorToken
+    public let main: OrbynColorToken
+    public let raise: OrbynColorToken
+    public let popover: OrbynColorToken
+    public let sel: OrbynColorToken
+    public let hover: OrbynColorToken
+    // Borders
+    public let line: OrbynColorToken
+    public let line2: OrbynColorToken
+    // Text
+    public let t1: OrbynColorToken
+    public let t2: OrbynColorToken
+    public let t3: OrbynColorToken
+    public let t4: OrbynColorToken
+    // Button
+    public let btn: OrbynColorToken
+    public let btnt: OrbynColorToken
+    // Semantic
+    public let accent: OrbynColorToken
+    public let accentBg: OrbynColorToken
+    public let accentBorder: OrbynColorToken
     public let green: OrbynColorToken
-    public let greenSoft: Color
-    public let blue: OrbynColorToken
-    public let blueSoft: Color
-
+    public let greenBg: OrbynColorToken
+    public let greenBorder: OrbynColorToken
+    public let amber: OrbynColorToken
+    public let amberBg: OrbynColorToken
+    public let amberBorder: OrbynColorToken
+    public let red: OrbynColorToken
+    public let redBg: OrbynColorToken
+    public let redBorder: OrbynColorToken
+    public let purple: OrbynColorToken
+    public let purpleBg: OrbynColorToken
+    // Roles
     public let botChief: OrbynBotRolePalette
     public let botBuilder: OrbynBotRolePalette
     public let botDesigner: OrbynBotRolePalette
     public let botReviewer: OrbynBotRolePalette
     public let botQA: OrbynBotRolePalette
     public let botResearcher: OrbynBotRolePalette
+
+    // Ergonomic aliases used across views
+    public var background: OrbynColorToken { main }
+    public var surface: OrbynColorToken { main }
+    public var sidebar: OrbynColorToken { bg }
+    public var sunken: Color { raise.color }
+    public var border: Color { line.color }
+    public var borderStrong: Color { line2.color }
+    public var text: Color { t1.color }
+    public var textSoft: Color { t2.color }
+    public var muted: Color { t3.color }
+    public var faint: Color { t4.color }
+    public var primary: OrbynColorToken { btn }
+    public var onAccent: OrbynColorToken { btnt }
+    public var warn: OrbynColorToken { amber }
+    public var warnSoft: Color { amberBg.color }
+    public var warnBorder: Color { amberBorder.color }
+    public var danger: OrbynColorToken { red }
+    public var dangerSoft: Color { redBg.color }
+    public var dangerBorder: Color { redBorder.color }
+    public var greenSoft: Color { greenBg.color }
+    public var blue: OrbynColorToken { accent }
+    public var blueSoft: Color { accentBg.color }
 
     public func botPalette(for role: OrbynBotRole) -> OrbynBotRolePalette {
         switch role {
@@ -126,152 +201,40 @@ public struct OrbynThemeTokens: Sendable, Equatable {
         }
     }
 
-    public static let light = OrbynThemeTokens(
-        appearance: .light,
-        background: OrbynColorToken(hex: "#FFFFFF"),
-        surface: OrbynColorToken(hex: "#FFFFFF"),
-        sidebar: OrbynColorToken(hex: "#F6F6F6"),
-        sunken: Color.black.opacity(0.035),
-        border: Color.black.opacity(0.07),
-        borderStrong: Color.black.opacity(0.12),
-        text: Color.black.opacity(0.92),
-        textSoft: Color.black.opacity(0.74),
-        muted: Color.black.opacity(0.60),
-        faint: Color.black.opacity(0.44),
-        primary: OrbynColorToken(hex: "#111111"),
-        onAccent: OrbynColorToken(hex: "#FFFFFF"),
-        warn: OrbynColorToken(hex: "#C2710A"),
-        warnSoft: OrbynColorToken(hex: "#F59E0B", alpha: 0.07).color,
-        warnBorder: OrbynColorToken(hex: "#D97706", alpha: 0.32).color,
-        danger: OrbynColorToken(hex: "#C22020"),
-        dangerSoft: OrbynColorToken(hex: "#EF4444", alpha: 0.07).color,
-        dangerBorder: OrbynColorToken(hex: "#DC2626", alpha: 0.25).color,
-        onDanger: OrbynColorToken(hex: "#FFFFFF"),
-        green: OrbynColorToken(hex: "#046C4E"),
-        greenSoft: OrbynColorToken(hex: "#10B981", alpha: 0.09).color,
-        blue: OrbynColorToken(hex: "#1D4ED8"),
-        blueSoft: OrbynColorToken(hex: "#3B82F6", alpha: 0.09).color,
-        botChief: OrbynBotRolePalette(
-            fill: OrbynColorToken(hex: "#F59E0B"),
-            halo: OrbynColorToken(hex: "#F59E0B", alpha: 0.15),
-            eye: OrbynColorToken(hex: "#1C1406")
-        ),
-        botBuilder: OrbynBotRolePalette(
-            fill: OrbynColorToken(hex: "#2563EB"),
-            halo: OrbynColorToken(hex: "#2563EB", alpha: 0.14),
-            eye: OrbynColorToken(hex: "#FFFFFF")
-        ),
-        botDesigner: OrbynBotRolePalette(
-            fill: OrbynColorToken(hex: "#DB2777"),
-            halo: OrbynColorToken(hex: "#DB2777", alpha: 0.14),
-            eye: OrbynColorToken(hex: "#FFFFFF")
-        ),
-        botReviewer: OrbynBotRolePalette(
-            fill: OrbynColorToken(hex: "#059669"),
-            halo: OrbynColorToken(hex: "#059669", alpha: 0.14),
-            eye: OrbynColorToken(hex: "#FFFFFF")
-        ),
-        botQA: OrbynBotRolePalette(
-            fill: OrbynColorToken(hex: "#0891B2"),
-            halo: OrbynColorToken(hex: "#0891B2", alpha: 0.14),
-            eye: OrbynColorToken(hex: "#FFFFFF")
-        ),
-        botResearcher: OrbynBotRolePalette(
-            fill: OrbynColorToken(hex: "#7C3AED"),
-            halo: OrbynColorToken(hex: "#7C3AED", alpha: 0.14),
-            eye: OrbynColorToken(hex: "#FFFFFF")
-        )
-    )
+    public func botStatePalette(for state: OrbynBotState) -> OrbynBotStatePalette {
+        switch state {
+        case .idle:
+            return OrbynBotStatePalette(ring: botChief.fill, accent: botChief.fill)
+        case .thinking:
+            return OrbynBotStatePalette(ring: botResearcher.fill, accent: purple)
+        case .coding:
+            return OrbynBotStatePalette(ring: botBuilder.fill, accent: accent)
+        case .reviewing:
+            return OrbynBotStatePalette(ring: botReviewer.fill, accent: green)
+        case .waiting:
+            return OrbynBotStatePalette(ring: amberBorder, accent: amber)
+        case .done:
+            return OrbynBotStatePalette(ring: greenBorder, accent: green)
+        case .failed:
+            return OrbynBotStatePalette(ring: redBorder, accent: red)
+        }
+    }
+}
 
-    public static let dark = OrbynThemeTokens(
-        appearance: .dark,
-        background: OrbynColorToken(hex: "#0A0A0A"),
-        surface: OrbynColorToken(hex: "#0A0A0A"),
-        sidebar: OrbynColorToken(hex: "#000000"),
-        sunken: Color.white.opacity(0.05),
-        border: Color.white.opacity(0.075),
-        borderStrong: Color.white.opacity(0.14),
-        text: Color.white.opacity(0.94),
-        textSoft: Color.white.opacity(0.74),
-        muted: Color.white.opacity(0.58),
-        faint: Color.white.opacity(0.42),
-        primary: OrbynColorToken(hex: "#FFFFFF"),
-        onAccent: OrbynColorToken(hex: "#000000"),
-        warn: OrbynColorToken(hex: "#FBBF24"),
-        warnSoft: OrbynColorToken(hex: "#F59E0B", alpha: 0.08).color,
-        warnBorder: OrbynColorToken(hex: "#FBBF24", alpha: 0.30).color,
-        danger: OrbynColorToken(hex: "#F05252"),
-        dangerSoft: OrbynColorToken(hex: "#EF4444", alpha: 0.10).color,
-        dangerBorder: OrbynColorToken(hex: "#EF4444", alpha: 0.32).color,
-        onDanger: OrbynColorToken(hex: "#FFFFFF"),
-        green: OrbynColorToken(hex: "#34D399"),
-        greenSoft: OrbynColorToken(hex: "#10B981", alpha: 0.12).color,
-        blue: OrbynColorToken(hex: "#60A5FA"),
-        blueSoft: OrbynColorToken(hex: "#3B82F6", alpha: 0.13).color,
-        botChief: OrbynBotRolePalette(
-            fill: OrbynColorToken(hex: "#FBBF24"),
-            halo: OrbynColorToken(hex: "#FBBF24", alpha: 0.16),
-            eye: OrbynColorToken(hex: "#1C1406")
-        ),
-        botBuilder: OrbynBotRolePalette(
-            fill: OrbynColorToken(hex: "#3B82F6"),
-            halo: OrbynColorToken(hex: "#3B82F6", alpha: 0.16),
-            eye: OrbynColorToken(hex: "#FFFFFF")
-        ),
-        botDesigner: OrbynBotRolePalette(
-            fill: OrbynColorToken(hex: "#EC4899"),
-            halo: OrbynColorToken(hex: "#EC4899", alpha: 0.16),
-            eye: OrbynColorToken(hex: "#FFFFFF")
-        ),
-        botReviewer: OrbynBotRolePalette(
-            fill: OrbynColorToken(hex: "#10B981"),
-            halo: OrbynColorToken(hex: "#10B981", alpha: 0.16),
-            eye: OrbynColorToken(hex: "#FFFFFF")
-        ),
-        botQA: OrbynBotRolePalette(
-            fill: OrbynColorToken(hex: "#22D3EE"),
-            halo: OrbynColorToken(hex: "#22D3EE", alpha: 0.16),
-            eye: OrbynColorToken(hex: "#082F3A")
-        ),
-        botResearcher: OrbynBotRolePalette(
-            fill: OrbynColorToken(hex: "#8B5CF6"),
-            halo: OrbynColorToken(hex: "#8B5CF6", alpha: 0.16),
-            eye: OrbynColorToken(hex: "#FFFFFF")
-        )
-    )
-
-    public static let dim = OrbynThemeTokens(
-        appearance: .dim,
-        background: OrbynColorToken(hex: "#161616"),
-        surface: OrbynColorToken(hex: "#161616"),
-        sidebar: OrbynColorToken(hex: "#101010"),
-        sunken: Color.white.opacity(0.04),
-        border: Color.white.opacity(0.08),
-        borderStrong: Color.white.opacity(0.14),
-        text: Color.white.opacity(0.92),
-        textSoft: Color.white.opacity(0.78),
-        muted: Color.white.opacity(0.64),
-        faint: Color.white.opacity(0.48),
-        primary: OrbynColorToken(hex: "#F2F2F2"),
-        onAccent: OrbynColorToken(hex: "#101010"),
-        warn: OrbynColorToken(hex: "#E8B44B"),
-        warnSoft: OrbynColorToken(hex: "#E8B44B", alpha: 0.10).color,
-        warnBorder: OrbynColorToken(hex: "#E8B44B", alpha: 0.32).color,
-        danger: OrbynColorToken(hex: "#EB6B63"),
-        dangerSoft: OrbynColorToken(hex: "#EB6B63", alpha: 0.14).color,
-        dangerBorder: OrbynColorToken(hex: "#EB6B63", alpha: 0.34).color,
-        onDanger: OrbynColorToken(hex: "#FFFFFF"),
-        green: OrbynColorToken(hex: "#6EE7B7"),
-        greenSoft: OrbynColorToken(hex: "#10B981", alpha: 0.12).color,
-        blue: OrbynColorToken(hex: "#93C5FD"),
-        blueSoft: OrbynColorToken(hex: "#3B82F6", alpha: 0.13).color,
-        botChief: dark.botChief,
-        botBuilder: dark.botBuilder,
-        botDesigner: dark.botDesigner,
-        botReviewer: dark.botReviewer,
-        botQA: dark.botQA,
-        botResearcher: dark.botResearcher
-    )
+/// Layout constants matching `native-tokens.json`.
+public enum OrbynLayout {
+    public static let radii: [CGFloat] = [4, 6, 8, 10, 12, 14, 999]
+    public static let spacingBase: CGFloat = 4
+    public static let spacingXS: CGFloat = 4
+    public static let spacingSM: CGFloat = 8
+    public static let spacingMD: CGFloat = 12
+    public static let spacingLG: CGFloat = 16
+    public static let spacingXL: CGFloat = 24
+    public static let spacingXXL: CGFloat = 32
+    public static let sidebarWidth: CGFloat = 244
+    public static let inspectorWidth: CGFloat = 380
+    public static let trayWidth: CGFloat = 336
+    public static let mobileMaxWidth: CGFloat = 430
 }
 
 /// Typography helpers using Geist (UI) and JetBrains Mono (code/diff/metrics) with system fallback.
@@ -305,16 +268,43 @@ public enum OrbynTypography {
     }
 }
 
-/// Spring motion curves honoring `accessibilityReduceMotion`.
-public enum OrbynMotion {
-    public static let fast = Animation.spring(response: 0.24, dampingFraction: 0.86)
-    public static let base = Animation.spring(response: 0.32, dampingFraction: 0.84)
-    public static let slow = Animation.spring(response: 0.44, dampingFraction: 0.88)
-    public static let botPulse = Animation.spring(response: 0.9, dampingFraction: 0.72)
-    public static let handoff = Animation.spring(response: 0.38, dampingFraction: 0.82)
+public struct OrbynSpringSpec: Sendable, Equatable {
+    public let stiffness: Double
+    public let damping: Double
+    public let mass: Double
 
-    public static func motion(_ animation: Animation, reduceMotion: Bool) -> Animation? {
-        reduceMotion ? nil : animation
+    public var animation: Animation {
+        .interpolatingSpring(mass: mass, stiffness: stiffness, damping: damping)
+    }
+}
+
+/// Spring motion curves & reduce-motion contract matching `native-tokens.json`.
+public enum OrbynMotion {
+    public static let fpsTarget = 120
+    public static let snappySpec = OrbynSpringSpec(stiffness: 480, damping: 34, mass: 1)
+    public static let drawerSpec = OrbynSpringSpec(stiffness: 360, damping: 32, mass: 1)
+    public static let handoffSpec = OrbynSpringSpec(stiffness: 280, damping: 24, mass: 1)
+
+    public static let snappy = snappySpec.animation
+    public static let drawer = drawerSpec.animation
+    public static let handoff = handoffSpec.animation
+    public static let fast = snappy
+    public static let base = drawer
+    public static let slow = drawer
+    public static let botPulse = Animation.easeInOut(duration: 2.25)
+
+    public static let reduceMotionDurationMs = 120
+    public static let reduceMotionFade = Animation.linear(duration: Double(reduceMotionDurationMs) / 1000.0)
+
+    public static func motion(
+        _ animation: Animation,
+        reduceMotion: Bool,
+        opacityOnlyFade: Bool = false
+    ) -> Animation? {
+        if reduceMotion {
+            return opacityOnlyFade ? reduceMotionFade : nil
+        }
+        return animation
     }
 }
 
