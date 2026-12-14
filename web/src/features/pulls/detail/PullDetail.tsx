@@ -126,7 +126,16 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
   const signedOut = forges.status === "ready" && forges.data.some((one) => one.installed) && !forges.data.some((one) => one.signed_in);
   const forgeLabel = forge === "The host" ? (forges.data?.find((one) => one.signed_in || one.installed)?.name ?? "GitHub") : forge;
   const pageHead = (title: ReactNode, pill?: ReactNode) => (
-    <PullPageHead title={title} mark={runMark} sub={<>{`#${number}`} {"\u00b7"} {subTitle}{pill}</>} />
+    <PullPageHead
+      title={title}
+      mark={runMark}
+      sub={
+        <>
+          <span className="pull-sub-meta" title={`#${number} · ${subTitle}`}>{`#${number}`} {"\u00b7"} {subTitle}</span>
+          {pill}
+        </>
+      }
+    />
   );
   if (detail.status === "loading") return pullDetailLoading({ page, number, pageHead });
   if (detail.status === "error" && !detail.data) return pullDetailError({ page, number, pageHead, signedOut, forgeLabel, failure: detail.error, onRetry: () => {
@@ -290,7 +299,9 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
         mark={runMark}
         sub={
           <>
-            {numberLabel(pull)} {"\u00b7"} {subTitle}
+            <span className="pull-sub-meta" title={`${numberLabel(pull)} · ${subTitle}`}>
+              {numberLabel(pull)} {"\u00b7"} {subTitle}
+            </span>
             <StatusPill tone={statusTone} label={statusWord} />
             {requested !== null ? <span className="pull-changes-label">Changes requested</span> : null}
           </>

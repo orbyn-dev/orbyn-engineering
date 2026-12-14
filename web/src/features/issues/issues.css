@@ -267,6 +267,7 @@
 .iss-edit textarea:focus-visible, .iss-edit input[type="search"]:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 1px; }
 .iss-edit-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 .iss-edit-count { margin-right: auto; font-size: var(--text-label); }
+.iss-edit-warn { color: var(--color-warnText, var(--color-warn)); }
 .iss-edit-over, .iss-edit-error { color: var(--color-danger, var(--color-text)); }
 .iss-edit-error { margin: 0; font-size: var(--text-meta); }
 .iss-pick-form { padding: 8px; border: 1px solid var(--color-divider); border-radius: 8px; }
@@ -367,6 +368,9 @@
 }
 .iss-workspace .iss-detail {
   padding-inline: 22px;
+}
+.iss-workspace .iss-back {
+  display: none;
 }
 .iss-rail {
   display: flex;
