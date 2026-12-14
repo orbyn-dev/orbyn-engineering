@@ -1,11 +1,12 @@
-//! GPUI [`Render`] implementation for [`OrbynShellView`] composing the unified titlebar,
-//! 9-route navigation sidebar, active route workspace, Command Palette, and ToastStack overlays.
+//! GPUI [`Render`] implementation for [`OrbynShellView`] composing the calm native titlebar,
+//! 244px vibrancy [`SidebarView`], inline offline banner, active route canvas, Command Palette,
+//! and ToastStack overlays.
 
 use gpui::{
-    AnyElement, App, Context, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    AnyElement, App, Context, Div, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
+    ParentElement, Render, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div,
+    px,
 };
-use orbyn_native_theme::ThemeMode;
 use orbyn_native_ui::{
     CommandPalette, OrbynThemeContext, SegmentOption, SegmentedControl, Toast, ToastStack,
     to_gpui_hsla,
@@ -14,30 +15,45 @@ use orbyn_native_ui::{
 use crate::shell::{
     AppRoute, ConnectionState, DismissOverlay, OrbynShellView, ToggleCommandPalette,
 };
-use crate::thread::WorkspaceMode;
+use crate::thread::{SidebarView, WorkspaceMode};
 
-const NAV_SIDEBAR_WIDTH_PX: f32 = 204.0;
-
-fn titlebar_chip(
+fn titlebar_control(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
-    bg: orbyn_native_theme::RgbaColor,
-    fg: orbyn_native_theme::RgbaColor,
-    border: Option<orbyn_native_theme::RgbaColor>,
+    enabled: bool,
+    active: bool,
     theme: &OrbynThemeContext,
-) -> gpui::Stateful<gpui::Div> {
+) -> Stateful<Div> {
+    let c = theme.tokens.colors;
+    let r = theme.tokens.radii;
+    let t = theme.tokens.typography;
+    let fg = if !enabled {
+        c.border_strong
+    } else if active {
+        c.ink
+    } else {
+        c.ink_muted
+    };
+    let hover_bg = to_gpui_hsla(c.hover);
+
     let mut el = div()
         .id(id.into())
-        .px(px(8.0))
-        .py(px(3.0))
-        .rounded(px(theme.tokens.radii.sm))
-        .bg(to_gpui_hsla(bg))
-        .text_size(px(theme.tokens.typography.caption))
+        .h(px(24.0))
+        .px(px(7.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .rounded(px(r.sm))
+        .text_size(px(t.meta))
         .text_color(to_gpui_hsla(fg))
-        .cursor_pointer()
         .child(label.into());
-    if let Some(bd) = border {
-        el = el.border_1().border_color(to_gpui_hsla(bd));
+
+    if active {
+        el = el.bg(to_gpui_hsla(c.active));
+    }
+    if enabled {
+        el = el.cursor_pointer().hover(move |s| s.bg(hover_bg));
     }
     el
 }
@@ -50,12 +66,6 @@ impl OrbynShellView {
             theme.tokens.typography,
             theme.tokens.radii,
         );
-
-        let pill_dot = match &self.state.connection {
-            ConnectionState::Connected { .. } => c.success,
-            ConnectionState::Connecting => c.warning,
-            ConnectionState::Disconnected { .. } => c.danger,
-        };
 
         let mode_options: Vec<SegmentOption> = WorkspaceMode::ALL
             .into_iter()
@@ -76,69 +86,104 @@ impl OrbynShellView {
             }
         });
 
-        let mut theme_buttons = div().flex().items_center().gap(px(3.0));
-        for mode in ThemeMode::ALL {
-            let active = self.state.theme_mode == mode;
-            let (bg, fg) = if active {
-                (c.accent, c.on_accent)
-            } else {
-                (c.hover, c.ink_muted)
-            };
-            theme_buttons = theme_buttons.child(
-                titlebar_chip(
-                    format!("titlebar-theme-{}", mode.id()),
-                    mode.label(),
-                    bg,
-                    fg,
-                    None,
-                    &theme,
-                )
-                .on_click(cx.listener(move |view, _ev, _w, cx| {
-                    view.apply_theme_mode(mode, cx);
-                })),
-            );
-        }
-
-        let motion_active = self.state.reduce_motion;
-        let (m_bg, m_fg, m_lbl) = if motion_active {
-            (c.active, c.ink, "Motion: Off")
-        } else {
-            (c.hover, c.ink_muted, "Motion: On")
-        };
-        let motion_btn = titlebar_chip(
-            "titlebar-reduce-motion",
-            m_lbl,
-            m_bg,
-            m_fg,
-            Some(c.border),
+        let sidebar_btn = titlebar_control(
+            "titlebar-toggle-sidebar",
+            "◧",
+            true,
+            self.state.sidebar_open,
             &theme,
         )
         .on_click(cx.listener(|view, _ev, _w, cx| {
-            let next = !view.state.reduce_motion;
-            view.apply_reduce_motion(next, cx);
-        }));
-
-        let palette_shortcut = self.platform_info.format_shortcut("K");
-        let palette_btn = titlebar_chip(
-            "titlebar-command-palette",
-            format!("Commands  {palette_shortcut}"),
-            c.elevated,
-            c.ink,
-            Some(c.border_strong),
-            &theme,
-        )
-        .on_click(cx.listener(|view, _ev, window, cx| {
-            view.state.toggle_command_palette();
-            if view.state.command_palette_open {
-                window.focus(&view.focus_handle, cx);
-            }
+            view.state.toggle_sidebar();
             cx.notify();
         }));
+
+        let back_btn = titlebar_control(
+            "titlebar-nav-back",
+            "‹",
+            self.state.can_go_back(),
+            false,
+            &theme,
+        )
+        .on_click(cx.listener(|view, _ev, _w, cx| {
+            if view.state.go_back() {
+                cx.notify();
+            }
+        }));
+
+        let forward_btn = titlebar_control(
+            "titlebar-nav-forward",
+            "›",
+            self.state.can_go_forward(),
+            false,
+            &theme,
+        )
+        .on_click(cx.listener(|view, _ev, _w, cx| {
+            if view.state.go_forward() {
+                cx.notify();
+            }
+        }));
+
+        let hover_bg = to_gpui_hsla(c.hover);
+        let new_thread_btn = div()
+            .id("titlebar-new-thread")
+            .h(px(24.0))
+            .px(px(8.0))
+            .flex()
+            .items_center()
+            .flex_shrink_0()
+            .rounded(px(r.sm))
+            .border_1()
+            .border_color(to_gpui_hsla(c.border))
+            .bg(to_gpui_hsla(c.elevated))
+            .hover(move |s| s.bg(hover_bg))
+            .text_size(px(t.caption))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(to_gpui_hsla(c.ink))
+            .cursor_pointer()
+            .on_click(cx.listener(|view, _ev, window, cx| {
+                view.state.start_new_thread();
+                window.focus(&view.focus_handle, cx);
+                cx.notify();
+            }))
+            .child("+ New Thread");
+
+        let (context_primary, context_secondary) = self.state.active_titlebar_context();
+        let breadcrumb = div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .pl(px(4.0))
+            .min_w_0()
+            .overflow_hidden()
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(t.meta))
+                    .text_color(to_gpui_hsla(c.ink_muted))
+                    .child(context_primary),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(t.meta))
+                    .text_color(to_gpui_hsla(c.border_strong))
+                    .child("/"),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_size(px(t.meta))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(to_gpui_hsla(c.ink))
+                    .child(context_secondary),
+            );
 
         div()
             .h(px(self.chrome_metrics.titlebar_height_px))
             .w_full()
-            .pl(px(self.chrome_metrics.leading_inset_px))
             .pr(px(12.0 + self.chrome_metrics.trailing_caption_width_px))
             .flex()
             .items_center()
@@ -151,153 +196,173 @@ impl OrbynShellView {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(10.0))
+                    .gap(px(6.0))
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
                     .child(
                         div()
-                            .size(px(9.0))
-                            .rounded(px(r.pill))
-                            .bg(to_gpui_hsla(c.bot.build)),
+                            .w(px(self.chrome_metrics.leading_inset_px))
+                            .flex_shrink_0(),
                     )
-                    .child(
-                        div()
-                            .text_size(px(t.body))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(to_gpui_hsla(c.ink))
-                            .child("Orbyn Native"),
-                    )
-                    .child(mode_toggle),
+                    .child(sidebar_btn)
+                    .child(back_btn)
+                    .child(forward_btn)
+                    .child(new_thread_btn)
+                    .child(breadcrumb),
             )
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.0))
-                    .child(palette_btn)
-                    .child(theme_buttons)
-                    .child(motion_btn)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(5.0))
-                            .px(px(8.0))
-                            .py(px(3.0))
-                            .rounded(px(r.pill))
-                            .bg(to_gpui_hsla(c.hover))
-                            .border_1()
-                            .border_color(to_gpui_hsla(c.border))
-                            .child(
-                                div()
-                                    .size(px(7.0))
-                                    .rounded(px(r.pill))
-                                    .bg(to_gpui_hsla(pill_dot)),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(t.caption))
-                                    .text_color(to_gpui_hsla(c.ink_muted))
-                                    .child(self.state.connection.status_label()),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id("titlebar-reconnect-btn")
-                            .px(px(8.0))
-                            .py(px(3.0))
-                            .rounded(px(r.sm))
-                            .bg(to_gpui_hsla(c.elevated))
-                            .border_1()
-                            .border_color(to_gpui_hsla(c.border_strong))
-                            .text_size(px(t.caption))
-                            .text_color(to_gpui_hsla(c.ink))
-                            .cursor_pointer()
-                            .on_click(cx.listener(|view, _ev, _w, cx| {
-                                view.reconnect(cx);
-                            }))
-                            .child("Reconnect"),
-                    ),
+                    .flex_shrink_0()
+                    .child(mode_toggle),
             )
     }
 
-    fn render_nav_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = OrbynThemeContext::read(cx).clone();
-        let c = theme.tokens.colors;
-        let t = theme.tokens.typography;
-        let r = theme.tokens.radii;
+    fn render_sidebar(&self, cx: &mut Context<Self>) -> SidebarView {
+        let entity_qj = cx.entity().downgrade();
+        let entity_nav = cx.entity().downgrade();
+        let entity_filter = cx.entity().downgrade();
+        let entity_thread = cx.entity().downgrade();
+        let entity_settled = cx.entity().downgrade();
+        let entity_settings = cx.entity().downgrade();
 
-        let mut nav_list = div()
-            .flex_1()
-            .w_full()
-            .p(px(8.0))
-            .flex()
-            .flex_col()
-            .gap(px(3.0));
+        SidebarView::new(self.state.sidebar.clone())
+            .on_quick_jump(move |_ev, window, app: &mut App| {
+                let _ = entity_qj.update(app, |view, cx| {
+                    view.state.command_palette_open = true;
+                    view.state.command_query.clear();
+                    view.state.command_selected_index = 0;
+                    window.focus(&view.focus_handle, cx);
+                    cx.notify();
+                });
+            })
+            .on_select_nav(move |item, _window, app: &mut App| {
+                let _ = entity_nav.update(app, |view, cx| {
+                    view.state.select_sidebar_nav(item);
+                    cx.notify();
+                });
+            })
+            .on_filter_change(move |filter, _window, app: &mut App| {
+                let _ = entity_filter.update(app, |view, cx| {
+                    view.state.sidebar.set_filter(filter);
+                    cx.notify();
+                });
+            })
+            .on_select_thread(move |id, _window, app: &mut App| {
+                let thread_id = id.clone();
+                let _ = entity_thread.update(app, |view, cx| {
+                    view.state.select_sidebar_thread(thread_id);
+                    cx.notify();
+                });
+            })
+            .on_toggle_settled(move |open, _window, app: &mut App| {
+                let _ = entity_settled.update(app, |view, cx| {
+                    view.state.sidebar.settled_open = open;
+                    cx.notify();
+                });
+            })
+            .on_open_settings(move |_ev, _window, app: &mut App| {
+                let _ = entity_settings.update(app, |view, cx| {
+                    view.state.navigate(AppRoute::Settings);
+                    cx.notify();
+                });
+            })
+    }
 
-        for route in AppRoute::ALL {
-            let active = self.state.route == route;
-            let bg = if active { c.active } else { c.surface };
-            let fg = if active { c.ink } else { c.ink_muted };
-            let hover_bg = to_gpui_hsla(c.hover);
-
-            nav_list = nav_list.child(
-                div()
-                    .id(SharedString::from(format!("nav-route-{}", route.id())))
-                    .w_full()
-                    .px(px(10.0))
-                    .py(px(7.0))
-                    .rounded(px(r.sm))
-                    .bg(to_gpui_hsla(bg))
-                    .hover(move |s| s.bg(hover_bg))
-                    .text_size(px(t.meta))
-                    .font_weight(if active {
-                        FontWeight::MEDIUM
-                    } else {
-                        FontWeight::NORMAL
-                    })
-                    .text_color(to_gpui_hsla(fg))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |view, _ev, _w, cx| {
-                        view.state.navigate(route);
-                        cx.notify();
-                    }))
-                    .child(route.label()),
-            );
+    fn render_offline_banner(&self, cx: &mut Context<Self>) -> Option<Div> {
+        if self.state.offline_banner_dismissed {
+            return None;
         }
+        let ConnectionState::Disconnected { .. } = &self.state.connection else {
+            return None;
+        };
 
-        div()
-            .w(px(NAV_SIDEBAR_WIDTH_PX))
-            .h_full()
-            .flex_shrink_0()
-            .bg(to_gpui_hsla(c.surface))
-            .border_r_1()
-            .border_color(to_gpui_hsla(c.border))
-            .flex()
-            .flex_col()
-            .justify_between()
-            .child(nav_list)
-            .child(
-                div()
-                    .w_full()
-                    .p(px(10.0))
-                    .border_t_1()
-                    .border_color(to_gpui_hsla(c.border))
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.0))
-                    .child(
-                        div()
-                            .text_size(px(t.micro))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(to_gpui_hsla(c.ink))
-                            .child("orbynd daemon"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(t.micro))
-                            .text_color(to_gpui_hsla(c.ink_muted))
-                            .child(self.state.connection.detail_summary()),
-                    ),
-            )
+        let theme = OrbynThemeContext::read(cx).clone();
+        let (c, t, r) = (
+            theme.tokens.colors,
+            theme.tokens.typography,
+            theme.tokens.radii,
+        );
+        let hover_bg = to_gpui_hsla(c.hover);
+
+        Some(
+            div()
+                .w_full()
+                .px(px(14.0))
+                .py(px(6.0))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(10.0))
+                .bg(to_gpui_hsla(c.surface))
+                .border_b_1()
+                .border_color(to_gpui_hsla(c.border))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .min_w_0()
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .size(px(6.0))
+                                .flex_shrink_0()
+                                .rounded(px(r.pill))
+                                .bg(to_gpui_hsla(c.warning)),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_size(px(t.caption))
+                                .text_color(to_gpui_hsla(c.ink_muted))
+                                .child("Offline — orbynd daemon not connected"),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .flex_shrink_0()
+                        .child(
+                            div()
+                                .id("offline-banner-reconnect")
+                                .px(px(6.0))
+                                .py(px(2.0))
+                                .rounded(px(r.sm))
+                                .hover(move |s| s.bg(hover_bg))
+                                .text_size(px(t.caption))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(to_gpui_hsla(c.accent))
+                                .cursor_pointer()
+                                .on_click(cx.listener(|view, _ev, _w, cx| {
+                                    view.reconnect(cx);
+                                }))
+                                .child("Reconnect"),
+                        )
+                        .child(
+                            div()
+                                .id("offline-banner-dismiss")
+                                .px(px(5.0))
+                                .py(px(2.0))
+                                .rounded(px(r.sm))
+                                .hover(move |s| s.bg(hover_bg))
+                                .text_size(px(t.caption))
+                                .text_color(to_gpui_hsla(c.ink_muted))
+                                .cursor_pointer()
+                                .on_click(cx.listener(|view, _ev, _w, cx| {
+                                    view.state.dismiss_offline_banner();
+                                    cx.notify();
+                                }))
+                                .child("×"),
+                        ),
+                ),
+        )
     }
 
     fn render_active_route(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -320,40 +385,36 @@ impl OrbynShellView {
                 .into_any_element(),
         }
     }
-
-    fn render_footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = OrbynThemeContext::read(cx);
-        let c = theme.tokens.colors;
-        let status = format!(
-            "OS: {}  •  Backdrop: {}  •  Route: {}  •  Mode: {}  •  Theme: {}  •  Shortcut: {}",
-            self.platform_info.os_name,
-            self.chrome_metrics.backdrop.label(),
-            self.state.route.label(),
-            self.state.workspace_mode.label(),
-            theme.mode.label(),
-            self.platform_info.format_shortcut("K"),
-        );
-
-        div()
-            .h(px(26.0))
-            .w_full()
-            .px(px(12.0))
-            .flex()
-            .items_center()
-            .justify_between()
-            .bg(to_gpui_hsla(c.surface))
-            .border_t_1()
-            .border_color(to_gpui_hsla(c.border))
-            .text_size(px(theme.tokens.typography.caption))
-            .text_color(to_gpui_hsla(c.ink_muted))
-            .child(status)
-            .child(format!("orbyn-native-app {}", env!("CARGO_PKG_VERSION")))
-    }
 }
 
 impl Render for OrbynShellView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = OrbynThemeContext::read(cx).tokens.colors;
+
+        let mut body = div().flex_1().min_h_0().w_full().flex().flex_row();
+        if self.state.sidebar_open {
+            body = body.child(self.render_sidebar(cx));
+        }
+
+        let mut main_area = div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .overflow_hidden();
+        if let Some(banner) = self.render_offline_banner(cx) {
+            main_area = main_area.child(banner);
+        }
+        main_area = main_area.child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .overflow_hidden()
+                .child(self.render_active_route(cx)),
+        );
+        body = body.child(main_area);
 
         let mut root = div()
             .id("orbyn-shell-root")
@@ -385,24 +446,7 @@ impl Render for OrbynShellView {
             .bg(to_gpui_hsla(c.canvas))
             .text_color(to_gpui_hsla(c.ink))
             .child(self.render_titlebar(cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .flex()
-                    .flex_row()
-                    .child(self.render_nav_sidebar(cx))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .overflow_hidden()
-                            .child(self.render_active_route(cx)),
-                    ),
-            )
-            .child(self.render_footer(cx));
+            .child(body);
 
         if !self.state.toasts.is_empty() {
             let entity = cx.entity().downgrade();

@@ -18,9 +18,19 @@ impl OrbynShellView {
         let c = theme.tokens.colors;
         let t = theme.tokens.typography;
 
-        let pending_approvals = self
-            .state
-            .thread_approvals
+        let has_selected_thread = self.state.sidebar.selected_thread_id.is_some();
+        let messages = if has_selected_thread {
+            self.state.thread_messages.clone()
+        } else {
+            Vec::new()
+        };
+        let approvals = if has_selected_thread {
+            self.state.thread_approvals.clone()
+        } else {
+            Vec::new()
+        };
+
+        let pending_approvals = approvals
             .iter()
             .filter(|a| a.state == ApprovalState::Pending)
             .count();
@@ -43,8 +53,8 @@ impl OrbynShellView {
         let entity_open_file = cx.entity().downgrade();
         let entity_approval = cx.entity().downgrade();
         let canvas = ThreadCanvas::new("shell-thread-canvas")
-            .messages(self.state.thread_messages.clone())
-            .approvals(self.state.thread_approvals.clone())
+            .messages(messages)
+            .approvals(approvals)
             .on_open_file(Rc::new(
                 move |target: &OpenFileTarget, _window, app: &mut App| {
                     let target = target.clone();
