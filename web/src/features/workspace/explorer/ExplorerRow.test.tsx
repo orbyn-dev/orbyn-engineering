@@ -1,7 +1,9 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ExplorerRow } from "./ExplorerRow";
-import type { Row } from "./model";
+import { MAX_DEPTH, type Row } from "./model";
 
 afterEach(() => vi.useRealTimers());
 
@@ -69,4 +71,23 @@ it("explorer-narrow: a folder name is not split in the middle, and below 8 level
   draw({ key: "shallow", kind: "dir", depth: 2, projectId: "p", label: "auth", path: "auth", open: false });
   expect(screen.getByRole("treeitem").style.getPropertyValue("--d")).toBe("2");
   expect(screen.getByRole("treeitem")).toHaveAttribute("title", "auth");
+});
+
+it("renders empty folder rows with clamped --d indentation, aria-level, and explorer.css .x2r.x2note padding override", () => {
+  const shallow = draw({ key: "empty:1", kind: "empty", depth: 3, projectId: "p", label: "This folder is empty." });
+  const shallowItem = screen.getByRole("treeitem");
+  expect(shallowItem).toHaveTextContent("This folder is empty.");
+  expect(shallowItem).toHaveClass("x2r", "x2note");
+  expect(shallowItem).toHaveAttribute("aria-level", "4");
+  expect(shallowItem.style.getPropertyValue("--d")).toBe("3");
+  shallow.unmount();
+
+  draw({ key: "empty:2", kind: "empty", depth: MAX_DEPTH + 4, projectId: "p", label: "This folder is empty." });
+  const deepItem = screen.getByRole("treeitem");
+  expect(deepItem).toHaveAttribute("aria-level", String(MAX_DEPTH + 5));
+  expect(deepItem.style.getPropertyValue("--d")).toBe(String(MAX_DEPTH));
+
+  const explorerCss = readFileSync(join(process.cwd(), "src/styles/explorer.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const noteRule = /\.x2r\.x2note\s*\{([^}]*)\}/.exec(explorerCss)?.[1] ?? "";
+  expect(noteRule).toMatch(/padding:\s*0 8px 0 calc\(8px \+ var\(--d,\s*0\) \* 13px\);/);
 });

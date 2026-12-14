@@ -228,6 +228,7 @@ export function ThreadView({ id }: { id: string }) {
           project={project}
           detailsShown={panelOpen && panelTab === "activity"}
           panelShown={panelOpen && !phone}
+          ideIntegrated={ideIntegrated}
           onToggleDetails={() => togglePanel("activity")}
           onTogglePanel={() => setPanelOpen(!panelOpen)}
           bots={crewChannel.bots} handoff={crewChannel.handoff}
@@ -308,7 +309,7 @@ export function ThreadView({ id }: { id: string }) {
             </div>
           </div>
         </div>
-        {panelOpen && panelTab === "terminal" ? null : <TerminalBar threadId={id} onOpen={() => openPanelTab("terminal")} />}
+        {ideIntegrated || (panelOpen && panelTab === "terminal") ? null : <TerminalBar threadId={id} onOpen={() => openPanelTab("terminal")} />}
       </section>
       {!ideIntegrated && panelPresent ? (
         <PanelHost

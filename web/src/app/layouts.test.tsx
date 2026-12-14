@@ -321,6 +321,45 @@ describe("the phone's panel button", () => {
     expect(threadCss).not.toMatch(/\.shell:has\(> \.titlebar \.titlebar-end:not\(:empty\)\) \.thread-main > \.topbar/);
   });
 
+  it("resets thread topbar right clearance when a docked right panel or IDE pane is open and keeps panelStrip compact with selected tab room", () => {
+    const threadCss = readFileSync(join(process.cwd(), "src/features/thread/styles/thread-core.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const stripCss = readFileSync(join(process.cwd(), "src/styles/panelStrip.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+
+    const dockedReset = /:root:not\(\[data-workspace="reading"\]\)\s*\.shell:has\(> \.titlebar\[data-bar="float"\] \.titlebar-end:not\(:empty\)\)\s*\.thread-layout:has\(> \.context\[data-mode="docked"\]:not\(\[data-closing\]\)\)\s*> \.thread-main > \.topbar\s*\{([^}]*)\}/.exec(threadCss)?.[1] ?? "";
+    expect(dockedReset).toMatch(/padding-right:\s*12px;/);
+
+    const ideReset = /\.shell:has\(> \.titlebar\[data-bar="float"\] \.titlebar-end:not\(:empty\)\)\s*\.ide-stage\[data-ide-active="true"\]\s*\.ide-thread-pane\s*\.thread-main > \.topbar\s*\{([^}]*)\}/.exec(threadCss)?.[1] ?? "";
+    expect(ideReset).toMatch(/padding-left:\s*12px;/);
+    expect(ideReset).toMatch(/padding-right:\s*12px;/);
+
+    const ctxStrip = /\.ctx-strip\s*\{([^}]*)\}/.exec(stripCss)?.[1] ?? "";
+    expect(ctxStrip).toMatch(/gap:\s*2px;/);
+    expect(ctxStrip).toMatch(/padding:\s*0 6px;/);
+
+    const ctxTabs = /\.ctx-tabs\s*\{([^}]*)\}/.exec(stripCss)?.[1] ?? "";
+    expect(ctxTabs).toMatch(/gap:\s*2px;/);
+
+    const ctxTab = /\.ctx-tab\s*\{([^}]*)\}/.exec(stripCss)?.[1] ?? "";
+    expect(ctxTab).toMatch(/gap:\s*3px;/);
+    expect(ctxTab).toMatch(/flex:\s*0 1 148px;/);
+    expect(ctxTab).toMatch(/min-width:\s*90px;/);
+    expect(ctxTab).toMatch(/max-width:\s*176px;/);
+    expect(ctxTab).toMatch(/padding:\s*0 4px 0 7px;/);
+
+    const ctxSelected = /\.ctx-tab\[data-selected\]\s*\{([^}]*)\}/.exec(stripCss)?.[1] ?? "";
+    expect(ctxSelected).toMatch(/flex:\s*0 1 auto;/);
+    expect(ctxSelected).toMatch(/min-width:\s*108px;/);
+    expect(ctxSelected).toMatch(/max-width:\s*184px;/);
+
+    expect(/\.ctx-tab-btn\s*\{([^}]*)\}/.exec(stripCss)?.[1] ?? "").toMatch(/gap:\s*4px;/);
+    const ctxClose = /\.ctx-tab-close\s*\{([^}]*)\}/.exec(stripCss)?.[1] ?? "";
+    expect(ctxClose).toMatch(/width:\s*16px;/);
+    expect(ctxClose).toMatch(/height:\s*16px;/);
+
+    const stripClearance = /> \.ctx-strip\s*\{([^}]*)\}/.exec(stripCss)?.[1] ?? "";
+    expect(stripClearance).toMatch(/padding-right:\s*max\(6px,\s*calc\(var\(--bar-end-w,\s*0px\) \+ 14px \+ 6px\)\);/);
+  });
+
   it("wraps composer bar/context and ellipsizes repos chip & forked mobile thread topbar cleanly", () => {
     const composerCss = readFileSync(join(process.cwd(), "src/styles/composer.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     const reposCss = readFileSync(join(process.cwd(), "src/features/repos/repos.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");

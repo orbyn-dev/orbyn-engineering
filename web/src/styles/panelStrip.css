@@ -9,11 +9,11 @@
   display: flex;
   flex: none;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
   min-width: 0;
   height: var(--topbar-h);
   box-sizing: border-box;
-  padding: 0 8px;
+  padding: 0 6px;
   overflow: clip;
   background: var(--color-sidebar);
   border-bottom: 1px solid var(--color-border);
@@ -24,7 +24,7 @@
   flex: 1 1 auto;
   align-self: center;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
   min-width: 0;
   height: 100%;
   box-sizing: border-box;
@@ -41,13 +41,13 @@
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  flex: 0 1 136px;
+  gap: 3px;
+  flex: 0 1 148px;
   min-width: 90px;
-  max-width: 164px;
+  max-width: 176px;
   height: 28px;
   box-sizing: border-box;
-  padding: 0 6px 0 9px;
+  padding: 0 4px 0 7px;
   border: 1px solid transparent;
   border-radius: var(--radius-md);
   color: var(--color-muted);
@@ -64,6 +64,9 @@
   color: var(--color-textSoft);
 }
 .ctx-tab[data-selected] {
+  flex: 0 1 auto;
+  min-width: 108px;
+  max-width: 184px;
   z-index: 1;
   border-color: var(--color-border);
   background: var(--color-background);
@@ -75,7 +78,7 @@
   display: inline-flex;
   flex: 1;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
   height: 100%;
   padding: 0;
@@ -103,8 +106,8 @@
   display: inline-grid;
   flex: none;
   place-items: center;
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   padding: 0;
   border: 0;
   border-radius: var(--radius-5);
@@ -384,7 +387,7 @@
    title bar's end (environment pill, waiting count): its buttons stop short of it, and when maximised under a
    collapsed or reading floating title bar its tabs clear the leading title-bar buttons. */
 :is(:root:not([data-workspace="reading"]) .shell:has(> .titlebar[data-bar="float"] .titlebar-end:not(:empty)) .context[data-mode="docked"], .shell:has(> .titlebar[data-bar="float"] .titlebar-end:not(:empty)) .context[data-maximized]):not(:has(> .drawer-head)) > .ctx-strip {
-  padding-right: max(8px, calc(var(--bar-end-w, 0px) + 14px + 12px));
+  padding-right: max(6px, calc(var(--bar-end-w, 0px) + 14px + 6px));
 }
 .shell:has(> .titlebar[data-nav="hidden"][data-bar="float"]) .context[data-maximized]:not(:has(> .drawer-head)) > .ctx-strip {
   padding-left: max(8px, var(--bar-lead, 0px));
