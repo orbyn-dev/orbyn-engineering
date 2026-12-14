@@ -210,6 +210,7 @@ mod macos_capture {
                     ThemeMode::Light,
                 ),
                 ("main-workspace-dark.png", AppRoute::Thread, ThemeMode::Dark),
+                ("main-workspace-dim.png", AppRoute::Thread, ThemeMode::Dim),
                 ("crew-hub.png", AppRoute::Crew, ThemeMode::Light),
                 ("workbench.png", AppRoute::Workbench, ThemeMode::Light),
                 (
@@ -217,6 +218,7 @@ mod macos_capture {
                     AppRoute::Settings,
                     ThemeMode::Light,
                 ),
+                ("prs-issues.png", AppRoute::PrsIssues, ThemeMode::Light),
             ];
 
             for (filename, route, theme) in captures {

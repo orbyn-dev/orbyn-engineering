@@ -75,69 +75,72 @@ fn main() {
     let supervisor_slot: Arc<Mutex<Option<OrbyndSupervisor>>> = Arc::new(Mutex::new(None));
     let shutdown_slot = Arc::clone(&supervisor_slot);
 
-    gpui_platform::application().run(move |cx: &mut App| {
-        let platform = create_platform_shell();
-        let info = platform.info();
-        let metrics = platform.chrome_metrics();
-        let reduce_motion = platform.reduce_motion();
+    gpui_platform::application()
+        .with_assets(orbyn_native_app::assets::OrbynAssets)
+        .run(move |cx: &mut App| {
+            let _ = orbyn_native_app::assets::load_embedded_fonts(cx);
+            let platform = create_platform_shell();
+            let info = platform.info();
+            let metrics = platform.chrome_metrics();
+            let reduce_motion = platform.reduce_motion();
 
-        cx.set_global(OrbynThemeContext::with_reduce_motion(
-            ThemeMode::Light,
-            reduce_motion,
-        ));
+            cx.set_global(OrbynThemeContext::with_reduce_motion(
+                ThemeMode::Light,
+                reduce_motion,
+            ));
 
-        cx.bind_keys([
-            KeyBinding::new("cmd-k", ToggleCommandPalette, Some("OrbynShell")),
-            KeyBinding::new("ctrl-k", ToggleCommandPalette, Some("OrbynShell")),
-            KeyBinding::new("escape", DismissOverlay, Some("OrbynShell")),
-        ]);
+            cx.bind_keys([
+                KeyBinding::new("cmd-k", ToggleCommandPalette, Some("OrbynShell")),
+                KeyBinding::new("ctrl-k", ToggleCommandPalette, Some("OrbynShell")),
+                KeyBinding::new("escape", DismissOverlay, Some("OrbynShell")),
+            ]);
 
-        if let Err(err) = platform.install_menu_bar(&platform.menu_bar_spec()) {
-            tracing::debug!(%err, "native menu bar installation skipped");
-        }
-
-        cx.on_app_quit({
-            let shutdown_slot = Arc::clone(&shutdown_slot);
-            move |_cx| {
-                if let Ok(mut guard) = shutdown_slot.lock()
-                    && let Some(mut sup) = guard.take()
-                {
-                    sup.shutdown();
-                }
-                async {}
+            if let Err(err) = platform.install_menu_bar(&platform.menu_bar_spec()) {
+                tracing::debug!(%err, "native menu bar installation skipped");
             }
-        })
-        .detach();
 
-        let bounds = Bounds::centered(None, size(px(1280.0), px(820.0)), cx);
-        let titlebar = TitlebarOptions {
-            title: Some("Orbyn Native".into()),
-            appears_transparent: true,
-            traffic_light_position: if info.uses_leading_traffic_lights {
-                Some(point(px(14.0), px(12.0)))
-            } else {
-                None
-            },
-        };
+            cx.on_app_quit({
+                let shutdown_slot = Arc::clone(&shutdown_slot);
+                move |_cx| {
+                    if let Ok(mut guard) = shutdown_slot.lock()
+                        && let Some(mut sup) = guard.take()
+                    {
+                        sup.shutdown();
+                    }
+                    async {}
+                }
+            })
+            .detach();
 
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: Some(titlebar),
-            window_background: window_background(metrics.backdrop),
-            ..Default::default()
-        };
+            let bounds = Bounds::centered(None, size(px(1280.0), px(820.0)), cx);
+            let titlebar = TitlebarOptions {
+                title: Some("Orbyn Native".into()),
+                appears_transparent: true,
+                traffic_light_position: if info.uses_leading_traffic_lights {
+                    Some(point(px(14.0), px(12.0)))
+                } else {
+                    None
+                },
+            };
 
-        let runtime = Arc::clone(&runtime);
-        let supervisor_slot = Arc::clone(&supervisor_slot);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(titlebar),
+                window_background: window_background(metrics.backdrop),
+                ..Default::default()
+            };
 
-        cx.open_window(options, move |window, cx| {
-            let view = cx.new(|cx| OrbynShellView::new(runtime, supervisor_slot, platform, cx));
-            let handle = view.read(cx).focus_handle().clone();
-            window.focus(&handle, cx);
-            view
-        })
-        .detach();
+            let runtime = Arc::clone(&runtime);
+            let supervisor_slot = Arc::clone(&supervisor_slot);
 
-        cx.activate(true);
-    });
+            cx.open_window(options, move |window, cx| {
+                let view = cx.new(|cx| OrbynShellView::new(runtime, supervisor_slot, platform, cx));
+                let handle = view.read(cx).focus_handle().clone();
+                window.focus(&handle, cx);
+                view
+            })
+            .detach();
+
+            cx.activate(true);
+        });
 }

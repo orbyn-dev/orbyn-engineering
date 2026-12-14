@@ -245,6 +245,7 @@ impl OrbynShellView {
             .on_new_thread(move |_ev, window, app: &mut App| {
                 let _ = entity_new_thread.update(app, |view, cx| {
                     view.state.start_new_thread();
+                    view.composer_input.update(cx, |input, cx| input.clear(cx));
                     window.focus(&view.focus_handle, cx);
                     cx.notify();
                 });
@@ -264,8 +265,7 @@ impl OrbynShellView {
             .on_select_thread(move |id, _window, app: &mut App| {
                 let thread_id = id.clone();
                 let _ = entity_thread.update(app, |view, cx| {
-                    view.state.select_sidebar_thread(thread_id);
-                    cx.notify();
+                    view.select_thread(thread_id, cx);
                 });
             })
             .on_toggle_settled(move |open, _window, app: &mut App| {
@@ -508,4 +508,83 @@ impl Render for OrbynShellView {
 
         root
     }
+}
+
+/// Maps a persisted [`orbyn_contracts::ProjectCrewProfile`] into [`crate::crew::TeamSetupState`].
+pub(crate) fn map_crew_profile_to_team_setup(
+    profile: &orbyn_contracts::ProjectCrewProfile,
+    setup: &mut crate::crew::TeamSetupState,
+) {
+    use crate::crew::{CrewRole, EffortLevel as CrewEffort, ProviderKind as CrewProviderKind};
+    use orbyn_contracts::{BotEffort, CrewBotRole};
+
+    setup.max_parallel_bots = profile.max_parallel_bots.clamp(1, 8) as u8;
+    if !profile.checks.is_empty() {
+        setup.checks_before_closing = profile.checks.clone();
+    }
+    for bot in &profile.roster {
+        let role = CrewRole::from_bot_id(&bot.id).unwrap_or(match bot.role {
+            CrewBotRole::Builder => CrewRole::Builder,
+            CrewBotRole::Reviewer => CrewRole::Reviewer,
+            CrewBotRole::Researcher => CrewRole::Researcher,
+            _ => CrewRole::Chief,
+        });
+        let slot = &mut setup.bots[role.index()];
+        slot.enabled = bot.enabled;
+        slot.provider = CrewProviderKind::from_label(&bot.provider);
+        if !bot.model.is_empty() {
+            slot.model_id = bot.model.clone();
+        }
+        slot.effort = match bot.effort {
+            BotEffort::Low => CrewEffort::Low,
+            BotEffort::Medium | BotEffort::Default => CrewEffort::Medium,
+            BotEffort::High | BotEffort::ExtraHigh => CrewEffort::High,
+            BotEffort::Max => CrewEffort::Max,
+        };
+        slot.isolated_worktree = bot.worktree_isolated;
+    }
+}
+
+/// Converts the native [`crate::crew::TeamSetupState`] back into a wire [`orbyn_contracts::ProjectCrewProfile`].
+pub(crate) fn team_setup_to_crew_profile(
+    project_id: &str,
+    setup: &crate::crew::TeamSetupState,
+) -> orbyn_contracts::ProjectCrewProfile {
+    use crate::crew::{CrewRole, EffortLevel as CrewEffort};
+    use orbyn_contracts::{
+        BotEffort, BotFaceShape, CrewBotConfig, CrewBotRole, ProjectCrewProfile,
+        ProjectCrewProfileState,
+    };
+
+    let mut profile = ProjectCrewProfile::unconfigured(project_id);
+    profile.state = ProjectCrewProfileState::Ready;
+    profile.max_parallel_bots = u32::from(setup.max_parallel_bots);
+    profile.checks = setup.checks_before_closing.clone();
+    profile.roster = setup
+        .bots
+        .iter()
+        .map(|b| CrewBotConfig {
+            id: b.role.id().into(),
+            name: b.role.label().into(),
+            role: match b.role {
+                CrewRole::Chief => CrewBotRole::Architect,
+                CrewRole::Builder => CrewBotRole::Builder,
+                CrewRole::Reviewer => CrewBotRole::Reviewer,
+                CrewRole::Researcher => CrewBotRole::Researcher,
+            },
+            face_shape: BotFaceShape::Squircle,
+            face_color: String::new(),
+            provider: b.provider.label().to_ascii_lowercase(),
+            model: b.model_id.clone(),
+            effort: match b.effort {
+                CrewEffort::Low => BotEffort::Low,
+                CrewEffort::Medium => BotEffort::Medium,
+                CrewEffort::High => BotEffort::High,
+                CrewEffort::Max => BotEffort::Max,
+            },
+            worktree_isolated: b.isolated_worktree,
+            enabled: b.enabled,
+        })
+        .collect();
+    profile
 }

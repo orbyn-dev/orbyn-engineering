@@ -3,29 +3,32 @@
 //! Command Palette, ToastStack, and live loopback `orbynd` wiring.
 
 pub mod daemon;
+pub mod live_wiring;
 pub mod render;
 mod render_thread;
 pub mod state;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 use gpui::{
     AppContext, BorrowAppContext, Context, Entity, FocusHandle, KeyDownEvent, SharedString,
+    Subscription,
 };
 use orbyn_native_client::OrbyndSupervisor;
 use orbyn_native_platform::{PlatformShell, WindowChromeMetrics};
 use orbyn_native_theme::ThemeMode;
-use orbyn_native_ui::{OrbynThemeContext, ToastTone};
+use orbyn_native_ui::{OrbynThemeContext, TextInputEvent, TextInputState, ToastTone};
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc;
 
-use crate::crew::LivingCrewWorkspace;
+use crate::crew::{LivingCrewWorkspace, TeamSetupState};
 use crate::secondary::{
     PrsIssuesView, SettingsView, ShortcutPlatform, SkillsMemoryView, TrayPopoverView, UsageView,
 };
-use crate::shell::daemon::{ShellDaemonEvent, spawn_daemon_worker};
+use crate::shell::daemon::{LiveDaemonEvent, LiveDaemonHandle, spawn_live_daemon_worker};
 use crate::thread::{
     MessageBlock, MessageRole, OpenFileTarget, ProjectGroup, SidebarNavItem, SidebarState,
     SidebarThreadItem, ThreadMessage, ThreadStatus,
@@ -94,7 +97,13 @@ pub struct OrbynShellView {
     pub(crate) ui_font_family: SharedString,
     pub(crate) focus_handle: FocusHandle,
     generation: u64,
-    worker_abort: Option<tokio::task::AbortHandle>,
+    pub(crate) daemon_handle: Option<LiveDaemonHandle>,
+    pub(crate) composer_input: Entity<TextInputState>,
+    _composer_subscription: Subscription,
+    pub(crate) pending_prompt: Option<String>,
+    pub(crate) pending_jump: Option<(String, Option<u32>)>,
+    pub(crate) active_run_id: Option<String>,
+    pub(crate) live_thread_ids: HashSet<String>,
     pub(crate) crew_view: Entity<LivingCrewWorkspace>,
     pub(crate) workbench_view: Entity<WorkbenchView>,
     pub(crate) prs_issues_view: Entity<PrsIssuesView>,
@@ -107,7 +116,7 @@ pub struct OrbynShellView {
 
 impl Drop for OrbynShellView {
     fn drop(&mut self) {
-        if let Some(handle) = self.worker_abort.take() {
+        if let Some(handle) = self.daemon_handle.take() {
             handle.abort();
         }
     }
@@ -130,7 +139,37 @@ impl OrbynShellView {
         let ui_font_family = resolve_ui_font_family(&cx.text_system().all_font_names());
         let state = OrbynShellState::demo(theme_mode, reduce_motion);
 
-        let crew_view = cx.new(|_| LivingCrewWorkspace::new());
+        let (crew_save_tx, mut crew_save_rx) = mpsc::unbounded_channel::<TeamSetupState>();
+        let crew_view = cx.new(|_| {
+            LivingCrewWorkspace::new().with_on_apply_team_setup(move |setup| {
+                let _ = crew_save_tx.send(setup.clone());
+            })
+        });
+        cx.spawn(async move |this, cx| {
+            while let Some(setup) = crew_save_rx.recv().await {
+                if this
+                    .update(cx, |view, cx| view.save_crew_setup(&setup, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+
+        let composer_input = cx.new(|cx| TextInputState::multiline(cx, "Ask Orbyn anything…"));
+        let composer_subscription = cx.subscribe(
+            &composer_input,
+            |this, _input, event: &TextInputEvent, cx| match event {
+                TextInputEvent::Change(text) => {
+                    this.state.composer.draft = text.clone().into();
+                    cx.notify();
+                }
+                TextInputEvent::Submit(_) => {
+                    this.submit_composer(cx);
+                }
+            },
+        );
         let workbench_view = cx.new(|cx| WorkbenchView::new(build_demo_workbench(), cx));
         let prs_issues_view = cx.new(|_| PrsIssuesView::sample());
         let usage_view = cx.new(|_| UsageView::sample());
@@ -187,7 +226,13 @@ impl OrbynShellView {
             ui_font_family,
             focus_handle: cx.focus_handle(),
             generation: 0,
-            worker_abort: None,
+            daemon_handle: None,
+            composer_input,
+            _composer_subscription: composer_subscription,
+            pending_prompt: None,
+            pending_jump: None,
+            active_run_id: None,
+            live_thread_ids: HashSet::new(),
             crew_view,
             workbench_view,
             prs_issues_view,
@@ -208,7 +253,7 @@ impl OrbynShellView {
 
     /// Aborts any prior daemon worker and initiates a fresh `orbynd` loopback connection + SSE stream.
     pub fn reconnect(&mut self, cx: &mut Context<Self>) {
-        if let Some(handle) = self.worker_abort.take() {
+        if let Some(handle) = self.daemon_handle.take() {
             handle.abort();
         }
         self.generation = self.generation.wrapping_add(1);
@@ -218,9 +263,9 @@ impl OrbynShellView {
         self.state.offline_banner_dismissed = false;
         cx.notify();
 
-        let (tx, mut rx) = mpsc::unbounded_channel::<ShellDaemonEvent>();
-        let abort_handle = spawn_daemon_worker(&self.runtime, Arc::clone(&self.supervisor), tx);
-        self.worker_abort = Some(abort_handle);
+        let (tx, mut rx) = mpsc::unbounded_channel::<LiveDaemonEvent>();
+        let handle = spawn_live_daemon_worker(&self.runtime, Arc::clone(&self.supervisor), tx);
+        self.daemon_handle = Some(handle);
 
         cx.spawn(async move |this, cx| {
             while let Some(msg) = rx.recv().await {
@@ -228,36 +273,7 @@ impl OrbynShellView {
                     if view.generation != current_gen {
                         return false;
                     }
-                    match msg {
-                        ShellDaemonEvent::Connected { endpoint, info } => {
-                            let version = info.version.clone();
-                            view.state.connection = ConnectionState::Connected {
-                                endpoint,
-                                info,
-                                sse_events: 0,
-                                last_event: None,
-                            };
-                            view.state.offline_banner_dismissed = false;
-                            view.state.push_toast(
-                                ToastTone::Success,
-                                format!("Connected to orbynd {version}"),
-                            );
-                        }
-                        ShellDaemonEvent::SseEvent { label } => {
-                            if let ConnectionState::Connected {
-                                sse_events,
-                                last_event,
-                                ..
-                            } = &mut view.state.connection
-                            {
-                                *sse_events += 1;
-                                *last_event = Some(label);
-                            }
-                        }
-                        ShellDaemonEvent::Disconnected { reason } => {
-                            view.state.connection = ConnectionState::Disconnected { reason };
-                        }
-                    }
+                    view.handle_live_daemon_event(msg, cx);
                     cx.notify();
                     true
                 });
