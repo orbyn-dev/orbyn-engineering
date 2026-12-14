@@ -717,9 +717,9 @@ async fn the_environment_theme_streams_to_open_windows() {
     )
     .await;
     assert_eq!(code, 200);
-    let second = tokio::time::timeout(Duration::from_secs(3), stream.next())
+    let second = tokio::time::timeout(Duration::from_millis(300), stream.next())
         .await
-        .expect("the changed theme arrives within the poll")
+        .expect("the changed theme arrives immediately (< 300ms) without polling")
         .expect("the stream stays open");
     assert_eq!(second["name"], "dusk");
     assert!(second["set_at"].as_i64().unwrap() > first_set_at);
@@ -1016,9 +1016,9 @@ async fn an_unrelated_preference_write_sends_no_theme_frame() {
     )
     .await;
     assert_eq!(code, 200);
-    let next = tokio::time::timeout(Duration::from_secs(3), stream.next())
+    let next = tokio::time::timeout(Duration::from_millis(300), stream.next())
         .await
-        .expect("the changed theme arrives")
+        .expect("the changed theme arrives immediately (< 300ms)")
         .expect("the stream stays open");
     assert_eq!(next["name"], "dusk");
     drop(stream);

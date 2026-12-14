@@ -271,6 +271,7 @@ impl Core {
         self.health_reads.invalidate_all();
         self.project_scope_reads.invalidate_all();
         self.tool_reads.invalidate_all();
+        self.notify_environment_theme();
 
         Ok(ResetAppResult {
             reset: true,
@@ -1146,12 +1147,7 @@ mod tests {
         let log_path = log_file(&core, "old.log");
 
         // Add a nested user repo inside data_dir/workspace/repo/my-user-repo.
-        let nested_repo = core
-            .config
-            .data_dir
-            .join("workspace")
-            .join("repo")
-            .join("my-user-repo");
+        let nested_repo = core.config.data_dir.join("workspace/repo/my-user-repo");
         std::fs::create_dir_all(&nested_repo).unwrap();
         std::fs::write(nested_repo.join("keep.txt"), "nested user work").unwrap();
 

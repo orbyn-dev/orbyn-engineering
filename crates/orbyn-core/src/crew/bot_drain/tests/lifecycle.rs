@@ -241,3 +241,66 @@ fn queued_sessions_for_project_orders_deterministically_and_filters_state() {
         ]
     );
 }
+
+#[test]
+fn remove_thread_and_prune_retired_bound_sessions_while_preserving_active_work() {
+    let sched = BotDrainScheduler::new();
+
+    // th-retired: dormant -> retired with no active/queued items (should be pruned).
+    sched.register_dormant("th-retired", "proj-1", "builder");
+    sched.retire_session("th-retired", "builder").unwrap();
+
+    // th-active: executing on builder, queued on reviewer (must stay on both prune and remove of others).
+    sched
+        .enqueue(item(
+            "t-exec",
+            "th-active",
+            "proj-1",
+            "builder",
+            true,
+            vec![],
+            None,
+        ))
+        .unwrap();
+    sched.try_acquire("th-active", "builder", 4).unwrap();
+    sched.grant_execution("th-active", "builder").unwrap();
+    sched
+        .enqueue(item(
+            "t-q",
+            "th-active",
+            "proj-1",
+            "reviewer",
+            false,
+            vec![],
+            None,
+        ))
+        .unwrap();
+
+    // th-del: two bots on a deleted thread (should be removed by remove_thread).
+    sched.register_dormant("th-del", "proj-1", "builder");
+    sched
+        .enqueue(item(
+            "t-del",
+            "th-del",
+            "proj-1",
+            "reviewer",
+            false,
+            vec![],
+            None,
+        ))
+        .unwrap();
+
+    assert_eq!(sched.session_count(), 5);
+    assert_eq!(sched.prune_retired(), 1);
+    assert_eq!(sched.session_count(), 4);
+    assert!(sched.snapshot("th-retired", "builder").is_none());
+    assert!(sched.snapshot("th-active", "builder").is_some());
+    assert!(sched.snapshot("th-active", "reviewer").is_some());
+
+    assert_eq!(sched.remove_thread("th-del"), 2);
+    assert_eq!(sched.session_count(), 2);
+    assert!(sched.snapshot("th-del", "builder").is_none());
+    assert!(sched.snapshot("th-del", "reviewer").is_none());
+    assert!(sched.snapshot("th-active", "builder").is_some());
+    assert!(sched.snapshot("th-active", "reviewer").is_some());
+}

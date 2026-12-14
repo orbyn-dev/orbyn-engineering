@@ -359,4 +359,42 @@ impl BotDrainScheduler {
         }
         Ok(snapshot)
     }
+
+    /// Removes all tracked sessions for `thread_id` and clears any persisted queue items for it.
+    pub fn remove_thread(&self, thread_id: &str) -> usize {
+        let removed = {
+            let mut sessions = self
+                .sessions
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let before = sessions.len();
+            sessions.retain(|_, session| session.thread_id != thread_id);
+            before - sessions.len()
+        };
+        if let Some(store) = &self.store {
+            let _ = store.clear_crew_bot_queue_for_thread(thread_id);
+        }
+        removed
+    }
+
+    /// Removes retired sessions with no active item or queued work remaining.
+    pub fn prune_retired(&self) -> usize {
+        let mut sessions = self
+            .sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let before = sessions.len();
+        sessions.retain(|_, s| {
+            !(s.state == BotSessionState::Retired && s.active_item.is_none() && s.queue.is_empty())
+        });
+        before - sessions.len()
+    }
+
+    /// Returns the number of tracked `(thread_id, bot_id)` sessions.
+    pub fn session_count(&self) -> usize {
+        self.sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len()
+    }
 }
