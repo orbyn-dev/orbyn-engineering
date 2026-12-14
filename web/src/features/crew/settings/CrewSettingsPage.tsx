@@ -3,7 +3,8 @@ import { type KeyboardEvent, type ReactNode, useEffect, useId, useMemo, useRef, 
 import { useModelStore } from "../../../product/state/modelStore";
 import { routeHref } from "../../../product/state/route";
 import { useWorkspace } from "../../../product/state/workspace";
-import { Button, LinkButton } from "../../../ui/controls";
+import { LinkButton } from "../../../ui/controls";
+import { NativeButton, StatusPill, ToggleSwitch, type StatusPillTone } from "../../../ui/native";
 import {
   CUSTOM_BOT_ROLE_OPTIONS,
   isCoreRoleId,
@@ -45,6 +46,10 @@ function SettingLine({ id, title, description, scope, children }: { id?: string;
 
 function CrewSegmented<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: readonly { value: T; label: string }[]; onChange(value: T): void }) {
   const listRef = useRef<HTMLDivElement>(null);
+  const rafRef = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+  }, []);
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
     if (step === 0) return;
@@ -53,7 +58,11 @@ function CrewSegmented<T extends string>({ label, value, options, onChange }: { 
     const nextOption = options[(currentIndex + step + options.length) % options.length];
     if (!nextOption || nextOption.value === value) return;
     onChange(nextOption.value);
-    requestAnimationFrame(() => listRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus());
+    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = null;
+      listRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
+    });
   };
 
   return (
@@ -103,7 +112,7 @@ function CrewSaveFeedback({ projectId, label }: { projectId: string | null; labe
   if (!status) return null;
   if (status.state === "failed") {
     return <div role="alert" className="field-error">
-      Couldn’t save changes for {label}. <Button small onClick={status.retry}>Retry</Button>
+      Couldn’t save changes for {label}. <NativeButton variant="secondary" size="sm" onClick={status.retry}>Retry</NativeButton>
     </div>;
   }
   return <span role="status" className="crew-setting-desc">{label} · {status.state === "saving" ? "Saving…" : "Saved"}</span>;
@@ -273,6 +282,14 @@ export function CrewSettingsPage() {
             ? "Using global defaults"
             : "Not set up yet";
 
+  const scopeBadgeTone: StatusPillTone = !isProjectScope
+    ? "idle"
+    : storedProjectProfile?.status === "probing" || hasProjectOverride
+      ? "working"
+      : storedProjectProfile?.status === "proposed" || !storedProjectProfile || storedProjectProfile.status === "unconfigured"
+        ? "waiting"
+        : "idle";
+
   const templateSubtitle = !isProjectScope
     ? "Applies to projects using global defaults"
     : hasProjectOverride
@@ -292,11 +309,11 @@ export function CrewSettingsPage() {
             <option value="">All projects</option>
             {projectsList.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
           </select>
-          <span className="crew-scope-badge" data-override={hasProjectOverride || undefined}>{scopeBadgeText}</span>
+          <StatusPill tone={scopeBadgeTone} label={scopeBadgeText} />
         </div>
         <div className="crew-scope-right">
           {isProjectScope && hasProjectOverride ? (
-            <Button small onClick={() => resetProjectToDefaults(selectedProject.id)}>Reset to global defaults</Button>
+            <NativeButton variant="secondary" size="sm" onClick={() => resetProjectToDefaults(selectedProject.id)}>Reset to global defaults</NativeButton>
           ) : (
             <span className="crew-scope-helper">Choose a specific project to edit a per-project override</span>
           )}
@@ -308,7 +325,7 @@ export function CrewSettingsPage() {
       <div className="crew-basics-list">
         <SettingLine id="crew-default-new-thread-mode" title="Default mode for new threads" scope={modeScope}
           description="New threads start with Crew or a single model. Existing threads keep their current mode.">
-          {modeOverridden ? <Button small tone="quiet" onClick={() => patchScopedProject({ defaultThreadMode: null })}>Use inherited value</Button> : null}
+          {modeOverridden ? <NativeButton variant="ghost" size="sm" onClick={() => patchScopedProject({ defaultThreadMode: null })}>Use inherited value</NativeButton> : null}
           <CrewSegmented<CrewThreadMode>
             label="Default mode for new threads"
             value={activeDefaultThreadMode}
@@ -324,7 +341,12 @@ export function CrewSettingsPage() {
         <SettingLine id="crew-auto-setup-new-projects" title="Auto-setup new projects" scope="Applies to all new projects" description="Let Chief of Staff detect installed providers and propose a team when a project isn't set up yet.">
           <div className="crew-switch-wrap">
             <span className="crew-switch-label">{global.autoSetupProjects ? "On" : "Off"}</span>
-            <input type="checkbox" role="switch" aria-label="Auto-setup new projects" checked={global.autoSetupProjects} onChange={(event) => setGlobal({ autoSetupProjects: event.target.checked })} />
+            <ToggleSwitch
+              className="crew-table-toggle"
+              label="Auto-setup new projects"
+              checked={global.autoSetupProjects}
+              onChange={(checked) => setGlobal({ autoSetupProjects: checked })}
+            />
           </div>
         </SettingLine>
 
@@ -357,7 +379,7 @@ export function CrewSettingsPage() {
                 </option>
               ))}
             </select>
-            <Button small onClick={() => handleAddRole(newRoleType)}>+ Add custom role</Button>
+            <NativeButton variant="secondary" size="sm" onClick={() => handleAddRole(newRoleType)}>+ Add custom role</NativeButton>
           </div>
         </div>
 
@@ -392,7 +414,7 @@ export function CrewSettingsPage() {
                   <div key={project.id} className="crew-project-row">
                     <div className="crew-project-info">
                       <span className="crew-project-name">{project.name}</span>
-                      <span className="crew-status-pill" data-tone="warn">Not set up yet</span>
+                      <StatusPill tone="waiting" label="Not set up yet" />
                     </div>
                     <div className="crew-project-cta">
                       <LinkButton tone="primary" small href={setupHref}>Set up with Chief of Staff</LinkButton>
@@ -406,7 +428,7 @@ export function CrewSettingsPage() {
                   <div key={project.id} className="crew-project-row">
                     <div className="crew-project-info">
                       <span className="crew-project-name">{project.name}</span>
-                      <span className="crew-status-pill" data-tone="warn">Needs re-check</span>
+                      <StatusPill tone="waiting" label="Needs re-check" />
                     </div>
                     <div className="crew-project-cta">
                       <LinkButton small href={setupHref}>Re-probe</LinkButton>
@@ -420,9 +442,10 @@ export function CrewSettingsPage() {
                   <div key={project.id} className="crew-project-row">
                     <div className="crew-project-info">
                       <span className="crew-project-name">{project.name}</span>
-                      <span className="crew-status-pill" data-tone="warn">
-                        {profile.status === "probing" ? "Scanning…" : "Proposal ready"}
-                      </span>
+                      <StatusPill
+                        tone={profile.status === "probing" ? "working" : "waiting"}
+                        label={profile.status === "probing" ? "Scanning…" : "Proposal ready"}
+                      />
                     </div>
                     <div className="crew-project-cta">
                       <LinkButton tone="primary" small href={setupHref}>Review setup</LinkButton>

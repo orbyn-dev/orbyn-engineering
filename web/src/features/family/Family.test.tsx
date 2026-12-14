@@ -213,6 +213,27 @@ describe("panel tab", () => {
     expect(await screen.findByRole("link", { name: /Try cookie-based redirect/ })).toBeInTheDocument();
     expect(spy).toHaveBeenCalledTimes(2);
   });
+
+  it("exposes a Linked threads region landmark and supports Arrow/Home/End keyboard navigation", async () => {
+    serve([root, fork, side]);
+    const user = userEvent.setup();
+    render(<FamilyPanel thread={root} onStart={() => undefined} />);
+    const region = await screen.findByRole("region", { name: "Linked threads" });
+    const rows = within(region).getAllByRole("link");
+    expect(rows).toHaveLength(3);
+
+    rows[0]!.focus();
+    await user.keyboard("{ArrowDown}");
+    expect(rows[1]).toHaveFocus();
+    await user.keyboard("{End}");
+    expect(rows[2]).toHaveFocus();
+    await user.keyboard("{Home}");
+    expect(rows[0]).toHaveFocus();
+    await user.keyboard("{ArrowUp}");
+    expect(rows[2]).toHaveFocus();
+    await user.keyboard("{ArrowUp}{Enter}");
+    expect(window.location.hash).toBe("#/threads/b");
+  });
 });
 
 describe("thread family frames", () => {
