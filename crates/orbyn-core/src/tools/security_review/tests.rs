@@ -43,7 +43,9 @@ fn fixture() -> Fixture {
     // Ensure private security review tables exist even before migrations.rs wiring.
     core.store
         .reader()
-        .execute_batch(include_str!("../../store/sql/private_security_reviews.sql"))
+        .execute_batch(include_str!(
+            "../../../../orbyn-store/src/sql/private_security_reviews.sql"
+        ))
         .unwrap();
 
     let p1 = dir.path().join("repo-alpha");

@@ -2203,6 +2203,7 @@ dependencies = [
  "orbyn-core",
  "orbyn-device-client",
  "orbyn-host",
+ "orbyn-store",
  "orbyn-util",
  "portable-pty",
  "regex",
@@ -2310,6 +2311,22 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "orbyn-store"
+version = "0.1.0"
+dependencies = [
+ "orbyn-contracts 0.1.0",
+ "orbyn-util",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "time",
+ "tokio",
+ "tracing",
+ "ulid",
 ]
 
 [[package]]

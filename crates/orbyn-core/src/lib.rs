@@ -23,13 +23,16 @@ mod repos;
 pub use repos::in_repo;
 pub mod settings;
 pub mod source_control;
-pub mod store;
+pub use orbyn_store as store;
 pub mod tools;
 pub use orbyn_util::util;
 pub mod vcs;
 
 #[cfg(test)]
 pub(crate) use orbyn_util::testing;
+
+#[cfg(test)]
+mod store_tests;
 
 pub use app::{Core, CoreConfig};
 pub use error::{CoreError, Result};
