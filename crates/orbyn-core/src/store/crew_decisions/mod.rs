@@ -93,7 +93,10 @@ pub(super) fn load_scopes(conn: &Connection, version_id: &str) -> Result<Vec<Cre
     Ok(out)
 }
 
-pub(super) fn load_evidence(conn: &Connection, version_id: &str) -> Result<Vec<CrewDecisionEvidence>> {
+pub(super) fn load_evidence(
+    conn: &Connection,
+    version_id: &str,
+) -> Result<Vec<CrewDecisionEvidence>> {
     let mut stmt = conn.prepare(
         "SELECT id, decision_version_id, check_id, check_kind, tested_revision, config_digest,
                 result, evidence_uri, recorded_at
@@ -148,7 +151,10 @@ pub(super) fn load_evidence(conn: &Connection, version_id: &str) -> Result<Vec<C
     Ok(out)
 }
 
-pub(super) fn load_versions(conn: &Connection, decision_id: &str) -> Result<Vec<CrewDecisionVersion>> {
+pub(super) fn load_versions(
+    conn: &Connection,
+    decision_id: &str,
+) -> Result<Vec<CrewDecisionVersion>> {
     let mut stmt = conn.prepare(
         "SELECT id, decision_id, version_num, predecessor_version_id, rule_summary, choice_kind,
                 rationale, assumptions_json, invalidation_conditions_json, lifecycle_state,
@@ -230,7 +236,11 @@ pub(super) fn load_versions(conn: &Connection, decision_id: &str) -> Result<Vec<
     Ok(versions)
 }
 
-pub(super) fn load_decision(conn: &Connection, project_id: &str, decision_id: &str) -> Result<CrewDecision> {
+pub(super) fn load_decision(
+    conn: &Connection,
+    project_id: &str,
+    decision_id: &str,
+) -> Result<CrewDecision> {
     let row = conn
         .query_row(
             "SELECT id, project_id, domain, setting_key, title, current_version_id,
