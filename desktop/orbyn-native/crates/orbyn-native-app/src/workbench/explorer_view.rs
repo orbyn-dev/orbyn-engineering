@@ -2,12 +2,15 @@
 //! GPUI view for the virtualized IDE explorer (`#3391`).
 
 use gpui::{
-    AppContext, Context, Div, Entity, FontFeatures, FontWeight, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, Render, ScrollEvent, ScrollHandle, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    AppContext, Context, Div, ElementInputHandler, Entity, FontFeatures, FontWeight,
+    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, Render, ScrollEvent,
+    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, canvas, div,
+    prelude::FluentBuilder, px,
 };
 use orbyn_native_theme::{RgbaColor, ThemeTokens};
-use orbyn_native_ui::{OrbynThemeContext, TextInput, TextInputEvent, TextInputState, to_gpui_hsla};
+use orbyn_native_ui::{
+    OrbynThemeContext, TextInputEvent, TextInputState, semantic_tints, to_gpui_hsla,
+};
 
 use crate::assets::icon_path;
 
@@ -191,14 +194,91 @@ impl ExplorerView {
         )
     }
 
-    fn render_filter_bar(&self, tokens: ThemeTokens, cx: &mut Context<Self>) -> Div {
-        let c = tokens.colors;
-        let has_filter = !self.state.filter_query.is_empty();
+    fn render_filter_bar(
+        &self,
+        tokens: ThemeTokens,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let theme = OrbynThemeContext::read(cx);
+        let (c, tints) = (tokens.colors, semantic_tints(theme.mode));
+        let (fh, sel, cur, is_empty, text) = {
+            let s = self.filter_input.read(cx);
+            (
+                s.focus_handle().clone(),
+                s.selection(),
+                s.cursor(),
+                s.is_empty(),
+                s.text().to_owned(),
+            )
+        };
+        let focused = fh.is_focused(window);
+        let sel_bg = tints.accent.alpha(0.24);
+        let caret = || div().w(px(1.5)).h(px(15.0)).bg(tints.accent);
+        let hi_el = |t: &str| div().bg(sel_bg).rounded_sm().child(t.to_owned());
+        let row_el = || {
+            div()
+                .flex()
+                .items_center()
+                .min_h(px(18.0))
+                .whitespace_nowrap()
+        };
+
+        let text_content = if is_empty {
+            row_el().when(focused, |r| r.child(caret())).child(
+                div()
+                    .text_color(to_gpui_hsla(c.ink_muted))
+                    .child("Filter files..."),
+            )
+        } else {
+            let has_sel = !sel.is_empty() && sel.start < text.len() && sel.end > 0;
+            if has_sel || (focused && cur <= text.len()) {
+                let (rs, re) = if has_sel {
+                    (sel.start.min(text.len()), sel.end.min(text.len()))
+                } else {
+                    (cur, cur)
+                };
+                row_el()
+                    .when(rs > 0, |r| r.child(text[..rs].to_owned()))
+                    .when(focused && cur == rs, |r| r.child(caret()))
+                    .when(re > rs, |r| r.child(hi_el(&text[rs..re])))
+                    .when(focused && cur == re && re != rs, |r| r.child(caret()))
+                    .when(re < text.len(), |r| r.child(text[re..].to_owned()))
+            } else {
+                row_el().child(text)
+            }
+        };
+
+        let (fh_c, fh_i) = (fh.clone(), fh.clone());
+        let (st_k, st_i) = (self.filter_input.clone(), self.filter_input.clone());
+        let overlay = canvas(
+            |_, _, _| {},
+            move |b, _, w, cx| w.handle_input(&fh_i, ElementInputHandler::new(b, st_i.clone()), cx),
+        );
+
         let mut bar = div()
+            .id("explorer-filter-bar")
             .w_full()
+            .min_h(px(30.0))
+            .px(px(9.0))
+            .py(px(5.0))
+            .rounded(px(tokens.radii.md))
+            .bg(to_gpui_hsla(c.elevated))
+            .border_1()
+            .border_color(if focused {
+                tints.accent
+            } else {
+                to_gpui_hsla(c.border)
+            })
             .flex()
             .items_center()
             .gap(px(6.0))
+            .cursor_text()
+            .track_focus(&fh)
+            .on_mouse_down(MouseButton::Left, move |_, w, cx| w.focus(&fh_c, cx))
+            .on_key_down(move |ev: &KeyDownEvent, w, cx| {
+                st_k.update(cx, |s, cx| s.handle_key_down(ev, w, cx));
+            })
             .child(
                 gpui::svg()
                     .path(icon_path("search"))
@@ -206,14 +286,24 @@ impl ExplorerView {
                     .flex_shrink_0()
                     .text_color(to_gpui_hsla(c.ink_muted)),
             )
-            .child(div().flex_1().min_w_0().child(
-                TextInput::new("explorer-filter-input", &self.filter_input).min_height(24.0),
-            ));
-        if has_filter {
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_size(px(12.5))
+                    .text_color(to_gpui_hsla(c.ink))
+                    .child(text_content)
+                    .child(overlay.absolute().inset_0()),
+            );
+
+        if !is_empty || !self.state.filter_query.is_empty() {
             bar = bar.child(
                 div()
                     .id("explorer-clear-filter")
-                    .size(px(22.0))
+                    .size(px(18.0))
+                    .flex_shrink_0()
                     .rounded(px(tokens.radii.sm))
                     .flex()
                     .items_center()
@@ -303,7 +393,7 @@ fn badge_tint(badge: GitStatusBadge, tokens: ThemeTokens) -> orbyn_native_theme:
 }
 
 impl Render for ExplorerView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let bounds_h = f32::from(self.scroll_handle.bounds().size.height);
         if bounds_h > 0.0 {
             let offset_y = (-f32::from(self.scroll_handle.offset().y)).max(0.0);
@@ -351,7 +441,7 @@ impl Render for ExplorerView {
             .flex_col()
             .gap(px(6.0))
             .child(self.render_header(tokens))
-            .child(self.render_filter_bar(tokens, cx))
+            .child(self.render_filter_bar(tokens, window, cx))
             .child(list)
     }
 }
