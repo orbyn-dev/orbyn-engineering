@@ -1,0 +1,185 @@
+import type { ApplyAllResult, JsonValue, Project, UpdateStatus, WorkspaceStatus } from "../../src/api/types.ts";
+import type { ProjectScopeCatalog } from "../../src/generated/ProjectScopeCatalog.ts";
+import type { ProjectScopesQuery } from "../../src/generated/ProjectScopesQuery.ts";
+import type { ScopedPreferencesResult } from "../../src/generated/ScopedPreferencesResult.ts";
+import * as fixtures from "../fixtures.ts";
+import { projectPreferenceKeys } from "../preferenceCatalog.ts";
+import type { MockContext } from "./state.ts";
+import { err, type MockResponse } from "./types.ts";
+
+  /** Project rows follow the live list; everything else is the fixture state. */
+export const workspaceBody = (ctx: MockContext): WorkspaceStatus => {
+    const rows = fixtures.workspaceStatus(ctx.projects).targets;
+    return {
+      ...ctx.managed,
+      targets: ctx.managed.configured ? rows : [],
+    };
+  };
+
+export function setup(ctx: MockContext): MockResponse {
+    if (ctx.failNextSetup) {
+      ctx.failNextSetup = false;
+      return err(502, "clone_failed", "The library remote couldn't be reached.");
+    }
+    ctx.managed = fixtures.workspaceStatus(ctx.projects);
+    return { status: 200, body: workspaceBody(ctx) };
+  }
+
+export const activeRuns = (ctx: MockContext) => ctx.threads.filter((t) => t.active_run).length;
+
+  /** The server sends the reason; the client only shows it. */
+export const updatesBody = (ctx: MockContext): UpdateStatus => {
+    const runs = activeRuns(ctx);
+    const dirty = ctx.managed.library?.dirty ?? false;
+    const runsReason = runs > 0 ? (runs === 1 ? "1 run is active." : `${runs} runs are active.`) : null;
+    const libraryReason = dirty ? "The library has local changes." : runsReason;
+    return {
+      ...ctx.updates,
+      engines: ctx.updates.engines.map((engine) => ({ ...engine, blocked_reason: runsReason })),
+      library: { ...ctx.updates.library, dirty, can_apply: libraryReason === null, blocked_reason: libraryReason },
+      app: {
+        ...ctx.updates.app,
+        ...(ctx.settings.update_track ? { track: ctx.settings.update_track } : {}),
+        // The desktop app says it in the service's words (operations/updates.rs); the other modes keep the count.
+        blocked_reason: ctx.updates.app.mode === "server" ? ctx.updates.app.blocked_reason
+          : ctx.updates.app.mode === "desktop" ? (runs > 0 ? "Finish or stop active runs first." : ctx.updates.app.blocked_reason) : runsReason,
+      },
+    };
+  };
+
+export function finishStep(ctx: MockContext, target: string) {
+    if (target.startsWith("engine:")) {
+      ctx.updates = {
+        ...ctx.updates,
+        engines: ctx.updates.engines.map((engine) =>
+          `engine:${engine.id}` === target ? { ...engine, current: engine.latest } : engine,
+        ),
+      };
+      const engine = ctx.engines.find((e) => `engine:${e.id}` === target);
+      if (engine) engine.version = engine.latest;
+    } else if (target === "library") {
+      ctx.updates = {
+        ...ctx.updates,
+        library: { ...ctx.updates.library, current: ctx.updates.library.latest, behind: 0, incoming: [] },
+      };
+      if (ctx.managed.library) {
+        ctx.managed = {
+          ...ctx.managed,
+          library: {
+            ...ctx.managed.library,
+            previous_revision: ctx.managed.library.revision,
+            revision: ctx.updates.library.latest ?? ctx.managed.library.revision,
+            behind: 0,
+          },
+        };
+      }
+    } else if (target === "app") {
+      ctx.updates = { ...ctx.updates, app: { ...ctx.updates.app, current: ctx.updates.app.latest ?? ctx.updates.app.current } };
+    }
+  }
+
+export function applyAll(ctx: MockContext): MockResponse {
+    if (activeRuns(ctx) > 0) return err(409, "runs_active", "Runs are active.");
+    const targets = [
+      ...ctx.updates.engines
+        .filter((e) => e.can_apply && e.latest !== e.current)
+        .map((e) => `engine:${e.id}`),
+      ...(ctx.updates.library.behind > 0 ? ["library"] : []),
+      ...(ctx.updates.app.can_apply && ctx.updates.app.latest !== ctx.updates.app.current ? ["app"] : []),
+    ];
+    const result: ApplyAllResult = { steps: [] };
+    for (const target of targets) {
+      if (ctx.failStep === target) {
+        ctx.failStep = null;
+        result.steps.push({ target, ok: false, message: "The installer exited with status 1." });
+        break;
+      }
+      finishStep(ctx, target);
+      result.steps.push({ target, ok: true, message: null });
+    }
+    return { status: 200, body: result };
+  }
+
+  /** The repository a checkout belongs to; every other project is its own group. */
+export const repositoryOf = (ctx: MockContext, project: Project) => (ctx.scenario === "settings-checkouts" && project.id.startsWith("p-app") ? "orbyn-engineering-app" : null);
+  /** The catalog key of the group a project is in (`repo:` for checkouts of one repository, `mock:` for a project of its own). */
+export const groupKeyOf = (ctx: MockContext, projectId: string) => {
+    const project = ctx.projects.find((entry) => entry.id === projectId);
+    const repository = project ? repositoryOf(ctx, project) : null;
+    return repository ? `repo:${repository}` : `mock:${projectId}`;
+  };
+
+export function scopeCatalog(ctx: MockContext, scope: ProjectScopesQuery): ProjectScopeCatalog {
+    const member = (project: Project) => ({
+      project_id: project.id, physical_key: `mock-physical:${project.id}`, name: project.name, path: project.path,
+      project_icon: project.project_icon ?? null, metadata_revision: project.metadata_revision ?? "1",
+      repository_key: repositoryOf(ctx, project), repository_label: repositoryOf(ctx, project), repository_relative_path: "",
+      grouping_mode: repositoryOf(ctx, project) ? "repository" as const : "separate" as const,
+      metadata_complete: true, unavailable: null,
+    });
+    const listed = ctx.projects.filter((project) => !project.scratch && project.path !== ctx.managed.library?.path);
+    // Checkouts of one repository are one group; so are the projects a test asked to be grouped (`groupProjects`).
+    const asked = new Set(ctx.groupedProjects);
+    const togetherAll = listed.filter((project) => asked.has(project.id));
+    // A group that lost members down to one is that project's own group again.
+    const together = togetherAll.length > 1 ? togetherAll : [];
+    const grouped = new Map<string, Project[]>();
+    for (const project of listed.filter((entry) => !together.includes(entry))) {
+      const repository = repositoryOf(ctx, project);
+      const key = repository ? `repo:${repository}` : `mock:${project.id}`;
+      grouped.set(key, [...(grouped.get(key) ?? []), project]);
+    }
+    const groups = [
+      ...[...grouped].map(([key, members]) => ({ key, label: repositoryOf(ctx, members[0]!) ?? members[0]!.name, members: members.map(member) })),
+      ...(together.length > 1 ? [{ key: `mock:group:${together.map((project) => project.id).join("+")}`, label: together[0]?.name ?? "", members: together.map(member) }] : []),
+    ];
+    const selection = scope.selection;
+    const selected = selection && selection.kind !== "all_projects" ? groups.find((group) => group.key === selection.group_key) : undefined;
+    const resolved: ProjectScopeCatalog["selection"] = !selection || selection.kind === "all_projects" ? { kind: "all_projects" }
+      : !selected ? { kind: "unavailable", reason: "project_missing" }
+      : selection.kind === "checkout" ? selected.members.some((member) => member.project_id === selection.project_id)
+        ? selection : { kind: "unavailable", reason: "checkout_missing" }
+      : { kind: "project_group", group_key: selected.key, project_ids: selected.members.map((member) => member.project_id) };
+    return { version: JSON.stringify(groups), groups, metadata_complete: true, selection: resolved };
+  }
+
+export function scopedPreferences(ctx: MockContext, scope: ProjectScopesQuery, keys: string[]): ScopedPreferencesResult {
+    const catalog = scopeCatalog(ctx, scope);
+    const selected = catalog.selection;
+    const ids = selected.kind === "project_group" ? selected.project_ids : selected.kind === "checkout" ? [selected.project_id] : [];
+    return { catalog, rows: keys.filter((key) => Object.hasOwn(ctx.preferenceDefaults, key)).map((key) => {
+      const fallback = ctx.preferenceDefaults[key] ?? null;
+      const environment = { key, value: ctx.preferenceValues[key] ?? fallback, default: fallback,
+        source: Object.hasOwn(ctx.preferenceValues, key) ? "global" : "default", project_scoped: projectPreferenceKeys.has(key) };
+      const members = ids.map((id) => ({ project_id: id, name: ctx.projects.find((project) => project.id === id)?.name ?? id,
+        view: { ...environment, value: ctx.preferenceOverrides[id]?.[key] ?? environment.value,
+          source: Object.hasOwn(ctx.preferenceOverrides[id] ?? {}, key) ? "project" : environment.source } }));
+      const value = members[0]?.view.value ?? environment.value;
+      return { key, value, mixed: members.some((member) => JSON.stringify(member.view.value) !== JSON.stringify(value)),
+        default: fallback, project_scoped: projectPreferenceKeys.has(key), revision: JSON.stringify([environment, members]), environment, members,
+        overrides: ctx.projects.filter((project) => Object.hasOwn(ctx.preferenceOverrides[project.id] ?? {}, key)).map((project) => ({
+          project_id: project.id, name: project.name, value: ctx.preferenceOverrides[project.id]?.[key] ?? null,
+        })) };
+    }) };
+  }
+
+  /** The legacy preference view list, as GET /api/preferences and the two write routes answer it. */
+export function preferenceViews(ctx: MockContext, scope: ProjectScopesQuery) {
+    return scopedPreferences(ctx, scope, Object.keys(ctx.preferenceDefaults)).rows.map((row) => row.members[0]?.view ?? row.environment);
+  }
+
+  /** The first key in `keys` the service will not store for a project, or null: preferences.rs `set_preferences`
+   * refuses a key whose definition is not project-scoped with "{key} is not set per project." */
+export function refusedForProject(ctx: MockContext, keys: string[]): string | null {
+    return keys.find((key) => Object.hasOwn(ctx.preferenceDefaults, key) && !projectPreferenceKeys.has(key)) ?? null;
+  }
+
+  /** The direct preferences routes merge a top-level object key (the text generator map) and replace the rest. */
+export function writePreferences(ctx: MockContext, projectId: string | null, values: Record<string, JsonValue>) {
+    const target = projectId === null ? ctx.preferenceValues : (ctx.preferenceOverrides[projectId] ??= {});
+    for (const [key, value] of Object.entries(values)) {
+      const kept = target[key];
+      target[key] = value !== null && typeof value === "object" && !Array.isArray(value) && kept !== null && typeof kept === "object" && !Array.isArray(kept)
+        ? { ...kept, ...value } : value;
+    }
+  }

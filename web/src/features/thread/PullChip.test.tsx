@@ -2,8 +2,6 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiFailure } from "../../api/client";
-import { pullsApi } from "../../api/pulls";
 import type { PullRequest, Thread } from "../../api/types";
 import { useConnection } from "../../product/state/connection";
 import { useWorkspace } from "../../product/state/workspace";
@@ -12,25 +10,24 @@ import { usePopover } from "../../ui/usePopover";
 import { PullChip, PullList, PullsRow } from "./PullChip";
 import { useThreadPulls } from "../pulls";
 import { WATCH_TIP } from "../../product/pulls/labels";
+import {
+  createPullsServer,
+  type FakePullsServer,
+  jsonResponse,
+  makePull,
+} from "../pulls/detail/support/fakePullsServer";
 
 const thread = { id: "t1", project_id: "p1" } as Thread;
 
-const pull = (number: number, over: Partial<PullRequest> = {}): PullRequest => ({
-  number,
-  title: `Pull ${number}`,
-  url: `https://github.com/acme/orbyn/pull/${number}`,
-  state: "open",
-  head: `feat/${number}`,
-  base: "main",
-  author: "ada",
-  draft: false,
-  updated_at: null,
-  labels: [],
-  review_state: null,
-  checks_state: "pass",
-  checks: { total: 4, passing: 4, failing: 0, running: 0, failing_names: [] },
-  ...over,
-});
+const pull = (number: number, over: Partial<PullRequest> = {}): PullRequest =>
+  makePull({
+    number,
+    title: `Pull ${number}`,
+    url: `https://github.com/acme/orbyn/pull/${number}`,
+    head: `feat/${number}`,
+    author: "ada",
+    ...over,
+  });
 
 const three = [
   pull(142, { checks_state: "fail", checks: { total: 4, passing: 3, failing: 1, running: 0, failing_names: ["e2e"] } }),
@@ -38,19 +35,23 @@ const three = [
   pull(57, { draft: true, checks_state: "none", checks: undefined }),
 ];
 
+let server: FakePullsServer;
+
 function serve(pulls: PullRequest[], watched: number[] = []) {
-  vi.spyOn(pullsApi, "linked").mockResolvedValue(pulls);
-  vi.spyOn(pullsApi, "refreshLinked").mockResolvedValue(pulls);
-  vi.spyOn(pullsApi, "watches").mockResolvedValue(watched.map((number) => ({ thread_id: "t1", repo_id: "p1", number, created_at: "" })));
-  vi.spyOn(pullsApi, "detail").mockResolvedValue({ mergeable: "mergeable" } as never);
+  server.threadPulls = [...pulls];
+  server.threadWatches = watched.map((number) => ({ thread_id: "t1", repo_id: "p1", number, created_at: "" }));
 }
 
 beforeEach(() => {
   useThreadPulls.setState({ byThread: {} });
   useConnection.setState({ offline: false, serviceDown: false });
   window.location.hash = "";
+  server = createPullsServer();
 });
-afterEach(() => vi.restoreAllMocks());
+
+afterEach(() => {
+  useThreadPulls.setState({ byThread: {} });
+});
 
 const open = async () => {
   const user = userEvent.setup();
@@ -63,7 +64,7 @@ describe("pull request chip", () => {
   it("thread-prs-empty: is not there when nothing is linked", async () => {
     serve([]);
     render(<PullChip thread={thread} />);
-    await waitFor(() => expect(pullsApi.linked).toHaveBeenCalled());
+    await waitFor(() => expect(server.calls("GET", "/api/threads/t1/pulls")).toHaveLength(1));
     expect(screen.queryByRole("button", { name: "Pull requests" })).not.toBeInTheDocument();
   });
 
@@ -124,16 +125,14 @@ describe("pull request popover", () => {
 
   it("thread-prs-watch: turns Watch on and off at once, with the tooltip text", async () => {
     serve(three);
-    vi.spyOn(pullsApi, "watch").mockResolvedValue(undefined);
-    vi.spyOn(pullsApi, "unwatch").mockResolvedValue(undefined);
     const user = await open();
     const switches = await screen.findAllByRole("switch", { name: "Watch" });
     expect(switches[0]!.closest("label")).toHaveAttribute("title", WATCH_TIP);
     await user.click(switches[0]!);
     expect(switches[0]).toBeChecked();
-    expect(pullsApi.watch).toHaveBeenCalledWith("t1", 3);
+    expect(server.calls("POST", "/api/threads/t1/pulls/3/watch")).toHaveLength(1);
     await user.click(switches[0]!);
-    expect(pullsApi.unwatch).toHaveBeenCalledWith("t1", 3);
+    expect(server.calls("DELETE", "/api/threads/t1/pulls/3/watch")).toHaveLength(1);
   });
 
   it("refreshes from the forge and says how long ago it was read", async () => {
@@ -141,18 +140,17 @@ describe("pull request popover", () => {
     const user = await open();
     expect(await screen.findByText("Updated just now")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Refresh" }));
-    expect(pullsApi.refreshLinked).toHaveBeenCalledWith("t1");
+    expect(server.calls("POST", "/api/threads/t1/pulls/refresh")).toHaveLength(1);
   });
 
   it("thread-prs-refresh-failed: keeps the list and says so when a refresh fails, with Try again", async () => {
     serve(three);
     const user = await open();
     await screen.findAllByRole("button", { name: /^#\d+ / });
-    vi.spyOn(pullsApi, "refreshLinked").mockRejectedValue(new Error("no"));
+    server.networkError("POST", "/api/threads/t1/pulls/refresh", { once: true });
     await user.click(screen.getByRole("button", { name: "Refresh" }));
     expect(await screen.findByText(/GitHub didn’t answer\. Showing what was loaded just now\./)).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: /^#\d+ / })).toHaveLength(3);
-    vi.spyOn(pullsApi, "refreshLinked").mockResolvedValue(three);
     await user.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(screen.queryByText(/didn’t answer/)).not.toBeInTheDocument());
   });
@@ -170,14 +168,10 @@ describe("pull request popover", () => {
 
   it("thread-prs-unlink-hover: unlinks a pull request and reads the list again", async () => {
     serve(three);
-    vi.spyOn(pullsApi, "unlink").mockResolvedValue(undefined);
     const user = await open();
     await screen.findByRole("button", { name: /^#3 / });
-    const rest = three.filter((one) => one.number !== 3);
-    vi.mocked(pullsApi.linked).mockResolvedValue(rest);
-    vi.mocked(pullsApi.refreshLinked).mockResolvedValue(rest);
     await user.click(await screen.findByRole("button", { name: "Unlink #3" }));
-    expect(pullsApi.unlink).toHaveBeenCalledWith("t1", 3);
+    expect(server.calls("DELETE", "/api/threads/t1/pulls/3")).toHaveLength(1);
     await waitFor(() => expect(screen.queryByRole("button", { name: /^#3 / })).toBeNull());
     expect(screen.getByRole("button", { name: /^#142 / })).toBeVisible();
   });
@@ -187,20 +181,23 @@ describe("pull request popover", () => {
     await open();
     const row = (await screen.findAllByRole("button", { name: /^#\d+ / }))[0]!.closest(".pr-row")!;
     expect(row.querySelector("[role=link]")).toBeNull();
-    for (const control of row.querySelectorAll("button, input")) expect(control.closest("button, [role=link]")).toBe(control.tagName === "BUTTON" ? control : null);
+    for (const control of row.querySelectorAll("button, input")) {
+      expect(control.closest("button, [role=link]")).toBe(control.tagName === "BUTTON" ? control : null);
+    }
     expect([...row.querySelectorAll("button, input")].every((control) => (control as HTMLElement).tabIndex >= 0)).toBe(true);
   });
 
   it("thread-prs-link-by-number-error: links one by number from the footer, and says when there is no such pull request", async () => {
     serve(three);
-    vi.spyOn(pullsApi, "link").mockRejectedValueOnce(new ApiFailure("not_found", "gone", 404)).mockResolvedValue(undefined);
+    server.fail("POST", "/api/threads/t1/pulls", 404, "not_found", "gone", { once: true });
     const user = await open();
     await user.click(await screen.findByRole("button", { name: "Link a pull request…" }));
     await user.type(screen.getByRole("textbox", { name: "Pull request number" }), "9");
     await user.click(screen.getByRole("button", { name: "Link" }));
     expect(await screen.findByText("No pull request #9 in this repository.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Link" }));
-    await waitFor(() => expect(pullsApi.link).toHaveBeenLastCalledWith("t1", 9));
+    await waitFor(() => expect(server.calls("POST", "/api/threads/t1/pulls")).toHaveLength(2));
+    expect(server.lastCall("POST", "/api/threads/t1/pulls")?.body).toEqual({ number: 9 });
   });
 
   it("thread-prs-refresh-failed-gitlab: writes a GitLab merge request as !number, and names GitLab when it does not answer", async () => {
@@ -208,15 +205,15 @@ describe("pull request popover", () => {
     const user = await open();
     expect(screen.getByRole("button", { name: "Pull requests" })).toHaveTextContent("!3");
     expect(await screen.findByRole("button", { name: "!3 Pull 3" })).toBeInTheDocument();
-    vi.spyOn(pullsApi, "refreshLinked").mockRejectedValue(new Error("no"));
+    server.networkError("POST", "/api/threads/t1/pulls/refresh");
     await user.click(screen.getByRole("button", { name: "Refresh" }));
     expect(await screen.findByText(/GitLab didn’t answer\./)).toBeInTheDocument();
   });
 
   it("keeps the chip, an error with Retry and Link reachable when the first read fails", async () => {
-    vi.spyOn(pullsApi, "linked").mockRejectedValueOnce(new Error("no")).mockRejectedValueOnce(new Error("no")).mockResolvedValue(three);
-    vi.spyOn(pullsApi, "watches").mockResolvedValue([]);
-    vi.spyOn(pullsApi, "detail").mockResolvedValue({ mergeable: "mergeable" } as never);
+    serve(three);
+    server.networkError("GET", "/api/threads/t1/pulls", { once: true });
+    server.networkError("GET", "/api/threads/t1/pulls", { once: true });
     const user = userEvent.setup();
     render(<PullChip thread={thread} />);
     await user.click(await screen.findByRole("button", { name: "Pull requests" }));
@@ -229,9 +226,6 @@ describe("pull request popover", () => {
 
   it("returns focus to the Details button when the last pull request is unlinked", async () => {
     serve([pull(1)]);
-    vi.spyOn(pullsApi, "unlink").mockImplementation(async () => {
-      vi.mocked(pullsApi.linked).mockResolvedValue([]);
-    });
     const user = userEvent.setup();
     render(
       <>
@@ -248,9 +242,6 @@ describe("pull request popover", () => {
 describe("pull request list focus and link errors", () => {
   it("moves focus to the next row after a middle row is unlinked, and to the previous row when the last of several goes", async () => {
     serve(three);
-    vi.spyOn(pullsApi, "unlink").mockImplementation(async (_thread, number) => {
-      vi.mocked(pullsApi.linked).mockResolvedValue(three.filter((entry) => entry.number !== number));
-    });
     const user = await open();
     await user.click(await screen.findByRole("button", { name: "Unlink #57" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "#142 Pull 142" })).toHaveFocus());
@@ -268,7 +259,6 @@ describe("pull request list focus and link errors", () => {
 
   it("returns focus to Link a pull request… after a pull request is linked", async () => {
     serve(three);
-    vi.spyOn(pullsApi, "link").mockResolvedValue(undefined);
     const user = await open();
     await user.click(await screen.findByRole("button", { name: "Link a pull request…" }));
     await user.type(screen.getByRole("textbox", { name: "Pull request number" }), "9");
@@ -278,7 +268,8 @@ describe("pull request list focus and link errors", () => {
 
   it("says there is no such pull request only for a 404; a server error is the host not answering, with Retry", async () => {
     serve(three);
-    vi.spyOn(pullsApi, "link").mockRejectedValueOnce(new ApiFailure("boom", "boom", 500)).mockRejectedValueOnce(new ApiFailure("gone", "gone", 404));
+    server.fail("POST", "/api/threads/t1/pulls", 500, "boom", "boom", { once: true });
+    server.fail("POST", "/api/threads/t1/pulls", 404, "gone", "gone", { once: true });
     const user = await open();
     await user.click(await screen.findByRole("button", { name: "Link a pull request…" }));
     await user.type(screen.getByRole("textbox", { name: "Pull request number" }), "9");
@@ -290,9 +281,8 @@ describe("pull request list focus and link errors", () => {
 
   it("shows the service's own message for another 4xx, such as a 422 or a 400, with no Retry and no claim that the pull request is missing", async () => {
     serve(three);
-    vi.spyOn(pullsApi, "link")
-      .mockRejectedValueOnce(new ApiFailure("unsupported", "Install gh and sign in to it.", 422))
-      .mockRejectedValueOnce(new ApiFailure("bad", "This project has no origin remote.", 400));
+    server.fail("POST", "/api/threads/t1/pulls", 422, "unsupported", "Install gh and sign in to it.", { once: true });
+    server.fail("POST", "/api/threads/t1/pulls", 400, "bad", "This project has no origin remote.", { once: true });
     const user = await open();
     await user.click(await screen.findByRole("button", { name: "Link a pull request…" }));
     await user.type(screen.getByRole("textbox", { name: "Pull request number" }), "9");
@@ -307,13 +297,12 @@ describe("pull request list focus and link errors", () => {
 
   it("rejects a number that is not a safe integer, and sends nothing", async () => {
     serve(three);
-    const link = vi.spyOn(pullsApi, "link").mockResolvedValue(undefined);
     const user = await open();
     await user.click(await screen.findByRole("button", { name: "Link a pull request…" }));
     await user.type(screen.getByRole("textbox", { name: "Pull request number" }), "9007199254740993");
     await user.click(screen.getByRole("button", { name: "Link" }));
     expect(await screen.findByText("Enter a pull request number.")).toBeInTheDocument();
-    expect(link).not.toHaveBeenCalled();
+    expect(server.calls("POST", "/api/threads/t1/pulls")).toHaveLength(0);
     expect(screen.getByRole("textbox", { name: "Pull request number" })).toHaveAttribute("maxlength", "17");
   });
 });
@@ -353,8 +342,7 @@ describe("details card Pull requests row", () => {
   });
 
   it("thread-details-error: says the host did not answer and offers Try again", async () => {
-    vi.spyOn(pullsApi, "linked").mockRejectedValue(new Error("no"));
-    vi.spyOn(pullsApi, "watches").mockResolvedValue([]);
+    server.networkError("GET", "/api/threads/t1/pulls");
     render(<PullsRow thread={thread} />);
     expect(await screen.findByText("The host didn’t answer")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
@@ -387,7 +375,7 @@ describe("the link dialog inside the details card", () => {
     // Let that queued change land before the card opens; nothing is open yet, so it closes nothing.
     await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
     serve([]);
-    vi.spyOn(pullsApi, "link").mockRejectedValue(new ApiFailure("not_found", "gone", 404));
+    server.fail("POST", "/api/threads/t1/pulls", 404, "not_found", "gone");
     const user = userEvent.setup();
     const view = render(<CardHost thread={thread} revision={0} />);
     await user.click(await screen.findByRole("button", { name: "Link by number" }));
@@ -406,14 +394,10 @@ describe("the link dialog inside the details card", () => {
 
   it("keeps the 404 when a read of the same list lands after it", async () => {
     await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
-    let late!: (pulls: PullRequest[]) => void;
-    vi.spyOn(pullsApi, "linked")
-      .mockResolvedValueOnce([])
-      .mockImplementationOnce(() => new Promise<PullRequest[]>((resolve) => (late = resolve)))
-      .mockResolvedValue([]);
-    vi.spyOn(pullsApi, "watches").mockResolvedValue([]);
-    vi.spyOn(pullsApi, "detail").mockResolvedValue({ mergeable: "mergeable" } as never);
-    vi.spyOn(pullsApi, "link").mockRejectedValue(new ApiFailure("not_found", "gone", 404));
+    serve([]);
+    server.once("GET", "/api/threads/t1/pulls", () => jsonResponse([]));
+    const late = server.defer("GET", "/api/threads/t1/pulls", { once: true });
+    server.fail("POST", "/api/threads/t1/pulls", 404, "not_found", "gone");
     const user = userEvent.setup();
     render(<PullsRow thread={thread} />);
     await user.click(await screen.findByRole("button", { name: "Link by number" }));
@@ -423,7 +407,7 @@ describe("the link dialog inside the details card", () => {
     await user.click(screen.getByRole("button", { name: "Link" }));
     expect(await screen.findByText("No pull request #9999 in this repository.")).toBeInTheDocument();
     // That read now lands, with the list as it truly is: it must not take the failure off the dialog.
-    await act(async () => late([]));
+    await act(async () => late.resolveJson([]));
     expect(screen.getByText("No pull request #9999 in this repository.")).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Pull request number" })).toHaveValue("9999");
   });
@@ -431,17 +415,13 @@ describe("the link dialog inside the details card", () => {
 
 describe("pull request store", () => {
   it("ignores a read that lands after a newer one, and clears busy only when the last ends", async () => {
-    let slow!: (value: PullRequest[]) => void;
-    vi.spyOn(pullsApi, "linked")
-      .mockImplementationOnce(() => new Promise((resolve) => (slow = resolve)))
-      .mockResolvedValue([pull(2)]);
-    vi.spyOn(pullsApi, "watches").mockResolvedValue([]);
-    vi.spyOn(pullsApi, "detail").mockResolvedValue({ mergeable: "mergeable" } as never);
+    serve([pull(2)]);
+    const slow = server.defer("GET", "/api/threads/t1/pulls", { once: true });
     const first = useThreadPulls.getState().load(thread);
     await useThreadPulls.getState().load(thread);
     expect(useThreadPulls.getState().byThread["t1"]?.pulls?.map((entry) => entry.number)).toEqual([2]);
     expect(useThreadPulls.getState().byThread["t1"]?.busy).toBe(true);
-    slow([pull(1)]);
+    slow.resolveJson([pull(1)]);
     await first;
     expect(useThreadPulls.getState().byThread["t1"]?.pulls?.map((entry) => entry.number)).toEqual([2]);
     expect(useThreadPulls.getState().byThread["t1"]?.busy).toBe(false);
@@ -518,7 +498,6 @@ describe("pull request frames", () => {
 
   it("thread-prs-link-by-number: the form from the footer has the number field with focus, Cancel and Link, and Enter links that number", async () => {
     serve(three);
-    const link = vi.spyOn(pullsApi, "link").mockResolvedValue(undefined);
     const user = await open();
     await user.click(await screen.findByRole("button", { name: "Link a pull request…" }));
     const field = screen.getByRole("textbox", { name: "Pull request number" });
@@ -530,12 +509,12 @@ describe("pull request frames", () => {
     expect(within(form).getByRole("button", { name: "Link" })).toBeEnabled();
     expect(field).toHaveFocus();
     await user.type(field, "143{Enter}");
-    await waitFor(() => expect(link).toHaveBeenCalledExactlyOnceWith("t1", 143));
+    await waitFor(() => expect(server.calls("POST", "/api/threads/t1/pulls")).toHaveLength(1));
+    expect(server.lastCall("POST", "/api/threads/t1/pulls")?.body).toEqual({ number: 143 });
   });
 
   it("thread-prs-loading: shows nothing new for 400 ms, then three still skeleton rows under Linked pull requests with Updating… in the footer", async () => {
-    vi.spyOn(pullsApi, "linked").mockReturnValue(new Promise<PullRequest[]>(() => undefined));
-    vi.spyOn(pullsApi, "watches").mockResolvedValue([]);
+    server.hang("GET", "/api/threads/t-loading/pulls");
     // Its own thread id: a read of "t1" that lands late from an earlier test cannot fill this list.
     const own = { id: "t-loading", project_id: "p1" } as Thread;
     const { container } = render(<PullList thread={own} onOpen={() => undefined} />);
@@ -573,8 +552,7 @@ describe("pull request frames", () => {
   it("thread-details-loading: the Pull requests row keeps its label, shows nothing for 400 ms, then a still bar", async () => {
     vi.useFakeTimers();
     try {
-      vi.spyOn(pullsApi, "linked").mockReturnValue(new Promise<PullRequest[]>(() => undefined));
-      vi.spyOn(pullsApi, "watches").mockResolvedValue([]);
+      server.hang("GET", "/api/threads/t1/pulls");
       const { container } = render(<PullsRow thread={thread} />);
       expect(screen.getByText("Pull requests")).toBeInTheDocument();
       expect(container.querySelector(".sk")).toBeNull();
@@ -587,8 +565,7 @@ describe("pull request frames", () => {
   });
 
   it("thread-details-offline: with no network the Pull requests row says Offline and has no Try again", async () => {
-    vi.spyOn(pullsApi, "linked").mockRejectedValue(new Error("no"));
-    vi.spyOn(pullsApi, "watches").mockResolvedValue([]);
+    server.networkError("GET", "/api/threads/t1/pulls");
     act(() => useConnection.setState({ offline: true }));
     render(<PullsRow thread={thread} />);
     expect(await screen.findByText("Offline")).toBeInTheDocument();

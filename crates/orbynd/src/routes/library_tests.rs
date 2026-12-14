@@ -1,6 +1,7 @@
 //! The personal library over HTTP: every write is a `Person` route a service token alone is refused on, the lists are bare arrays,
 //! an environment value is in no answer, and a run answers `{ terminal_id }` and asks for its grants first.
 
+use std::ops::Deref;
 use std::sync::Arc;
 
 use orbyn_core::credentials::{ENV_DEV_SERVICE, EnvSets, Failure, MemoryBackend};
@@ -8,20 +9,22 @@ use orbyn_core::store::{NewProject, NewThread};
 use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
 
-use super::fixture::{Server, TempDir};
-use super::router;
-use crate::http::AppState;
-use crate::http::access::Access;
+use super::fixture::{self, TempDir};
 
 const KEY: &str = "the-key";
 const SECRET: &str = "http-secret-VALUE-4417";
 
 struct Served {
-    port: u16,
-    core: Arc<Core>,
+    inner: fixture::Served,
     memory: Arc<MemoryBackend>,
     thread: String,
-    _served: Server,
+}
+
+impl Deref for Served {
+    type Target = fixture::Served;
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
 }
 
 async fn serve(name: &str) -> Served {
@@ -64,21 +67,11 @@ async fn serve(name: &str) -> Served {
             scratch: false,
         })
         .unwrap();
-    let app = router(AppState {
-        core: core.clone(),
-        access: Arc::new(Access::new("token", vec![], None).with_person_key(Some(KEY))),
-        remote: false,
-        ui_dir: None,
-        images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
-    });
-    let served = Server::start(app, folder);
-    let port = served.port();
+    let inner = fixture::serve_with_core(core, folder, fixture::person_access(KEY), false, "token");
     Served {
-        port,
-        core,
+        inner,
         memory,
         thread: thread.id,
-        _served: served,
     }
 }
 
@@ -90,22 +83,9 @@ impl Served {
         body: Option<Value>,
         person: bool,
     ) -> (u16, Value) {
-        let mut request = reqwest::Client::new()
-            .request(
-                method.parse().unwrap(),
-                format!("http://127.0.0.1:{}{path}", self.port),
-            )
-            .bearer_auth("token");
-        if person {
-            request = request.header("x-orbyn-person", KEY);
-        }
-        if let Some(body) = body {
-            request = request.json(&body);
-        }
-        let response = request.send().await.unwrap();
-        let status = response.status().as_u16();
-        let text = response.text().await.unwrap();
-        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
+        self.inner
+            .call_as(method, path, body, Some("token"), person.then_some(KEY))
+            .await
     }
 
     async fn made(&self, path: &str, body: Value) -> Value {

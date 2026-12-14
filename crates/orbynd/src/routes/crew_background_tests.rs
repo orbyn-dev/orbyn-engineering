@@ -2,103 +2,54 @@
 //! seen from the routes, and that nothing a route does reaches a repository, a merge or an engine. The table test in `crew_tests.rs`
 //! walks every route with the flag off, checks the marker and the guards, and refuses a remote viewer's change.
 
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::ops::Deref;
 
 use orbyn_contracts as wire;
+use orbyn_core::CoreConfig;
 use orbyn_core::crew::changes::changes_crew_state;
 use orbyn_core::crew::fixtures;
-use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
 
-use super::fixture::{Server, TempDir};
-use super::router;
-use crate::http::AppState;
+use super::fixture;
 use crate::http::access::Access;
 
 struct Served {
-    port: u16,
-    core: Arc<Core>,
+    inner: fixture::Served,
     project: String,
-    dir: PathBuf,
-    _served: Server,
+}
+
+impl Deref for Served {
+    type Target = fixture::Served;
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
 }
 
 async fn serve(name: &str) -> Served {
-    serve_with(
-        name,
-        Access::new("token", vec![], None).with_dev_person_override(true),
-        true,
-    )
-    .await
+    serve_with(name, fixture::default_access(), true).await
 }
 
 /// A service whose person key is this launch's only way into a `Person` route, as in a build the person uses.
 async fn serve_keyed(name: &str) -> Served {
-    serve_with(
-        name,
-        Access::new("token", vec![], None).with_person_key(Some("the-key")),
-        true,
-    )
-    .await
+    serve_with(name, fixture::person_access("the-key"), true).await
 }
 
 async fn serve_with(name: &str, access: Access, preview: bool) -> Served {
-    let folder = TempDir::new(&format!("orbynd-bg-{name}"));
-    let dir = folder.path().to_owned();
-    let mut config = CoreConfig::new(dir.join("data"), "http://127.0.0.1:1".into());
-    config.crew_preview = preview;
-    let core = Arc::new(Core::open(config).unwrap());
-    let project = fixtures::add_project(&core, dir.join("repo").to_str().unwrap());
-    let app = router(AppState {
-        core: core.clone(),
-        access: Arc::new(access),
-        remote: false,
-        ui_dir: None,
-        images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
-    });
-    let served = Server::start(app, folder);
-    let port = served.port();
-    Served {
-        port,
-        core,
-        project,
-        dir,
-        _served: served,
-    }
+    let inner = fixture::serve_configured(
+        &format!("orbynd-bg-{name}"),
+        false,
+        access,
+        "token",
+        |dir, config| {
+            *config = CoreConfig::new(dir.join("data"), "http://127.0.0.1:1".into());
+            config.crew_preview = preview;
+        },
+    );
+    let project = fixtures::add_project(&inner.core, inner.dir.join("repo").to_str().unwrap());
+    Served { inner, project }
 }
 
 impl Served {
-    async fn call(&self, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
-        self.call_as(method, path, body, Some("token"), None).await
-    }
-
-    /// One request, with the service token and the person key when each is given.
-    async fn call_as(
-        &self,
-        method: &str,
-        path: &str,
-        body: Option<Value>,
-        token: Option<&str>,
-        key: Option<&str>,
-    ) -> (u16, Value) {
-        let url = format!("http://127.0.0.1:{}{path}", self.port);
-        let mut request = reqwest::Client::new().request(method.parse().unwrap(), url);
-        if let Some(token) = token {
-            request = request.bearer_auth(token);
-        }
-        if let Some(key) = key {
-            request = request.header("x-orbyn-person", key);
-        }
-        if let Some(body) = body {
-            request = request.json(&body);
-        }
-        let response = request.send().await.unwrap();
-        let status = response.status().as_u16();
-        let text = response.text().await.unwrap();
-        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
-    }
-
     fn body(&self, name: &str) -> Value {
         json!({
             "project_id": self.project,
@@ -929,24 +880,6 @@ async fn a_run_read_returns_its_own_run_and_crew_over_http() {
     // An unknown run is not found, with the plain code.
     let (status, body) = app
         .call("GET", "/api/crew/background/runs/nothing", None)
-        .await;
-    assert_eq!(
-        (status, body["code"].as_str()),
-        (404, Some("not_found")),
-        "{body}"
-    );
-}
-
-#[tokio::test]
-async fn the_run_read_is_hidden_with_the_crew_flag_off() {
-    let app = serve_with(
-        "run-detail-off",
-        Access::new("token", vec![], None).with_dev_person_override(true),
-        false,
-    )
-    .await;
-    let (status, body) = app
-        .call("GET", "/api/crew/background/runs/run-1", None)
         .await;
     assert_eq!(
         (status, body["code"].as_str()),

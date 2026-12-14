@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ApiFailure, request } from "../../api/client";
 import { forgetKept } from "../../lib/keptData";
 import { useAsync } from "../../lib/useAsync";
+import { loadDevMock } from "../../product/devMocks";
 import { EXPORT_KINDS } from "./contract";
 import type { Copied, EnvSet, LibraryApi, LibraryDocument, LibrarySummary, Prompt, RunWorkflowAnswer, Suggestions, Workflow } from "./contract";
 
@@ -89,7 +90,9 @@ const listeners = new Set<() => void>();
 // Dev only: `#/preview/library` installs the mock so the panel can be seen before the routes exist. In a production build the flag
 // is false, this branch is dead code and the mock is never emitted.
 if (__ORBYN_PREVIEWS__ && typeof location !== "undefined" && location.hash.startsWith("#/preview/library")) {
-  void import("../../../mock/library").then((module) => setLibraryApi(module.createLibraryMock({ delayMs: 300 })));
+  void loadDevMock<{ createLibraryMock(options: { delayMs: number }): LibraryApi }>("library").then((module) => {
+    if (module) setLibraryApi(module.createLibraryMock({ delayMs: 300 }));
+  });
 }
 
 export const libraryApi = (): LibraryApi => current;

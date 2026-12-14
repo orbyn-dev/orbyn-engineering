@@ -1,65 +1,38 @@
 //! `GET /api/gate/history` over HTTP: empty and populated responses without requiring `crew_preview`.
 
-use std::path::PathBuf;
-use std::sync::Arc;
-
 use orbyn_contracts::{
     AnswerKey, Brief, BriefBudget, BriefEffect, BriefKind, CheckKind, CheckOutcome, CrewAuthor,
     CrewCheck, CrewCommit, CrewHash, CrewId, CrewMember, CrewObject, CrewRole, CrewShortText,
     CrewTimestamp, CrewToken, Evidence, Gate, GateDecider, GateDecision, GateHistoryOutcome,
     GateHistorySummary, GateStage, Worktree,
 };
+use orbyn_core::CoreConfig;
 use orbyn_core::crew::fixtures::{self, ThreadSeed};
-use orbyn_core::{Core, CoreConfig};
 use serde_json::json;
 
-use super::fixture::{Server, TempDir};
-use super::router;
-use crate::http::AppState;
+use super::fixture::{self, Served};
 use crate::http::access::Access;
 
-struct Served {
-    port: u16,
-    core: Arc<Core>,
-    dir: PathBuf,
-    _served: Server,
+fn serve(name: &str) -> Served {
+    fixture::serve_configured(
+        &format!("orbynd-gate-history-{name}"),
+        false,
+        Access::new("token", vec![], None),
+        "token",
+        |dir, config| {
+            *config = CoreConfig::new(dir.join("data"), "http://127.0.0.1:1".into());
+            config.engines.known_engine_ids = Some(Vec::new());
+            config.engines.lookup_latest = false;
+            config.crew_preview = false;
+        },
+    )
 }
 
-async fn serve(name: &str) -> Served {
-    let folder = TempDir::new(&format!("orbynd-gate-history-{name}"));
-    let dir = folder.path().to_owned();
-    let mut config = CoreConfig::new(dir.join("data"), "http://127.0.0.1:1".into());
-    config.engines.known_engine_ids = Some(Vec::new());
-    config.engines.lookup_latest = false;
-    config.crew_preview = false;
-    let core = Arc::new(Core::open(config).unwrap());
-    let app = router(AppState {
-        core: core.clone(),
-        access: Arc::new(Access::new("token", vec![], None)),
-        remote: false,
-        ui_dir: None,
-        images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
-    });
-    let served = Server::start(app, folder);
-    let port = served.port();
-    Served {
-        port,
-        core,
-        dir,
-        _served: served,
-    }
-}
-
-impl Served {
-    async fn history(&self) -> (u16, String) {
-        let response = reqwest::Client::new()
-            .get(format!("http://127.0.0.1:{}/api/gate/history", self.port))
-            .bearer_auth("token")
-            .send()
-            .await
-            .unwrap();
-        (response.status().as_u16(), response.text().await.unwrap())
-    }
+async fn history(app: &Served) -> (u16, String) {
+    let (status, _, text) = app
+        .call_raw("GET", "/api/gate/history", None, Some("token"), None, None)
+        .await;
+    (status, text)
 }
 
 fn hash(tag: u8) -> CrewHash {
@@ -75,8 +48,8 @@ fn now_rfc3339() -> CrewTimestamp {
 
 #[tokio::test]
 async fn gate_history_returns_empty_summary_without_crew_preview() {
-    let app = serve("empty").await;
-    let (status, body) = app.history().await;
+    let app = serve("empty");
+    let (status, body) = history(&app).await;
     assert_eq!(status, 200, "{body}");
     let summary: GateHistorySummary = serde_json::from_str(&body).unwrap();
     assert_eq!(summary.period_label, "Last 7 days");
@@ -90,7 +63,7 @@ async fn gate_history_returns_empty_summary_without_crew_preview() {
 
 #[tokio::test]
 async fn gate_history_returns_populated_entries_over_http() {
-    let app = serve("populated").await;
+    let app = serve("populated");
     let stamp = now_rfc3339();
     let repo_dir = app.dir.join("repo");
     std::fs::create_dir_all(&repo_dir).unwrap();
@@ -231,7 +204,7 @@ async fn gate_history_returns_populated_entries_over_http() {
         .add_crew_object(&task.id, &CrewObject::Gate(gate.clone()))
         .unwrap();
 
-    let (status, body) = app.history().await;
+    let (status, body) = history(&app).await;
     assert_eq!(status, 200, "{body}");
     let summary: GateHistorySummary = serde_json::from_str(&body).unwrap();
     assert_eq!(summary.counts.reviews, 1);

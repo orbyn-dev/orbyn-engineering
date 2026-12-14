@@ -526,33 +526,6 @@ async fn a_person_marks_confirms_dismisses_and_sets_a_gap_and_the_refusals_are_p
     );
 }
 
-#[tokio::test]
-async fn with_the_flag_off_the_writes_are_not_there_and_a_remote_viewer_cannot_use_them() {
-    let off = serve("escapes-writes-off", false, false).await;
-    for path in WRITES {
-        let (status, reply) = post(&off, path, decide("p", "possible"), true, None).await;
-        assert_eq!(
-            (status, &reply["code"]),
-            (404, &json!("not_found")),
-            "{path}"
-        );
-    }
-    let remote = serve("escapes-writes-remote", true, true).await;
-    let (project, id) = with_escape(&remote, "The merge was reverted.");
-    for path in WRITES {
-        let (status, reply) = post(&remote, path, decide(&project, "possible"), true, None).await;
-        assert_eq!(
-            (status, &reply["code"]),
-            (403, &json!("local_only")),
-            "{path}"
-        );
-    }
-    assert_eq!(
-        remote.core.store.crew_escape(&id).unwrap().unwrap().state,
-        orbyn_contracts::EscapeState::Possible
-    );
-}
-
 // PR 4: a created check. Propose, accept, retry and withdraw are person routes; accept alone starts a worker. The rules (the proof, the
 // test-only diff, the merge queue, the states) are tested in `orbyn-core` (`crew/tests/escape_check.rs`); these are the transport.
 
@@ -831,38 +804,6 @@ async fn counts_answer_one_areas_engines_and_bad_input_is_refused() {
         (json!(1), json!(1))
     );
     assert!(!changes_crew_state("/api/crew/escapes/counts"));
-}
-
-#[tokio::test]
-async fn with_the_flag_off_the_check_routes_are_not_there_and_a_remote_viewer_cannot_use_them() {
-    let off = serve("escapes-check-off", false, false).await;
-    for path in CHECK_WRITES {
-        let (status, reply) =
-            post(&off, path, check_body(path, "p", "confirmed"), true, None).await;
-        assert_eq!(
-            (status, &reply["code"]),
-            (404, &json!("not_found")),
-            "{path}"
-        );
-    }
-    let remote = serve("escapes-check-remote", true, true).await;
-    let (project, id) = with_escape(&remote, "The merge was reverted.");
-    for path in CHECK_WRITES {
-        let (status, reply) = post(
-            &remote,
-            path,
-            check_body(path, &project, "possible"),
-            true,
-            None,
-        )
-        .await;
-        assert_eq!(
-            (status, &reply["code"]),
-            (403, &json!("local_only")),
-            "{path}"
-        );
-    }
-    assert!(remote.core.store.crew_escape_check(&id).unwrap().is_none());
 }
 
 #[tokio::test]

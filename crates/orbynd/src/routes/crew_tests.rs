@@ -4,60 +4,48 @@
 //! built at run time.
 
 use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::ops::Deref;
 
 use orbyn_contracts as wire;
+use orbyn_core::Core;
 use orbyn_core::crew::Stamper;
 use orbyn_core::crew::fixtures::{self, merge_record};
-use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
 
 use super::crew::GUARDS;
-use super::fixture::{Server, TempDir};
-use super::router;
-use super::tests::registered;
-use crate::http::AppState;
-use crate::http::access::Access;
+use super::fixture;
 use orbyn_core::crew::changes::{READS, STATE_CHANGING, changes_crew_state};
 
 struct Served {
-    port: u16,
-    core: Arc<Core>,
-    routes: BTreeSet<(String, String)>,
-    dir: std::path::PathBuf,
-    _served: Server,
+    inner: fixture::Served,
+}
+
+impl Deref for Served {
+    type Target = fixture::Served;
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
 }
 
 async fn serve(name: &str, preview: bool, remote: bool) -> Served {
-    let folder = TempDir::new(&format!("orbynd-crew-{name}"));
-    let dir = folder.path().to_owned();
-    let mut config = CoreConfig::new(dir.clone(), "http://127.0.0.1:1".into());
-    let absent = dir.join("absent-native");
-    assert!(absent.is_absolute() && absent.starts_with(&dir) && !absent.exists());
-    config.engines.claude_program = absent.join("claude.exe").to_string_lossy().into_owned();
-    config.engines.codex_program = absent.join("codex.exe").to_string_lossy().into_owned();
-    config.engines.lookup_latest = false;
-    config.engines.known_engine_ids = Some(Vec::new());
-    config.crew_preview = preview;
-    config.crew_confine_workers = false;
-    let core = Arc::new(Core::open(config).unwrap());
-    let app = router(AppState {
-        core: core.clone(),
-        access: Arc::new(Access::new("token", vec![], None).with_dev_person_override(true)),
+    let inner = fixture::serve_configured(
+        &format!("orbynd-crew-{name}"),
         remote,
-        ui_dir: None,
-        images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
-    });
-    let routes = registered(&app);
-    let served = Server::start(app, folder);
-    let port = served.port();
-    Served {
-        port,
-        core,
-        routes,
-        dir,
-        _served: served,
-    }
+        fixture::default_access(),
+        "token",
+        |dir, config| {
+            let absent = dir.join("absent-native");
+            assert!(absent.is_absolute() && absent.starts_with(dir) && !absent.exists());
+            config.engines.claude_program =
+                absent.join("claude.exe").to_string_lossy().into_owned();
+            config.engines.codex_program = absent.join("codex.exe").to_string_lossy().into_owned();
+            config.engines.lookup_latest = false;
+            config.engines.known_engine_ids = Some(Vec::new());
+            config.crew_preview = preview;
+            config.crew_confine_workers = false;
+        },
+    );
+    Served { inner }
 }
 
 impl Served {
@@ -68,22 +56,7 @@ impl Served {
         body: Option<Value>,
         token: Option<&str>,
     ) -> (u16, Value) {
-        let url = format!("http://127.0.0.1:{}{path}", self.port);
-        let mut request = reqwest::Client::new().request(method.parse().unwrap(), url);
-        if let Some(token) = token {
-            request = request.bearer_auth(token);
-        }
-        if let Some(body) = body {
-            request = request.json(&body);
-        }
-        let response = request.send().await.unwrap();
-        let status = response.status().as_u16();
-        let text = response.text().await.unwrap();
-        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
-    }
-
-    async fn call(&self, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
-        self.call_as(method, path, body, Some("token")).await
+        self.inner.call_as(method, path, body, token, None).await
     }
 
     fn crew_routes(&self) -> Vec<(String, String)> {

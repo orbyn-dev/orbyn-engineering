@@ -323,3 +323,32 @@ test(`the review coverage facts box stacks its keys above their values at ${NARR
   await page.setViewportSize({ width: WIDE, height: 900 });
   await expect.poll(() => factsShape(page), { message: "every key beside its value at the wide width" }).toBe("beside");
 });
+
+test("moves between the 3 Crew tabs with the arrow keys", async ({ page }) => {
+  await openCrew(page, "#/crew/team", "crew");
+  const tabs = page.getByRole("tablist", { name: "Crew" });
+  await tabs.getByRole("tab", { name: "Team" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page).toHaveURL(/#\/crew\/activity$/);
+  await expect(page.getByRole("region", { name: "Reviewer ledger" })).toBeVisible();
+  await page.keyboard.press("ArrowRight");
+  await expect(page).toHaveURL(/#\/crew\/inbox$/);
+  await expect(page.getByRole("list", { name: "Needs you" })).toBeVisible();
+  await page.keyboard.press("ArrowRight");
+  await expect(page).toHaveURL(/#\/crew\/team$/);
+  await expect(page.getByRole("list", { name: "Crew team" })).toBeVisible();
+});
+
+test("changes Settings -> Crew thread mode with the keyboard and the setting sticks", async ({ page }) => {
+  await openCrew(page, "#/settings/crew", "crew");
+  await expect(page.getByRole("heading", { name: "Default team template" })).toBeVisible();
+  const modeTabs = page.getByRole("tablist", { name: "Default mode for new threads" });
+  const team = modeTabs.getByRole("tab", { name: "Chief of Staff (Team)" });
+  const solo = modeTabs.getByRole("tab", { name: "Solo" });
+  await expect(team).toHaveAttribute("aria-selected", "true");
+  await team.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(solo).toHaveAttribute("aria-selected", "true");
+  await page.reload();
+  await expect(page.getByRole("tablist", { name: "Default mode for new threads" }).getByRole("tab", { name: "Solo" })).toHaveAttribute("aria-selected", "true");
+});

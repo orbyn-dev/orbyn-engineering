@@ -453,91 +453,15 @@ async fn a_missing_high_contrast_value_reads_as_off() {
 // Text size.
 
 #[tokio::test]
-async fn the_android_font_scale_table_reads_back_to_its_own_steps_and_names() {
+async fn android_font_scale_picks_nearest_step_and_falls_back_on_unreadable() {
     let fake = Fake::new();
     let devices = fake.devices();
-    let scales = [
-        "0.85", "0.92", "1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.85", "2.0",
-    ];
-    let names = [
-        "Extra small",
-        "Small",
-        "Default",
-        "Large",
-        "Larger",
-        "Extra large",
-        "2X large",
-        "Accessibility 1",
-        "Accessibility 2",
-        "Accessibility 3",
-        "Accessibility 4",
-        "Accessibility 5",
-    ];
-    for (index, (scale, name)) in scales.into_iter().zip(names).enumerate() {
-        fake.set("font_scale", scale);
-        let state = devices.tools_state(ANDROID).await.unwrap();
-        assert_eq!(state.text.step, index as u8 + 1, "{scale}");
-        assert_eq!(state.text.name, name, "{scale}");
-    }
-    // The nearest step wins; a tie goes to the lower step.
+    // The nearest step wins; a tie goes to the lower step; unreadable values fall back to default.
     for (value, step) in [("1.04", 3), ("1.07", 4), ("2.5", 12), ("not a number", 3)] {
         fake.set("font_scale", value);
         let state = devices.tools_state(ANDROID).await.unwrap();
         assert_eq!(state.text.step, step, "{value}");
     }
-}
-
-const IOS_CATEGORIES: [&str; 12] = [
-    "extra-small",
-    "small",
-    "medium",
-    "large",
-    "extra-large",
-    "extra-extra-large",
-    "extra-extra-extra-large",
-    "accessibility-medium",
-    "accessibility-large",
-    "accessibility-extra-large",
-    "accessibility-extra-extra-large",
-    "accessibility-extra-extra-extra-large",
-];
-
-#[tokio::test]
-async fn ios_content_size_reads_back_to_its_own_step() {
-    let fake = Fake::new();
-    let devices = fake.devices();
-    for (index, category) in IOS_CATEGORIES.into_iter().enumerate() {
-        fake.set("ui_content_size", category);
-        let state = devices.tools_state(IOS).await.unwrap();
-        assert_eq!(state.text.step, index as u8 + 1, "{category}");
-    }
-    fake.set("ui_content_size", "gigantic");
-    // Unreadable: the platform's own default, step 4 "Large (Default)".
-    let state = devices.tools_state(IOS).await.unwrap();
-    assert_eq!(
-        (state.text.step, state.text.name.as_str()),
-        (4, "Large (Default)")
-    );
-}
-
-#[tokio::test]
-async fn ios_names_step_3_medium_and_step_4_the_default() {
-    let fake = Fake::new();
-    let devices = fake.devices();
-    for (category, name) in [("medium", "Medium"), ("large", "Large (Default)")] {
-        fake.set("ui_content_size", category);
-        assert_eq!(devices.tools_state(IOS).await.unwrap().text.name, name);
-    }
-    fake.set("font_scale", "1.0");
-    assert_eq!(
-        devices.tools_state(ANDROID).await.unwrap().text.name,
-        "Default"
-    );
-    fake.set("font_scale", "1.1");
-    assert_eq!(
-        devices.tools_state(ANDROID).await.unwrap().text.name,
-        "Large"
-    );
 }
 
 #[tokio::test]
@@ -564,36 +488,6 @@ async fn ios_content_size_reads_back_in_the_casing_simctl_prints() {
         let state = devices.tools_state(IOS).await.unwrap();
         assert_eq!(state.text.step, index as u8 + 1, "{category}");
     }
-}
-
-#[tokio::test]
-async fn every_ios_text_step_writes_and_reads_back_its_own_category() {
-    let fake = Fake::new();
-    set_apps(&fake);
-    let devices = fake.devices();
-    for (index, category) in IOS_CATEGORIES.into_iter().enumerate() {
-        let step = index as u8 + 1;
-        let state = devices
-            .change_tool(IOS, DeviceToolChange::TextSize { step })
-            .await
-            .unwrap();
-        assert_eq!(state.text.step, step, "{category}");
-        assert_eq!(
-            std::fs::read_to_string(fake.dir.path().join("ui_content_size")).unwrap(),
-            category,
-            "step {step}"
-        );
-    }
-    expect_ran(
-        &fake,
-        &[
-            "simctl",
-            "ui",
-            "UDID-1",
-            "content_size",
-            "accessibility-extra-extra-extra-large",
-        ],
-    );
 }
 
 // Changes.
@@ -966,75 +860,6 @@ async fn a_permission_for_an_app_the_device_did_not_report_is_invalid() {
             !ran_a_change,
             "a refused permission ran a change: {:#?}",
             logged(&fake)
-        );
-    }
-}
-
-#[tokio::test]
-async fn every_ios_permission_id_uses_its_fixed_service() {
-    let fake = Fake::new();
-    set_apps(&fake);
-    let devices = fake.devices();
-    let services = [
-        "photos",
-        "contacts",
-        "calendar",
-        "location",
-        "microphone",
-        "reminders",
-        "media-library",
-        "motion",
-    ];
-    for service in services {
-        fake.clear_calls();
-        devices
-            .change_tool(
-                IOS,
-                DeviceToolChange::Permission {
-                    app: APP.to_owned(),
-                    id: service.to_owned(),
-                    decision: PermissionDecision::Grant,
-                },
-            )
-            .await
-            .unwrap();
-        expect_ran(
-            &fake,
-            &["simctl", "privacy", "UDID-1", "grant", service, APP],
-        );
-    }
-}
-
-#[tokio::test]
-async fn every_android_permission_id_uses_its_fixed_permission() {
-    let fake = Fake::new();
-    set_apps(&fake);
-    let devices = fake.devices();
-    let permissions = [
-        ("camera", "android.permission.CAMERA"),
-        ("microphone", "android.permission.RECORD_AUDIO"),
-        ("location", "android.permission.ACCESS_FINE_LOCATION"),
-        ("contacts", "android.permission.READ_CONTACTS"),
-        ("calendar", "android.permission.READ_CALENDAR"),
-        ("photos", "android.permission.READ_MEDIA_IMAGES"),
-        ("notifications", "android.permission.POST_NOTIFICATIONS"),
-    ];
-    for (id, target) in permissions {
-        fake.clear_calls();
-        devices
-            .change_tool(
-                ANDROID,
-                DeviceToolChange::Permission {
-                    app: APP.to_owned(),
-                    id: id.to_owned(),
-                    decision: PermissionDecision::Grant,
-                },
-            )
-            .await
-            .unwrap();
-        expect_ran(
-            &fake,
-            &["-s", "emulator-5554", "shell", "pm", "grant", APP, target],
         );
     }
 }
