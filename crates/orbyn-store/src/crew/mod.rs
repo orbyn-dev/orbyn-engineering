@@ -38,7 +38,7 @@ mod crew_runs;
 #[path = "core/crew_schema.rs"]
 pub(super) mod crew_schema;
 #[cfg(test)]
-#[path = "core/crew_tests.rs"]
+#[path = "core/crew_tests/mod.rs"]
 mod crew_tests;
 
 #[path = "lifecycle/crew_artifact_prunes.rs"]
@@ -79,7 +79,7 @@ mod crew_autonomy_person;
 mod crew_autonomy_tests;
 #[path = "background/crew_autopilot.rs"]
 mod crew_autopilot;
-#[path = "background/crew_background.rs"]
+#[path = "background/crew_background/mod.rs"]
 mod crew_background;
 #[path = "background/crew_background_watch.rs"]
 mod crew_background_watch;
@@ -93,6 +93,9 @@ mod crew_digest_claims;
 
 #[path = "escapes/crew_escape_checks.rs"]
 mod crew_escape_checks;
+#[cfg(test)]
+#[path = "escapes/crew_escape_checks_tests/mod.rs"]
+mod crew_escape_checks_tests;
 #[path = "escapes/crew_escape_person.rs"]
 mod crew_escape_person;
 #[cfg(test)]
@@ -162,7 +165,7 @@ mod crew_eval_samples_tests;
 #[path = "lessons/crew_lessons.rs"]
 mod crew_lessons;
 #[cfg(test)]
-#[path = "lessons/crew_lessons_tests.rs"]
+#[path = "lessons/crew_lessons_tests/mod.rs"]
 mod crew_lessons_tests;
 #[path = "lessons/crew_skill_proposals.rs"]
 mod crew_skill_proposals;

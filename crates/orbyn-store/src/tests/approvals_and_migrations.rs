@@ -1,0 +1,288 @@
+//! Approval decisions, remember rules, audit append-only, migrations, and hub wakeup tests.
+
+use std::sync::Arc;
+
+use orbyn_contracts::{
+    ActionKind, AgUiEvent, ApprovalState, PolicyDecision, PolicyEffect, RunState,
+};
+use serde_json::json;
+
+use super::{delta, fixture, pending, running};
+use crate::error::CoreError;
+use crate::migrations;
+use crate::testing::TempDir;
+use crate::*;
+
+#[test]
+fn first_decision_wins_and_duplicate_reports_it() {
+    let f = fixture();
+    let run = running(&f.store, &f.thread);
+    let approval = pending(&f.store, &run);
+    assert_eq!(f.store.run(&run).unwrap().state, RunState::AwaitingApproval);
+    let first = f
+        .store
+        .decide_approval(&approval.id, true, false, "a")
+        .unwrap();
+    assert_eq!(first.state, ApprovalState::Allowed);
+    assert_eq!(f.store.run(&run).unwrap().state, RunState::Running);
+    match f.store.decide_approval(&approval.id, false, false, "b") {
+        Err(CoreError::AlreadyDecided(existing)) => {
+            assert_eq!(existing.state, ApprovalState::Allowed);
+            assert_eq!(existing.decided_by.as_deref(), Some("a"));
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn racing_decisions_have_one_winner() {
+    let f = fixture();
+    let run = running(&f.store, &f.thread);
+    let approval = pending(&f.store, &run);
+    let store = Arc::new(f.store);
+    let results: Vec<_> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..8)
+            .map(|index| {
+                let store = store.clone();
+                let id = approval.id.clone();
+                scope.spawn(move || store.decide_approval(&id, index % 2 == 0, false, "racer"))
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
+    assert_eq!(
+        results
+            .iter()
+            .filter(|r| matches!(r, Err(CoreError::AlreadyDecided(_))))
+            .count(),
+        7
+    );
+}
+
+#[test]
+fn timeout_cannot_overturn_a_decision() {
+    let f = fixture();
+    let run = running(&f.store, &f.thread);
+    let approval = pending(&f.store, &run);
+    f.store
+        .decide_approval(&approval.id, true, false, "a")
+        .unwrap();
+    let standing = f.store.expire_approval(&approval.id, "timeout").unwrap();
+    assert_eq!(standing.state, ApprovalState::Allowed);
+}
+
+#[test]
+fn finishing_expires_pending_approvals_and_blocks_new_ones() {
+    let f = fixture();
+    let run = running(&f.store, &f.thread);
+    let approval = pending(&f.store, &run);
+    let (_, expired) = f.store.finish_run(&run, RunState::Cancelled, None).unwrap();
+    assert_eq!(expired.len(), 1);
+    assert!(matches!(
+        f.store.decide_approval(&approval.id, true, false, "late"),
+        Err(CoreError::AlreadyDecided(_))
+    ));
+    let late = f.store.create_approval(NewApproval {
+        id: new_id(),
+        run_id: run.clone(),
+        engine: "fake".into(),
+        kind: ActionKind::Command,
+        target: "x".into(),
+        summary: "x".into(),
+        detail: json!({}),
+        decision: PolicyDecision {
+            effect: PolicyEffect::Ask,
+            rule_id: None,
+            source: "default".into(),
+            reason: String::new(),
+        },
+        via: None,
+    });
+    assert!(matches!(late, Err(CoreError::RunClosed)));
+}
+
+#[test]
+fn remember_stores_an_exact_rule_never_a_wildcard() {
+    let f = fixture();
+    let run = running(&f.store, &f.thread);
+    let approval = pending(&f.store, &run);
+    f.store
+        .decide_approval(&approval.id, true, true, "a")
+        .unwrap();
+    let rules = f.store.list_rules().unwrap();
+    assert_eq!(rules.len(), 1);
+    assert_eq!(rules[0].effect, PolicyEffect::Allow);
+    assert_eq!(rules[0].pattern, "=ls *");
+    assert_eq!(rules[0].engine.as_deref(), Some("fake"));
+}
+
+#[test]
+fn denied_decision_does_not_remember() {
+    let f = fixture();
+    let run = running(&f.store, &f.thread);
+    let approval = pending(&f.store, &run);
+    f.store
+        .decide_approval(&approval.id, false, true, "a")
+        .unwrap();
+    assert!(f.store.list_rules().unwrap().is_empty());
+}
+
+#[test]
+fn audit_is_append_only_at_the_database() {
+    let f = fixture();
+    assert!(!f.store.list_audit(None, 10).unwrap().is_empty());
+    let conn = f.store.writer();
+    let update = conn.execute("UPDATE audit_events SET actor = 'x'", []);
+    assert!(update.unwrap_err().to_string().contains("append-only"));
+    let delete = conn.execute("DELETE FROM audit_events", []);
+    assert!(delete.unwrap_err().to_string().contains("append-only"));
+}
+
+#[test]
+fn newer_database_is_refused_unchanged() {
+    let f = fixture();
+    f.store
+        .writer()
+        .execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (9999, 'x')",
+            [],
+        )
+        .unwrap();
+    assert!(matches!(
+        Store::open(&f.path, "epoch-b").err(),
+        Some(CoreError::DatabaseTooNew { found: 9999, .. })
+    ));
+}
+
+#[test]
+fn migration_versions_run_from_one_with_no_gap_through_the_account_owner() {
+    let versions: Vec<i64> = migrations::MIGRATIONS
+        .iter()
+        .map(|(version, _)| *version)
+        .collect();
+    assert!(
+        versions.windows(2).all(|pair| pair[1] == pair[0] + 1),
+        "a gap or a repeat"
+    );
+    assert_eq!(versions.first(), Some(&1));
+    // 33 and 34 are the Crew's; 35 adds the account's owning column.
+    for version in [33, 34, 35] {
+        assert!(
+            versions.contains(&version),
+            "migration {version} is missing"
+        );
+    }
+    // A database from before the owner column, with a sync zone already in it, upgraded through the store's own path:
+    // the zone has no owner until one is claimed, so migration 35 must not invent one by defaulting the column.
+    let dir = TempDir::new();
+    let path = dir.path().join("before-the-owner.db");
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)",
+    )
+    .unwrap();
+    for (version, sql) in migrations::MIGRATIONS
+        .iter()
+        .filter(|(version, _)| *version <= 34)
+    {
+        conn.execute_batch(sql).unwrap();
+        conn.execute(
+            "INSERT INTO schema_migrations VALUES (?1, 'fixture')",
+            [version],
+        )
+        .unwrap();
+    }
+    conn.execute(
+        "INSERT INTO account_sync (zone, capture, device) VALUES ('zone-1', 1, 'device-1')",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+    let store = Store::open(&path, "epoch-b").unwrap();
+    assert_eq!(
+        store.account_owner("zone-1").unwrap(),
+        None,
+        "a zone from before the owner column has no owner, not a defaulted one"
+    );
+    store.account_claim("zone-1", "account-1").unwrap();
+    assert_eq!(
+        store.account_owner("zone-1").unwrap().as_deref(),
+        Some("account-1"),
+        "the column migration 35 adds holds the owner once one is claimed"
+    );
+}
+
+#[test]
+fn migrations_apply_once() {
+    let f = fixture();
+    drop(Store::open(&f.path, "epoch-b").unwrap());
+    let count: i64 = f
+        .store
+        .reader()
+        .query_row("SELECT COUNT(*) FROM schema_migrations", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(count, migrations::MIGRATIONS.len() as i64);
+}
+
+#[test]
+fn fresh_database_reports_storage_and_preserves_writes_after_reopen() {
+    let f = fixture();
+    let (bytes, reclaimable) = f.store.database_storage().unwrap();
+    assert!(bytes > 0);
+    assert!(reclaimable <= bytes);
+    f.store.set_setting("storage-test", "persisted").unwrap();
+    drop(f.store);
+
+    let reopened = Store::open(&f.path, "epoch-b").unwrap();
+    assert_eq!(
+        reopened.setting("storage-test").unwrap().as_deref(),
+        Some("persisted")
+    );
+}
+
+#[test]
+fn events_are_gapless_per_thread_and_survive_reopen() {
+    let f = fixture();
+    let run = running(&f.store, &f.thread);
+    f.store.append_run_event(&run, &delta()).unwrap();
+    f.store.finish_run(&run, RunState::Completed, None).unwrap();
+    let reopened = Store::open(&f.path, "epoch-b").unwrap();
+    let events = reopened.events_after(&f.thread, 0, 100).unwrap();
+    let seqs: Vec<i64> = events.iter().map(|event| event.seq).collect();
+    assert_eq!(seqs, (1..=seqs.len() as i64).collect::<Vec<_>>());
+    assert!(matches!(events[0].event, AgUiEvent::RunStarted { .. }));
+    assert!(matches!(
+        events.last().unwrap().event,
+        AgUiEvent::RunFinished { .. }
+    ));
+}
+
+#[test]
+fn hub_wakes_only_after_commit() {
+    let f = fixture();
+    let run = running(&f.store, &f.thread);
+    let receiver = f.store.hub().subscribe(&f.thread);
+    assert!(!receiver.has_changed().unwrap());
+    // A rejected write commits nothing, so nothing wakes.
+    let _ = f.store.append_run_event("missing", &delta());
+    assert!(!receiver.has_changed().unwrap());
+    let event = f.store.append_run_event(&run, &delta()).unwrap();
+    assert!(receiver.has_changed().unwrap());
+    assert_eq!(*receiver.borrow(), event.seq);
+}
+
+#[test]
+fn deleting_an_active_thread_is_refused_and_audit_survives_deletion() {
+    let f = fixture();
+    let run = running(&f.store, &f.thread);
+    assert!(matches!(
+        f.store.delete_thread(&f.thread, "a"),
+        Err(CoreError::ThreadBusy)
+    ));
+    f.store.finish_run(&run, RunState::Completed, None).unwrap();
+    f.store.delete_thread(&f.thread, "a").unwrap();
+    assert!(!f.store.list_audit(Some(&f.thread), 50).unwrap().is_empty());
+}
