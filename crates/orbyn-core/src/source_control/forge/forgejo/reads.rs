@@ -3,8 +3,8 @@
 use super::super::{
     PullFilter,
     crew::is_commit,
-    github::{parse_github_file, parse_github_revision},
     parse::{check_state, id_of, parse_pull, person},
+    providers::github::{parse_github_file, parse_github_revision},
 };
 use super::{Repository, invalid_reply, too_large};
 use crate::error::{CoreError, Result};
