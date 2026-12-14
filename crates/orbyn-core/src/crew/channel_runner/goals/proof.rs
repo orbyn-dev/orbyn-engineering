@@ -8,8 +8,7 @@ use orbyn_contracts::{AgUiEvent, CrewGoal, ProjectCrewProfile, Thread};
 use serde_json::Value;
 
 use crate::app::Core;
-use crate::crew::channel_runner::ActiveChannelBotRun;
-use crate::crew::tool::invalid;
+use crate::crew::{channel_runner::ActiveChannelBotRun, goal::CrewGoalStore, tool::invalid};
 use crate::error::{CoreError, Result};
 use crate::source_control::git::{git_hardened, git_hardened_capped, text};
 

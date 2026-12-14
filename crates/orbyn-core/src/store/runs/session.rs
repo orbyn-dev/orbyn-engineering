@@ -147,8 +147,8 @@ impl Store {
         while let Some(row) = rows.next()? {
             let prompt: Option<String> = row.get(0)?;
             if prompt.as_deref().is_some_and(|text| {
-                crate::agents::driver::RunKind::parse(text)
-                    != crate::agents::driver::RunKind::Compact
+                crate::util::primitives::run_types::RunKind::parse(text)
+                    != crate::util::primitives::run_types::RunKind::Compact
             }) {
                 return Ok(true);
             }

@@ -19,10 +19,10 @@ use crate::agents::selection::is_default_model_sentinel;
 use crate::app::Core;
 use crate::crew::bot_drain::HelperModelOverride;
 use crate::crew::channel_router::{bot_matches_identifier, is_continue_command};
-use crate::crew::guard::redact;
 use crate::crew::profile::{
     ProjectCrewStore, ReviewerSetupError, custom_models_for_engine, resolve_reviewer_bot,
 };
+use crate::crew::{goal::CrewGoalStore, guard::redact};
 use crate::error::{CoreError, Result};
 
 fn require_non_empty_id(field: &str, value: &str) -> Result<()> {

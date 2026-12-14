@@ -5,21 +5,10 @@ use super::{
     process::{call_input, call_json, call_pages},
 };
 use crate::error::{CoreError, Result};
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::Path;
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ReviewTarget {
-    pub github: bool,
-    pub host: String,
-    pub repository: String,
-    pub repository_id: u64,
-    pub number: u64,
-    pub head: String,
-    pub base: String,
-}
+pub(crate) use crate::util::primitives::crew_types::{CommentReceipt, ReviewTarget};
 impl ReviewTarget {
     pub fn resource(&self) -> String {
         format!(
@@ -69,12 +58,7 @@ impl ReviewTarget {
         }
     }
 }
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-pub(crate) struct CommentReceipt {
-    pub id: u64,
-    pub author_id: u64,
-    pub url: String,
-}
+
 pub(crate) enum Reconciled {
     Missing,
     Exact(CommentReceipt),

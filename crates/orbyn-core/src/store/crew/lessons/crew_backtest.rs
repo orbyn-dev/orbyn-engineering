@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use rusqlite::{OptionalExtension, Transaction, params};
 
 use super::Store;
-use crate::crew::backtest::LaneKind;
 use crate::error::{CoreError, Result};
+use crate::util::primitives::crew_types::LaneKind;
 
 /// Where a run stands. `Estimated` is a run the person has seen the size of and not yet started.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

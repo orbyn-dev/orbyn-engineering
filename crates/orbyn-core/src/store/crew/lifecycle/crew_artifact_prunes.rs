@@ -11,8 +11,8 @@ use time::format_description::well_known::Rfc3339;
 
 use super::crew::{CrewTask, task_row};
 use super::{AuditRecord, Store, insert_audit, parse_wire, wire_name};
-use crate::crew::lifecycle;
 use crate::error::{CoreError, Result};
+use crate::util::primitives::crew_lifecycle as lifecycle;
 
 impl Store {
     /// Returns every pruned artifact hash for `task_id` mapped to `(pruned_at, pruned_reason)`.

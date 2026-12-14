@@ -37,20 +37,7 @@ fn current_via() -> Option<ApprovalVia> {
     VIA.try_with(Clone::clone).ok()
 }
 
-/// Where a run may write.
-#[derive(Clone, Debug)]
-pub struct WriteScope {
-    pub checkout: PathBuf,
-    /// Where this engine resolves a relative path: the library for Claude, which
-    /// runs there, and the checkout for an engine whose turn runs in it.
-    pub engine_cwd: PathBuf,
-    /// Inside `checkout` but still off limits: a library thread's `repo/`.
-    pub excluded: Vec<PathBuf>,
-    /// The core's data folder, when this scope belongs to a live core. Its
-    /// protected account files are never writable, even through a checkout
-    /// that is a parent of the folder. `None` only in tests.
-    pub data_dir: Option<PathBuf>,
-}
+pub use crate::util::primitives::run_types::{RunScope, WriteScope};
 
 impl WriteScope {
     /// `path` as this engine means it, so a person reads the real target and a
@@ -114,21 +101,6 @@ pub(crate) fn resolve_existing(path: &Path) -> Option<PathBuf> {
         rest.push(existing.file_name()?.to_owned());
         existing = existing.parent()?;
     }
-}
-
-/// Identifies the run an action belongs to.
-#[derive(Clone, Debug)]
-pub struct RunScope {
-    pub run_id: String,
-    pub thread_id: String,
-    /// The thread's project, for callers that resolve a per-project setting.
-    pub project_id: String,
-    pub engine: String,
-    /// The engine an instance is a setup of, which is what a rule names.
-    pub family: String,
-    /// `None` only for callers with no file access at all.
-    pub write_scope: Option<WriteScope>,
-    pub mode: PermissionMode,
 }
 
 /// True when the thread's mode answers an action nobody wrote a rule for.

@@ -7,8 +7,8 @@ use rusqlite::{Connection, params};
 use serde_json::json;
 
 use super::{AuditRecord, Store, insert_audit};
-use crate::crew::AcpTierAssignment;
 use crate::error::{CoreError, Result};
+use orbyn_contracts::CrewAcpTierAssignment as AcpTierAssignment;
 
 pub(crate) struct AcpTierSettings {
     pub revision: i64,

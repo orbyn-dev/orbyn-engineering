@@ -46,7 +46,7 @@ pub const NOTIFY_MAX: usize = 50;
 
 /// The typed stop detail a worker that stopped twice carries. Its `stop_reason` stays `engine_error`; another
 /// engineer writes the row, and this module only reads it.
-pub const WORKER_STOPPED_TWICE: &str = "worker_stopped_twice";
+pub use crate::util::primitives::WORKER_STOPPED_TWICE;
 
 /// The most items one read answers with.
 const CAP: usize = 200;

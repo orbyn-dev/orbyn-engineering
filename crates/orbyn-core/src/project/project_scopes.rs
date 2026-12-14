@@ -27,7 +27,7 @@ pub(crate) mod git_facts;
 use git_facts::{GitFacts, ScopeGitFacts, Watch};
 
 const MAX_PROJECTS: usize = 512;
-pub(crate) const MAX_PROJECT_METADATA_BYTES: usize = 4 * 1024 * 1024;
+pub(crate) use crate::util::primitives::MAX_PROJECT_METADATA_BYTES;
 const MAX_PATH_BYTES: usize = 8 * 1024;
 const MAX_REMOTE_BYTES: usize = 8 * 1024;
 const MAX_CAPTURE: u64 = 64 * 1024;
@@ -840,12 +840,12 @@ impl Core {
         {
             return Err(CoreError::SettingsConflict);
         }
-        self.store.change_selected_project_image(
-            &catalog,
-            &self.workspace.root()?,
-            expected_revisions,
-            hint,
-        )
+        let root = self.workspace.root()?;
+        let remember = crate::project::project_image_import::imported_name(hint).is_none();
+        self.store
+            .change_selected_project_image(&root, expected_revisions, hint, remember, |p| {
+                fence_members(p, &catalog, &root)
+            })
     }
     pub async fn change_project_icon(
         &self,
@@ -878,12 +878,11 @@ impl Core {
         {
             return Err(CoreError::SettingsConflict);
         }
-        self.store.change_selected_project_icon(
-            &catalog,
-            &self.workspace.root()?,
-            &request.expected_revisions,
-            &icon,
-        )
+        let root = self.workspace.root()?;
+        self.store
+            .change_selected_project_icon(&root, &request.expected_revisions, &icon, |p| {
+                fence_members(p, &catalog, &root)
+            })
     }
     /// Rename only an explicitly selected, still-current set of physical projects.
     pub async fn rename_selected_projects(
@@ -918,12 +917,11 @@ impl Core {
         {
             return Err(CoreError::SettingsConflict);
         }
-        self.store.rename_selected_projects(
-            &catalog,
-            &self.workspace.root()?,
-            &request.expected_names,
-            name,
-        )
+        let root = self.workspace.root()?;
+        self.store
+            .rename_selected_projects(&root, &request.expected_names, name, |p| {
+                fence_members(p, &catalog, &root)
+            })
     }
 
     /// Read-only full-app catalog. Client grouping recipes do not edit project

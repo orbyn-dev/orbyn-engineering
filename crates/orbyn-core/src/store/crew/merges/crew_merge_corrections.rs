@@ -95,7 +95,7 @@ impl Store {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(states
             .iter()
-            .any(|state| !crate::crew::lifecycle::is_final(state)))
+            .any(|state| !crate::util::primitives::crew_lifecycle::is_final(state)))
     }
 
     pub(crate) fn mark_crew_correction_retired(&self, task: &str) -> Result<()> {
@@ -177,7 +177,7 @@ impl Store {
                 &correction.tree,
             ]
             .iter()
-            .any(|commit| !crate::source_control::forge::crew::is_commit(commit))
+            .any(|commit| !crate::util::primitives::is_commit(commit))
         {
             return Err(CoreError::Invalid("invalid corrective binding".into()));
         }

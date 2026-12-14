@@ -1,11 +1,10 @@
 //! Thread-local goals. Claims and their prerequisite reads share a single immediate transaction.
 //! Work is queued only after a successful claim. A reboot reconciles the gap against the durable FIFO.
 
-use orbyn_contracts::{CrewBotConfig, CrewGoal, CrewGoalPlan, ModelSelection};
+use orbyn_contracts::CrewGoal;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use super::Store;
-use crate::crew::goal::{self, Claim};
 use crate::error::{CoreError, Result};
 
 #[cfg(test)]
@@ -176,34 +175,12 @@ impl Store {
         latest(&self.reader(), thread)
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn create_crew_goal(
-        &self,
-        thread: &str,
-        plan: CrewGoalPlan,
-        origin: Option<String>,
-    ) -> Result<CrewGoal> {
-        self.insert_goal(thread, None, plan, origin)
-    }
-
-    pub fn create_crew_goal_for_run(
-        &self,
-        thread: &str,
-        run_id: &str,
-        plan: CrewGoalPlan,
-        origin: Option<String>,
-    ) -> Result<CrewGoal> {
-        self.insert_goal(thread, Some(run_id), plan, origin)
-    }
-
-    fn insert_goal(
+    pub(crate) fn insert_crew_goal_record(
         &self,
         thread: &str,
         run: Option<&str>,
-        plan: CrewGoalPlan,
-        origin: Option<String>,
+        goal: CrewGoal,
     ) -> Result<CrewGoal> {
-        let goal = goal::new(plan, origin)?;
         self.commit(|tx, _| {
             if let Some(run_id) = run {
                 let message = user_message(tx, thread, run_id, &self.epoch)?;
@@ -251,116 +228,52 @@ impl Store {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub fn claim_crew_goal_step(
+    pub(crate) fn mutate_current_crew_goal(
         &self,
         thread: &str,
         goal_id: &str,
-        step_id: &str,
-        task_id: &str,
-        bot_id: &str,
-        bot_name: &str,
-        reason: &str,
+        clear_queue: bool,
+        mutate: impl FnOnce(&mut CrewGoal) -> Result<bool>,
     ) -> Result<CrewGoal> {
-        self.claim_goal(
-            thread,
-            goal_id,
-            Claim {
-                step_id,
-                task_id,
-                bot_id,
-                bot_name,
-                reason,
-                bot: None,
-            },
-        )
-    }
-
-    pub(crate) fn claim_crew_goal_bot(
-        &self,
-        thread: &str,
-        goal_id: &str,
-        step_id: &str,
-        task_id: &str,
-        bot: &CrewBotConfig,
-        reason: &str,
-    ) -> Result<CrewGoal> {
-        self.claim_goal(
-            thread,
-            goal_id,
-            Claim {
-                step_id,
-                task_id,
-                bot_id: &bot.id,
-                bot_name: &bot.name,
-                reason,
-                bot: Some(bot),
-            },
-        )
-    }
-
-    fn claim_goal(&self, thread: &str, goal_id: &str, claim: Claim<'_>) -> Result<CrewGoal> {
         self.commit(|tx, _| {
             let mut goal = current(tx, thread, goal_id)?;
-            goal::claim(&mut goal, claim)?;
-            save(tx, thread, &goal)?;
+            if mutate(&mut goal)? {
+                if clear_queue {
+                    // Clear only this goal's durable queue entries, even if the service dies before
+                    // the in-memory scheduler and already running children receive the stop.
+                    for attempt in &goal.attempts {
+                        tx.execute(
+                            "DELETE FROM crew_bot_queue WHERE thread_id = ?1 AND task_id = ?2",
+                            params![thread, attempt.task_id],
+                        )?;
+                    }
+                }
+                save(tx, thread, &goal)?;
+            }
             Ok(goal)
         })
     }
 
-    pub(crate) fn start_crew_goal_bot(
+    pub(crate) fn mutate_latest_crew_goal(
         &self,
         thread: &str,
-        task_id: &str,
-        evidence: Option<&str>,
-        provider: &str,
-        selection: &ModelSelection,
+        mutate: impl FnOnce(&mut CrewGoal) -> Result<bool>,
     ) -> Result<()> {
         self.commit(|tx, _| {
             let mut goal =
                 latest(tx, thread)?.ok_or_else(|| CoreError::NotFound("Crew goal".into()))?;
-            goal::start_bot(&mut goal, task_id, evidence, provider, selection)?;
-            save(tx, thread, &goal)
-        })
-    }
-
-    /// Only the Git proof path can attach a commit to a successful attempt. Persist
-    /// both in one transaction, so a stale result cannot relabel a stopped worker.
-    pub(crate) fn finish_crew_goal_writer(
-        &self,
-        thread: &str,
-        task_id: &str,
-        tip: &str,
-        evidence: &str,
-    ) -> Result<()> {
-        if !crate::source_control::forge::crew::is_commit(tip) {
-            return Err(CoreError::Invalid("Invalid worker commit.".into()));
-        }
-        self.commit(|tx, _| {
-            let mut goal =
-                latest(tx, thread)?.ok_or_else(|| CoreError::NotFound("Crew goal".into()))?;
-            if !goal::mark(&mut goal, task_id, "succeeded", Some(evidence))? {
-                return Err(CoreError::CrewTaskBusy(
-                    "The writer attempt is no longer running.".into(),
-                ));
+            if mutate(&mut goal)? {
+                save(tx, thread, &goal)?;
             }
-            let attempt = goal
-                .attempts
-                .iter_mut()
-                .find(|a| a.task_id == task_id && a.superseded_at.is_none())
-                .ok_or_else(|| CoreError::CrewTaskBusy("The writer attempt is outdated.".into()))?;
-            attempt.writer_head = Some(tip.to_owned());
-            save(tx, thread, &goal)
+            Ok(())
         })
     }
 
-    /// Ordinary channel tasks share this lifecycle and have no goal, so unmatched events are ignored.
-    pub fn mark_crew_goal_attempt(
+    pub(crate) fn mutate_crew_goal_by_task(
         &self,
         thread: &str,
         task_id: &str,
-        state: &str,
-        evidence: Option<&str>,
+        mutate: impl FnOnce(&mut CrewGoal) -> Result<bool>,
     ) -> Result<()> {
         self.commit(|tx, _| {
             let raw: Option<String> = tx
@@ -374,7 +287,7 @@ impl Store {
                 .optional()?;
             if let Some(raw) = raw {
                 let mut goal = decode(&raw)?;
-                if goal::mark(&mut goal, task_id, state, evidence)? {
+                if mutate(&mut goal)? {
                     save(tx, thread, &goal)?;
                 }
             }
@@ -382,49 +295,12 @@ impl Store {
         })
     }
 
-    pub fn invalidate_crew_goal_revision(
-        &self,
-        thread: &str,
-        goal_id: &str,
-        head: &str,
-    ) -> Result<()> {
-        self.commit(|tx, _| {
-            let mut goal = current(tx, thread, goal_id)?;
-            if goal::invalidate_revision(&mut goal, head)? {
-                save(tx, thread, &goal)?;
-            }
-            Ok(())
-        })
-    }
-
-    pub fn control_crew_goal(
-        &self,
-        thread: &str,
-        goal_id: &str,
-        action: &str,
-        summary: Option<&str>,
-    ) -> Result<CrewGoal> {
-        self.commit(|tx, _| {
-            let mut goal = current(tx, thread, goal_id)?;
-            goal::control(&mut goal, action, summary)?;
-            if action == "stop" {
-                // Clear only this goal's durable queue entries, even if the service dies before
-                // the in-memory scheduler and already running children receive the stop.
-                for attempt in &goal.attempts {
-                    tx.execute(
-                        "DELETE FROM crew_bot_queue WHERE thread_id = ?1 AND task_id = ?2",
-                        params![thread, attempt.task_id],
-                    )?;
-                }
-            }
-            save(tx, thread, &goal)?;
-            Ok(goal)
-        })
-    }
-
     /// Queued work with a durable FIFO entry is safe to resume. Once execution might have
     /// started, replay would risk a second write. Require a person to reconcile the result.
-    pub fn recover_crew_goals(&self) -> Result<()> {
+    pub(crate) fn recover_crew_goals_with(
+        &self,
+        mut reconcile: impl FnMut(&mut CrewGoal, &[String], bool) -> Result<bool>,
+    ) -> Result<()> {
         self.commit(|tx, _| {
             tx.execute("UPDATE crew_goals SET body=json_set(body,'$.state','plan_failed','$.summary','Planning was interrupted. Review the thread and try again.','$.updated_at',?1)
                 WHERE json_extract(body,'$.state')='planning' AND NOT EXISTS (
@@ -462,32 +338,21 @@ impl Store {
                     }
                     uncertain.push(attempt.task_id.clone());
                 }
-                if !uncertain.is_empty() {
-                    for task_id in uncertain {
-                        goal::mark(
-                            &mut goal,
-                            &task_id,
-                            "interrupted",
-                            Some("The service restarted. Check the previous attempt's effects before resuming."),
-                        )?;
-                    }
-                    if goal.state == "active" {
-                        goal::control(&mut goal, "pause", Some("The service restarted. Check interrupted attempts before resuming."))?;
-                    }
-                    save(tx, &thread, &goal)?;
-                } else if goal.state == "active" && !goal.attempts.iter().any(|a| a.state == "queued") {
-                    // A lost continuation cannot wake itself. Keep a pending lead note or
-                    // a live lead intact, otherwise show the person a recoverable pause.
-                    let scheduled: bool = tx.query_row(
+                let scheduled = if uncertain.is_empty()
+                    && goal.state == "active"
+                    && !goal.attempts.iter().any(|a| a.state == "queued")
+                {
+                    tx.query_row(
                         "SELECT EXISTS(SELECT 1 FROM runs WHERE thread_id = ?1 AND owner_epoch = ?2 AND ended_at IS NULL)
                          OR EXISTS(SELECT 1 FROM queued_messages WHERE thread_id = ?1 AND crew_note = 1 AND held = 0)",
                         params![thread, self.epoch],
                         |row| row.get(0),
-                    )?;
-                    if !scheduled {
-                        goal::control(&mut goal, "pause", Some("The service restarted before the lead continued. Resume to continue from the saved results."))?;
-                        save(tx, &thread, &goal)?;
-                    }
+                    )?
+                } else {
+                    true
+                };
+                if reconcile(&mut goal, &uncertain, scheduled)? {
+                    save(tx, &thread, &goal)?;
                 }
             }
             Ok(())

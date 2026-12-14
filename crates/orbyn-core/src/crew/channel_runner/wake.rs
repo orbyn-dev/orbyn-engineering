@@ -209,7 +209,7 @@ impl Core {
         if !self.crew_enabled() {
             return;
         }
-        if let Err(error) = self.store.recover_crew_goals() {
+        if let Err(error) = crate::crew::goal::CrewGoalStore::recover_crew_goals(&*self.store) {
             tracing::error!(%error, "could not reconcile Crew goal attempts before draining");
             return;
         }

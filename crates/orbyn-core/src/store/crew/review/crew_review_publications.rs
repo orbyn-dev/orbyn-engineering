@@ -1,7 +1,7 @@
 //! Immutable publication payloads, fenced admission and at-most-one send per review scope.
 use super::{AuditRecord, Store, insert_audit};
 use crate::error::{CoreError, Result};
-use crate::source_control::forge::crew_review::{CommentReceipt, ReviewTarget};
+use crate::util::primitives::crew_types::{CommentReceipt, ReviewTarget};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::json;

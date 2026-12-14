@@ -258,7 +258,7 @@ pub(crate) fn hold_tasks_and_end_run(
     }
     let mut held = Vec::new();
     for task in tasks {
-        if crate::crew::lifecycle::allowed(&task.state, "needs_person") {
+        if crate::util::primitives::crew_lifecycle::allowed(&task.state, "needs_person") {
             super::crew_runs::step(tx, &task, "needs_person", None, &[])?;
             held.push(task);
         } else if task.state == "needs_person" {
@@ -885,12 +885,12 @@ impl Store {
                     NO_TASK
                 } else if tasks
                     .iter()
-                    .any(|task| crate::crew::lifecycle::allowed(&task.state, "needs_person"))
+                    .any(|task| crate::util::primitives::crew_lifecycle::allowed(&task.state, "needs_person"))
                 {
                     HELD
                 } else if tasks
                     .iter()
-                    .all(|task| crate::crew::lifecycle::is_final(&task.state))
+                    .all(|task| crate::util::primitives::crew_lifecycle::is_final(&task.state))
                 {
                     ENDED
                 } else {

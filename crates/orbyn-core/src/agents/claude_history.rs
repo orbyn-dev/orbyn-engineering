@@ -93,13 +93,7 @@ fn valid_id(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-/// Claude's folder name for a working folder: every character that is not an ASCII
-/// letter or digit becomes `-`, so `C:\code\app` is `C--code-app`.
-pub fn project_folder_name(dir: &str) -> String {
-    dir.chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-        .collect()
-}
+pub use crate::util::primitives::project_folder_name;
 
 fn find_transcript(root: &Path, session: &str, dir: Option<&str>) -> Option<PathBuf> {
     let file = format!("{session}.jsonl");

@@ -106,26 +106,7 @@ fn map(failure: Failure) -> EnvError {
     }
 }
 
-/// A value on its way into a workflow run's environment. It prints nothing and zeroizes when dropped.
-pub struct EnvSecret {
-    pub key: String,
-    value: Zeroizing<String>,
-}
-
-impl EnvSecret {
-    /// The value, for the child's environment and the run's output mask only.
-    pub fn expose(&self) -> &str {
-        &self.value
-    }
-}
-
-impl std::fmt::Debug for EnvSecret {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("EnvSecret")
-            .field("key", &self.key)
-            .finish_non_exhaustive()
-    }
-}
+pub use crate::util::primitives::EnvSecret;
 
 /// The keychain-backed store of environment-set values.
 #[derive(Clone)]
@@ -199,10 +180,7 @@ impl EnvSets {
             match self.backend.get(&self.service, &Self::account(set_id, key)) {
                 Ok(Some(bytes)) if !bytes.is_empty() => {
                     let value = String::from_utf8(bytes.to_vec()).map_err(|_| EnvError::Failed)?;
-                    out.push(EnvSecret {
-                        key: key.clone(),
-                        value: Zeroizing::new(value),
-                    });
+                    out.push(EnvSecret::new(key.clone(), Zeroizing::new(value)));
                 }
                 Ok(_) => {}
                 Err(failure) => return Err(map(failure)),

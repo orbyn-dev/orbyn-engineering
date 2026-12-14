@@ -35,24 +35,7 @@ fn failed(text: impl std::fmt::Display) -> CoreError {
     CoreError::Computer(format!("Browser control failed: {text}"))
 }
 
-/// Only web pages can be opened. `file:`, `chrome:` and `javascript:` cannot.
-pub fn normalize_url(input: &str) -> Result<String> {
-    let trimmed = input.trim();
-    let invalid = || CoreError::Invalid(format!("{trimmed} is not an http or https URL."));
-    let (scheme, rest) = trimmed.split_once("://").ok_or_else(invalid)?;
-    let scheme = scheme.to_ascii_lowercase();
-    if scheme != "http" && scheme != "https" {
-        return Err(invalid());
-    }
-    let (host, path) = match rest.find(['/', '?', '#']) {
-        Some(end) => rest.split_at(end),
-        None => (rest, "/"),
-    };
-    if host.is_empty() || host.contains(char::is_whitespace) {
-        return Err(invalid());
-    }
-    Ok(format!("{scheme}://{}{path}", host.to_ascii_lowercase()))
-}
+pub use crate::util::primitives::normalize_url;
 
 /// The first installed Chrome or Edge.
 pub fn find_browser() -> Option<PathBuf> {
