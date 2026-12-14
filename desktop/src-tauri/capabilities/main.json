@@ -29,6 +29,7 @@
     "allow-menubar-action",
     "allow-window-menu-run",
     "allow-window-set-maximize-rect",
+    "allow-window-set-theme",
     "core:event:allow-listen",
     "core:event:allow-unlisten"
   ]

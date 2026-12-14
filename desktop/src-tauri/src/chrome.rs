@@ -39,3 +39,67 @@ pub fn frame_for(os: &str) -> Frame {
         _ => Frame::Native,
     }
 }
+
+/// Maps a web theme setting to Tauri's native window theme.
+/// `"light"` -> `Light`, `"dark"` / `"dim"` -> `Dark`, anything else -> `None`.
+pub fn parse_window_theme(theme: &str) -> Option<tauri::Theme> {
+    match theme {
+        "light" => Some(tauri::Theme::Light),
+        "dark" | "dim" => Some(tauri::Theme::Dark),
+        _ => None,
+    }
+}
+
+/// Applies native OS translucency/vibrancy materials to a window (best effort).
+pub fn apply_window_effects(window: &tauri::WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    {
+        use tauri::window::{Effect, EffectState, EffectsBuilder};
+        let effects = EffectsBuilder::new()
+            .effect(Effect::Sidebar)
+            .state(EffectState::FollowsWindowActiveState)
+            .build();
+        let _ = window.set_effects(effects);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use tauri::window::{Effect, EffectsBuilder};
+        let mica = EffectsBuilder::new().effect(Effect::Mica).build();
+        if window.set_effects(mica).is_err() {
+            let acrylic = EffectsBuilder::new().effect(Effect::Acrylic).build();
+            let _ = window.set_effects(acrylic);
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let _ = window;
+}
+
+/// Updates the calling window's native theme and re-applies OS vibrancy effects.
+#[tauri::command]
+pub fn window_set_theme(window: tauri::WebviewWindow, theme: String) -> Result<(), String> {
+    let url = window.url().map_err(|_| "forbidden".to_owned())?;
+    if !crate::desktop_origin::is_application(&url) {
+        return Err("forbidden".to_owned());
+    }
+    let parsed = parse_window_theme(&theme);
+    window
+        .set_theme(parsed)
+        .map_err(|error| error.to_string())?;
+    apply_window_effects(&window);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_window_theme_maps_known_themes_and_falls_back_to_system() {
+        assert_eq!(parse_window_theme("light"), Some(tauri::Theme::Light));
+        assert_eq!(parse_window_theme("dark"), Some(tauri::Theme::Dark));
+        assert_eq!(parse_window_theme("dim"), Some(tauri::Theme::Dark));
+        assert_eq!(parse_window_theme("system"), None);
+        assert_eq!(parse_window_theme(""), None);
+        assert_eq!(parse_window_theme("unknown"), None);
+    }
+}

@@ -295,6 +295,9 @@ fn view_entries(os: Os, devtools: bool) -> Vec<Entry> {
         item_at("toggle-sidebar", "Toggle Sidebar", None),
         item_at("palette", "Command Palette", None),
         Entry::Separator,
+        item_at("nav-back", "Back", Some("CmdOrCtrl+[")),
+        item_at("nav-forward", "Forward", Some("CmdOrCtrl+]")),
+        Entry::Separator,
         item_at("reload", "Reload", Some("CmdOrCtrl+R")),
         item_at("force-reload", "Force Reload", Some("CmdOrCtrl+Shift+R")),
     ];
@@ -471,6 +474,25 @@ mod tests {
             for id in all {
                 assert!(seen.insert(id), "{os:?} declares {id} twice");
             }
+        }
+    }
+
+    #[test]
+    fn view_menu_declares_back_and_forward_navigation_items() {
+        for os in [Os::Mac, Os::Other] {
+            let entries = lines(os, false);
+            assert!(
+                entries
+                    .iter()
+                    .any(|line| line == "View > nav-back | Back | CmdOrCtrl+["),
+                "{os:?} should declare Back in View menu"
+            );
+            assert!(
+                entries
+                    .iter()
+                    .any(|line| line == "View > nav-forward | Forward | CmdOrCtrl+]"),
+                "{os:?} should declare Forward in View menu"
+            );
         }
     }
 }
