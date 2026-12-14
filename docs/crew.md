@@ -2467,14 +2467,14 @@ Phase 2-3 (`#3068`-`#3072`, `#3074`, `5c2d6eaf3`) implements the contracts, dete
 ### Thread channel and deterministic routing (`#3069`)
 
 - **Contracts (`crates/orbyn-contracts/src/crew/channel.rs`):** defines `ThreadChannelState` (`Idle` | `SetupGate` | `Routing` | `CoSDirect` | `CoSPlan` | `Dispatched` | `Reviewing` | `Verifying`), `ThreadRouteTarget` (`DirectBot` | `DirectBots` | `Everyone` | `ReplyToTask` | `Continue` | `CoSDirect` | `CoSPlan` | `SetupGate`), `ThreadPostRequest`, `DelegatedBotSummary`, `ThreadPostDecision`, `ThreadBotsResponse`, and `ThreadChannelEvent`.
-- **Router (`crates/orbyn-core/src/crew/channel_router.rs`):** `ThreadChannelService` (`MAX_REVIEW_ROUNDS = 3`, `ReviewVerdict::{Approve, RequestChanges}`) enforces:
+- **Router (`crates/orbyn-core/src/crew/channel_router/mod.rs`):** `ThreadChannelService` (`MAX_REVIEW_ROUNDS = 3`, `ReviewVerdict::{Approve, RequestChanges}`) enforces:
   - `Solo` mode routes directly to `CoSDirect` (`llm_routing_calls: 0`).
   - `SetupGate` and `NoSilentModelSwap` block unready or stale `Team` profiles (`run_solo_once` bypasses for one solo turn).
   - `DeterministicFirst` routes `reply_to_task_id` to `ReplyToTask`, `"continue"` / `"resume"` to `Continue`, `@everyone` to `Everyone`, and `@Name` / `@bot_id` to `DirectBot` / `DirectBots`.
   - CoS fallback routes `is_question_or_small_edit` to `CoSDirect`; otherwise it dispatches the first enabled `Builder` (`CoSPlan` -> `Dispatched`).
   - `IndependentReviewGate` guards substantial work via `report_builder_task`, `record_review_verdict`, `record_verification_result`, and `close_substantial_work`.
   - `NoSidebarSpam` exposes thread-scoped bots and snapshots via `thread_bots` and `snapshot_event`.
-- **Tests:** 3 unit tests in `crates/orbyn-core/src/crew/channel_router.rs`.
+- **Tests:** 3 unit tests in `crates/orbyn-core/src/crew/channel_router/tests/mod.rs`.
 
 ### Per-`(thread, bot)` queues, leases, and strict depth-1 (`#3069`)
 
