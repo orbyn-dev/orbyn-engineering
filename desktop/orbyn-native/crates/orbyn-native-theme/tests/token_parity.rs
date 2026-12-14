@@ -2,8 +2,8 @@
 //! and `desktop/orbyn-native/tokens/native-tokens.json`.
 
 use orbyn_native_theme::{
-    BotFaceState, LayoutTokens, MotionTokens, RgbaColor, ThemeColors, ThemeMode, ThemeTokens,
-    TypographyTokens, parse_css_color,
+    BotFaceState, IconContract, LayoutTokens, MotionTokens, RgbaColor, ThemeColors, ThemeMode,
+    ThemeTokens, TypographyTokens, parse_css_color,
 };
 use serde_json::Value;
 
@@ -79,6 +79,23 @@ fn meta_fonts_match_native_tokens_json() {
     assert_eq!(
         typo.mono_ligatures,
         json_bool(&json, &["meta", "fonts", "monoLigatures"])
+    );
+}
+
+#[test]
+fn meta_pill_style_and_icon_contract_match_native_tokens_json() {
+    let json = load_tokens_json();
+    let tokens = ThemeTokens::for_mode(ThemeMode::Dark);
+    let icon = IconContract::default();
+    assert_eq!(tokens.icon_contract, icon);
+    assert_eq!(tokens.pill_style, json_str(&json, &["meta", "pillStyle"]));
+    assert_eq!(
+        icon.stroke_width_px,
+        json_f32(&json, &["meta", "iconContract", "strokeWidthPx"])
+    );
+    assert_eq!(
+        icon.style,
+        json_str(&json, &["meta", "iconContract", "style"])
     );
 }
 
@@ -180,11 +197,6 @@ fn all_theme_palettes_and_shadows_match_native_tokens_json() {
             &format!("{id}.semantic.accentBg"),
         );
         assert_color_eq(
-            colors.semantic.accent_border,
-            json_str(&json, &["themes", id, "semantic", "accentBorder"]),
-            &format!("{id}.semantic.accentBorder"),
-        );
-        assert_color_eq(
             colors.semantic.green,
             json_str(&json, &["themes", id, "semantic", "green"]),
             &format!("{id}.semantic.green"),
@@ -193,11 +205,6 @@ fn all_theme_palettes_and_shadows_match_native_tokens_json() {
             colors.semantic.green_bg,
             json_str(&json, &["themes", id, "semantic", "greenBg"]),
             &format!("{id}.semantic.greenBg"),
-        );
-        assert_color_eq(
-            colors.semantic.green_border,
-            json_str(&json, &["themes", id, "semantic", "greenBorder"]),
-            &format!("{id}.semantic.greenBorder"),
         );
         assert_color_eq(
             colors.semantic.amber,
@@ -210,11 +217,6 @@ fn all_theme_palettes_and_shadows_match_native_tokens_json() {
             &format!("{id}.semantic.amberBg"),
         );
         assert_color_eq(
-            colors.semantic.amber_border,
-            json_str(&json, &["themes", id, "semantic", "amberBorder"]),
-            &format!("{id}.semantic.amberBorder"),
-        );
-        assert_color_eq(
             colors.semantic.red,
             json_str(&json, &["themes", id, "semantic", "red"]),
             &format!("{id}.semantic.red"),
@@ -223,11 +225,6 @@ fn all_theme_palettes_and_shadows_match_native_tokens_json() {
             colors.semantic.red_bg,
             json_str(&json, &["themes", id, "semantic", "redBg"]),
             &format!("{id}.semantic.redBg"),
-        );
-        assert_color_eq(
-            colors.semantic.red_border,
-            json_str(&json, &["themes", id, "semantic", "redBorder"]),
-            &format!("{id}.semantic.redBorder"),
         );
         assert_color_eq(
             colors.semantic.purple,
@@ -315,6 +312,22 @@ fn layout_tokens_match_native_tokens_json() {
         .map(|v| v.as_f64().expect("radius number") as f32)
         .collect();
     assert_eq!(layout.radii.as_array().as_slice(), json_radii.as_slice());
+    assert_eq!(
+        layout.composer_radius,
+        json_f32(&json, &["layout", "composerRadius"])
+    );
+    assert_eq!(
+        layout.menu_radius,
+        json_f32(&json, &["layout", "menuRadius"])
+    );
+    assert_eq!(
+        layout.card_radius,
+        json_f32(&json, &["layout", "cardRadius"])
+    );
+    assert_eq!(
+        layout.pill_radius,
+        json_f32(&json, &["layout", "pillRadius"])
+    );
 
     assert_eq!(
         layout.spacing.base,

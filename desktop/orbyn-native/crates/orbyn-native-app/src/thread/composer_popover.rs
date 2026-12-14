@@ -3,14 +3,124 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, BoxShadow, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, div, hsla, point, px,
+    App, BoxShadow, Entity, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
+    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, deferred, div, hsla, point, px,
+    svg,
 };
-use orbyn_native_ui::{
-    OrbynThemeContext, ProviderKind, ProviderLogo, semantic_tints, to_gpui_hsla,
+use orbyn_native_theme::{RgbaColor, ThemeMode};
+use orbyn_native_ui::{OrbynThemeContext, ProviderKind, semantic_tints, to_gpui_hsla};
+
+use crate::thread::composer::{
+    EffortLevel, ModelOption, SelectEffortHandler, SelectModelHandler, ToggleModelMenuHandler,
 };
 
-use crate::thread::composer::{ModelOption, SelectModelHandler, ToggleModelMenuHandler};
+pub(crate) fn whisper_hairline(mode: ThemeMode) -> Hsla {
+    to_gpui_hsla(match mode {
+        ThemeMode::Light => RgbaColor::from_hex_alpha(0x00_00_00, 0.08),
+        ThemeMode::Dark | ThemeMode::Dim => RgbaColor::from_hex_alpha(0xff_ff_ff, 0.10),
+    })
+}
+
+pub(crate) fn effort_track_fill(mode: ThemeMode) -> Hsla {
+    to_gpui_hsla(match mode {
+        ThemeMode::Light => RgbaColor::from_hex_alpha(0x00_00_00, 0.04),
+        ThemeMode::Dark | ThemeMode::Dim => RgbaColor::from_hex_alpha(0xff_ff_ff, 0.05),
+    })
+}
+
+fn effort_active_fill(mode: ThemeMode) -> Hsla {
+    to_gpui_hsla(match mode {
+        ThemeMode::Light => RgbaColor::from_hex(0xff_ff_ff),
+        ThemeMode::Dark => RgbaColor::from_hex(0x23_23_28),
+        ThemeMode::Dim => RgbaColor::from_hex(0x28_2c_36),
+    })
+}
+
+pub(crate) fn render_effort_selector(
+    selected: EffortLevel,
+    theme: &OrbynThemeContext,
+    on_select: Option<SelectEffortHandler>,
+) -> impl IntoElement {
+    let c = theme.tokens.colors;
+    let t = theme.tokens.typography;
+    let hover_bg = to_gpui_hsla(c.hover);
+    let active_bg = effort_active_fill(theme.mode);
+
+    let mut track = div()
+        .id("composer-effort-select")
+        .p(px(2.0))
+        .rounded_full()
+        .bg(effort_track_fill(theme.mode))
+        .flex()
+        .items_center()
+        .gap(px(2.0));
+
+    for level in EffortLevel::ALL {
+        let active = level == selected;
+        let mut seg = div()
+            .id(SharedString::from(format!(
+                "composer-effort-{}",
+                level.id()
+            )))
+            .h(px(22.0))
+            .px(px(8.0))
+            .rounded_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .whitespace_nowrap()
+            .text_size(px(t.caption))
+            .cursor_pointer()
+            .child(level.label());
+
+        if active {
+            seg = seg
+                .bg(active_bg)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(to_gpui_hsla(c.ink))
+                .shadow(vec![BoxShadow {
+                    color: hsla(
+                        0.0,
+                        0.0,
+                        0.0,
+                        if theme.mode.is_dark() { 0.25 } else { 0.06 },
+                    ),
+                    offset: point(px(0.0), px(1.0)),
+                    blur_radius: px(2.0),
+                    spread_radius: px(0.0),
+                    inset: false,
+                }]);
+        } else {
+            seg = seg
+                .text_color(to_gpui_hsla(c.ink_muted))
+                .hover(move |s| s.bg(hover_bg));
+        }
+
+        if let Some(h) = on_select.as_ref().map(Rc::clone) {
+            seg = seg.on_click(move |_ev, w, cx| {
+                cx.stop_propagation();
+                h(level, w, cx);
+            });
+        }
+
+        track = track.child(seg);
+    }
+
+    track
+}
+
+pub(crate) fn provider_svg_icon(
+    kind: ProviderKind,
+    size_px: f32,
+    mode: ThemeMode,
+) -> impl IntoElement {
+    let color = to_gpui_hsla(RgbaColor::from_hex(kind.accent_hex(mode.is_dark())));
+    svg()
+        .path(format!("providers/{}.svg", kind.id()))
+        .size(px(size_px))
+        .text_color(color)
+        .flex_shrink_0()
+}
 
 /// Filters `catalog` by an optional provider tab (`None` keeps all providers).
 pub fn filter_catalog_by_provider(
@@ -70,34 +180,24 @@ fn provider_tab_pill(
 ) -> impl IntoElement {
     let c = theme.tokens.colors;
     let t = theme.tokens.typography;
-    let r = theme.tokens.radii;
     let tints = semantic_tints(theme.mode);
     let hover_bg = to_gpui_hsla(c.hover);
+    let transparent = to_gpui_hsla(RgbaColor::from_hex_alpha(0x00_00_00, 0.0));
 
     let mut pill = div()
         .id(id.into())
         .h(px(24.0))
-        .px(px(7.0))
-        .rounded(px(r.pill))
-        .border_1()
-        .border_color(if active {
-            tints.accent_border
-        } else {
-            to_gpui_hsla(c.border)
-        })
-        .bg(if active {
-            tints.accent_bg
-        } else {
-            to_gpui_hsla(c.surface)
-        })
+        .px(px(8.0))
+        .rounded_full()
+        .bg(if active { tints.accent_bg } else { transparent })
         .flex()
         .items_center()
-        .gap(px(4.0))
+        .gap(px(5.0))
         .cursor_pointer()
         .hover(move |s| s.bg(hover_bg));
 
     if let Some(kind) = provider {
-        pill = pill.child(ProviderLogo::new(kind).size(12.0));
+        pill = pill.child(provider_svg_icon(kind, 12.0, theme.mode));
     }
 
     pill.child(
@@ -132,9 +232,9 @@ pub(crate) fn render_model_popover(
 ) -> impl IntoElement {
     let c = theme.tokens.colors;
     let t = theme.tokens.typography;
-    let r = theme.tokens.radii;
     let tints = semantic_tints(theme.mode);
     let hover_bg = to_gpui_hsla(c.hover);
+    let hairline = whisper_hairline(theme.mode);
 
     let (active_filter, scroll_handle) = {
         let st = props.filter_state.read(cx);
@@ -145,7 +245,7 @@ pub(crate) fn render_model_popover(
         .w_full()
         .p(px(8.0))
         .border_b_1()
-        .border_color(to_gpui_hsla(c.border))
+        .border_color(hairline)
         .flex()
         .flex_wrap()
         .items_center()
@@ -174,10 +274,10 @@ pub(crate) fn render_model_popover(
     let mut list = div()
         .id("composer-model-popover-list")
         .w_full()
-        .max_h(px(200.0))
+        .max_h(px(204.0))
         .overflow_y_scroll()
         .track_scroll(&scroll_handle)
-        .p(px(4.0))
+        .p(px(6.0))
         .flex()
         .flex_col()
         .gap(px(2.0));
@@ -199,7 +299,7 @@ pub(crate) fn render_model_popover(
             .w_full()
             .px(px(8.0))
             .py(px(6.0))
-            .rounded(px(r.sm))
+            .rounded(px(9.0))
             .flex()
             .items_center()
             .justify_between()
@@ -212,7 +312,7 @@ pub(crate) fn render_model_popover(
                     .items_center()
                     .gap(px(8.0))
                     .min_w_0()
-                    .child(ProviderLogo::new(opt.provider).size(15.0))
+                    .child(provider_svg_icon(opt.provider, 15.0, theme.mode))
                     .child(
                         div()
                             .flex()
@@ -238,17 +338,16 @@ pub(crate) fn render_model_popover(
                                     .child(format!("{} · {}", opt.provider.label(), opt.model_id)),
                             ),
                     ),
-            )
-            .child(
-                div()
-                    .w(px(14.0))
-                    .text_size(px(t.meta))
-                    .text_color(tints.accent)
-                    .child(if is_selected { "✓" } else { "" }),
             );
 
         if is_selected {
-            row = row.bg(to_gpui_hsla(c.active));
+            row = row.bg(to_gpui_hsla(c.active)).child(
+                svg()
+                    .path("icons/check.svg")
+                    .size(px(13.0))
+                    .text_color(tints.accent)
+                    .flex_shrink_0(),
+            );
         }
 
         row = row.on_click(move |_ev, window, cx| {
@@ -264,34 +363,36 @@ pub(crate) fn render_model_popover(
         list = list.child(row);
     }
 
-    div()
+    let popover = div()
         .id("composer-model-popover")
         .occlude()
         .on_click(|_ev, _w, cx| cx.stop_propagation())
         .absolute()
-        .bottom(px(38.0))
+        .bottom(px(36.0))
         .left_0()
         .w(px(360.0))
-        .max_h(px(280.0))
+        .max_h(px(288.0))
         .overflow_y_scroll()
-        .rounded(px(r.md))
+        .rounded(px(14.0))
         .bg(tints.popover_surface)
         .border_1()
-        .border_color(to_gpui_hsla(c.border_strong))
+        .border_color(hairline)
         .shadow(vec![BoxShadow {
             color: hsla(
                 0.0,
                 0.0,
                 0.0,
-                if theme.mode.is_dark() { 0.45 } else { 0.14 },
+                if theme.mode.is_dark() { 0.44 } else { 0.10 },
             ),
-            offset: point(px(0.0), px(-4.0)),
-            blur_radius: px(16.0),
+            offset: point(px(0.0), px(-6.0)),
+            blur_radius: px(20.0),
             spread_radius: px(0.0),
             inset: false,
         }])
         .flex()
         .flex_col()
         .child(tabs)
-        .child(list)
+        .child(list);
+
+    deferred(popover).with_priority(1)
 }

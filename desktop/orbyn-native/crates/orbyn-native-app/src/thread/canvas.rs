@@ -289,9 +289,9 @@ impl RenderOnce for ThreadCanvas {
             .id("thread-canvas-messages")
             .overflow_y_scroll()
             .track_scroll(&scroll_handle)
-            .px(px(16.0))
-            .py(px(12.0))
-            .gap(px(12.0));
+            .px(px(20.0))
+            .py(px(16.0))
+            .gap(px(16.0));
         for msg in self.messages {
             list = list.child(render_message(
                 msg,

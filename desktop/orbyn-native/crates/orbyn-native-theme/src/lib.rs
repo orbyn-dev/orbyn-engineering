@@ -16,4 +16,4 @@ pub use palette::{
     SurfaceColors, TextColors, ThemeColors,
 };
 pub use spring::{MotionTokens, ReduceMotionConfig, SpringConfig, SpringState};
-pub use tokens::{ThemeMode, ThemeTokens, TypographyTokens};
+pub use tokens::{IconContract, ThemeMode, ThemeTokens, TypographyTokens};

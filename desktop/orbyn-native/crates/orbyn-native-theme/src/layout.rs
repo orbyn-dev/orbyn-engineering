@@ -64,7 +64,7 @@ impl Default for SpacingScale {
     }
 }
 
-/// Corner radius scale in logical pixels matching `layout.radii` (`[4, 6, 8, 10, 12, 14, 999]`).
+/// Corner radius scale in logical pixels matching `layout.radii` (`[4, 6, 8, 10, 12, 14, 20, 999]`).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct RadiusScale {
     pub xs: f32,
@@ -73,6 +73,7 @@ pub struct RadiusScale {
     pub md_lg: f32,
     pub lg: f32,
     pub xl: f32,
+    pub xxl: f32,
     pub pill: f32,
 }
 
@@ -85,13 +86,14 @@ impl RadiusScale {
         md_lg: 10.0,
         lg: 12.0,
         xl: 14.0,
+        xxl: 20.0,
         pill: 999.0,
     };
 
-    /// Returns the ordered 7-step radius scale `[4, 6, 8, 10, 12, 14, 999]`.
-    pub const fn as_array(&self) -> [f32; 7] {
+    /// Returns the ordered 8-step radius scale `[4, 6, 8, 10, 12, 14, 20, 999]`.
+    pub const fn as_array(&self) -> [f32; 8] {
         [
-            self.xs, self.sm, self.md, self.md_lg, self.lg, self.xl, self.pill,
+            self.xs, self.sm, self.md, self.md_lg, self.lg, self.xl, self.xxl, self.pill,
         ]
     }
 }
@@ -106,6 +108,10 @@ impl Default for RadiusScale {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct LayoutTokens {
     pub radii: RadiusScale,
+    pub composer_radius: f32,
+    pub menu_radius: f32,
+    pub card_radius: f32,
+    pub pill_radius: f32,
     pub spacing: SpacingScale,
     pub pane_sizes: PaneSizes,
 }
@@ -114,6 +120,10 @@ impl LayoutTokens {
     /// Canonical Orbyn layout tokens synced with `native-tokens.json`.
     pub const DEFAULT: Self = Self {
         radii: RadiusScale::DEFAULT,
+        composer_radius: 20.0,
+        menu_radius: 14.0,
+        card_radius: 14.0,
+        pill_radius: 999.0,
         spacing: SpacingScale::DEFAULT,
         pane_sizes: PaneSizes::DEFAULT,
     };
@@ -133,7 +143,7 @@ mod tests {
     fn radius_scale_array_matches_canonical_steps() {
         assert_eq!(
             RadiusScale::default().as_array(),
-            [4.0, 6.0, 8.0, 10.0, 12.0, 14.0, 999.0]
+            [4.0, 6.0, 8.0, 10.0, 12.0, 14.0, 20.0, 999.0]
         );
     }
 
