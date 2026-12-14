@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { arrangeTimeline } from "./timeline";
 import type { ThreadItem } from "./types";

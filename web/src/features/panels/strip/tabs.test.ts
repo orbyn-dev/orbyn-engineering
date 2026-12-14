@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from "vitest";
 import { RIGHT_TAB_IDS, type RightTab } from "../../../product/state/ui";
 import { CTRL_PITCH, FLUSH_TABS, LAUNCHER_COMMANDS, PRIMARY_TAB_IDS, RIGHT_TABS, SLOT_PITCH, TAB_MIN_PITCH, tabOf, tabSlots, visibleTabs } from "./tabs";

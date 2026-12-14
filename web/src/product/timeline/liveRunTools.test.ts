@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from "vitest";
 import { liveRunTools, type ActiveRun } from "./liveRunTools";
 import { emptyLog } from "./projection";

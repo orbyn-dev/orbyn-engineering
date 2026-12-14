@@ -1,7 +1,7 @@
 // The person key (#441, docs/worker-token-isolation.md): a per-launch secret only the desktop shell holds. The page asks the
 // shell for it through one Tauri command and sends it as `x-orbyn-person` on the routes that need the person, and on no other.
 // It is kept in this module's memory only: never in storage, a URL or a log.
-import { bridge } from "./bridge";
+import { bridge } from "./bridge.ts";
 
 /** The header the service reads. */
 export const PERSON_HEADER = "x-orbyn-person";

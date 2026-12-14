@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { beforeEach, describe, expect, it } from "vitest";
 import type { WireThreadEvent } from "../../../../api/types";
 import { acceptTypedProposal, offerProposal, proposalFromEvents, useProposalSource } from "./proposal";

@@ -1,4 +1,4 @@
-import { request } from "./transport";
+import { request } from "./transport.ts";
 import type { AppUpdateRequest } from "../../generated/AppUpdateRequest";
 import type { BinaryProbe } from "../../generated/BinaryProbe";
 import type { DependencyHealth } from "../../generated/DependencyHealth";

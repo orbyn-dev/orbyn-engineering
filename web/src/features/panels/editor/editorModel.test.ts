@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { toLF, withEol, endingsOf, endingLabel, findMatches, indentOf, languageOf, lineCount, lineStart, piecesOf, positionOf, saveFailureReason } from "./editorModel";
 

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from "vitest";
 import type { EditorSession } from "./editorSessions";
 import { affectedEdits } from "./worktreeEdits";

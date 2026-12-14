@@ -401,13 +401,13 @@ export const useUi = create<UiState>((set, get) => {
 // Navigation cancellation must outlive a closed/unmounted surface. These intents
 // are transient and are never written by savePrefs.
 const cancelPathNavigation = () => useUi.setState({ fileReveal: null, diffReveal: null });
-window.addEventListener("hashchange", cancelPathNavigation);
+if (typeof window !== "undefined") window.addEventListener("hashchange", cancelPathNavigation);
 const unsubscribePathNavigation = useWorkspace.subscribe((state) => {
   const { fileReveal, diffReveal, consumeFileReveal, consumeDiffReveal } = useUi.getState();
   if (fileReveal && state.threads[fileReveal.threadId]?.cwd !== fileReveal.cwd) consumeFileReveal(fileReveal.nonce);
   if (diffReveal && state.threads[diffReveal.threadId]?.cwd !== diffReveal.cwd) consumeDiffReveal(diffReveal.nonce);
 });
 import.meta.hot?.dispose(() => {
-  window.removeEventListener("hashchange", cancelPathNavigation);
+  if (typeof window !== "undefined") window.removeEventListener("hashchange", cancelPathNavigation);
   unsubscribePathNavigation();
 });

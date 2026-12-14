@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { ApiFailure } from "../../api/client";
 import { displayText, runRefusal } from "./refusal";
