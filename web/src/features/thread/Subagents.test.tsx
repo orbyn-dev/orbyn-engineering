@@ -1,12 +1,23 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
 import type { QueuedMessage } from "../../api/types";
+import { useThreadLogs } from "../../product/state/threadLogs";
+import { emptyLog } from "../../product/timeline/projection";
+import type { ToolItem } from "../../product/timeline/types";
+import { forgetOpenState, OpenStateScope } from "../../ui/openState";
 import { QueuedMessages } from "./QueuedMessages";
 import { SubagentChips } from "./SubagentBar";
+import { TimelineThread } from "./timelineThread";
+import { callRuns } from "./toolCalls";
+import { TrailRun } from "./trail/ToolTrail";
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  forgetOpenState();
+  useThreadLogs.setState({ logs: {} });
+});
 
 const queued = (id: string, prompt: string): QueuedMessage => ({
   id,
@@ -94,4 +105,99 @@ it("subagents: shows subagent model/effort on chips and toggles inspectable deta
   await user.click(trigger);
   expect(trigger).toHaveAttribute("aria-expanded", "false");
   expect(screen.queryByRole("region", { name: "Explore details" })).toBeNull();
+});
+
+it("tc-subagent: classifies native harness subagent tool names and shows model, effort, tool count, and nested activity", async () => {
+  const base = Date.parse("2026-11-08T10:00:00.000Z");
+  const at = (ms: number) => new Date(base + ms).toISOString();
+  const subCall = (seq: number, name: string, args: unknown, ms: number, extra: Partial<ToolItem> = {}): ToolItem => ({
+    kind: "tool",
+    key: `tool:${name}:${seq}`,
+    callId: `sub-call-${seq}`,
+    seq,
+    runId: "r",
+    ts: at(0),
+    endedAt: at(ms),
+    name,
+    args: JSON.stringify(args),
+    output: "",
+    result: "ok",
+    done: true,
+    exitCode: null,
+    outcome: "success",
+    ...extra,
+  });
+
+  const explored = subCall(
+    1,
+    "spawn_agent",
+    { agent: "Explore", description: "Audit SSE mux", model: "Haiku 4.5" },
+    41_000,
+    { result: "4 files, 2 need changes" },
+  );
+  const kiro = subCall(2, "invoke_subagent", { agent_name: "Reviewer", task: "Check tests" }, 2_000);
+  const acp = subCall(3, "delegate_task", { name: "Scout" }, 1_000);
+  const copilot = subCall(4, "runSubagent", { name: "Verifier" }, 1_000);
+
+  useThreadLogs.setState({
+    logs: {
+      t1: {
+        ...emptyLog,
+        subagents: [
+          {
+            id: "sub-call-1",
+            parentToolCallId: "sub-call-1",
+            tool: "Grep",
+            status: "completed",
+            agentPath: "Explore",
+            model: "Haiku 4.5",
+            effort: "high",
+            toolCount: 9,
+            recentTools: ["Read", "Grep"],
+            recentText: "Checked stream_mux.rs",
+            transcriptPath: "/tmp/subagents/explore.jsonl",
+          },
+        ],
+      },
+    },
+  });
+
+  render(
+    <TimelineThread value="t1">
+      <OpenStateScope value="t1">
+        <section className="steps tc">
+          {callRuns([explored, kiro, acp, copilot]).map((run) => (
+            <div className="tg" key={run.key}>
+              <TrailRun run={run} live={false} />
+            </div>
+          ))}
+        </section>
+      </OpenStateScope>
+    </TimelineThread>,
+  );
+
+  const rows = [...document.querySelectorAll<HTMLButtonElement>("button.tcr")].filter((row) => !row.closest("[hidden]"));
+  expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual([
+    "Subagent Explore 41s",
+    "Subagent Reviewer 2.0s",
+    "Subagent Scout 1.0s",
+    "Subagent Verifier 1.0s",
+  ]);
+  await act(async () => rows[0]!.click());
+  const block = rows[0]!.closest<HTMLElement>(".tcw")!.querySelector<HTMLElement>(".cb")!;
+  expect(block.querySelector(".cm .cx")).toHaveTextContent("Explore · Haiku 4.5 · high");
+  expect([...block.querySelector(".kvs")!.children].map((cell) => cell.textContent)).toEqual([
+    "Task",
+    "Audit SSE mux",
+    "Result",
+    "4 files, 2 need changes",
+    "Used",
+    "9 tool calls · 41s",
+    "Tools",
+    "Read, Grep",
+    "Activity",
+    "Checked stream_mux.rs",
+    "Transcript",
+    "/tmp/subagents/explore.jsonl",
+  ]);
 });

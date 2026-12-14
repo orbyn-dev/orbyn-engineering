@@ -85,8 +85,7 @@ describe("a clone that fails", () => {
     const user = await clone("https://example.com/team/repo.git");
     const toast = await failure();
     // Structural stand-in for a bounding box: jsdom lays nothing out, so assert the layers differ.
-    // The toast is in the fixed stack (anchored beside or away from the sidebar, see
-    // styles/toastLayer.test.ts); the Engines chip is the sidebar footer's update pill.
+    // The toast is in the fixed `.toasts` stack; the Engines chip is the sidebar footer's update pill.
     const chip = await screen.findByRole("button", { name: /Updates available/ });
     expect(chip).toHaveTextContent("Engines 1");
     expect(chip.closest(".sidebar")).not.toBeNull();

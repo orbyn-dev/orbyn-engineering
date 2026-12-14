@@ -1,8 +1,8 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 /**
- * Two design frames at a 640 px window, measured in a real layout (the jsdom tests in settings/narrowFrames.test.tsx,
- * CommandBlocks.test.tsx read the stylesheet or fake the widths):
+ * Two design frames at a 640 px window, measured in a real layout (unlike jsdom tests that
+ * fake widths):
  *
  * - block-narrow: a command block list narrower than 480 px (the list, not the window) always shows its actions and hides
  *   Collapse (`@container cb (width < 480px)` in commandBlocks.css); a wider list shows them on hover only. The list is drawn
