@@ -25,6 +25,7 @@ pub(crate) fn render_detail(
         return div()
             .id("prs-detail-empty")
             .flex_1()
+            .min_w_0()
             .h_full()
             .px(px(28.0))
             .py(px(24.0))
@@ -185,6 +186,8 @@ pub(crate) fn render_detail(
         .gap(px(16.0))
         .child(
             div()
+                .w_full()
+                .min_w_0()
                 .flex()
                 .items_center()
                 .gap(px(10.0))
@@ -192,12 +195,20 @@ pub(crate) fn render_detail(
                 .child(
                     div()
                         .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
                         .text_size(px(17.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(to_gpui_hsla(c.text.t1))
                         .child(format!("#{} {}", item.number, item.title)),
                 )
-                .child(StatusPill::new(item.status.status_tone()).label(item.status.label())),
+                .child(
+                    div().flex_shrink_0().child(
+                        StatusPill::new(item.status.status_tone()).label(item.status.label()),
+                    ),
+                ),
         )
         .child(
             div()
@@ -256,6 +267,8 @@ pub(crate) fn render_checks_rail(
             let (fg, _, _) = st.colors(theme);
             checks_col = checks_col.child(
                 div()
+                    .w_full()
+                    .min_w_0()
                     .py(px(5.0))
                     .flex()
                     .items_center()
@@ -263,13 +276,25 @@ pub(crate) fn render_checks_rail(
                     .gap(px(8.0))
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .flex()
                             .items_center()
                             .gap(px(7.0))
                             .child(svg_icon(st.icon_name(), 13.0, fg))
-                            .child(text_line(name, 12.0, c.text.t1)),
+                            .child(
+                                text_line(name, 12.0, c.text.t1)
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis(),
+                            ),
                     )
-                    .child(StatusPill::new(st.status_tone()).label(st.label())),
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .child(StatusPill::new(st.status_tone()).label(st.label())),
+                    ),
             );
         }
     }

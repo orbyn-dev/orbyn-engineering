@@ -4,13 +4,13 @@
 use std::sync::Arc;
 
 use gpui::{
-    AppContext, Context, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    Render, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    AppContext, Context, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use orbyn_native_theme::RgbaColor;
 use orbyn_native_ui::{
     OrbynThemeContext, SegmentOption, SegmentedControl, TextInput, TextInputEvent, TextInputState,
-    to_gpui_hsla,
+    semantic_tints, to_gpui_hsla,
 };
 
 use super::prs_issues_detail::{render_checks_rail, render_detail};
@@ -272,6 +272,7 @@ impl PrsIssuesView {
             div()
                 .flex()
                 .items_center()
+                .flex_shrink_0()
                 .gap(px(4.0))
                 .text_size(px(11.0))
                 .child(text_line(format!("+{add}"), 11.0, c.semantic.green))
@@ -302,6 +303,7 @@ impl PrsIssuesView {
                 div()
                     .flex()
                     .items_center()
+                    .min_w_0()
                     .gap(px(7.0))
                     .child(
                         div()
@@ -310,13 +312,14 @@ impl PrsIssuesView {
                             .bg(to_gpui_hsla(st_fg))
                             .flex_shrink_0(),
                     )
-                    .child(text_line(format!("#{}", item.number), 11.5, c.text.t3))
+                    .child(text_line(format!("#{}", item.number), 11.5, c.text.t3).flex_shrink_0())
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .overflow_hidden()
                             .whitespace_nowrap()
+                            .text_ellipsis()
                             .text_size(px(13.0))
                             .font_weight(if is_selected {
                                 FontWeight::MEDIUM
@@ -330,22 +333,29 @@ impl PrsIssuesView {
             .child(
                 div()
                     .pl(px(13.5))
+                    .min_w_0()
                     .flex()
                     .items_center()
                     .justify_between()
                     .gap(px(8.0))
-                    .child(text_line(
-                        format!("{} · {}", item.author, item.updated_ago),
-                        11.5,
-                        c.text.t3,
-                    ))
+                    .child(
+                        text_line(
+                            format!("{} · {}", item.author, item.updated_ago),
+                            11.5,
+                            c.text.t3,
+                        )
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis(),
+                    )
                     .children(diff_el),
             )
     }
 }
 
 impl Render for PrsIssuesView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = OrbynThemeContext::read(cx).clone();
         let c = theme.tokens.colors;
         let search_state = self.ensure_search_input(cx);
@@ -411,15 +421,35 @@ impl Render for PrsIssuesView {
             );
         }
 
+        let search_fh = search_state.read(cx).focus_handle().clone();
+        let search_focused = search_fh.is_focused(window);
         let search_bar = div()
+            .w_full()
+            .min_h(px(30.0))
+            .px(px(9.0))
+            .py(px(5.0))
+            .rounded(px(theme.tokens.radii.md))
+            .bg(to_gpui_hsla(c.elevated))
+            .border_1()
+            .border_color(if search_focused {
+                semantic_tints(theme.mode).accent
+            } else {
+                to_gpui_hsla(c.border)
+            })
             .flex()
             .items_center()
-            .gap(px(8.0))
-            .child(svg_icon("search", 14.0, c.text.t3))
+            .gap(px(6.0))
+            .cursor_text()
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                window.focus(&search_fh, cx);
+            })
+            .child(svg_icon("search", 13.0, c.text.t3))
             .child(
-                div()
-                    .flex_1()
-                    .child(TextInput::new("prs-search-input", &search_state).min_height(30.0)),
+                div().flex_1().min_w_0().child(
+                    TextInput::new("prs-search-input", &search_state)
+                        .borderless(true)
+                        .min_height(18.0),
+                ),
             );
 
         let selected = self.selected_item().cloned();

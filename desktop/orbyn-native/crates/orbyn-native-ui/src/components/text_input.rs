@@ -401,6 +401,7 @@ pub struct TextInput {
     min_height: Option<f32>,
     max_height: Option<f32>,
     disabled: bool,
+    borderless: bool,
 }
 
 impl TextInput {
@@ -411,6 +412,7 @@ impl TextInput {
             min_height: None,
             max_height: None,
             disabled: false,
+            borderless: false,
         }
     }
     pub fn min_height(mut self, height_px: f32) -> Self {
@@ -425,6 +427,22 @@ impl TextInput {
         self.disabled = disabled;
         self
     }
+    /// Removes the inner rounded box, background fill, and border/focus ring so the
+    /// input embeds seamlessly inside a parent pill or floating composer container.
+    pub fn borderless(mut self, borderless: bool) -> Self {
+        self.borderless = borderless;
+        self
+    }
+}
+
+fn resolved_min_height(explicit: Option<f32>, multiline: bool, borderless: bool) -> f32 {
+    explicit.unwrap_or(if multiline {
+        64.0
+    } else if borderless {
+        18.0
+    } else {
+        32.0
+    })
 }
 
 impl RenderOnce for TextInput {
@@ -479,7 +497,7 @@ impl RenderOnce for TextInput {
             }
         }
 
-        let min_h = self.min_height.unwrap_or(if multi { 64.0 } else { 32.0 });
+        let min_h = resolved_min_height(self.min_height, multi, self.borderless);
         let bdr = to_gpui_hsla(c.border_strong);
         let root = div()
             .id(self.id)
@@ -490,12 +508,15 @@ impl RenderOnce for TextInput {
             .when_some(self.max_height, |el, h| {
                 el.max_h(px(h)).when(multi, |e| e.overflow_y_scroll())
             })
-            .px(px(10.0))
-            .py(px(if multi { 8.0 } else { 6.0 }))
-            .rounded(px(theme.tokens.radii.md))
-            .bg(to_gpui_hsla(c.elevated))
-            .border_1()
-            .border_color(if focused { tints.accent } else { bdr })
+            .when(!self.borderless, |el| {
+                el.px(px(10.0))
+                    .py(px(if multi { 8.0 } else { 6.0 }))
+                    .rounded(px(theme.tokens.radii.md))
+                    .bg(to_gpui_hsla(c.elevated))
+                    .border_1()
+                    .border_color(if focused { tints.accent } else { bdr })
+            })
+            .when(self.borderless && multi, |el| el.px(px(2.0)).py(px(2.0)))
             .text_size(px(13.0))
             .text_color(to_gpui_hsla(c.ink))
             .child(content);
@@ -553,5 +574,14 @@ mod tests {
         assert_eq!(m.cursor(), 4);
         m.move_end(false);
         assert_eq!(m.cursor(), 5);
+    }
+
+    #[test]
+    fn borderless_min_height_defaults_for_embedded_containers() {
+        assert_eq!(resolved_min_height(None, false, false), 32.0);
+        assert_eq!(resolved_min_height(None, false, true), 18.0);
+        assert_eq!(resolved_min_height(None, true, false), 64.0);
+        assert_eq!(resolved_min_height(None, true, true), 64.0);
+        assert_eq!(resolved_min_height(Some(44.0), true, true), 44.0);
     }
 }
