@@ -214,20 +214,21 @@ impl TeamCollabStrip {
         tints: SemanticTints,
     ) -> impl IntoElement {
         let (c, typo) = (theme.tokens.colors, theme.tokens.typography);
-        let pill_bg = to_gpui_hsla(if member.active { c.active } else { c.hover });
-        let pill_border = if member.active || self.is_handoff_endpoint(member.id.as_ref()) {
-            tints.accent_border
+        let pill_bg = if member.active {
+            tints.accent_bg
+        } else if self.is_handoff_endpoint(member.id.as_ref()) {
+            to_gpui_hsla(c.active)
         } else {
-            to_gpui_hsla(c.border)
+            to_gpui_hsla(c.hover)
         };
-        let mut pill = pill_shell(26.0, pill_bg, pill_border)
+        let mut pill = pill_shell(24.0, pill_bg)
             .id(SharedString::from(format!("collab-pill-{}", member.id)))
-            .px(px(8.0))
-            .gap(px(5.0))
+            .px(px(6.0))
+            .gap(px(3.5))
             .child(
                 BotFace::new(member.role)
                     .expression(member.expression)
-                    .size_px(16.0)
+                    .size_px(14.0)
                     .elapsed_ms(self.elapsed_ms)
                     .reduce_motion(theme.reduce_motion),
             )
@@ -235,6 +236,7 @@ impl TeamCollabStrip {
                 div()
                     .text_size(px(typo.caption))
                     .text_color(to_gpui_hsla(c.ink))
+                    .whitespace_nowrap()
                     .child(member.display_label()),
             );
 
@@ -244,6 +246,7 @@ impl TeamCollabStrip {
                     .text_size(px(typo.micro))
                     .font_family(typo.mono_font)
                     .text_color(to_gpui_hsla(c.ink_muted))
+                    .whitespace_nowrap()
                     .child(member.kicker.clone()),
             );
         }
@@ -257,13 +260,11 @@ impl TeamCollabStrip {
     }
 }
 
-fn pill_shell(height: f32, bg: gpui::Hsla, border: gpui::Hsla) -> gpui::Div {
+fn pill_shell(height: f32, bg: gpui::Hsla) -> gpui::Div {
     div()
         .h(px(height))
         .rounded(px(999.0))
         .bg(bg)
-        .border_1()
-        .border_color(border)
         .flex()
         .items_center()
         .flex_shrink_0()
@@ -282,6 +283,8 @@ fn render_connector_track(
     accent: gpui::Hsla,
     theme: &OrbynThemeContext,
 ) -> impl IntoElement {
+    const TRACK_W: f32 = 14.0;
+    const LINE_W: f32 = 9.0;
     let muted = to_gpui_hsla(theme.tokens.colors.ink_muted);
     let line_color = if active_progress.is_some_and(|p| p > 0.0) {
         accent
@@ -290,25 +293,32 @@ fn render_connector_track(
     };
     let mut track = div()
         .relative()
-        .w(px(24.0))
+        .w(px(TRACK_W))
         .h(px(12.0))
         .flex()
         .items_center()
         .flex_shrink_0()
-        .child(div().w(px(18.0)).h(px(1.5)).rounded(px(1.0)).bg(line_color))
         .child(
             div()
-                .ml(px(1.0))
-                .text_size(px(8.0))
+                .w(px(LINE_W))
+                .h(px(1.5))
+                .rounded(px(1.0))
+                .bg(line_color),
+        )
+        .child(
+            div()
+                .ml(px(0.5))
+                .text_size(px(7.0))
                 .text_color(line_color)
                 .child("▶"),
         );
 
     if let Some(progress) = active_progress.filter(|&p| p > 0.0) {
+        let dot_left = (connector_dot_x(progress, theme.reduce_motion) / 18.0) * LINE_W;
         track = track.child(
             div()
                 .absolute()
-                .left(px(connector_dot_x(progress, theme.reduce_motion)))
+                .left(px(dot_left))
                 .top(px(3.5))
                 .size(px(5.0))
                 .rounded(px(999.0))
@@ -334,7 +344,7 @@ impl RenderOnce for TeamCollabStrip {
             .flex()
             .flex_1()
             .items_center()
-            .gap(px(6.0))
+            .gap(px(3.0))
             .min_w_0()
             .overflow_hidden();
 
@@ -349,12 +359,13 @@ impl RenderOnce for TeamCollabStrip {
 
         for arc in self.non_adjacent_handoffs() {
             row = row.child(
-                pill_shell(24.0, tints.accent_bg, tints.accent_border)
-                    .px(px(7.0))
-                    .gap(px(4.0))
+                pill_shell(24.0, tints.accent_bg)
+                    .px(px(6.0))
+                    .gap(px(3.5))
                     .text_size(px(typo.micro))
                     .font_family(typo.mono_font)
                     .text_color(tints.accent)
+                    .whitespace_nowrap()
                     .child(self.member_label(arc.from_id.as_ref()))
                     .child(render_connector_track(
                         Some(arc.clamped_progress()),
@@ -368,24 +379,25 @@ impl RenderOnce for TeamCollabStrip {
         let mut container = div()
             .id(self.id.clone())
             .w_full()
-            .px(px(10.0))
-            .py(px(7.0))
+            .px(px(8.0))
+            .py(px(6.0))
             .rounded(px(10.0))
             .bg(to_gpui_hsla(c.surface))
             .border_1()
-            .border_color(to_gpui_hsla(c.border_strong))
+            .border_color(to_gpui_hsla(c.border))
             .flex()
             .items_center()
             .justify_between()
-            .gap(px(8.0))
+            .gap(px(6.0))
             .child(row);
 
         if let Some(badge_text) = self.needs_you_label() {
             container = container.child(
-                pill_shell(24.0, tints.amber_bg, tints.amber_border)
-                    .px(px(8.0))
+                pill_shell(24.0, tints.amber_bg)
+                    .px(px(7.0))
                     .text_size(px(typo.caption))
                     .text_color(tints.amber)
+                    .whitespace_nowrap()
                     .child(badge_text),
             );
         }
