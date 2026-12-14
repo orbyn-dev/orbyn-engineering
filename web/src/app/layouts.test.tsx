@@ -266,12 +266,12 @@ describe("the phone's panel button", () => {
   });
 
   it("keeps the topbar single-row and the hero composer in-flow without position: absolute overlap", () => {
-    const threadCss = readFileSync(join(process.cwd(), "src/styles/thread.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-    const threadPanelsCss = readFileSync(join(process.cwd(), "src/styles/thread-panels.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const threadCss = readFileSync(join(process.cwd(), "src/features/thread/styles/thread-core.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const threadAttachmentsCss = readFileSync(join(process.cwd(), "src/features/thread/styles/thread-attachments.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     const composerCss = readFileSync(join(process.cwd(), "src/styles/composer.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
 
     expect(threadCss).toMatch(/\.thread-main > \.topbar\s*\{[^}]*flex-wrap:\s*nowrap;/s);
-    const mobileBlock = /@media \(max-width: 599px\)\s*\{([\s\S]*?)\n\}/.exec(threadPanelsCss)?.[1] ?? "";
+    const mobileBlock = /@media \(max-width: 599px\)\s*\{([\s\S]*?)\n\}/.exec(threadAttachmentsCss)?.[1] ?? "";
     expect(mobileBlock).toMatch(/\.thread-main > \.topbar\s*\{[^}]*flex-wrap:\s*nowrap;/s);
     expect(mobileBlock).not.toMatch(/flex-wrap:\s*wrap/);
 
@@ -284,7 +284,7 @@ describe("the phone's panel button", () => {
   });
 
   it("ellipsizes the topbar project label and hides it under 420 px so 390 px keeps room for title and branch", () => {
-    const threadCss = readFileSync(join(process.cwd(), "src/styles/thread.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const threadCss = readFileSync(join(process.cwd(), "src/features/thread/styles/thread-core.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     const threadPanelsCss = readFileSync(join(process.cwd(), "src/styles/thread-panels.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
 
     const projectRule = /\.topbar-project\s*\{([^}]*)\}/.exec(threadCss)?.[1] ?? "";
@@ -299,8 +299,13 @@ describe("the phone's panel button", () => {
   });
 
   it("keeps mobile sidebar sheet Close target 44px, sidebar 100% height, and right-end clearance scoped to [data-bar=\"float\"]", () => {
-    const shellCss = readFileSync(join(process.cwd(), "src/styles/shell.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-    const threadCss = readFileSync(join(process.cwd(), "src/styles/thread.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const shellCss = [
+      "src/styles/shell.css",
+      "src/features/workspace/sidebar/styles/sidebar-layout.css",
+      "src/features/workspace/sidebar/styles/sidebar-groups.css",
+      "src/app/shell/styles/shell-chrome.css",
+    ].map((file) => readFileSync(join(process.cwd(), file), "utf8")).join("\n").replace(/\/\*[\s\S]*?\*\//g, "");
+    const threadCss = readFileSync(join(process.cwd(), "src/features/thread/styles/thread-core.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
 
     const sheetHead = /\.sidebar-sheet-head\s*\{([^}]*)\}/.exec(shellCss)?.[1] ?? "";
     expect(sheetHead).toMatch(/min-height:\s*44px;/);
@@ -319,7 +324,10 @@ describe("the phone's panel button", () => {
   it("wraps composer bar/context and ellipsizes repos chip & forked mobile thread topbar cleanly", () => {
     const composerCss = readFileSync(join(process.cwd(), "src/styles/composer.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     const reposCss = readFileSync(join(process.cwd(), "src/features/repos/repos.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-    const threadCss = readFileSync(join(process.cwd(), "src/styles/thread.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const threadCss = [
+      "src/features/thread/styles/thread-core.css",
+      "src/features/thread/styles/thread-attachments.css",
+    ].map((file) => readFileSync(join(process.cwd(), file), "utf8")).join("\n").replace(/\/\*[\s\S]*?\*\//g, "");
 
     const composerBar = /\.composer-bar\s*\{([^}]*)\}/.exec(composerCss)?.[1] ?? "";
     expect(composerBar).toMatch(/min-height:\s*42px;/);
@@ -331,7 +339,7 @@ describe("the phone's panel button", () => {
     expect(reposChip).toMatch(/text-overflow:\s*ellipsis;/);
     expect(reposChip).toMatch(/overflow:\s*hidden;/);
 
-    const threadMobile = /@media \(max-width: 599px\)\s*\{([\s\S]*?)\n\}/.exec(threadCss)?.[1] ?? "";
+    const threadMobile = [...threadCss.matchAll(/@media \(max-width: 599px\)\s*\{([\s\S]*?)\n\}/g)].map((m) => m[1] ?? "").join("\n");
     expect(threadMobile).toMatch(/\.thread-main > \.topbar:has\(\.fam-line,\s*\.fam-chip,\s*\.pr-chip,\s*\.iss-chip,\s*\.repos-chip\)\s*\{[^}]*height:\s*auto;[^}]*flex-wrap:\s*wrap;/s);
     expect(threadMobile).toMatch(/\.thread-main > \.topbar:has\(\.fam-line,\s*\.fam-chip,\s*\.pr-chip,\s*\.iss-chip,\s*\.repos-chip\) \.crumbs\s*\{[^}]*flex-wrap:\s*wrap;/s);
     expect(threadMobile).toMatch(/\.thread-main > \.topbar:has\(\.fam-line,\s*\.fam-chip,\s*\.pr-chip,\s*\.iss-chip,\s*\.repos-chip\) \.crumbs \.page-sub\s*\{[^}]*flex:\s*1\s+0\s+100%;[^}]*flex-wrap:\s*wrap;/s);
@@ -345,11 +353,11 @@ describe("the phone's panel button", () => {
   });
 
   it("gives CommandPalette a backdrop scrim, visible search focus ring, and ellipsized input", () => {
-    const baseCss = readFileSync(join(process.cwd(), "src/styles/base.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const paletteCss = readFileSync(join(process.cwd(), "src/features/workspace/palette/styles/palette.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
 
-    expect(baseCss).toMatch(/\.palette::backdrop\s*\{[^}]*background:\s*var\(--color-backdrop\);/s);
-    expect(baseCss).toMatch(/\.palette-search:has\(input:focus-visible\)\s*\{[^}]*border-color:\s*var\(--color-focus\);/s);
-    expect(baseCss).toMatch(/\.palette-search input\s*\{[^}]*min-width:\s*0;[^}]*text-overflow:\s*ellipsis;/s);
+    expect(paletteCss).toMatch(/\.palette::backdrop\s*\{[^}]*background:\s*var\(--color-backdrop\);/s);
+    expect(paletteCss).toMatch(/\.palette-search:has\(input:focus-visible\)\s*\{[^}]*border-color:\s*var\(--color-focus\);/s);
+    expect(paletteCss).toMatch(/\.palette-search input\s*\{[^}]*min-width:\s*0;[^}]*text-overflow:\s*ellipsis;/s);
   });
 
   it("phone-panel-sheet: tapping it opens the sheet over the thread with the drawer header and no Maximise", async () => {

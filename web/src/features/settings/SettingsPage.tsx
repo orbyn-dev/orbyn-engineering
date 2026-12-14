@@ -35,8 +35,6 @@ import { ScheduledTasksSection } from "./scheduled-tasks/ScheduledTasks";
 import { ThreadsSection } from "./pages/Threads";
 import { ToolsConnectorsSection } from "./tools-connectors/ToolsConnectors";
 import { ConnectionsSection } from "./connections/ConnectionsSection";
-import "./settingsDesign.css";
-import "./settingsTables.css";
 
 export const labels: Record<SettingsSection, string> = {
   general: "General",

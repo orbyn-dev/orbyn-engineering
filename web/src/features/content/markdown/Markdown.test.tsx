@@ -227,7 +227,7 @@ function cssRuleBlock(css: string, selector: string): string {
 describe("Markdown table CSS contract", () => {
   it("prevents narrow table headers from wrapping mid-word while keeping table cells and inline code bounded", () => {
     const richCss = readFileSync(resolve(import.meta.dirname, "../../../styles/rich-content.css"), "utf8");
-    const threadCss = readFileSync(resolve(import.meta.dirname, "../../../styles/thread.css"), "utf8");
+    const threadCss = readFileSync(resolve(import.meta.dirname, "../../thread/styles/thread-markdown.css"), "utf8");
 
     const wrapRule = cssRuleBlock(richCss, ".md-table-wrap");
     expect(wrapRule).toMatch(/\bmin-width:\s*0\b/);

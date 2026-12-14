@@ -1,4 +1,7 @@
 // Front door: the only module other features import from thread.
+import "./styles/thread-core.css";
+import "./styles/thread-markdown.css";
+import "./styles/thread-attachments.css";
 export { EffortTrigger, useTraitsMenu } from "./composer/ComposerTraits";
 export { sizeComposerField } from "./composer/composerConstants";
 export { ModelPickerTrigger } from "./composer/ModelPicker";
