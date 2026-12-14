@@ -10,20 +10,6 @@
   border-radius: var(--radius-lg);
 }
 
-.native-sheet-surface {
-  background: var(--color-background);
-  box-shadow: var(--shadow-sheet);
-  border: 1px solid var(--color-borderStrong);
-  border-radius: var(--radius-14);
-}
-
-.native-card-surface {
-  background: var(--color-background);
-  box-shadow: var(--shadow-card);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-10);
-}
-
 /* DisclosureRow */
 .native-disclosure {
   display: flex;
@@ -156,7 +142,6 @@
 
 .native-status-pill-working {
   background: var(--color-blueSoft);
-  border-color: var(--color-blueBorder);
   color: var(--color-blue);
 }
 
@@ -166,13 +151,11 @@
 
 .native-status-pill-done {
   background: var(--color-greenSoft);
-  border-color: var(--color-greenBorder);
   color: var(--color-green);
 }
 
 .native-status-pill-waiting {
   background: var(--color-warnSoft);
-  border-color: var(--color-warnBorder);
   color: var(--color-warnText);
 }
 
@@ -182,22 +165,11 @@
 
 .native-status-pill-failed {
   background: var(--color-dangerSoft);
-  border-color: var(--color-dangerBorder);
   color: var(--color-danger);
 }
 
 .native-status-pill-failed .native-status-pill-dot {
   background: var(--color-redSolid);
-}
-
-.native-status-pill-purple {
-  background: var(--color-purpleSoft);
-  border-color: color-mix(in srgb, var(--color-purple) 30%, transparent);
-  color: var(--color-purple);
-}
-
-.native-status-pill-purple .native-status-pill-dot {
-  background: var(--color-purple);
 }
 
 .native-status-pill-preview,
@@ -365,12 +337,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .native-disclosure-chevron {
-    transition: none;
-  }
+  .native-disclosure-chevron,
   .native-usage-meter-fill,
   .native-pane-splitter-line,
   .native-pane-splitter-pill {
-    transition: opacity var(--m-reduce), background-color var(--m-reduce);
+    transition: none;
   }
 }
