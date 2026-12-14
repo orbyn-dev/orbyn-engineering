@@ -3,6 +3,7 @@ import type { Project, Thread } from "../../../api/types";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import { isWide, useLayoutWidth } from "../../../lib/useLayout";
 import { runStateLabels } from "../../../product/runs/stateLabels";
+import { navigate } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { NarrowBack } from "../../../product/ui/states";
@@ -47,7 +48,6 @@ export function TopBar({
   onSelectBot?: (botId: string | null) => void;
 }) {
   const layout = useLayoutWidth();
-  const openPanelTab = useUi((state) => state.openPanelTab);
   const togglePanel = useUi((state) => state.togglePanel);
   const projectBranch = useWorkspace(
     (state) => state.managed.data?.targets.find((t) => t.project_id === thread.project_id)?.branch ?? null,
@@ -109,7 +109,7 @@ export function TopBar({
           thread={thread}
           onToggleDetails={onToggleDetails}
           onToggleTerminal={() => togglePanel("terminal")}
-          onOpenMemory={() => openPanelTab("memory")}
+          onOpenMemory={() => navigate({ name: "memory" })}
         />
       </div>
     </header>

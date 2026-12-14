@@ -17,8 +17,6 @@ import { Empty, ErrorState, Loading } from "../../product/ui/states";
 import { LinkButton } from "../../ui/controls";
 import { useEscapeClose } from "../../ui/useEscapeClose";
 import { CrewSummaryCard } from "../crew";
-import { FamilyPanel } from "../family";
-import { ProjectMemoryPanel } from "../memory";
 import { openAttentionTerminal, PanelHost, TaskGateBar, TerminalAttention, TerminalBar } from "../panels";
 import { ArchivedBanner, CompactingStep } from "./ThreadStates";
 import { Transcript } from "./Transcript";
@@ -30,7 +28,6 @@ import { CrewGoalLink, ThreadDelegationCard } from "./crew/ThreadDelegationCard"
 import { isDelegatedBotLive } from "./crew/botMapping";
 import { useThreadBotPanelTabs } from "./crew/useThreadBotPanelTabs";
 import { useThreadCrewChannel } from "./crew/useThreadCrewChannel";
-import { DetailsPanel } from "./details/DetailsPanel";
 import { EarlierMessages } from "./earlier/EarlierMessages";
 import { FavoriteEditorShortcut } from "./header/OpenInEditor";
 import { ProjectActionShortcuts } from "./header/ProjectActionShortcuts";
@@ -39,11 +36,9 @@ import { QuestionCard } from "./prompts/QuestionCard";
 import { SubagentBar } from "./prompts/SubagentBar";
 import { LedgerPin } from "./session/LedgerPin";
 import { useVisit } from "./useVisit";
-import { SideChatPanel } from "./view/SideChatPanel";
 import { ThreadFind } from "./view/ThreadFind";
 import { GoalLine, RunStatusLine } from "./view/ThreadStatusLines";
 import { TopBar } from "./view/ThreadTopBar";
-import { openSideChat } from "./view/sideChat";
 import { useProactivePanels } from "./view/useProactivePanels";
 
 export { TopBar } from "./view/ThreadTopBar";
@@ -229,9 +224,9 @@ export function ThreadView({ id }: { id: string }) {
           key={JSON.stringify([thread.project_id, thread.id])}
           thread={thread}
           project={project}
-          detailsShown={panelOpen && panelTab === "details"}
+          detailsShown={panelOpen && panelTab === "activity"}
           panelShown={panelOpen && !phone}
-          onToggleDetails={() => togglePanel("details")}
+          onToggleDetails={() => togglePanel("activity")}
           onTogglePanel={() => setPanelOpen(!panelOpen)}
           bots={crewChannel.bots} handoff={crewChannel.handoff}
           selectedBotId={botPanelTabs.activeBotId}
@@ -320,12 +315,6 @@ export function ThreadView({ id }: { id: string }) {
           closing={!panelOpen}
           moves={panelMoves}
           maximized={maximized}
-          content={{
-            side: <SideChatPanel parent={thread} />,
-            linked: <FamilyPanel thread={thread} onStart={() => void openSideChat(thread, null)} />,
-            details: <DetailsPanel thread={thread} project={project} />,
-            memory: <ProjectMemoryPanel projectId={thread.project_id} projectName={project?.name ?? null} />,
-          }}
           botTabMeta={botPanelTabs.botTabMeta}
           renderBotTab={botPanelTabs.renderBotTab}
           onToggleMaximize={() => setMaximized(!maximized)}

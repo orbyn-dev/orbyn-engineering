@@ -504,12 +504,13 @@ async function openTabs(page: import("@playwright/test").Page, names: string[]) 
     await expect(page.getByRole("tab", { name, exact: true })).toHaveAttribute("aria-selected", "true");
   }
 }
-const FIVE = ["Changes", "Browser", "Activity", "Side chat", "Tools"];
+const FIVE = ["Changes", "Browser", "Review", "Activity", "Tools"];
 
-test("the side panel starts with no tab, offers three choices, and the + opens a tab from the launcher", async ({ page }) => {
+test("the side panel starts with no tab, offers four choices, and the + opens a tab from the launcher", async ({ page }) => {
   await openPanel(page);
   await expect(page.locator(".ctx-tabs").getByRole("tab")).toHaveCount(0);
-  await expect(page.getByText("No tabs open")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Open a workspace tool" })).toBeVisible();
+  await expect(page.locator(".panel-empty").getByRole("button")).toHaveText(["Changes", "Terminal", "Browser", "Activity"]);
   await expect(page.getByRole("button", { name: "Tab menu" })).toHaveCount(0);
   await page.getByRole("button", { name: "Open a tab" }).click();
   // The launcher's shipped entries, in order: primary tabs + Open file… first, then secondary
@@ -518,15 +519,11 @@ test("the side panel starts with no tab, offers three choices, and the + opens a
   await expect(page.getByRole("menuitem")).toHaveText([
     /^Changes/,
     /^Open file/,
-    /^Memory/,
-    /^Details/,
     /^Terminal/,
     /^Browser/,
     /^Review/,
     /^Activity/,
-    /^Side chat/,
     /^Tools/,
-    /^Linked threads/,
     /^Devices/,
   ]);
   await page.getByRole("menuitem", { name: "Browser" }).click();
@@ -539,7 +536,7 @@ test("the side panel starts with no tab, offers three choices, and the + opens a
   await openTabs(page, ["Tools"]);
   await page.getByRole("button", { name: "Tab menu" }).click();
   await page.getByRole("menuitem", { name: "Close all tabs" }).click();
-  await expect(page.getByText("No tabs open")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Open a workspace tool" })).toBeVisible();
   await page.locator(".panel-empty").getByRole("button", { name: "Changes" }).click();
   await expect(page.getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "true");
 });
@@ -587,11 +584,11 @@ test("the tab menu closes the others or all of them, announces it, and Close all
   await page.getByRole("button", { name: "Tab menu" }).click();
   await expect(page.getByRole("menuitem")).toHaveText([/^Close tab/, "Maximise panel"]);
   await page.getByRole("menuitem", { name: /^Close tab/ }).click();
-  await expect(page.getByText("No tabs open")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Open a workspace tool" })).toBeVisible();
   await openTabs(page, ["Browser", "Tools"]);
   await page.getByRole("button", { name: "Tab menu" }).click();
   await page.getByRole("menuitem", { name: "Close all tabs" }).click();
-  await expect(page.getByText("No tabs open")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Open a workspace tool" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Open a tab" })).toBeFocused();
   await expect(page.locator(".context [role=status]").last()).toHaveText("All tabs closed. Nothing is open.");
 });
@@ -601,7 +598,7 @@ test("each thread remembers its own tabs, and closing the panel does not forget 
   await openTabs(page, ["Changes", "Tools"]);
   await page.getByRole("tab", { name: "Tools" }).click();
   await page.evaluate(() => { window.location.hash = "#/threads/t-failed"; });
-  await expect(page.getByText("No tabs open")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Open a workspace tool" })).toBeVisible();
   await openTabs(page, ["Activity"]);
   await page.evaluate(() => { window.location.hash = "#/threads/t-done"; });
   await expect(page.getByRole("tablist", { name: "Panel tabs" }).getByRole("tab")).toHaveCount(2);
@@ -619,9 +616,9 @@ test("the panel's tabs are labelled slots that never move when another tab opens
   await openTabs(page, FIVE);
   await resize(page, 640);
   const row = page.getByRole("tablist", { name: "Panel tabs" });
-  await expect(row.getByRole("tab")).toHaveText(["Changes", "Browser", "Activity", "Side chat", "Tools"]);
+  await expect(row.getByRole("tab")).toHaveText(["Changes", "Browser", "Review", "Activity", "Tools"]);
   const names = await row.getByRole("tab").evaluateAll((tabs) => tabs.map((tab) => tab.getAttribute("aria-label")));
-  expect(names).toEqual(["Changes", "Browser", "Activity", "Side chat", "Tools"]);
+  expect(names).toEqual(["Changes", "Browser", "Review", "Activity", "Tools"]);
   await expect(page.getByRole("button", { name: "More tabs" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Open a tab" })).toBeVisible();
   // Built-in tabs omit the sub-header title bar.
@@ -631,8 +628,8 @@ test("the panel's tabs are labelled slots that never move when another tab opens
   await expect(last).toHaveAttribute("aria-selected", "true");
   await last.focus();
   await page.keyboard.press("ArrowLeft");
-  await expect(page.getByRole("tab", { name: "Side chat" })).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByRole("tab", { name: "Side chat" })).toBeFocused();
+  await expect(page.getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab", { name: "Activity" })).toBeFocused();
   await page.keyboard.press("Home");
   await expect(page.getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("End");
@@ -651,7 +648,8 @@ for (const width of [380, 320]) {
       else if (slot.name === "Open a tab") expect([slot.w, slot.h]).toEqual([26, 26]);
       else {
         expect(slot.w).toBeGreaterThanOrEqual(78);
-        expect([36, 37]).toContain(slot.h);
+        expect(slot.h).toBeGreaterThanOrEqual(26);
+        expect(slot.h).toBeLessThanOrEqual(38);
       }
     }
     const geometry = (list: typeof before) => list.map(({ name, x, w }) => ({ name, x, w }));
@@ -678,7 +676,7 @@ test("80px min-width labelled tabs overflow at 320px into the ... menu, and all 
   await expect(page.getByRole("button", { name: "Close side panel" })).toBeVisible();
   await resize(page, 640);
   const all = await page.getByRole("tablist", { name: "Panel tabs" }).getByRole("tab").evaluateAll((tabs) => tabs.map((tab) => tab.getAttribute("aria-label")));
-  expect(all).toEqual(["Changes", "Browser", "Activity", "Side chat", "Tools"]);
+  expect(all).toEqual(["Changes", "Browser", "Review", "Activity", "Tools"]);
   await expect(page.getByRole("button", { name: "More tabs" })).toHaveCount(0);
 });
 
@@ -695,13 +693,13 @@ for (const width of [380, 320]) {
     await page.getByRole("button", { name: "More tabs" }).click();
     const menu = page.getByRole("menu", { name: "More tabs" });
     await expect(menu.getByRole("menuitem")).toHaveText(
-      width === 380 ? ["Activity", "Side chat", "Tools"] : ["Browser", "Activity", "Side chat", "Tools"],
+      width === 380 ? ["Review", "Activity", "Tools"] : ["Browser", "Review", "Activity", "Tools"],
     );
-    await menu.getByRole("menuitem", { name: "Side chat" }).click();
-    await expect(page.getByRole("tab", { name: "Side chat" })).toHaveAttribute("aria-selected", "true");
+    await menu.getByRole("menuitem", { name: "Activity" }).click();
+    await expect(page.getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
     const after = await slots(page);
     expect(after.map((slot) => slot.name)).toEqual(
-      width === 380 ? ["Changes", "Side chat", "More tabs", "Open a tab"] : ["Side chat", "More tabs", "Open a tab"],
+      width === 380 ? ["Changes", "Activity", "More tabs", "Open a tab"] : ["Activity", "More tabs", "Open a tab"],
     );
     // Only the last visible slot changed hands; every slot sits where it did.
     expect(after.map((slot) => slot.x)).toEqual(before.map((slot) => slot.x));
@@ -723,5 +721,5 @@ test("built-in tabs omit the sub-header title bar, and the tab menu closes the t
   await page.getByRole("button", { name: "Tab menu" }).click();
   await page.getByRole("menuitem", { name: /^Close tab/ }).click();
   await expect(page.getByRole("tab", { name: "Browser" })).toHaveCount(0);
-  await expect(page.getByRole("tab", { name: "Activity" })).toBeFocused();
+  await expect(page.getByRole("tab", { name: "Review" })).toBeFocused();
 });

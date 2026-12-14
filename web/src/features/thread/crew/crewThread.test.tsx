@@ -679,7 +679,7 @@ describe("Chief-of-Staff thread Crew components", () => {
 
   it("BotResultRow renders Done (with collapsible long summary), Failed, Stopped, and opens the bot PanelHost tab", async () => {
     const user = userEvent.setup();
-    useUi.setState({ panelOpen: false, panelTab: "details" });
+    useUi.setState({ panelOpen: false, panelTab: "activity" });
 
     const longSummary =
       "First paragraph summary of findings.\n\nSecond paragraph with full details and verification logs across files.";

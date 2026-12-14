@@ -11,7 +11,6 @@ import { useWorkspace } from "../../../product/state/workspace";
 import * as semApi from "../../../api/sem";
 import * as editorModule from "../files/openInEditor";
 import { installMockFetch } from "../../../test-support";
-import { PanelHost } from "../PanelHost";
 import { GatePanel } from "./GatePanel";
 import { TaskGateBar } from "./TaskGateBar";
 import { notifyGateChanged, setGateApi } from "./gateClient";
@@ -94,8 +93,8 @@ beforeEach(() => {
   useUi.setState({
     panelOpen: false,
     panelTab: null,
-    panelTabOrder: ["diff", "browser", "activity", "side", "crew", "tools", "linked", "review", "devices", "library", "gate"],
-    panelTabsClosed: ["tools", "linked", "review", "devices", "library", "gate"],
+    panelTabOrder: ["diff", "terminal", "browser", "review", "activity", "tools", "crew", "devices"],
+    panelTabsClosed: ["terminal", "review", "tools", "crew", "devices"],
   });
   window.location.hash = "";
 });
@@ -233,15 +232,14 @@ describe("GatePanel and TaskGateBar (Pass 508: t-gate & x-gate-*)", () => {
     await user.click(within(panel).getByRole("button", { name: "Commit anyway" }));
     expect(commitAnyway).toHaveBeenCalledWith(thread.id);
 
-    // TaskGateBar toggles the selected check log inline (t-gate-log) and opens the Gate panel.
+    // TaskGateBar toggles the selected check log inline (t-gate-log) and navigates to #/gate.
     const bar = screen.getByRole("region", { name: "Task gate" });
     expect(bar).toHaveAttribute("data-state", "selected");
     expect(bar).toHaveTextContent("exit code 1");
     await user.click(within(bar).getByRole("button", { name: "View log" }));
     expect(within(bar).getByLabelText("Selected check log")).toHaveTextContent("FAIL auth/redirect.test.ts");
     await user.click(within(bar).getByRole("button", { name: "Open gate" }));
-    expect(useUi.getState().panelOpen).toBe(true);
-    expect(useUi.getState().panelTab).toBe("gate");
+    expect(window.location.hash).toBe("#/gate");
   });
 
   it("x-gate-error: shows plain exit code, manual Retry with no automatic retry, Open Providers, and Commit anyway", async () => {
@@ -365,37 +363,6 @@ describe("GatePanel and TaskGateBar (Pass 508: t-gate & x-gate-*)", () => {
     await waitFor(() => expect(screen.queryByRole("region", { name: "Task gate" })).toBeNull());
     expect(screen.getByText("No review gate running")).toBeVisible();
     expect(screen.queryByText("Retry rejected.")).toBeNull();
-  });
-
-  it("PanelHost hides Review gate when no gate exists and opens GatePanel when gateApi returns one", async () => {
-    useUi.setState({ panelOpen: true, panelTab: null });
-    const view = render(
-      <PanelHost
-        thread={thread}
-        mode="docked"
-        closing={false}
-        moves={false}
-        content={{}}
-        maximized={false}
-        onToggleMaximize={() => {}}
-        onReturn={() => {}}
-      />,
-    );
-    await act(async () => {
-      await Promise.resolve();
-    });
-    expect(screen.queryByRole("tab", { name: "Review gate" })).toBeNull();
-
-    setGateApi({ read: async () => runningGate });
-    act(() => notifyGateChanged());
-    const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Open a tab" }));
-    const gateItem = await screen.findByRole("menuitem", { name: "Review gate" });
-    await user.click(gateItem);
-
-    await waitFor(() => expect(screen.getByRole("tab", { name: "Review gate" })).toHaveAttribute("aria-selected", "true"));
-    expect(await screen.findByRole("region", { name: "Review gate" })).toHaveTextContent("Reviewing 2 files");
-    view.unmount();
   });
 
   it("opens #/gate from GatePanel and TaskGateBar history actions", async () => {
