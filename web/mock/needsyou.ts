@@ -480,6 +480,7 @@ const liveLowDiskRows = (): NeedsYouItem[] => [
 
 /** The scenarios in which nothing waits in any of this mock's reads. */
 const emptyScenario = (scenario: string): boolean =>
+  scenario.startsWith("crew-step-watch-") ||
   scenario === "crew-empty" || scenario === "crew-inbox-question" || scenario === "crew-inbox-crew-ask" || scenario === "crew-low-disk-live" || scenario.startsWith("crew-background-watch") || scenario.startsWith("crew-could-not-stop") || scenario.startsWith("crew-worker-stopped-twice") || scenario.startsWith("crew-manual-check") || scenario === "crew-merge-gate-waiting" || scenario === "crew-merge-waiting" || scenario === "crew-merge-waiting-broken";
 
 /** The Needs you mock of one API instance: the tellings it has already answered live no longer than the instance. */

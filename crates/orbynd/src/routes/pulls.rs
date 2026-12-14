@@ -19,7 +19,7 @@ use orbyn_core::source_control::forge::PullFilter;
 use crate::http::{ApiJson, ApiResult, AppState, LOCAL_USER};
 use axum::Router;
 use axum::routing::{get, patch, post};
-use orbyn_contracts::LinkPull;
+use orbyn_contracts::{LinkPull, ReviewStepWatch, StartStepWatch};
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -42,6 +42,17 @@ pub fn routes() -> Router<AppState> {
         .route("/api/projects/{id}/branches/action", post(branch_action))
         .route("/api/projects/{id}/pulls/close", post(close_many))
         .route("/api/threads/{id}/watches", get(watches))
+        .route("/api/threads/{id}/step-watches", get(step_watches))
+        .route("/api/projects/{id}/step-watches", get(project_step_watches))
+        .route("/api/step-watches/needs-you", get(step_needs_you))
+        .route(
+            "/api/threads/{id}/pulls/{number}/step-watch",
+            post(start_step_watch).delete(stop_step_watch),
+        )
+        .route(
+            "/api/threads/{id}/pulls/{number}/step-watch/review",
+            post(review_step_watch),
+        )
         .route("/api/watches/check", post(check_watches))
         .route(
             "/api/threads/{id}/pulls/{number}/watch",
@@ -875,4 +886,70 @@ async fn merge_pull(
     )
     .await?;
     Ok(StatusCode::ACCEPTED)
+}
+
+async fn step_watches(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(query): Query<RepoQuery>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(
+        orbyn_core::in_repo(query.repo_id, async { state.core.thread_step_watches(&id) }).await?,
+    ))
+}
+
+async fn project_step_watches(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.project_step_watches(&id)?))
+}
+
+async fn step_needs_you(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.step_needs_you()?))
+}
+
+async fn start_step_watch(
+    State(state): State<AppState>,
+    Path((id, number)): Path<(String, u32)>,
+    Query(query): Query<RepoQuery>,
+    ApiJson(body): ApiJson<StartStepWatch>,
+) -> ApiResult<impl IntoResponse> {
+    Ok((
+        StatusCode::CREATED,
+        Json(
+            orbyn_core::in_repo(
+                query.repo_id,
+                state.core.start_step_watch(&id, number, body),
+            )
+            .await?,
+        ),
+    ))
+}
+
+async fn stop_step_watch(
+    State(state): State<AppState>,
+    Path((id, number)): Path<(String, u32)>,
+    Query(query): Query<RepoQuery>,
+) -> ApiResult<StatusCode> {
+    orbyn_core::in_repo(query.repo_id, async {
+        state.core.stop_step_watch(&id, number)
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn review_step_watch(
+    State(state): State<AppState>,
+    Path((id, number)): Path<(String, u32)>,
+    Query(query): Query<RepoQuery>,
+    ApiJson(body): ApiJson<ReviewStepWatch>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(
+        orbyn_core::in_repo(
+            query.repo_id,
+            state.core.review_step_watch(&id, number, body),
+        )
+        .await?,
+    ))
 }

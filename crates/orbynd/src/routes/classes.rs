@@ -344,6 +344,10 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/projects/{id}/repo-threads"),
     ("POST", "/api/threads/{id}/repos"),
     ("DELETE", "/api/threads/{id}/repos/{repo_id}"),
+    // Background monitoring and any request to review its evidence are explicit choices.
+    ("POST", "/api/threads/{id}/pulls/{number}/step-watch"),
+    ("DELETE", "/api/threads/{id}/pulls/{number}/step-watch"),
+    ("POST", "/api/threads/{id}/pulls/{number}/step-watch/review"),
     // An attached plan supplies context for future turns.
     ("POST", "/api/threads/{id}/session-plan"),
     ("POST", "/api/threads/{id}/session-plan/continue"),
@@ -1729,6 +1733,21 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/code-runs/{id}/cancel",
         "the person stops a live Code Mode run and denies the approval it waits on; no engine or worker stops another's work (docs/code-mode.md)",
+    ),
+    (
+        "POST",
+        "/api/threads/{id}/pulls/{number}/step-watch",
+        "the person selects a repository, pull request and optional plan step to monitor",
+    ),
+    (
+        "DELETE",
+        "/api/threads/{id}/pulls/{number}/step-watch",
+        "the person stops their monitoring",
+    ),
+    (
+        "POST",
+        "/api/threads/{id}/pulls/{number}/step-watch/review",
+        "the person asks to review a fresh failure before a Crew handoff",
     ),
     (
         "POST",

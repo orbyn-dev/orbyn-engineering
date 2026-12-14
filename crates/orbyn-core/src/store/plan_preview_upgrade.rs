@@ -1,13 +1,13 @@
-//! The Solo preview began at 119, 120, 121 or 122 as the shipped prefix grew.
+//! The Solo preview began at 119, 120, 121, 122 or 123 as the shipped prefix grew.
 //! Goals, Futures, thread parent attribution and Crew decisions own 119–122.
-//! Move only recognized plan markers, preserving their original application
-//! times. The caller installs missing versions in this same IMMEDIATE
+//! Move only recognized plan and watch markers, preserving their original
+//! application times. The caller installs missing versions in this same IMMEDIATE
 //! transaction.
 use rusqlite::{Transaction, params};
 
 use super::{CoreError, Result};
 
-pub(super) const WINDOW: std::ops::RangeInclusive<i64> = 119..=125;
+pub(super) const WINDOW: std::ops::RangeInclusive<i64> = 119..=126;
 
 fn inconsistent() -> CoreError {
     CoreError::Internal("Unrecognized session plan migration history.".into())
@@ -141,7 +141,20 @@ pub(super) fn align(tx: &Transaction<'_>) -> Result<()> {
         include_str!("session_plan_continuations.sql"),
         &["session_plan_continuations"],
     )?;
-    // Only an ordered shipped prefix followed by an ordered plan prefix existed.
+    let watches = installed(
+        tx,
+        include_str!("step_watches.sql"),
+        &[
+            "step_watches",
+            "step_watch_owner",
+            "step_watch_project",
+            "step_watch_pending",
+        ],
+    )?;
+    // A prefix of [goals, futures, parent_run, decisions] followed by a prefix of
+    // [plans, steps, links]. Watch came last: after steps at 121 (shipped 0),
+    // after links at 123 (shipped 1), 124 (shipped 2), 125 (shipped 3), or 126
+    // with all four shipped migrations.
     let shipped =
         i64::from(goals) + i64::from(futures) + i64::from(parent_run) + i64::from(decisions);
     let preview = i64::from(plans) + i64::from(steps) + i64::from(links);
@@ -150,15 +163,23 @@ pub(super) fn align(tx: &Transaction<'_>) -> Result<()> {
         || (decisions && !parent_run)
         || (steps && !plans)
         || (links && !steps)
-        || shipped + preview != recorded
+        || (watches && !matches!((shipped, preview), (0, 2) | (1..=4, 3)))
+        || shipped + preview + i64::from(watches) != recorded
     {
         return Err(inconsistent());
     }
     if shipped < 4 {
         for version in (119 + shipped..=latest).rev() {
+            // Move the watch marker first. The oldest Watch preview skipped
+            // continuations, so its marker shifts one more place than its plans.
+            let target = if watches && version == latest {
+                126
+            } else {
+                version + 4 - shipped
+            };
             let changed = tx.execute(
                 "UPDATE schema_migrations SET version = ?2 WHERE version = ?1",
-                params![version, version + 4 - shipped],
+                params![version, target],
             )?;
             if changed != 1 {
                 return Err(inconsistent());

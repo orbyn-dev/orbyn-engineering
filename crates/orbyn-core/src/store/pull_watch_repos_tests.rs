@@ -214,3 +214,36 @@ fn two_repositories_watch_their_own_number_and_unlinking_drops_one() {
         [project.as_str()]
     );
 }
+
+#[test]
+fn a_refresh_finishing_after_unlink_cannot_restore_the_link_or_report_a_merge() {
+    let dir = TempDir::new();
+    let store = Store::open(&dir.path().join("db"), "epoch").unwrap();
+    let (project, thread) = project_and_thread(&store);
+    for (repo, other) in [(project.as_str(), "repo-b"), ("repo-b", project.as_str())] {
+        for id in [repo, other] {
+            store.link_pull(&thread, id, &pull(12, id)).unwrap();
+            store.watch_pull(&thread, id, 12).unwrap();
+        }
+        // The forge started with an open pull. Unlink commits before its answer arrives.
+        let mut late = store.linked_pulls(&thread, repo).unwrap().remove(0);
+        store.unlink_pull(&thread, repo, 12).unwrap();
+        late.state = "merged".into();
+        assert!(!store.refresh_linked_pull(&thread, repo, &late).unwrap());
+        assert!(store.linked_pulls(&thread, repo).unwrap().is_empty());
+        let watches = store.pull_watches(Some(&thread)).unwrap();
+        assert_eq!(watches.len(), 1);
+        assert_eq!(watches[0].repo_id, other);
+        assert_eq!(store.linked_pulls(&thread, other).unwrap()[0].state, "open");
+
+        // An intentional relink still works, and a valid merge wins over a late open result.
+        let open = pull(12, "Relinked");
+        store.link_pull(&thread, repo, &open).unwrap();
+        assert!(store.refresh_linked_pull(&thread, repo, &late).unwrap());
+        assert!(!store.refresh_linked_pull(&thread, repo, &open).unwrap());
+        assert_eq!(
+            store.linked_pulls(&thread, repo).unwrap()[0].state,
+            "merged"
+        );
+    }
+}

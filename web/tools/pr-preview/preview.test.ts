@@ -70,12 +70,30 @@ describe("which frames are drawn", () => {
 
 describe("the catalog", () => {
   it("only names routes the app has, and steps the shooter can run", () => {
-    const verbs = ["click", "hover", "fill", "press", "route", "offline", "wait", "contextmenu", "file", "drag", "drop", "resizePanel", "readHistory", "moveFocus"];
+    const verbs = ["click", "hover", "fill", "select", "press", "route", "offline", "wait", "contextmenu", "file", "drag", "drop", "resizePanel", "readHistory", "moveFocus"];
     for (const [id, frame] of Object.entries(catalog)) {
       expect(frame.route, id).toMatch(/^#\/(pulls|threads|settings|new)?/);
       for (const step of frame.steps ?? []) expect(verbs, id).toContain(step.do);
     }
     expect(Object.keys(catalog).length).toBeGreaterThan(20);
+  });
+
+  it("opens the step watch through real controls and stops at the handoff preview", () => {
+    const watches = Object.entries(catalog).filter(([id]) => id.startsWith("crew-step-watch-"));
+    expect(watches).toHaveLength(23);
+    for (const [id, frame] of watches) expect(frame.scenario).toEqual(id);
+    expect(catalog["crew-step-watch-setup"]?.steps).toMatchObject([
+      { do: "click", name: "Pull requests" }, { do: "click", name: "Watch this step" },
+      { do: "select", label: "Plan step", value: "verify" },
+    ]);
+    for (const state of ["handoff", "blocked", "assigned"]) {
+      expect(catalog[`crew-step-watch-${state}`]).toMatchObject({ route: "#/crew/inbox", steps: [
+        { do: "click", role: "button", name: "Review fix with Crew", exact: true },
+      ] });
+    }
+    expect(catalog["crew-step-watch-narrow"]).toMatchObject({ route: "#/crew/inbox", width: 320 });
+    expect(catalog["crew-step-watch-revoked"]).toMatchObject({ route: "#/crew/activity?project=p-app", steps: [] });
+    expect(catalog["crew-step-watch-activity"]?.route).toEqual("#/crew/activity?project=p-app");
   });
 
   it("opens invoice previews using the app’s real controls", () => {

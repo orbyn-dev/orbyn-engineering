@@ -124,6 +124,11 @@ impl Store {
 
     pub(crate) fn repo_delete(&self, repo_id: &str) -> Result<()> {
         self.commit(|tx, _| {
+            // Monitoring needs current project membership even where an existing worktree survives.
+            tx.execute(
+                "DELETE FROM step_watches WHERE repo_id = ?1 AND repo_id <> project_id",
+                [repo_id],
+            )?;
             tx.execute("DELETE FROM project_repos WHERE id = ?1", [repo_id])?;
             Ok(())
         })

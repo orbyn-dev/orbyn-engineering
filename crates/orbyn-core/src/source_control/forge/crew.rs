@@ -311,6 +311,46 @@ pub async fn crew_base(context: &CrewRepository, cwd: &Path, target: &str) -> Re
     }
 }
 
+/// Read the target repository's pull identity without a branch lookup or any discussion text.
+/// Observation may follow a fork, but a fork must never select the API host or target.
+pub(crate) async fn observed_pull(
+    context: &CrewRepository,
+    cwd: &Path,
+    number: u32,
+) -> Result<(String, bool)> {
+    let (kind, key) = match context.forge {
+        Forge::GitHub => ("pulls", "number"),
+        Forge::GitLab => ("merge_requests", "iid"),
+        _ => return Err(invalid("unsupported forge")),
+    };
+    let row = context
+        .read(cwd, &format!("{}/{kind}/{number}", context.api_root()))
+        .await?;
+    if row[key].as_u64() != Some(number.into()) {
+        return Err(invalid("wrong PR identity"));
+    }
+    let head = if context.forge == Forge::GitHub {
+        if !string(&row["base"]["repo"], "full_name")?.eq_ignore_ascii_case(&context.repository) {
+            return Err(invalid("wrong target repository"));
+        }
+        commit(&row["head"], "sha")?
+    } else {
+        let project = context.read(cwd, &context.api_root()).await?;
+        if string(&project, "path_with_namespace")? != context.repository
+            || project["id"].as_u64().is_none()
+            || project["id"] != row["target_project_id"]
+        {
+            return Err(invalid("wrong target repository"));
+        }
+        commit(&row, "sha")?
+    };
+    match string(&row, "state")? {
+        "open" | "opened" => Ok((head, false)),
+        "closed" | "merged" => Ok((head, true)),
+        _ => Err(invalid("unknown pull state")),
+    }
+}
+
 /// Every check reported at one commit: GitHub's check runs and the commit's statuses, GitLab's pipelines for that sha
 /// and their jobs. The background CI watch reads this to find a failed check at a branch head (a pull's own receipt
 /// keeps its own read). A check's name is data the caller keeps out of every prompt; the output of a check is never
@@ -320,6 +360,45 @@ pub async fn crew_head_checks(
     cwd: &Path,
     head: &str,
 ) -> Result<Vec<CrewCheckReceipt>> {
+    Ok(observed_head_checks(context, cwd, head)
+        .await?
+        .into_iter()
+        .map(|check| check.receipt)
+        .collect())
+}
+
+/// Observation identity is private. A check name can change during redaction and the same
+/// display name can belong to different providers or to a commit status and a check run.
+pub(crate) struct ObservedCheck {
+    pub receipt: CrewCheckReceipt,
+    pub identity: String,
+}
+
+impl ObservedCheck {
+    fn new(receipt: CrewCheckReceipt, source: &str, provider: Value) -> Self {
+        let key = serde_json::json!([source, provider, receipt.name]);
+        Self {
+            identity: crate::util::sha256_hex(key.to_string().as_bytes()),
+            receipt,
+        }
+    }
+}
+
+fn provider(row: &Value, fallback: &str) -> Value {
+    if let Some(id) = row["id"].as_u64() {
+        Value::from(id)
+    } else {
+        row[fallback].as_str().map_or(Value::Null, Value::from)
+    }
+}
+
+/// A run id changes on rerun. Key the obligation by its provider and original check
+/// name instead, tracking parallel runs of the same check as a multiset.
+pub(crate) async fn observed_head_checks(
+    context: &CrewRepository,
+    cwd: &Path,
+    head: &str,
+) -> Result<Vec<ObservedCheck>> {
     let forge = context.forge;
     match forge {
         Forge::GitHub => {
@@ -334,11 +413,15 @@ pub async fn crew_head_checks(
                     .as_array()
                     .ok_or_else(|| invalid("check runs"))?;
                 for row in rows {
-                    checks.push(CrewCheckReceipt {
-                        name: string(row, "name")?.to_owned(),
-                        head: commit(row, "head_sha")?,
-                        state: CrewCheckState::github_run(&row["status"], &row["conclusion"]),
-                    });
+                    checks.push(ObservedCheck::new(
+                        CrewCheckReceipt {
+                            name: string(row, "name")?.to_owned(),
+                            head: commit(row, "head_sha")?,
+                            state: CrewCheckState::github_run(&row["status"], &row["conclusion"]),
+                        },
+                        "github-run",
+                        provider(&row["app"], "slug"),
+                    ));
                 }
             }
             let path = format!("{}/commits/{head}/status?per_page=100", context.api_root());
@@ -352,11 +435,15 @@ pub async fn crew_head_checks(
                 return Err(invalid("incomplete statuses"));
             }
             for row in rows {
-                checks.push(CrewCheckReceipt {
-                    name: string(row, "context")?.to_owned(),
-                    head: status_head.clone(),
-                    state: CrewCheckState::github_status(&row["state"]),
-                });
+                checks.push(ObservedCheck::new(
+                    CrewCheckReceipt {
+                        name: string(row, "context")?.to_owned(),
+                        head: status_head.clone(),
+                        state: CrewCheckState::github_status(&row["state"]),
+                    },
+                    "github-status",
+                    provider(&row["creator"], "login"),
+                ));
             }
             Ok(checks)
         }
@@ -374,19 +461,27 @@ pub async fn crew_head_checks(
                     .filter(|id| *id > 0)
                     .ok_or_else(|| invalid("pipeline id"))?;
                 let pipeline_head = commit(&row, "sha")?;
-                checks.push(CrewCheckReceipt {
-                    name: "pipeline".into(),
-                    head: pipeline_head.clone(),
-                    state: CrewCheckState::gitlab(&row["status"]),
-                });
+                checks.push(ObservedCheck::new(
+                    CrewCheckReceipt {
+                        name: "pipeline".into(),
+                        head: pipeline_head.clone(),
+                        state: CrewCheckState::gitlab(&row["status"]),
+                    },
+                    "gitlab-pipeline",
+                    serde_json::json!([row["source"], row["ref"]]),
+                ));
                 let path = format!("{}/pipelines/{id}/jobs?per_page=100", context.api_root());
                 let jobs = context.pages(cwd, &path).await?;
                 for job in jobs {
-                    checks.push(CrewCheckReceipt {
-                        name: string(&job, "name")?.to_owned(),
-                        head: pipeline_head.clone(),
-                        state: CrewCheckState::gitlab(&job["status"]),
-                    });
+                    checks.push(ObservedCheck::new(
+                        CrewCheckReceipt {
+                            name: string(&job, "name")?.to_owned(),
+                            head: pipeline_head.clone(),
+                            state: CrewCheckState::gitlab(&job["status"]),
+                        },
+                        "gitlab-job",
+                        serde_json::json!([row["source"], row["ref"], job["stage"]]),
+                    ));
                 }
             }
             Ok(checks)

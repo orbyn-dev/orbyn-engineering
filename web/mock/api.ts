@@ -66,6 +66,7 @@ import { createNeedsYouMock } from "./needsyou.ts";
 import { createExplorerMock } from "./explorer.ts";
 import { createSecretsMock } from "./secrets.ts";
 import { createFoldersMock } from "./folders.ts";
+import { createStepWatchesMock } from "./stepWatches.ts";
 import { createSessionPlansMock, seedInvoicePlan } from "./sessionPlans.ts";
 import { createQuestionsMock } from "./questions.ts";
 import { createTerminalsMock } from "./terminals.ts";
@@ -122,6 +123,14 @@ export type Scenario =
   | "codemode"
   /** Crew inbox questions: "crew-inbox-question" is the Inbox's two question rows, one with its lead thread and one without; every other source is empty. */
   | "crew-inbox-question"
+  /** Pass 613 · read-only check evidence.
+   * "crew-step-watch-setup", "crew-step-watch-checks-only", "crew-step-watch-conflict", "crew-step-watch-error"
+   * "crew-step-watch-waiting", "crew-step-watch-pending", "crew-step-watch-paused", "crew-step-watch-failed"
+   * "crew-step-watch-blocked", "crew-step-watch-assigned"
+   * "crew-step-watch-secondary", "crew-step-watch-handoff", "crew-step-watch-recovered", "crew-step-watch-stale", "crew-step-watch-limited"
+   * "crew-step-watch-offline", "crew-step-watch-degraded", "crew-step-watch-revoked", "crew-step-watch-superseded"
+   * "crew-step-watch-closed", "crew-step-watch-stopped", "crew-step-watch-activity", "crew-step-watch-narrow"
+   */
   | `crew${"" | `-${string}`}`
   /** The Pull requests page with its rows in every data state, and the variants a screen needs. */
   | "pulls"
@@ -325,6 +334,7 @@ export function createMockApi(options: MockOptions = {}) {
   const terminalsMock = createTerminalsMock();
   const questionsMock = createQuestionsMock();
   const sessionPlans = createSessionPlansMock();
+  const stepWatches = createStepWatchesMock();
   const foldersMock = createFoldersMock();
   /** What a test changes in the service's `/api/info` answer (the build channel, the version). */
   let infoPatch: Partial<ServerInfo> = {};
@@ -416,8 +426,10 @@ export function createMockApi(options: MockOptions = {}) {
     const blank = next === "empty" || next === "first-run" || next === "no-skills";
     projects = blank ? [] : structuredClone(fixtures.projects);
     // Autopilot by area is drawn for one repository (the design has a separate frame for several): its scenarios keep the first project.
+    if (next.startsWith("crew-step-watch-")) projects = projects.map((p) => p.id === "p-app" ? { ...p, name: "Billing" } : p);
     if (next.startsWith("crew-areas")) projects = projects.slice(0, 1);
     threads = blank ? [] : fixtures.threads();
+    stepWatches.reset(next, sessionPlans, threads);
     if (next === "settings-checkouts") {
       projects = [...projects, { id: "p-app-fix", name: "orbyn-engineering-app (fix-login)", path: "/Users/dev/code/orbyn-engineering-app-wt/fix-login",
         trusted: true, is_git: true, managed: false, scratch: false, created_at: fixtures.projects[0]!.created_at }];
@@ -459,7 +471,7 @@ export function createMockApi(options: MockOptions = {}) {
       });
       logs["t-done"] = fixtures.invoiceLog();
     }
-    if (next === "invoice-session" || next === "invoice-plan" || next === "crew-invoice" || next === "crew-decisions") {
+    if (next === "invoice-session" || next === "invoice-plan" || next === "crew-invoice" || next === "crew-decisions" || next.startsWith("crew-step-watch-")) {
       logs["t-done"] = fixtures.invoiceLog();
       threads = threads.map((thread) => thread.id === "t-done"
         ? { ...thread, title: "Check invoice dates", created_at: fixtures.iso(-16400), updated_at: fixtures.iso(-90) } : thread);
@@ -888,6 +900,9 @@ export function createMockApi(options: MockOptions = {}) {
     if (scenario === "remote" && !signedIn && !path.startsWith("/auth")) {
       return err(401, "unauthorized", "Sign in with the access key.");
     }
+
+    const watch = stepWatches.handle(method, path, query, data);
+    if (watch) return watch;
 
     if (scenario === "issue-triage" && method === "GET" && seg[1] === "issues") {
       const issues = issueFixtures();
@@ -1501,7 +1516,10 @@ export function createMockApi(options: MockOptions = {}) {
         // The project's repositories (docs/multi-repo.md): a ReposView, not the plain project list the fallthrough answers.
         if (seg[3] === "repos" && !seg[4]) {
           const project = projects.find((entry) => entry.id === seg[2]);
-          return project ? { status: 200, body: projectReposView(project) } : err(404, "not_found", "Project not found.");
+          if (!project) return err(404, "not_found", "Project not found.");
+          const view = projectReposView(project);
+          if (scenario === "crew-step-watch-secondary" && project.id === "p-app") view.repositories.push(stepWatches.secondary);
+          return { status: 200, body: view };
         }
         // One project's pull requests (`PullRequest[]`), optionally filtered by repository (`repo_id`), state, and search `q`.
         if (seg[3] === "pulls" && !seg[4]) {

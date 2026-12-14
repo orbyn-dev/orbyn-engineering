@@ -33,26 +33,35 @@ interface PlanHandoff {
   onCreated(task: { taskId: string; state: "assigned" | "running" | "failed" }): void;
 }
 
+interface CheckReview {
+  number: number;
+  head: string;
+  verify(): Promise<void>;
+}
+
 type StartProps = { project: CrewBriefProject; onClose(): void } & (
-  | { block: CrewBriefBlock; handoff?: never }
-  | { block?: never; handoff: PlanHandoff }
+  | { block: CrewBriefBlock; handoff?: never; review?: never }
+  | { block?: never; handoff: PlanHandoff; review?: CheckReview }
+  | { block?: never; handoff?: never; review: CheckReview }
 );
 
-export function StartCrewDialog({ project, block, handoff, onClose }: StartProps) {
+export function StartCrewDialog({ project, block, handoff, review, onClose }: StartProps) {
   const pushToast = useUi((state) => state.pushToast);
-  const [goal, setGoal] = useState(() => block ? goalFor(block) : "Complete the selected session plan step");
-  const [brief, setBrief] = useState(() => block ? briefFor(block, project.name) : "Work on the selected step within the plan constraints. Report what you verified.");
+  const [goal, setGoal] = useState(() => block ? goalFor(block) : review ? `Investigate failing checks on PR #${review.number}` : "Complete the selected session plan step");
+  const [brief, setBrief] = useState(() => block ? briefFor(block, project.name) : review
+    ? `Inspect the checks for PR #${review.number} at ${review.head}. Verify the affected revision before making changes. Report what you verified.`
+    : "Work on the selected step within the plan constraints. Report what you verified.");
   const [attach, setAttach] = useState(Boolean(block));
   // The goal and brief belong to this mounted dialog. Only an explicit review
   // replaces the stale reference. Each newer revision can conflict again.
   const [rejected, setRejected] = useState<"task_busy" | "session_plan_conflict" | null>(null);
   const stale = rejected !== null;
   const reviewed = handoff?.reviewed && !stale;
-  const review = useRef<HTMLParagraphElement>(null);
+  const reviewNotice = useRef<HTMLParagraphElement>(null);
   const conflict = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (stale) conflict.current?.focus();
-    else if (reviewed) review.current?.focus();
+    else if (reviewed) reviewNotice.current?.focus();
   }, [stale, reviewed]);
   const [busy, setBusy] = useState(false);
   const [tooSoon, setTooSoon] = useState(false);
@@ -80,6 +89,7 @@ export function StartCrewDialog({ project, block, handoff, onClose }: StartProps
     setBusy(true);
     setError(null);
     try {
+      await review?.verify();
       const answer = await startCrewFromBrief(startBody({
         project: project.id,
         goal: goal.trim(),
@@ -137,8 +147,9 @@ export function StartCrewDialog({ project, block, handoff, onClose }: StartProps
         </>
       }
     >
+      {review && !handoff && <p className="field-hint">{project.name} · PR #{review.number} · {review.head.slice(0, 7)}</p>}
       {handoff && <>
-        {reviewed && <p ref={review} tabIndex={-1} role="status">Review the latest step and your draft before starting Crew.</p>}
+        {reviewed && <p ref={reviewNotice} tabIndex={-1} role="status">Review the latest step and your draft before starting Crew.</p>}
         <p><strong>{project.name}</strong> · Revision {handoff.reference.revision}</p>
         <p className="field-hint">Crew receives the goal and brief below. The first worker receives the step, its acceptance check if provided, and constraints. Evidence notes stay private. The checklist stays unchanged.</p>
         <div className="start-crew-step"><strong>Step</strong>{handoff.title}</div>

@@ -11,6 +11,7 @@ const fixtures: PullFixture[] = [
   {
     number: 1,
     title: "First layer",
+    changedFiles: 2,
     createdAt: "2026-08-01T00:00:00Z",
     body: "Why this exists.",
     headRefName: "feat-one",
@@ -327,8 +328,9 @@ test("the code tab marks files viewed and submits line comments as one review", 
   await again.getByRole("button", { name: "Add to review" }).click();
   await expect(again.getByRole("heading", { name: "Review, 1 comment" })).toBeVisible();
   await again.getByLabel("Review summary").fill("One thing.");
-  await again.getByRole("button", { name: "Request changes" }).click();
-  await expect.poll(() => service.ghPull(1).submitted).toMatchObject({
+  await again.getByRole("region", { name: "Review", exact: true }).getByRole("button", { name: "Request changes" }).click();
+  await expect.poll(() => service.ghPull(1).submitted).toEqual({
+    commit_id: "aaaaaaa",
     event: "REQUEST_CHANGES",
     body: "One thing.",
     comments: [{ path: "src/a.ts", line: 2, body: "Not this name.", side: "RIGHT" }],
@@ -356,10 +358,16 @@ test("Request changes opens a review card, sends the note as a review and become
   await expect(article.getByRole("region", { name: "You requested changes" })).toBeVisible();
   await expect(article.locator(".pull-changes-label")).toHaveText("Changes requested");
   await expect(article.getByText("You requested changes.", { exact: true })).toBeVisible();
-  await expect.poll(() => service.ghPull(3)).toMatchObject({ reviewed: "--request-changes", reviewBody: "Please add a test." });
+  await expect.poll(() => service.ghPull(3).submitted).toEqual({
+    commit_id: "aaaaaaa",
+    event: "REQUEST_CHANGES",
+    body: "Please add a test.",
+    comments: [],
+  });
 });
 
 test("the code tab shows one commit at a time, then every change again", async ({ page }) => {
+  service.ghEdit(1, { viewed: ["src/b.ts"] });
   const article = await openPull(page, "First layer");
   await article.getByRole("tab", { name: /^Files changed/ }).click();
   const revision = article.getByRole("combobox", { name: "Revision" });
@@ -369,7 +377,7 @@ test("the code tab shows one commit at a time, then every change again", async (
   await expect(article.getByText("src/a.ts")).toBeHidden();
   await expect(article.getByRole("button", { name: /^Comment on line/ })).toHaveCount(0);
   await article.getByRole("combobox", { name: "Revision" }).selectOption({ label: "All changes" });
-  await expect(article.getByRole("status")).toHaveText(/^\d of 2 files viewed$/);
+  await expect(article.getByRole("status")).toHaveText("1 of 2 files viewed");
 });
 
 test("the actions menu changes draft state, updates the branch and allows maintainer edits", async ({ page }) => {
@@ -530,6 +538,9 @@ test("Work on this opens a thread on the pull request's branch", async ({ page }
   expect(current.worktree?.branch).toBe("feat-one");
   await expect.poll(async () => (await service.api<{ number: number }[]>("GET", `/api/threads/${thread}/pulls`)).map((pull) => pull.number)).toEqual([1]);
   expect(projectId).not.toBe("");
+  // A fresh scan can rediscover this worktree's own open pull request.
+  await service.api("DELETE", `/api/threads/${thread}/pulls/1`);
+  expect(await service.api("POST", `/api/threads/${thread}/pulls/refresh`)).toMatchObject([{ number: 1, head: "feat-one" }]);
 });
 
 // Kept apart from Work on this above: creating a worktree is forge work, and sharing one 30 s test budget
@@ -547,6 +558,9 @@ test("a thread links, watches and unlinks, and a missing number keeps its input 
   await expect.poll(async () => (await service.api<{ number: number }[]>("GET", `/api/threads/${thread.id}/watches`)).map((watch) => watch.number)).toEqual([1]);
   await popover.getByRole("button", { name: "Unlink #1" }).click();
   await expect(page.locator(".pr-chip")).toHaveCount(0);
+  // This checkout is on main. A branch scan must not restore feat-one or its watch.
+  expect(await service.api("POST", `/api/threads/${thread.id}/pulls/refresh`)).toEqual([]);
+  expect(await service.api("GET", `/api/threads/${thread.id}/watches`)).toEqual([]);
   // With none linked the details card still offers to link one.
   await openDetails(page);
   await page.getByRole("button", { name: "Link by number" }).click();

@@ -8,7 +8,7 @@ import { useVisibleProjects, useWorkspace } from "../../product/state/workspace"
 import { Button } from "../../ui/controls";
 import { StartCrewDialog, useCrewFlag } from "../crew";
 import { api, readSessionPlan } from "./api";
-import { readAssignments } from "./assignments/api";
+import { readAssignments } from "../../api/planAssignments";
 
 export interface HandoffReceipt {
   project: string;
