@@ -18,6 +18,7 @@ import {
   type FormEvent,
 } from "react";
 import { ApiFailure } from "../../../api/client";
+import { isAbortError } from "../../../lib/useAsync";
 import { Button, Pill, type PillTone } from "../../../ui/controls";
 import {
   hasDesktopBridge,
@@ -104,13 +105,6 @@ function mapInspectFailure(caught: unknown): InspectErrorState {
     detail: "The selected file could not be read.",
     desktopRequired: false,
   };
-}
-
-function isAbortError(caught: unknown): boolean {
-  return (
-    (caught instanceof DOMException && caught.name === "AbortError") ||
-    (caught instanceof Error && caught.name === "AbortError")
-  );
 }
 
 /**

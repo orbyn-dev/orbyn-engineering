@@ -12,9 +12,18 @@ const read = (path: string) => readFileSync(join(process.cwd(), "src", path), "u
 
 const tokens = read("styles/tokens.css");
 
+const SETTINGS_DESIGN_CSS = [
+  "features/settings/styles/design-layout.css",
+  "features/settings/styles/design-controls.css",
+  "features/settings/styles/design-sections.css",
+  "features/settings/styles/design-pages.css",
+];
+
 /** The stylesheets that size a Settings control, including the shared ones it borrows rules from. */
 const SETTINGS_CSS = [
-  "features/settings/settingsDesign.css",
+  "features/settings/styles/settings-page.css",
+  "features/settings/styles/settings-extras.css",
+  ...SETTINGS_DESIGN_CSS,
   "features/settings/ProviderInstances.css",
   "features/settings/ScheduledTasks.css",
   "features/settings/browser/browserProfiles.css",
@@ -62,7 +71,7 @@ describe("interactive target size in Settings", () => {
   });
 
   it("gives every small Settings control the token minimum", () => {
-    const settings = read("features/settings/settingsDesign.css");
+    const settings = SETTINGS_DESIGN_CSS.map(read).join("\n");
     for (const selector of SMALL_CONTROLS.filter((one) => !one.includes("icon-btn"))) {
       const sized = bodies(settings, selector).filter((body) => body.includes("min-height: var(--hit)") && body.includes("min-width: var(--hit)"));
       expect(sized, `${selector} needs min-height and min-width from var(--hit)`).not.toHaveLength(0);

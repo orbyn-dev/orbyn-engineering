@@ -623,7 +623,7 @@ write answers the updated `IssueDetail`.
   `GET /api/issues/candidates` with no query, a read that changes nothing, and the answer decides. A `400` or `409` is the route
   answering, so the writes and the sort are offered, and so is a `404 not_found` that names the thing the route could not find.
   "No such route" is a `405`, a `404` whose code is not `not_found`, or the SPA fallback's own `404 not_found` whose message is
-  `No such route.` (`crates/orbynd/src/routes/ui.rs` answers that for any `/api` path no route claimed;
+  `No such route.` (`crates/orbynd/src/routes/system/ui.rs` answers that for any `/api` path no route claimed;
   `crates/orbynd/src/routes/tests.rs`'s `a_service_prefix_miss_answers_no_such_route` pins its status, code and message, and the
   web's one copy of the sentence is `NO_SUCH_ROUTE` in `web/src/features/issues/edit.ts`): those keep each control as the disabled
   Planned pill and send nothing, and a write that meets one returns to Planned (#1530).
@@ -650,7 +650,7 @@ the dialog is open. Only Start thread sends the selected message.
 ### Saved views (web only)
 
 A Views control sits beside Sort in the Issues toolbar (frames `issues-views-empty`, `-menu`, `-save`, `-save-refused`, `-applied`,
-`-row-menu`, `-failed`; `web/src/features/issues/IssueViews.tsx`, `views.ts`). Views live in the browser on this device and nothing
+`-row-menu`, `-failed`; `web/src/features/issues/list/IssueViews.tsx`, `views.ts`). Views live in the browser on this device and nothing
 goes through the service: one flat list for the whole Issues page, kept as one JSON array in `localStorage` under
 `orbyn.issues.views`, every access in a try/catch.
 
@@ -941,7 +941,7 @@ user's `gh`, the others through their keychain token); a tracker that needs a ke
   stored after the tracker's own, keeps a failed draft and says nothing changed, refuses a blank or over-64 KiB body
   before sending anything, and goes back to Planned when a first answer says the route is not there (the rule above, "How the
   web decides a route is offered": a `405`, a `404` whose code is not `not_found`, or the fallback's own `404 not_found`)
-  (`web/src/features/issues/IssueComment.tsx`, `http.ts`). The Issues page bar's New issue opens the create dialog
+  (`web/src/features/issues/detail/IssueComment.tsx`, `http.ts`). The Issues page bar's New issue opens the create dialog
   (`IssueCreate.tsx`): one `POST /api/issues/item/create` through the dialog's own one-write guard; the tracker's own
   templates fill a missing description and are read while the dialog is open (`GET /api/issues/templates`); the label
   and assignee rows are drawn only where `candidates` is offered, so a tracker that cannot edit its issues shows the

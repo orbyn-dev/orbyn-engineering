@@ -21,8 +21,12 @@ async fn a_stop_ends_the_host_and_its_open_run_and_the_next_run_starts_it_again(
     assert_eq!(connection.closed().await, ClosedReason::Stopped);
     let (_, outcome) = started.outcome().await;
     assert_eq!(outcome, EngineOutcome::Cancelled);
-    let (_, outcome) = start(&driver, spec("again")).await.unwrap().outcome().await;
-    assert_eq!(outcome, EngineOutcome::Completed);
+    let (_, out) = start(&rig.driver(), spec("again"))
+        .await
+        .unwrap()
+        .outcome()
+        .await;
+    assert_eq!(out, EngineOutcome::Completed);
     // The stop was not a crash.
     let status = rig.pool.status().await;
     assert_eq!((status.restart_count, status.last_crash), (0, None));
@@ -94,15 +98,12 @@ async fn a_restart_gives_a_family_that_gave_up_a_clean_slate() {
     // The tally since the app started stays; the backoff and the give-up count are fresh.
     let status = rig.pool.status().await;
     assert_eq!(status.restart_count, 5);
-    let (_, outcome) = start(&rig.driver(), spec("[crash]"))
+    let (_, out) = start(&rig.driver(), spec("[crash]"))
         .await
         .unwrap()
         .outcome()
         .await;
-    assert!(
-        matches!(outcome, EngineOutcome::FailedWith(_)),
-        "{outcome:?}"
-    );
+    assert!(matches!(out, EngineOutcome::FailedWith(_)), "{out:?}");
     match rig.pool.state() {
         HostState::Restarting { attempt, .. } => {
             assert_eq!(attempt, 1, "the old crashes still count")
@@ -243,20 +244,19 @@ async fn a_stop_while_the_host_waits_to_restart_ends_the_restarts() {
     let Some(rig) = standin(&[], slow) else {
         return;
     };
-    let (_, outcome) = start(&rig.driver(), spec("[crash]"))
+    let (_, out) = start(&rig.driver(), spec("[crash]"))
         .await
         .unwrap()
         .outcome()
         .await;
-    assert!(
-        matches!(outcome, EngineOutcome::FailedWith(_)),
-        "{outcome:?}"
-    );
+    assert!(matches!(out, EngineOutcome::FailedWith(_)), "{out:?}");
     assert!(matches!(rig.pool.state(), HostState::Restarting { .. }));
     rig.pool.stop(false).await.unwrap();
     assert_eq!(rig.pool.state(), HostState::Stopped);
     // The wait is over and nothing started the host.
-    tokio::time::sleep(Duration::from_millis(900)).await;
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_millis(900)).await;
+    tokio::task::yield_now().await;
     assert_eq!(rig.pool.state(), HostState::Stopped);
     rig.pool.shutdown().await;
 }

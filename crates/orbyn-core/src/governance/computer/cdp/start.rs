@@ -232,8 +232,9 @@ mod tests {
             .stderr(Stdio::null());
         #[cfg(unix)]
         command.process_group(0);
+        let dir = crate::testing::TempDir::new();
         let mut child = ManagedChild::spawn(command).unwrap();
-        let path = std::env::temp_dir().join(format!("missing-port-{}", crate::util::new_id()));
+        let path = dir.path().join("missing-port");
         let result = tokio::time::timeout(
             Duration::from_secs(5),
             wait_for_port(&mut child, &path, START_TIMEOUT),
@@ -259,7 +260,8 @@ mod tests {
     #[cfg(any(unix, windows))]
     #[tokio::test]
     async fn a_slow_browser_gets_a_second_bounded_wait() {
-        let path = std::env::temp_dir().join(format!("slow-port-{}", crate::util::new_id()));
+        let dir = crate::testing::TempDir::new();
+        let path = dir.path().join("slow-port");
         let mut child = slow_browser(&path).await;
         let first = wait_for_port(&mut child, &path, Duration::from_millis(300)).await;
         assert!(
@@ -274,7 +276,6 @@ mod tests {
             _ => panic!("the second bounded wait must read the endpoint the browser wrote"),
         }
         drop(child);
-        let _ = std::fs::remove_file(&path);
     }
 
     /// A browser that dies by a fault before its endpoint is up is started again, and the
@@ -283,28 +284,30 @@ mod tests {
     #[tokio::test]
     async fn a_browser_that_dies_before_it_is_ready_is_started_again() {
         let dir = crash_once_browser();
-        let started = super::start(&dir.join("browser"), &dir.join("profile"), true, false)
-            .await
-            .unwrap_or_else(|error| panic!("the second start should be ready: {error}"));
+        let started = super::start(
+            &dir.path().join("browser"),
+            &dir.path().join("profile"),
+            true,
+            false,
+        )
+        .await
+        .unwrap_or_else(|error| panic!("the second start should be ready: {error}"));
         assert_eq!(started.url, "ws://127.0.0.1:1234/devtools/browser/fixture");
         assert!(
-            dir.join("started").exists(),
+            dir.path().join("started").exists(),
             "the browser was started once before the restart"
         );
         // Dropping the session ends the long-lived browser the script left running.
         drop(started);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A browser that dies every time is reported after one restart, not looped on.
     #[cfg(unix)]
     #[tokio::test]
     async fn a_browser_that_keeps_dying_is_reported_after_one_restart() {
-        let dir =
-            std::env::temp_dir().join(format!("browser-always-dies-{}", crate::util::new_id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let count = dir.join("starts");
-        let script = dir.join("browser");
+        let dir = crate::testing::TempDir::new();
+        let count = dir.path().join("starts");
+        let script = dir.path().join("browser");
         write_script(
             &script,
             &format!(
@@ -312,7 +315,7 @@ mod tests {
                 count = count.display()
             ),
         );
-        let error = super::start(&script, &dir.join("profile"), true, false)
+        let error = super::start(&script, &dir.path().join("profile"), true, false)
             .await
             .err()
             .expect("a browser that always dies cannot open a page");
@@ -327,7 +330,6 @@ mod tests {
         );
         let starts = std::fs::read_to_string(&count).unwrap_or_default();
         assert_eq!(starts.len(), 2, "one restart, then the failure is reported");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A death and a refusal are told apart, which is what decides the restart.
@@ -405,10 +407,9 @@ mod tests {
     /// A folder holding a browser that dies by `SIGSEGV` on its first start and serves its
     /// endpoint on every start after that.
     #[cfg(unix)]
-    fn crash_once_browser() -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("browser-crash-{}", crate::util::new_id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let script = dir.join("browser");
+    fn crash_once_browser() -> crate::testing::TempDir {
+        let dir = crate::testing::TempDir::new();
+        let script = dir.path().join("browser");
         write_script(
             &script,
             &format!(
@@ -420,8 +421,12 @@ mod tests {
                  fi\n\
                  printf '1234\\n/devtools/browser/fixture\\n' > '{port}'\n\
                  sleep 30\n",
-                marker = dir.join("started").display(),
-                port = dir.join("profile").join("DevToolsActivePort").display()
+                marker = dir.path().join("started").display(),
+                port = dir
+                    .path()
+                    .join("profile")
+                    .join("DevToolsActivePort")
+                    .display()
             ),
         );
         dir

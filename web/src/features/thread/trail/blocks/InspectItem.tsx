@@ -3,7 +3,7 @@ import type { ToolItem } from "../../../../product/timeline/types";
 import { useAsync } from "../../../../lib/useAsync";
 import { Dialog } from "../../../../ui/Dialog";
 import { useOpenState } from "../../../../ui/openState";
-import { useThreadOfTimeline } from "../../timelineThread";
+import { useThreadOfTimeline } from "../../timeline/timelineThread";
 
 function ItemDetails({ threadId, id }: { threadId: string; id: string }) {
   const raw = useAsync(`item:${threadId}:${id}`, (signal) => api.threadItem(threadId, id, signal));

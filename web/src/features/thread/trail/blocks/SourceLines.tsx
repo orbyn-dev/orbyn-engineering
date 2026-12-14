@@ -1,6 +1,6 @@
 import { ChevronDown } from "lucide-react";
 import { useOpenState } from "../../../../ui/openState";
-import { LINES_SHOWN } from "../../toolCalls";
+import { LINES_SHOWN } from "../../tools/toolCalls";
 import { MoreBar } from "./BlockParts";
 
 export function SourceLines({ lines, total, expandable, id }: { lines: { n: number | null; text: string }[]; total: number; expandable: boolean; id: string }) {

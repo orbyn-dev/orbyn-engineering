@@ -147,7 +147,20 @@ impl Core {
             .revoke_role_grant(project_id, grant_id, &revoked_at)
     }
 
-    /// Revokes all active role grants for a project (used on run cancellation / teardown).
+    /// Revokes all active role grants for a single `(project_id, role)` (used on single-workspace teardown).
+    pub fn revoke_role_grants_for_role(
+        &self,
+        project_id: &str,
+        role: WorkspaceRole,
+        reason: &str,
+    ) -> Result<usize> {
+        self.workspaces_access(project_id)?;
+        let revoked_at = now();
+        self.store
+            .revoke_role_grants_for_role(project_id, role, &revoked_at, reason)
+    }
+
+    /// Revokes all active role grants for a project (used on full project cancellation).
     pub fn revoke_all_role_grants_for_project(
         &self,
         project_id: &str,

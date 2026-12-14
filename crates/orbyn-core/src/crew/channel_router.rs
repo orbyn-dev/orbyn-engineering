@@ -49,10 +49,6 @@ pub enum ReviewVerdict {
 struct TrackedTask {
     task_id: String,
     bot_id: String,
-    #[allow(dead_code)]
-    origin: DelegationOrigin,
-    #[allow(dead_code)]
-    batch_run_id: Option<String>,
     is_builder_root: bool,
     paused: bool,
     reported: bool,
@@ -645,8 +641,6 @@ impl ThreadChannelService {
                 rec.tasks.push(TrackedTask {
                     task_id: item.task_id.clone(),
                     bot_id: cfg.id.clone(),
-                    origin: item.origin.clone(),
-                    batch_run_id: item.batch_run_id.clone(),
                     is_builder_root: builder_root,
                     paused: false,
                     reported: false,
@@ -1189,8 +1183,6 @@ impl ThreadChannelService {
             rec.tasks.push(TrackedTask {
                 task_id: task_id.clone(),
                 bot_id: cfg.id.clone(),
-                origin: DelegationOrigin::Human,
-                batch_run_id: None,
                 is_builder_root: builder_root,
                 paused: false,
                 reported: false,
@@ -1242,46 +1234,6 @@ impl ThreadChannelService {
             effort: Some(cfg.effort),
             enqueued_at: rfc3339(unix_now()).unwrap_or_default(),
         })
-    }
-
-    /// Marks a tracked task as paused/stopped so deterministic `"continue"` can resume it,
-    /// syncing with `BotDrainScheduler` if the bot is currently `Executing | Compacting | Acquiring`.
-    pub fn mark_task_paused(&self, thread_id: &str, task_id: &str) -> Result<()> {
-        let payload = {
-            let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
-            let rec = threads
-                .get_mut(thread_id)
-                .ok_or_else(|| CoreError::NotFound(format!("thread '{thread_id}'")))?;
-            let bot_id = rec
-                .tasks
-                .iter()
-                .find(|t| t.task_id == task_id)
-                .map(|t| t.bot_id.clone())
-                .ok_or_else(|| CoreError::NotFound(format!("task '{task_id}'")))?;
-
-            if let Some(snap) = self.scheduler.snapshot(thread_id, &bot_id)
-                && matches!(
-                    snap.state,
-                    BotSessionState::Executing
-                        | BotSessionState::Compacting
-                        | BotSessionState::Acquiring
-                )
-            {
-                self.scheduler.pause(thread_id, &bot_id)?;
-            }
-
-            if let Some(task) = rec.tasks.iter_mut().find(|t| t.task_id == task_id) {
-                task.paused = true;
-            }
-            if let Some(bot) = rec.bots.get_mut(&bot_id) {
-                bot.state = BotSessionState::Paused;
-                bot.status_label = status_label_for(BotSessionState::Paused);
-                bot.active_tool_calls.clear();
-            }
-            (rec.state, rec.sorted_bots())
-        };
-        self.emit(thread_id, payload.0, payload.1);
-        Ok(())
     }
 
     /// Pauses an active bot task (e.g. on user `Stop bot`, `TurnBudgetHit`, or interrupted run)
@@ -1545,8 +1497,6 @@ impl ThreadChannelService {
                 rec.tasks.push(TrackedTask {
                     task_id: task_id.clone(),
                     bot_id: target_bot.id.clone(),
-                    origin: DelegationOrigin::ChiefOfStaff,
-                    batch_run_id: None,
                     is_builder_root: builder_root,
                     paused: false,
                     reported: false,
@@ -1920,8 +1870,6 @@ impl ThreadChannelService {
             rec.tasks.push(TrackedTask {
                 task_id: task_id.clone(),
                 bot_id: cfg.id.clone(),
-                origin,
-                batch_run_id,
                 is_builder_root: builder_root,
                 paused: false,
                 reported: false,
@@ -2437,7 +2385,8 @@ mod tests {
         // Sync pause + "continue" with BotDrainScheduler
         sched.try_acquire("th-2", "builder", 4).unwrap();
         sched.grant_execution("th-2", "builder").unwrap();
-        svc.mark_task_paused("th-2", &task_id).unwrap();
+        svc.pause_bot_task("th-2", "builder", &task_id, "Paused".to_owned(), None, None)
+            .unwrap();
         assert_eq!(
             sched.snapshot("th-2", "builder").unwrap().state,
             BotSessionState::Paused
@@ -2477,7 +2426,10 @@ mod tests {
             )
             .unwrap();
         let builder_task = d.delegated_bots[0].active_task_id.clone().unwrap();
-        assert!(svc.close_substantial_work("th-direct").is_err());
+        assert!(matches!(
+            svc.close_substantial_work("th-direct"),
+            Err(CoreError::Invalid(ref msg)) if msg.contains("IndependentReviewGate")
+        ));
 
         // Posting a question while Dispatched must NOT overwrite Dispatched state!
         let q = svc
@@ -2507,15 +2459,15 @@ mod tests {
         );
 
         // Designer (non-Reviewer role) CANNOT approve review!
-        assert!(
+        assert!(matches!(
             svc.record_review_verdict(
                 "th-direct",
                 &svc.review_scope("th-direct").unwrap().0,
                 "designer",
                 ReviewVerdict::Approve
-            )
-            .is_err()
-        );
+            ),
+            Err(CoreError::Invalid(ref msg)) if msg.contains("not a Reviewer")
+        ));
 
         // Bounded review rounds: 3 RequestChanges succeed, 4th is refused (escalate to human)
         for _ in 0..MAX_REVIEW_ROUNDS {
@@ -2560,17 +2512,20 @@ mod tests {
         let id = svc.review_scope("th-direct").unwrap().0;
         svc.settle_unverified("th-direct", &id);
         assert_eq!(svc.thread_bots("th-direct").state, ThreadChannelState::Idle);
-        assert!(svc.close_substantial_work("th-direct").is_err());
+        assert!(matches!(
+            svc.close_substantial_work("th-direct"),
+            Err(CoreError::Invalid(ref msg)) if msg.contains("IndependentReviewGate")
+        ));
         svc.post("th-direct", &post_req("@reviewer retry"), &profile, &global)
             .unwrap();
         assert_eq!(
             svc.thread_bots("th-direct").state,
             ThreadChannelState::Reviewing
         );
-        assert!(
-            svc.record_review_verdict("th-direct", "stale", "reviewer", ReviewVerdict::Approve)
-                .is_err()
-        );
+        assert!(matches!(
+            svc.record_review_verdict("th-direct", "stale", "reviewer", ReviewVerdict::Approve),
+            Err(CoreError::Invalid(ref msg)) if msg.contains("stale")
+        ));
     }
 
     #[test]
@@ -2600,10 +2555,10 @@ mod tests {
             let snap = scheduler.complete_turn(thread, &bot.id).unwrap();
             svc.sync_bot_finished(thread, &bot.id, &snap, "Done".into(), None, None);
             assert_eq!(svc.thread_bots(thread).state, ThreadChannelState::Idle);
-            assert!(
-                svc.report_builder_task(thread, &task, "child", None)
-                    .is_err()
-            );
+            assert!(matches!(
+                svc.report_builder_task(thread, &task, "child", None),
+                Err(CoreError::Invalid(ref msg)) if msg.contains("cannot report builder task")
+            ));
             assert!(svc.review_scope(thread).is_none());
         }
     }
@@ -2639,7 +2594,10 @@ mod tests {
         }
         assert_eq!(svc.thread_bots(thread).state, ThreadChannelState::Idle);
         assert_eq!(svc.review_scope(thread).unwrap().1, vec!["first-child"]);
-        assert!(svc.close_substantial_work(thread).is_err());
+        assert!(matches!(
+            svc.close_substantial_work(thread),
+            Err(CoreError::Invalid(ref msg)) if msg.contains("IndependentReviewGate")
+        ));
     }
 
     #[test]
@@ -2689,7 +2647,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(svc.thread_bots(thread).state, ThreadChannelState::Idle);
-        assert!(svc.close_substantial_work(thread).is_err());
+        assert!(matches!(
+            svc.close_substantial_work(thread),
+            Err(CoreError::Invalid(ref msg)) if msg.contains("IndependentReviewGate")
+        ));
 
         dispatch(reviewer);
         complete(reviewer);
@@ -2698,7 +2659,10 @@ mod tests {
         dispatch(&tester);
         complete(&tester);
         assert_eq!(svc.thread_bots(thread).state, ThreadChannelState::Verifying);
-        assert!(svc.close_substantial_work(thread).is_err());
+        assert!(matches!(
+            svc.close_substantial_work(thread),
+            Err(CoreError::Invalid(ref msg)) if msg.contains("IndependentReviewGate")
+        ));
 
         let fix = dispatch(builder);
         complete(builder);
@@ -2708,11 +2672,14 @@ mod tests {
         assert_ne!(original, fresh);
         svc.settle_unverified(thread, &original);
         assert_eq!(svc.thread_bots(thread).state, ThreadChannelState::Reviewing);
-        assert!(
-            svc.record_review_verdict(thread, &original, &reviewer.id, ReviewVerdict::Approve)
-                .is_err()
-        );
-        assert!(svc.close_substantial_work(thread).is_err());
+        assert!(matches!(
+            svc.record_review_verdict(thread, &original, &reviewer.id, ReviewVerdict::Approve),
+            Err(CoreError::Invalid(ref msg)) if msg.contains("stale")
+        ));
+        assert!(matches!(
+            svc.close_substantial_work(thread),
+            Err(CoreError::Invalid(ref msg)) if msg.contains("IndependentReviewGate")
+        ));
     }
 
     #[test]
@@ -2804,7 +2771,10 @@ mod tests {
             bots[0].owned_paths,
             vec!["crates/orbyn-core/src/crew/mod.rs"]
         );
-        assert!(svc.close_substantial_work("th-del").is_err());
+        assert!(matches!(
+            svc.close_substantial_work("th-del"),
+            Err(CoreError::Invalid(ref msg)) if msg.contains("IndependentReviewGate")
+        ));
         assert_eq!(svc.active_bots("th-del").len(), 1);
         let ev = rx.try_recv().unwrap();
         assert_eq!(ev.state, ThreadChannelState::Dispatched);
@@ -2927,7 +2897,10 @@ mod tests {
         let ev = rx.try_recv().unwrap();
         assert_eq!(ev.bots[0].context_percent, Some(100));
         svc.record_bot_context_percent("th-live", "reviewer", Some(100));
-        assert!(rx.try_recv().is_err());
+        assert!(matches!(
+            rx.try_recv(),
+            Err(broadcast::error::TryRecvError::Empty)
+        ));
 
         // Finish read-only turn -> clears running tool calls and transitions Dispatched -> Idle
         let done = sched.complete_turn("th-live", "reviewer").unwrap();
@@ -3028,10 +3001,26 @@ mod tests {
             .unwrap();
         sched.try_acquire("th-target", "builder", 4).unwrap();
         sched.grant_execution("th-target", "builder").unwrap();
-        svc.mark_task_paused("th-target", &builder_task).unwrap();
+        svc.pause_bot_task(
+            "th-target",
+            "builder",
+            &builder_task,
+            "Paused".to_owned(),
+            None,
+            None,
+        )
+        .unwrap();
         sched.try_acquire("th-target", "reviewer", 4).unwrap();
         sched.grant_execution("th-target", "reviewer").unwrap();
-        svc.mark_task_paused("th-target", &reviewer_task).unwrap();
+        svc.pause_bot_task(
+            "th-target",
+            "reviewer",
+            &reviewer_task,
+            "Paused".to_owned(),
+            None,
+            None,
+        )
+        .unwrap();
 
         let mut cont_builder = post_req("  continue! ");
         cont_builder.target_bot_id = Some("Builder".to_owned());
@@ -3528,10 +3517,10 @@ mod tests {
         // Explicit target_bot_id = "chief" is rejected.
         let mut direct_chief = post_req("hello");
         direct_chief.target_bot_id = Some("chief".to_owned());
-        assert!(
-            svc.post("th-chief-direct", &direct_chief, &profile, &global)
-                .is_err()
-        );
+        assert!(matches!(
+            svc.post("th-chief-direct", &direct_chief, &profile, &global),
+            Err(CoreError::Invalid(ref msg)) if msg.contains("not enabled or not found")
+        ));
     }
 
     #[test]
@@ -3583,7 +3572,15 @@ mod tests {
         sched
             .grant_execution("th-retire-active", "reviewer")
             .unwrap();
-        svc.mark_task_paused("th-retire-active", &rev_task).unwrap();
+        svc.pause_bot_task(
+            "th-retire-active",
+            "reviewer",
+            &rev_task,
+            "Paused".to_owned(),
+            None,
+            None,
+        )
+        .unwrap();
 
         svc.post(
             "th-retire-active",

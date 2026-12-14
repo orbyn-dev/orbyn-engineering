@@ -394,12 +394,6 @@ pub struct ProjectRemoval {
 }
 }
 
-wire! {
-pub struct CreateProject {
-    pub path: String,
-}
-}
-
 #[cfg(test)]
 mod project_icon_request_tests {
     use super::*;

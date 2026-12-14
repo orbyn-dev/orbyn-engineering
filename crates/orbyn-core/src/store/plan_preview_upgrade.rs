@@ -45,7 +45,7 @@ fn installed(tx: &Transaction<'_>, ddl: &str, names: &[&str]) -> Result<bool> {
 fn parent_run_installed(tx: &Transaction<'_>) -> Result<bool> {
     let index = installed(
         tx,
-        include_str!("thread_parent_run.sql"),
+        include_str!("sql/threads/thread_parent_run.sql"),
         &["threads_by_parent_run"],
     )?;
     let (present, valid): (bool, bool) = tx.query_row(
@@ -91,7 +91,7 @@ pub(super) fn align(tx: &Transaction<'_>) -> Result<()> {
     }
     let goals = installed(
         tx,
-        include_str!("crew_goals.sql"),
+        include_str!("sql/crew_planning/crew_goals.sql"),
         &[
             "crew_goals",
             "crew_goals_by_thread",
@@ -102,7 +102,7 @@ pub(super) fn align(tx: &Transaction<'_>) -> Result<()> {
     )?;
     let futures = installed(
         tx,
-        include_str!("crew_futures.sql"),
+        include_str!("sql/crew_planning/crew_futures.sql"),
         &[
             "crew_futures_settings",
             "crew_futures_experiments",
@@ -112,7 +112,7 @@ pub(super) fn align(tx: &Transaction<'_>) -> Result<()> {
     let parent_run = parent_run_installed(tx)?;
     let decisions = installed(
         tx,
-        include_str!("crew_decisions.sql"),
+        include_str!("sql/crew_planning/crew_decisions.sql"),
         &[
             "crew_decisions",
             "crew_decisions_by_project",
@@ -128,22 +128,22 @@ pub(super) fn align(tx: &Transaction<'_>) -> Result<()> {
     )?;
     let plans = installed(
         tx,
-        include_str!("session_plan_revisions.sql"),
+        include_str!("sql/threads/session_plan_revisions.sql"),
         &["session_plan_revisions"],
     )?;
     let steps = installed(
         tx,
-        include_str!("crew_plan_steps.sql"),
+        include_str!("sql/crew_planning/crew_plan_steps.sql"),
         &["crew_plan_steps", "crew_plan_steps_by_source"],
     )?;
     let links = installed(
         tx,
-        include_str!("session_plan_continuations.sql"),
+        include_str!("sql/threads/session_plan_continuations.sql"),
         &["session_plan_continuations"],
     )?;
     let watches = installed(
         tx,
-        include_str!("step_watches.sql"),
+        include_str!("sql/threads/step_watches.sql"),
         &[
             "step_watches",
             "step_watch_owner",

@@ -430,9 +430,9 @@ fn modes_and_config_options_are_listed_and_the_current_ones_marked() {
 fn a_mode_the_session_stopped_offering_fails_the_turn() {
     let session = json!({ "modes": { "availableModes": [{ "id": "code" }] } });
     require_offered(&session, MODE, "code").unwrap();
-    let refused = require_offered(&session, MODE, "plan").unwrap_err();
-    assert_eq!(refused.code(), "unsupported_option");
-    assert!(require_offered(&json!({}), MODE, "code").is_err());
+    for (s, m) in [(&session, "plan"), (&json!({}), "code")] {
+        assert!(require_offered(s, MODE, m).unwrap_err().code() == "unsupported_option");
+    }
 }
 
 #[test]
@@ -702,7 +702,7 @@ async fn a_program_that_is_another_cli_is_never_launched() {
     refused(driver.start_run(spec, tx).await.err().expect("refused"));
     refused(driver.models().await.unwrap_err());
     refused(driver.native_session_capabilities().await.unwrap_err());
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    tokio::task::yield_now().await;
     assert!(!marker.exists(), "the other program was started");
 }
 

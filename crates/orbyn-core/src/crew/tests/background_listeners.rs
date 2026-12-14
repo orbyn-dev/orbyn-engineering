@@ -842,6 +842,24 @@ async fn outside_event_text_selects_the_run_and_never_becomes_its_prompt() {
     assert!(!claimed.contains(POISON), "only a hash of the name is kept");
 }
 
+async fn assert_loops_until_cancelled(core: Arc<crate::app::Core>, advance: Option<Duration>) {
+    tokio::time::pause();
+    let stop = CancellationToken::new();
+    let (runner, token) = (core, stop.clone());
+    let listeners = tokio::spawn(async move { runner.run_crew_background_listeners(token).await });
+    tokio::task::yield_now().await;
+    if let Some(step) = advance {
+        tokio::time::advance(step).await;
+        tokio::task::yield_now().await;
+    }
+    assert!(!listeners.is_finished(), "exited before cancel");
+    stop.cancel();
+    let done = tokio::time::timeout(Duration::from_secs(30), listeners)
+        .await
+        .expect("ends on cancel");
+    assert!(matches!(done, Ok(Ok(()))), "{done:?}");
+}
+
 #[tokio::test]
 async fn no_interval_means_no_pass_and_a_stop_ends_the_looping_future() {
     // With no interval there is no pass at all, not even at startup: the future returns at once and fires nothing.
@@ -865,22 +883,12 @@ async fn no_interval_means_no_pass_and_a_stop_ends_the_looping_future() {
     config.crew_preview = true;
     config.crew_background_watch_interval = Some(Duration::from_secs(600));
     let looping = Arc::new(crate::app::Core::open(config).unwrap());
-    let stop = CancellationToken::new();
-    let (core, looping_token) = (looping.clone(), stop.clone());
-    let listeners =
-        tokio::spawn(async move { core.run_crew_background_listeners(looping_token).await });
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    stop.cancel();
-    let done = tokio::time::timeout(Duration::from_secs(30), listeners)
-        .await
-        .expect("the future ends once the token is cancelled");
-    assert!(matches!(done, Ok(Ok(()))), "{done:?}");
+    assert_loops_until_cancelled(looping.clone(), None).await;
 
     // An already-cancelled token ends the future at once, before any pass.
     let dead = CancellationToken::new();
     dead.cancel();
-    let (core, dead) = (looping.clone(), dead);
-    let again = tokio::spawn(async move { core.run_crew_background_listeners(dead).await });
+    let again = tokio::spawn(async move { looping.run_crew_background_listeners(dead).await });
     let done = tokio::time::timeout(Duration::from_secs(30), again)
         .await
         .expect("an already-stopped future ends at once");
@@ -904,16 +912,7 @@ async fn dev_background_interval_allows_sub_minute_polling_and_enforces_floor() 
     good.crew_preview = true;
     good.dev_background_watch_interval = Some(Duration::from_millis(100));
     let looping = Arc::new(crate::app::Core::open(good).unwrap());
-    let stop = CancellationToken::new();
-    let (core, looping_token) = (looping.clone(), stop.clone());
-    let listeners =
-        tokio::spawn(async move { core.run_crew_background_listeners(looping_token).await });
-    tokio::time::sleep(Duration::from_millis(250)).await;
-    stop.cancel();
-    let done = tokio::time::timeout(Duration::from_secs(30), listeners)
-        .await
-        .expect("sub-minute dev interval loops cleanly and cancels");
-    assert!(matches!(done, Ok(Ok(()))), "{done:?}");
+    assert_loops_until_cancelled(looping, Some(Duration::from_millis(250))).await;
 }
 
 #[test]

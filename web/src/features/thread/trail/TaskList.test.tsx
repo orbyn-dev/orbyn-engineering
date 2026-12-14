@@ -9,8 +9,8 @@ import { useThreadLogs } from "../../../product/state/threadLogs";
 import { applyEvents, emptyLog } from "../../../product/timeline/projection";
 import { arrangeTimeline } from "../../../product/timeline/timeline";
 import { forgetOpenState, OpenStateScope } from "../../../ui/openState";
-import { TimelineRow } from "../items";
-import { TimelineThread } from "../timelineThread";
+import { TimelineRow } from "../timeline/items";
+import { TimelineThread } from "../timeline/timelineThread";
 
 const THREAD = "t1";
 const RUN = "r1";

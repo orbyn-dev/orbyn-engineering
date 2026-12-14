@@ -73,6 +73,8 @@ pub struct SnapShot {
     stop: Arc<AtomicBool>,
     reaper: Option<JoinHandle<()>>,
     reaper_thread: thread::Thread,
+    #[cfg(test)]
+    sweeps: Arc<(Mutex<u64>, std::sync::Condvar)>,
 }
 
 impl Default for SnapShot {
@@ -81,6 +83,10 @@ impl Default for SnapShot {
         let stop = Arc::new(AtomicBool::new(false));
         let watched = pending.clone();
         let stopped = stop.clone();
+        #[cfg(test)]
+        let sweeps = Arc::new((Mutex::new(0u64), std::sync::Condvar::new()));
+        #[cfg(test)]
+        let sweeps_in_thread = sweeps.clone();
         let reaper = thread::spawn(move || {
             while !stopped.load(Ordering::Relaxed) {
                 thread::park_timeout(SWEEP_INTERVAL);
@@ -89,6 +95,14 @@ impl Default for SnapShot {
                 }
                 if let Ok(mut pending) = watched.lock() {
                     pending.sweep();
+                }
+                #[cfg(test)]
+                {
+                    let (count, cv) = &*sweeps_in_thread;
+                    if let Ok(mut guard) = count.lock() {
+                        *guard += 1;
+                        cv.notify_all();
+                    }
                 }
             }
         });
@@ -102,6 +116,8 @@ impl Default for SnapShot {
             stop,
             reaper: Some(reaper),
             reaper_thread,
+            #[cfg(test)]
+            sweeps,
         }
     }
 }
@@ -225,7 +241,6 @@ impl Events for TauriEvents {
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};
-    use std::thread;
     use std::time::{Duration, Instant};
 
     use super::pending::{Capture, PENDING_TTL};
@@ -253,7 +268,7 @@ mod tests {
         // A hand-cranked clock, so one capture is expired without the test waiting the five real
         // minutes pending captures are kept for.
         let now = Arc::new(Mutex::new(start));
-        let (expired, fresh) = {
+        let (expired, fresh, before) = {
             let clock = Arc::clone(&now);
             let mut pending = snapshot.pending.lock().expect("the pending lock is free");
             *pending =
@@ -270,22 +285,20 @@ mod tests {
                 2,
                 "both captures are pending before the sweep"
             );
-            (expired, fresh)
+            let before = *snapshot.sweeps.0.lock().expect("the sweep counter lock");
+            (expired, fresh, before)
         };
 
-        // Only the reaper's own tick touches the captures from here: no command runs, so a sweep
-        // that never happened would leave both of them in memory.
-        let deadline = Instant::now() + Duration::from_secs(20);
-        while Instant::now() < deadline
-            && snapshot
-                .pending
-                .lock()
-                .expect("the pending lock is free")
-                .len()
-                == 2
-        {
-            thread::sleep(Duration::from_millis(25));
-        }
+        // Wake the reaper immediately and wait for it to finish one sweep without touching
+        // `pending` from the test thread.
+        snapshot.reaper_thread.unpark();
+        let (count, cv) = &*snapshot.sweeps;
+        let guard = count.lock().expect("the sweep counter lock");
+        let (_guard, wait_result) = cv
+            .wait_timeout_while(guard, Duration::from_secs(5), |count| *count == before)
+            .expect("the sweep condvar wait");
+        drop(_guard);
+        assert!(!wait_result.timed_out(), "the reaper swept in time");
 
         let mut pending = snapshot.pending.lock().expect("the pending lock is free");
         assert_eq!(

@@ -17,7 +17,7 @@ mod tests;
 
 use std::collections::HashSet;
 use std::net::TcpListener;
-use std::path::PathBuf;
+use std::path::{Component, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use orbyn_contracts::{
@@ -80,6 +80,27 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+fn validate_path_segment(value: &str, field: &str) -> Result<String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Err(CoreError::Invalid(format!("{field} cannot be empty.")));
+    }
+    if trimmed.chars().count() > MAX_ID_CHARS {
+        return Err(CoreError::Invalid(format!(
+            "{field} exceeds {MAX_ID_CHARS} characters."
+        )));
+    }
+    if !trimmed
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        return Err(CoreError::Invalid(format!(
+            "{field} must contain only ASCII letters, digits, '_' or '-'."
+        )));
+    }
+    Ok(trimmed.to_owned())
+}
+
 fn validate_short_id(value: &str, field: &str) -> Result<String> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
@@ -108,13 +129,21 @@ impl Core {
         Ok(())
     }
 
-    fn workspace_dir(&self, project_id: &str, run_id: &str, workspace_id: &str) -> PathBuf {
-        self.config
-            .data_dir
-            .join("crew-workspaces")
-            .join(project_id)
-            .join(run_id)
-            .join(workspace_id)
+    fn workspace_dir(&self, project_id: &str, run_id: &str, workspace_id: &str) -> Result<PathBuf> {
+        let project_seg = validate_path_segment(project_id, "projectId")?;
+        let run_seg = validate_path_segment(run_id, "runId")?;
+        let ws_seg = validate_path_segment(workspace_id, "workspaceId")?;
+        let root = self.config.data_dir.join("crew-workspaces");
+        let dir = root.join(project_seg).join(run_seg).join(ws_seg);
+        let rel = dir.strip_prefix(&root).map_err(|_| {
+            CoreError::Invalid("workspace path escapes crew-workspaces root.".into())
+        })?;
+        if !rel.components().all(|c| matches!(c, Component::Normal(_))) {
+            return Err(CoreError::Invalid(
+                "workspace path must contain only normal path segments.".into(),
+            ));
+        }
+        Ok(dir)
     }
 
     /// Provisions an isolated role workspace for `(project_id, run_id, role)`.
@@ -124,7 +153,7 @@ impl Core {
         req: ProvisionRoleWorkspaceRequest,
     ) -> Result<CrewRoleWorkspace> {
         self.workspaces_access(project_id)?;
-        let run_id = validate_short_id(&req.run_id, "runId")?;
+        let run_id = validate_path_segment(&req.run_id, "runId")?;
         let worktree_path = match req.worktree_path {
             Some(path) => {
                 let trimmed = path.trim();
@@ -153,17 +182,14 @@ impl Core {
         };
 
         let workspace_id = new_id();
-        let (browser_profile_id, isolated_db_path, ephemeral_port) =
+        let (ws_dir_to_create, browser_profile_id, isolated_db_path, ephemeral_port) =
             if req.role == WorkspaceRole::Reviewer {
                 // Reviewer stays strictly read-only with optional worktree_path.
-                (None, None, None)
+                (None, None, None, None)
             } else {
                 let used_ports = self.store.active_ephemeral_ports()?;
                 let port = allocate_ephemeral_port(&used_ports)?;
-                let ws_dir = self.workspace_dir(project_id, &run_id, &workspace_id);
-                std::fs::create_dir_all(&ws_dir).map_err(|e| {
-                    CoreError::Internal(format!("create role workspace dir failed: {e}"))
-                })?;
+                let ws_dir = self.workspace_dir(project_id, &run_id, &workspace_id)?;
                 let db_path = ws_dir
                     .join("isolated.sqlite3")
                     .to_string_lossy()
@@ -173,7 +199,7 @@ impl Core {
                 } else {
                     None
                 };
-                (profile_id, Some(db_path), Some(port))
+                (Some(ws_dir), profile_id, Some(db_path), Some(port))
             };
 
         let workspace = CrewRoleWorkspace {
@@ -190,11 +216,27 @@ impl Core {
             created_at: now(),
             torn_down_at: None,
         };
-        self.store.insert_role_workspace(&workspace)
+        let inserted = self.store.insert_role_workspace(&workspace)?;
+        if let Some(ws_dir) = ws_dir_to_create
+            && let Err(e) = std::fs::create_dir_all(&ws_dir)
+        {
+            let _ = self.store.update_role_workspace_status(
+                project_id,
+                &inserted.id,
+                RoleWorkspaceStatus::TornDown,
+                Some(&now()),
+                "system",
+            );
+            return Err(CoreError::Internal(format!(
+                "create role workspace dir failed: {e}"
+            )));
+        }
+        Ok(inserted)
     }
 
     /// Tears down a role workspace, cleans up its disposable directory and in-memory
-    /// takeover state, and revokes active role grants when `revoke_grants` is true.
+    /// takeover state, and revokes active grants for `(project_id, existing.role)` when
+    /// `revoke_grants` is true.
     pub fn teardown_role_workspace(
         &self,
         project_id: &str,
@@ -202,7 +244,7 @@ impl Core {
         revoke_grants: bool,
     ) -> Result<CrewRoleWorkspace> {
         self.workspaces_access(project_id)?;
-        let workspace_id = validate_short_id(workspace_id, "workspaceId")?;
+        let workspace_id = validate_path_segment(workspace_id, "workspaceId")?;
         let existing = self.store.get_role_workspace(project_id, &workspace_id)?;
 
         let torn_down_at = now();
@@ -216,14 +258,16 @@ impl Core {
 
         self.crew_takeovers.remove_workspace(&workspace_id);
 
-        let ws_dir = self.workspace_dir(project_id, &existing.run_id, &existing.id);
-        if ws_dir.exists() {
+        if let Ok(ws_dir) = self.workspace_dir(project_id, &existing.run_id, &existing.id)
+            && ws_dir.exists()
+        {
             let _ = std::fs::remove_dir_all(&ws_dir);
         }
 
         if revoke_grants {
-            let _ = self.revoke_all_role_grants_for_project(
+            let _ = self.revoke_role_grants_for_role(
                 project_id,
+                existing.role,
                 &format!("workspace_teardown:{workspace_id}"),
             )?;
         }
@@ -232,16 +276,33 @@ impl Core {
     }
 
     /// Returns all workspaces, role grants, and public takeover snapshots (no `lease_id`).
+    /// Reconciles any DB `paused_for_takeover` workspace whose in-memory takeover has expired
+    /// (65s dead-man's switch or process restart) back to `active`.
     pub fn crew_workspaces_state(&self, project_id: &str) -> Result<CrewWorkspacesState> {
         self.workspaces_access(project_id)?;
-        let workspaces = self.store.list_role_workspaces(project_id)?;
+        let mut workspaces = self.store.list_role_workspaces(project_id)?;
         let grants = self.store.list_role_grants(project_id)?;
         let ts_ms = now_ms();
-        let takeovers = workspaces
-            .iter()
-            .filter(|ws| ws.status != RoleWorkspaceStatus::TornDown)
-            .map(|ws| self.crew_takeovers.status(&ws.id, ts_ms))
-            .collect();
+        let mut takeovers = Vec::new();
+        for ws in &mut workspaces {
+            if ws.status == RoleWorkspaceStatus::TornDown {
+                continue;
+            }
+            let status = self.crew_takeovers.status(&ws.id, ts_ms);
+            if ws.status == RoleWorkspaceStatus::PausedForTakeover
+                && !status.active
+                && let Ok(reconciled) = self.store.update_role_workspace_status(
+                    project_id,
+                    &ws.id,
+                    RoleWorkspaceStatus::Active,
+                    None,
+                    "system",
+                )
+            {
+                *ws = reconciled;
+            }
+            takeovers.push(status);
+        }
         Ok(CrewWorkspacesState {
             project_id: project_id.to_owned(),
             workspaces,
@@ -251,6 +312,7 @@ impl Core {
     }
 
     /// Human takes browser control of an active role workspace.
+    /// Audits and updates SQLite (`WHERE status != 'torn_down'`) BEFORE mutating in-memory state.
     pub fn crew_take_workspace_control(
         &self,
         project_id: &str,
@@ -258,16 +320,8 @@ impl Core {
         viewer_id: &str,
     ) -> Result<TakeControlResponse> {
         self.workspaces_access(project_id)?;
-        let workspace_id = validate_short_id(workspace_id, "workspaceId")?;
+        let workspace_id = validate_path_segment(workspace_id, "workspaceId")?;
         let viewer_id = validate_short_id(viewer_id, "viewerId")?;
-        let existing = self.store.get_role_workspace(project_id, &workspace_id)?;
-        if existing.status == RoleWorkspaceStatus::TornDown {
-            return Err(CoreError::WorkspaceRefused("workspace_torn_down".into()));
-        }
-
-        let (status, lease_id) =
-            self.crew_takeovers
-                .take_control(&workspace_id, &viewer_id, now_ms());
         let _ = self.store.update_role_workspace_status(
             project_id,
             &workspace_id,
@@ -275,10 +329,14 @@ impl Core {
             None,
             "person",
         )?;
+        let (status, lease_id) =
+            self.crew_takeovers
+                .take_control(&workspace_id, &viewer_id, now_ms());
         Ok(TakeControlResponse { status, lease_id })
     }
 
     /// Releases human browser control of a role workspace.
+    /// Validates `lease_id` and commits audit + SQLite status BEFORE mutating in-memory state.
     pub fn crew_release_workspace_control(
         &self,
         project_id: &str,
@@ -286,12 +344,10 @@ impl Core {
         lease_id: Option<&str>,
     ) -> Result<BrowserTakeoverStatus> {
         self.workspaces_access(project_id)?;
-        let workspace_id = validate_short_id(workspace_id, "workspaceId")?;
+        let workspace_id = validate_path_segment(workspace_id, "workspaceId")?;
         let existing = self.store.get_role_workspace(project_id, &workspace_id)?;
-
-        let status = self
-            .crew_takeovers
-            .release_control(&workspace_id, lease_id)?;
+        self.crew_takeovers
+            .verify_release_lease(&workspace_id, lease_id)?;
         if existing.status == RoleWorkspaceStatus::PausedForTakeover {
             let _ = self.store.update_role_workspace_status(
                 project_id,
@@ -301,6 +357,6 @@ impl Core {
                 "person",
             )?;
         }
-        Ok(status)
+        self.crew_takeovers.release_control(&workspace_id, lease_id)
     }
 }

@@ -6,7 +6,7 @@ import { ConfirmDialog } from "../../../ui/Dialog";
 import { api, type ApiFailure, pauseServiceProcess, queryPreferences, readCleanupReport, readDiagnostics, repairDatabase, resumeServiceProcess, runCleanup, stopServiceProcess, updatePreferences } from "../api";
 import type { CleanupReport, JsonValue } from "../../../api/types";
 import type { ServiceProcess } from "../../../generated/ServiceProcess";
-import { fullTime, mebibytes, sizeWords } from "../../../lib/format";
+import { fullTime, mebibytes, plural, sizeWords } from "../../../lib/format";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useWorkspace } from "../../../product/state/workspace";
 import { useUi } from "../../../product/state/ui";
@@ -228,7 +228,6 @@ export function EnvironmentCleanup({ query, disabled }: { query: ProjectScopesQu
 }
 
 type Found = { count: number; size: string | null };
-const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 const factLine = ({ count, size }: Found) => (size ? `${count} · ${size}` : String(count));
 /** "Would delete 3 browser artifacts (48 MB) and 1 log (2 MB)": only what the dry run finds. */
 const previewLine = (counts: { artifact: Found; log: Found; worktree: Found }) => {

@@ -293,7 +293,10 @@ mod tests {
             receiver.recv().await.unwrap();
         }
         flood.await.unwrap();
-        assert!(receiver.try_recv().is_err());
+        assert!(matches!(
+            receiver.try_recv(),
+            Err(mpsc::error::TryRecvError::Disconnected)
+        ));
     }
 
     #[tokio::test]

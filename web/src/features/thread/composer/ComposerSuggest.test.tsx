@@ -11,7 +11,7 @@ import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { setViewportWidth } from "../../../test-support";
 import { Composer } from "./Composer";
-import { MentionMenu } from "./MentionMenu";
+import { MentionMenu } from "./input/MentionMenu";
 
 const thread: Thread = {
   id: "t1",

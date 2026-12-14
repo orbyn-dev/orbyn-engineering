@@ -4,6 +4,7 @@ import { arrangeThreads, copyReference, pinThreads, settleThreads, threadsFlat, 
 import { toFailure } from "../../lib/useAsync";
 import { layoutForWidth } from "../../lib/useLayout";
 import { navigate, type Route } from "../../product/state/route";
+import { useIdeMode } from "../../features/ide";
 import { useUi, type ContextTab, type ThemeChoice } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
 import { togglePhoneSidebar, toggleSidebarDrawer } from "../../product/shell/sidebarDrawer";
@@ -128,6 +129,11 @@ export function runShellCommand(command: string, route: Route): boolean {
       return stepThread(route, -1);
     case "thread.next":
       return stepThread(route, 1);
+    case "ide.toggleMode":
+      void useIdeMode.getState().toggleMode();
+      return true;
+    case "ide.toggleDock":
+      return useIdeMode.getState().toggleDock();
     default:
       break;
   }

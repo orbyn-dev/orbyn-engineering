@@ -4,9 +4,9 @@ import type { EngineStatus, ModelInfo, PermissionMode, Thread } from "../../../a
 import { isUnmanaged } from "../../../product/engines/unmanaged";
 import type { StashedPrompt } from "../../../product/state/ui";
 import { IconButton } from "../../../ui/controls";
-import { ContextMeter } from "./ComposerExtras";
-import { ACCESS, EffortTrigger, type AccessView, type useTraitsMenu } from "./ComposerTraits";
-import { ModelPickerTrigger } from "./ModelPicker";
+import { ContextMeter } from "./view/ComposerExtras";
+import { ACCESS, EffortTrigger, type AccessView, type useTraitsMenu } from "./chips/ComposerTraits";
+import { ModelPickerTrigger } from "./models/ModelPicker";
 
 /** The row under the field: attach, stash, model, effort, access and send or stop. */
 export function ComposerBar({

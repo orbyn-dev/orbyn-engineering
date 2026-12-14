@@ -9,7 +9,7 @@ import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
 import { codeRun } from "../../../mock/codemode";
 import { installMockFetch } from "../../test-support";
-import { ApprovalCard } from "../thread/ApprovalCard";
+import { ApprovalCard } from "../thread/prompts/ApprovalCard";
 import { resetCodeRuns } from "./useCodeRun";
 import type { CodeRunRecord } from "./types";
 
