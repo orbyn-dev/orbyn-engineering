@@ -40,6 +40,7 @@
   position: relative;
   grid-area: 1 / 1 / 2 / -1;
   width: auto;
+  border-bottom: 1px solid var(--color-border);
   background: var(--color-background);
 }
 .shell[data-layout="phone"] > .titlebar[data-nav="shown"] {
@@ -50,6 +51,7 @@
   position: absolute;
   grid-area: auto;
   width: auto;
+  border-bottom: 0;
   background: transparent;
   pointer-events: none;
 }
@@ -103,9 +105,11 @@
   background: transparent;
   color: var(--color-muted);
   cursor: pointer;
+  transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
 }
 .tbi:hover:not([data-dim]) {
   background: var(--color-rowHover);
+  color: var(--color-text);
 }
 .tbi[data-dim] {
   color: var(--color-faint);
