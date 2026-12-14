@@ -35,10 +35,10 @@ use axum::middleware::Next;
 use axum::response::Response;
 use std::sync::Arc;
 
-use crate::http::ApiFailure;
-use crate::http::access::Access;
+use crate::http::{ApiFailure, access::Access};
 
-pub use super::classes_enforced::ENFORCED;
+mod enforced;
+pub use enforced::ENFORCED;
 
 /// Routes that stay `Local` as a whole but check the key in their handler for part of the request body (docs/worker-token-isolation.md,
 /// "field-level"): `(method, path, field)`. A test fails for an entry that is not a `local` row of `tests/routes.json`, and
