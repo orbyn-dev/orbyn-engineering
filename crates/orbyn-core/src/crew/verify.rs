@@ -660,6 +660,11 @@ impl Core {
                 verdict.checks.len()
             )
         };
+        let decision = if passed {
+            GateDecision::Pass
+        } else {
+            GateDecision::Fail
+        };
         let mut gate = Gate {
             v: 0,
             id: key.id.clone(),
@@ -669,11 +674,7 @@ impl Core {
             run_id: run_id.clone(),
             stage: GateStage::Checks,
             subject: key.brief.clone(),
-            decision: if passed {
-                GateDecision::Pass
-            } else {
-                GateDecision::Fail
-            },
+            decision,
             decided_by: GateDecider::Code,
             evidence: verdict.evidence.clone(),
             reason: short(&reason)?,
@@ -681,65 +682,6 @@ impl Core {
         };
         gate.validate()?;
         gate.id = CrewObject::Gate(gate.clone()).computed_id()?;
-        let gate_id = gate.id.as_str().to_owned();
-        self.store
-            .add_crew_object(&task.id, &CrewObject::Gate(gate))
-            .map_err(internal)?;
-        self.record_gate_decision_evidence(task, &gate_id, verdict);
-        Ok(())
-    }
-
-    fn record_gate_decision_evidence(&self, task: &CrewTask, gate_id: &str, verdict: &Judgement) {
-        let Ok(Some(project_id)) = self.store.crew_project_of_task(&task.id) else {
-            return;
-        };
-        let Ok(Some(brief)) = self.store.crew_brief(&task.id) else {
-            return;
-        };
-        let owned_paths: Vec<String> = brief
-            .files
-            .iter()
-            .map(|grant| grant.path.as_str().to_owned())
-            .collect();
-        let mut seen = std::collections::HashSet::new();
-        let input = super::decisions::DecisionResolutionInput {
-            project_id: &project_id,
-            task_text: brief.outcome.as_str(),
-            owned_paths: &owned_paths,
-            impacted_symbols: &[],
-            current_revision: Some(verdict.commit.as_str()),
-        };
-        let Ok(resolution) = self.resolve_decisions_for_task(&input, &mut seen) else {
-            return;
-        };
-        if resolution.matches.is_empty() {
-            return;
-        }
-        let version_ids: Vec<String> = resolution
-            .matches
-            .into_iter()
-            .map(|m| m.version_id)
-            .collect();
-        let check_id = verdict
-            .failures
-            .first()
-            .map(|f| f.id.as_str())
-            .unwrap_or("crew_verify");
-        let uri = format!("crew://task/{}/gate/{gate_id}", task.id);
-        if let Err(error) = self.record_verification_decision_evidence(
-            &project_id,
-            &version_ids,
-            check_id,
-            orbyn_contracts::DecisionEvidenceCheckKind::ProjectTest,
-            verdict.commit.as_str(),
-            verdict.passed(),
-            Some(&uri),
-        ) {
-            tracing::debug!(
-                %error,
-                task_id = %task.id,
-                "could not link crew_verify gate evidence to project decisions"
-            );
-        }
+        self.store_and_link_gate(task, gate, verdict)
     }
 }

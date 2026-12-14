@@ -4,8 +4,8 @@ use std::fs;
 use orbyn_contracts::CrewBotRole;
 
 use super::{
-    LANGUAGE_GUIDES, RepoStackProfile, SKILL_MANIFEST, SkillSelectionInput, StackFramework,
-    StackLanguage, TaskComplexityTier, lookup_skill, select_skill_obligations,
+    LANGUAGE_GUIDES, RepoStackProfile, SkillSelectionInput, StackFramework, StackLanguage,
+    TaskComplexityTier, all_skills, lookup_skill, select_skill_obligations,
 };
 use crate::testing::TempDir;
 
@@ -64,12 +64,13 @@ const PINNED_CATALOG_SKILLS: [&str; 50] = [
 
 #[test]
 fn manifest_covers_all_50_catalog_skills_and_language_guides() {
-    assert_eq!(SKILL_MANIFEST.len(), 50);
-    let manifest_names: BTreeSet<&str> = SKILL_MANIFEST.iter().map(|s| s.skill_name).collect();
+    let all: Vec<_> = all_skills().collect();
+    assert_eq!(all.len(), 50);
+    let manifest_names: BTreeSet<&str> = all.iter().map(|s| s.skill_name).collect();
     let pinned_names: BTreeSet<&str> = PINNED_CATALOG_SKILLS.into_iter().collect();
     assert_eq!(manifest_names, pinned_names);
 
-    for spec in SKILL_MANIFEST {
+    for spec in all {
         assert!(!spec.category.is_empty(), "{}", spec.skill_name);
         assert!(!spec.obligations.is_empty(), "{}", spec.skill_name);
         assert!(!spec.non_conclusions.is_empty(), "{}", spec.skill_name);
@@ -255,5 +256,143 @@ fn tiered_token_budget_gating_and_dynamic_diff_expansion() {
             .skills
             .iter()
             .any(|s| s.skill_name == "orbyn-data-migration")
+    );
+}
+
+#[test]
+fn validate_bot_skill_profile_validates_and_trims() {
+    let dir = TempDir::new();
+    let store = crate::store::Store::open(&dir.path().join("db.sqlite3"), "test").unwrap();
+    store
+        .save_profile(&orbyn_contracts::SkillProfile {
+            id: "frontend-specialist".into(),
+            name: "Frontend Specialist".into(),
+            skills: vec!["orbyn-ui-design".into()],
+        })
+        .unwrap();
+
+    for bad in ["", "   ", "bad\nprofile", "does-not-exist"] {
+        let mut p = Some(bad.to_owned());
+        assert!(
+            matches!(
+                super::validate_bot_skill_profile(&store, &mut p, "builder"),
+                Err(crate::error::CoreError::Invalid(_))
+            ),
+            "expected invalid for {bad:?}"
+        );
+    }
+
+    let mut def = Some(" default ".to_owned());
+    super::validate_bot_skill_profile(&store, &mut def, "builder").unwrap();
+    assert_eq!(def.as_deref(), Some("default"));
+
+    let mut custom = Some("  frontend-specialist  ".to_owned());
+    super::validate_bot_skill_profile(&store, &mut custom, "builder").unwrap();
+    assert_eq!(custom.as_deref(), Some("frontend-specialist"));
+
+    assert_eq!(
+        super::effective_skill_profile(Some("  bot-prof  "), Some("owner-prof")).as_deref(),
+        Some("bot-prof")
+    );
+    assert_eq!(
+        super::effective_skill_profile(None, Some("owner-prof")).as_deref(),
+        Some("owner-prof")
+    );
+}
+
+#[tokio::test]
+async fn library_skill_load_enforces_64kib_cap() {
+    use crate::error::CoreError;
+    use crate::project::workspace::Workspace;
+    use crate::store::Store;
+    use crate::testing::library;
+    use crate::tools::local_skills::MAX_SKILL_BYTES;
+    use crate::tools::skills::SkillService;
+    use orbyn_contracts::WorkspaceSetup;
+    use std::sync::Arc;
+
+    let dir = TempDir::new();
+    let root = library(&dir.path().join("library"));
+    let data = dir.path().join("data");
+    fs::create_dir_all(&data).unwrap();
+    let store = Arc::new(Store::open(&data.join("db"), "e").unwrap());
+    let workspace =
+        Arc::new(Workspace::new(store.clone(), data.clone(), "u".into(), None).unwrap());
+    workspace
+        .setup(WorkspaceSetup {
+            url: None,
+            adopt_path: Some(root.to_string_lossy().into_owned()),
+        })
+        .await
+        .unwrap();
+    let service = SkillService::new(store, workspace, data);
+
+    let allowed = vec!["how".to_owned()];
+    let header = "---\nname: how\ndescription: \"Trace\"\n---\n";
+    let exact = format!("{header}{}", "a".repeat(MAX_SKILL_BYTES - header.len()));
+    fs::write(dir.path().join("library/skills/how/SKILL.md"), &exact).unwrap();
+    assert_eq!(
+        service.load("how", None, &allowed).unwrap().len(),
+        MAX_SKILL_BYTES
+    );
+
+    let oversized = format!("{exact}x");
+    fs::write(dir.path().join("library/skills/how/SKILL.md"), &oversized).unwrap();
+    let err = service.load("how", None, &allowed).unwrap_err();
+    assert!(matches!(err, CoreError::Invalid(_)), "{err:?}");
+}
+
+#[test]
+fn reusable_child_thread_requires_matching_skill_profile() {
+    let dir = TempDir::new();
+    let mut config =
+        crate::app::CoreConfig::new(dir.path().to_owned(), "http://127.0.0.1:1".into());
+    config.crew_preview = true;
+    config.crew_confine_workers = false;
+    let core = crate::app::Core::open(config).unwrap();
+    let project =
+        crate::crew::fixtures::project(&core, &dir.path().to_string_lossy(), "Reuse", false);
+    let parent = core
+        .store
+        .create_thread(crate::store::NewThread {
+            project_id: project.id.clone(),
+            title: "lead".into(),
+            engine: "alpha".into(),
+            model: None,
+            cwd: "/project".into(),
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: None,
+            relation: None,
+            scratch: false,
+        })
+        .unwrap();
+    let child = core
+        .store
+        .create_thread(crate::store::NewThread {
+            project_id: project.id.clone(),
+            title: "Crew @builder".into(),
+            engine: "alpha".into(),
+            model: None,
+            cwd: "/project".into(),
+            worktree: None,
+            skill_profile: Some("prof-a".into()),
+            parent_thread_id: Some(parent.id.clone()),
+            relation: Some("subagent".into()),
+            scratch: false,
+        })
+        .unwrap();
+    assert_eq!(
+        core.find_reusable_child_thread(&parent.id, "builder", "alpha", "/project", Some("prof-a"))
+            .map(|t| t.id),
+        Some(child.id)
+    );
+    assert!(
+        core.find_reusable_child_thread(&parent.id, "builder", "alpha", "/project", Some("prof-b"))
+            .is_none()
+    );
+    assert!(
+        core.find_reusable_child_thread(&parent.id, "builder", "alpha", "/project", None)
+            .is_none()
     );
 }

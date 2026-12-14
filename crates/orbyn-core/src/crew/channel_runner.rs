@@ -1427,20 +1427,8 @@ impl Core {
                 turn_budget_hit: false,
             };
 
-            let effective_skill_profile = bot_cfg
-                .skill_profile
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-                .or_else(|| parent_thread.skill_profile.clone());
-            let reusable_child = self.find_reusable_child_thread(
-                &thread_id,
-                &bot_id,
-                provider,
-                &expected_cwd,
-                effective_skill_profile.as_deref(),
-            );
+            let reusable_child =
+                self.find_reusable_bot_child(&parent_thread, bot_cfg, provider, &expected_cwd);
 
             let start_result: CoreResult<String> = if let Err(error) = self
                 .start_goal_attempt(
@@ -1542,8 +1530,8 @@ impl Core {
                     // `None`) so `delegation.rs` / `selection::merged` / `apply_selection` use the
                     // engine/model default instead of inheriting the lead thread's effort.
                     effort: Some(wanted.effort.clone().unwrap_or_default()),
-                    options: Default::default(),
                     skill_profile: bot_cfg.skill_profile.clone(),
+                    ..Default::default()
                 };
                 let before_start = |child: &Thread| -> CoreResult<()> {
                     if child
@@ -1730,7 +1718,7 @@ impl Core {
         })
     }
 
-    fn find_reusable_child_thread(
+    pub(in crate::crew) fn find_reusable_child_thread(
         &self,
         parent_thread_id: &str,
         bot_id: &str,
@@ -3632,9 +3620,7 @@ mod tests {
             provider: "alpha".into(),
             model: "default".into(),
             effort,
-            worktree_isolated: false,
-            enabled: true,
-            skill_profile: None,
+            ..Default::default()
         }
     }
 
@@ -4029,9 +4015,7 @@ mod tests {
             provider: "alpha".into(),
             model: "default".into(),
             effort: BotEffort::Medium,
-            worktree_isolated: false,
-            enabled: true,
-            skill_profile: None,
+            ..Default::default()
         };
         let researcher = CrewBotConfig {
             id: "research".into(),
@@ -4042,9 +4026,7 @@ mod tests {
             provider: "alpha".into(),
             model: "default".into(),
             effort: BotEffort::Medium,
-            worktree_isolated: false,
-            enabled: true,
-            skill_profile: None,
+            ..Default::default()
         };
         let builder = CrewBotConfig {
             id: "build".into(),
@@ -4056,8 +4038,7 @@ mod tests {
             model: "default".into(),
             effort: BotEffort::Medium,
             worktree_isolated: true,
-            enabled: true,
-            skill_profile: None,
+            ..Default::default()
         };
         let mut disabled = test_bot(BotEffort::Low);
         disabled.id = "hidden".into();
@@ -4210,9 +4191,7 @@ mod tests {
             provider: "alpha".into(),
             model: "default".into(),
             effort: BotEffort::Medium,
-            worktree_isolated: false,
-            enabled: true,
-            skill_profile: None,
+            ..Default::default()
         };
 
         let researcher = build_worker_prompt(
@@ -6151,9 +6130,7 @@ mod tests {
             provider: "alpha".into(),
             model: "alpha-chief-v2".into(),
             effort: BotEffort::High,
-            worktree_isolated: false,
-            enabled: true,
-            skill_profile: None,
+            ..Default::default()
         };
         let mut profile = test_profile(&project.id, test_bot(BotEffort::Medium));
         profile.roster.insert(0, chief_bot);
@@ -6432,9 +6409,7 @@ mod tests {
             provider: "alpha".into(),
             model: "default".into(),
             effort: BotEffort::Medium,
-            worktree_isolated: false,
-            enabled: true,
-            skill_profile: None,
+            ..Default::default()
         };
         let mut profile = test_profile(&project.id, builder.clone());
         profile.roster.push(reviewer.clone());
@@ -7327,9 +7302,7 @@ mod tests {
             provider: "alpha".into(),
             model: "default".into(),
             effort: BotEffort::Medium,
-            worktree_isolated: false,
-            enabled: true,
-            skill_profile: None,
+            ..Default::default()
         };
         let mut profile = test_profile(&project.id, builder_bot.clone());
         profile.roster.push(research_bot);
@@ -7620,17 +7593,6 @@ mod tests {
             .find_reusable_child_thread(&parent.id, "builder", "alpha", "/project", None)
             .expect("must rehydrate persistent child thread from SQLite");
         assert_eq!(reused.id, persisted_child.id);
-        // Changing skill_profile must not reuse a child thread bound to a different profile.
-        assert!(
-            core.find_reusable_child_thread(
-                &parent.id,
-                "builder",
-                "alpha",
-                "/project",
-                Some("specialist"),
-            )
-            .is_none()
-        );
 
         // Now cached in memory too.
         let cached = {
@@ -7685,9 +7647,7 @@ mod tests {
             provider: "removed-cli".into(),
             model: "default".into(),
             effort: BotEffort::Medium,
-            worktree_isolated: false,
-            enabled: true,
-            skill_profile: None,
+            ..Default::default()
         };
         let mut stale_ready = test_profile(&project.id, builder.clone());
         stale_ready.roster.push(reviewer);
@@ -7817,9 +7777,7 @@ mod tests {
             provider: "alpha".into(),
             model: "default".into(),
             effort: BotEffort::Medium,
-            worktree_isolated: false,
-            enabled: true,
-            skill_profile: None,
+            ..Default::default()
         };
         let mut profile = test_profile(&project.id, builder.clone());
         profile.roster.push(reviewer.clone());

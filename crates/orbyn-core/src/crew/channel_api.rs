@@ -1076,9 +1076,7 @@ mod tests {
                 provider: "claude".to_owned(),
                 model: "default".to_owned(),
                 effort: BotEffort::Default,
-                worktree_isolated: false,
-                enabled: true,
-                skill_profile: None,
+                ..Default::default()
             });
             core.crew_save_global_settings(&global).unwrap();
 

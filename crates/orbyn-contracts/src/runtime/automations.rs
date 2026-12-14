@@ -213,6 +213,7 @@ pub struct TaskRun {
 }
 
 wire! {
+#[derive(Default)]
 pub struct DelegateTask {
     pub prompt: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

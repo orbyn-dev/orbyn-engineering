@@ -800,16 +800,9 @@ impl RunManager {
         // What the engine reads is masked once, here, for every engine; the person's own
         // message, the queue and the timeline keep the text as typed. A `/goal` is kept as typed.
         let sent_prompt = self.mask_for_engine(&thread.project_id, &prompt)?;
-        let crew_context = if injects_crew_coordinator(&kind) {
-            if let Some(core) = crew.as_ref() {
-                core.crew_turn_context_with_sem(thread, &sent_prompt, &route.selection)
-                    .await
-            } else {
-                None
-            }
-        } else {
-            None
-        };
+        let ctx_core = crew.as_deref().filter(|_| injects_crew_coordinator(&kind));
+        let crew_context =
+            crate::app::Core::crew_ctx(ctx_core, thread, &sent_prompt, &route.selection).await;
         let mut context = run_context(&RunContext {
             library: &root,
             revision: &revision,

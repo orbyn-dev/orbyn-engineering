@@ -1654,8 +1654,7 @@ mod tests {
             model: "gpt-5.3-codex".to_owned(),
             effort: BotEffort::High,
             worktree_isolated: true,
-            enabled: true,
-            skill_profile: None,
+            ..Default::default()
         };
 
         // 1. Default inheritance from parent Crew Bot (not Chief of Staff).

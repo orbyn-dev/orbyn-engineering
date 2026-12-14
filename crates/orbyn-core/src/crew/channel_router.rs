@@ -638,8 +638,7 @@ impl ThreadChannelService {
                     model: item.model.clone().unwrap_or_else(|| "default".to_owned()),
                     effort: item.effort.unwrap_or_default(),
                     worktree_isolated: item.is_writer,
-                    enabled: true,
-                    skill_profile: None,
+                    ..Default::default()
                 });
             let builder_root = is_builder_writer(&cfg);
             if !rec.tasks.iter().any(|t| t.task_id == item.task_id) {
@@ -2286,8 +2285,7 @@ mod tests {
                 model: "default".to_owned(),
                 effort: BotEffort::High,
                 worktree_isolated: true,
-                enabled: true,
-                skill_profile: None,
+                ..Default::default()
             },
             CrewBotConfig {
                 id: "reviewer".to_owned(),
@@ -2298,9 +2296,7 @@ mod tests {
                 provider: "claude".to_owned(),
                 model: "default".to_owned(),
                 effort: BotEffort::High,
-                worktree_isolated: false,
-                enabled: true,
-                skill_profile: None,
+                ..Default::default()
             },
             CrewBotConfig {
                 id: "designer".to_owned(),
@@ -2312,8 +2308,7 @@ mod tests {
                 model: "default".to_owned(),
                 effort: BotEffort::Medium,
                 worktree_isolated: true,
-                enabled: true,
-                skill_profile: None,
+                ..Default::default()
             },
         ];
         p
@@ -3299,9 +3294,7 @@ mod tests {
             provider: "claude".to_owned(),
             model: "default".to_owned(),
             effort: BotEffort::Medium,
-            worktree_isolated: false,
-            enabled: true,
-            skill_profile: None,
+            ..Default::default()
         });
         profile.roster.push(CrewBotConfig {
             id: "ui-bot".to_owned(),
@@ -3312,9 +3305,7 @@ mod tests {
             provider: "claude".to_owned(),
             model: "default".to_owned(),
             effort: BotEffort::Medium,
-            worktree_isolated: false,
-            enabled: true,
-            skill_profile: None,
+            ..Default::default()
         });
         let global = CrewGlobalSettings::default();
 
@@ -3427,9 +3418,7 @@ mod tests {
             provider: "claude".to_owned(),
             model: "default".to_owned(),
             effort: BotEffort::Medium,
-            worktree_isolated: false,
-            enabled: true,
-            skill_profile: None,
+            ..Default::default()
         };
         let custom = CrewBotConfig {
             id: "custom".to_owned(),
@@ -3440,9 +3429,7 @@ mod tests {
             provider: "claude".to_owned(),
             model: "default".to_owned(),
             effort: BotEffort::Medium,
-            worktree_isolated: false,
-            enabled: true,
-            skill_profile: None,
+            ..Default::default()
         };
         profile.roster.push(tester.clone());
         profile.roster.push(custom.clone());
@@ -3496,9 +3483,7 @@ mod tests {
                 provider: "claude".to_owned(),
                 model: "default".to_owned(),
                 effort: BotEffort::High,
-                worktree_isolated: false,
-                enabled: true,
-                skill_profile: None,
+                ..Default::default()
             },
         );
         let global = CrewGlobalSettings::default();

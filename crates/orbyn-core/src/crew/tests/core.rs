@@ -767,9 +767,7 @@ async fn ready_team_profile_hides_crew_route_and_routes_via_profile_without_tier
                     provider: "opencode".into(),
                     model: "deepseek-v4.1-flash-free".into(),
                     effort: BotEffort::Medium,
-                    worktree_isolated: false,
-                    enabled: true,
-                    skill_profile: None,
+                    ..Default::default()
                 },
                 CrewBotConfig {
                     id: "research".into(),
@@ -780,9 +778,7 @@ async fn ready_team_profile_hides_crew_route_and_routes_via_profile_without_tier
                     provider: "opencode".into(),
                     model: "deepseek-v4.1-flash-free".into(),
                     effort: BotEffort::Medium,
-                    worktree_isolated: false,
-                    enabled: true,
-                    skill_profile: None,
+                    ..Default::default()
                 },
                 CrewBotConfig {
                     id: "build".into(),
@@ -794,8 +790,7 @@ async fn ready_team_profile_hides_crew_route_and_routes_via_profile_without_tier
                     model: "deepseek-v4.1-flash-free".into(),
                     effort: BotEffort::Medium,
                     worktree_isolated: true,
-                    enabled: true,
-                    skill_profile: None,
+                    ..Default::default()
                 },
             ],
             max_parallel_bots: 4,

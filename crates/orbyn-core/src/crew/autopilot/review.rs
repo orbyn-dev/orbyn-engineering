@@ -2103,9 +2103,7 @@ mod tests {
                     provider: "opencode".into(),
                     model: "default".into(),
                     effort: BotEffort::High,
-                    worktree_isolated: false,
-                    enabled: true,
-                    skill_profile: None,
+                    ..Default::default()
                 },
                 CrewBotConfig {
                     id: "build".into(),
@@ -2117,8 +2115,7 @@ mod tests {
                     model: "default".into(),
                     effort: BotEffort::Medium,
                     worktree_isolated: true,
-                    enabled: true,
-                    skill_profile: None,
+                    ..Default::default()
                 },
                 CrewBotConfig {
                     id: "review".into(),
@@ -2129,9 +2126,7 @@ mod tests {
                     provider: "codex".into(),
                     model: "default".into(),
                     effort: BotEffort::High,
-                    worktree_isolated: false,
-                    enabled: true,
-                    skill_profile: None,
+                    ..Default::default()
                 },
             ],
             updated_at: None,
@@ -2426,8 +2421,7 @@ mod tests {
                 model: "default".into(),
                 effort: BotEffort::Medium,
                 worktree_isolated: true,
-                enabled: true,
-                skill_profile: None,
+                ..Default::default()
             }],
             updated_at: None,
         };
@@ -2687,8 +2681,7 @@ mod tests {
                     model: "default".into(),
                     effort: BotEffort::High,
                     worktree_isolated: true,
-                    enabled: true,
-                    skill_profile: None,
+                    ..Default::default()
                 },
                 CrewBotConfig {
                     id: "review".into(),
@@ -2699,9 +2692,7 @@ mod tests {
                     provider: "claude".into(),
                     model: "default".into(),
                     effort: BotEffort::High,
-                    worktree_isolated: false,
-                    enabled: true,
-                    skill_profile: None,
+                    ..Default::default()
                 },
                 CrewBotConfig {
                     id: "research".into(),
@@ -2712,9 +2703,7 @@ mod tests {
                     provider: "claude".into(),
                     model: "default".into(),
                     effort: BotEffort::Medium,
-                    worktree_isolated: false,
-                    enabled: true,
-                    skill_profile: None,
+                    ..Default::default()
                 },
             ],
             updated_at: None,
@@ -2970,8 +2959,7 @@ mod tests {
             model: "default".into(),
             effort: BotEffort::High,
             worktree_isolated: true,
-            enabled: true,
-            skill_profile: None,
+            ..Default::default()
         };
         let reviewer = CrewBotConfig {
             id: "review".into(),
@@ -2982,9 +2970,7 @@ mod tests {
             provider: "claude".into(),
             model: "default".into(),
             effort: BotEffort::High,
-            worktree_isolated: false,
-            enabled: true,
-            skill_profile: None,
+            ..Default::default()
         };
         let mut profile = ProjectCrewProfile {
             project_id: project.id.clone(),
@@ -3225,8 +3211,7 @@ mod tests {
                 model: "default".into(),
                 effort: BotEffort::High,
                 worktree_isolated: true,
-                enabled: true,
-                skill_profile: None,
+                ..Default::default()
             }],
             updated_at: None,
         };

@@ -124,6 +124,24 @@ pub struct CrewBotConfig {
 }
 }
 
+impl Default for CrewBotConfig {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            role: CrewBotRole::default(),
+            face_shape: BotFaceShape::default(),
+            face_color: String::new(),
+            provider: String::new(),
+            model: String::new(),
+            effort: BotEffort::default(),
+            worktree_isolated: false,
+            enabled: true,
+            skill_profile: None,
+        }
+    }
+}
+
 wire! {
 /// Global Crew defaults configured in Settings -> Crew and persisted in the `settings` table.
 pub struct CrewGlobalSettings {

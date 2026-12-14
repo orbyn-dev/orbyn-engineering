@@ -15,8 +15,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use orbyn_contracts::CrewBotRole;
 
 pub use manifest::{
-    LANGUAGE_GUIDES, LanguageGuideSpec, SKILL_MANIFEST, SkillObligationSpec, SkillTriggers,
-    lookup_language_guide_by_ext, lookup_language_guide_by_lang, lookup_skill,
+    LANGUAGE_GUIDES, LanguageGuideSpec, SKILL_MANIFEST_PARTS, SkillObligationSpec, SkillTriggers,
+    all_skills, lookup_language_guide_by_ext, lookup_language_guide_by_lang, lookup_skill,
 };
 pub use stack::{RepoStackProfile, StackFramework, StackLanguage, StackMarker};
 
@@ -326,7 +326,7 @@ pub fn select_skill_obligations(input: &SkillSelectionInput<'_>) -> SkillSelecti
     }
 
     // 3. Evaluate all 50 manifest entries deterministically.
-    for spec in SKILL_MANIFEST {
+    for spec in all_skills() {
         if !spec.auto_eligible && !explicit_set.contains(spec.skill_name) {
             continue;
         }
@@ -497,4 +497,63 @@ pub fn select_skill_obligations(input: &SkillSelectionInput<'_>) -> SkillSelecti
         skills: selected,
         language_guides,
     }
+}
+
+/// Resolves the effective skill profile for a delegated Crew worker: prefers the bot's
+/// configured non-empty profile, falling back to the parent thread's profile.
+pub(crate) fn effective_skill_profile(
+    bot_profile: Option<&str>,
+    parent_profile: Option<&str>,
+) -> Option<String> {
+    bot_profile
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .or_else(|| parent_profile.map(str::to_owned))
+}
+
+/// Validates and trims an optional per-bot `skill_profile` against the store.
+pub(crate) fn validate_bot_skill_profile(
+    store: &crate::store::Store,
+    skill_profile: &mut Option<String>,
+    bot_id: &str,
+) -> crate::error::Result<()> {
+    let Some(raw) = skill_profile.as_deref() else {
+        return Ok(());
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(crate::error::CoreError::Invalid(format!(
+            "bot '{bot_id}' skill_profile must not be empty"
+        )));
+    }
+    if trimmed.chars().any(char::is_control) {
+        return Err(crate::error::CoreError::Invalid(format!(
+            "bot '{bot_id}' skill_profile contains unsupported control characters"
+        )));
+    }
+    if trimmed != crate::tools::skills::DEFAULT_PROFILE && store.profile(trimmed)?.is_none() {
+        return Err(crate::error::CoreError::Invalid(format!(
+            "bot '{bot_id}' references unknown skill_profile '{trimmed}'"
+        )));
+    }
+    *skill_profile = Some(trimmed.to_owned());
+    Ok(())
+}
+
+/// Reads a library skill file bounded at `MAX_SKILL_BYTES` (64 KiB).
+pub(crate) fn read_bounded(path: &std::path::Path) -> crate::error::Result<String> {
+    use std::io::Read;
+    let limit = crate::tools::local_skills::MAX_SKILL_BYTES;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take((limit + 1) as u64)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > limit {
+        return Err(crate::error::CoreError::Invalid(format!(
+            "skill file exceeds the {limit} byte limit."
+        )));
+    }
+    String::from_utf8(bytes)
+        .map_err(|_| crate::error::CoreError::Invalid("skill file is not valid UTF-8.".into()))
 }

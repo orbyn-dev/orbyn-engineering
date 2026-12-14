@@ -393,8 +393,7 @@ fn delegate(label: &str) -> orbyn_contracts::DelegateTask {
         engine: Some("alpha".into()),
         model: None,
         effort: None,
-        options: Default::default(),
-        skill_profile: None,
+        ..Default::default()
     }
 }
 

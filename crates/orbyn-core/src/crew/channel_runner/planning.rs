@@ -11,6 +11,41 @@ use crate::crew::futures::{changed_obligations, obligations, paradox, scenarios}
 use crate::crew::skills::{RepoStackProfile, SkillSelectionInput, select_skill_obligations};
 
 impl Core {
+    pub(crate) async fn crew_ctx(
+        core: Option<&Self>,
+        thread: &Thread,
+        prompt: &str,
+        selected: &[String],
+    ) -> Option<String> {
+        match core {
+            Some(core) => {
+                core.crew_turn_context_with_sem(thread, prompt, selected)
+                    .await
+            }
+            None => None,
+        }
+    }
+
+    pub(super) fn find_reusable_bot_child(
+        &self,
+        parent: &Thread,
+        bot_cfg: &orbyn_contracts::CrewBotConfig,
+        provider: &str,
+        expected_cwd: &str,
+    ) -> Option<Thread> {
+        let profile = crate::crew::skills::effective_skill_profile(
+            bot_cfg.skill_profile.as_deref(),
+            parent.skill_profile.as_deref(),
+        );
+        self.find_reusable_child_thread(
+            &parent.id,
+            &bot_cfg.id,
+            provider,
+            expected_cwd,
+            profile.as_deref(),
+        )
+    }
+
     /// Async turn-context builder that enriches deterministic decision resolution with
     /// `sem_impact` affected symbols when `sem` is available on the checkout (0 LLM calls,
     /// graceful fallback when `sem` is unavailable).

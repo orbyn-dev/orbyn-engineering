@@ -5,7 +5,6 @@
 //! library's revision plus its dirty flag.
 
 use std::collections::BTreeSet;
-use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -17,7 +16,7 @@ use crate::error::{CoreError, Result};
 use crate::project::workspace::{Workspace, native_skills_available};
 use crate::redaction::Redactor;
 use crate::store::Store;
-use crate::tools::local_skills::{LocalSkill, LocalSkillWrite, LocalSkills, MAX_SKILL_BYTES};
+use crate::tools::local_skills::{LocalSkill, LocalSkillWrite, LocalSkills};
 use crate::util::canonicalize;
 
 pub const DEFAULT_PROFILE: &str = "default";
@@ -422,25 +421,7 @@ impl SkillService {
         if !path.starts_with(&root) {
             return Err(CoreError::NotFound("skill file".into()));
         }
-        let meta = std::fs::metadata(&path)?;
-        if meta.len() > MAX_SKILL_BYTES as u64 {
-            return Err(CoreError::Invalid(format!(
-                "skill file exceeds the {MAX_SKILL_BYTES} byte limit."
-            )));
-        }
-        let file_handle = std::fs::File::open(&path)?;
-        let mut bytes = Vec::new();
-        file_handle
-            .take((MAX_SKILL_BYTES + 1) as u64)
-            .read_to_end(&mut bytes)?;
-        if bytes.len() > MAX_SKILL_BYTES {
-            return Err(CoreError::Invalid(format!(
-                "skill file exceeds the {MAX_SKILL_BYTES} byte limit."
-            )));
-        }
-        let text = String::from_utf8(bytes)
-            .map_err(|_| CoreError::Invalid("skill file is not valid UTF-8.".into()))?;
-        Ok((text, "library"))
+        Ok((crate::crew::skills::read_bounded(&path)?, "library"))
     }
 }
 
@@ -977,25 +958,5 @@ Read this before changing how a redirect is followed.
                 .unwrap()
                 .is_empty()
         );
-    }
-
-    #[tokio::test]
-    async fn load_enforces_64kib_cap_on_library_skills() {
-        let (dir, service) = fixture().await;
-        let allowed = vec!["how".to_owned()];
-        let header = "---\nname: how\ndescription: \"Trace\"\n---\n";
-        let exact = format!("{header}{}", "a".repeat(MAX_SKILL_BYTES - header.len()));
-        assert_eq!(exact.len(), MAX_SKILL_BYTES);
-        std::fs::write(dir.path().join("library/skills/how/SKILL.md"), &exact).unwrap();
-        assert_eq!(
-            service.load("how", None, &allowed).unwrap().len(),
-            MAX_SKILL_BYTES
-        );
-
-        let oversized = format!("{exact}x");
-        assert_eq!(oversized.len(), MAX_SKILL_BYTES + 1);
-        std::fs::write(dir.path().join("library/skills/how/SKILL.md"), &oversized).unwrap();
-        let err = service.load("how", None, &allowed).unwrap_err();
-        assert!(matches!(err, CoreError::Invalid(_)), "{err:?}");
     }
 }

@@ -284,29 +284,7 @@ fn validate_bot_roster(store: &Store, roster: &mut [CrewBotConfig]) -> Result<()
                 bot.name
             )));
         }
-        if let Some(raw) = bot.skill_profile.as_deref() {
-            let trimmed = raw.trim();
-            if trimmed.is_empty() {
-                return Err(CoreError::Invalid(format!(
-                    "bot '{}' skill_profile must not be empty",
-                    bot.id
-                )));
-            }
-            if trimmed.chars().any(char::is_control) {
-                return Err(CoreError::Invalid(format!(
-                    "bot '{}' skill_profile contains unsupported control characters",
-                    bot.id
-                )));
-            }
-            if trimmed != crate::tools::skills::DEFAULT_PROFILE && store.profile(trimmed)?.is_none()
-            {
-                return Err(CoreError::Invalid(format!(
-                    "bot '{}' references unknown skill_profile '{}'",
-                    bot.id, trimmed
-                )));
-            }
-            bot.skill_profile = Some(trimmed.to_owned());
-        }
+        crate::crew::skills::validate_bot_skill_profile(store, &mut bot.skill_profile, &bot.id)?;
     }
     Ok(())
 }
@@ -643,8 +621,7 @@ impl SetupProber {
                             &writer_model,
                         ),
                         worktree_isolated: true,
-                        enabled: true,
-                        skill_profile: None,
+                        ..Default::default()
                     },
                     CrewBotConfig {
                         id: "reviewer".to_owned(),
@@ -659,9 +636,7 @@ impl SetupProber {
                             reviewer_catalog,
                             &reviewer_model,
                         ),
-                        worktree_isolated: false,
-                        enabled: true,
-                        skill_profile: None,
+                        ..Default::default()
                     },
                     CrewBotConfig {
                         id: "designer".to_owned(),
@@ -677,8 +652,7 @@ impl SetupProber {
                             &writer_model,
                         ),
                         worktree_isolated: true,
-                        enabled: true,
-                        skill_profile: None,
+                        ..Default::default()
                     },
                 ]
             }
@@ -1474,8 +1448,7 @@ mod tests {
                 model: "default".to_owned(),
                 effort: BotEffort::Max,
                 worktree_isolated: true,
-                enabled: true,
-                skill_profile: None,
+                ..Default::default()
             }],
             ..CrewGlobalSettings::default()
         };
@@ -1572,9 +1545,7 @@ mod tests {
                     provider: "codex".to_owned(),
                     model: "default".to_owned(),
                     effort: BotEffort::Medium,
-                    worktree_isolated: false,
-                    enabled: true,
-                    skill_profile: None,
+                    ..Default::default()
                 },
                 CrewBotConfig {
                     id: "label-bot".to_owned(),
@@ -1585,9 +1556,7 @@ mod tests {
                     provider: "codex".to_owned(),
                     model: "Fake Small".to_owned(),
                     effort: BotEffort::Low,
-                    worktree_isolated: false,
-                    enabled: true,
-                    skill_profile: None,
+                    ..Default::default()
                 },
                 CrewBotConfig {
                     id: "custom-bot".to_owned(),
@@ -1598,9 +1567,7 @@ mod tests {
                     provider: "codex".to_owned(),
                     model: "my-custom".to_owned(),
                     effort: BotEffort::Medium,
-                    worktree_isolated: false,
-                    enabled: true,
-                    skill_profile: None,
+                    ..Default::default()
                 },
                 CrewBotConfig {
                     id: "stale-model-bot".to_owned(),
@@ -1611,9 +1578,7 @@ mod tests {
                     provider: "codex".to_owned(),
                     model: "DeepSeek V4".to_owned(),
                     effort: BotEffort::Medium,
-                    worktree_isolated: false,
-                    enabled: true,
-                    skill_profile: None,
+                    ..Default::default()
                 },
                 CrewBotConfig {
                     id: "moved-provider-bot".to_owned(),
@@ -1624,9 +1589,7 @@ mod tests {
                     provider: "missing".to_owned(),
                     model: "old-provider-model".to_owned(),
                     effort: BotEffort::Medium,
-                    worktree_isolated: false,
-                    enabled: true,
-                    skill_profile: None,
+                    ..Default::default()
                 },
             ],
             ..CrewGlobalSettings::default()
@@ -1689,9 +1652,7 @@ mod tests {
                     provider: "codex".to_owned(),
                     model: "DeepSeek V4".to_owned(),
                     effort: BotEffort::Medium,
-                    worktree_isolated: false,
-                    enabled: true,
-                    skill_profile: None,
+                    ..Default::default()
                 },
                 CrewBotConfig {
                     id: "ambig".to_owned(),
@@ -1702,9 +1663,7 @@ mod tests {
                     provider: "codex".to_owned(),
                     model: "Shared Label".to_owned(),
                     effort: BotEffort::Medium,
-                    worktree_isolated: false,
-                    enabled: true,
-                    skill_profile: None,
+                    ..Default::default()
                 },
             ],
             max_parallel_bots: 4,
@@ -1770,9 +1729,7 @@ mod tests {
             provider: "codex".to_owned(),
             model: model.to_owned(),
             effort: BotEffort::Medium,
-            worktree_isolated: false,
-            enabled: true,
-            skill_profile: None,
+            ..Default::default()
         };
         let ready_profile = |model: &str| ProjectCrewProfile {
             project_id: project.id.clone(),
@@ -2081,9 +2038,7 @@ mod tests {
                 provider: "opencode".to_owned(),
                 model: "default".to_owned(),
                 effort: BotEffort::High,
-                worktree_isolated: false,
-                enabled: true,
-                skill_profile: None,
+                ..Default::default()
             }],
             ..CrewGlobalSettings::default()
         };
@@ -2117,9 +2072,7 @@ mod tests {
                 provider: "claude".to_owned(),
                 model: "claude-opus".to_owned(),
                 effort: BotEffort::High,
-                worktree_isolated: false,
-                enabled: true,
-                skill_profile: None,
+                ..Default::default()
             }],
             max_parallel_bots: 4,
             turn_budget: 20,
@@ -2185,57 +2138,6 @@ mod tests {
                 .iter()
                 .any(|r| r.contains("provider problem") && r.contains("stopped responding")),
             "{reasons3:?}"
-        );
-    }
-
-    #[test]
-    fn validate_bot_roster_validates_and_trims_skill_profile() {
-        let dir = crate::testing::TempDir::new();
-        let store = Store::open(&dir.path().join("db.sqlite3"), "test").unwrap();
-        store
-            .save_profile(&orbyn_contracts::SkillProfile {
-                id: "frontend-specialist".into(),
-                name: "Frontend Specialist".into(),
-                skills: vec!["orbyn-ui-design".into()],
-            })
-            .unwrap();
-
-        let make_bot = |skill_profile: Option<&str>| CrewBotConfig {
-            id: "builder".into(),
-            name: "Builder".into(),
-            role: CrewBotRole::Builder,
-            face_shape: BotFaceShape::Circle,
-            face_color: "#4F8EF7".into(),
-            provider: "claude".into(),
-            model: "default".into(),
-            effort: BotEffort::Default,
-            worktree_isolated: false,
-            enabled: true,
-            skill_profile: skill_profile.map(str::to_owned),
-        };
-
-        // Empty/whitespace, control chars, and unknown profiles are rejected.
-        for bad in ["", "   ", "bad\nprofile", "does-not-exist"] {
-            let mut roster = vec![make_bot(Some(bad))];
-            assert!(
-                matches!(
-                    validate_bot_roster(&store, &mut roster),
-                    Err(CoreError::Invalid(_))
-                ),
-                "expected invalid for {bad:?}"
-            );
-        }
-
-        // Default and existing saved profiles succeed and are trimmed.
-        let mut default_roster = vec![make_bot(Some(" default "))];
-        validate_bot_roster(&store, &mut default_roster).unwrap();
-        assert_eq!(default_roster[0].skill_profile.as_deref(), Some("default"));
-
-        let mut custom_roster = vec![make_bot(Some("  frontend-specialist  "))];
-        validate_bot_roster(&store, &mut custom_roster).unwrap();
-        assert_eq!(
-            custom_roster[0].skill_profile.as_deref(),
-            Some("frontend-specialist")
         );
     }
 }
