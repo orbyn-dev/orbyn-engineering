@@ -16,22 +16,16 @@
 //! `run` (one turn), `driver` (the `EngineDriver`).
 
 mod acp;
-mod confinement;
-mod connection;
-mod cursor_delta;
 mod delta;
 mod driver;
-mod frames;
-mod muse_delta;
 mod options;
 mod outcome;
-mod pi_delta;
-mod pi_extension;
-mod pi_session;
-mod pool;
-mod process;
+mod pi;
 mod run;
-mod state;
+mod transport;
+
+use pi::{extension as pi_extension, session as pi_session};
+use transport::{confinement, connection, frames, pool, process, state};
 
 #[cfg(test)]
 mod path_tests;

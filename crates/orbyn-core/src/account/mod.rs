@@ -12,20 +12,17 @@ use crate::error::{CoreError, Result};
 use crate::store::{Store, SyncConflict};
 
 pub mod api;
-pub mod apply;
-pub mod changes;
 pub mod codes;
 pub mod device_api;
 pub mod digits;
 #[cfg(feature = "engine-client")]
 pub mod engine;
 pub mod flow;
-pub mod merge;
-pub mod policy;
-pub mod settings_record;
+mod records;
 pub mod status;
 pub mod sync;
-pub mod usage_record;
+
+pub use records::{apply, changes, merge, policy, settings_record, usage_record};
 
 #[cfg(any(test, debug_assertions))]
 mod dev;
