@@ -19,15 +19,11 @@ mod scopes_read;
 mod template;
 mod validate;
 mod watch;
-#[cfg(test)]
-pub(crate) use azure::Azure;
-#[cfg(test)]
-pub(crate) use forgejo::Forgejo;
-#[cfg(test)]
-pub(crate) use gitlab::GitLab;
 pub use host::validate_host;
 pub(crate) use query::MAX_LIMIT;
 pub use query::{AssigneeFilter, IssueQuery, StateFilter};
+#[cfg(test)]
+pub(crate) use {azure::Azure, forgejo::Forgejo, gitlab::GitLab};
 
 use crate::app::Core;
 use crate::credentials::{CredentialError, Credentials};
@@ -1736,5 +1732,7 @@ pub(crate) fn display_name(kind: TrackerKind) -> &'static str {
     }
 }
 
+#[cfg(test)]
+mod contract_matrix;
 #[cfg(test)]
 mod tests;

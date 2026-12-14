@@ -2,65 +2,26 @@
 //! field only, so the caller's key and value stay out of the 400 body. The formatting itself is
 //! covered in `http::json`.
 
-use std::sync::Arc;
+use serde_json::json;
 
-use orbyn_core::{Core, CoreConfig};
-use serde_json::{Value, json};
-
-use super::fixture::{Server, TempDir};
-use super::router;
-use crate::http::AppState;
-use crate::http::access::Access;
-
-struct Served {
-    port: u16,
-    _served: Server,
-}
-
-async fn serve(name: &str) -> Served {
-    let folder = TempDir::new(&format!("orbynd-json-refusal-{name}"));
-    let dir = folder.path().to_owned();
-    let mut config = CoreConfig::new(dir.clone(), "http://127.0.0.1:1".into());
-    config.crew_confine_workers = false;
-    let core = Arc::new(Core::open(config).unwrap());
-    let app = router(AppState {
-        core,
-        access: Arc::new(Access::new("token", vec![], None).with_dev_person_override(true)),
-        remote: false,
-        ui_dir: None,
-        images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
-    });
-    let served = Server::start(app, folder);
-    let port = served.port();
-    Served {
-        port,
-        _served: served,
-    }
-}
-
-impl Served {
-    async fn post(&self, path: &str, body: Value) -> (u16, Value) {
-        let response = reqwest::Client::new()
-            .post(format!("http://127.0.0.1:{}{path}", self.port))
-            .bearer_auth("token")
-            .json(&body)
-            .send()
-            .await
-            .unwrap();
-        let status = response.status().as_u16();
-        let text = response.text().await.unwrap();
-        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
-    }
-}
+use super::fixture;
 
 /// `POST /api/questions/{id}/answer` takes `AnswerQuestion`, whose `answers` is a map. A wrong-typed
 /// value under a key must name `answers` only: the key and the value are canaries.
 #[tokio::test]
 async fn a_refused_map_value_names_the_field_and_not_the_key() {
-    let app = serve("map-key").await;
+    let app = fixture::serve_configured(
+        "orbynd-json-refusal-map-key",
+        false,
+        fixture::default_access(),
+        "token",
+        |_, config| {
+            config.crew_confine_workers = false;
+        },
+    );
     let caller_key = "caller-chosen-key";
     let (status, body) = app
-        .post(
+        .post_json(
             "/api/questions/q/answer",
             json!({ "answers": { "caller-chosen-key": 48190273 } }),
         )

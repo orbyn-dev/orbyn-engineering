@@ -4,98 +4,25 @@
 //! them under `/api/crew/tasks`: it answers the record the store wrote and never the key either. The table, credential
 //! and flag-off walks of `crew_tests.rs` cover these routes too, since they sit under `/api/crew`.
 
-use std::sync::Arc;
-
 use orbyn_contracts as wire;
 use orbyn_contracts::{CrewObject, object_id};
+use orbyn_core::Core;
 use orbyn_core::crew::Stamper;
 use orbyn_core::crew::fixtures::{self, ThreadSeed};
-use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
 
-use super::fixture::{Server, TempDir};
-use super::router;
-use crate::http::AppState;
+use super::fixture;
 use crate::http::access::Access;
 
-pub(super) struct Served {
-    pub(super) port: u16,
-    pub(super) core: Arc<Core>,
-    _served: Server,
-}
+pub(super) type Served = fixture::Served;
 
 pub(super) async fn serve(name: &str, preview: bool, remote: bool) -> Served {
-    serve_with(
-        name,
-        preview,
-        remote,
-        Access::new("token", vec![], None).with_dev_person_override(true),
-    )
-    .await
+    fixture::serve_crew(&format!("orbynd-flow-{name}"), preview, remote)
 }
 
 /// As [`serve`], with the caller's access: a test of a `Person` route gives it a person key and no development override.
 pub(super) async fn serve_with(name: &str, preview: bool, remote: bool, access: Access) -> Served {
-    let folder = TempDir::new(&format!("orbynd-flow-{name}"));
-    let dir = folder.path().to_owned();
-    let mut config = CoreConfig::new(dir.clone(), "http://127.0.0.1:1".into());
-    config.crew_preview = preview;
-    config.crew_confine_workers = false;
-    let core = Arc::new(Core::open(config).unwrap());
-    let app = router(AppState {
-        core: core.clone(),
-        access: Arc::new(access),
-        remote,
-        ui_dir: None,
-        images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
-    });
-    let served = Server::start(app, folder);
-    let port = served.port();
-    Served {
-        port,
-        core,
-        _served: served,
-    }
-}
-
-impl Served {
-    pub(super) async fn get(&self, path: &str) -> (u16, Value) {
-        let url = format!("http://127.0.0.1:{}{path}", self.port);
-        let response = reqwest::Client::new()
-            .get(url)
-            .bearer_auth("token")
-            .send()
-            .await
-            .unwrap();
-        let status = response.status().as_u16();
-        let text = response.text().await.unwrap();
-        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
-    }
-
-    pub(super) async fn post(&self, path: &str) -> (u16, Value) {
-        let url = format!("http://127.0.0.1:{}{path}", self.port);
-        let response = reqwest::Client::new()
-            .post(url)
-            .bearer_auth("token")
-            .send()
-            .await
-            .unwrap();
-        let status = response.status().as_u16();
-        let text = response.text().await.unwrap();
-        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
-    }
-
-    pub(super) async fn post_person(&self, path: &str, person_key: Option<&str>) -> (u16, Value) {
-        let url = format!("http://127.0.0.1:{}{path}", self.port);
-        let mut request = reqwest::Client::new().post(url).bearer_auth("token");
-        if let Some(key) = person_key {
-            request = request.header("x-orbyn-person", key);
-        }
-        let response = request.send().await.unwrap();
-        let status = response.status().as_u16();
-        let text = response.text().await.unwrap();
-        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
-    }
+    fixture::serve_crew_with(&format!("orbynd-flow-{name}"), preview, remote, access)
 }
 
 /// A task with a stored brief and key, and the text of the key's check.
@@ -529,29 +456,6 @@ async fn a_remote_viewer_may_read_them() {
     ] {
         let (status, _) = app.get(&path).await;
         assert_eq!(status, 200, "{path}");
-    }
-}
-
-#[tokio::test]
-async fn with_the_flag_off_they_are_not_there() {
-    let app = serve("off", false, false).await;
-    let (_, unknown) = app.get("/api/crew-nothing").await;
-    for path in [
-        "/api/crew/flow/crews",
-        "/api/crew/flow/tasks?crew=crew-1",
-        "/api/crew/flow/run-link?project=p&number=1",
-        "/api/crew/flow/tasks/sha256:abc",
-        "/api/crew/flow/tasks/sha256:abc/artifacts",
-        "/api/crew/flow/tasks/sha256:abc/artifacts/diff",
-        "/api/crew/flow/tasks/sha256:abc/gates",
-        "/api/crew/flow/tasks/sha256:abc/lanes/correctness",
-        "/api/crew/flow/tasks/sha256:abc/run",
-        "/api/crew/tasks/sha256:abc/samples",
-        "/api/crew/tasks/sha256:abc/ledger",
-    ] {
-        let (status, body) = app.get(path).await;
-        assert_eq!(status, 404, "{path}");
-        assert_eq!(body, unknown, "{path} answers as an absent route does");
     }
 }
 

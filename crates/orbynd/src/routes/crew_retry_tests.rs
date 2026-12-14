@@ -2,45 +2,28 @@
 //! Preview gate, the remote refusal, the answers for a task that does not exist or did start, and a waiting task that cancels. The
 //! engine side (another engine, the lead's message) is tested in the core on fake engines.
 
-use std::sync::Arc;
+use std::ops::Deref;
 
 use orbyn_contracts as wire;
 use orbyn_core::crew::Stamper;
-use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
 
-use super::fixture::{Server, TempDir};
-use super::router;
-use crate::http::AppState;
-use crate::http::access::Access;
+use super::fixture;
 
 struct Served {
-    port: u16,
-    core: Arc<Core>,
-    _served: Server,
+    inner: fixture::Served,
+}
+
+impl Deref for Served {
+    type Target = fixture::Served;
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
 }
 
 async fn serve(name: &str, preview: bool, remote: bool) -> Served {
-    let folder = TempDir::new(&format!("orbynd-retry-{name}"));
-    let dir = folder.path().to_owned();
-    let mut config = CoreConfig::new(dir.clone(), "http://127.0.0.1:1".into());
-    config.crew_preview = preview;
-    config.crew_confine_workers = false;
-    let core = Arc::new(Core::open(config).unwrap());
-    let app = router(AppState {
-        core: core.clone(),
-        access: Arc::new(Access::new("token", vec![], None).with_dev_person_override(true)),
-        remote,
-        ui_dir: None,
-        images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
-    });
-    let served = Server::start(app, folder);
-    let port = served.port();
-    Served {
-        port,
-        core,
-        _served: served,
-    }
+    let inner = fixture::serve_crew(&format!("orbynd-retry-{name}"), preview, remote);
+    Served { inner }
 }
 
 impl Served {
@@ -53,33 +36,15 @@ impl Served {
     }
 
     async fn reassign(&self, id: &str, body: Value) -> (u16, Value) {
-        let url = format!(
-            "http://127.0.0.1:{}/api/crew/tasks/{id}/reassign",
-            self.port
-        );
-        let response = reqwest::Client::new()
-            .post(url)
-            .bearer_auth("token")
-            .json(&body)
-            .send()
+        self.inner
+            .post_json(&format!("/api/crew/tasks/{id}/reassign"), body)
             .await
-            .unwrap();
-        let status = response.status().as_u16();
-        let text = response.text().await.unwrap();
-        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
     }
 
     async fn post(&self, id: &str, what: &str) -> (u16, Value) {
-        let url = format!("http://127.0.0.1:{}/api/crew/tasks/{id}/{what}", self.port);
-        let response = reqwest::Client::new()
-            .post(url)
-            .bearer_auth("token")
-            .send()
+        self.inner
+            .post(&format!("/api/crew/tasks/{id}/{what}"))
             .await
-            .unwrap();
-        let status = response.status().as_u16();
-        let text = response.text().await.unwrap();
-        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
     }
 
     fn task(&self, label: &str) -> String {
@@ -140,22 +105,6 @@ async fn an_unknown_task_is_404_and_a_task_that_did_start_is_409() {
         app.core.store.crew_task(&id).unwrap().unwrap().state,
         "briefed"
     );
-    assert_eq!(app.audit("crew.task.cancel"), 0);
-}
-
-#[tokio::test]
-async fn with_the_flag_off_the_route_is_not_there() {
-    let app = serve("off", false, false).await;
-    let (status, body) = app.retry("task-1").await;
-    assert_eq!((status, body["code"].as_str()), (404, Some("not_found")));
-}
-
-#[tokio::test]
-async fn a_remote_viewer_cannot_retry_and_nothing_is_written() {
-    let app = serve("remote", true, true).await;
-    let id = app.task("b");
-    let (status, body) = app.retry(&id).await;
-    assert_eq!((status, body["code"].as_str()), (403, Some("local_only")));
     assert_eq!(app.audit("crew.task.cancel"), 0);
 }
 

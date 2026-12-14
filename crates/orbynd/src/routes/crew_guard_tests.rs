@@ -3,47 +3,23 @@
 //! every method) and checks the marker and the guards; this file drives the answers. The guard's own rules are tested in
 //! `orbyn-core` (`crew/tests/autopilot_guard.rs`), where a grant can be recorded; no grant can be minted from here.
 
-use std::sync::Arc;
-
-use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use super::fixture::{Server, TempDir};
-use super::router;
-use crate::http::AppState;
-use crate::http::access::Access;
+use super::fixture;
 
 struct Served {
-    port: u16,
-    _served: Server,
+    inner: fixture::Served,
 }
 
 async fn serve(name: &str, remote: bool, desktop: bool) -> Served {
-    let folder = TempDir::new(&format!("orbynd-guard-{name}"));
-    let dir = folder.path().to_owned();
-    let mut config = CoreConfig::new(dir.clone(), "http://127.0.0.1:1".into());
-    config.crew_preview = true;
-    config.crew_confine_workers = false;
-    let core = Arc::new(Core::open(config).unwrap());
+    let inner = fixture::serve_crew(&format!("orbynd-guard-{name}"), true, remote);
     if desktop {
         let (lines, answers) = mpsc::unbounded_channel();
-        core.shell.attach(lines);
+        inner.core.shell.attach(lines);
         std::mem::forget(answers);
     }
-    let app = router(AppState {
-        core,
-        access: Arc::new(Access::new("token", vec![], None).with_dev_person_override(true)),
-        remote,
-        ui_dir: None,
-        images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
-    });
-    let served = Server::start(app, folder);
-    let port = served.port();
-    Served {
-        port,
-        _served: served,
-    }
+    Served { inner }
 }
 
 impl Served {
@@ -54,20 +30,9 @@ impl Served {
         body: Value,
         nonce: Option<&str>,
     ) -> (u16, Value) {
-        let url = format!("http://127.0.0.1:{}{path}", self.port);
-        let mut request = reqwest::Client::new()
-            .request(method.parse().unwrap(), url)
-            .bearer_auth("token");
-        if method == "POST" {
-            request = request.json(&body);
-        }
-        if let Some(nonce) = nonce {
-            request = request.header("x-orbyn-confirm", nonce);
-        }
-        let response = request.send().await.unwrap();
-        let status = response.status().as_u16();
-        let text = response.text().await.unwrap();
-        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
+        self.inner
+            .call_with_nonce(method, path, (method == "POST").then_some(body), nonce)
+            .await
     }
 
     async fn add(&self, list: &str, pattern: &str) -> (u16, Value) {

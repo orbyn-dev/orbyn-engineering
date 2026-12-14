@@ -4,28 +4,27 @@
 //! shell is played in this process: a channel stands in for the service's stdout and the shell's lines go to
 //! `Core::presence_line`, as `main` hands them from stdin. `tests/presence_stdio.rs` runs the real binary.
 
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::ops::Deref;
 
 use orbyn_contracts as wire;
 use orbyn_core::crew::Stamper;
 use orbyn_core::crew::fixtures::hold_command;
-use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use super::fixture::{Server, TempDir};
-use super::router;
-use crate::http::AppState;
-use crate::http::access::Access;
+use super::fixture;
 
 struct Served {
-    port: u16,
-    core: Arc<Core>,
-    dir: PathBuf,
+    inner: fixture::Served,
     /// What the service says to the shell.
     shell: Option<std::sync::Mutex<mpsc::UnboundedReceiver<Value>>>,
-    _served: Server,
+}
+
+impl Deref for Served {
+    type Target = fixture::Served;
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
 }
 
 /// A service with a desktop shell attached, as `--parent-stdin` makes one.
@@ -34,33 +33,13 @@ async fn serve(name: &str, remote: bool) -> Served {
 }
 
 async fn serve_with(name: &str, remote: bool, desktop: bool) -> Served {
-    let folder = TempDir::new(&format!("orbynd-held-{name}"));
-    let dir = folder.path().to_owned();
-    let mut config = CoreConfig::new(dir.clone(), "http://127.0.0.1:1".into());
-    config.crew_preview = true;
-    config.crew_confine_workers = false;
-    let core = Arc::new(Core::open(config).unwrap());
+    let inner = fixture::serve_crew(&format!("orbynd-held-{name}"), true, remote);
     let shell = desktop.then(|| {
         let (lines, answers) = mpsc::unbounded_channel();
-        core.shell.attach(lines);
+        inner.core.shell.attach(lines);
         std::sync::Mutex::new(answers)
     });
-    let app = router(AppState {
-        core: core.clone(),
-        access: Arc::new(Access::new("token", vec![], None).with_dev_person_override(true)),
-        remote,
-        ui_dir: None,
-        images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
-    });
-    let served = Server::start(app, folder);
-    let port = served.port();
-    Served {
-        port,
-        core,
-        dir,
-        shell,
-        _served: served,
-    }
+    Served { inner, shell }
 }
 
 /// A nonce as the shell mints one: 16 random bytes, hex. Tests draw theirs at run time, never from a literal.
@@ -85,18 +64,9 @@ impl Served {
         body: Value,
         nonce: Option<&str>,
     ) -> (u16, Value) {
-        let url = format!("http://127.0.0.1:{}{path}", self.port);
-        let mut request = reqwest::Client::new()
-            .request(method.parse().unwrap(), url)
-            .bearer_auth("token")
-            .json(&body);
-        if let Some(nonce) = nonce {
-            request = request.header("x-orbyn-confirm", nonce);
-        }
-        let response = request.send().await.unwrap();
-        let status = response.status().as_u16();
-        let text = response.text().await.unwrap();
-        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
+        self.inner
+            .call_with_nonce(method, path, Some(body), nonce)
+            .await
     }
 
     /// One line from the shell and the service's answer.

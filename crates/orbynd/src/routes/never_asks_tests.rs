@@ -1,6 +1,7 @@
 //! The routes of an engine that never asks (Cursor on the host): the typed 409 bodies, the one-turn override and the per-project
 //! notice, with their person key and audit rows. The engine is a stand-in named `cursor`; no real Cursor turn runs.
 
+use std::ops::Deref;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -11,10 +12,7 @@ use orbyn_core::crew::fixtures;
 use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
 
-use super::fixture::{Server, TempDir};
-use super::router;
-use crate::http::AppState;
-use crate::http::access::Access;
+use super::fixture::{self, TempDir};
 
 /// A minimal skills library the workspace can adopt.
 fn library(root: &Path) {
@@ -51,11 +49,16 @@ fn library(root: &Path) {
 }
 
 struct Served {
-    port: u16,
-    core: Arc<Core>,
+    inner: fixture::Served,
     project: String,
     thread: String,
-    _served: Server,
+}
+
+impl Deref for Served {
+    type Target = fixture::Served;
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
 }
 
 async fn serve() -> Served {
@@ -106,39 +109,31 @@ async fn serve() -> Served {
             "t",
         )
         .unwrap();
-    let state = AppState {
-        core: core.clone(),
-        access: Arc::new(Access::new("token", vec![], None).with_person_key(Some("the-key"))),
-        remote: false,
-        ui_dir: None,
-        images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
-    };
-    let app = router(state);
-    let served = Server::start(app, folder);
-    let port = served.port();
-    Served {
-        port,
+    let inner = fixture::serve_with_core(
         core,
+        folder,
+        fixture::person_access("the-key"),
+        false,
+        "token",
+    );
+    Served {
+        inner,
         project: project.id,
         thread: thread.id,
-        _served: served,
     }
 }
 
 impl Served {
     async fn call(&self, method: &str, path: &str, body: Value, person: bool) -> (u16, Value) {
-        let url = format!("http://127.0.0.1:{}{path}", self.port);
-        let mut request = reqwest::Client::new()
-            .request(method.parse().unwrap(), url)
-            .bearer_auth("token")
-            .json(&body);
-        if person {
-            request = request.header("x-orbyn-person", "the-key");
-        }
-        let response = request.send().await.unwrap();
-        let status = response.status().as_u16();
-        let text = response.text().await.unwrap();
-        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
+        self.inner
+            .call_as(
+                method,
+                path,
+                Some(body),
+                Some("token"),
+                person.then_some("the-key"),
+            )
+            .await
     }
 
     fn notice_path(&self, engine: &str) -> String {

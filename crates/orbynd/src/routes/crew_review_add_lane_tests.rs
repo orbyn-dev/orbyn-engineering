@@ -1,76 +1,39 @@
 //! HTTP boundary tests for `POST /api/crew/flow/tasks/{id}/lanes` and `POST /api/crew/flow/tasks/{id}/lanes/cancel`.
 
-use std::sync::Arc;
+use std::ops::Deref;
 
 use orbyn_contracts as wire;
 use orbyn_core::crew::Stamper;
 use orbyn_core::crew::fixtures::{self, ThreadSeed};
-use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
 
-use super::fixture::{Server, TempDir};
-use super::router;
-use crate::http::AppState;
+use super::fixture;
 use crate::http::access::Access;
 
 struct Served {
-    port: u16,
-    core: Arc<Core>,
-    dir: std::path::PathBuf,
-    _served: Server,
+    inner: fixture::Served,
+}
+
+impl Deref for Served {
+    type Target = fixture::Served;
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
 }
 
 async fn serve(name: &str, preview: bool, remote: bool, access: Access) -> Served {
-    let folder = TempDir::new(&format!("orbynd-crew-add-lane-{name}"));
-    let dir = folder.path().to_owned();
-    let mut config = CoreConfig::new(dir.clone(), "http://127.0.0.1:1".into());
-    config.crew_preview = preview;
-    config.crew_confine_workers = false;
-    let core = Arc::new(Core::open(config).unwrap());
-    let app = router(AppState {
-        core: core.clone(),
-        access: Arc::new(access),
+    let inner = fixture::serve_crew_with(
+        &format!("orbynd-crew-add-lane-{name}"),
+        preview,
         remote,
-        ui_dir: None,
-        images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
-    });
-    let served = Server::start(app, folder);
-    let port = served.port();
-    Served {
-        port,
-        core,
-        dir,
-        _served: served,
-    }
+        access,
+    );
+    Served { inner }
 }
 
 impl Served {
     async fn post(&self, path: &str, body: Value, person_key: Option<&str>) -> (u16, Value) {
-        let url = format!("http://127.0.0.1:{}{path}", self.port);
-        let mut req = reqwest::Client::new()
-            .post(url)
-            .bearer_auth("token")
-            .json(&body);
-        if let Some(key) = person_key {
-            req = req.header("x-orbyn-person", key);
-        }
-        let response = req.send().await.unwrap();
-        let status = response.status().as_u16();
-        let text = response.text().await.unwrap();
-        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
-    }
-
-    async fn get(&self, path: &str) -> (u16, Value) {
-        let url = format!("http://127.0.0.1:{}{path}", self.port);
-        let response = reqwest::Client::new()
-            .get(url)
-            .bearer_auth("token")
-            .send()
-            .await
-            .unwrap();
-        let status = response.status().as_u16();
-        let text = response.text().await.unwrap();
-        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
+        self.inner.post_json_person(path, body, person_key).await
     }
 
     fn seed_work_task(&self) -> String {

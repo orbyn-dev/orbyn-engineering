@@ -2,6 +2,7 @@
 //! fixed refusals, and nothing the host said that could carry a key. The host is the core's own
 //! scripted stand-in behind a tiny launcher, so a real process starts and stops.
 
+use std::ops::Deref;
 use std::sync::Arc;
 
 use orbyn_contracts::{EngineHostCrash, EngineHostErrorKind, EngineHostState, EngineHostStatus};
@@ -10,19 +11,21 @@ use orbyn_core::agents::engines::host_status::HostControlFailure;
 use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
 
-use super::fixture::{Server, TempDir};
-use super::router;
+use super::fixture::{self, TempDir};
 use crate::http::AppState;
-use crate::http::access::Access;
 
 const KEY: &str = "sk-live-0123456789abcdef";
 
 struct Served {
-    port: u16,
-    core: Arc<Core>,
+    inner: fixture::Served,
     state: AppState,
-    _dir: std::path::PathBuf,
-    _served: Server,
+}
+
+impl Deref for Served {
+    type Target = fixture::Served;
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
 }
 
 /// What a test does when node is missing: skip, or fail when the run says node must be there.
@@ -123,38 +126,27 @@ async fn serve(name: &str, flag_on: bool) -> Option<Served> {
     let core = Arc::new(Core::open(config).unwrap());
     core.engines.bind_host_core(&core);
     let state = AppState {
-        core: core.clone(),
-        access: Arc::new(Access::new("token", vec![], None).with_person_key(Some("the-key"))),
+        core,
+        access: Arc::new(fixture::person_access("the-key")),
         remote: false,
         ui_dir: None,
         images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
     };
-    let app = router(state.clone());
-    let served = Server::start(app, folder);
-    let port = served.port();
-    Some(Served {
-        port,
-        core,
-        state,
-        _dir: dir,
-        _served: served,
-    })
+    let inner = fixture::serve_with_state(state.clone(), folder, "token");
+    Some(Served { inner, state })
 }
 
 impl Served {
     async fn call(&self, method: &str, path: &str, body: Value, person: bool) -> (u16, Value) {
-        let url = format!("http://127.0.0.1:{}{path}", self.port);
-        let mut request = reqwest::Client::new()
-            .request(method.parse().unwrap(), url)
-            .bearer_auth("token")
-            .json(&body);
-        if person {
-            request = request.header("x-orbyn-person", "the-key");
-        }
-        let response = request.send().await.unwrap();
-        let status = response.status().as_u16();
-        let text = response.text().await.unwrap();
-        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
+        self.inner
+            .call_as(
+                method,
+                path,
+                Some(body),
+                Some("token"),
+                person.then_some("the-key"),
+            )
+            .await
     }
 
     async fn state_of_claude(&self) -> Value {
