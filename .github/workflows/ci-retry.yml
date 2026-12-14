@@ -13,6 +13,10 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: ci-retry-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
 jobs:
   retry:
     name: Retry macOS desktop jobs once

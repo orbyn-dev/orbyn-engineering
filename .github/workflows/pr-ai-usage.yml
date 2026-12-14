@@ -6,6 +6,11 @@ on:
     types: [opened, edited, synchronize, reopened]
 permissions:
   contents: read
+
+concurrency:
+  group: pr-ai-usage-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
 jobs:
   ai-usage:
     name: AI usage section

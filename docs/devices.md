@@ -449,7 +449,7 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
   one-writer-per-device guard (`device_busy`) and the same shutdown path as `power_off` (`xcrun simctl shutdown <udid>` on iOS,
   `adb -s <serial> emu kill` plus owned-emulator expected-stop/wait on Android), has no start rate cap, and writes one `devices.shutdown`
   audit row with device id, platform and outcome for any listed device. **Unverified:** the `/shutdown` route ran only against the
-  stand-in `adb` and `xcrun` tools (`crates/orbynd/tests/devices.rs`), never a real simulator or emulator.
+  stand-in `adb` and `xcrun` tools (`crates/orbynd/tests/devices_preview/devices.rs`), never a real simulator or emulator.
 - **Android start and restart (slice 2, built, fake tool only).** The same routes, answers and guards (id matched to the live list, `device_busy`,
   the 10 second cap, audit rows `devices.start` / `devices.restart`, person and local only, never from the agent shim). **Start** spawns
   `emulator -avd <name> -no-snapshot-save` as a long-running child (`devices/android_start.rs`): null stdin, stdout and stderr to
