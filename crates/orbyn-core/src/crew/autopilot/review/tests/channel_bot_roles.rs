@@ -1,0 +1,291 @@
+use orbyn_contracts::{
+    ActionKind, BotEffort, BotFaceShape, CrewBotConfig, CrewBotRole, CrewThreadMode, CrewWorkMode,
+    DelegationOrigin, PermissionMode, ProjectCrewProfile, ProjectCrewProfileState,
+};
+use serde_json::json;
+
+use super::super::ModeScope;
+use super::{scope, test_core};
+use crate::crew::autopilot::Mode;
+use crate::crew::channel_runner::ActiveChannelBotRun;
+use crate::governance::approvals::{ActionAsk, Review};
+use crate::store::NewProject;
+use crate::testing::TempDir;
+use crate::tools::mcp::classify_tool;
+
+#[tokio::test]
+async fn channel_bot_autopilot_enforces_sensitive_whole_worktree_readonly_roles_and_depth_subagents()
+ {
+    let dir = TempDir::new();
+    let worktree = dir.path().join("repo");
+    std::fs::create_dir_all(worktree.join(".github/workflows")).unwrap();
+    std::fs::create_dir_all(worktree.join("src")).unwrap();
+    std::fs::create_dir_all(worktree.join("scripts")).unwrap();
+    std::fs::write(worktree.join(".env"), "SECRET=1\n").unwrap();
+    std::fs::write(worktree.join(".github/workflows/ci.yml"), "name: CI\n").unwrap();
+    std::fs::write(worktree.join("Cargo.toml"), "[package]\nname = \"x\"\n").unwrap();
+    std::fs::write(worktree.join("scripts/deploy.sh"), "#!/bin/sh\n").unwrap();
+    std::fs::write(worktree.join("src/lib.rs"), "pub fn x() {}\n").unwrap();
+
+    let core = test_core(&dir);
+    let project = core
+        .store
+        .add_project(NewProject {
+            path: worktree.to_string_lossy().as_ref(),
+            name: "repo",
+            is_git: false,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    let profile = ProjectCrewProfile {
+        project_id: project.id.clone(),
+        state: ProjectCrewProfileState::Ready,
+        stale_reasons: Vec::new(),
+        default_thread_mode: Some(CrewThreadMode::Team),
+        work_mode: CrewWorkMode::Isolated,
+        max_parallel_bots: 4,
+        turn_budget: 20,
+        cleanup_worktrees: true,
+        max_depth: 1,
+        checks: vec!["cargo test".into()],
+        detected_stack: Vec::new(),
+        roster: vec![
+            CrewBotConfig {
+                id: "build".into(),
+                name: "Builder".into(),
+                role: CrewBotRole::Builder,
+                face_shape: BotFaceShape::Squircle,
+                face_color: "#4F8EF7".into(),
+                provider: "codex".into(),
+                model: "default".into(),
+                effort: BotEffort::High,
+                worktree_isolated: true,
+                enabled: true,
+            },
+            CrewBotConfig {
+                id: "review".into(),
+                name: "Reviewer".into(),
+                role: CrewBotRole::Reviewer,
+                face_shape: BotFaceShape::Hex,
+                face_color: "#22C55E".into(),
+                provider: "claude".into(),
+                model: "default".into(),
+                effort: BotEffort::High,
+                worktree_isolated: false,
+                enabled: true,
+            },
+            CrewBotConfig {
+                id: "research".into(),
+                name: "Researcher".into(),
+                role: CrewBotRole::Researcher,
+                face_shape: BotFaceShape::Circle,
+                face_color: "#A855F7".into(),
+                provider: "claude".into(),
+                model: "default".into(),
+                effort: BotEffort::Medium,
+                worktree_isolated: false,
+                enabled: true,
+            },
+        ],
+        updated_at: None,
+    };
+    core.store
+        .save_project_crew_profile(&profile, "test")
+        .unwrap();
+
+    {
+        let mut reg = core
+            .crew_channel_runs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        reg.active_by_child.insert(
+            "bot-builder".to_owned(),
+            ActiveChannelBotRun {
+                parent_thread_id: "parent-1".to_owned(),
+                project_id: project.id.clone(),
+                bot_id: "build".to_owned(),
+                bot_name: "Builder".to_owned(),
+                role: CrewBotRole::Builder,
+                worktree_isolated: false,
+                task_id: "task-b".to_owned(),
+                depth: 0,
+                origin: DelegationOrigin::ChiefOfStaff,
+                batch_run_id: Some("run-1".to_owned()),
+                caller_thread_id: None,
+                worktree: Some(worktree.to_string_lossy().into_owned()),
+                owned_paths: vec!["**".to_owned()],
+                engine: "codex".to_owned(),
+                reports_subagents: true,
+                native_subagents: Default::default(),
+                waiting_approval: false,
+                turn_budget: 20,
+                turns_used: 0,
+                step_count: 0,
+                turn_budget_hit: false,
+            },
+        );
+        reg.active_by_child.insert(
+            "bot-reviewer".to_owned(),
+            ActiveChannelBotRun {
+                parent_thread_id: "parent-1".to_owned(),
+                project_id: project.id.clone(),
+                bot_id: "review".to_owned(),
+                bot_name: "Reviewer".to_owned(),
+                role: CrewBotRole::Reviewer,
+                worktree_isolated: false,
+                task_id: "task-r".to_owned(),
+                depth: 1,
+                origin: DelegationOrigin::Bot {
+                    bot_id: "build".to_owned(),
+                },
+                batch_run_id: Some("run-b".to_owned()),
+                caller_thread_id: Some("bot-builder".to_owned()),
+                worktree: None,
+                owned_paths: Vec::new(),
+                engine: "claude".to_owned(),
+                reports_subagents: true,
+                native_subagents: Default::default(),
+                waiting_approval: false,
+                turn_budget: 20,
+                turns_used: 0,
+                step_count: 0,
+                turn_budget_hit: false,
+            },
+        );
+        // Persistent-only Researcher (not currently in active_by_child) still resolves its role.
+        reg.persistent_child.insert(
+            ("parent-1".to_owned(), "research".to_owned()),
+            "bot-researcher-persistent".to_owned(),
+        );
+    }
+
+    let env_write = ActionAsk {
+        kind: ActionKind::FileChange,
+        target: worktree.join(".env").to_string_lossy().into_owned(),
+        summary: "Edit .env".into(),
+        detail: json!({}),
+        paths: vec![worktree.join(".env").to_string_lossy().into_owned()],
+    };
+    let ci_write = ActionAsk {
+        kind: ActionKind::FileChange,
+        target: worktree
+            .join(".github/workflows/ci.yml")
+            .to_string_lossy()
+            .into_owned(),
+        summary: "Edit CI workflow".into(),
+        detail: json!({}),
+        paths: vec![
+            worktree
+                .join(".github/workflows/ci.yml")
+                .to_string_lossy()
+                .into_owned(),
+        ],
+    };
+    let manifest_write = ActionAsk {
+        kind: ActionKind::FileChange,
+        target: "Cargo.toml".into(),
+        summary: "Edit Cargo.toml".into(),
+        detail: json!({}),
+        paths: vec!["Cargo.toml".into()],
+    };
+    let script_write = ActionAsk {
+        kind: ActionKind::FileChange,
+        target: "scripts/deploy.sh".into(),
+        summary: "Edit scripts/deploy.sh".into(),
+        detail: json!({}),
+        paths: vec!["scripts/deploy.sh".into()],
+    };
+    let src_write = ActionAsk {
+        kind: ActionKind::FileChange,
+        target: "src/lib.rs".into(),
+        summary: "Edit src/lib.rs".into(),
+        detail: json!({}),
+        paths: vec!["src/lib.rs".into()],
+    };
+
+    // 1. WholeWorktree (**) returns Review::Person (never Review::Pass) on .env & CI across
+    //    Supervised, AutoEdits, and FullAccess.
+    for mode in [
+        PermissionMode::Supervised,
+        PermissionMode::AutoEdits,
+        PermissionMode::FullAccess,
+    ] {
+        let s = scope("bot-builder", &project.id, mode, &worktree);
+        assert_eq!(
+            core.crew_review_action(&s, &env_write).await,
+            Review::Person,
+            "expected Review::Person for .env in {mode:?}"
+        );
+        assert_eq!(
+            core.crew_review_action(&s, &ci_write).await,
+            Review::Person,
+            "expected Review::Person for CI workflow in {mode:?}"
+        );
+    }
+
+    // 2. WholeWorktree routes sensitive manifests/scripts through tier() instead of silent
+    //    Review::Approved under Supervised, while ordinary source edits still auto-approve.
+    let builder_sup = scope(
+        "bot-builder",
+        &project.id,
+        PermissionMode::Supervised,
+        &worktree,
+    );
+    assert_eq!(
+        core.crew_review_action(&builder_sup, &manifest_write).await,
+        Review::Pass
+    );
+    assert_eq!(
+        core.crew_review_action(&builder_sup, &script_write).await,
+        Review::Pass
+    );
+    assert_eq!(
+        core.crew_review_action(&builder_sup, &src_write).await,
+        Review::Approved
+    );
+
+    // 3. Read-only roles (Reviewer active & Researcher persistent) deny FileChange even in
+    //    AutoEdits and FullAccess.
+    for bot_thread in ["bot-reviewer", "bot-researcher-persistent"] {
+        for mode in [
+            PermissionMode::Supervised,
+            PermissionMode::AutoEdits,
+            PermissionMode::FullAccess,
+        ] {
+            let s = scope(bot_thread, &project.id, mode, &worktree);
+            assert!(
+                matches!(
+                    core.crew_review_action(&s, &src_write).await,
+                    Review::Deny(ref msg) if msg.contains("Read-only")
+                ),
+                "expected read-only FileChange denial for {bot_thread} in {mode:?}"
+            );
+        }
+    }
+
+    // 4. StrictDepthOne: built-in engine subagent tools are denied on depth=0, depth=1, and
+    //    persistent channel bots even under FullAccess and Mode::Off.
+    core.set_crew_autopilot_mode(&ModeScope::Repo(project.id.clone()), Mode::Off)
+        .unwrap();
+    for bot_thread in ["bot-builder", "bot-reviewer", "bot-researcher-persistent"] {
+        let s = scope(
+            bot_thread,
+            &project.id,
+            PermissionMode::FullAccess,
+            &worktree,
+        );
+        for tool in ["subagent", "Agent", "Task", "spawn_agent", "runSubagent"] {
+            let ask = classify_tool(tool, &json!({ "prompt": "recurse" }));
+            assert!(
+                matches!(
+                    core.crew_review_action(&s, &ask).await,
+                    Review::Deny(ref msg) if msg.contains("StrictDepthOne")
+                ),
+                "expected StrictDepthOne denial for {tool} on {bot_thread}"
+            );
+        }
+    }
+
+    core.runs.shutdown().await;
+}
