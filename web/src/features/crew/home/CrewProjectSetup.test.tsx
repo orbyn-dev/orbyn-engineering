@@ -50,6 +50,17 @@ const engine = (id: string, name: string, installed = true): EngineStatus =>
 
 let mock: MockApi;
 
+async function pickModel(
+  user: ReturnType<typeof userEvent.setup>,
+  triggerLabel: string,
+  provider: string,
+  optionLabel = "Provider default",
+) {
+  await user.click(screen.getByRole("button", { name: triggerLabel }));
+  const group = within(screen.getByRole("dialog", { name: triggerLabel })).getByRole("group", { name: provider });
+  await user.click(within(group).getByRole("option", { name: optionLabel }));
+}
+
 beforeEach(() => {
   mock = installMockFetch();
   window.location.hash = "#/crew/setup?project=p-app";
@@ -183,7 +194,7 @@ describe("CrewProjectSetup", () => {
     const probe = vi.spyOn(channel, "probeProjectCrewProfile");
     render(<CrewProjectSetup projectId="p-app" />);
     await screen.findByText(/Review unavailable providers/);
-    expect(screen.getByLabelText("Builder provider")).toHaveValue("custom engine");
+    expect(screen.getByRole("button", { name: "Builder model" })).toHaveAttribute("data-provider", "custom engine");
     expect(screen.getByRole("button", { name: "Re-scan" })).toBeEnabled();
     expect(probe).not.toHaveBeenCalled();
     read.mockRestore();
@@ -194,7 +205,7 @@ describe("CrewProjectSetup", () => {
     const user = userEvent.setup();
     render(<CrewProjectSetup projectId="p-app" />);
     await waitFor(() => expect(screen.getByRole("button", { name: "Save team setup" })).toBeEnabled());
-    await user.selectOptions(screen.getByLabelText("Reviewer provider"), "Codex");
+    await pickModel(user, "Reviewer model", "Codex");
     await user.click(screen.getByLabelText("Decrease max parallel bots"));
     await user.click(screen.getByLabelText("Decrease max parallel bots"));
     await user.click(screen.getByRole("button", { name: "Remove cargo test" }));
@@ -204,7 +215,7 @@ describe("CrewProjectSetup", () => {
     await user.click(screen.getByRole("button", { name: "Add missing roles" }));
     expect(screen.getByLabelText("Role name for QA")).toHaveFocus();
     expect(screen.getByText("Added QA. Review the roles, then save team setup.")).toBeVisible();
-    expect(screen.getByLabelText("QA provider")).toHaveValue("Codex");
+    expect(screen.getByRole("button", { name: "QA model" })).toHaveAttribute("data-provider", "Codex");
     expect(screen.getByLabelText("Isolated worktree for QA")).not.toBeChecked();
     expect(screen.queryByLabelText("Role name for Builder 2")).toBeNull();
     expect(screen.queryByRole("button", { name: "Add missing roles" })).toBeNull();
@@ -246,8 +257,8 @@ describe("CrewProjectSetup", () => {
     await user.click(screen.getByRole("button", { name: "Add missing roles" }));
     expect(screen.getByLabelText("Enable Builder")).not.toBeChecked();
     expect(screen.getByLabelText("Enable Builder 2")).toBeChecked();
-    expect(screen.getByLabelText("Reviewer provider")).toHaveValue("Claude SDK");
-    expect(screen.getByLabelText("Reviewer 2 provider")).toHaveValue("Codex");
+    expect(screen.getByRole("button", { name: "Reviewer model" })).toHaveAttribute("data-provider", "Claude SDK");
+    expect(screen.getByRole("button", { name: "Reviewer 2 model" })).toHaveAttribute("data-provider", "Codex");
     expect(put).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Save team setup" }));
     await screen.findByRole("alert");
@@ -334,22 +345,13 @@ describe("CrewProjectSetup", () => {
     expect(within(researcherEffort).getAllByRole("option").map((o) => o.textContent)).toEqual(["Default"]);
     expect(researcherEffort).toHaveValue("Default");
 
-    const builderProviderSelect = screen.getByLabelText("Builder provider");
-    expect(
-      builderProviderSelect.closest(".ch-provider-picker")?.querySelector("svg.provider-logo"),
-    ).toHaveAttribute("data-provider", "codex");
-    await user.selectOptions(builderProviderSelect, "Claude SDK");
-    expect(
-      builderProviderSelect.closest(".ch-provider-picker")?.querySelector("svg.provider-logo"),
-    ).toHaveAttribute("data-provider", "claude");
-    expect(within(builderProviderSelect).getByRole("option", { name: "Gemini CLI" })).toBeInTheDocument();
-    await user.selectOptions(builderProviderSelect, "Gemini CLI");
-    expect(
-      builderProviderSelect.closest(".ch-provider-picker")?.querySelector("svg.provider-logo"),
-    ).toHaveAttribute("data-provider", "gemini");
-    await user.selectOptions(builderProviderSelect, "Claude SDK");
-    expect(screen.getByLabelText("Builder model")).toHaveValue("sonnet");
-    await user.selectOptions(screen.getByLabelText("Builder model"), "opus");
+    const builderTrigger = screen.getByRole("button", { name: "Builder model" });
+    expect(builderTrigger.querySelector("svg.provider-logo")).toHaveAttribute("data-provider", "codex");
+    await pickModel(user, "Builder model", "Gemini CLI");
+    expect(builderTrigger.querySelector("svg.provider-logo")).toHaveAttribute("data-provider", "gemini");
+    await pickModel(user, "Builder model", "Claude SDK", "Opus");
+    expect(builderTrigger.querySelector("svg.provider-logo")).toHaveAttribute("data-provider", "claude");
+    expect(builderTrigger).toHaveAttribute("data-model", "opus");
     await user.selectOptions(screen.getByLabelText("Builder effort"), "Max");
 
     await user.click(screen.getByRole("button", { name: "+ Add role" }));
@@ -425,7 +427,7 @@ describe("CrewProjectSetup", () => {
       ).length;
       expect(probeCountAfterClick).toBeGreaterThan(probeCountBeforeClick);
     });
-    expect(screen.getByLabelText("Builder provider")).toHaveValue("Claude SDK");
+    expect(screen.getByRole("button", { name: "Builder model" })).toHaveAttribute("data-provider", "Claude SDK");
     expect(useCrewProfiles.getState().getProjectProfile("p-app").status).toBe("proposed");
 
     await user.click(screen.getByRole("button", { name: "Cancel" }));
@@ -472,21 +474,18 @@ describe("CrewProjectSetup", () => {
     render(<CrewProjectSetup projectId="p-app" />);
     await waitFor(() => expect(screen.getByRole("button", { name: "Save team setup" })).toBeEnabled());
 
-    const chiefModelSelect = screen.getByLabelText("Chief of Staff model");
-    expect(chiefModelSelect).toHaveValue("legacy-fake-model");
-    expect(
-      within(chiefModelSelect).getByRole("option", { name: "legacy-fake-model (unrecognized)" }),
-    ).toBeInTheDocument();
-    expect(
-      within(chiefModelSelect).getByRole("option", { name: "Provider default" }),
-    ).toHaveValue("default");
-    expect(
-      within(chiefModelSelect).getByRole("option", { name: "Claude Opus 4.6" }),
-    ).toHaveValue("claude-opus-4-6");
+    const chiefTrigger = screen.getByRole("button", { name: "Chief of Staff model" });
+    expect(chiefTrigger).toHaveAttribute("data-model", "legacy-fake-model");
+    await user.click(chiefTrigger);
+    const claudeGroup = within(screen.getByRole("dialog", { name: "Chief of Staff model" })).getByRole("group", { name: "Claude SDK" });
+    expect(within(claudeGroup).getByRole("option", { name: "legacy-fake-model (unrecognized)" })).toHaveAttribute("aria-selected", "true");
+    expect(within(claudeGroup).getByRole("option", { name: "Provider default" })).toBeInTheDocument();
+    expect(within(claudeGroup).getByRole("option", { name: "Claude Opus 4.6" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
 
     await user.click(screen.getByRole("button", { name: "Re-scan" }));
-    expect(screen.getByLabelText("Chief of Staff model")).toHaveValue("claude-sonnet-4-6");
-    expect(screen.getByLabelText("Builder model")).toHaveValue("default");
+    expect(screen.getByRole("button", { name: "Chief of Staff model" })).toHaveAttribute("data-model", "claude-sonnet-4-6");
+    expect(screen.getByRole("button", { name: "Builder model" })).toHaveAttribute("data-model", "default");
   });
 
   it("resets effort on incompatible provider switch, preserves persisted unsupported effort, and maps Codex xhigh to Extra high", async () => {
@@ -579,7 +578,7 @@ describe("CrewProjectSetup", () => {
     expect(builderEffort).toHaveValue("Extra high");
 
     // Switching Builder from Codex (Extra high) to OpenCode (options: []) resets to Default
-    await user.selectOptions(screen.getByLabelText("Builder provider"), "OpenCode");
+    await pickModel(user, "Builder model", "OpenCode", "Big Pickle");
     expect(screen.getByLabelText("Builder effort")).toHaveValue("Default");
     expect(
       within(screen.getByLabelText("Builder effort")).getAllByRole("option").map((o) => o.textContent),

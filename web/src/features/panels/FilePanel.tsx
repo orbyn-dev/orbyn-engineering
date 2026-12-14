@@ -15,7 +15,7 @@ import { tabOf } from "./strip/tabs";
 /** The title line of the open file: its name and the worktree it is in. */
 function Title({ tab }: { tab: FileTabId }) {
   const target = parseFileTab(tab);
-  const placed = target && target.kind !== "thread" && target.kind !== "issue" ? target : null;
+  const placed = target && (target.kind === "explorer" || target.kind === "worktree") ? target : null;
   const names = useFileTabNames(placed ? placed.projectId : "", placed ? placed.worktreeId : "", null);
   const subtitle = !names.worktree ? null : names.project ? `${names.project} · ${names.worktree}` : names.worktree;
   return (

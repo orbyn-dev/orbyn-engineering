@@ -5,3 +5,4 @@ export { Lightbox, MediaDialog } from "./markdown/MarkdownMedia";
 export { Mermaid } from "./markdown/Mermaid";
 export { highlight, type Token } from "./code/codeHighlight";
 export type { MediaItem } from "./markdown/mediaSource";
+export { FileTypeIcon, fileIconComponent, fileIconKind, type FileIconKind } from "./icons/fileIcon";

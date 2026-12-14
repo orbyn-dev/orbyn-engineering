@@ -29,7 +29,7 @@ export function useFileTabMenu(threadId: string, tab: string | null, close: () =
   const held = useEditorSessions((state) => (tab ? sessionOfTab(state.sessions, threadId, cwd, tab) : undefined));
   const closeItem: MenuItem = { label: "Close tab", icon: <X size={14} aria-hidden />, shortcut: closeKey, onSelect: close };
   if (!target) return null;
-  if (target.kind === "worktree" || target.kind === "issue") return [closeItem];
+  if (target.kind === "worktree" || target.kind === "issue" || target.kind === "attachment") return [closeItem];
   const relative = target.path;
   // A repository's worktree is `<task folder>/<name>` (docs/multi-repo.md), so once the panel has read that repository the
   // absolute path is known too. Its repo-relative path still goes to the outside editor with the `repo_id` of another

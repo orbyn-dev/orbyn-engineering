@@ -9,7 +9,7 @@ import { CodeBlock } from "../code/CodeBlock";
 import { MarkdownMedia, MarkdownThreadContext } from "./MarkdownMedia";
 import { ExternalLink, FileLink, MarkdownProjectContext, ThreadLink } from "./MarkdownLink";
 import { inlineText, parseBlocks, parseInline, type Block, type InlineNode } from "../../../lib/markdown";
-import { fileLinkTarget, safeHref, threadLinkId } from "../../../lib/links";
+import { fileLinkTarget, inlineCodeFileTarget, safeHref, threadLinkId } from "../../../lib/links";
 import { Mermaid } from "./Mermaid";
 import { Tex } from "./Tex";
 
@@ -34,14 +34,41 @@ function MathBlock({ source }: { source: string }) {
   return enabled ? <Tex source={source} block /> : <p dir="auto">{`$$${source}$$`}</p>;
 }
 
-function linkFor(key: string, rawHref: string, label: ReactNode, fallback: string): ReactNode {
+function MarkdownLinkNode({
+  rawHref,
+  fallback,
+  insideInteractive = false,
+  children,
+}: {
+  rawHref: string;
+  fallback: string;
+  insideInteractive?: boolean;
+  children: ReactNode;
+}) {
+  const cwd = useContext(MarkdownThreadContext)?.cwd ?? null;
   const thread = threadLinkId(rawHref);
-  if (thread) return <ThreadLink key={key} id={thread}>{label}</ThreadLink>;
+  if (thread) return <ThreadLink id={thread}>{children}</ThreadLink>;
   const href = safeHref(rawHref);
-  if (href) return <ExternalLink key={key} href={href}>{label}</ExternalLink>;
-  const file = fileLinkTarget(rawHref);
-  if (file) return <FileLink key={key} path={file.path} line={file.line}>{label}</FileLink>;
-  return fallback;
+  if (href) return <ExternalLink href={href}>{children}</ExternalLink>;
+  const file = fileLinkTarget(rawHref, cwd);
+  if (file) {
+    return insideInteractive ? <>{children}</> : <FileLink path={file.path} line={file.line}>{children}</FileLink>;
+  }
+  return <>{fallback}</>;
+}
+
+function InlineCodeNode({ text, insideInteractive }: { text: string; insideInteractive: boolean }) {
+  const cwd = useContext(MarkdownThreadContext)?.cwd ?? null;
+  if (insideInteractive) return <code>{text}</code>;
+  const file = inlineCodeFileTarget(text, cwd);
+  if (file) {
+    return (
+      <FileLink path={file.path} line={file.line} inlineCode>
+        <code>{text}</code>
+      </FileLink>
+    );
+  }
+  return <code>{text}</code>;
 }
 
 const RemoteImages = createContext<"render" | "link">("render");
@@ -55,7 +82,7 @@ function InlineMedia({ source, alt, fallback }: { source: string; alt: string; f
   return <MarkdownMedia source={source} alt={alt} fallback={fallback} />;
 }
 
-function renderNodes(nodes: InlineNode[], keyPrefix = ""): ReactNode[] {
+function renderNodes(nodes: InlineNode[], keyPrefix = "", insideInteractive = false): ReactNode[] {
   return nodes.map((node, index) => {
     const key = `${keyPrefix}${index}`;
     switch (node.type) {
@@ -64,35 +91,44 @@ function renderNodes(nodes: InlineNode[], keyPrefix = ""): ReactNode[] {
       case "break":
         return <br key={key} />;
       case "code":
-        return <code key={key}>{node.text}</code>;
+        return <InlineCodeNode key={key} text={node.text} insideInteractive={insideInteractive} />;
       case "strong":
-        return <strong key={key}>{renderNodes(node.children, `${key}-`)}</strong>;
+        return <strong key={key}>{renderNodes(node.children, `${key}-`, insideInteractive)}</strong>;
       case "em":
-        return <em key={key}>{renderNodes(node.children, `${key}-`)}</em>;
+        return <em key={key}>{renderNodes(node.children, `${key}-`, insideInteractive)}</em>;
       case "del":
-        return <del key={key}>{renderNodes(node.children, `${key}-`)}</del>;
+        return <del key={key}>{renderNodes(node.children, `${key}-`, insideInteractive)}</del>;
       case "sup":
-        return <sup key={key}>{renderNodes(node.children, `${key}-`)}</sup>;
+        return <sup key={key}>{renderNodes(node.children, `${key}-`, insideInteractive)}</sup>;
       case "sub":
-        return <sub key={key}>{renderNodes(node.children, `${key}-`)}</sub>;
+        return <sub key={key}>{renderNodes(node.children, `${key}-`, insideInteractive)}</sub>;
       case "kbd":
-        return <kbd key={key}>{renderNodes(node.children, `${key}-`)}</kbd>;
+        return <kbd key={key}>{renderNodes(node.children, `${key}-`, insideInteractive)}</kbd>;
       case "math":
         return <InlineMath key={key} source={node.source} />;
       case "image":
         return <InlineMedia key={key} source={node.src} alt={node.alt} fallback={node.fallback} />;
       case "link": {
-        const children = renderNodes(node.children, `${key}-`);
+        const children = renderNodes(node.children, `${key}-`, true);
         return node.htmlOnly
           ? <ExternalLink key={key} href={node.href}>{children}</ExternalLink>
-          : linkFor(key, node.href, children, node.fallback);
+          : (
+            <MarkdownLinkNode
+              key={key}
+              rawHref={node.href}
+              fallback={node.fallback}
+              insideInteractive={insideInteractive}
+            >
+              {children}
+            </MarkdownLinkNode>
+          );
       }
     }
   });
 }
 
-function renderInline(text: string, keyPrefix = "", fromHtml = false): ReactNode[] {
-  return renderNodes(parseInline(text, fromHtml), keyPrefix);
+function renderInline(text: string, keyPrefix = "", fromHtml = false, insideInteractive = false): ReactNode[] {
+  return renderNodes(parseInline(text, fromHtml), keyPrefix, insideInteractive);
 }
 
 function withBreaks(text: string, fromHtml = false): ReactNode[] {
@@ -113,7 +149,7 @@ function Details({ block, path }: { block: Extract<Block, { type: "details" }>; 
       summary={
         <>
           <ChevronRight size={14} className="chev" aria-hidden />
-          <span className="trace-label">{renderInline(block.summary, "", Boolean(block.fromHtml))}</span>
+          <span className="trace-label">{renderInline(block.summary, "", Boolean(block.fromHtml), true)}</span>
         </>
       }
     >

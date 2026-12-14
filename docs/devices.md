@@ -547,7 +547,7 @@ argv table, the one-writer set, tool inspection, the agent-device install, the a
 `DeviceToolList`, `DeviceToolState`, `DeviceToolInstallState`, `DeviceToolInstallResult`, `AgentAccessState`, `AgentDeviceRequest`,
 `AgentDeviceGrant`, `AgentGrantScope`, `AgentGrantBy`, `AgentDeviceStatus`, `AgentDeviceDecision`, `AgentDeviceRequestInput`,
 `AgentDeviceOpened`, `AgentDeviceState`, `AgentDeviceAnswer` and `AgentAccessSetting` in
-`crates/orbyn-contracts/src/devices.rs`.
+`crates/orbyn-contracts/src/devices/mod.rs`.
 
 - **Verified, with fake `adb`, `emulator` and `xcrun` programs:** every parser (including the `wm size` override and physical
   lines), the argv for every action and refusal (unknown type, extra field, angle 0/180/1000/-1, body over 4 KiB, unlisted ids

@@ -1,3 +1,4 @@
+import { Clock } from "lucide-react";
 import { useMemo, useState } from "react";
 import { serviceUrl } from "../../../api/origin";
 import type { WireThreadEvent } from "../../../api/types";
@@ -6,6 +7,7 @@ import { outcomeType } from "../../../product/timeline/snapshots";
 import type { ThreadLog } from "../../../product/timeline/types";
 import { CheckpointEvidence, type CheckpointFailure } from "../../panels";
 import { Button } from "../../../ui/controls";
+import "./sessionFollow.css";
 
 interface Marker { seq: number; timestamp: number }
 
@@ -107,23 +109,34 @@ function Checkpoint({ threadId, storageKey }: { threadId: string; storageKey: st
       setStored({ marker, error: next ? "Couldn’t save a checkpoint on this device." : "Couldn’t clear the checkpoint on this device." });
     }
   }
-  return <section aria-label="Since you left" tabIndex={-1}>
-    <strong>Since you left</strong>
-    {marker && <p className="sp-note">Last marked event · {new Date(marker.timestamp).toLocaleString()}</p>}
-    {!latest ? <p>Session history isn’t available here yet.</p> : !marker ? <p>Mark the latest loaded event to compare activity when you return.</p>
-      : !changes ? <p>History is incomplete or has changed. Review the session before setting a new checkpoint.</p>
-      : !changes.count ? <p>No newer events in the loaded history.</p>
-      : <>
-        <p>{changes.count} new {changes.count === 1 ? "event" : "events"} in loaded history</p>
-        {changes.rows.length > 0 && <ul>{changes.rows.map((row, i) => <li key={i}>{row}</li>)}</ul>}
-      </>}
-    <CheckpointEvidence threadId={threadId} log={log} failures={changes?.evidence} reported={changes?.reported} />
-    {error && <p role="alert">{error}</p>}
-    <div className="sp-line">
-      {latest && (!marker || !changes || changes.count > 0) && <Button small onClick={() => save(latest)}>
-        {marker ? "Update checkpoint" : "Set checkpoint"}
-      </Button>}
-      {marker && <Button small tone="quiet" onClick={() => save(null)}>Clear checkpoint</Button>}
+  const summaryText = !latest
+    ? "Session history isn’t available here yet."
+    : !marker
+      ? "Mark the latest loaded event to compare activity when you return."
+      : !changes
+        ? "History is incomplete or has changed. Review the session before setting a new checkpoint."
+        : !changes.count
+          ? "No newer events in the loaded history."
+          : `${changes.count} new ${changes.count === 1 ? "event" : "events"} in loaded history`;
+  return <section aria-label="Since you left" tabIndex={-1} className="sp-chk-strip">
+    <div className="sp-chk-top">
+      <div className="sp-chk-lead">
+        <Clock size={14} aria-hidden="true" />
+        <strong className="sp-chk-title">Since you left</strong>
+        <span className="sp-chk-text">{summaryText}</span>
+      </div>
+      <div className="sp-chk-actions">
+        {latest && (!marker || !changes || changes.count > 0) && <Button small onClick={() => save(latest)}>
+          {marker ? "Update checkpoint" : "Set checkpoint"}
+        </Button>}
+        {marker && <Button small tone="quiet" onClick={() => save(null)}>Clear checkpoint</Button>}
+      </div>
     </div>
+    {marker && <p className="sp-chk-meta">Last marked event · {new Date(marker.timestamp).toLocaleString()}</p>}
+    {changes && changes.count > 0 && changes.rows.length > 0 && (
+      <ul className="sp-chk-rows">{changes.rows.map((row, i) => <li key={i}>{row}</li>)}</ul>
+    )}
+    <CheckpointEvidence threadId={threadId} log={log} failures={changes?.evidence} reported={changes?.reported} />
+    {error && <p role="alert" className="field-error">{error}</p>}
   </section>;
 }

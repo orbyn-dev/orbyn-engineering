@@ -4,9 +4,12 @@
   position: relative;
   display: flex;
   flex: none;
-  align-items: flex-end;
+  align-items: center;
+  gap: 4px;
+  height: 36px;
+  min-height: 36px;
   min-width: 0;
-  padding: 6px 8px 0;
+  padding: 0 8px;
   background: var(--color-sidebar);
   border-bottom: 1px solid var(--color-border);
   container-type: inline-size;
@@ -23,6 +26,7 @@
 .terminal-tab-frame {
   position: relative;
   display: flex;
+  align-self: flex-end;
   min-width: 0;
 }
 .terminal-tab-frame[data-waiting-left]::before,
@@ -208,11 +212,6 @@
 }
 
 /* The terminal drawer's row sits on the same footing; its tab icons, the splits and the controls at the end. */
-.term-head {
-  align-items: flex-end;
-  padding-right: 8px;
-  border-bottom-color: var(--color-border);
-}
 .term-head .terminal-tabs-gap {
   flex: 1;
 }
@@ -220,18 +219,60 @@
   align-self: center;
   width: 24px;
   height: 24px;
-  margin-bottom: 2px;
   color: var(--color-muted);
 }
-.term-head[data-single] {
+.term-head .padd.icon-btn {
+  margin: 0;
+}
+.term-head-label {
+  flex: none;
+  padding: 0 4px;
+  color: var(--color-textSoft);
+  font-size: var(--text-meta);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.term-head-status {
+  display: inline-flex;
   align-items: center;
-  padding: 6px 8px;
+  gap: 6px;
+  flex: none;
+  min-width: 0;
 }
-.term-head[data-single] .icon-btn {
-  margin-bottom: 0;
+.term-head-status:empty {
+  display: none;
 }
-.term-head[data-single] .padd.icon-btn {
-  margin-left: 0;
+.term-head-status .btn {
+  height: 24px;
+  min-height: 24px;
+  padding: 0 8px;
+  font-size: var(--text-label);
+}
+.term-conn-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--color-sunken);
+  color: var(--color-textSoft);
+  font-size: var(--text-label);
+  line-height: 1;
+  white-space: nowrap;
+}
+.term-conn-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--color-muted);
+}
+.term-conn-pill[data-state="open"] .term-conn-dot {
+  background: var(--color-success);
+}
+.term-conn-pill[data-state="closed"] .term-conn-dot {
+  background: var(--color-warn);
 }
 .term-head .icon-btn[aria-pressed="true"] {
   color: var(--color-selectedText);

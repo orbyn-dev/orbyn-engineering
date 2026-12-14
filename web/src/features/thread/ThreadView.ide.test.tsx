@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
@@ -32,6 +34,7 @@ vi.mock("../panels", async (importOriginal) => {
   return {
     ...actual,
     PanelHost: () => <aside data-testid="thread-panel-host" />,
+    TerminalBar: () => <div data-testid="thread-terminal-bar" />,
   };
 });
 
@@ -152,5 +155,39 @@ describe("ThreadView integrated IDE suppression", () => {
 
     expect(container.querySelector(".thread-main")).not.toHaveAttribute("hidden");
     expect(screen.queryByTestId("thread-panel-host")).toBeNull();
+  });
+
+  it("hides the header panel toggle and suppresses TerminalBar when ideIntegrated is true", () => {
+    useUi.setState({ panelOpen: false, ideIntegrated: false });
+    const { container } = render(<ThreadView id={thread.id} />);
+
+    expect(container.querySelector("[data-panel-toggle]")).not.toBeNull();
+    expect(screen.getByTestId("thread-terminal-bar")).toBeInTheDocument();
+
+    act(() => {
+      useUi.getState().setIdeIntegrated(true);
+    });
+
+    expect(container.querySelector("[data-panel-toggle]")).toBeNull();
+    expect(screen.queryByTestId("thread-terminal-bar")).toBeNull();
+  });
+
+  it("applies compact IDE header, bot strip, and wrapping composer footer rules in ideWorkspace.css", () => {
+    const ideCss = readFileSync(join(process.cwd(), "src/features/ide/ideWorkspace.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+
+    const crumbsTitle = /\.ide-stage\[data-ide-active="true"\]\s*\.ide-thread-pane\s*\.thread-main > \.topbar \.crumbs h1\s*\{([^}]*)\}/.exec(ideCss)?.[1] ?? "";
+    expect(crumbsTitle).toMatch(/min-width:\s*7ch;/);
+
+    const botSvg = /\.ide-stage\[data-ide-active="true"\]\s*\.ide-thread-pane\s*\.crew-sbot \.bf-root,\s*\.ide-stage\[data-ide-active="true"\]\s*\.ide-thread-pane\s*\.crew-sbot \.bf-svg\s*\{([^}]*)\}/.exec(ideCss)?.[1] ?? "";
+    expect(botSvg).toMatch(/width:\s*20px;/);
+    expect(botSvg).toMatch(/height:\s*20px;/);
+
+    const composerContext = /\.ide-stage\[data-ide-active="true"\]\s*\.ide-thread-pane\s*\.composer-context\s*\{([^}]*)\}/.exec(ideCss)?.[1] ?? "";
+    expect(composerContext).toMatch(/padding:\s*6px 8px;/);
+    expect(composerContext).toMatch(/gap:\s*4px 10px;/);
+    expect(composerContext).toMatch(/justify-content:\s*flex-start;/);
+
+    const composerBar = /\.ide-stage\[data-ide-active="true"\]\s*\.ide-thread-pane\s*\.composer-bar\s*\{([^}]*)\}/.exec(ideCss)?.[1] ?? "";
+    expect(composerBar).toMatch(/flex-wrap:\s*wrap;/);
   });
 });

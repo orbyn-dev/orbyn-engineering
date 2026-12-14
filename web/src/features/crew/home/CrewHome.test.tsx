@@ -148,8 +148,10 @@ describe("CrewHome", () => {
     ]);
     expect(screen.getByRole("heading", { name: "Your crew" })).toBeVisible();
     for (const card of cards) {
-      expect(card.querySelector("details")).not.toHaveAttribute("open");
-      await userEvent.click(within(card).getByText("Bot details"));
+      expect(card.querySelector("details")).toBeNull();
+      expect(within(card).getByRole("button", { name: "Edit" })).toBeVisible();
+      expect(within(card).getByRole("button", { name: "New thread" })).toBeVisible();
+      expect(card.querySelector(".native-status-pill")).toHaveAttribute("data-tone", "idle");
     }
     expect(within(cards[0]!).getByText("Claude SDK · Default")).toBeVisible();
     expect(within(cards[1]!).getByText("Codex · Default")).toBeVisible();
@@ -160,7 +162,6 @@ describe("CrewHome", () => {
         card.querySelector(".ch-model-pill svg.provider-logo")?.getAttribute("data-provider"),
       ),
     ).toEqual(["claude", "codex", "claude", "opencode"]);
-
     // Global flow counts have no project or assignment identity.
     expect(within(team).getAllByText("Idle")).toHaveLength(4);
     expect(screen.queryByRole("region", { name: "Working now" })).toBeNull();
@@ -354,7 +355,6 @@ describe("CrewHome", () => {
     const initialCount = useCrewProfiles.getState().global.roles.length;
 
     const firstCard = screen.getByRole("listitem", { name: "Chief of Staff" });
-    await user.click(within(firstCard).getByText("Bot details"));
     await user.click(within(firstCard).getByRole("button", { name: "Edit" }));
     expect(window.location.hash).toBe("#/crew/setup?project=p-app");
 

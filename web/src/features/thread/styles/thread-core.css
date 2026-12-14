@@ -73,6 +73,13 @@
 .shell:has(> .titlebar[data-bar="float"] .titlebar-end:not(:empty)) .thread-main > .topbar {
   padding-right: max(12px, calc(var(--bar-end-w, 0px) + 14px + 12px));
 }
+:root:not([data-workspace="reading"]) .shell:has(> .titlebar[data-bar="float"] .titlebar-end:not(:empty)) .thread-layout:has(> .context[data-mode="docked"]:not([data-closing])) > .thread-main > .topbar {
+  padding-right: 12px;
+}
+.shell:has(> .titlebar[data-bar="float"] .titlebar-end:not(:empty)) .ide-stage[data-ide-active="true"] .ide-thread-pane .thread-main > .topbar {
+  padding-left: 12px;
+  padding-right: 12px;
+}
 .thread-main > .topbar .crumbs {
   align-items: center;
   gap: 8px;
@@ -317,21 +324,6 @@
 }
 .sent-path span {
   font-family: var(--font-mono);
-}
-.sent-files-error {
-  max-width: 80%;
-  margin-top: 4px;
-  color: var(--color-danger);
-  font-size: var(--text-meta);
-}
-.sent-preview-text {
-  max-height: 60vh;
-  margin: 0;
-  overflow: auto;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font-family: var(--font-mono);
-  font-size: var(--text-small);
 }
 .msg-assistant {
   position: relative;

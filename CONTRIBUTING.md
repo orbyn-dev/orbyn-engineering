@@ -32,8 +32,8 @@ below, and use the area label.
 
 | Area | Paths | Label | Maintainer |
 | --- | --- | --- | --- |
-| Core behaviour: runs, drivers, workspace, approvals, storage | `crates/orbyn-core/` | `area: core` | @kinqsradio |
-| Code Mode sandbox | `crates/orbyn-code-sandbox/` | `area: core` | @kinqsradio |
+| Core behaviour: runs, drivers, workspace, approvals, crew | `crates/orbyn-core/` | `area: core` | @kinqsradio |
+| Shared store, host, utilities and Code Mode sandbox | `crates/orbyn-store/`, `crates/orbyn-host/`, `crates/orbyn-util/`, `crates/orbyn-code-sandbox/` | `area: core` | @kinqsradio |
 | Wire contracts and generated types | `crates/orbyn-contracts/`, `web/src/generated/` | `area: contracts` | @kinqsradio |
 | Local service and CLI | `crates/orbynd/` | `area: service` | @kinqsradio |
 | Node engine host | `engine-host/` | `area: core` | @kinqsradio |
@@ -238,10 +238,12 @@ cd web && npm run check && npm test
 cd engine-host && npm ci && npm test
 ```
 
-`cargo test --workspace` cannot reach `desktop/src-tauri`: it is excluded from the root
-workspace (`Cargo.toml`) and keeps its own `Cargo.lock`. When you change the shell, run
-`cargo test` in `desktop/src-tauri` too, after staging the `build/` and `binaries/`
-stand-ins its build script needs ([desktop/README.md](desktop/README.md#testing)).
+`cargo test --workspace` cannot reach `desktop/src-tauri` or `desktop/src-gpui`: both are
+excluded from the root workspace (`Cargo.toml`) and keep their own `Cargo.lock`. When you
+change the Tauri shell, run `cargo test` in `desktop/src-tauri` too, after staging the
+`build/` and `binaries/` stand-ins its build script needs
+([desktop/README.md](desktop/README.md#testing)). For the opt-in GPUI host, see
+[desktop/src-gpui/README.md](desktop/src-gpui/README.md#verification).
 
 No status check is required on the current head before a merge: the ruleset on main asks
 for one code-owner approval. On pull requests, six fast workflows run automatically:
@@ -253,7 +255,10 @@ for one code-owner approval. On pull requests, six fast workflows run automatica
 [Contributor licence agreement](.github/workflows/cla.yml).
 
 The full multi-OS suite in [CI](.github/workflows/ci.yml) triggers via `workflow_dispatch`
-only (run it from the GitHub Actions UI or `gh workflow run ci.yml --ref <branch>`). Eight
+only (run it from the GitHub Actions UI or `gh workflow run ci.yml --ref <branch>`).
+`real-smoke.yml` skips test-only paths (`!**/*_tests.rs`, `!**/tests/**`, `!**/*.test.ts`,
+`!**/*.test.tsx`), links with `lld`, uses a dedicated `real-smoke` `rust-cache` warmed on
+`main`, and caches Playwright's Chromium headless shell. Eight
 optional workflows remain disabled on GitHub: `ui-preview.yml`, `labeler.yml`,
 `account-e2e.yml`, `ci-retry.yml`, `ci-timing.yml`, `main-red.yml`, `opengrep.yml`, and
 `ui-preview-cleanup.yml`. If a merge turns main red, the person who merged it fixes or
@@ -271,9 +276,14 @@ The end-to-end suite runs in Playwright's headless shell, never your installed
 Chrome. Launch the packaged app after changes to the desktop shell; a passing build
 has hidden a crash on startup before.
 
-### Optional local speedups
+### Local speedups
 
-None of these tools are required, and every command above works without them:
+Built into `web/package.json` by default:
+
+- **`tsgo` (`@typescript/native`)**: `npm run check` and `npm run build` run native TypeScript 7 (`tsc --noEmit`); `npm run typecheck:tsc6` stays available as the TypeScript 6 fallback.
+- **ESLint `--cache`**: `npm run check` caches lint results in `web/node_modules/.cache/eslint`.
+
+Optional Rust tools (none required; every command above works without them):
 
 - **`sccache`**: caches compiled Rust crates across worktrees (`RUSTC_WRAPPER=sccache`).
 - **`cargo-nextest`**: runs Rust tests faster in parallel using the repo's `.config/nextest.toml` (`cargo nextest run --workspace`).

@@ -1,6 +1,5 @@
 import type { JSX } from "react";
 import type { EngineModels, ModelInfo } from "../../../api/types";
-import { ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { Button } from "../../../ui/controls";
 import { BotFace } from "../bot-faces";
 import {
@@ -16,10 +15,10 @@ import {
   defaultEffortForModel,
   effortOptionsForModel,
   isDefaultCrewModel,
-  modelOptionsForProvider,
   type CrewEffort,
   type CrewRoleConfig,
 } from "./crewProfileStore";
+import { CrewModelPicker } from "./picker/CrewModelPicker";
 
 export interface CrewSetupRoleTableProps {
   roles: readonly CrewRoleConfig[];
@@ -27,7 +26,6 @@ export interface CrewSetupRoleTableProps {
   byEngine: Record<string, EngineModels>;
   animated: boolean;
   liveModelsFor: (provider: string) => readonly ModelInfo[] | undefined;
-  onProviderChange: (role: CrewRoleConfig, provider: string) => void;
   onUpdateRole: (id: string, patch: Partial<CrewRoleConfig>) => void;
   onRemoveRole: (id: string) => void;
 }
@@ -38,7 +36,6 @@ export function CrewSetupRoleTable({
   byEngine,
   animated,
   liveModelsFor,
-  onProviderChange,
   onUpdateRole,
   onRemoveRole,
 }: CrewSetupRoleTableProps): JSX.Element {
@@ -65,11 +62,6 @@ export function CrewSetupRoleTable({
           const isCore = isCoreRoleId(role.id);
           const canIsolate = isWriterBotRole(role.role);
           const engineEntry = byEngine[toWireProvider(role.provider)];
-          const modelOptions = modelOptionsForProvider(
-            role.provider,
-            role.model,
-            liveModelsFor(role.provider),
-          );
           const selectedModel = isDefaultCrewModel(role.model)
             ? DEFAULT_CREW_MODEL
             : role.model.trim();
@@ -128,45 +120,28 @@ export function CrewSetupRoleTable({
               </td>
               <td>{role.responsibility}</td>
               <td>
-                <div className="ch-model-combo">
-                  <span className="ch-provider-picker">
-                    <ProviderLogo provider={role.provider} size={14} decorative />
-                    <select
-                      aria-label={`${roleLabel} provider`}
-                      title={`Provider: ${role.provider}`}
-                      className="ch-provider-overlay"
-                      value={role.provider}
-                      onChange={(event) => onProviderChange(role, event.target.value)}
-                    >
-                      {providerOptions.map((provider) => (
-                        <option key={provider} value={provider}>
-                          {provider}
-                        </option>
-                      ))}
-                    </select>
-                  </span>
-                  <select
-                    aria-label={`${roleLabel} model`}
-                    className="ch-model-inline-select"
-                    value={selectedModel}
-                    onChange={(event) => {
-                      const nextModel = event.target.value;
-                      const nextEffort = defaultEffortForModel(
-                        role.provider,
-                        nextModel,
-                        role.effort,
-                        engineEntry,
-                      );
-                      onUpdateRole(role.id, { model: nextModel, effort: nextEffort });
-                    }}
-                  >
-                    {modelOptions.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                <CrewModelPicker
+                  provider={role.provider}
+                  model={role.model}
+                  providerOptions={providerOptions}
+                  liveModelsFor={liveModelsFor}
+                  ariaLabel={`${roleLabel} model`}
+                  wrapperClassName="ch-model-combo"
+                  onSelect={(nextProvider, nextModel) => {
+                    const nextEntry = byEngine[toWireProvider(nextProvider)];
+                    const nextEffort = defaultEffortForModel(
+                      nextProvider,
+                      nextModel,
+                      role.effort,
+                      nextEntry,
+                    );
+                    onUpdateRole(role.id, {
+                      provider: nextProvider,
+                      model: nextModel,
+                      effort: nextEffort,
+                    });
+                  }}
+                />
               </td>
               <td>
                 <select

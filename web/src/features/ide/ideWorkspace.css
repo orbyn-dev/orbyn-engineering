@@ -228,13 +228,76 @@
 .ide-terminal-pane {
   display: flex;
   flex-direction: column;
-  flex: 0 0 220px;
+  flex: 0 0 auto;
   min-width: 0;
   min-height: 120px;
-  max-height: 45%;
+  max-height: 75%;
   border-top: 1px solid var(--color-border);
   background: var(--color-background);
   overflow: hidden;
+}
+
+.term-resizer + .ide-terminal-pane {
+  border-top: 0;
+}
+
+.term-resizer {
+  position: relative;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  height: 5px;
+  margin-top: -2px;
+  margin-bottom: -3px;
+  cursor: row-resize;
+  touch-action: none;
+}
+
+.term-resizer::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 2px;
+  height: 1px;
+  background: var(--color-border);
+  transition:
+    height var(--m-fast) var(--m-io),
+    background-color var(--m-fast) var(--m-io),
+    top var(--m-fast) var(--m-io);
+}
+
+.term-resizer-pill {
+  position: relative;
+  z-index: 1;
+  width: 32px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--color-info);
+  opacity: 0;
+  transition: opacity var(--m-fast) var(--m-io);
+  pointer-events: none;
+}
+
+.term-resizer:hover::before,
+.term-resizer:focus-visible::before,
+.term-resizer[data-dragging="true"]::before {
+  top: 1px;
+  height: 2px;
+  background: var(--color-info);
+}
+
+.term-resizer:hover .term-resizer-pill,
+.term-resizer:focus-visible .term-resizer-pill,
+.term-resizer[data-dragging="true"] .term-resizer-pill {
+  opacity: 1;
+}
+
+.term-resizer:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -1px;
 }
 
 .ide-thread-pane {
@@ -263,8 +326,59 @@
 }
 
 .ide-stage[data-ide-active="true"] .ide-thread-pane .topbar {
-  padding-left: 16px;
-  padding-right: 16px;
+  padding-left: 12px;
+  padding-right: 12px;
+  gap: 6px;
+}
+
+.ide-stage[data-ide-active="true"] .ide-thread-pane .thread-main > .topbar .crumbs {
+  gap: 6px;
+  flex: 1 1 110px;
+}
+
+.ide-stage[data-ide-active="true"] .ide-thread-pane .thread-main > .topbar .crumbs h1 {
+  min-width: 7ch;
+}
+
+.ide-stage[data-ide-active="true"] .ide-thread-pane .crew-strip {
+  gap: 3px;
+  margin-right: 2px;
+}
+
+.ide-stage[data-ide-active="true"] .ide-thread-pane .crew-sbot {
+  padding: 1px;
+}
+
+.ide-stage[data-ide-active="true"] .ide-thread-pane .crew-sbot .bf-root,
+.ide-stage[data-ide-active="true"] .ide-thread-pane .crew-sbot .bf-svg {
+  width: 20px;
+  height: 20px;
+}
+
+.ide-stage[data-ide-active="true"] .ide-thread-pane .crew-sbadge {
+  width: 8px;
+  height: 8px;
+}
+
+.ide-stage[data-ide-active="true"] .ide-thread-pane .composer {
+  padding: 0 10px 8px 10px;
+}
+
+.ide-stage[data-ide-active="true"] .ide-thread-pane .composer-bar {
+  gap: 4px;
+  padding: 4px 8px 6px 6px;
+  flex-wrap: wrap;
+}
+
+.ide-stage[data-ide-active="true"] .ide-thread-pane .composer-context {
+  padding: 6px 8px;
+  gap: 4px 10px;
+  justify-content: flex-start;
+}
+
+.ide-stage[data-ide-active="true"] .ide-thread-pane .composer-context dl {
+  gap: 4px 10px;
+  max-width: 100%;
 }
 
 .ide-stage[data-ide-active="true"] .ide-thread-pane .context,

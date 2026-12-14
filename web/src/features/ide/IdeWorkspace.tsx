@@ -6,6 +6,14 @@ import type { Route } from "../../product/state/route";
 import { fileName, isFileTab, issueTabLabel, parseFileTab, useUi, type FileTabId } from "../../product/state/ui";
 import { FileTab, TerminalDrawerBody } from "../panels";
 import { Explorer } from "../workspace";
+import {
+  clampTerminalHeight,
+  readStoredTerminalHeight,
+  TERMINAL_DEFAULT_HEIGHT,
+  TERMINAL_MIN_HEIGHT,
+  TerminalResizer,
+  writeStoredTerminalHeight,
+} from "./TerminalResizer";
 import "./ideWorkspace.css";
 
 type NarrowPane = "explorer" | "editor" | "terminal" | "thread";
@@ -25,6 +33,7 @@ function fileTabInfo(id: FileTabId): { label: string; title: string } {
     return { label, title: label };
   }
   if (target.kind === "worktree") return { label: "Worktree", title: "Worktree" };
+  if (target.kind === "attachment") return { label: target.name, title: target.name };
   return { label: fileName(target.path), title: target.path };
 }
 
@@ -78,6 +87,27 @@ export function IdeWorkspace({ active, route, dock, onToggleDock, children }: Id
   const showTerminal = active && (narrow ? narrowPane === "terminal" : terminalOpen);
   const showCenter = active && (showEditor || showTerminal);
   const showThread = !active || (narrow ? narrowPane === "thread" : dock === "docked");
+
+  const centerRef = useRef<HTMLElement>(null);
+  const [containerHeight, setContainerHeight] = useState(0);
+  const [terminalHeight, setTerminalHeight] = useState<number>(() => readStoredTerminalHeight());
+
+  useEffect(() => {
+    const element = centerRef.current;
+    if (!element || !showCenter) return;
+    const measure = () => setContainerHeight(element.clientHeight);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [showCenter]);
+
+  const maxTerminalHeight = useMemo(
+    () => clampTerminalHeight(Number.MAX_SAFE_INTEGER, containerHeight || undefined),
+    [containerHeight],
+  );
+  const effectiveTerminalHeight = clampTerminalHeight(terminalHeight, containerHeight || undefined);
 
   return (
     <div
@@ -155,7 +185,7 @@ export function IdeWorkspace({ active, route, dock, onToggleDock, children }: Id
         ) : null}
 
         {showCenter ? (
-          <section className="ide-center-pane" aria-label="Editor and terminal">
+          <section ref={centerRef} className="ide-center-pane" aria-label="Editor and terminal">
             {showEditor ? (
               <div className="ide-editor-pane">
                 {fileTabs.length > 0 ? (
@@ -204,12 +234,36 @@ export function IdeWorkspace({ active, route, dock, onToggleDock, children }: Id
               </div>
             ) : null}
 
+            {showEditor && showTerminal && !narrow ? (
+              <TerminalResizer
+                height={effectiveTerminalHeight}
+                min={TERMINAL_MIN_HEIGHT}
+                max={maxTerminalHeight}
+                onResize={(next) => setTerminalHeight(next)}
+                onCommit={(next) => {
+                  const clamped = clampTerminalHeight(next, containerHeight || undefined);
+                  setTerminalHeight(clamped);
+                  writeStoredTerminalHeight(clamped);
+                }}
+                onReset={() => {
+                  const resetHeight = clampTerminalHeight(TERMINAL_DEFAULT_HEIGHT, containerHeight || undefined);
+                  setTerminalHeight(resetHeight);
+                  writeStoredTerminalHeight(resetHeight);
+                }}
+              />
+            ) : null}
+
             {showTerminal ? (
-              <section className="ide-terminal-pane" aria-label="Terminal">
+              <section
+                className="ide-terminal-pane"
+                aria-label="Terminal"
+                style={!narrow ? { flexBasis: `${effectiveTerminalHeight}px`, height: `${effectiveTerminalHeight}px` } : undefined}
+              >
                 {activeThreadId ? (
                   <TerminalDrawerBody
                     threadId={activeThreadId}
                     embedded
+                    paneHeight={narrow ? undefined : effectiveTerminalHeight}
                     onClose={() => {
                       if (narrow) setNarrowPane("editor");
                       else setTerminalOpen(false);

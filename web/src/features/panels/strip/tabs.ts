@@ -14,6 +14,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { defaultOrder, fileName, issueTabLabel, parseBotTab, parseFileTab, type BuiltinTab, type RightTab } from "../../../product/state/ui";
+import { fileIconComponent } from "../../content";
 
 /** Tabs whose body fills `.tabpanel` edge-to-edge with its own internal padding. */
 export const FLUSH_TABS: ReadonlySet<RightTab> = new Set([
@@ -65,6 +66,7 @@ export function tabOf(id: RightTab, repoName?: (repoId: string) => string | unde
   const file = parseFileTab(id);
   if (file?.kind === "issue") return { id, label: issueTabLabel(file.key), icon: CircleDot };
   if (file?.kind === "worktree") return { id, label: "Worktree", icon: GitBranch };
+  if (file?.kind === "attachment") return { id, label: file.name, icon: fileIconComponent(file.name, file.mime) };
   if (file) {
     const where = file.kind === "thread" && file.repoId !== undefined ? repoName?.(file.repoId) : undefined;
     return { id, label: where ? `${fileName(file.path)} (${where})` : fileName(file.path), icon: FileIcon };

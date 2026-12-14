@@ -115,7 +115,7 @@ The service answers them from records it already keeps (`crates/orbyn-core/src/c
 ## As built (service)
 
 - Route: `GET /api/crew/dashboard` in `crates/orbynd/src/routes/crew/crew.rs`, listed in `crates/orbynd/tests/routes.json`. Read: `Core::crew_dashboard`
-  in `crates/orbyn-core/src/crew/dashboard.rs`. Types: `crates/orbyn-contracts/src/crew_dashboard.rs` (`CrewDashboard` and its rows).
+  in `crates/orbyn-core/src/crew/dashboard.rs`. Types: `crates/orbyn-contracts/src/crew/runtime/crew_dashboard.rs` (`CrewDashboard` and its rows).
 - The project menu's counts: `GET /api/crew/dashboard/projects`, read by `Core::crew_dashboard_projects` and counted by one query
   (`Store::crew_merge_counts_since`, grouped by the lead thread's project and bounded to the window in SQL), over the service's own
   project list (`Store::list_projects`, at most 200 rows, `truncated` when it is cut). Types: `CrewDashboardProjects` and

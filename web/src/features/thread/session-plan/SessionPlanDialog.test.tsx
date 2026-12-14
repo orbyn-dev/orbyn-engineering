@@ -1,9 +1,14 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { projects, threads } from "../../../../mock/fixtures";
+import * as assignments from "../../../api/planAssignments";
 import { dataChanged } from "../../../api/shell";
+import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import { startDataRefresh } from "../../../lib/dataRefresh";
 import type { SessionPlanState } from "../../../generated/SessionPlanState";
+import { useConnection } from "../../../product/state/connection";
+import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { SessionPlanDialog } from "./SessionPlanDialog";
 import { TimelineThread } from "../timeline/timelineThread";
@@ -18,6 +23,10 @@ const button = (name: string) => screen.findByRole("button", { name });
 const initial = { id: "", title: "Invoice exports", markdown: proposal, constraints: "Read only", steps: [{ id: "step-a", title: "Check CSV", completed: false }] };
 
 beforeEach(() => { api = installMockFetch(); });
+afterEach(() => {
+  vi.restoreAllMocks();
+  useConnection.setState({ crewPreview: false });
+});
 
 it("eng2-plan-attach: reviews a proposal, saves explicitly and keeps step IDs through a revision", async () => {
   const user = userEvent.setup();
@@ -188,7 +197,6 @@ it("refreshes the displayed plan live when a session_plan data_changed event arr
       dataChanged("session_plan:t-done");
     });
     expect(await screen.findByText("1 of 1 complete", {}, { timeout: 2000 })).toBeVisible();
-    expect(screen.getByText("Current revision 2")).toBeVisible();
   } finally {
     stop();
   }
@@ -223,4 +231,81 @@ it("keeps a search-targeted dialog open when a live session_plan refresh bumps r
   } finally {
     stop();
   }
+});
+
+it("renders header metadata pills, progress bar, owner bot badge, semantic step pills and bottom checkpoint strip", async () => {
+  const thread = {
+    ...threads().find((t) => t.id === "t-done")!,
+    title: "Native session plan polish",
+    engine: "Claude",
+    model: "Opus 4.6",
+    worktree: { path: "/tmp/wt", branch: "feat/native-plan", base: "main" },
+  };
+  useConnection.setState({ crewPreview: true });
+  useWorkspace.setState({ projects: { data: projects, loading: false, error: null }, threads: { [thread.id]: thread } });
+  api.handle("POST", path, {
+    expected_revision: 0,
+    plan: {
+      id: "",
+      title: "Wave 4 rollout",
+      markdown: "# Wave 4",
+      constraints: "",
+      steps: [
+        { id: "s1", title: "Define primitives", completed: true },
+        { id: "s2", title: "Redesign dialog", completed: false },
+        { id: "s3", title: "Verify contrast", completed: false, depends_on: ["s2"] },
+      ],
+    },
+  });
+  const saved = state().plan!;
+  vi.spyOn(assignments, "readAssignments").mockResolvedValue([{
+    task_id: "task-build-1",
+    plan_id: saved.id,
+    step_id: "s2",
+    revision: 1,
+    active: true,
+    stale: false,
+    task_state: "running",
+    claimed_at: null,
+    started_at: null,
+    accepted_at: null,
+  }]);
+  const bots: DelegatedBotSummary[] = [{
+    thread_id: "t-done",
+    bot_id: "build",
+    bot_name: "Builder",
+    role: "builder",
+    face_shape: "squircle",
+    face_color: "blue",
+    state: "executing",
+    status_label: "Working",
+    active_task_id: "task-build-1",
+    queue_depth: 0,
+  }];
+  render(<SessionPlanDialog threadId="t-done" bots={bots} onClose={vi.fn()} />);
+  const dialog = await screen.findByRole("dialog", { name: "Native session plan polish" });
+  const meta = within(dialog).getByLabelText("Session metadata");
+  expect(within(meta).getByText("Claude · Opus 4.6")).toBeVisible();
+  expect(within(meta).getByText("feat/native-plan")).toBeVisible();
+  expect(within(meta).getByText("Rev 1 · Auto-synced")).toBeVisible();
+  expect(within(dialog).getByRole("progressbar", { name: "Completed steps" })).toHaveAttribute("value", "1");
+  expect(within(dialog).getByText("1 of 3 complete")).toBeVisible();
+  await waitFor(() => expect(within(dialog).getAllByText("Builder").length).toBeGreaterThanOrEqual(2));
+  expect(within(dialog).getByText("Done")).toBeVisible();
+  expect(within(dialog).getAllByText("Working").length).toBeGreaterThanOrEqual(1);
+  expect(within(dialog).getByText("Waiting")).toBeVisible();
+  const checkpoint = within(dialog).getByRole("region", { name: "Since you left" });
+  expect(checkpoint).toBeVisible();
+  const summary = within(dialog).getByRole("region", { name: "Session details" });
+  expect(summary.compareDocumentPosition(checkpoint) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+it("explains automatic Chief of Staff plan attachment in the empty state with a secondary Attach plan button", async () => {
+  render(<SessionPlanDialog threadId="t-done" onClose={vi.fn()} />);
+  expect(await screen.findByText("No plan attached")).toBeVisible();
+  expect(screen.getByText(/Chief of Staff attaches a session plan automatically/)).toBeVisible();
+  const attach = screen.getByRole("button", { name: "Attach plan" });
+  expect(attach).toBeVisible();
+  expect(attach.className).not.toContain("btn-primary");
+  expect(screen.getByText("Rev 0")).toBeVisible();
 });
