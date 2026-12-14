@@ -27,36 +27,7 @@ const NOTE_IDENTITY: [&str; 4] = [
 /// The address of the app's own commits (merges, notes, reverts). Such a commit is never a worker's and never a person's.
 const APP_EMAIL: &str = "crew@orbyn.invalid";
 
-/// A run of lines in the merged (new) file.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Hunk {
-    /// Repository-relative, with `/` separators.
-    pub path: String,
-    /// First line, counting from 1.
-    pub start: u32,
-    /// Number of lines, at least 1.
-    pub len: u32,
-}
-
-/// Who wrote a hunk.
-///
-/// `Agent` is positive evidence: the commit's author or committer is a worker address of an existing task, or its
-/// message carries that task's trailer. `Person` is positive evidence too: the commit id is in the project's recorded
-/// person commits. `Unknown` is everything else (a person's manual commit, history from before worker identities, a
-/// bot, the app's own conflict resolution). It carries the merge task's engine and model so coverage can count it
-/// with the agent's lines: an unconfirmed line is never credited as human-written.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Author {
-    Agent {
-        engine: String,
-        model: Option<String>,
-    },
-    Person,
-    Unknown {
-        engine: String,
-        model: Option<String>,
-    },
-}
+pub use crate::util::primitives::crew_types::{Author, AuthoredHunk, Hunk};
 
 impl Author {
     /// The same engine and model as an `Unknown` author: what a line nobody confirmed reads as.
@@ -71,12 +42,6 @@ impl Author {
             Author::Person => Author::Person,
         }
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AuthoredHunk {
-    pub hunk: Hunk,
-    pub author: Author,
 }
 
 /// What `record_at_merge` did. The store write succeeded, or the call returned an error; the note may still have failed.

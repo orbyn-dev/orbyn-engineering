@@ -7,8 +7,8 @@ use serde_json::json;
 
 use super::crew_merges::merge_row;
 use super::{AuditRecord, MergeRecord, Store, insert_audit};
-use crate::crew::capacity::{CapacitySettings, Priority, Sampling};
 use crate::error::{CoreError, Result};
+use crate::util::primitives::crew_types::{CapacitySettings, Priority, Sampling};
 
 /// One sampled batch as stored: when and with which seed it was drawn, and every task in it.
 #[derive(Clone, Debug, PartialEq, Eq)]

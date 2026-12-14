@@ -8,13 +8,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use orbyn_contracts::{
-    BackgroundPause, RunState, ShellAction, ShellEvent, ShellFacts, ShellStatus,
-};
+use orbyn_contracts::{BackgroundPause, ShellAction, ShellEvent, ShellFacts, ShellStatus};
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc, oneshot};
 
-use crate::app::Core;
 use crate::error::{CoreError, Result};
 
 /// Events kept for a window that has not connected yet, as with a link that
@@ -25,10 +22,6 @@ const ID_LIMIT: usize = 128;
 const WAITING_WEB_LINKS: usize = 8;
 /// The longest web link another app may hand over.
 const WEB_LINK_LIMIT: usize = 2048;
-/// Who opened a preview for a link another app handed to the desktop app.
-const LINK_ACTOR: &str = "desktop_link";
-/// How often the shell's picture of running work is brought up to date.
-const ACTIVITY_EVERY: Duration = Duration::from_secs(2);
 /// How long a native file dialog may stay open before the request gives up.
 const PICK_WAIT: Duration = Duration::from_secs(15 * 60);
 /// How long the desktop app's acknowledgement of a link stays valid.
@@ -108,6 +101,9 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl ShellBridge {
+    pub(crate) fn take_waiting_web_links(&self) -> Option<mpsc::Receiver<String>> {
+        lock(&self.waiting_web_links).take()
+    }
     /// Connects the shell. `lines` go to the service's stdout.
     pub fn attach(&self, lines: mpsc::UnboundedSender<Value>) {
         *lock(&self.lines) = Some(lines);
@@ -399,7 +395,7 @@ pub struct Activity {
 }
 
 impl Activity {
-    fn line(self) -> Value {
+    pub(crate) fn line(self) -> Value {
         json!({
             "type": "activity",
             "running": self.running,
@@ -408,105 +404,6 @@ impl Activity {
             "keep_awake": self.keep_awake,
             "quit_confirmation": self.quit_confirmation,
         })
-    }
-}
-
-impl Core {
-    /// Opens a web link another app handed to the desktop app in a preview tab, when
-    /// the person turned that on. It goes to the live thread in a trusted project
-    /// that changed last, since a preview belongs to a thread and runs that thread's
-    /// browser. The link never goes back to the system: if this app is the system's
-    /// default browser, that would hand it straight back here.
-    pub async fn open_web_link(&self, url: &str) -> Result<orbyn_contracts::PreviewTab> {
-        if self.preference("open_web_links_in_app", None)? != json!(true) {
-            return Err(CoreError::Unsupported(
-                "Another app sent Orbyn a link. To open links like this in the Browser panel, turn on Open links from other apps here in Settings.".to_owned(),
-            ));
-        }
-        let Some(thread) = self.store.latest_trusted_thread()? else {
-            return Err(CoreError::Unsupported(
-                "Another app sent Orbyn a link, but there's no thread in a trusted project to open it in.".to_owned(),
-            ));
-        };
-        self.open_preview(
-            &thread.id,
-            url,
-            (None, None),
-            LINK_ACTOR,
-            crate::browser::preview::OpenHow::default(),
-        )
-        .await
-    }
-
-    /// Opens web links from the shell one at a time, until `stop` fires.
-    pub async fn run_web_links(&self, stop: tokio_util::sync::CancellationToken) {
-        let Some(mut links) = lock(&self.shell.waiting_web_links).take() else {
-            return;
-        };
-        loop {
-            let link = tokio::select! {
-                () = stop.cancelled() => return,
-                link = links.recv() => match link {
-                    Some(link) => link,
-                    None => return,
-                },
-            };
-            let event = match self.open_web_link(&link).await {
-                Ok(tab) => {
-                    tracing::info!(thread = %tab.thread_id, tab = %tab.id, "opened a web link from another app");
-                    ShellEvent::ShowPreview {
-                        thread_id: tab.thread_id,
-                        tab_id: tab.id,
-                    }
-                }
-                Err(error) => {
-                    tracing::info!(%error, "did not open a web link from another app");
-                    ShellEvent::Failed {
-                        message: error.to_string(),
-                    }
-                }
-            };
-            self.shell.publish(event);
-        }
-    }
-
-    fn activity(&self) -> Result<Activity> {
-        let runs = self.store.active_runs()?;
-        let waiting = runs
-            .iter()
-            .filter(|run| run.state == RunState::AwaitingApproval)
-            .count();
-        let allowed = self.preference("keep_awake_during_runs", None)? != json!(false);
-        let quit = self.preference("quit_confirmation", None)?;
-        let quit_confirmation = match quit.as_str() {
-            Some("hold") => "hold",
-            Some("double_press") => "double_press",
-            _ => "direct",
-        };
-        Ok(Activity {
-            running: runs.len(),
-            waiting,
-            unread: self.store.unread_threads()?,
-            keep_awake: allowed && !runs.is_empty(),
-            quit_confirmation,
-        })
-    }
-
-    /// Tells the shell whenever the picture changes, until `stop` fires.
-    pub async fn run_shell_activity(&self, stop: tokio_util::sync::CancellationToken) {
-        let mut ticks = tokio::time::interval(ACTIVITY_EVERY);
-        let mut told = Activity::default();
-        loop {
-            tokio::select! {
-                () = stop.cancelled() => return,
-                _ = ticks.tick() => {}
-            }
-            match self.activity() {
-                Ok(now) if now != told && self.shell.send(now.line()) => told = now,
-                Ok(_) => {}
-                Err(error) => tracing::debug!(%error, "could not read running work"),
-            }
-        }
     }
 }
 
@@ -524,7 +421,7 @@ pub fn web_link(url: &str) -> Option<String> {
     if url.len() > WEB_LINK_LIMIT || url.chars().any(char::is_control) {
         return None;
     }
-    crate::governance::computer::cdp::normalize_url(url).ok()
+    crate::util::primitives::normalize_url(url).ok()
 }
 
 /// The acknowledgement an `orbyn://` link carries, if it is one: an `ack` query parameter of
@@ -576,7 +473,7 @@ pub fn link_route(url: &str) -> Option<String> {
             decoded.push(byte);
         }
         let id = String::from_utf8(decoded).ok()?;
-        crate::crew::valid_id(&id).ok()?;
+        crate::util::primitives::valid_crew_id(&id).ok()?;
         return Some(format!("#/crew/flow/task/{}", id.replace(':', "%3A")));
     }
     let path = rest.split(['?', '#']).next().unwrap_or_default();

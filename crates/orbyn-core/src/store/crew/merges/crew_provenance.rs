@@ -4,8 +4,8 @@
 use rusqlite::{OptionalExtension, params};
 
 use super::{AutopilotEvent, Store};
-use crate::crew::capacity::{Author, AuthoredHunk, Hunk};
 use crate::error::{CoreError, Result};
+use crate::util::primitives::crew_types::{Author, AuthoredHunk, Hunk};
 
 /// One stored hunk with the note that carries it, if the note was written.
 #[derive(Clone, Debug, PartialEq, Eq)]

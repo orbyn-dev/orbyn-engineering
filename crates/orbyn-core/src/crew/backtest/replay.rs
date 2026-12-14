@@ -34,13 +34,7 @@ const MONEY_WORDS: [&str; 12] = [
     "currency",
 ];
 
-/// What a replayed lane is. There is no builder kind: a backtest replays reviews and checks only.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LaneKind {
-    Review,
-    Check,
-}
+pub use crate::util::primitives::crew_types::LaneKind;
 
 /// One lane to replay, on one engine and model.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]

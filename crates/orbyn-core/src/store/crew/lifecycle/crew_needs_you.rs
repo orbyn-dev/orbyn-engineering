@@ -308,7 +308,7 @@ impl Store {
         let body = super::crew::checked(object)?;
         self.commit(|tx, _| {
             let task = super::crew::find_task(tx, task_id)?;
-            if crate::crew::lifecycle::is_final(&task.state) {
+            if crate::util::primitives::crew_lifecycle::is_final(&task.state) {
                 return Err(crate::error::CoreError::TaskEnded);
             }
             insert_audit(tx, audit)?;

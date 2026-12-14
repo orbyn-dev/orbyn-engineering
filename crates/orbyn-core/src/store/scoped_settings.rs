@@ -20,7 +20,7 @@ pub(crate) struct SettingsSnapshot {
     /// The account's local copy of the settings record. Read only for values that
     /// arrived from a synced device, so applying them sees the record in the same
     /// transaction as the write; empty otherwise.
-    pub account: crate::account::merge::Record,
+    pub account: crate::util::primitives::account_merge::Record,
 }
 
 pub(crate) enum ServerSettingField {
@@ -182,12 +182,13 @@ impl Store {
     ) -> Result<R> {
         let mut queued = 0;
         // Stamps later than this are not applied: a peer's clock is not to be trusted.
-        let cutoff = crate::util::unix_now_ms() + crate::account::merge::MAX_DRIFT_MS;
+        let cutoff =
+            crate::util::unix_now_ms() + crate::util::primitives::account_merge::MAX_DRIFT_MS;
         let result = self.commit(|tx, _| {
             let mut current = snapshot(tx)?;
             if !queue {
                 current.account =
-                    super::account_sync::load_unapplied(tx, crate::account::settings_record::ZONE, cutoff)?;
+                    super::account_sync::load_unapplied(tx, crate::util::primitives::settings_record::ZONE, cutoff)?;
             }
             let (result, writes) = plan(&current)?;
             let mut server = None;
@@ -281,7 +282,7 @@ impl Store {
                 }
             }
             if !queue {
-                super::account_sync::mark_applied(tx, crate::account::settings_record::ZONE, cutoff)?;
+                super::account_sync::mark_applied(tx, crate::util::primitives::settings_record::ZONE, cutoff)?;
             }
             Ok(result)
         })?;
@@ -307,7 +308,7 @@ fn queue_account_fields(
         {
             let old = current.globals.get(key).and_then(|text| parse(text));
             let new = value.as_deref().and_then(parse);
-            staged.extend(crate::account::settings_record::stage_preference(
+            staged.extend(crate::util::primitives::settings_record::stage_preference(
                 name,
                 old.as_ref(),
                 new.as_ref(),
@@ -316,7 +317,7 @@ fn queue_account_fields(
     }
     super::account_sync::capture(
         tx,
-        crate::account::settings_record::ZONE,
+        crate::util::primitives::settings_record::ZONE,
         &staged,
         crate::util::unix_now_ms(),
         false,

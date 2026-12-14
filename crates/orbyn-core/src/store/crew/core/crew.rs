@@ -14,8 +14,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{AuditRecord, Store, insert_audit};
 use crate::error::{CoreError, Result};
-use crate::source_control::forge::crew::is_commit;
 use crate::util::now;
+use crate::util::primitives::is_commit;
 
 /// The default branch last accepted for a project: the ref's short name and the commit it pointed at. Kept in the existing
 /// `project_preferences` table under a key no setting reads, so a task compares the next ref to the one it accepted earlier.

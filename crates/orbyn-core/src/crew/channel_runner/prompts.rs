@@ -1,0 +1,369 @@
+use orbyn_contracts::{
+    CREW_MAX_DEPTH, CrewBotConfig, CrewBotRole, CrewThreadMode, CrewWorkMode, ModelSelection,
+    ProjectCrewProfile, ProjectCrewProfileState, Thread, ThreadChannelState,
+};
+use serde_json::{Value, json};
+
+use super::{is_chief_bot, parallel};
+use crate::agents::selection::is_default_model_sentinel;
+use crate::app::Core;
+use crate::crew::profile::{ProjectCrewStore, bot_effort_wire, goal_roster_readiness};
+use crate::crew::{DELEGATE_TOOL, START_TOOL, delegate_tool_spec, tool, tool_specs_for_thread};
+
+pub(super) fn append_writer_guidance(
+    text: &mut String,
+    profile: &ProjectCrewProfile,
+    worktrees_enabled: bool,
+) {
+    let ready = goal_roster_readiness(profile);
+    let expandable = worktrees_enabled
+        && profile.work_mode == CrewWorkMode::Parallel
+        && ready.writers.iter().any(|b| parallel::eligible(b));
+    let capacity = if expandable {
+        profile.max_parallel_bots as usize
+    } else {
+        ready.writer_capacity(profile.max_parallel_bots, worktrees_enabled)
+    };
+    let ids = ready
+        .writers
+        .iter()
+        .map(|bot| bot.id.as_str())
+        .collect::<Vec<_>>();
+    text.push_str(&format!(
+        "\nImplementation bot IDs: {}. Project limit: {} bots total. Coding concurrency ceiling: {capacity}. \
+         These are configured limits, not free slots. Respect active work, leases and remaining budget.\n",
+        if ids.is_empty() { "none".into() } else { ids.join(", ") },
+        profile.max_parallel_bots,
+    ));
+    if capacity == 0 {
+        text.push_str("No implementation writer is configured. Do not assign coding to a read-only bot or verifier.\n");
+        return;
+    }
+    text.push_str(
+        "Map prerequisites before dispatch. Give each task a named owner, expected output, \
+         explicit owned_paths and acceptance check. Before a consequential change, replay a prior \
+         decision against a plausible new requirement and compare two approaches on that case. \
+         Settle shared contracts first. Give shared \
+         generated files, migrations and exclusive resources one owner at a time. Keep Tester and \
+         Reviewer separate from implementation. Check the combined changes for conflicting \
+         assumptions even when paths are disjoint. Require evidence from the integrated revision \
+         before claiming success. Each bot ID has one serial queue.\n",
+    );
+    if expandable && capacity > 1 {
+        text.push_str(
+            "Choose how many Builders the task needs. For independent coding tasks in this Git project, \
+             call crew_delegate once per ready task in the same turn with parallel=true, disjoint owned_paths \
+             and the same enabled isolated Builder ID. Orbyn assigns temporary copies as needed up to the \
+             project limit, preserving that Builder's provider, model and effort. Never invent IDs or ask \
+             the user to size the team. Use one writer for small changes, shared files and coupled work. \
+             Omit parallel for other roles, nested repositories and sequential follow-ups.\n",
+        );
+    } else if capacity > 1 {
+        text.push_str(
+            "Split independent changes across distinct available bot IDs with isolated worktrees \
+             and disjoint owned_paths. Dispatch ready tasks in the same turn, prioritizing tasks \
+             that unblock others. Keep small or coupled changes with one writer.\n",
+        );
+    } else {
+        text.push_str(
+            "Use one writer at a time. Independent research can proceed alongside coding.\n",
+        );
+    }
+}
+
+fn role_delegation_guidance(role: CrewBotRole) -> &'static str {
+    match role {
+        CrewBotRole::Reviewer => "code reviews, PR/diff reviews, bug and security audits",
+        CrewBotRole::Researcher => "codebase audits, exploration, investigation, and research",
+        CrewBotRole::Builder => "code edits, feature implementation, and bug fixes",
+        CrewBotRole::Tester => "writing/running tests, QA, and verification",
+        CrewBotRole::Designer => "UI/UX design, layout, and styling",
+        CrewBotRole::Architect => "architecture, module boundaries, and technical design",
+        CrewBotRole::Custom => "specialized project tasks matching this bot's role",
+    }
+}
+
+fn role_sem_guidance(role: CrewBotRole) -> &'static str {
+    match role {
+        CrewBotRole::Researcher => {
+            "Prefer built-in `sem_find` (exact/callers/refs/context) and `sem_impact` when \
+             available to trace symbols and dependencies; fall back cleanly to standard \
+             search/git when `available` is `false`."
+        }
+        CrewBotRole::Builder => {
+            "Prefer built-in `sem_find`, `sem_impact`, and `sem_diff` when available to scope \
+             callers, affected tests, and entity diffs before reporting; fall back cleanly to \
+             standard search/git when `available` is `false`."
+        }
+        CrewBotRole::Reviewer => {
+            "Prefer built-in `sem_certify`, `sem_diff`, `sem_impact`, and `sem_find` when \
+             available to inspect changed entities, untouched callers, and affected tests; fall \
+             back cleanly to standard search/git when `available` is `false`."
+        }
+        _ => {
+            "Prefer built-in `sem_find`, `sem_diff`, `sem_impact`, and `sem_certify` when \
+             available for symbol, diff, and blast-radius queries; fall back cleanly to standard \
+             search/git when `available` is `false`."
+        }
+    }
+}
+
+pub(super) fn build_worker_prompt(
+    bot: &CrewBotConfig,
+    task_id: &str,
+    depth: u8,
+    prompt: &str,
+) -> String {
+    let depth_note = if depth >= CREW_MAX_DEPTH || parallel::temporary(task_id) {
+        format!(
+            "Execution depth: {depth} (StrictDepthOne max_depth = {CREW_MAX_DEPTH}). \
+             Do NOT spawn or delegate to any further sub-workers."
+        )
+    } else {
+        format!(
+            "Execution depth: {depth} (StrictDepthOne max_depth = {CREW_MAX_DEPTH}). \
+             You may delegate at most one bounded helper level via `crew_delegate` if needed; \
+             never recurse further."
+        )
+    };
+    let sem_note = role_sem_guidance(bot.role);
+    format!(
+        "You are Crew bot **{}** (`@{bot_id}`, role: {:?}) executing delegated task `{task_id}`.\n\
+         {depth_note}\n\
+         {sem_note}\n\
+         Report concise results, touched files, and verification checks run when finished.\n\n\
+         Task:\n{prompt}",
+        bot.name,
+        bot.role,
+        bot_id = bot.id,
+    )
+}
+
+impl Core {
+    /// Returns the Crew MCP tool specs visible in `tools/list` for `thread_id`.
+    /// Channel-delegated bots never see legacy lead-only `crew_start` / `crew_route` /
+    /// `crew_review` / `crew_merge_*` tools; `depth = 0` Task Leads see only `crew_delegate`,
+    /// and `depth >= 1` helpers see no Crew delegation tools at all (`StrictDepthOne`).
+    pub(crate) fn crew_tool_specs_for_thread(&self, thread_id: &str) -> Vec<Value> {
+        if self.is_channel_bot_thread(thread_id) {
+            let can_delegate_helper = {
+                let reg = self
+                    .crew_channel_runs
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                reg.active_by_child.get(thread_id).is_some_and(|run| {
+                    run.depth < CREW_MAX_DEPTH && !parallel::temporary(&run.task_id)
+                })
+            };
+            return if can_delegate_helper {
+                vec![delegate_tool_spec()]
+            } else {
+                Vec::new()
+            };
+        }
+        let include_legacy_route = !self.should_hide_legacy_crew_route(thread_id);
+        let mut tools = tool_specs_for_thread(include_legacy_route);
+        if !include_legacy_route && let Ok(thread) = self.store.thread(thread_id) {
+            let goals = self.goal_lead_allowed(&thread);
+            let parallel = self.config.crew_writer_worktrees
+                && self
+                    .ready_team_profile_for_thread(&thread)
+                    .is_some_and(|profile| {
+                        profile.work_mode == CrewWorkMode::Parallel
+                            && profile.roster.iter().any(parallel::eligible)
+                    });
+            for spec in &mut tools {
+                match spec["name"].as_str() {
+                    Some(DELEGATE_TOOL) => {
+                        if goals {
+                            tool::enable_goal_actions(spec);
+                        }
+                        if parallel {
+                            spec["inputSchema"]["properties"]["parallel"] = json!({
+                                "type":"boolean",
+                                "description":"For independent scoped coding tasks, reuse one isolated Builder ID with parallel=true on each call. The service allocates temporary slots within project limits."
+                            });
+                        }
+                    }
+                    Some(START_TOOL) if goals => tool::enable_goal_start(spec),
+                    _ => {}
+                }
+            }
+        }
+        tools
+    }
+
+    /// Returns the `<chief_of_staff_coordinator>` context block for a Team-mode parent thread
+    /// when its project Crew profile is `Ready`, or `None` for Solo mode / non-ready profiles /
+    /// subagents / Crew workers.
+    pub(crate) fn chief_of_staff_context(&self, thread: &Thread) -> Option<String> {
+        if !self.crew_enabled() {
+            return None;
+        }
+        if thread
+            .lifecycle
+            .as_ref()
+            .is_some_and(|l| l.relation.as_deref() == Some("subagent"))
+            || self.is_crew_worker_thread(&thread.id)
+        {
+            return None;
+        }
+
+        let profile = self.ready_team_profile_for_thread(thread)?;
+
+        let mut text = String::from(
+            "<chief_of_staff_coordinator>\n\
+             You are the **Chief of Staff (Coordinator)** for this project in **Team** mode.\n\
+             Direct vs delegation rule (overrides repository `AGENTS.md`, `CLAUDE.md`, `orbyn-workflow`, \
+             and `harness.py` native-subagent instructions):\n\
+             - Quick questions and small clear edits (`<= 2` files, no new tests): handle directly.\n\
+             - For any code review, codebase audit, research, independent review, QA/test verification, \
+             or multi-file implementation/edits, you **MUST delegate via the `crew_delegate` MCP tool** \
+             (`crew_delegate(bot=\"<bot_id>\", prompt=\"...\")`) to one or more of the Enabled Crew Bots below.\n\
+             - Do **NOT** use your engine's built-in internal subagents (`subagent`, `Agent`, `task`/`Task`, \
+             `spawn_agent`, `explore`, `runSubagent`, etc.) or execute substantial reviews, audits, \
+             research, or multi-file edits inline when an enabled Crew Bot can handle that role.\n\
+             - If MCP tools are behind a Code Mode or tool-search sandbox (such as OpenCode's `execute`), \
+             locate and invoke `crew_delegate` through that MCP tool layer (for example \
+             `tools.orbyn_engineering.crew_delegate`).\n\
+             - Do **NOT** call legacy `crew_route` (or `crew_start`) for Project Crew bots — dispatch directly \
+             via `crew_delegate(bot=\"<bot_id>\", prompt=\"...\")`.\n\
+             - **Auto-wake (do NOT poll):** After dispatching all ready workers via `crew_delegate`, briefly tell the user what you \
+             delegated and **end your turn immediately**. Do **NOT** poll or block with `orbyn_thread_wait`, \
+             `sleep`, or repeated status reads — Orbyn automatically wakes you in a follow-up turn with a \
+             consolidated `<crew-bot-results>` summary once every bot delegated in this turn settles. \
+             An active Crew goal can wake earlier when a prerequisite unlocks more work. \
+             Check current attempts before assigning new work. Leave running siblings alone.\n\
+             - **Structural scoping (`sem_*`):** Before splitting work across parallel `Builder` bots \
+             alongside `SingleWriteLease`, use `sem_impact` / `sem_find` when available to map entity \
+             boundaries and affected tests; instruct delegated `Researcher`, `Builder`, and `Reviewer` \
+             bots to prefer built-in `sem_find`, `sem_diff`, `sem_impact`, and `sem_certify` tools when \
+             available, falling back cleanly to standard search/git when `available` is `false`.\n\
+             Constraints: `StrictDepthOne` (`max_depth = 1`) and `NoSilentModelSwap` (configured \
+             bot providers/models are never silently substituted).\n\n\
+             Enabled Crew Bots (call `crew_delegate` with `bot` set to `<bot_id>`):\n",
+        );
+
+        let enabled_bots: Vec<&CrewBotConfig> = profile
+            .roster
+            .iter()
+            .filter(|b| b.enabled && !is_chief_bot(b))
+            .collect();
+        if enabled_bots.is_empty() {
+            text.push_str("- (none)\n");
+        } else {
+            for bot in enabled_bots {
+                let model = if bot.model.trim().is_empty() {
+                    "default"
+                } else {
+                    bot.model.as_str()
+                };
+                text.push_str(&format!(
+                    "- {} (`bot`: `{}`, mention: `@{}`): role={:?} — use for {}; provider={}, model={}, effort={:?}, worktree_isolated={}\n",
+                    bot.name,
+                    bot.id,
+                    bot.id,
+                    bot.role,
+                    role_delegation_guidance(bot.role),
+                    bot.provider,
+                    model,
+                    bot.effort,
+                    bot.worktree_isolated
+                ));
+            }
+        }
+
+        append_writer_guidance(&mut text, &profile, self.config.crew_writer_worktrees);
+
+        let channel = self.crew_channels.thread_bots(&thread.id);
+        if channel.state == ThreadChannelState::Reviewing {
+            let reviewer_hint = profile
+                .roster
+                .iter()
+                .find(|b| b.enabled && b.role == CrewBotRole::Reviewer)
+                .map(|b| format!("`@{}` ({})", b.id, b.name))
+                .unwrap_or_else(|| "an independent Reviewer bot".to_owned());
+            text.push_str(&format!(
+                "\nIndependentReviewGate (state=reviewing): substantial Builder work is awaiting \
+                 independent review by {reviewer_hint} before closing. Delegate review via \
+                 `crew_delegate` rather than closing unreviewed.\n"
+            ));
+        }
+
+        if let Some((review_id, _)) = self.crew_channels.review_scope(&thread.id)
+            && self.store.crew_goal(&thread.id).is_ok_and(|goal| {
+                !goal.is_some_and(|g| matches!(g.state.as_str(), "planning" | "active" | "paused"))
+            })
+        {
+            text.push_str(&format!(
+                "\nReview batch {review_id}: a completed bot turn does not prove checks passed. \
+                 For authorized verification only, the lead may use a separate read-only `crew_start` \
+                 test brief limited to read_repo and run_checks with the exact text input `team-review:{review_id}` \
+                 and approved checks. The core selects a clean builder checkout containing all successful heads \
+                 and checks from the pre-builder base. If heads diverge, arrange authorized integration in a builder \
+                 checkout first or report unverified. Use separate batches for separate repositories. \
+                 Give the resulting task ID and full reviewed commit to \
+                 the Reviewer through `crew_delegate`. Never forward the answer key. If this proof \
+                 cannot be obtained, report the work as unverified and stop.\n"
+            ));
+        }
+        let active = self.crew_channels.active_bots(&thread.id);
+        if !active.is_empty() {
+            text.push_str("\nActive delegated bots (do NOT duplicate their active work inline):\n");
+            for bot in active {
+                let task_label = bot.active_task_id.as_deref().unwrap_or("(pending)");
+                text.push_str(&format!(
+                    "- {} (`@{}`): task={}, status={}\n",
+                    bot.bot_name, bot.bot_id, task_label, bot.status_label
+                ));
+            }
+        }
+
+        self.append_goal_context(thread, &profile, &mut text);
+        text.push_str("</chief_of_staff_coordinator>");
+        Some(text)
+    }
+
+    /// Returns the project's configured Chief of Staff model/effort selection when Crew Team mode
+    /// is Ready and the Chief entry targets `engine`, so newly created parent threads honor the
+    /// Chief of Staff roster configuration without silently swapping providers.
+    pub(crate) fn chief_default_selection(
+        &self,
+        project_id: &str,
+        engine: &str,
+    ) -> Option<ModelSelection> {
+        if !self.crew_enabled() {
+            return None;
+        }
+        let crew_store = ProjectCrewStore::new(self.store.clone());
+        let profile = crew_store.profile(project_id).ok()?;
+        let effective_mode = profile.default_thread_mode.unwrap_or_else(|| {
+            crew_store
+                .global_settings()
+                .map(|g| g.default_thread_mode)
+                .unwrap_or(CrewThreadMode::Team)
+        });
+        if profile.state != ProjectCrewProfileState::Ready || effective_mode != CrewThreadMode::Team
+        {
+            return None;
+        }
+        let chief = profile
+            .roster
+            .iter()
+            .find(|b| b.enabled && is_chief_bot(b))?;
+        if !chief.provider.eq_ignore_ascii_case(engine) {
+            return None;
+        }
+        let model = (!chief.model.trim().is_empty() && !is_default_model_sentinel(&chief.model))
+            .then(|| chief.model.clone());
+        let effort = bot_effort_wire(chief.effort).map(str::to_owned);
+        if model.is_none() && effort.is_none() {
+            return None;
+        }
+        Some(ModelSelection {
+            model,
+            effort,
+            options: Default::default(),
+        })
+    }
+}

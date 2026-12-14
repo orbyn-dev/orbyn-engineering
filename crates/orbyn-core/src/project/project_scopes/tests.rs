@@ -545,13 +545,11 @@ async fn one_checkout_keeps_its_physical_title_instead_of_repository_fallback() 
     core.store
         .rename_project(&project.id, "Concurrent")
         .unwrap();
+    let root = core.workspace.root().unwrap();
+    let fence = |p: &[Project]| fence_members(p, &catalog, &root);
     assert!(matches!(
-        core.store.rename_selected_projects(
-            &catalog,
-            &core.workspace.root().unwrap(),
-            &names,
-            "Rejected"
-        ),
+        core.store
+            .rename_selected_projects(&root, &names, "Rejected", fence),
         Err(CoreError::SettingsConflict)
     ));
     assert_eq!(core.store.project(&project.id).unwrap().name, "Concurrent");
@@ -568,12 +566,8 @@ async fn one_checkout_keeps_its_physical_title_instead_of_repository_fallback() 
         })
         .unwrap();
     assert!(matches!(
-        core.store.rename_selected_projects(
-            &catalog,
-            &core.workspace.root().unwrap(),
-            &names,
-            "Rejected"
-        ),
+        core.store
+            .rename_selected_projects(&root, &names, "Rejected", fence),
         Err(CoreError::SettingsConflict)
     ));
     assert_eq!(core.store.project(&project.id).unwrap().name, "Concurrent");

@@ -13,7 +13,6 @@ use orbyn_contracts::{
     SetIdeMode, ShellEvent,
 };
 
-use crate::app::Core;
 use crate::error::{CoreError, Result};
 use crate::host::shell::ShellBridge;
 
@@ -264,28 +263,6 @@ fn validate_path(path: &str) -> Result<()> {
         ));
     }
     Ok(())
-}
-
-impl Core {
-    /// Returns the current ADE ↔ IDE mode status.
-    pub fn ide_status(&self) -> IdeStatus {
-        self.ide.status()
-    }
-
-    /// Switches between ADE and IDE mode (and optional dock state) and notifies windows.
-    pub fn set_ide_mode(&self, req: SetIdeMode) -> Result<IdeStatus> {
-        self.ide.set_mode(&self.shell, req)
-    }
-
-    /// Opens a file location in the IDE shell and optionally switches into IDE mode.
-    pub fn open_in_ide(&self, req: IdeOpenFileRequest) -> Result<IdeStatus> {
-        self.ide.open_file(&self.shell, req)
-    }
-
-    /// Validates and forwards a code selection or diagnostic from the IDE to ADE windows.
-    pub fn handoff_ide_selection(&self, handoff: IdeSelectionHandoff) -> Result<()> {
-        self.ide.handoff_selection(&self.shell, handoff)
-    }
 }
 
 #[cfg(test)]

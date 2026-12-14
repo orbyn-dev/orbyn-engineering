@@ -7,9 +7,9 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
 use super::Store;
 use super::crew::{CrewTask, checked, find_task, insert_object};
-use crate::crew::lifecycle::{Guard, Next, allowed};
 use crate::error::{CoreError, Result};
 use crate::util::now;
+use crate::util::primitives::crew_lifecycle::{Guard, Next, allowed};
 
 /// The mutable side of a task. Nothing here can hold the answer key.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -347,7 +347,7 @@ impl Store {
         self.commit(|tx, _| {
             find_run(tx, task_id)?;
             // A task a person cancelled (or that ended) while the worker was being made gets no worker.
-            if crate::crew::lifecycle::is_final(&find_task(tx, task_id)?.state) {
+            if crate::util::primitives::crew_lifecycle::is_final(&find_task(tx, task_id)?.state) {
                 return Err(CoreError::TaskEnded);
             }
             tx.execute(

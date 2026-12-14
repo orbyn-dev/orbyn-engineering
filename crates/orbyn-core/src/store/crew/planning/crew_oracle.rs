@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::{AuditRecord, Store, insert_audit};
-use crate::crew::oracle::{MAX_ROUNDS, ProjectOracleSettings, RunnerKind};
 use crate::error::{CoreError, Result};
+use crate::util::primitives::crew_types::{MAX_ROUNDS, ProjectOracleSettings, RunnerKind};
 
 const RUNS_PER_TASK_MAX: u32 = 100;
 const RUNS_PER_PROJECT_MAX: u32 = 200;

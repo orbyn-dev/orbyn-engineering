@@ -1,0 +1,373 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use orbyn_contracts::{
+    BotSessionState, CrewBotRole, EngineStartIssueKind, RunState, ThreadChannelState,
+};
+
+use super::{BuilderStart, ReviewGateMeta, is_read_only_bot_role};
+use crate::agents::driver::diagnostics;
+use crate::agents::engines::start_issue;
+use crate::app::Core;
+use crate::crew::channel_wake::BotWakeOutcome;
+use crate::crew::guard::redact;
+use crate::crew::profile::ReviewerSetupError;
+
+impl Core {
+    /// Handles completion, failure, or cancellation of a channel bot's child run, settling
+    /// Region B/C/D state, enforcing `IndependentReviewGate` & `TurnBudgetHit`, surfacing the
+    /// outcome on the parent thread, and triggering the next drain.
+    pub(crate) async fn crew_channel_run_ended(
+        self: &Arc<Self>,
+        child_thread_id: &str,
+        run_id: &str,
+    ) {
+        let active = {
+            let mut reg = self
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            reg.active_by_child.remove(child_thread_id)
+        };
+        let Some(active) = active else {
+            if !self.is_channel_bot_thread(child_thread_id) {
+                self.crew_parent_run_ended(child_thread_id, run_id);
+            }
+            return;
+        };
+
+        let ended = self
+            .store
+            .run(run_id)
+            .ok()
+            .filter(|run| run.thread_id == child_thread_id);
+        let mut run_state = ended.as_ref().map_or(RunState::Failed, |r| r.state);
+        let mut run_error = ended.as_ref().and_then(|r| r.error.as_deref()).map(redact);
+        let summary_text = self
+            .store
+            .run_assistant_reply(child_thread_id, run_id)
+            .ok()
+            .flatten()
+            .map(|text| redact(&text))
+            .map(|text| text.trim().to_owned())
+            .filter(|text| !text.is_empty());
+
+        let proof = self
+            .crew_channel_runs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .goal_proofs
+            .remove(&active.task_id);
+        let goal_step = proof.is_some();
+        if !active.turn_budget_hit
+            && run_state == RunState::Completed
+            && let Some(proof) = proof
+            && let Err(err) = self
+                .finish_goal_attempt(
+                    &active,
+                    child_thread_id,
+                    &proof,
+                    summary_text.as_deref().unwrap_or_default(),
+                )
+                .await
+        {
+            run_state = RunState::Failed;
+            run_error = Some(redact(&err.public_message()));
+        }
+
+        let stopped_or_budget =
+            active.turn_budget_hit || !matches!(run_state, RunState::Completed | RunState::Failed);
+
+        if stopped_or_budget {
+            let (status_label, err) = if active.turn_budget_hit {
+                (
+                    "Stopped · turn budget".to_owned(),
+                    Some(format!(
+                        "Turn budget ({}) reached. Reply \"continue\" to grant another turn window and resume.",
+                        active.turn_budget
+                    )),
+                )
+            } else {
+                ("Stopped".to_owned(), run_error)
+            };
+            let _ = self.crew_channels.pause_bot_task(
+                &active.parent_thread_id,
+                &active.bot_id,
+                &active.task_id,
+                status_label,
+                summary_text.clone(),
+                err.clone(),
+            );
+            let outcome_target = self.resolve_bot_outcome_target(
+                &active.parent_thread_id,
+                &active.origin,
+                active.caller_thread_id.as_deref(),
+            );
+            self.post_bot_outcome_to_parent(
+                &outcome_target,
+                &active.bot_id,
+                &active.bot_name,
+                active.role,
+                &active.task_id,
+                Some(child_thread_id),
+                active.worktree.as_deref(),
+                "Stopped",
+                summary_text.as_deref(),
+                err.as_deref(),
+                None,
+                active.batch_run_id.as_deref(),
+            );
+            self.record_cos_wake_outcome(
+                &outcome_target,
+                &active.project_id,
+                BotWakeOutcome {
+                    review_notice: None,
+                    bot_id: active.bot_id.clone(),
+                    bot_name: active.bot_name.clone(),
+                    task_id: active.task_id.clone(),
+                    status: "Stopped".to_owned(),
+                    summary: summary_text,
+                    error: err,
+                },
+            );
+            self.kick_channel_drain(active.project_id);
+            return;
+        }
+
+        // Freeze the reported revision before releasing this bot's execution slot.
+        let is_builder = !goal_step
+            && !is_read_only_bot_role(active.role)
+            && (active.role == CrewBotRole::Builder || active.worktree_isolated);
+        let finished = if is_builder
+            && run_state == RunState::Completed
+            && let Ok(child) = self.store.thread(child_thread_id)
+        {
+            Box::pin(BuilderStart::capture(&child.cwd)).await
+        } else {
+            None
+        };
+        let (snap, status_label, mut wake_status, summary, error, succeeded) = match run_state {
+            RunState::Completed => {
+                let snap = self
+                    .crew_bot_drain
+                    .complete_turn(&active.parent_thread_id, &active.bot_id)
+                    .or_else(|_| {
+                        self.crew_bot_drain.settle_interrupted_turn(
+                            &active.parent_thread_id,
+                            &active.bot_id,
+                            false,
+                        )
+                    })
+                    .ok();
+                let label = if snap
+                    .as_ref()
+                    .is_some_and(|s| s.state == BotSessionState::Queued)
+                {
+                    "Queued".to_owned()
+                } else {
+                    "Done".to_owned()
+                };
+                (snap, label, "Done".to_owned(), summary_text, None, true)
+            }
+            RunState::Failed => {
+                let snap = self
+                    .crew_bot_drain
+                    .fail_turn(&active.parent_thread_id, &active.bot_id)
+                    .or_else(|_| {
+                        self.crew_bot_drain.settle_interrupted_turn(
+                            &active.parent_thread_id,
+                            &active.bot_id,
+                            true,
+                        )
+                    })
+                    .ok();
+                if let Some(err_text) = run_error.as_deref()
+                    && diagnostics::is_sign_in_failure(err_text)
+                    && let Ok(child) = self.store.thread(child_thread_id)
+                {
+                    start_issue::note_start_issue(
+                        &child.engine,
+                        EngineStartIssueKind::SignedOut,
+                        err_text,
+                    );
+                }
+                let err = run_error.or_else(|| Some("Bot run failed.".to_owned()));
+                (
+                    snap,
+                    "Failed".to_owned(),
+                    "Failed".to_owned(),
+                    summary_text,
+                    err,
+                    false,
+                )
+            }
+            _ => unreachable!("handled above"),
+        };
+
+        let reviewing = succeeded
+            && !goal_step
+            && active.role == CrewBotRole::Reviewer
+            && self
+                .crew_channels
+                .thread_bots(&active.parent_thread_id)
+                .state
+                == ThreadChannelState::Reviewing;
+        if let Some(snap) = snap.as_ref() {
+            self.crew_channels.sync_bot_finished(
+                &active.parent_thread_id,
+                &active.bot_id,
+                snap,
+                if reviewing && snap.state == BotSessionState::Dormant {
+                    "Checking".into()
+                } else {
+                    status_label
+                },
+                if reviewing { None } else { summary.clone() },
+                error.clone(),
+            );
+        } else {
+            tracing::warn!(
+                parent = %active.parent_thread_id,
+                bot = %active.bot_id,
+                task = %active.task_id,
+                state = ?run_state,
+                "bot drain session was already settled before channel run end; recording wake outcome anyway"
+            );
+        }
+        let outcome_target = self.resolve_bot_outcome_target(
+            &active.parent_thread_id,
+            &active.origin,
+            active.caller_thread_id.as_deref(),
+        );
+
+        let mut review_gate_meta = None;
+        if succeeded && !goal_step {
+            if is_builder {
+                let _ = self.crew_channels.report_builder_task(
+                    &active.parent_thread_id,
+                    &active.task_id,
+                    child_thread_id,
+                    finished,
+                );
+                match self.crew_reviewer_bot_for_project(&active.project_id).await {
+                    Ok(Ok(reviewer)) if reviewer.id != active.bot_id => {
+                        let note = format!(
+                            "IndependentReviewGate: substantial work from @{} requires independent review by @{} ({}) before closing.",
+                            active.bot_id, reviewer.id, reviewer.name
+                        );
+                        review_gate_meta = Some(ReviewGateMeta::Required {
+                            reviewer: reviewer.id,
+                            note,
+                        });
+                    }
+                    Ok(Err(err @ ReviewerSetupError::Stale { .. })) => {
+                        review_gate_meta = Some(ReviewGateMeta::Unverified {
+                            reviewer: None,
+                            note: format!("Unverified. {err}"),
+                        });
+                    }
+                    _ => {
+                        review_gate_meta = Some(ReviewGateMeta::Unverified {
+                            reviewer: None,
+                            note: "No independent reviewer available. Work remains unverified."
+                                .into(),
+                        });
+                    }
+                }
+                if matches!(&review_gate_meta, Some(ReviewGateMeta::Unverified { .. }))
+                    && let Some((id, _)) = self.crew_channels.review_scope(&active.parent_thread_id)
+                {
+                    self.crew_channels
+                        .settle_unverified(&active.parent_thread_id, &id);
+                }
+            } else if reviewing
+                && let Some((id, builders)) =
+                    self.crew_channels.review_scope(&active.parent_thread_id)
+            {
+                let verdict = tokio::time::timeout(
+                    Duration::from_secs(15),
+                    Box::pin(self.finish_channel_review(
+                        &active,
+                        &id,
+                        &builders,
+                        summary.as_deref(),
+                    )),
+                )
+                .await
+                .unwrap_or_else(|_| Err("The checkout verification timed out.".into()));
+                match verdict {
+                    Ok(note) => review_gate_meta = Some(ReviewGateMeta::Decision(note)),
+                    Err(reason) => {
+                        self.crew_channels
+                            .settle_unverified(&active.parent_thread_id, &id);
+                        // Unknown result statuses are rendered as Done by existing clients.
+                        wake_status = "Failed".into();
+                        review_gate_meta = Some(ReviewGateMeta::Unverified {
+                            reviewer: Some(active.bot_id.clone()),
+                            note: format!("IndependentReviewGate: unverified. {reason}"),
+                        });
+                    }
+                }
+            }
+        } else if !succeeded {
+            self.crew_channels
+                .mark_task_failed(&active.parent_thread_id, &active.task_id);
+            if !goal_step
+                && (active.role == CrewBotRole::Builder || active.worktree_isolated)
+                && !is_read_only_bot_role(active.role)
+                && self
+                    .crew_channels
+                    .review_scope(&active.parent_thread_id)
+                    .is_some()
+            {
+                let warning = "Unverified. A parallel builder failed. Review the surviving work separately and resolve the failed task.";
+                review_gate_meta = Some(ReviewGateMeta::Unverified {
+                    reviewer: None,
+                    note: warning.into(),
+                });
+            }
+        }
+
+        let review_notice = review_gate_meta.as_ref().map(|meta| meta.note().to_owned());
+        if reviewing {
+            self.crew_channels.sync_review_finished(
+                &active.parent_thread_id,
+                &active.bot_id,
+                &wake_status,
+                review_notice.clone().or_else(|| summary.clone()),
+            );
+        }
+
+        self.post_bot_outcome_to_parent(
+            &outcome_target,
+            &active.bot_id,
+            &active.bot_name,
+            active.role,
+            &active.task_id,
+            Some(child_thread_id),
+            active.worktree.as_deref(),
+            &wake_status,
+            summary.as_deref(),
+            error.as_deref(),
+            review_gate_meta.as_ref(),
+            active.batch_run_id.as_deref(),
+        );
+        self.record_cos_wake_outcome(
+            &outcome_target,
+            &active.project_id,
+            BotWakeOutcome {
+                review_notice,
+                bot_id: active.bot_id.clone(),
+                bot_name: active.bot_name.clone(),
+                task_id: active.task_id.clone(),
+                status: wake_status,
+                summary,
+                error,
+            },
+        );
+        // If this finished Task Lead bot (`depth = 0`) delegated `depth = 1` helpers during
+        // `run_id`, mark its own wake batch ended so it wakes once its helpers settle.
+        self.crew_parent_run_ended(child_thread_id, run_id);
+        self.kick_channel_drain(active.project_id);
+    }
+}

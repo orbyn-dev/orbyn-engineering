@@ -5,6 +5,7 @@ use super::{
     Core, CrewGoal, McpBinding, Result, Thread, Value, current_goal, invalid, json, proof,
     public_error,
 };
+use crate::crew::goal::CrewGoalStore;
 use crate::source_control::{
     forge::crew::is_commit,
     git::{git_hardened_capped, git_hardened_output_capped, text},

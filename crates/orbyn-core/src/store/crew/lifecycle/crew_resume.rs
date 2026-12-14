@@ -10,8 +10,8 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use super::crew::{CrewTask, find_task};
 use super::crew_runs::{CrewRun, find_run, step, step_with_detail};
 use super::{AuditRecord, Store, insert_audit};
-use crate::crew::WORKER_STOPPED_TWICE;
 use crate::error::Result;
+use crate::util::primitives::WORKER_STOPPED_TWICE;
 
 /// What one attempt to resume a task found.
 pub enum ResumeOutcome {

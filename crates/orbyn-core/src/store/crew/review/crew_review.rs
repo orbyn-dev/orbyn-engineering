@@ -8,9 +8,9 @@ use rusqlite::{OptionalExtension, Row, params};
 
 use super::Store;
 use super::crew::{belongs_to, checked, find_task, insert_object, read_object};
-use crate::crew::lifecycle::is_final;
 use crate::error::{CoreError, Result};
 use crate::util::now;
+use crate::util::primitives::crew_lifecycle::is_final;
 
 /// A review run: which work it reads, in which lane and round, at which commit.
 #[derive(Clone, Debug, PartialEq, Eq)]
