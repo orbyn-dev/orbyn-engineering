@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from "vitest";
 import { applyEvents, emptyLog } from "../../../product/timeline/projection";
 import type { AgUiEvent, WireThreadEvent } from "../../../api/types";

@@ -66,10 +66,10 @@ const dropOrigin = (proxy: { on(event: "proxyReq", listener: (request: ClientReq
  */
 const fontAsset = /\.(?:woff2?|ttf|otf|eot)$/i;
 
-export default defineConfig(({ mode }) => ({
+export default defineConfig(({ command, mode }) => ({
   // The platform design screens (src/features/platform) exist only outside production builds.
   define: { __ORBYN_PREVIEWS__: JSON.stringify(mode !== "production") },
-  plugins: [react(), ...(realApi ? [] : [mockApi()])],
+  plugins: [react(), ...(command === "serve" && !realApi ? [mockApi()] : [])],
   server: {
     port: 5273,
     strictPort: false,

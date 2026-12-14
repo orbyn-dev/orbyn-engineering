@@ -336,8 +336,9 @@ describe("MemoryPage", () => {
     expect(screen.getByText("Memory is stored on this device and works without a connection.")).toBeVisible();
   });
 
-  it("toggles the Memory right panel tab from ThreadMemoryButton without rendering a dialog", async () => {
+  it("navigates to #/memory from ThreadMemoryButton without rendering a dialog", async () => {
     const user = userEvent.setup();
+    window.location.hash = "#/threads/t1";
     const { calls } = installMemoryFetch([
       makeEntry({ id: "m-p1", title: "Thread fact", scope: "project", project_id: "p1", status: "approved" }),
       makeEntry({ id: "m-p2", title: "Other project fact", scope: "project", project_id: "p2", status: "approved" }),
@@ -345,21 +346,13 @@ describe("MemoryPage", () => {
 
     render(<ThreadMemoryButton projectId="p1" projectName="orbyn-engineering" />);
     const button = screen.getByRole("button", { name: "Memory" });
-    expect(button).toHaveAttribute("aria-pressed", "false");
     expect(button).not.toHaveAttribute("aria-haspopup");
     expect(calls).toHaveLength(0);
 
     await user.click(button);
-    expect(useUi.getState().panelOpen).toBe(true);
-    expect(useUi.getState().panelTab).toBe("memory");
-    expect(button).toHaveAttribute("aria-pressed", "true");
+    expect(window.location.hash).toBe("#/memory");
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(calls).toHaveLength(0);
-
-    await user.click(button);
-    expect(useUi.getState().panelOpen).toBe(false);
-    expect(button).toHaveAttribute("aria-pressed", "false");
-    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
 

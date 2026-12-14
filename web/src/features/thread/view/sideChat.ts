@@ -1,6 +1,7 @@
 import { api } from "../api";
 import type { Thread } from "../../../api/types";
 import { toFailure } from "../../../lib/useAsync";
+import { navigate } from "../../../product/state/route";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
@@ -11,10 +12,8 @@ export const sideChatsOf = (threads: Record<string, Thread>, parentId: string) =
     .sort((a, b) => b.created_at.localeCompare(a.created_at));
 
 export function showSideChat(id: string) {
-  const { setPrefs, reopenPanelTab } = useUi.getState();
-  // The panel starts with no tab: the Side chat tab opens, takes focus and shows the panel.
-  setPrefs({ sideChat: id });
-  reopenPanelTab("side");
+  useUi.getState().setPrefs({ sideChat: id });
+  navigate({ name: "thread", id });
 }
 
 /** Starts from what the thread knows; the thread itself keeps working. */

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from "vitest";
 import type { TimelineEntry } from "../../../product/timeline/types";
 import { activityRows, filterActivity, summarizeActivity } from "./activityView";

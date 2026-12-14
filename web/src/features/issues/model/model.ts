@@ -1,9 +1,9 @@
 import type { IssueActivity } from "../../../generated/IssueActivity";
 import type { PullChecks } from "../../../generated/PullChecks";
 import type { IssueQuery, IssueRef, IssueState, IssueSummary, LinkedPullRequest, TrackerKind, TrackerRow, TrackerStatus } from "../contract";
-import { TRACKER_KINDS, TRACKER_NAMES } from "../contract";
-import { relativeTime } from "../../../lib/format";
-import { checksWord } from "../../../product/pulls/labels";
+import { TRACKER_KINDS, TRACKER_NAMES } from "../contract.ts";
+import { relativeTime } from "../../../lib/format.ts";
+import { checksWord } from "../../../product/pulls/labels.ts";
 
 /** The word the state shows: Open, Closed, or Closed as not planned when the tracker says so. Never colour alone. */
 export function stateWord(state: IssueState): string {

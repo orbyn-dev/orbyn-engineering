@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { closeProjectOverview, useOverviewProject } from "../overview/overviewState";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { Project } from "../../../api/types";

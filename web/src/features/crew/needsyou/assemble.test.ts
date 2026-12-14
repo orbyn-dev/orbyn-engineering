@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { AutopilotHeld } from "../../../generated/AutopilotHeld";
 import type { AutopilotLogRow } from "../../../generated/AutopilotLogRow";

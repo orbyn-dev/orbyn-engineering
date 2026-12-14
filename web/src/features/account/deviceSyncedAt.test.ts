@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from "vitest";
 import type { AccountSyncView } from "../../generated/AccountSyncView";
 import { deviceSyncedAt } from "./syncCopy";

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { Thread } from "../../api/types";
 import type { ThreadFamily } from "../../generated/ThreadFamily";

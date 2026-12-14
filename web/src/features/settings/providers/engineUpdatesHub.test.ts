@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, expect, it, vi } from "vitest";
 import type { HubSink } from "../../../api/streamHub";
 import { followEngineUpdates, useEngineUpdates } from "./engineUpdates";

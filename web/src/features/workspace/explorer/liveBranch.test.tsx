@@ -1,11 +1,11 @@
 import { act, configure, render, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import "../../../app/routeScreens.test-support";
 import { App } from "../../../app/App";
 import type { HubSink } from "../../../api/streamHub";
 import type { VcsBranch } from "../../../generated/VcsBranch";
 import { installMockFetch } from "../../../test-support";
+import { runHandlers } from "../../../product/shell/shortcuts";
 import { useUi } from "../../../product/state/ui";
 import { useExplorer } from "./store";
 
@@ -29,7 +29,7 @@ beforeEach(() => {
   vcs.length = 0;
   useExplorer.getState().reset();
   installMockFetch();
-  useUi.setState({ projectFolders: true, panelOpen: false, panelTab: null, panelTabOrder: ["diff", "browser", "activity", "side", "tools"], panelTabsClosed: ["diff", "browser", "activity", "side", "tools"], layouts: {}, leftBarView: "files", explorerOpen: {}, sidebarWidth: 224 });
+  useUi.setState({ projectFolders: true, panelOpen: false, panelTab: null, panelTabOrder: ["diff", "browser", "activity", "tools"], panelTabsClosed: ["diff", "browser", "activity", "tools"], layouts: {}, leftBarView: "files", explorerOpen: {}, sidebarWidth: 224 });
   useUi.getState().setPrefs({ welcomeDone: true });
   window.location.hash = "#/threads/t-done";
 });
@@ -108,7 +108,6 @@ it("vcs-branch-live: leaving the screen closes the stream", async () => {
 });
 
 it("vcs-branch-live: the branch switcher marks the branch an outside checkout moved to", async () => {
-  const user = userEvent.setup();
   const base = fetch;
   let current = "main";
   vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) =>
@@ -116,9 +115,7 @@ it("vcs-branch-live: the branch switcher marks the branch an outside checkout mo
       ? new Response(JSON.stringify([{ name: "main", current: current === "main", remote: false }, { name: "feature/outside", current: current === "feature/outside", remote: false }]), { status: 200, headers: { "Content-Type": "application/json" } })
       : base(input, init)));
   await drawn();
-  await user.click(screen.getByRole("button", { name: "Thread menu" }));
-  await user.click(await screen.findByRole("menuitem", { name: "Details" }));
-  await user.click(await screen.findByRole("button", { name: /^Branch main/ }));
+  act(() => { runHandlers("composer.branch"); });
   const dialog = within(await screen.findByRole("dialog", { name: "Switch branch" }));
   await waitFor(() => expect(dialog.getByRole("button", { name: /^Current\s*main|main\s*Current/ })).toBeDisabled());
   current = "feature/outside";
