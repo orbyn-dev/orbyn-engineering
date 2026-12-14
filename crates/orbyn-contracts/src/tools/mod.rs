@@ -1,4 +1,10 @@
-//! Engine tools and skill packs.
+//! Engine tools, skill packs, artifact inspection, and private security review contracts.
+
+mod inspect;
+mod security_review;
+
+pub use inspect::*;
+pub use security_review::*;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
