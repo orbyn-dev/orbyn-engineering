@@ -1,0 +1,358 @@
+//! Unified Phase 6B Orbyn Native GPUI application shell integrating Thread, Crew,
+//! Workbench, PRs & Issues, Usage, Skills & Memory, Settings, Onboarding, Tray Popover,
+//! Command Palette, ToastStack, and live loopback `orbynd` wiring.
+
+pub mod daemon;
+pub mod render;
+mod render_thread;
+pub mod state;
+#[cfg(test)]
+mod tests;
+
+use std::sync::{Arc, Mutex};
+
+use gpui::{AppContext, BorrowAppContext, Context, Entity, FocusHandle, KeyDownEvent};
+use orbyn_native_client::OrbyndSupervisor;
+use orbyn_native_platform::{PlatformInfo, PlatformShell, WindowChromeMetrics};
+use orbyn_native_theme::ThemeMode;
+use orbyn_native_ui::{OrbynThemeContext, ToastTone};
+use tokio::runtime::Runtime;
+use tokio::sync::mpsc;
+
+use crate::crew::LivingCrewWorkspace;
+use crate::secondary::{
+    PrsIssuesView, SettingsView, ShortcutPlatform, SkillsMemoryView, TrayPopoverView, UsageView,
+};
+use crate::shell::daemon::{ShellDaemonEvent, spawn_daemon_worker};
+use crate::shell::state::build_demo_workbench;
+use crate::thread::OpenFileTarget;
+use crate::workbench::WorkbenchView;
+
+pub use daemon::ConnectionState;
+pub use state::{AppRoute, OrbynShellState, ShellToast};
+
+gpui::actions!(orbyn_shell, [ToggleCommandPalette, DismissOverlay]);
+
+/// Root GPUI view composing all Orbyn Native workspace routes, overlays, and `orbynd` state.
+pub struct OrbynShellView {
+    pub state: OrbynShellState,
+    runtime: Arc<Runtime>,
+    supervisor: Arc<Mutex<Option<OrbyndSupervisor>>>,
+    pub(crate) platform_info: PlatformInfo,
+    pub(crate) chrome_metrics: WindowChromeMetrics,
+    pub(crate) focus_handle: FocusHandle,
+    generation: u64,
+    worker_abort: Option<tokio::task::AbortHandle>,
+    pub(crate) crew_view: Entity<LivingCrewWorkspace>,
+    pub(crate) workbench_view: Entity<WorkbenchView>,
+    pub(crate) prs_issues_view: Entity<PrsIssuesView>,
+    pub(crate) usage_view: Entity<UsageView>,
+    pub(crate) skills_memory_view: Entity<SkillsMemoryView>,
+    pub(crate) settings_view: Entity<SettingsView>,
+    pub(crate) onboarding_view: Entity<SettingsView>,
+    pub(crate) tray_popover_view: Entity<TrayPopoverView>,
+}
+
+impl Drop for OrbynShellView {
+    fn drop(&mut self) {
+        if let Some(handle) = self.worker_abort.take() {
+            handle.abort();
+        }
+    }
+}
+
+impl OrbynShellView {
+    /// Constructs the unified shell view, mounts all child GPUI entities, and starts `orbynd` discovery.
+    pub fn new(
+        runtime: Arc<Runtime>,
+        supervisor: Arc<Mutex<Option<OrbyndSupervisor>>>,
+        platform: Box<dyn PlatformShell>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let platform_info = platform.info();
+        let chrome_metrics = platform.chrome_metrics();
+        let reduce_motion = platform.reduce_motion();
+        let theme_mode = OrbynThemeContext::read(cx).mode;
+        let state = OrbynShellState::demo(theme_mode, reduce_motion);
+
+        let crew_view = cx.new(|_| LivingCrewWorkspace::new());
+        let workbench_view = cx.new(|cx| WorkbenchView::new(build_demo_workbench(), cx));
+        let prs_issues_view = cx.new(|_| PrsIssuesView::sample());
+        let usage_view = cx.new(|_| UsageView::sample());
+        let skills_memory_view = cx.new(|_| SkillsMemoryView::sample());
+        let settings_view = cx.new(|_| SettingsView::new(theme_mode, reduce_motion));
+        let onboarding_view = cx.new(|_| {
+            let mut view = SettingsView::new(theme_mode, reduce_motion);
+            view.set_show_onboarding(true);
+            view
+        });
+        let tray_popover_view = cx.new(|_| TrayPopoverView::sample(ShortcutPlatform::current()));
+
+        cx.observe_global::<OrbynThemeContext>(|this, cx| {
+            let global = OrbynThemeContext::read(cx);
+            let (mode, reduce_motion) = (global.mode, global.reduce_motion);
+            let mut changed = false;
+            if this.state.theme_mode != mode {
+                this.state.set_theme_mode(mode);
+                changed = true;
+            }
+            if this.state.reduce_motion != reduce_motion {
+                this.state.set_reduce_motion(reduce_motion);
+                changed = true;
+            }
+            if changed {
+                this.settings_view.update(cx, |v, cx| {
+                    if v.theme() != mode {
+                        v.set_theme(mode);
+                    }
+                    if v.reduce_motion() != reduce_motion {
+                        v.set_reduce_motion(reduce_motion);
+                    }
+                    cx.notify();
+                });
+                this.onboarding_view.update(cx, |v, cx| {
+                    if v.theme() != mode {
+                        v.set_theme(mode);
+                    }
+                    if v.reduce_motion() != reduce_motion {
+                        v.set_reduce_motion(reduce_motion);
+                    }
+                    cx.notify();
+                });
+                cx.notify();
+            }
+        })
+        .detach();
+
+        let mut view = Self {
+            state,
+            runtime,
+            supervisor,
+            platform_info,
+            chrome_metrics,
+            focus_handle: cx.focus_handle(),
+            generation: 0,
+            worker_abort: None,
+            crew_view,
+            workbench_view,
+            prs_issues_view,
+            usage_view,
+            skills_memory_view,
+            settings_view,
+            onboarding_view,
+            tray_popover_view,
+        };
+        view.reconnect(cx);
+        view
+    }
+
+    /// Returns the root shell [`FocusHandle`] so window startup and overlays can bind keyboard focus.
+    pub fn focus_handle(&self) -> &FocusHandle {
+        &self.focus_handle
+    }
+
+    /// Aborts any prior daemon worker and initiates a fresh `orbynd` loopback connection + SSE stream.
+    pub fn reconnect(&mut self, cx: &mut Context<Self>) {
+        if let Some(handle) = self.worker_abort.take() {
+            handle.abort();
+        }
+        self.generation = self.generation.wrapping_add(1);
+        let current_gen = self.generation;
+        self.state.connection = ConnectionState::Connecting;
+        self.state.reconnect_requested = false;
+        cx.notify();
+
+        let (tx, mut rx) = mpsc::unbounded_channel::<ShellDaemonEvent>();
+        let abort_handle = spawn_daemon_worker(&self.runtime, Arc::clone(&self.supervisor), tx);
+        self.worker_abort = Some(abort_handle);
+
+        cx.spawn(async move |this, cx| {
+            while let Some(msg) = rx.recv().await {
+                let keep_going = this.update(cx, |view, cx| {
+                    if view.generation != current_gen {
+                        return false;
+                    }
+                    match msg {
+                        ShellDaemonEvent::Connected { endpoint, info } => {
+                            let version = info.version.clone();
+                            view.state.connection = ConnectionState::Connected {
+                                endpoint,
+                                info,
+                                sse_events: 0,
+                                last_event: None,
+                            };
+                            view.state.push_toast(
+                                ToastTone::Success,
+                                format!("Connected to orbynd {version}"),
+                            );
+                        }
+                        ShellDaemonEvent::SseEvent { label } => {
+                            if let ConnectionState::Connected {
+                                sse_events,
+                                last_event,
+                                ..
+                            } = &mut view.state.connection
+                            {
+                                *sse_events += 1;
+                                *last_event = Some(label);
+                            }
+                        }
+                        ShellDaemonEvent::Disconnected { reason } => {
+                            view.state.connection = ConnectionState::Disconnected { reason };
+                        }
+                    }
+                    cx.notify();
+                    true
+                });
+
+                if !matches!(keep_going, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Updates global GPUI theme tokens and keeps settings/onboarding views synchronized.
+    pub fn apply_theme_mode(&mut self, mode: ThemeMode, cx: &mut Context<Self>) {
+        self.state.set_theme_mode(mode);
+        OrbynThemeContext::update_mode(cx, mode);
+        self.settings_view.update(cx, |v, cx| {
+            v.set_theme(mode);
+            cx.notify();
+        });
+        self.onboarding_view.update(cx, |v, cx| {
+            v.set_theme(mode);
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    /// Updates global GPUI reduce-motion preference and keeps settings/onboarding views synchronized.
+    pub fn apply_reduce_motion(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.state.set_reduce_motion(enabled);
+        cx.update_global::<OrbynThemeContext, _>(|theme, _| {
+            theme.reduce_motion = enabled;
+        });
+        self.settings_view.update(cx, |v, cx| {
+            v.set_reduce_motion(enabled);
+            cx.notify();
+        });
+        self.onboarding_view.update(cx, |v, cx| {
+            v.set_reduce_motion(enabled);
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    /// Opens a validated `path:line` target in both coordinator state and the live [`WorkbenchView`].
+    pub fn open_file_target(&mut self, target: &OpenFileTarget, cx: &mut Context<Self>) -> bool {
+        let Some((resolved, source)) = self.state.open_file_target_resolved(target) else {
+            self.state.push_toast(
+                ToastTone::Warning,
+                format!("Rejected unsafe file target: {}", target.display_label()),
+            );
+            cx.notify();
+            return false;
+        };
+
+        let path = resolved.path.as_ref();
+        let spec = resolved.display_label();
+
+        self.workbench_view.update(cx, |wb, cx| {
+            if resolved.line.is_some() {
+                if !wb.open_jump_target(spec.as_ref(), &source, cx) {
+                    wb.open_file(path, &source, cx);
+                }
+            } else {
+                wb.open_file(path, &source, cx);
+            }
+        });
+        cx.notify();
+        true
+    }
+
+    /// Executes a Command Palette action ID and applies any GPUI/daemon side effects.
+    pub fn execute_command(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
+        if !self.state.execute_command(id) {
+            return false;
+        }
+        let mode = self.state.theme_mode;
+        let reduce_motion = self.state.reduce_motion;
+        if id.starts_with("theme:") {
+            self.apply_theme_mode(mode, cx);
+        } else if id == "motion:toggle" {
+            self.apply_reduce_motion(reduce_motion, cx);
+        } else if self.state.reconnect_requested {
+            self.reconnect(cx);
+        } else {
+            cx.notify();
+        }
+        true
+    }
+
+    /// Handles global shell shortcuts (`⌘K`/`Ctrl+K`, `Escape`) and Command Palette keyboard input.
+    pub(crate) fn handle_key_down(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+        let key = ev.keystroke.key.as_str();
+        let mods = &ev.keystroke.modifiers;
+
+        if (mods.platform || mods.control) && key.eq_ignore_ascii_case("k") {
+            self.state.toggle_command_palette();
+            cx.notify();
+            return;
+        }
+
+        if !self.state.command_palette_open {
+            return;
+        }
+
+        match key {
+            "escape" => {
+                self.state.command_palette_open = false;
+                self.state.command_query.clear();
+                self.state.command_selected_index = 0;
+                cx.notify();
+            }
+            "backspace" => {
+                self.state.command_query.pop();
+                self.state.command_selected_index = 0;
+                cx.notify();
+            }
+            "down" => {
+                let count = self.state.filtered_command_indices().len();
+                if count > 0 {
+                    self.state.command_selected_index =
+                        (self.state.command_selected_index + 1).min(count - 1);
+                    cx.notify();
+                }
+            }
+            "up" => {
+                self.state.command_selected_index =
+                    self.state.command_selected_index.saturating_sub(1);
+                cx.notify();
+            }
+            "enter" => {
+                let filtered = self.state.filtered_command_indices();
+                if let Some(&item_idx) = filtered.get(self.state.command_selected_index)
+                    && let Some(item) = self.state.command_items.get(item_idx)
+                {
+                    let cmd_id = item.id.clone();
+                    self.execute_command(cmd_id.as_ref(), cx);
+                }
+            }
+            _ => {
+                if !mods.platform
+                    && !mods.control
+                    && !mods.alt
+                    && let Some(ch) = &ev.keystroke.key_char
+                    && !ch.is_empty()
+                    && !ch.chars().any(char::is_control)
+                {
+                    self.state.command_query.push_str(ch);
+                    self.state.command_selected_index = 0;
+                    cx.notify();
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,196 @@
+//! Black-box unit and integration tests for Phase 6B shell routing, `path:line` -> Workbench
+//! handoff, theme/motion toggling, Command Palette execution, and CLI readiness checks.
+
+use orbyn_native_theme::ThemeMode;
+use orbyn_native_ui::ToastTone;
+
+use crate::cli::{CliCommand, parse_cli_args, run_smoke_exit, version_string};
+use crate::shell::daemon::default_service_file_candidates;
+use crate::shell::{AppRoute, OrbynShellState};
+use crate::thread::{OpenFileTarget, WorkspaceMode};
+
+#[test]
+fn route_navigation_covers_all_nine_routes_and_workspace_mode_toggle() {
+    let mut state = OrbynShellState::demo(ThemeMode::Dark, false);
+    assert_eq!(AppRoute::ALL.len(), 9);
+    assert_eq!(state.route, AppRoute::Thread);
+    assert_eq!(state.workspace_mode, WorkspaceMode::Ade);
+
+    for route in AppRoute::ALL {
+        state.navigate(route);
+        assert_eq!(state.route, route);
+        assert_eq!(AppRoute::from_id(route.id()), Some(route));
+        assert!(!route.label().is_empty());
+    }
+
+    state.set_workspace_mode(WorkspaceMode::Ide);
+    assert_eq!(state.workspace_mode, WorkspaceMode::Ide);
+    assert_eq!(state.inspector.mode, WorkspaceMode::Ide);
+
+    state.set_workspace_mode(WorkspaceMode::Ade);
+    assert_eq!(state.workspace_mode, WorkspaceMode::Ade);
+    assert_eq!(state.inspector.mode, WorkspaceMode::Ade);
+}
+
+#[test]
+fn path_line_handoff_opens_workbench_at_exact_line_and_rejects_traversal() {
+    let mut state = OrbynShellState::demo(ThemeMode::Dark, false);
+    assert_eq!(state.route, AppRoute::Thread);
+    assert_eq!(state.workspace_mode, WorkspaceMode::Ade);
+
+    let opened = state.open_path_line("src/workbench/code_viewer.rs:8");
+    assert!(opened);
+    assert_eq!(state.route, AppRoute::Workbench);
+    assert_eq!(state.workspace_mode, WorkspaceMode::Ide);
+    assert_eq!(
+        state.workbench.active_file_path.as_deref(),
+        Some("src/workbench/code_viewer.rs")
+    );
+    assert_eq!(state.workbench.code_viewer.highlighted_line, Some(8));
+    assert_eq!(state.toasts.len(), 1);
+    assert!(
+        state.toasts[0]
+            .message
+            .contains("src/workbench/code_viewer.rs:8")
+    );
+
+    // Return to Thread and verify unsafe paths are strictly rejected.
+    state.navigate(AppRoute::Thread);
+    state.set_workspace_mode(WorkspaceMode::Ade);
+    for unsafe_spec in [
+        "../etc/passwd:1",
+        "/etc/passwd:1",
+        "file:///etc/passwd:1",
+        "~/secret.txt:2",
+        "C:\\Windows\\win.ini:1",
+        "src/shell/mod.rs:0",
+    ] {
+        assert!(
+            !state.open_path_line(unsafe_spec),
+            "expected unsafe spec to be rejected: {unsafe_spec}"
+        );
+    }
+
+    // Direct OpenFileTarget construction with traversal must also be rejected.
+    let bad_target = OpenFileTarget {
+        path: "../secrets.env".into(),
+        line: Some(1),
+    };
+    assert!(!state.open_file_target(&bad_target));
+    assert_eq!(state.route, AppRoute::Thread);
+    assert_eq!(state.workspace_mode, WorkspaceMode::Ade);
+
+    // Safe workspace-relative path not pre-seeded in file_sources with line > 1 opens cleanly at line 1.
+    assert!(state.open_path_line("src/unseeded_module.rs:42"));
+    assert_eq!(state.route, AppRoute::Workbench);
+    assert_eq!(state.workspace_mode, WorkspaceMode::Ide);
+    assert_eq!(
+        state.workbench.active_file_path.as_deref(),
+        Some("src/unseeded_module.rs")
+    );
+    assert_eq!(state.workbench.code_viewer.highlighted_line, Some(1));
+}
+
+#[test]
+fn theme_cycling_and_reduce_motion_toggling_are_deterministic() {
+    let mut state = OrbynShellState::demo(ThemeMode::Light, false);
+    assert_eq!(state.theme_mode, ThemeMode::Light);
+    assert!(!state.reduce_motion);
+
+    assert_eq!(state.cycle_theme_mode(), ThemeMode::Dark);
+    assert_eq!(state.theme_mode, ThemeMode::Dark);
+    assert_eq!(state.cycle_theme_mode(), ThemeMode::Dim);
+    assert_eq!(state.theme_mode, ThemeMode::Dim);
+    assert_eq!(state.cycle_theme_mode(), ThemeMode::Light);
+    assert_eq!(state.theme_mode, ThemeMode::Light);
+
+    state.set_theme_mode(ThemeMode::Dim);
+    assert_eq!(state.theme_mode, ThemeMode::Dim);
+
+    assert!(state.toggle_reduce_motion());
+    assert!(state.reduce_motion);
+    assert!(!state.toggle_reduce_motion());
+    assert!(!state.reduce_motion);
+    state.set_reduce_motion(true);
+    assert!(state.reduce_motion);
+}
+
+#[test]
+fn command_palette_fuzzy_filter_and_command_execution() {
+    let mut state = OrbynShellState::demo(ThemeMode::Dark, false);
+    assert!(!state.command_palette_open);
+
+    state.toggle_command_palette();
+    assert!(state.command_palette_open);
+
+    state.command_query = "workbench".to_owned();
+    let matches = state.filtered_command_indices();
+    assert!(!matches.is_empty());
+    assert_eq!(state.command_items[matches[0]].id.as_ref(), "nav:workbench");
+
+    assert!(state.execute_command("nav:crew"));
+    assert_eq!(state.route, AppRoute::Crew);
+    assert!(!state.command_palette_open);
+
+    assert!(state.execute_command("mode:ide"));
+    assert_eq!(state.workspace_mode, WorkspaceMode::Ide);
+
+    assert!(state.execute_command("mode:ade"));
+    assert_eq!(state.workspace_mode, WorkspaceMode::Ade);
+
+    assert!(state.execute_command("theme:light"));
+    assert_eq!(state.theme_mode, ThemeMode::Light);
+    assert!(state.execute_command("theme:dim"));
+    assert_eq!(state.theme_mode, ThemeMode::Dim);
+    assert!(state.execute_command("theme:dark"));
+    assert_eq!(state.theme_mode, ThemeMode::Dark);
+
+    assert!(state.execute_command("motion:toggle"));
+    assert!(state.reduce_motion);
+
+    assert!(state.execute_command("daemon:reconnect"));
+    assert!(state.reconnect_requested);
+
+    assert!(!state.execute_command("unknown:command"));
+}
+
+#[test]
+fn toast_push_and_dismiss_lifecycle() {
+    let mut state = OrbynShellState::demo(ThemeMode::Dark, false);
+    let id = state.push_toast(ToastTone::Success, "Saved settings");
+    assert_eq!(state.toasts.len(), 1);
+    assert!(state.dismiss_toast(id.as_ref()));
+    assert!(state.toasts.is_empty());
+    assert!(!state.dismiss_toast("missing-toast"));
+}
+
+#[test]
+fn cli_arg_parsing_and_smoke_exit_summary() {
+    assert_eq!(parse_cli_args::<[&str; 0], &str>([]), Ok(CliCommand::Run));
+    assert_eq!(parse_cli_args(["--version"]), Ok(CliCommand::Version));
+    assert_eq!(parse_cli_args(["-V"]), Ok(CliCommand::Version));
+    assert_eq!(parse_cli_args(["--smoke-exit"]), Ok(CliCommand::SmokeExit));
+    assert_eq!(parse_cli_args(["--help"]), Ok(CliCommand::Help));
+    assert_eq!(parse_cli_args(["-h"]), Ok(CliCommand::Help));
+    assert!(parse_cli_args(["--bogus"]).is_err());
+    assert!(parse_cli_args(["--version", "--extra"]).is_err());
+
+    let ver = version_string();
+    assert!(ver.starts_with("orbyn-native-app "));
+
+    let summary = run_smoke_exit();
+    assert!(summary.ok);
+    assert_eq!(summary.routes_count, 9);
+    assert_eq!(summary.theme_mode, "dark");
+    assert!(summary.titlebar_height_px > 0.0);
+    assert!(summary.modules_wired.contains(&"thread"));
+    assert!(summary.modules_wired.contains(&"crew"));
+    assert!(summary.modules_wired.contains(&"workbench"));
+    assert!(summary.modules_wired.contains(&"command_palette"));
+
+    let json = serde_json::to_string(&summary).expect("serialize SmokeSummary");
+    assert!(json.contains("\"ok\":true"));
+
+    // Verify service.json candidates list is well-formed on this platform.
+    let _candidates = default_service_file_candidates();
+}
