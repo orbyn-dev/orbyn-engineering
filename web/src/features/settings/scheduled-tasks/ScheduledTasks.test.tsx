@@ -509,3 +509,20 @@ it("s-x-tasks-states: shows New task once while the list is empty (the empty sta
   await screen.findByRole("table", { name: "Tasks" });
   expect(screen.getAllByRole("button", { name: "New task" })).toHaveLength(1);
 });
+
+it("task-new: switching Schedule to At a time reveals the Time input and Days checkboxes", async () => {
+  ready();
+  installMockFetch();
+  const { user, dialog } = await openNewTask();
+  const scope = within(dialog);
+  const schedule = scope.getByRole("combobox", { name: "Schedule" });
+  expect(within(schedule).getAllByRole("option").map((option) => option.textContent)).toEqual([
+    "Every few minutes", "At a time", "From a webhook", "After another thread",
+  ]);
+  await user.selectOptions(schedule, "At a time");
+  expect(scope.getByLabelText("Time")).toHaveValue("09:00");
+  const days = scope.getByRole("group", { name: "Days, none for every day" });
+  expect(within(days).getAllByRole("checkbox").map((box) => box.parentElement?.textContent)).toEqual([
+    "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat",
+  ]);
+});

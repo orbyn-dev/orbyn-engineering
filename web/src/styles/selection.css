@@ -2,7 +2,6 @@
  * The app is an application, not a page: dragging across its chrome selects nothing and the pointer stays an
  * arrow. Text people read and copy opts back in below. user-select is not inherited past an explicit value, so an
  * opted-in container keeps any inner element (a diff's line numbers) that sets none itself.
- * Keep the opt-in list in sync with selection.test.ts.
  */
 html,
 body,
