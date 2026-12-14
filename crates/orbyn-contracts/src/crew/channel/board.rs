@@ -4,9 +4,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
-use super::check::CrewCheck;
-use super::common::{CrewError, Verdict, count, envelope, reject_floats};
-use super::text::{CrewFactKey, CrewHash, CrewId, CrewShortText};
+use crate::crew::check::CrewCheck;
+use crate::crew::common::{CrewError, Verdict, count, envelope, reject_floats};
+use crate::crew::text::{CrewFactKey, CrewHash, CrewId, CrewShortText};
 
 wire_enum! {
 pub enum FactClass {

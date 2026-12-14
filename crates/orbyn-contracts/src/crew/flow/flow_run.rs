@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
-use super::CheckKind;
+use crate::crew::CheckKind;
 
 wire! {
 /// The person's brief as the Run page quotes it: redacted, cut at the page's length, and flagged when a value was hidden.
@@ -55,7 +55,7 @@ pub struct FlowRunCheck {
     /// stored before this existed, and until the task is final.
     #[serde(default)]
     #[ts(optional = nullable)]
-    pub page: Option<super::PageDetail>,
+    pub page: Option<crate::crew::PageDetail>,
 }
 }
 

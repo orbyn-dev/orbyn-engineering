@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::flow_board::FlowCard;
+use crate::crew::FlowCard;
 
 wire! {
 /// The body of `POST /api/crew/tasks`: one project, a one-line goal, the person's brief and optionally a terminal block as
