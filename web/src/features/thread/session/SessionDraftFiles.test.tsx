@@ -65,6 +65,24 @@ it("leaves reopened steps open when a stale file marks them complete", () => {
   expect(reconcileDraft(saved, old, false).plan.steps).toEqual([step]);
 });
 
+it("round-trips optional owner_bot and status and normalizes completed extra steps on reconcile", () => {
+  const botStep = { id: "bot-1", title: "Run build", completed: true, owner_bot: "builder", status: "completed" };
+  const activeStep = { ...step, owner_bot: "reviewer", status: "in_progress" };
+  const withMeta = { ...plan, steps: [activeStep, botStep] };
+  const json = encodeDraft(scope, 1, withMeta);
+  const parsed = parseDraft(json, scope, { revision: 2, plan: { ...plan, steps: [activeStep] } });
+  expect(parsed.plan.steps).toEqual([activeStep, botStep]);
+  const reconciled = reconcileDraft({ revision: 2, plan: { ...plan, steps: [activeStep] } }, parsed, true);
+  expect(reconciled.plan.steps).toEqual([
+    activeStep,
+    { id: "bot-1", title: "Run build", completed: false, owner_bot: "builder", status: "pending" },
+  ]);
+  expect(() => parseDraft(JSON.stringify({
+    ...JSON.parse(json),
+    plan: { ...withMeta, steps: [{ ...activeStep, status: "unknown" }] },
+  }), scope, saved)).toThrow(/valid Orbyn session draft JSON file/);
+});
+
 it("saves and reopens an unfinished draft locally, preserving IDs and current edits on Cancel", async () => {
   const user = userEvent.setup();
   render(<SessionPlanDialog threadId="t-done" onClose={vi.fn()} />);

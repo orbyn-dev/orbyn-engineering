@@ -294,12 +294,10 @@ mod tests {
                         constraints: "Read only".into(),
                         steps: ["first", "second"]
                             .map(|id| SessionPlanStep {
-                                acceptance: None,
-                                evidence: None,
-                                depends_on: None,
                                 id: id.into(),
                                 title: format!("Check {id}"),
                                 completed: false,
+                                ..Default::default()
                             })
                             .to_vec(),
                     }),

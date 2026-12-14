@@ -9,6 +9,8 @@ fn text(field: &Option<String>) -> &str {
     field.as_deref().unwrap_or_default().trim()
 }
 
+const VALID_STATUSES: [&str; 5] = ["pending", "in_progress", "completed", "failed", "cancelled"];
+
 pub(super) fn validate(plan: &SessionPlan) -> Result<()> {
     let mut totals = [0; 2];
     for step in &plan.steps {
@@ -20,6 +22,26 @@ pub(super) fn validate(plan: &SessionPlan) -> Result<()> {
             *total += bytes;
             if bytes > 2048 || *total > 16384 {
                 return Err(CoreError::Invalid("Keep acceptance criteria and evidence notes each within 2 KiB per step and 16 KiB per plan.".into()));
+            }
+        }
+        if let Some(owner) = step.owner_bot.as_deref()
+            && owner.chars().count() > 128
+        {
+            return Err(CoreError::Invalid(
+                "Keep step owner_bot within 128 characters.".into(),
+            ));
+        }
+        if let Some(status) = step.status.as_deref() {
+            if !VALID_STATUSES.contains(&status) {
+                return Err(CoreError::Invalid(
+                    "Use a valid step status (pending, in_progress, completed, failed, cancelled)."
+                        .into(),
+                ));
+            }
+            if step.completed != (status == "completed") {
+                return Err(CoreError::Invalid(
+                    "Step completed flag must match step status.".into(),
+                ));
             }
         }
         if step.completed && !text(&step.acceptance).is_empty() && text(&step.evidence).is_empty() {
@@ -71,6 +93,26 @@ pub(super) fn revise(old: &SessionPlan, next: &mut SessionPlan) -> Result<()> {
             if step.evidence.is_none() {
                 step.evidence.clone_from(&previous.evidence);
             }
+            if step.owner_bot.is_none() {
+                step.owner_bot.clone_from(&previous.owner_bot);
+            }
+            if step.status.is_none() {
+                if let Some(prev_status) = previous.status.as_deref() {
+                    step.status = Some(if step.completed {
+                        "completed".into()
+                    } else if prev_status == "completed" {
+                        "pending".into()
+                    } else {
+                        prev_status.to_owned()
+                    });
+                }
+            } else if step.completed != previous.completed && step.status == previous.status {
+                if step.completed {
+                    step.status = Some("completed".into());
+                } else if previous.status.as_deref() == Some("completed") {
+                    step.status = Some("pending".into());
+                }
+            }
         }
     }
     super::validate(next)?;
@@ -115,6 +157,9 @@ pub(super) fn prepare_continuation(plan: &mut SessionPlan) {
         step.evidence = None;
         if reopen.contains(&step.id) {
             step.completed = false;
+            if step.status.as_deref() == Some("completed") {
+                step.status = Some("pending".into());
+            }
         }
     }
 }
@@ -132,8 +177,7 @@ mod tests {
             title: format!("Review {id}"),
             completed: true,
             depends_on: Some(required.iter().map(|id| (*id).to_owned()).collect()),
-            acceptance: None,
-            evidence: None,
+            ..Default::default()
         }
     }
 
@@ -369,5 +413,47 @@ mod tests {
             [false, false, false, true]
         );
         assert_eq!(f.store.session_plan(&f.thread).unwrap(), saved);
+    }
+
+    #[test]
+    fn toggling_completed_reconciles_existing_step_status() {
+        let f = fixture();
+        let save = |expected_revision, plan| {
+            f.store.update_session_plan(
+                &f.thread,
+                &UpdateSessionPlan {
+                    expected_revision,
+                    plan: Some(plan),
+                },
+            )
+        };
+        let initial = SessionPlan {
+            id: String::new(),
+            title: "Bot synced plan".into(),
+            markdown: String::new(),
+            constraints: String::new(),
+            steps: vec![SessionPlanStep {
+                id: "s1".into(),
+                title: "Implement fix".into(),
+                completed: false,
+                owner_bot: Some("builder".into()),
+                status: Some("in_progress".into()),
+                ..Default::default()
+            }],
+        };
+        let mut plan = save(0, initial).unwrap().plan.unwrap();
+        // Human checks the box in the UI without touching `status`.
+        plan.steps[0].completed = true;
+        let mut checked = save(1, plan).unwrap().plan.unwrap();
+        assert!(checked.steps[0].completed);
+        assert_eq!(checked.steps[0].status.as_deref(), Some("completed"));
+        assert_eq!(checked.steps[0].owner_bot.as_deref(), Some("builder"));
+
+        // Human unchecks the box in the UI without touching `status`.
+        checked.steps[0].completed = false;
+        let unchecked = save(2, checked).unwrap().plan.unwrap();
+        assert!(!unchecked.steps[0].completed);
+        assert_eq!(unchecked.steps[0].status.as_deref(), Some("pending"));
+        assert_eq!(unchecked.steps[0].owner_bot.as_deref(), Some("builder"));
     }
 }

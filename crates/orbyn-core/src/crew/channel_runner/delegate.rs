@@ -329,6 +329,7 @@ impl Core {
         let caller = caller_child_thread_id.as_ref().and_then(|_| {
             DirectCaller::authenticated(self, binding, &target_parent_thread_id, &profile, bot_arg)
         });
+        let is_cos_origin = matches!(origin, DelegationOrigin::ChiefOfStaff);
         let (task_id, snap, _) = match self.crew_channels.dispatch_bot_delegation_with_id(
             task_id.clone(),
             &target_parent_thread_id,
@@ -369,6 +370,16 @@ impl Core {
             }
         };
         drop(dispatch_guard);
+        if is_cos_origin {
+            self.sync_session_plan_on_delegate(
+                &thread,
+                &task_id,
+                fields.get("step_id").and_then(Value::as_str),
+                &bot_cfg.id,
+                prompt,
+                goal_step,
+            );
+        }
         self.kick_channel_drain(thread.project_id.clone());
 
         let next_step = if goal_step {

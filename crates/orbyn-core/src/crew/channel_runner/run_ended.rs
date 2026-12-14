@@ -98,6 +98,14 @@ impl Core {
                 summary_text.clone(),
                 err.clone(),
             );
+            self.sync_session_plan_step_status(
+                &active.parent_thread_id,
+                &active.task_id,
+                &active.bot_id,
+                "cancelled",
+                None,
+                goal_step,
+            );
             let outcome_target = self.resolve_bot_outcome_target(
                 &active.parent_thread_id,
                 &active.origin,
@@ -338,6 +346,19 @@ impl Core {
             );
         }
 
+        let plan_status = if wake_status == "Done" {
+            "completed"
+        } else {
+            "failed"
+        };
+        self.sync_session_plan_step_status(
+            &active.parent_thread_id,
+            &active.task_id,
+            &active.bot_id,
+            plan_status,
+            summary.as_deref(),
+            goal_step,
+        );
         self.post_bot_outcome_to_parent(
             &outcome_target,
             &active.bot_id,

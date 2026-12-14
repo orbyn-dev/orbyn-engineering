@@ -21,6 +21,7 @@ pub struct SessionPlan {
 }
 
 wire! {
+#[derive(Default)]
 pub struct SessionPlanStep {
     pub id: String,
     pub title: String,
@@ -37,6 +38,14 @@ pub struct SessionPlanStep {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub evidence: Option<String>,
+    /// Assigned Crew bot identifier (e.g. "builder", "reviewer").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub owner_bot: Option<String>,
+    /// Live step status: "pending" | "in_progress" | "completed" | "failed" | "cancelled".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub status: Option<String>,
 }
 }
 

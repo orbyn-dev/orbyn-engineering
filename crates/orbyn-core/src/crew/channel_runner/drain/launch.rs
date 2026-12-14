@@ -332,6 +332,14 @@ impl Core {
                 .goal_proofs
                 .remove(&item.task_id);
             let scrubbed = redact(&err.public_message());
+            self.sync_session_plan_step_status(
+                thread_id,
+                &item.task_id,
+                bot_id,
+                "failed",
+                None,
+                false,
+            );
             let mut should_rekick = false;
             let failed_snap = self
                 .crew_bot_drain
@@ -392,6 +400,15 @@ impl Core {
             if should_rekick {
                 self.kick_channel_drain(project_id.to_owned());
             }
+        } else {
+            self.sync_session_plan_step_status(
+                thread_id,
+                &item.task_id,
+                bot_id,
+                "in_progress",
+                None,
+                false,
+            );
         }
     }
 }

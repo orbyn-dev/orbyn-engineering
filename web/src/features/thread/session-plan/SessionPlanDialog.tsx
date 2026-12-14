@@ -1,7 +1,7 @@
 import { blockedHelp, dependencyLabel, dependents, ready } from "../../../lib/sessionPlanSteps";
 import { canSendPersonKey } from "../../../api/personKey";
 import { Check, Circle } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import type { SessionPlan } from "../../../generated/SessionPlan";
 import type { SessionPlanState } from "../../../generated/SessionPlanState";
@@ -35,7 +35,10 @@ interface Props {
 }
 
 export function SessionPlanDialog({ threadId, proposal, correction, target, bots, onClose, onNavigate }: Props) {
-  const read = useAsync(`session-plan:${threadId}`, (signal) => readSessionPlan(threadId, signal));
+  const read = useAsync(`session-plan:${threadId}`, (signal) => readSessionPlan(threadId, signal), {
+    refreshOn: (what) => what === `session_plan:${threadId}`,
+  });
+  const admittedTarget = useRef<string | null>(null);
   if (read.status !== "ready") {
     return <Dialog title="Session plan" onClose={onClose}>
       {read.status === "error"
@@ -43,11 +46,15 @@ export function SessionPlanDialog({ threadId, proposal, correction, target, bots
         : <p role="status">Reading session plan…</p>}
     </Dialog>;
   }
-  if (target && (target.thread_id !== threadId || target.plan_id !== read.data.plan?.id ||
-      target.revision !== read.data.revision || !read.data.plan.steps.some((step) => step.id === target.step_id))) {
-    return <Dialog title="Session plan" onClose={onClose}>
-      <p role="alert">This step changed or is no longer available. Search again.</p>
-    </Dialog>;
+  const targetKey = target ? `${threadId}:${target.thread_id}:${target.plan_id}:${target.revision}:${target.step_id}` : null;
+  if (target && admittedTarget.current !== targetKey) {
+    if (target.thread_id !== threadId || target.plan_id !== read.data.plan?.id ||
+        target.revision !== read.data.revision || !read.data.plan.steps.some((step) => step.id === target.step_id)) {
+      return <Dialog title="Session plan" onClose={onClose}>
+        <p role="alert">This step changed or is no longer available. Search again.</p>
+      </Dialog>;
+    }
+    admittedTarget.current = targetKey;
   }
   return <PlanView correction={correction} target={target} key={threadId} threadId={threadId} initial={read.data} onNavigate={onNavigate} bots={bots} proposal={proposal} onClose={onClose} />;
 }
@@ -68,6 +75,11 @@ function PlanView({ threadId, initial, target, proposal, correction, bots, onClo
   const [notice, setNotice] = useState("");
   const [attempt, setAttempt] = useState<SessionPlan | null>(null);
   const writing = useRef(false);
+  useEffect(() => {
+    if (view === "summary" && initial.revision > current.revision) {
+      setCurrent(initial);
+    }
+  }, [initial, current.revision, view]);
   const plan = current.plan;
   const editing = view === "edit";
   const detaching = view === "detach";

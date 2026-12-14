@@ -111,6 +111,14 @@ impl Core {
             None,
             Some(budget_msg.clone()),
         );
+        self.sync_session_plan_step_status(
+            thread_id,
+            &item.task_id,
+            bot_id,
+            "cancelled",
+            None,
+            false,
+        );
         let outcome_target =
             self.resolve_bot_outcome_target(thread_id, &item.origin, caller_thread_id);
         self.post_bot_outcome_to_parent(
@@ -181,6 +189,7 @@ impl Core {
             );
         }
         self.crew_channels.mark_task_failed(thread_id, task_id);
+        self.sync_session_plan_step_status(thread_id, task_id, bot_id, "failed", None, false);
         let outcome_target = caller_thread_id.as_deref().unwrap_or(thread_id);
         let bot_name = bot_cfg.map_or(bot_id, |b| b.name.as_str());
         let role = bot_cfg.map_or(CrewBotRole::Custom, |b| b.role);
