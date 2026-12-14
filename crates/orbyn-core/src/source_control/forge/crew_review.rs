@@ -9,52 +9,17 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 pub(crate) use crate::util::primitives::crew_types::{CommentReceipt, ReviewTarget};
-impl ReviewTarget {
-    pub fn resource(&self) -> String {
-        format!(
-            "https://{}/{}/{}/{}",
-            self.host,
-            self.repository,
-            if self.github {
-                "pull"
-            } else {
-                "-/merge_requests"
-            },
-            self.number
-        )
-    }
+
+trait ReviewTargetForge {
+    fn forge(&self) -> Forge;
+}
+
+impl ReviewTargetForge for ReviewTarget {
     fn forge(&self) -> Forge {
         if self.github {
             Forge::GitHub
         } else {
             Forge::GitLab
-        }
-    }
-    fn root(&self) -> String {
-        if self.github {
-            format!("repos/{}", self.repository)
-        } else {
-            format!("projects/{}", self.repository_id)
-        }
-    }
-    fn comments(&self) -> String {
-        if self.github {
-            format!("{}/issues/{}/comments", self.root(), self.number)
-        } else {
-            format!("{}/merge_requests/{}/notes", self.root(), self.number)
-        }
-    }
-    fn url(&self, id: u64) -> String {
-        if self.github {
-            format!(
-                "https://{}/{}/pull/{}#issuecomment-{id}",
-                self.host, self.repository, self.number
-            )
-        } else {
-            format!(
-                "https://{}/{}/-/merge_requests/{}#note_{id}",
-                self.host, self.repository, self.number
-            )
         }
     }
 }
