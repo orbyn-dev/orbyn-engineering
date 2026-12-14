@@ -79,7 +79,7 @@ async fn project_session_plans(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.store.project_session_plans(&id)?))
+    Ok(Json(state.core.project_session_plans(&id)?))
 }
 
 async fn search_plan_steps(
@@ -87,7 +87,7 @@ async fn search_plan_steps(
     Path(id): Path<String>,
     ApiJson(body): ApiJson<SessionPlanStepSearch>,
 ) -> ApiResult<impl IntoResponse> {
-    let results = state.core.store.search_plan_steps(&id, &body)?;
+    let results = state.core.search_plan_steps(&id, &body)?;
     Ok((
         [(axum::http::header::CACHE_CONTROL, "no-store")],
         Json(results),
@@ -253,7 +253,7 @@ async fn trust_project(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.store.trust_project(&id, LOCAL_USER)?))
+    Ok(Json(state.core.trust_project(&id, LOCAL_USER)?))
 }
 
 /// Starts Git in a registered project folder that was added without it. The handler

@@ -51,8 +51,7 @@ impl Follower {
         loop {
             let batch = match self
                 .core
-                .store
-                .events_after(&self.thread_id, self.cursor, BATCH)
+                .thread_events_after(&self.thread_id, self.cursor, BATCH)
             {
                 Ok(batch) => batch,
                 Err(error) => {
@@ -71,7 +70,7 @@ impl Follower {
 }
 
 pub(super) fn follower(core: &Arc<Core>, thread_id: &str, cursor: i64) -> Follower {
-    let wake = core.store.hub().subscribe(thread_id);
+    let wake = core.subscribe_thread_events(thread_id);
     Follower {
         core: core.clone(),
         thread_id: thread_id.to_owned(),
@@ -96,14 +95,14 @@ pub async fn thread_events(
     headers: HeaderMap,
     query: QueryMap,
 ) -> ApiResult<Sse<impl Stream<Item = Result<Event, Infallible>>>> {
-    state.core.store.thread(&id)?;
+    state.core.thread(&id)?;
     let cursor = headers
         .get("last-event-id")
         .and_then(|value| value.to_str().ok())
         .or_else(|| query.get("after").map(String::as_str))
         .and_then(|value| value.parse().ok())
         .unwrap_or(0);
-    let newest = state.core.store.latest_seq(&id)?;
+    let newest = state.core.thread_latest_seq(&id)?;
     let stale_cursor = cursor > newest;
     let resync = if stale_cursor {
         Some(Ok(Event::default()
@@ -318,8 +317,7 @@ impl Projection {
         let pending = self
             .log
             .core
-            .store
-            .pending_for_thread(&self.log.thread_id)
+            .pending_approvals_for_thread(&self.log.thread_id)
             .unwrap_or_default();
         pending
             .into_iter()
@@ -386,8 +384,7 @@ fn prompt_of(input: &Value) -> Option<String> {
 /// Applies `resume[]` and returns the log position to continue from.
 fn apply_resume(core: &Core, thread_id: &str, resume: &[Value]) -> Result<i64, String> {
     let open = core
-        .store
-        .pending_for_thread(thread_id)
+        .pending_approvals_for_thread(thread_id)
         .map_err(|error| error.public_message())?;
     let answers = |id: &str| {
         resume
@@ -403,10 +400,7 @@ fn apply_resume(core: &Core, thread_id: &str, resume: &[Value]) -> Result<i64, S
             .get("interruptId")
             .and_then(Value::as_str)
             .ok_or_else(|| "A resume entry has no interruptId.".to_owned())?;
-        let approval = core
-            .store
-            .approval(id)
-            .map_err(|error| error.public_message())?;
+        let approval = core.approval(id).map_err(|error| error.public_message())?;
         if approval.thread_id != thread_id {
             return Err("That interrupt belongs to another thread.".into());
         }
@@ -418,7 +412,6 @@ fn apply_resume(core: &Core, thread_id: &str, resume: &[Value]) -> Result<i64, S
             Err(error) => return Err(error.public_message()),
         }
         let (_, seq) = core
-            .store
             .approval_position(id)
             .map_err(|error| error.public_message())?;
         cursor = cursor.max(seq);
@@ -446,7 +439,7 @@ pub async fn agui_run(
             .access
             .person_check_field(&headers, "POST", matched.as_str(), "resume")?;
     }
-    core.store.thread(&id)?;
+    core.thread(&id)?;
     if input.get("threadId").and_then(Value::as_str) != Some(id.as_str()) {
         return Err(CoreError::Invalid("threadId does not match this thread.".into()).into());
     }
@@ -457,7 +450,7 @@ pub async fn agui_run(
         .to_owned();
     let started = json!({ "type": "RUN_STARTED", "threadId": id, "runId": run_id });
     // Subscribed first, so nothing committed during admission is missed.
-    let wake = core.store.hub().subscribe(&id);
+    let wake = core.subscribe_thread_events(&id);
 
     let cursor = match input.get("resume").and_then(Value::as_array) {
         Some(resume) if !resume.is_empty() => apply_resume(&core, &id, resume),
@@ -491,8 +484,7 @@ pub async fn agui_run(
 
 fn admit(core: &Arc<Core>, thread_id: &str, input: &Value) -> Result<i64, String> {
     let open = core
-        .store
-        .pending_for_thread(thread_id)
+        .pending_approvals_for_thread(thread_id)
         .map_err(|error| error.public_message())?;
     if !open.is_empty() {
         return Err("This thread has open interrupts. Resume them first.".into());
@@ -500,8 +492,7 @@ fn admit(core: &Arc<Core>, thread_id: &str, input: &Value) -> Result<i64, String
     let prompt =
         prompt_of(input).ok_or_else(|| "The input has no user message to run.".to_owned())?;
     let cursor = core
-        .store
-        .latest_seq(thread_id)
+        .thread_latest_seq(thread_id)
         .map_err(|error| error.public_message())?;
     core.runs
         .admit(thread_id, &prompt, AGUI_ACTOR)

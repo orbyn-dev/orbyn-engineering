@@ -56,7 +56,6 @@ async fn start_run(
     let needs_key = |wanted: PermissionMode| -> ApiResult<()> {
         let current = state
             .core
-            .store
             .thread(&id)?
             .lifecycle
             .map_or(PermissionMode::Supervised, |lifecycle| {

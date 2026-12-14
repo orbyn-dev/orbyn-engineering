@@ -45,7 +45,7 @@ async fn create_profile(
     if profile.id.is_empty() {
         profile.id = new_id();
     }
-    state.core.store.save_profile(&profile)?;
+    state.core.save_skill_profile(&profile)?;
     Ok((StatusCode::CREATED, Json(profile)))
 }
 
@@ -56,6 +56,6 @@ async fn delete_profile(
     if id == DEFAULT_PROFILE {
         return Err(CoreError::Invalid("The default profile is built in.".into()).into());
     }
-    state.core.store.delete_profile(&id)?;
+    state.core.delete_skill_profile(&id)?;
     Ok(StatusCode::NO_CONTENT)
 }

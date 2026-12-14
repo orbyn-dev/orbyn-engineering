@@ -1,0 +1,108 @@
+//! Thread, queue, attachment, event-log and message-search store facades on `Core`.
+
+use orbyn_contracts::{
+    Attachment, Checkpoint, MessageSearch, PullRequest, QueuedMessage, Thread, ThreadEvent,
+    ThreadFamily, ThreadItemRecord, ThreadMessage, ThreadUsage,
+};
+use tokio::sync::watch;
+
+use crate::Core;
+use crate::conversation::search::{SearchCursor, SearchPage, SearchScope};
+use crate::error::Result;
+
+impl Core {
+    pub fn thread(&self, id: &str) -> Result<Thread> {
+        self.store.thread(id)
+    }
+
+    pub fn list_threads(&self, project_id: Option<&str>, archived: bool) -> Result<Vec<Thread>> {
+        self.store.list_threads(project_id, archived)
+    }
+
+    pub fn thread_family(&self, id: &str) -> Result<ThreadFamily> {
+        self.store.thread_family(id)
+    }
+
+    pub fn reorder_threads(&self, ids: &[String]) -> Result<()> {
+        self.store.reorder_threads(ids)
+    }
+
+    pub fn thread_items(&self, thread_id: &str, limit: u32) -> Result<Vec<ThreadItemRecord>> {
+        self.store.items(thread_id, limit)
+    }
+
+    pub fn thread_item(&self, thread_id: &str, item_id: &str) -> Result<ThreadItemRecord> {
+        self.store.item(thread_id, item_id)
+    }
+
+    pub fn thread_checkpoints(&self, thread_id: &str) -> Result<Vec<Checkpoint>> {
+        self.store.checkpoints(thread_id)
+    }
+
+    pub fn thread_usage(&self, thread_id: &str) -> Result<Option<ThreadUsage>> {
+        self.store.usage(thread_id)
+    }
+
+    pub fn preparation_retry_run(&self, thread: &str) -> Result<Option<String>> {
+        self.store.preparation_retry_run(thread)
+    }
+
+    pub fn list_queue(&self, thread_id: &str) -> Result<Vec<QueuedMessage>> {
+        self.store.list_queue(thread_id)
+    }
+
+    pub fn edit_queued(&self, id: &str, prompt: &str) -> Result<QueuedMessage> {
+        self.store.edit_queued(id, prompt)
+    }
+
+    pub fn remove_queued(&self, id: &str) -> Result<()> {
+        self.store.remove_queued(id)
+    }
+
+    pub fn list_attachments(&self, thread_id: &str) -> Result<Vec<(Attachment, String)>> {
+        self.store.list_attachments(thread_id)
+    }
+
+    pub fn attachment(&self, id: &str) -> Result<(Attachment, String)> {
+        self.store.attachment(id)
+    }
+
+    pub fn linked_pulls(&self, thread_id: &str, repo_id: &str) -> Result<Vec<PullRequest>> {
+        self.store.linked_pulls(thread_id, repo_id)
+    }
+
+    pub fn thread_events_after(
+        &self,
+        thread_id: &str,
+        after: i64,
+        limit: u32,
+    ) -> Result<Vec<ThreadEvent>> {
+        self.store.events_after(thread_id, after, limit)
+    }
+
+    pub fn thread_latest_seq(&self, thread_id: &str) -> Result<i64> {
+        self.store.latest_seq(thread_id)
+    }
+
+    pub fn subscribe_thread_events(&self, thread_id: &str) -> watch::Receiver<i64> {
+        self.store.hub().subscribe(thread_id)
+    }
+
+    pub fn search_messages(&self, query: &str, scope: &SearchScope) -> Result<MessageSearch> {
+        self.store.search_messages(query, scope)
+    }
+
+    pub fn search_messages_page(
+        &self,
+        query: &str,
+        scope: &SearchScope,
+        cursor: &mut SearchCursor,
+        rows: usize,
+    ) -> Result<SearchPage> {
+        self.store.search_messages_page(query, scope, cursor, rows)
+    }
+
+    pub fn thread_messages(&self, thread_id: &str, limit: usize) -> Result<Vec<ThreadMessage>> {
+        self.store.thread_messages(thread_id, limit)
+    }
+}

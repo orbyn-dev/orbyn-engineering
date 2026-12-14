@@ -34,7 +34,7 @@ async fn list_questions(
         .transpose()
         .map_err(|_| ApiFailure::new(StatusCode::BAD_REQUEST, "invalid_input", "Unknown state."))?;
     let thread = query.get("thread_id").map(String::as_str);
-    Ok(Json(state.core.store.list_questions(thread, filter)?))
+    Ok(Json(state.core.list_questions(thread, filter)?))
 }
 
 async fn answer_question(
@@ -73,7 +73,7 @@ async fn list_approvals(
                 .map_err(|_| CoreError::Invalid("Unknown approval state.".into()))
         })
         .transpose()?;
-    Ok(Json(state.core.store.list_approvals(filter)?))
+    Ok(Json(state.core.list_approvals(filter)?))
 }
 
 async fn decide_approval(

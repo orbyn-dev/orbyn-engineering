@@ -51,10 +51,10 @@ async fn usage(
     State(state): State<AppState>,
     Query(query): Query<HashMap<String, String>>,
 ) -> ApiResult<impl IntoResponse> {
-    if state.core.store.setting(USAGE_OPENED)?.is_none() {
-        state.core.store.set_setting(USAGE_OPENED, "1")?;
+    if state.core.setting(USAGE_OPENED)?.is_none() {
+        state.core.set_setting(USAGE_OPENED, "1")?;
     }
-    let settings = state.core.store.settings()?;
+    let settings = state.core.settings()?;
     let days = period(&query)?;
     let device = device_selector(&query);
     // Cursor bills to the account: bring its history up to date when the person saved a key. A
@@ -69,8 +69,7 @@ async fn usage(
     Ok(Json(
         state
             .core
-            .usage
-            .report_for_device(Some(&state.core.store), &settings, days, device)
+            .usage_report_for_device(&settings, days, device)
             .await?,
     ))
 }
@@ -81,7 +80,7 @@ async fn refresh_usage(
     Query(query): Query<HashMap<String, String>>,
 ) -> ApiResult<impl IntoResponse> {
     state.core.usage.forget();
-    let settings = state.core.store.settings()?;
+    let settings = state.core.settings()?;
     let days = period(&query)?;
     let device = device_selector(&query);
     // Cursor bills to the account: bring its history up to date when the person saved a key. A
@@ -97,8 +96,7 @@ async fn refresh_usage(
     Ok(Json(
         state
             .core
-            .usage
-            .report_for_device(Some(&state.core.store), &settings, days, device)
+            .usage_report_for_device(&settings, days, device)
             .await?,
     ))
 }
@@ -124,7 +122,7 @@ async fn thread_limits(
     Path(id): Path<String>,
     Query(query): Query<HashMap<String, String>>,
 ) -> ApiResult<impl IntoResponse> {
-    let engine = state.core.store.thread(&id)?.engine;
+    let engine = state.core.thread(&id)?.engine;
     Ok(Json(
         state.core.engine_limits(&engine, forced(&query)).await?,
     ))
