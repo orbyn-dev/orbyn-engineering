@@ -71,6 +71,7 @@ mod review;
 mod router;
 mod score;
 mod settle;
+pub mod skills;
 mod stamp;
 mod start;
 mod stop;

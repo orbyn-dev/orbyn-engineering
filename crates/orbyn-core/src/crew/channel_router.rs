@@ -639,6 +639,7 @@ impl ThreadChannelService {
                     effort: item.effort.unwrap_or_default(),
                     worktree_isolated: item.is_writer,
                     enabled: true,
+                    skill_profile: None,
                 });
             let builder_root = is_builder_writer(&cfg);
             if !rec.tasks.iter().any(|t| t.task_id == item.task_id) {
@@ -2286,6 +2287,7 @@ mod tests {
                 effort: BotEffort::High,
                 worktree_isolated: true,
                 enabled: true,
+                skill_profile: None,
             },
             CrewBotConfig {
                 id: "reviewer".to_owned(),
@@ -2298,6 +2300,7 @@ mod tests {
                 effort: BotEffort::High,
                 worktree_isolated: false,
                 enabled: true,
+                skill_profile: None,
             },
             CrewBotConfig {
                 id: "designer".to_owned(),
@@ -2310,6 +2313,7 @@ mod tests {
                 effort: BotEffort::Medium,
                 worktree_isolated: true,
                 enabled: true,
+                skill_profile: None,
             },
         ];
         p
@@ -3297,6 +3301,7 @@ mod tests {
             effort: BotEffort::Medium,
             worktree_isolated: false,
             enabled: true,
+            skill_profile: None,
         });
         profile.roster.push(CrewBotConfig {
             id: "ui-bot".to_owned(),
@@ -3309,6 +3314,7 @@ mod tests {
             effort: BotEffort::Medium,
             worktree_isolated: false,
             enabled: true,
+            skill_profile: None,
         });
         let global = CrewGlobalSettings::default();
 
@@ -3423,6 +3429,7 @@ mod tests {
             effort: BotEffort::Medium,
             worktree_isolated: false,
             enabled: true,
+            skill_profile: None,
         };
         let custom = CrewBotConfig {
             id: "custom".to_owned(),
@@ -3435,6 +3442,7 @@ mod tests {
             effort: BotEffort::Medium,
             worktree_isolated: false,
             enabled: true,
+            skill_profile: None,
         };
         profile.roster.push(tester.clone());
         profile.roster.push(custom.clone());
@@ -3490,6 +3498,7 @@ mod tests {
                 effort: BotEffort::High,
                 worktree_isolated: false,
                 enabled: true,
+                skill_profile: None,
             },
         );
         let global = CrewGlobalSettings::default();

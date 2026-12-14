@@ -621,6 +621,7 @@ impl SetupProber {
                         ),
                         worktree_isolated: true,
                         enabled: true,
+                        skill_profile: None,
                     },
                     CrewBotConfig {
                         id: "reviewer".to_owned(),
@@ -637,6 +638,7 @@ impl SetupProber {
                         ),
                         worktree_isolated: false,
                         enabled: true,
+                        skill_profile: None,
                     },
                     CrewBotConfig {
                         id: "designer".to_owned(),
@@ -653,6 +655,7 @@ impl SetupProber {
                         ),
                         worktree_isolated: true,
                         enabled: true,
+                        skill_profile: None,
                     },
                 ]
             }
@@ -1455,6 +1458,7 @@ mod tests {
                 effort: BotEffort::Max,
                 worktree_isolated: true,
                 enabled: true,
+                skill_profile: None,
             }],
             ..CrewGlobalSettings::default()
         };
@@ -1555,6 +1559,7 @@ mod tests {
                     effort: BotEffort::Medium,
                     worktree_isolated: false,
                     enabled: true,
+                    skill_profile: None,
                 },
                 CrewBotConfig {
                     id: "label-bot".to_owned(),
@@ -1567,6 +1572,7 @@ mod tests {
                     effort: BotEffort::Low,
                     worktree_isolated: false,
                     enabled: true,
+                    skill_profile: None,
                 },
                 CrewBotConfig {
                     id: "custom-bot".to_owned(),
@@ -1579,6 +1585,7 @@ mod tests {
                     effort: BotEffort::Medium,
                     worktree_isolated: false,
                     enabled: true,
+                    skill_profile: None,
                 },
                 CrewBotConfig {
                     id: "stale-model-bot".to_owned(),
@@ -1591,6 +1598,7 @@ mod tests {
                     effort: BotEffort::Medium,
                     worktree_isolated: false,
                     enabled: true,
+                    skill_profile: None,
                 },
                 CrewBotConfig {
                     id: "moved-provider-bot".to_owned(),
@@ -1603,6 +1611,7 @@ mod tests {
                     effort: BotEffort::Medium,
                     worktree_isolated: false,
                     enabled: true,
+                    skill_profile: None,
                 },
             ],
             ..CrewGlobalSettings::default()
@@ -1667,6 +1676,7 @@ mod tests {
                     effort: BotEffort::Medium,
                     worktree_isolated: false,
                     enabled: true,
+                    skill_profile: None,
                 },
                 CrewBotConfig {
                     id: "ambig".to_owned(),
@@ -1679,6 +1689,7 @@ mod tests {
                     effort: BotEffort::Medium,
                     worktree_isolated: false,
                     enabled: true,
+                    skill_profile: None,
                 },
             ],
             max_parallel_bots: 4,
@@ -1748,6 +1759,7 @@ mod tests {
             effort: BotEffort::Medium,
             worktree_isolated: false,
             enabled: true,
+            skill_profile: None,
         };
         let ready_profile = |model: &str| ProjectCrewProfile {
             project_id: project.id.clone(),
@@ -2060,6 +2072,7 @@ mod tests {
                 effort: BotEffort::High,
                 worktree_isolated: false,
                 enabled: true,
+                skill_profile: None,
             }],
             ..CrewGlobalSettings::default()
         };
@@ -2095,6 +2108,7 @@ mod tests {
                 effort: BotEffort::High,
                 worktree_isolated: false,
                 enabled: true,
+                skill_profile: None,
             }],
             max_parallel_bots: 4,
             turn_budget: 20,

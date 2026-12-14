@@ -1655,6 +1655,7 @@ mod tests {
             effort: BotEffort::High,
             worktree_isolated: true,
             enabled: true,
+            skill_profile: None,
         };
 
         // 1. Default inheritance from parent Crew Bot (not Chief of Staff).

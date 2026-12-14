@@ -29,6 +29,7 @@ fn team(project: &str) -> ProjectCrewProfile {
         effort: BotEffort::Default,
         worktree_isolated: false,
         enabled: true,
+        skill_profile: None,
     };
     ProjectCrewProfile {
         project_id: project.into(),

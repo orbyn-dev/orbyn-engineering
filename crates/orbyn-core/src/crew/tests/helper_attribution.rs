@@ -199,6 +199,7 @@ fn bot_cfg(id: &str, name: &str, role: CrewBotRole, provider: &str) -> CrewBotCo
         effort: BotEffort::Default,
         worktree_isolated: false,
         enabled: true,
+        skill_profile: None,
     }
 }
 
@@ -563,6 +564,7 @@ async fn reused_worker_thread_across_attempts_never_leaks_earlier_helpers() {
                 model: None,
                 effort: None,
                 options: Default::default(),
+                skill_profile: None,
             },
             "crew",
         )
@@ -608,6 +610,7 @@ async fn reused_worker_thread_across_attempts_never_leaks_earlier_helpers() {
                 model: None,
                 effort: None,
                 options: Default::default(),
+                skill_profile: None,
             },
             "crew",
         )

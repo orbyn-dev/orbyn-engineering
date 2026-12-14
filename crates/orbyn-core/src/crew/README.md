@@ -10,8 +10,9 @@ by `store::crew` ([Crew Protocol](../../../../docs/crew/protocol/SPEC.md)).
 | Module | Owns |
 | --- | --- |
 | `futures` | Local Team setting experiments, skill selection, bounded replays and recorded decisions. State lives in `store::crew_futures`. See [Explore consequences](../../../../docs/architecture.md#workspace) |
-| `decisions` | Living Engineering Memory (Decision Continuity) and per-run skill read-proof telemetry: versioned project rules, scopes, revision-bound evidence, deterministic zero-LLM task resolution (`resolve_for_task`), and MCP `skill_load` read ledger (`store::crew_decisions`, migration 122). |
-| `channel_runner/planning` | Selects checks from the current task, active worker role and owned paths. Compares built-in settings models for relevant Team plans. |
+| `decisions` | Living Engineering Memory (Decision Continuity) and per-run skill read-proof telemetry: versioned project rules, scopes (including `sem_impact` symbol matching), revision-bound evidence linked from `crew/verify.rs` and `channel_runner/verification.rs`, deterministic zero-LLM task resolution (`resolve_for_task`), MCP `skill_load` (`verified_mcp`) and native `SKILL.md` (`verified_fs`) read ledger, and `satisfied_state` verdicts (`store::crew_decisions`, migration 122). |
+| `skills` | Deterministic 50-skill obligation manifest (`manifest.rs`) + language sub-guides, cached zero-LLM manifest stack auto-detection (`stack.rs`: `RepoStackProfile::detect`), dynamic diff/owned-path expansion, and tiered token-cost gating (`TaskComplexityTier`: `Simple`/`Standard`/`Complex`). |
+| `channel_runner/planning` | Selects checks from the current task, active worker role, repo stack profile, owned/diff paths, and `sem_impact` symbols using `crew/skills` and `crew/decisions`. Compares built-in settings models for relevant Team plans. |
 | `channel_runner/checkout` | Binds a read-only Team verification task to a recorded builder checkout and pre-builder base |
 | `channel_runner/verification` | Validates the independent Team review verdict, builder revisions and linked protocol evidence before closing a batch |
 | `router` | Router v0: filters, scores from seeded defaults, an explicit engine honoured and still checked, and the `RouteDecision`. Pure: no model, no process, no file |

@@ -979,6 +979,7 @@ impl Core {
             model: Some(model),
             effort: wanted.effort,
             options: Default::default(),
+            skill_profile: None,
         };
         // Issue #436: a brief that writes gets a worktree of its own, made before the worker's
         // thread so a change in the lead's checkout is not the worker's. A read-only brief keeps

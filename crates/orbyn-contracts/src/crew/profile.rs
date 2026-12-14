@@ -118,6 +118,9 @@ pub struct CrewBotConfig {
     pub worktree_isolated: bool,
     #[serde(default = "default_true")]
     pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub skill_profile: Option<String>,
 }
 }
 

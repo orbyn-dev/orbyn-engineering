@@ -6,19 +6,22 @@
 //! permissions.
 
 use std::collections::{BTreeMap, HashSet};
+use std::io::Read;
+use std::path::Path;
 
 use orbyn_contracts::{
     AttachDecisionEvidenceRequest, CrewDecision, CrewDecisionConflict, CrewDecisionMatch,
     CrewDecisionProject, CrewDecisionScopeInput, CrewDecisionVersion, CrewRunSkillLedgerEntry,
-    DecisionEvidenceResult, DecisionLifecycleState, DecisionScopeKind, RecordDecisionRequest,
-    SkillReadState, SkillSatisfiedState, SupersedeDecisionRequest,
+    DecisionEvidenceCheckKind, DecisionEvidenceResult, DecisionLifecycleState, DecisionScopeKind,
+    RecordDecisionRequest, SkillReadState, SkillSatisfiedState, SupersedeDecisionRequest,
 };
 use serde_json::json;
 
 use crate::app::Core;
 use crate::crew::guard::find_secret;
 use crate::error::{CoreError, Result};
-use crate::util::{new_id, now};
+use crate::tools::local_skills::MAX_SKILL_BYTES;
+use crate::util::{new_id, now, sha256_hex};
 
 #[cfg(test)]
 mod tests;
@@ -35,6 +38,7 @@ pub struct DecisionResolutionInput<'a> {
     pub project_id: &'a str,
     pub task_text: &'a str,
     pub owned_paths: &'a [String],
+    pub impacted_symbols: &'a [String],
     pub current_revision: Option<&'a str>,
 }
 
@@ -274,6 +278,7 @@ impl Core {
             &decisions,
             input.task_text,
             input.owned_paths,
+            input.impacted_symbols,
             input.current_revision,
             seen_version_ids,
         ))
@@ -307,6 +312,150 @@ impl Core {
         };
         self.store.record_skill_read(&entry)
     }
+
+    /// Records a verified filesystem read (`verified_fs`) when an engine reads a native
+    /// `SKILL.md` under `.claude/skills/<name>/SKILL.md`, `.agents/skills/<name>/SKILL.md`,
+    /// or `skills-local/<name>/SKILL.md`. Returns `Ok(true)` if a skill read was recorded.
+    pub fn note_native_skill_read(
+        &self,
+        run_id: &str,
+        project_id: &str,
+        path: &Path,
+    ) -> Result<bool> {
+        let Some(skill_name) = extract_native_skill_name(path) else {
+            return Ok(false);
+        };
+        let Ok(file) = std::fs::File::open(path) else {
+            return Ok(false);
+        };
+        let mut bytes = Vec::new();
+        if file
+            .take((MAX_SKILL_BYTES + 1) as u64)
+            .read_to_end(&mut bytes)
+            .is_err()
+            || bytes.len() > MAX_SKILL_BYTES
+        {
+            return Ok(false);
+        }
+        let skill_revision = sha256_hex(&bytes);
+        let entry = CrewRunSkillLedgerEntry {
+            id: new_id(),
+            run_id: run_id.to_owned(),
+            project_id: project_id.to_owned(),
+            skill_name,
+            skill_revision,
+            selection_reason: "native_skill_read".into(),
+            delivery_route: "native_fs".into(),
+            observed_read_state: SkillReadState::VerifiedFs,
+            obligations: Vec::new(),
+            satisfied_state: SkillSatisfiedState::Unknown,
+            recorded_at: now(),
+        };
+        self.store.record_skill_read(&entry)?;
+        Ok(true)
+    }
+
+    /// Transitions `satisfied_state` (`Unknown -> Verified | Failed | Waived`) for a skill
+    /// in `crew_run_skill_ledger` after verification gates complete.
+    pub fn record_skill_obligation_verdict(
+        &self,
+        run_id: &str,
+        project_id: &str,
+        skill_name: &str,
+        satisfied_state: SkillSatisfiedState,
+    ) -> Result<()> {
+        let trimmed = skill_name.trim();
+        if trimmed.is_empty() {
+            return Err(CoreError::Invalid("skill_name cannot be empty.".into()));
+        }
+        self.store
+            .update_skill_obligation_verdict(run_id, project_id, trimmed, satisfied_state)
+    }
+
+    /// Records code-decided verification evidence for active decision versions on the exact
+    /// tested commit SHA. Passing evidence transitions `Challenged | Contradicted -> Revalidated`
+    /// and `Recorded -> Applicable`; failing evidence transitions to `Contradicted`.
+    pub fn record_verification_decision_evidence(
+        &self,
+        project_id: &str,
+        decision_version_ids: &[String],
+        check_id: &str,
+        commit: &str,
+        passed: bool,
+        evidence_uri: Option<&str>,
+    ) -> Result<usize> {
+        if decision_version_ids.is_empty() {
+            return Ok(0);
+        }
+        self.decision_access(project_id)?;
+        let safe_check_id = validate_safe_text(check_id, 128, false, "checkId")?;
+        let safe_commit = validate_safe_text(commit, 128, false, "testedRevision")?;
+        let safe_uri = match evidence_uri {
+            Some(uri) => Some(validate_safe_text(uri, 256, false, "evidenceUri")?),
+            None => None,
+        };
+        let config_digest = sha256_hex(format!("{safe_check_id}:{safe_commit}").as_bytes());
+        let result = if passed {
+            DecisionEvidenceResult::Pass
+        } else {
+            DecisionEvidenceResult::Fail
+        };
+
+        let mut recorded = 0usize;
+        let mut seen = HashSet::new();
+        for version_id in decision_version_ids {
+            if !seen.insert(version_id.as_str()) {
+                continue;
+            }
+            let Some(decision_id) = self.store.decision_id_for_version(project_id, version_id)?
+            else {
+                continue;
+            };
+            let req = AttachDecisionEvidenceRequest {
+                version_id: Some(version_id.clone()),
+                check_id: safe_check_id.clone(),
+                check_kind: DecisionEvidenceCheckKind::ProjectTest,
+                tested_revision: safe_commit.clone(),
+                config_digest: config_digest.clone(),
+                result,
+                evidence_uri: safe_uri.clone(),
+            };
+            self.store
+                .attach_decision_evidence(project_id, &decision_id, &req)?;
+            recorded += 1;
+        }
+        Ok(recorded)
+    }
+}
+
+/// Extracts `<name>` if `path` points to `.claude/skills/<name>/SKILL.md`,
+/// `.agents/skills/<name>/SKILL.md`, or `skills-local/<name>/SKILL.md`.
+pub(crate) fn extract_native_skill_name(path: &Path) -> Option<String> {
+    let raw = path.to_string_lossy().replace('\\', "/");
+    let parts: Vec<&str> = raw.split('/').filter(|s| !s.is_empty()).collect();
+    if parts.len() < 3 || !parts.last().is_some_and(|f| *f == "SKILL.md") {
+        return None;
+    }
+    let name = parts[parts.len() - 2];
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.contains([':', '/'])
+        || name.chars().any(char::is_control)
+    {
+        return None;
+    }
+    let parent = parts[parts.len() - 3];
+    if parent == "skills-local" {
+        return Some(name.to_owned());
+    }
+    if parent == "skills" && parts.len() >= 4 {
+        let grand = parts[parts.len() - 4];
+        if grand == ".claude" || grand == ".agents" {
+            return Some(name.to_owned());
+        }
+    }
+    None
 }
 
 fn words(text: &str) -> impl Iterator<Item = &str> {
@@ -511,6 +660,7 @@ pub fn resolve_for_task(
     decisions: &[CrewDecision],
     task_text: &str,
     owned_paths: &[String],
+    impacted_symbols: &[String],
     current_revision: Option<&str>,
     seen_version_ids: &mut HashSet<String>,
 ) -> DecisionResolution {
@@ -521,6 +671,11 @@ pub fn resolve_for_task(
     let capped_text: String = task_text.chars().take(4096).collect();
     let lower_text = capped_text.to_ascii_lowercase();
     let normalized_paths: Vec<String> = owned_paths.iter().map(|p| normalize_path(p)).collect();
+    let normalized_symbols: Vec<String> = impacted_symbols
+        .iter()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
     let path_tokens: HashSet<String> = normalized_paths
         .iter()
         .flat_map(|p| words(p).map(str::to_owned))
@@ -528,8 +683,9 @@ pub fn resolve_for_task(
 
     let mut positive_tokens = HashSet::new();
     let mut excluded_tokens = HashSet::new();
-    let mut has_actionable =
-        !normalized_paths.is_empty() || lower_text.starts_with("run as a crew goal\n");
+    let mut has_actionable = !normalized_paths.is_empty()
+        || !normalized_symbols.is_empty()
+        || lower_text.starts_with("run as a crew goal\n");
 
     for clause in lower_text.split(['.', '!', '?', '\n', ';']) {
         let terms: Vec<&str> = words(clause).collect();
@@ -576,6 +732,7 @@ pub fn resolve_for_task(
                 version,
                 &lower_text,
                 &normalized_paths,
+                &normalized_symbols,
                 &positive_tokens,
                 &excluded_tokens,
                 &path_tokens,
@@ -642,11 +799,30 @@ pub fn resolve_for_task(
     DecisionResolution { matches, conflicts }
 }
 
+fn symbol_matches(scope_needle: &str, impacted: &str) -> bool {
+    if impacted == scope_needle {
+        return true;
+    }
+    if let Some(suffix) = impacted.rsplit_once("::").map(|(_, tail)| tail)
+        && suffix == scope_needle
+    {
+        return true;
+    }
+    if let Some(suffix) = impacted.rsplit_once('.').map(|(_, tail)| tail)
+        && suffix == scope_needle
+    {
+        return true;
+    }
+    false
+}
+
+#[allow(clippy::too_many_arguments)]
 fn match_decision_scopes(
     decision: &CrewDecision,
     version: &CrewDecisionVersion,
     lower_text: &str,
     normalized_paths: &[String],
+    normalized_symbols: &[String],
     positive_tokens: &HashSet<String>,
     excluded_tokens: &HashSet<String>,
     path_tokens: &HashSet<String>,
@@ -674,8 +850,19 @@ fn match_decision_scopes(
         }
     }
 
-    // 3. Semantic symbol / design frame / dependency scope match
+    // 3. Semantic symbol (preferring `sem_impact` impacted symbols, with token fallback),
+    //    design frame, and dependency scope match.
     for scope in &version.scopes {
+        if scope.scope_kind == DecisionScopeKind::SemSymbol {
+            let needle = scope.scope_value.trim().to_ascii_lowercase();
+            if !needle.is_empty()
+                && normalized_symbols
+                    .iter()
+                    .any(|sym| symbol_matches(&needle, sym))
+            {
+                return Some(format!("sem_symbol:{needle}"));
+            }
+        }
         if matches!(
             scope.scope_kind,
             DecisionScopeKind::SemSymbol

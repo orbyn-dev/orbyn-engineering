@@ -1,19 +1,74 @@
 //! Per-turn advice for a ready Team lead or its active worker. Only fixed checks
 //! and bounded model observations enter engine context. Nothing here approves work.
 use std::collections::{BTreeSet, HashSet};
+use std::path::Path;
 
-use orbyn_contracts::{CrewBotRole, FuturesFixture, FuturesOperation, Thread};
+use orbyn_contracts::{ChangeStatus, CrewBotRole, FuturesFixture, FuturesOperation, Thread};
 
 use crate::app::Core;
 use crate::crew::decisions::{DecisionResolutionInput, format_decision_context};
 use crate::crew::futures::{changed_obligations, obligations, paradox, scenarios};
+use crate::crew::skills::{RepoStackProfile, SkillSelectionInput, select_skill_obligations};
 
 impl Core {
+    /// Async turn-context builder that enriches deterministic decision resolution with
+    /// `sem_impact` affected symbols when `sem` is available on the checkout (0 LLM calls,
+    /// graceful fallback when `sem` is unavailable).
+    pub(crate) async fn crew_turn_context_with_sem(
+        &self,
+        thread: &Thread,
+        prompt: &str,
+        selected: &[String],
+    ) -> Option<String> {
+        let impacted_symbols = if self.crew_enabled()
+            && !prompt.trim_start().starts_with("<crew-")
+            && self
+                .store
+                .project(&thread.project_id)
+                .is_ok_and(|p| p.trusted)
+        {
+            match self
+                .sem_impact(
+                    &thread.project_id,
+                    Some(&thread.id),
+                    None,
+                    None,
+                    None,
+                    false,
+                )
+                .await
+            {
+                Ok(resp) if resp.available => resp
+                    .affected_entities
+                    .into_iter()
+                    .map(|e| e.name)
+                    .filter(|n| !n.trim().is_empty())
+                    .take(64)
+                    .collect::<Vec<_>>(),
+                _ => Vec::new(),
+            }
+        } else {
+            Vec::new()
+        };
+        self.crew_turn_context_inner(thread, prompt, selected, &impacted_symbols)
+    }
+
+    #[cfg(test)]
     pub(crate) fn crew_turn_context(
         &self,
         thread: &Thread,
         prompt: &str,
         selected: &[String],
+    ) -> Option<String> {
+        self.crew_turn_context_inner(thread, prompt, selected, &[])
+    }
+
+    fn crew_turn_context_inner(
+        &self,
+        thread: &Thread,
+        prompt: &str,
+        selected: &[String],
+        impacted_symbols: &[String],
     ) -> Option<String> {
         let mut context = self.chief_of_staff_context(thread);
         if !self.crew_enabled() || prompt.trim_start().starts_with("<crew-") {
@@ -41,11 +96,34 @@ impl Core {
             .project(&thread.project_id)
             .is_ok_and(|p| p.trusted)
         {
+            let diff_paths: Vec<String> = self
+                .store
+                .latest_run(&thread.id)
+                .ok()
+                .flatten()
+                .and_then(|run| self.store.changed_files(&run.id).ok())
+                .map(|files| {
+                    files
+                        .into_iter()
+                        .filter(|f| f.status != ChangeStatus::Unchanged)
+                        .map(|f| f.path)
+                        .take(32)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut combined_paths = paths.clone();
+            for p in &diff_paths {
+                if !combined_paths.contains(p) {
+                    combined_paths.push(p.clone());
+                }
+            }
+
             let mut seen_versions = HashSet::new();
             let input = DecisionResolutionInput {
                 project_id: &thread.project_id,
                 task_text: task,
-                owned_paths: &paths,
+                owned_paths: &combined_paths,
+                impacted_symbols,
                 current_revision: None,
             };
             match self.resolve_decisions_for_task(&input, &mut seen_versions) {
@@ -63,7 +141,10 @@ impl Core {
                     );
                 }
             }
-            if let Some(advice) = advice(task, role, &paths, selected) {
+            let stack = RepoStackProfile::detect_cached(Path::new(&thread.cwd));
+            if let Some(advice) =
+                advice_with_stack(task, role, &paths, &diff_paths, Some(&stack), selected)
+            {
                 let text = context.get_or_insert_with(String::new);
                 text.push('\n');
                 text.push_str(&advice);
@@ -201,10 +282,22 @@ fn replay(fixture: FuturesFixture, offline: bool, checks: &mut Checks) -> String
     text
 }
 
+#[cfg(test)]
 fn advice(
     task: &str,
     role: Option<CrewBotRole>,
     paths: &[String],
+    selected: &[String],
+) -> Option<String> {
+    advice_with_stack(task, role, paths, &[], None, selected)
+}
+
+fn advice_with_stack(
+    task: &str,
+    role: Option<CrewBotRole>,
+    paths: &[String],
+    diff_paths: &[String],
+    stack: Option<&RepoStackProfile>,
     selected: &[String],
 ) -> Option<String> {
     let task = if role.is_some() {
@@ -221,62 +314,28 @@ fn advice(
         .take(4096)
         .collect::<String>()
         .to_ascii_lowercase();
-    let mut checks: Checks = changed_obligations(paths).into_iter().collect();
+    let mut combined_paths: Vec<String> = paths.to_vec();
+    for p in diff_paths {
+        if !combined_paths.contains(p) {
+            combined_paths.push(p.clone());
+        }
+    }
+    let mut checks: Checks = changed_obligations(&combined_paths).into_iter().collect();
     let mut result = String::new();
-    if let Some(model) = fixture(&text, paths) {
+    if let Some(model) = fixture(&text, &combined_paths) {
         result = replay(model, words(&text).any(|w| w == "offline"), &mut checks);
     }
-    if let Some((skill, check)) = match role {
-        Some(CrewBotRole::Builder) => Some((
-            "language-best-practices",
-            "Check changed contracts and callers",
-        )),
-        Some(CrewBotRole::Reviewer) => Some((
-            "how",
-            "Trace the integrated diff for conflicting assumptions",
-        )),
-        Some(CrewBotRole::Tester) => Some(("tdd", "Verify acceptance on the integrated revision")),
-        Some(CrewBotRole::Architect) => Some((
-            "architect",
-            "Compare alternatives on the same future change",
-        )),
-        Some(CrewBotRole::Designer) => {
-            Some(("orbyn-ui-design", "Verify states against the design source"))
-        }
-        Some(CrewBotRole::Researcher) => {
-            Some(("orbyn-research", "Separate evidence from assumptions"))
-        }
-        _ => None,
-    } {
-        checks.insert((skill, check));
-    }
-    for clause in text.split(['.', '!', '?', '\n', ';']) {
-        let terms: Vec<_> = words(clause).collect();
-        if negated(&terms)
-            || (role.is_none() && !text.starts_with("run as a crew goal\n") && !substantive(&terms))
-        {
-            continue;
-        }
-        for term in terms {
-            match term {
-                "api" | "backend" | "database" => {
-                    checks.insert((
-                        "orbyn-backend-design",
-                        "Check API contracts at both boundaries",
-                    ));
-                }
-                "ui" | "frontend" => {
-                    checks.insert((
-                        "orbyn-ui-design",
-                        "Check visible states and keyboard access",
-                    ));
-                }
-                "migration" | "migrations" => {
-                    checks.insert(("orbyn-data-migration", "Verify upgrade and rollback"));
-                }
-                _ => {}
-            }
-        }
+    // Use the 50-skill obligation manifest + RepoStackProfile + TaskComplexityTier token budget.
+    let skill_plan = select_skill_obligations(&SkillSelectionInput {
+        task_text: task,
+        role,
+        owned_paths: paths,
+        diff_paths,
+        stack,
+        explicit_skills: &[],
+    });
+    for item in &skill_plan.skills {
+        checks.insert((item.skill_name, item.obligation));
     }
     if !checks.is_empty() {
         result.push_str("Use relevant available skills within the assignment. Verify these checks even if a skill is unavailable.\n");

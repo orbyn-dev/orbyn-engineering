@@ -587,6 +587,7 @@ mod coordinator_mode_tests {
                 effort: BotEffort::High,
                 worktree_isolated: true,
                 enabled: true,
+                skill_profile: None,
             }],
             updated_at: None,
         };

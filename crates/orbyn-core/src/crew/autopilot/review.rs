@@ -2105,6 +2105,7 @@ mod tests {
                     effort: BotEffort::High,
                     worktree_isolated: false,
                     enabled: true,
+                    skill_profile: None,
                 },
                 CrewBotConfig {
                     id: "build".into(),
@@ -2117,6 +2118,7 @@ mod tests {
                     effort: BotEffort::Medium,
                     worktree_isolated: true,
                     enabled: true,
+                    skill_profile: None,
                 },
                 CrewBotConfig {
                     id: "review".into(),
@@ -2129,6 +2131,7 @@ mod tests {
                     effort: BotEffort::High,
                     worktree_isolated: false,
                     enabled: true,
+                    skill_profile: None,
                 },
             ],
             updated_at: None,
@@ -2424,6 +2427,7 @@ mod tests {
                 effort: BotEffort::Medium,
                 worktree_isolated: true,
                 enabled: true,
+                skill_profile: None,
             }],
             updated_at: None,
         };
@@ -2684,6 +2688,7 @@ mod tests {
                     effort: BotEffort::High,
                     worktree_isolated: true,
                     enabled: true,
+                    skill_profile: None,
                 },
                 CrewBotConfig {
                     id: "review".into(),
@@ -2696,6 +2701,7 @@ mod tests {
                     effort: BotEffort::High,
                     worktree_isolated: false,
                     enabled: true,
+                    skill_profile: None,
                 },
                 CrewBotConfig {
                     id: "research".into(),
@@ -2708,6 +2714,7 @@ mod tests {
                     effort: BotEffort::Medium,
                     worktree_isolated: false,
                     enabled: true,
+                    skill_profile: None,
                 },
             ],
             updated_at: None,
@@ -2964,6 +2971,7 @@ mod tests {
             effort: BotEffort::High,
             worktree_isolated: true,
             enabled: true,
+            skill_profile: None,
         };
         let reviewer = CrewBotConfig {
             id: "review".into(),
@@ -2976,6 +2984,7 @@ mod tests {
             effort: BotEffort::High,
             worktree_isolated: false,
             enabled: true,
+            skill_profile: None,
         };
         let mut profile = ProjectCrewProfile {
             project_id: project.id.clone(),
@@ -3217,6 +3226,7 @@ mod tests {
                 effort: BotEffort::High,
                 worktree_isolated: true,
                 enabled: true,
+                skill_profile: None,
             }],
             updated_at: None,
         };

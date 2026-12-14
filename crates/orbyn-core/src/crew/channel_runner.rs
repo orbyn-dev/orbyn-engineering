@@ -1531,6 +1531,7 @@ impl Core {
                     // engine/model default instead of inheriting the lead thread's effort.
                     effort: Some(wanted.effort.clone().unwrap_or_default()),
                     options: Default::default(),
+                    skill_profile: bot_cfg.skill_profile.clone(),
                 };
                 let before_start = |child: &Thread| -> CoreResult<()> {
                     if child
@@ -3619,6 +3620,7 @@ mod tests {
             effort,
             worktree_isolated: false,
             enabled: true,
+            skill_profile: None,
         }
     }
 
@@ -4015,6 +4017,7 @@ mod tests {
             effort: BotEffort::Medium,
             worktree_isolated: false,
             enabled: true,
+            skill_profile: None,
         };
         let researcher = CrewBotConfig {
             id: "research".into(),
@@ -4027,6 +4030,7 @@ mod tests {
             effort: BotEffort::Medium,
             worktree_isolated: false,
             enabled: true,
+            skill_profile: None,
         };
         let builder = CrewBotConfig {
             id: "build".into(),
@@ -4039,6 +4043,7 @@ mod tests {
             effort: BotEffort::Medium,
             worktree_isolated: true,
             enabled: true,
+            skill_profile: None,
         };
         let mut disabled = test_bot(BotEffort::Low);
         disabled.id = "hidden".into();
@@ -4193,6 +4198,7 @@ mod tests {
             effort: BotEffort::Medium,
             worktree_isolated: false,
             enabled: true,
+            skill_profile: None,
         };
 
         let researcher = build_worker_prompt(
@@ -6133,6 +6139,7 @@ mod tests {
             effort: BotEffort::High,
             worktree_isolated: false,
             enabled: true,
+            skill_profile: None,
         };
         let mut profile = test_profile(&project.id, test_bot(BotEffort::Medium));
         profile.roster.insert(0, chief_bot);
@@ -6413,6 +6420,7 @@ mod tests {
             effort: BotEffort::Medium,
             worktree_isolated: false,
             enabled: true,
+            skill_profile: None,
         };
         let mut profile = test_profile(&project.id, builder.clone());
         profile.roster.push(reviewer.clone());
@@ -7307,6 +7315,7 @@ mod tests {
             effort: BotEffort::Medium,
             worktree_isolated: false,
             enabled: true,
+            skill_profile: None,
         };
         let mut profile = test_profile(&project.id, builder_bot.clone());
         profile.roster.push(research_bot);
@@ -7653,6 +7662,7 @@ mod tests {
             effort: BotEffort::Medium,
             worktree_isolated: false,
             enabled: true,
+            skill_profile: None,
         };
         let mut stale_ready = test_profile(&project.id, builder.clone());
         stale_ready.roster.push(reviewer);
@@ -7784,6 +7794,7 @@ mod tests {
             effort: BotEffort::Medium,
             worktree_isolated: false,
             enabled: true,
+            skill_profile: None,
         };
         let mut profile = test_profile(&project.id, builder.clone());
         profile.roster.push(reviewer.clone());

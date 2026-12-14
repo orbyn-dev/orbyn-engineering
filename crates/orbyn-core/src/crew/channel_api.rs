@@ -1078,6 +1078,7 @@ mod tests {
                 effort: BotEffort::Default,
                 worktree_isolated: false,
                 enabled: true,
+                skill_profile: None,
             });
             core.crew_save_global_settings(&global).unwrap();
 

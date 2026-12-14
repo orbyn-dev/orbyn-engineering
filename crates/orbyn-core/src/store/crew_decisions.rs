@@ -861,4 +861,72 @@ impl Store {
         }
         Ok(out)
     }
+
+    pub(crate) fn update_skill_obligation_verdict(
+        &self,
+        run_id: &str,
+        project_id: &str,
+        skill_name: &str,
+        satisfied_state: SkillSatisfiedState,
+    ) -> Result<()> {
+        if run_id.trim().is_empty() || project_id.trim().is_empty() || skill_name.trim().is_empty()
+        {
+            return Ok(());
+        }
+        self.commit(|tx, _| {
+            let project_exists: bool = tx
+                .query_row(
+                    "SELECT 1 FROM projects WHERE id = ?1",
+                    [project_id],
+                    |_| Ok(true),
+                )
+                .optional()?
+                .unwrap_or(false);
+            if !project_exists {
+                return Ok(());
+            }
+            let updated = tx.execute(
+                "UPDATE crew_run_skill_ledger
+                 SET satisfied_state = ?1
+                 WHERE run_id = ?2 AND project_id = ?3 AND skill_name = ?4",
+                params![satisfied_state.as_str(), run_id, project_id, skill_name],
+            )?;
+            if updated == 0 {
+                tx.execute(
+                    "INSERT INTO crew_run_skill_ledger(
+                        id, run_id, project_id, skill_name, skill_revision, selection_reason,
+                        delivery_route, observed_read_state, obligations_json, satisfied_state, recorded_at
+                     ) VALUES (?1, ?2, ?3, ?4, '', 'verification_verdict', 'verification', 'unobserved', '[]', ?5, ?6)",
+                    params![
+                        new_id(),
+                        run_id,
+                        project_id,
+                        skill_name,
+                        satisfied_state.as_str(),
+                        now(),
+                    ],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    pub(crate) fn decision_id_for_version(
+        &self,
+        project_id: &str,
+        version_id: &str,
+    ) -> Result<Option<String>> {
+        let conn = self.reader();
+        let id = conn
+            .query_row(
+                "SELECT v.decision_id
+                 FROM crew_decision_versions v
+                 JOIN crew_decisions d ON d.id = v.decision_id
+                 WHERE v.project_id = ?1 AND v.id = ?2 AND d.deleted_at IS NULL",
+                params![project_id, version_id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?;
+        Ok(id)
+    }
 }

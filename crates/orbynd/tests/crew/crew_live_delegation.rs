@@ -779,6 +779,7 @@ async fn crew_delegate_mcp_tool_dispatches_real_worker_and_enforces_depth_one() 
             effort: BotEffort::Medium,
             worktree_isolated: false,
             enabled: true,
+            skill_profile: None,
         }],
         max_parallel_bots: 4,
         turn_budget: 20,
@@ -1491,6 +1492,7 @@ async fn legacy_saved_profile_with_unrecognized_display_label_becomes_stale_and_
         effort: BotEffort::Medium,
         worktree_isolated: false,
         enabled: true,
+        skill_profile: None,
     };
     let legacy_profile = ProjectCrewProfile {
         project_id: project.clone(),
@@ -1934,6 +1936,7 @@ async fn ready_team_thread_hides_legacy_crew_route_and_directs_crew_delegate() {
                 effort: BotEffort::Medium,
                 worktree_isolated: false,
                 enabled: true,
+                skill_profile: None,
             },
             CrewBotConfig {
                 id: "research".into(),
@@ -1946,6 +1949,7 @@ async fn ready_team_thread_hides_legacy_crew_route_and_directs_crew_delegate() {
                 effort: BotEffort::Medium,
                 worktree_isolated: false,
                 enabled: true,
+                skill_profile: None,
             },
             CrewBotConfig {
                 id: "build".into(),
@@ -1958,6 +1962,7 @@ async fn ready_team_thread_hides_legacy_crew_route_and_directs_crew_delegate() {
                 effort: BotEffort::Medium,
                 worktree_isolated: false,
                 enabled: true,
+                skill_profile: None,
             },
         ],
         max_parallel_bots: 4,
