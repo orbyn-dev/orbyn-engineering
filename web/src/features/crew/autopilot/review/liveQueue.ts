@@ -1,10 +1,10 @@
 import type { AutopilotReviewItem } from "../../../../generated/AutopilotReviewItem";
+import { plural } from "../../../../lib/format";
 import type { QueueData, QueueEntry } from "./model";
 
 const asObject = (value: unknown): Record<string, unknown> => (value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
 const asList = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 const count = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0);
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 export const formatWhen = (unix: number) =>
   new Date(unix * 1000).toLocaleString("en-US", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });

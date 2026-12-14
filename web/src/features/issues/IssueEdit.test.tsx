@@ -6,10 +6,10 @@ import { ApiFailure } from "../../api/client";
 import type { Project, Thread } from "../../api/types";
 import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
-import { IssuesPage } from "./IssuesPage";
+import { IssuesPage } from "./list/IssuesPage";
 import { setIssuesApi } from "./api";
 import type { IssueCandidates } from "./contract";
-import { resetIssueLinks } from "./links";
+import { resetIssueLinks } from "./model/links";
 
 const project = { id: "p1", name: "orbyn-engineering", path: "/work/orbyn" } as Project;
 const thread = { id: "thread-1", project_id: "p1", title: "Fix login redirect", engine: "claude", cwd: "/", worktree: null } as Thread;

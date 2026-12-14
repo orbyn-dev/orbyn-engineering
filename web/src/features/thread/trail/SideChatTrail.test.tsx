@@ -11,7 +11,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { emptyLog } from "../../../product/timeline/projection";
 import type { ToolItem } from "../../../product/timeline/types";
 import { installMockFetch } from "../../../test-support";
-import { SideChatPanel } from "../SideChatPanel";
+import { SideChatPanel } from "../view/SideChatPanel";
 
 vi.mock("../composer/Composer", () => ({
   Composer: ({ thread }: { thread: { id: string } }) => <div data-testid="composer">{`Composer for ${thread.id}`}</div>,

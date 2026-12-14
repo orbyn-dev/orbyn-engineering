@@ -5,9 +5,9 @@ import type { TimelineEntry } from "../../../product/timeline/timeline";
 import type { RunSpan, ToolHeartbeat, ToolItem } from "../../../product/timeline/types";
 import { OpenStateScope } from "../../../ui/openState";
 import { Markdown } from "../../content";
-import { TimelineRow } from "../items";
-import { ThreadScope } from "../MessageActions";
-import { TimelineRuns, TimelineThread } from "../timelineThread";
+import { TimelineRow } from "../timeline/items";
+import { ThreadScope } from "../messages/MessageActions";
+import { TimelineRuns, TimelineThread } from "../timeline/timelineThread";
 import type { BotToolCallItem, DelegatedBotSummaryExt } from "./botSessionTypes";
 
 export interface BotSessionTranscriptProps {

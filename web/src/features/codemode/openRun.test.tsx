@@ -6,7 +6,7 @@ import type { ToolItem } from "../../product/timeline/types";
 import { codeRun } from "../../../mock/codemode";
 import { installMockFetch } from "../../test-support";
 import { useWorkspace } from "../../product/state/workspace";
-import { ApprovalCard } from "../thread/ApprovalCard";
+import { ApprovalCard } from "../thread/prompts/ApprovalCard";
 import { isRunId, runAnchorId, runIdOf } from "./model";
 import { resetCodeRuns } from "./useCodeRun";
 

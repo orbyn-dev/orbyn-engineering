@@ -4,20 +4,20 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useUi } from "../../product/state/ui";
 import { Transcript } from "./Transcript";
-import { Minimap } from "./Minimap";
-import { ThreadFind } from "./ThreadFind";
+import { Minimap } from "./view/Minimap";
+import { ThreadFind } from "./view/ThreadFind";
 import type { Approval } from "../../api/types";
 import { forgetOpenState } from "../../ui/openState";
 import { useWorkspace } from "../../product/state/workspace";
-import { LedgerPin } from "./LedgerPin";
-import { findMatches } from "./threadSearch";
-import { rangesIn } from "./ThreadFind";
+import { LedgerPin } from "./session/LedgerPin";
+import { findMatches } from "./view/threadSearch";
+import { rangesIn } from "./view/ThreadFind";
 import { emptyLog } from "../../product/timeline/projection";
 import type { ApprovalItem, MessageItem, ThreadItem, ToolItem } from "../../product/timeline/types";
 import { useThreadLogs } from "../../product/state/threadLogs";
 import { arrangeTimeline } from "../../product/timeline/timeline";
-import { transcriptFor } from "./transcriptRegistry";
-import { estimateRow, sizesFor } from "./windowing";
+import { transcriptFor } from "./timeline/transcriptRegistry";
+import { estimateRow, sizesFor } from "./timeline/windowing";
 
 /**
  * jsdom has no layout, so this gives the transcript a small one: every `.item` is HEIGHT tall
