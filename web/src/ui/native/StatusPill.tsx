@@ -19,7 +19,7 @@ export function StatusPill({ tone, label, className }: StatusPillProps): JSX.Ele
   return (
     <span className={classes} data-tone={tone}>
       {tone === "done" ? (
-        <Check size={11} className="native-status-pill-icon" aria-hidden="true" />
+        <Check size={11} strokeWidth={1.75} className="native-status-pill-icon" aria-hidden="true" />
       ) : DOT_TONES.has(tone) ? (
         <span className="native-status-pill-dot" aria-hidden="true" />
       ) : null}

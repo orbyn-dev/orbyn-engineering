@@ -83,12 +83,22 @@ export interface FocusReturn {
   beforeTrigger(): void;
   /** The saved element itself, when it can take focus. */
   toTrigger(): boolean;
-  /** Pointer press outside: leave focus where the click landed unless that target takes none. */
-  afterOutsideClick(target: EventTarget | null): void;
+  /** Pointer press outside: leave focus where the click landed unless that target takes none. Returns a cancel handle. */
+  afterOutsideClick(target: EventTarget | null): () => void;
 }
+
+let pendingOutsideTimer: ReturnType<typeof setTimeout> | undefined;
+
+const cancelPendingOutside = () => {
+  if (pendingOutsideTimer !== undefined) {
+    clearTimeout(pendingOutsideTimer);
+    pendingOutsideTimer = undefined;
+  }
+};
 
 /** Remembers the element focus returns to. Call it as the menu opens, before it takes focus. */
 export function captureFocusReturn(trigger?: HTMLElement | null): FocusReturn {
+  cancelPendingOutside();
   const origin = (() => {
     if (trigger) return trigger;
     // The pointer or key that opened the menu is the best witness of where it was opened from.
@@ -105,6 +115,7 @@ export function captureFocusReturn(trigger?: HTMLElement | null): FocusReturn {
   const list = row?.parentElement?.closest<HTMLElement>(LIST) ?? null;
 
   const restore = () => {
+    cancelPendingOutside();
     if (tryFocus(origin)) return;
     for (const neighbour of neighbours) if (tryFocus(neighbour as HTMLElement | null)) return;
     if (focusContainer(list)) return;
@@ -112,54 +123,75 @@ export function captureFocusReturn(trigger?: HTMLElement | null): FocusReturn {
   };
 
   const afterTrigger = () => {
+    cancelPendingOutside();
     if (!usable(origin)) return restore();
-    const next = [...document.querySelectorAll<HTMLElement>(FOCUSABLE)].find(
-      (element) =>
+    const nodes = document.querySelectorAll<HTMLElement>(FOCUSABLE);
+    for (let i = 0; i < nodes.length; i += 1) {
+      const element = nodes[i];
+      if (
+        element &&
         element.tabIndex >= 0 &&
-        usable(element) &&
+        (origin.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 &&
         !origin.contains(element) &&
-        origin.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING,
-    );
-    if (next) next.focus();
-    else restore();
+        usable(element)
+      ) {
+        element.focus();
+        return;
+      }
+    }
+    restore();
   };
 
   const beforeTrigger = () => {
+    cancelPendingOutside();
     if (!usable(origin)) return restore();
-    const all = [...document.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
-      (element) =>
+    const nodes = document.querySelectorAll<HTMLElement>(FOCUSABLE);
+    for (let i = nodes.length - 1; i >= 0; i -= 1) {
+      const element = nodes[i];
+      if (
+        element &&
         element.tabIndex >= 0 &&
-        usable(element) &&
+        (origin.compareDocumentPosition(element) & (Node.DOCUMENT_POSITION_PRECEDING | Node.DOCUMENT_POSITION_CONTAINS)) !== 0 &&
         !origin.contains(element) &&
-        origin.compareDocumentPosition(element) & (Node.DOCUMENT_POSITION_PRECEDING | Node.DOCUMENT_POSITION_CONTAINS),
-    );
-    const previous = all.at(-1);
-    if (previous) previous.focus();
-    else restore();
+        usable(element)
+      ) {
+        element.focus();
+        return;
+      }
+    }
+    restore();
   };
 
   const toTrigger = () => tryFocus(origin);
 
   const afterOutsideClick = (target: EventTarget | null) => {
+    cancelPendingOutside();
     const element = target instanceof Element ? target : null;
     // The browser focuses a focusable target after mousedown; leave it to.
-    if (element?.closest(FOCUSABLE)) return;
+    if (element?.closest(FOCUSABLE)) return () => {};
     // The browser drops focus after the mousedown handlers; look once it has.
-    setTimeout(() => {
+    const timer = setTimeout(() => {
+      if (pendingOutsideTimer === timer) pendingOutsideTimer = undefined;
       const active = document.activeElement;
       if (!active || active === document.body || active.closest("[data-menu-root], [data-closing]")) restore();
     }, 0);
+    pendingOutsideTimer = timer;
+    return () => {
+      clearTimeout(timer);
+      if (pendingOutsideTimer === timer) pendingOutsideTimer = undefined;
+    };
   };
 
   return { restore, afterTrigger, beforeTrigger, toTrigger, afterOutsideClick };
 }
 
 /** Moves focus for one cause of closing; a key pressed outside or a route change leaves it alone. */
-export function moveFocus(focusReturn: FocusReturn, cause: CloseCause, target?: EventTarget | null) {
+export function moveFocus(focusReturn: FocusReturn, cause: CloseCause, target?: EventTarget | null): (() => void) | undefined {
   if (cause === "escape" || cause === "select") focusReturn.restore();
   else if (cause === "tab") focusReturn.afterTrigger();
   else if (cause === "shiftTab") focusReturn.beforeTrigger();
-  else if (cause === "outside") focusReturn.afterOutsideClick(target ?? null);
+  else if (cause === "outside") return focusReturn.afterOutsideClick(target ?? null);
+  return undefined;
 }
 
 /**
