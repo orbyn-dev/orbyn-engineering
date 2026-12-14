@@ -89,7 +89,6 @@
     "crates/orbyn-core/src/crew/browser.rs": 956,
     "crates/orbyn-core/src/crew/capacity/provenance.rs": 725,
     "crates/orbyn-core/src/crew/channel_api.rs": 1275,
-    "crates/orbyn-core/src/crew/channel_runner.rs": 8088,
     "crates/orbyn-core/src/crew/channel_runner/goals.rs": 769,
     "crates/orbyn-core/src/crew/channel_runner/goals/proof.rs": 779,
     "crates/orbyn-core/src/crew/channel_runner/verification.rs": 626,
