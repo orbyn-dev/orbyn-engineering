@@ -474,7 +474,7 @@ impl Core {
                         .map_err(public_error)?;
                     id
                 };
-                self.crew_channels.notify_goal(&thread.id);
+                self.notify_goal_and_sync_plan(&thread.id);
                 let receipt = self
                     .crew_goal_delivery(&thread, &goal, &delivery, binding)
                     .await;
@@ -501,7 +501,7 @@ impl Core {
                         } else {
                             "End this turn. Crew will schedule a bounded recheck for pending CI. Never poll or merge outside the authorized delivery flow."
                         };
-                        self.crew_channels.notify_goal(&thread.id);
+                        self.notify_goal_and_sync_plan(&thread.id);
                         return Ok(
                             json!({"goal":self.crew_goal_snapshot(&thread.id).map_err(public_error)?,"next_step":next}),
                         );
@@ -514,12 +514,12 @@ impl Core {
                 self.store
                     .mark_crew_goal_attempt(&thread.id, &task_id, state, Some(&evidence))
                     .map_err(public_error)?;
-                self.crew_channels.notify_goal(&thread.id);
+                self.notify_goal_and_sync_plan(&thread.id);
                 receipt.map_err(public_error)?;
                 current_goal(self, &thread.id, &goal_id)?
             }
         };
-        self.crew_channels.notify_goal(&thread.id);
+        self.notify_goal_action(&thread.id, args);
         let next = if goal.state == "paused" {
             "Give the person the question and recommended choice. Wait for them to resume."
         } else if goal.state == "completed" {
@@ -603,6 +603,7 @@ impl Core {
         Ok(true)
     }
 
+    /// Records a Crew goal attempt outcome and syncs the thread's attached session plan.
     pub(super) fn record_goal_outcome(
         &self,
         thread: &str,
@@ -610,11 +611,10 @@ impl Core {
         state: &str,
         evidence: Option<&str>,
     ) {
-        if let Err(err) = self
-            .store
-            .mark_crew_goal_attempt(thread, task, state, evidence)
-        {
-            tracing::warn!(%err, %thread, %task, "could not record Crew goal outcome");
+        let store = &self.store;
+        match store.mark_crew_goal_attempt(thread, task, state, evidence) {
+            Ok(()) => self.sync_session_plan_from_current_goal(thread, false),
+            Err(err) => tracing::warn!(%err, %thread, %task, "could not record Crew goal outcome"),
         }
     }
 
@@ -629,7 +629,7 @@ impl Core {
                 tracing::warn!(%error, %thread, "could not pause the Crew goal");
                 return;
             }
-            self.crew_channels.notify_goal(thread);
+            self.notify_goal_and_sync_plan(thread);
         }
     }
 
@@ -714,7 +714,7 @@ impl Core {
         {
             self.store
                 .control_crew_goal(thread, &goal.id, "stop", None)?;
-            self.crew_channels.notify_goal(thread);
+            self.notify_goal_and_sync_plan(thread);
         }
         Ok(())
     }

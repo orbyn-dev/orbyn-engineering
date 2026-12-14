@@ -762,7 +762,7 @@ impl Core {
         let goal = self
             .store
             .control_crew_goal(thread_id, goal_id, action, None)?;
-        self.crew_channels.notify_goal(thread_id);
+        self.notify_goal_and_sync_plan(thread_id);
         match action {
             "stop" => {
                 let channel_stop = self.stop_goal_workers(&thread, &goal);
@@ -777,7 +777,7 @@ impl Core {
                     thread_id, &format!("<crew-goal-wake id=\"{goal_id}\"/>\nThe person resumed this Crew goal. Read crew_delegate(action=\"status\") and continue from its current evidence without repeating completed or active work.")
                 ) {
                     self.store.control_crew_goal(thread_id, goal_id, "pause", None)?;
-                    self.crew_channels.notify_goal(thread_id);
+                    self.notify_goal_and_sync_plan(thread_id);
                     return Err(err);
                 }
             }

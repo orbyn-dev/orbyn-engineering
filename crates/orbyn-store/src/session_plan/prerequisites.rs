@@ -118,9 +118,8 @@ mod tests {
             id: id.into(),
             title: format!("Check {id}"),
             completed,
-            acceptance: None,
-            evidence: None,
             depends_on: Some(dependencies.iter().map(|id| (*id).into()).collect()),
+            ..Default::default()
         }
     }
 

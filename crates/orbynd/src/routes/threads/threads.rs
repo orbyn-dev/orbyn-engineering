@@ -248,7 +248,9 @@ async fn update_session_plan(
     Path(id): Path<String>,
     ApiJson(body): ApiJson<UpdateSessionPlan>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.update_session_plan(&id, &body)?))
+    let updated = state.core.update_session_plan(&id, &body)?;
+    state.core.notify_session_plan_changed(&id);
+    Ok(Json(updated))
 }
 
 async fn thread_usage(

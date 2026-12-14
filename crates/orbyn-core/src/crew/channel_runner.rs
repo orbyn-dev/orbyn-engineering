@@ -18,6 +18,7 @@ mod planning;
 mod prompts;
 mod retire;
 mod run_ended;
+mod session_plan_sync;
 mod verification;
 mod wake;
 

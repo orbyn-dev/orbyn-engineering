@@ -9,6 +9,7 @@ mod retire;
 mod reuse_effort;
 mod reuse_recovery;
 mod review_gate;
+mod session_plan_sync;
 mod wake_batches;
 mod wake_parent;
 mod wake_settlement;

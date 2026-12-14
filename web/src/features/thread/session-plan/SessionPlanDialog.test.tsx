@@ -1,9 +1,11 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { projects, threads } from "../../../../mock/fixtures";
 import * as assignments from "../../../api/planAssignments";
+import { dataChanged } from "../../../api/shell";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
+import { startDataRefresh } from "../../../lib/dataRefresh";
 import type { SessionPlanState } from "../../../generated/SessionPlanState";
 import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
@@ -175,6 +177,60 @@ it("refuses a step if its revision changes after selection was confirmed", async
   render(<SessionPlanDialog threadId="t-done" target={target} onClose={vi.fn()} />);
   expect(await screen.findByRole("alert")).toHaveTextContent("This step changed");
   expect(screen.queryByText("Changed after selection")).toBeNull();
+});
+
+it("refreshes the displayed plan live when a session_plan data_changed event arrives", async () => {
+  const stop = startDataRefresh();
+  try {
+    api.handle("POST", path, { expected_revision: 0, plan: initial });
+    render(<SessionPlanDialog threadId="t-done" onClose={vi.fn()} />);
+    expect(await screen.findByText("0 of 1 complete")).toBeVisible();
+    const saved = state().plan!;
+    api.handle("POST", path, {
+      expected_revision: 1,
+      plan: {
+        ...saved,
+        steps: [{ ...saved.steps[0]!, completed: true, owner_bot: "builder", status: "completed" }],
+      },
+    });
+    act(() => {
+      dataChanged("session_plan:t-done");
+    });
+    expect(await screen.findByText("1 of 1 complete", {}, { timeout: 2000 })).toBeVisible();
+  } finally {
+    stop();
+  }
+});
+
+it("keeps a search-targeted dialog open when a live session_plan refresh bumps revision", async () => {
+  const stop = startDataRefresh();
+  try {
+    api.handle("POST", path, { expected_revision: 0, plan: initial });
+    const first = state();
+    const target = {
+      projectId: "p-app",
+      thread_id: "t-done",
+      plan_id: first.plan!.id,
+      revision: first.revision,
+      step_id: first.plan!.steps[0]!.id,
+    };
+    render(<SessionPlanDialog threadId="t-done" target={target} onClose={vi.fn()} />);
+    expect(await screen.findByText("0 of 1 complete")).toBeVisible();
+    api.handle("POST", path, {
+      expected_revision: 1,
+      plan: {
+        ...first.plan!,
+        steps: [{ ...first.plan!.steps[0]!, completed: true, owner_bot: "builder", status: "completed" }],
+      },
+    });
+    act(() => {
+      dataChanged("session_plan:t-done");
+    });
+    expect(await screen.findByText("1 of 1 complete", {}, { timeout: 2000 })).toBeVisible();
+    expect(screen.queryByText(/This step changed/)).toBeNull();
+  } finally {
+    stop();
+  }
 });
 
 it("renders header metadata pills, progress bar, owner bot badge, semantic step pills and bottom checkpoint strip", async () => {

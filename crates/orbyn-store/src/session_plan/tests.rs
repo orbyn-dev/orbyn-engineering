@@ -10,12 +10,10 @@ fn draft() -> SessionPlan {
         markdown: "Check CSV output".into(),
         constraints: "Use sample data".into(),
         steps: vec![SessionPlanStep {
-            acceptance: None,
-            evidence: None,
-            depends_on: None,
             id: "csv".into(),
             title: "Check format".into(),
             completed: false,
+            ..Default::default()
         }],
     }
 }
@@ -270,12 +268,10 @@ fn plan_limits_distinguish_characters_from_bytes_and_reject_duplicate_steps() {
     assert!(validate(&plan).is_err());
     plan.steps = (0..101)
         .map(|i| SessionPlanStep {
-            acceptance: None,
-            evidence: None,
-            depends_on: None,
             id: i.to_string(),
             title: "Step".into(),
             completed: false,
+            ..Default::default()
         })
         .collect();
     assert!(validate(&plan).is_err());

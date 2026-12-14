@@ -889,22 +889,22 @@ async fn session_plan_person_start_delivers_only_the_selected_step_and_constrain
                             id: "a".into(),
                             title: "Check the totals".into(),
                             completed: false,
+                            ..Default::default()
                         },
                         wire::SessionPlanStep {
                             acceptance: Some("Other criteria".into()),
                             evidence: Some("PRIVATE-OTHER-NOTE".into()),
-                            depends_on: None,
                             id: "b".into(),
                             title: "Unrelated notes".into(),
                             completed: true,
+                            ..Default::default()
                         },
                         wire::SessionPlanStep {
                             id: "c".into(),
                             title: "Blocked work".into(),
                             completed: false,
-                            acceptance: None,
-                            evidence: None,
                             depends_on: Some(vec!["a".into()]),
+                            ..Default::default()
                         },
                     ],
                 }),

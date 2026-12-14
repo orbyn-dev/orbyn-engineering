@@ -64,9 +64,8 @@ async fn crew_step_acceptance_only_accepts_empty_arguments_on_the_bound_worker_r
                         id: "dates".into(),
                         title: "Check invoice dates".into(),
                         completed: false,
-                        depends_on: None,
-                        acceptance: None,
                         evidence: Some("Private observation".into()),
+                        ..Default::default()
                     }],
                 }),
             },

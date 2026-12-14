@@ -17,6 +17,7 @@ interface DraftFile extends DraftScope {
 }
 
 const LIMIT = 1024 * 1024;
+const VALID_STATUSES = new Set(["pending", "in_progress", "completed", "failed", "cancelled"]);
 const encoder = new TextEncoder();
 const invalid = "Choose a valid Orbyn session draft JSON file.";
 const different = "This draft belongs to a different session or plan.";
@@ -43,9 +44,11 @@ function validFields(value: unknown): value is SessionPlan {
       !Array.isArray(value.steps) || value.steps.length > 100) return false;
   const ids = new Set<string>();
   for (const step of value.steps) {
-    const optional = ["depends_on", "acceptance", "evidence"].filter((key) => step && Object.hasOwn(step, key));
+    const optional = ["depends_on", "acceptance", "evidence", "owner_bot", "status"].filter((key) => step && Object.hasOwn(step, key));
     if (!fields(step, ["id", "title", "completed", ...optional]) || !line(step.id, 64) || !step.id.trim() ||
         ids.has(step.id) || !line(step.title, 300) || typeof step.completed !== "boolean") return false;
+    if (step.owner_bot !== undefined && !line(step.owner_bot, 128)) return false;
+    if (step.status !== undefined && (typeof step.status !== "string" || !VALID_STATUSES.has(step.status))) return false;
     ids.add(step.id);
   }
   return validDependencies(value.steps) && !checkLimitProblem(value.steps);
@@ -115,7 +118,11 @@ export function reconcileDraft(current: SessionPlanState, file: DraftFile, inclu
   });
   const extra = [...drafts.values()];
   if (includeExtra) steps.push(...extra.map((step) => {
-    const next = { ...step, completed: false };
+    const next = {
+      ...step,
+      completed: false,
+      ...(step.status === "completed" ? { status: "pending" } : {}),
+    };
     delete next.evidence;
     return next;
   }));
