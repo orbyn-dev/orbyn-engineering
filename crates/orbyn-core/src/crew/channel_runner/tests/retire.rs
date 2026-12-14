@@ -447,5 +447,39 @@ async fn retire_crew_channel_thread_stops_sessions_cancels_active_child_and_clea
         "worktree must remain when cleanup_worktrees is false"
     );
 
+    // 5. lifecycle_tick prunes retired sessions, and delete_thread removes sessions immediately.
+    assert!(core.crew_bot_drain.session_count() >= 3);
+    core.lifecycle_tick(crate::util::unix_now()).unwrap();
+    assert_eq!(
+        core.crew_bot_drain.session_count(),
+        0,
+        "lifecycle_tick must prune retired bot sessions"
+    );
+
+    let live_parent = core
+        .store
+        .create_thread(NewThread {
+            project_id: project.id.clone(),
+            title: "delete-parent".into(),
+            engine: "alpha".into(),
+            model: None,
+            cwd: wt_keep.to_string_lossy().into_owned(),
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: None,
+            relation: None,
+            scratch: false,
+        })
+        .unwrap();
+    core.crew_bot_drain
+        .register_dormant(&live_parent.id, &project.id, "builder");
+    assert_eq!(core.crew_bot_drain.session_count(), 1);
+    core.delete_thread(&live_parent.id, "test").unwrap();
+    assert_eq!(
+        core.crew_bot_drain.session_count(),
+        0,
+        "delete_thread must remove bot drain sessions for the deleted thread"
+    );
+
     core.runs.shutdown().await;
 }

@@ -612,6 +612,9 @@ impl Core {
             Ok(((), writes))
         })?;
         drop(gate);
+        if project_id.is_none() && values.contains_key("default_theme") {
+            self.notify_environment_theme();
+        }
         self.apply_login_preference()
     }
 
@@ -1279,22 +1282,16 @@ mod scoped_consumer_tests {
         let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
         config.engines.lookup_latest = false;
         let core = Core::open(config).unwrap();
-        let error = core
+        let err = core
             .set_preferences(
                 None,
-                &BTreeMap::from([(CREW_MIN_FREE_GB.to_owned(), Value::Null)]),
+                &BTreeMap::from([(CREW_MIN_FREE_GB.into(), Value::Null)]),
             )
             .unwrap_err();
-        assert!(matches!(
-            &error,
-            CoreError::Invalid(message) if message == "Enter a number from 1 to 500."
-        ));
+        assert!(matches!(&err, CoreError::Invalid(m) if m == "Enter a number from 1 to 500."));
         assert_eq!(core.preference(CREW_MIN_FREE_GB, None).unwrap(), json!(5));
-        core.set_preferences(
-            None,
-            &BTreeMap::from([(CREW_MIN_FREE_GB.to_owned(), json!(7))]),
-        )
-        .unwrap();
+        core.set_preferences(None, &BTreeMap::from([(CREW_MIN_FREE_GB.into(), json!(7))]))
+            .unwrap();
         assert_eq!(core.preference(CREW_MIN_FREE_GB, None).unwrap(), json!(7));
         let audit = core.store.list_audit(None, 20).unwrap();
         let row = audit
