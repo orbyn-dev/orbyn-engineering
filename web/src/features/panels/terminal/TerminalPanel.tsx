@@ -1,5 +1,6 @@
 import { RotateCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { isTerminalShortcut } from "../../../product/shell/shortcuts";
 import { readingKey } from "./terminalKeys";
 import { api, forgetPersonKey, personKeyProtocols } from "../api";
@@ -7,7 +8,7 @@ import { toFailure } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
 import { useComposerChips } from "../../../product/state/composerChipStore";
 import { charactersOver, chipId, promptWithChips, terminalSelection } from "../../../product/composer/composerContext";
-import { Button, Pill } from "../../../ui/controls";
+import { Button } from "../../../ui/controls";
 import { terminalUrl } from "./terminalSocket";
 import { registerTerminal, terminalKey } from "./terminalControls";
 import { captureFocusReturn } from "../../../ui/focusReturn";
@@ -102,6 +103,7 @@ export function TerminalPanel({
   terminalId,
   observe = false,
   autoFocus = false,
+  statusSlot,
 }: {
   threadId: string;
   terminalId?: string;
@@ -109,6 +111,8 @@ export function TerminalPanel({
   autoFocus?: boolean;
   /** Shows the output and sends nothing, so it can sit beside a running script. */
   observe?: boolean;
+  /** Optional portal target in the header bar for single-pane status controls. */
+  statusSlot?: HTMLElement | null;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const focusOnOpen = useRef(autoFocus);
@@ -263,6 +267,7 @@ export function TerminalPanel({
           return () => hear.dispose();
         },
         clear: () => terminal.clear(),
+        fit: resize,
         write: (data) => {
           if (!observe && socket.readyState === WebSocket.OPEN) socket.send(encoder.encode(data));
         },
@@ -311,50 +316,55 @@ export function TerminalPanel({
     };
   }, [threadId, terminalId, attempt, observe]);
 
+  const statusControls = (
+    <>
+      <span className="term-conn-pill" data-state={connection}>
+        <i className="term-conn-dot" aria-hidden="true" />
+        {connection === "open" ? "Connected" : connection === "closed" ? "Disconnected" : "Connecting"}
+      </span>
+      {connection === "closed" ? (
+        <Button small icon={<RotateCw size={16} aria-hidden />} onClick={() => setAttempt(attempt + 1)}>
+          Reconnect
+        </Button>
+      ) : null}
+      {observe ? null : (
+        <Button
+          small
+          tone="quiet"
+          disabled={selection === null}
+          onClick={() => {
+            if (!selection) return;
+            const chip = {
+              id: chipId(),
+              kind: "terminal" as const,
+              title: "Terminal selection",
+              output: selection.output,
+              lineStart: selection.lineStart,
+              lineEnd: selection.lineEnd,
+              ...(selection.command === undefined ? {} : { command: selection.command }),
+              ...(selection.exitCode === undefined ? {} : { exitCode: selection.exitCode }),
+            };
+            const chips = useComposerChips.getState().chips[threadId] ?? [];
+            const draft = useUi.getState().drafts[threadId] ?? "";
+            if (charactersOver(promptWithChips(draft, [...chips, chip])) > 0) {
+              useUi
+                .getState()
+                .pushToast("Terminal selection exceeds the message limit. Select a smaller excerpt.");
+              return;
+            }
+            useComposerChips.getState().add(threadId, chip);
+            useUi.getState().pushToast("Selection added to your message");
+          }}
+        >
+          Add selection
+        </Button>
+      )}
+    </>
+  );
+
   return (
     <div className="terminal-panel">
-      <div className="panel-bar">
-        <Pill tone={connection === "open" ? "accent" : connection === "closed" ? "warn" : "neutral"}>
-          {connection === "open" ? "Connected" : connection === "closed" ? "Disconnected" : "Connecting"}
-        </Pill>
-        {connection === "closed" ? (
-          <Button small icon={<RotateCw size={16} aria-hidden />} onClick={() => setAttempt(attempt + 1)}>
-            Reconnect
-          </Button>
-        ) : null}
-        {observe ? null : (
-          <Button
-            small
-            tone="quiet"
-            disabled={selection === null}
-            onClick={() => {
-              if (!selection) return;
-              const chip = {
-                id: chipId(),
-                kind: "terminal" as const,
-                title: "Terminal selection",
-                output: selection.output,
-                lineStart: selection.lineStart,
-                lineEnd: selection.lineEnd,
-                ...(selection.command === undefined ? {} : { command: selection.command }),
-                ...(selection.exitCode === undefined ? {} : { exitCode: selection.exitCode }),
-              };
-              const chips = useComposerChips.getState().chips[threadId] ?? [];
-              const draft = useUi.getState().drafts[threadId] ?? "";
-              if (charactersOver(promptWithChips(draft, [...chips, chip])) > 0) {
-                useUi
-                  .getState()
-                  .pushToast("Terminal selection exceeds the message limit. Select a smaller excerpt.");
-                return;
-              }
-              useComposerChips.getState().add(threadId, chip);
-              useUi.getState().pushToast("Selection added to your message");
-            }}
-          >
-            Add selection
-          </Button>
-        )}
-      </div>
+      {statusSlot ? createPortal(statusControls, statusSlot) : <div className="panel-bar">{statusControls}</div>}
       <div ref={host} className="terminal-host" role="group" aria-label="Terminal" />
       {observe || connection !== "open" ? null : <TerminalInput threadId={threadId} keyOf={terminalKey(threadId, terminalId)} />}
     </div>

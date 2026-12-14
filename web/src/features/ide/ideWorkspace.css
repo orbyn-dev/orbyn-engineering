@@ -228,13 +228,76 @@
 .ide-terminal-pane {
   display: flex;
   flex-direction: column;
-  flex: 0 0 220px;
+  flex: 0 0 auto;
   min-width: 0;
   min-height: 120px;
-  max-height: 45%;
+  max-height: 75%;
   border-top: 1px solid var(--color-border);
   background: var(--color-background);
   overflow: hidden;
+}
+
+.term-resizer + .ide-terminal-pane {
+  border-top: 0;
+}
+
+.term-resizer {
+  position: relative;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  height: 5px;
+  margin-top: -2px;
+  margin-bottom: -3px;
+  cursor: row-resize;
+  touch-action: none;
+}
+
+.term-resizer::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 2px;
+  height: 1px;
+  background: var(--color-border);
+  transition:
+    height var(--m-fast) var(--m-io),
+    background-color var(--m-fast) var(--m-io),
+    top var(--m-fast) var(--m-io);
+}
+
+.term-resizer-pill {
+  position: relative;
+  z-index: 1;
+  width: 32px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--color-info);
+  opacity: 0;
+  transition: opacity var(--m-fast) var(--m-io);
+  pointer-events: none;
+}
+
+.term-resizer:hover::before,
+.term-resizer:focus-visible::before,
+.term-resizer[data-dragging="true"]::before {
+  top: 1px;
+  height: 2px;
+  background: var(--color-info);
+}
+
+.term-resizer:hover .term-resizer-pill,
+.term-resizer:focus-visible .term-resizer-pill,
+.term-resizer[data-dragging="true"] .term-resizer-pill {
+  opacity: 1;
+}
+
+.term-resizer:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -1px;
 }
 
 .ide-thread-pane {

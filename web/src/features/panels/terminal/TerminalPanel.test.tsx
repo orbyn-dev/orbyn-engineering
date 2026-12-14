@@ -6,7 +6,7 @@ import { useComposerChips } from "../../../product/state/composerChipStore";
 import { useUi } from "../../../product/state/ui";
 import { Toasts } from "../../../product/ui/Toasts";
 import { TerminalPanel } from "./TerminalPanel";
-import { controlsOf, terminalKey } from "./terminalControls";
+import { controlsOf, fitAllTerminals, terminalKey } from "./terminalControls";
 
 vi.mock("./input/TerminalInput", () => ({ TerminalInput: () => <div>Terminal input</div> }));
 
@@ -554,5 +554,26 @@ describe("what the terminal controls do", () => {
     terminal.selection = "   ";
     act(() => terminal.selectionHandlers.forEach((handler) => handler()));
     expect(screen.getByRole("button", { name: "Add selection" })).toBeDisabled();
+  });
+
+  it("portals status controls into statusSlot without .panel-bar and supports fitAllTerminals()", async () => {
+    const slot = document.createElement("span");
+    document.body.append(slot);
+    render(<TerminalPanel threadId="th" terminalId="t9" statusSlot={slot} />);
+    await waitFor(() => expect(sockets).toHaveLength(1));
+    await waitFor(() => expect(controlsOf(terminalKey("th", "t9"))).toBeDefined());
+    expect(document.querySelector(".terminal-panel .panel-bar")).toBeNull();
+    expect(slot.querySelector(".term-conn-pill")).toHaveTextContent("Connecting");
+    act(() => socketOf().open());
+    expect(slot.querySelector(".term-conn-pill")).toHaveAttribute("data-state", "open");
+    expect(slot.querySelector(".term-conn-pill")).toHaveTextContent("Connected");
+    const host = document.querySelector<HTMLElement>(".terminal-host")!;
+    Object.defineProperty(host, "clientWidth", { configurable: true, value: 640 });
+    Object.defineProperty(host, "clientHeight", { configurable: true, value: 240 });
+    terminalOf().cols = 92;
+    act(() => fitAllTerminals());
+    expect(fitOf().fits).toBeGreaterThanOrEqual(1);
+    expect(socketOf().sent.at(-1)).toBe(JSON.stringify({ cols: 92, rows: 24 }));
+    slot.remove();
   });
 });
