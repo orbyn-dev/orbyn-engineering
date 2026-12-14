@@ -6,8 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use orbyn_contracts::Thread;
-use orbyn_contracts::{PermissionMode, UpdateThread};
+use orbyn_contracts::{PermissionMode, Thread, UpdateThread};
 
 use crate::agents::driver::EngineDriver;
 use crate::agents::engines::{EngineConfig, EngineManager};
@@ -18,13 +17,11 @@ use crate::conversation::runs::{RunManager, RunServices};
 use crate::error::{CoreError, Result};
 use crate::governance::approvals::ApprovalGate;
 use crate::governance::computer::{ComputerBackend, ComputerConfig, ComputerGateway, LocalBackend};
-use crate::host::blocks::BlockStore;
-use crate::host::shell::ShellBridge;
-use crate::host::terminal::TerminalManager;
+use crate::host::{
+    blocks::BlockStore, ide::IdeState, shell::ShellBridge, terminal::TerminalManager,
+};
 use crate::operations::updates::UpdateCenter;
-use crate::project::project_setup::SetupManager;
-use crate::project::projects::ClonePool;
-use crate::project::workspace::Workspace;
+use crate::project::{project_setup::SetupManager, projects::ClonePool, workspace::Workspace};
 use crate::source_control::branch_names::{Naming, NamingMode};
 use crate::source_control::git;
 use crate::store::{AuditRecord, NewSetup, NewThread, Recovery, Store};
@@ -208,6 +205,8 @@ pub struct Core {
     pub(crate) setups: Arc<SetupManager>,
     pub updates: Arc<UpdateCenter>,
     pub shell: Arc<ShellBridge>,
+    /// In-memory ADE ↔ IDE mode state and handoff coordinator (`host::ide`).
+    pub(crate) ide: IdeState,
     /// W10: one active waiting item per terminal, with the per-thread and
     /// per-service caps, so a clear can name an item another watcher dropped.
     pub(crate) attention: Arc<crate::agents::attention::AttentionHub>,
@@ -474,6 +473,7 @@ impl Core {
             setups,
             updates,
             shell: Arc::new(ShellBridge::default()),
+            ide: IdeState::from_env(),
             attention: Arc::default(),
             presence: crate::host::presence::PresenceBook::default(),
             usage,
