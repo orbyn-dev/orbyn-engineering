@@ -2,12 +2,11 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
-import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { cursorFamily, errorKind, isBenignSdkRejection, parseCompactCommand } from "../src/families/cursor.mjs";
-import { runHost } from "../src/host.mjs";
 import { replayCursorSdk } from "./replayCursor.mjs";
+import { bootHost, handshake } from "./support/harness.mjs";
 
 const fixture = (n) => fileURLToPath(new URL(`./fixtures/cursor/${n}.ndjson`, import.meta.url));
 const transcript = (n) => readFileSync(fixture(n), "utf8").trim().split("\n").map((l) => JSON.parse(l));
@@ -16,43 +15,8 @@ const recordedOptions = (n) => transcript(n).find((l) => l.frame?.type === "agen
 
 /** Boots the host in process around a fake SDK. `all` keeps every frame in order. */
 function boot(sdk, { env = {}, fetch } = {}) {
-  const input = new PassThrough();
-  const output = new PassThrough();
-  const all = [];
-  const frames = [];
-  const waiters = [];
-  createInterface({ input: output }).on("line", (line) => {
-    const f = JSON.parse(line);
-    all.push(f);
-    frames.push(f);
-    for (const w of [...waiters]) w();
-  });
-  runHost({ family: cursorFamily({ loadSdk: async () => sdk, env, ...(fetch ? { fetch } : {}) }), input, output });
-  const next = (pred) =>
-    new Promise((resolve) => {
-      const check = () => {
-        const i = frames.findIndex(pred);
-        if (i < 0) return false;
-        resolve(frames.splice(i, 1)[0]);
-        const w = waiters.indexOf(check);
-        if (w >= 0) waiters.splice(w, 1);
-        return true;
-      };
-      if (!check()) waiters.push(check);
-    });
-  const send = (f) => input.write(`${JSON.stringify(f)}\n`);
-  let id = 1;
-  const call = async (type, fields = {}) => {
-    const myId = ++id;
-    send({ id: myId, type, ...fields });
-    return { id: myId, response: await next((f) => f.type === "response" && f.id === myId) };
-  };
-  const ready = (async () => {
-    await next((f) => f.type === "hello");
-    send({ id: 1, type: "init", protocol: 1 });
-    await next((f) => f.id === 1);
-  })();
-  return { all, next, send, call, ready, input };
+  const h = bootHost(cursorFamily({ loadSdk: async () => sdk, env, ...(fetch ? { fetch } : {}) }));
+  return { ...h, ready: handshake(h) };
 }
 
 function openOptions(name, extra = {}) {

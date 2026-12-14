@@ -1,57 +1,22 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { PassThrough } from "node:stream";
-import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { museFamily, museLaunch, programMissing, museLimits, museModels, museSubscription, parseCompactCommand, SDK_VERSION, verbatimPath } from "../src/families/muse.mjs";
-import { runHost } from "../src/host.mjs";
 import { replayMuse, sameWorkspaceRoot } from "./replayMuse.mjs";
+import { bootHost, handshake, settle } from "./support/harness.mjs";
 
 const fixture = (n) => fileURLToPath(new URL(`./fixtures/muse/${n}.ndjson`, import.meta.url));
 const MODEL = "muse-spark-1.3-contributor";
 
-function boot({ spawn, ...familyOptions }) {
-  const input = new PassThrough();
-  const output = new PassThrough();
-  const frames = [];
-  const all = [];
-  const waiters = [];
-  createInterface({ input: output }).on("line", (line) => {
-    const f = JSON.parse(line);
-    all.push(f);
-    frames.push(f);
-    for (const w of [...waiters]) w();
-  });
-  runHost({ family: museFamily({ loadSdk: async () => ({ spawnMspConnection: spawn }), ...familyOptions }), input, output });
-  const next = (pred) =>
-    new Promise((resolve) => {
-      const check = () => {
-        const i = frames.findIndex(pred);
-        if (i < 0) return false;
-        resolve(frames.splice(i, 1)[0]);
-        const w = waiters.indexOf(check);
-        if (w >= 0) waiters.splice(w, 1);
-        return true;
-      };
-      if (!check()) waiters.push(check);
-    });
-  const send = (f) => input.write(`${JSON.stringify(f)}\n`);
-  return { next, send, all, input };
-}
+const boot = ({ spawn, ...familyOptions }) =>
+  bootHost(museFamily({ loadSdk: async () => ({ spawnMspConnection: spawn }), ...familyOptions }));
 
 const replayHost = (source, familyOptions = {}) => {
   const replay = replayMuse(source);
   return { replay, h: boot({ spawn: replay.spawn, ...familyOptions }) };
 };
-const settle = (ms = 30) => new Promise((r) => setTimeout(r, ms));
 const runs = (h, sendId) => h.all.filter((f) => f.type === "runDone" && f.sendId === sendId);
-
-async function handshake(h) {
-  await h.next((f) => f.type === "hello");
-  h.send({ id: 1, type: "init", protocol: 1 });
-  await h.next((f) => f.id === 1);
-}
 
 async function open(h, extra = {}, id = 2, sessionId = "s") {
   h.send({ id, type: "open", operation: "create", sessionId, cwd: "/work", options: { model: MODEL, ...extra.options }, ...extra.request });

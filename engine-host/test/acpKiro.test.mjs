@@ -1,9 +1,6 @@
 import assert from "node:assert/strict";
-import { PassThrough } from "node:stream";
-import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { runHost } from "../src/host.mjs";
 import { acpFamily } from "../src/families/acp.mjs";
 import {
   KIRO_AGENT,
@@ -14,6 +11,7 @@ import {
   kiroSteerText,
   replayKiro,
 } from "./replayKiro.mjs";
+import { bootHost, handshake, settle } from "./support/harness.mjs";
 
 // The Kiro transcripts: live Kiro 2.32.0 to 2.33.1 sessions recorded by T3 Code (MIT, Copyright
 // (c) 2026 T3 Tools Inc., commit 9168ca73d02003557725430b515b44e1551544af; see
@@ -22,42 +20,9 @@ import {
 
 const fixture = (name) => fileURLToPath(new URL(`./fixtures/kiro/${name}.ndjson`, import.meta.url));
 const WORKSPACE = "/work";
-const settle = (ms = 40) => new Promise((resolve) => setTimeout(resolve, ms));
 const runs = (h, sendId) => h.all.filter((frame) => frame.type === "runDone" && frame.sendId === sendId);
 
-function boot({ spawn } = {}) {
-  const input = new PassThrough();
-  const output = new PassThrough();
-  const frames = [];
-  const all = [];
-  const waiters = [];
-  createInterface({ input: output }).on("line", (line) => {
-    const frame = JSON.parse(line);
-    all.push(frame);
-    frames.push(frame);
-    for (const waiter of [...waiters]) waiter();
-  });
-  runHost({ family: acpFamily({ spawn }), input, output });
-  const next = (predicate) =>
-    new Promise((resolve) => {
-      const check = () => {
-        const index = frames.findIndex(predicate);
-        if (index < 0) return false;
-        resolve(frames.splice(index, 1)[0]);
-        const at = waiters.indexOf(check);
-        if (at >= 0) waiters.splice(at, 1);
-        return true;
-      };
-      if (!check()) waiters.push(check);
-    });
-  return { next, send: (frame) => input.write(`${JSON.stringify(frame)}\n`), all };
-}
-
-async function handshake(h) {
-  await h.next((frame) => frame.type === "hello");
-  h.send({ id: 1, type: "init", protocol: 1 });
-  await h.next((frame) => frame.id === 1);
-}
+const boot = ({ spawn } = {}) => bootHost(acpFamily({ spawn }));
 
 function scenario(name) {
   const source = fixture(name);

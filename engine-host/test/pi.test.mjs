@@ -4,14 +4,12 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { PassThrough } from "node:stream";
-import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { AsyncQueue } from "../src/asyncQueue.mjs";
 import { checkLaunchArgs, parseCompactCommand, piFamily, piLaunch, recordFramer, resolveModelSlug, SDK_VERSION } from "../src/families/pi.mjs";
-import { runHost } from "../src/host.mjs";
 import { extraArgs, replayPi } from "./replayPi.mjs";
+import { bootHost, handshake, settle as settleMs } from "./support/harness.mjs";
 
 const fixture = (n) => fileURLToPath(new URL(`./fixtures/pi/${n}.ndjson`, import.meta.url));
 const MODEL = "openrouter/deepseek/deepseek-v4-flash";
@@ -24,64 +22,12 @@ function makeExtension(text = "export default function (pi) {}\n") {
   return { dir, path, sha256: createHash("sha256").update(text).digest("hex") };
 }
 
-function boot({ spawn, ...familyOptions }) {
-  const input = new PassThrough();
-  const output = new PassThrough();
-  const all = [];
-  const waiters = [];
-  createInterface({ input: output }).on("line", (line) => {
-    all.push(JSON.parse(line));
-    for (const w of [...waiters]) w();
-  });
-  runHost({ family: piFamily({ spawn, ...familyOptions }), input, output });
-  // A frame can depend on a timer the host unrefs (the settle fallback after agent_end, the cancel grace):
-  // a sidecar must be able to exit when it is idle, so those timers never hold the loop open. A test that
-  // awaits such a frame would let the loop drain and Node would cancel the test ("Promise resolution is
-  // still pending but the event loop has already resolved") instead of reporting a verdict. Hold the loop
-  // open while waiting, and fail with a message when the frame never comes rather than hanging.
-  const until = (pred, timeoutMs = 60_000) =>
-    new Promise((resolve, reject) => {
-      let deadline = null;
-      function stop() {
-        if (deadline !== null) {
-          clearTimeout(deadline);
-          deadline = null;
-        }
-        const at = waiters.indexOf(check);
-        if (at >= 0) waiters.splice(at, 1);
-      }
-      function check() {
-        const found = all.find(pred);
-        if (found === undefined) return false;
-        stop();
-        resolve(found);
-        return true;
-      }
-      if (!check()) {
-        deadline = setTimeout(() => {
-          stop();
-          reject(new Error(`timed out after ${timeoutMs}ms waiting for expected frame`));
-        }, timeoutMs);
-        waiters.push(check);
-      }
-    });
-  const send = (f) => input.write(`${JSON.stringify(f)}\n`);
-  let id = 1;
-  /** One request and its response frame. */
-  const request = async (frame) => {
-    const n = ++id;
-    send({ id: n, ...frame });
-    return until((f) => f.type === "response" && f.id === n);
-  };
-  return { all, until, send, request, nextId: () => ++id };
-}
+const boot = ({ spawn, ...familyOptions }) => bootHost(piFamily({ spawn, ...familyOptions }));
 
 async function ready(source, familyOptions = {}) {
   const replay = typeof source === "string" ? replayPi(fixture(source)) : source;
   const h = boot({ spawn: replay.spawn, ...familyOptions });
-  await h.until((f) => f.type === "hello");
-  h.send({ id: 1, type: "init", protocol: 1 });
-  await h.until((f) => f.id === 1);
+  await handshake(h);
   return { replay, h, name: typeof source === "string" ? source : undefined };
 }
 
@@ -129,8 +75,6 @@ function summary(h, sendId, accepted, done) {
     runDones: h.all.filter((f) => f.type === "runDone" && f.sendId === sendId),
   };
 }
-
-const settleMs = (ms = 30) => new Promise((r) => setTimeout(r, ms));
 
 function expectClean(replay) {
   assert.deepEqual(replay.failures, [], "every command matches its recording");
