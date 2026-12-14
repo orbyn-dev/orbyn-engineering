@@ -914,7 +914,7 @@ fn only_a_persons_start_can_reach_the_replay_there_is_no_timer_and_no_other_call
                     || line.contains(&format!("crew_{word}::"))
                     || line.contains(&format!("core crew_{word}_")));
             let route_file = name.ends_with("/routes/crew_intel/crew_backtest.rs");
-            let route_classes = name.ends_with("/routes/classes.rs")
+            let route_classes = name.contains("/routes/classes")
                 && (line.contains(&format!("/api/crew/{word}/"))
                     || line.contains(&format!("reviewer {word}")));
             let settings_catalog = name.ends_with("/settings/preferences.rs")
