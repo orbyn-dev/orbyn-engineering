@@ -953,31 +953,27 @@ mod tests {
     fn a_peer_that_trickles_past_the_deadline_is_the_timeout() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
+        let (finish, done) = mpsc::channel::<()>();
         std::thread::spawn(move || {
             let Ok((mut stream, _)) = listener.accept() else {
                 return;
             };
             let mut request = [0u8; 1024];
             let _ = stream.read(&mut request);
-            // One byte every 20 ms: each gap is far shorter than the job's limit, so only a limit
-            // checked before every read stops the loop reading the whole answer and reporting it.
-            let mut answer = b"HTTP/1.1 200 OK\r\n".to_vec();
-            for pad in 0..20 {
-                answer.extend_from_slice(format!("X-Pad-{pad}: {}\r\n", "p".repeat(16)).as_bytes());
+            // Send the status line immediately so the read loop is mid-header, then hold the
+            // terminating CRLF behind the channel until the client's deadline fires.
+            if stream.write_all(b"HTTP/1.1 200 OK\r\n").is_err() {
+                return;
             }
-            answer.extend_from_slice(b"\r\n");
-            for byte in answer {
-                if stream.write_all(&[byte]).is_err() {
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
+            let _ = done.recv_timeout(Duration::from_secs(10));
+            let _ = stream.write_all(b"\r\n");
         });
-        let deadline = Instant::now() + Duration::from_millis(300);
+        let deadline = Instant::now() + Duration::from_millis(20);
         assert_eq!(
             document_status(&url(&format!("http://127.0.0.1:{port}/")), deadline),
             Err(TIMEOUT.to_owned())
         );
+        let _ = finish.send(());
     }
 
     #[test]

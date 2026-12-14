@@ -427,38 +427,43 @@ impl Core {
 mod tests {
     use super::*;
 
+    struct UnlinkDir(std::path::PathBuf);
+    impl Drop for UnlinkDir {
+        fn drop(&mut self) {
+            crate::testing::unlink_dir(&self.0);
+        }
+    }
+
     #[test]
     fn fixed_file_precedence_bounds_and_directories_are_preserved() {
-        let dir = std::env::temp_dir().join(crate::util::new_id());
-        std::fs::create_dir_all(dir.join("orbyn.json")).unwrap();
-        let dir = crate::util::canonicalize(&dir).unwrap();
+        let dir = crate::testing::TempDir::new();
+        std::fs::create_dir_all(dir.path().join("orbyn.json")).unwrap();
         std::fs::write(
-            dir.join("t3.json"),
+            dir.path().join("t3.json"),
             r#"{"defaultThreadEnvMode":"worktree","futureField":true}"#,
         )
         .unwrap();
-        let view = read_project_file(&dir);
+        let view = read_project_file(dir.path());
         assert_eq!(view.path.as_deref(), Some("t3.json"));
         assert_eq!(
             view.file.unwrap().default_thread_env_mode.as_deref(),
             Some("worktree")
         );
-        std::fs::remove_dir(dir.join("orbyn.json")).unwrap();
+        std::fs::remove_dir(dir.path().join("orbyn.json")).unwrap();
         let mut exact = b"{}".to_vec();
         exact.resize(MAX_FILE_BYTES as usize, b' ');
-        std::fs::write(dir.join("orbyn.json"), &exact).unwrap();
-        let view = read_project_file(&dir);
+        std::fs::write(dir.path().join("orbyn.json"), &exact).unwrap();
+        let view = read_project_file(dir.path());
         assert_eq!(view.path.as_deref(), Some("orbyn.json"));
         assert!(view.problem.is_none(), "{:?}", view.problem);
         exact.push(b' ');
-        std::fs::write(dir.join("orbyn.json"), exact).unwrap();
-        let view = read_project_file(&dir);
+        std::fs::write(dir.path().join("orbyn.json"), exact).unwrap();
+        let view = read_project_file(dir.path());
         assert_eq!(
             view.problem.as_deref(),
             Some("This file is too large to read.")
         );
         assert!(view.file.is_none());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -484,12 +489,12 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn outside_and_in_checkout_project_file_aliases_are_rejected_without_fallback() {
-        let dir = std::env::temp_dir().join(crate::util::new_id());
-        let root = dir.join("checkout");
+        let dir = crate::testing::TempDir::new();
+        let root = dir.path().join("checkout");
         std::fs::create_dir_all(&root).unwrap();
         let root = crate::util::canonicalize(&root).unwrap();
         std::fs::write(root.join("t3.json"), "{}").unwrap();
-        for target in [dir.join("outside.json"), root.join("inside.json")] {
+        for target in [dir.path().join("outside.json"), root.join("inside.json")] {
             std::fs::write(&target, r#"{"defaultThreadEnvMode":"worktree"}"#).unwrap();
             std::os::unix::fs::symlink(&target, root.join("orbyn.json")).unwrap();
             let view = read_project_file(&root);
@@ -502,14 +507,13 @@ mod tests {
             assert!(view.scripts.is_empty());
             std::fs::remove_file(root.join("orbyn.json")).unwrap();
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn a_parent_replaced_after_checkout_resolution_cannot_authorize_other_bytes() {
-        let dir = std::env::temp_dir().join(crate::util::new_id());
-        let root = dir.join("checkout");
-        let outside = dir.join("outside");
+        let dir = crate::testing::TempDir::new();
+        let root = dir.path().join("checkout");
+        let outside = dir.path().join("outside");
         std::fs::create_dir_all(&root).unwrap();
         std::fs::create_dir_all(&outside).unwrap();
         std::fs::write(
@@ -520,6 +524,7 @@ mod tests {
         let expected = crate::util::canonicalize(&root).unwrap().join("orbyn.json");
         std::fs::remove_dir(&root).unwrap();
         crate::testing::link_dir(&outside, &root);
+        let _unlink = UnlinkDir(root.clone());
         let view = read_project_file(expected.parent().unwrap());
         assert_eq!(
             view.problem.as_deref(),
@@ -534,8 +539,6 @@ mod tests {
             parse_file(&expected).unwrap_err(),
             "This project file must be a direct file in the checkout."
         );
-        crate::testing::unlink_dir(&root);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The Windows twin: a junction is the directory reparse point Windows lets anyone make. At
@@ -544,16 +547,17 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn reparse_points_at_the_project_file_name_are_rejected_without_fallback() {
-        let dir = std::env::temp_dir().join(crate::util::new_id());
-        let root = dir.join("checkout");
+        let dir = crate::testing::TempDir::new();
+        let root = dir.path().join("checkout");
         std::fs::create_dir_all(&root).unwrap();
         let root = crate::util::canonicalize(&root).unwrap();
         std::fs::write(root.join("t3.json"), "{}").unwrap();
-        for target in [dir.join("outside"), root.join("inside")] {
+        for target in [dir.path().join("outside"), root.join("inside")] {
             // A junction needs a directory to point at; what it holds is never reached.
             std::fs::create_dir_all(&target).unwrap();
             let link = root.join("orbyn.json");
             crate::testing::junction(&link, &target);
+            let _unlink = UnlinkDir(link.clone());
             let view = read_project_file(&root);
             assert_eq!(view.path.as_deref(), Some("orbyn.json"));
             assert!(
@@ -562,9 +566,7 @@ mod tests {
             );
             assert!(view.file.is_none());
             assert!(view.scripts.is_empty());
-            std::fs::remove_dir(&link).unwrap();
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The Windows twin of the parent replaced by an alias: a junction gets the same answer as
@@ -573,9 +575,9 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn a_parent_replaced_by_a_junction_after_checkout_resolution_cannot_authorize_other_bytes() {
-        let dir = std::env::temp_dir().join(crate::util::new_id());
-        let root = dir.join("checkout");
-        let outside = dir.join("outside");
+        let dir = crate::testing::TempDir::new();
+        let root = dir.path().join("checkout");
+        let outside = dir.path().join("outside");
         std::fs::create_dir_all(&root).unwrap();
         std::fs::create_dir_all(&outside).unwrap();
         std::fs::write(
@@ -586,6 +588,7 @@ mod tests {
         let expected = crate::util::canonicalize(&root).unwrap().join("orbyn.json");
         std::fs::remove_dir(&root).unwrap();
         crate::testing::junction(&root, &outside);
+        let _unlink = UnlinkDir(root.clone());
         let view = read_project_file(expected.parent().unwrap());
         assert!(view.problem.is_some());
         assert!(view.file.is_none());
@@ -595,24 +598,20 @@ mod tests {
             parse_file(&expected).unwrap_err(),
             "This project file must be a direct file in the checkout."
         );
-        std::fs::remove_dir(&root).unwrap();
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn the_file_is_read_leniently_and_a_bad_one_is_reported() {
-        let dir = std::env::temp_dir().join(crate::util::new_id());
-        std::fs::create_dir_all(&dir).unwrap();
-        let dir = crate::util::canonicalize(&dir).unwrap();
-        assert_eq!(read_project_file(&dir).path, None);
+        let dir = crate::testing::TempDir::new();
+        assert_eq!(read_project_file(dir.path()).path, None);
         std::fs::write(
-            dir.join("t3.json"),
+            dir.path().join("t3.json"),
             r#"{"$schema":"x","worktreeSubmodules":"skip","scripts":[
                 {"name":"Dev","command":"npm run dev","runOnSettle":true,"previewUrl":"http://l"}
             ]}"#,
         )
         .unwrap();
-        let view = read_project_file(&dir);
+        let view = read_project_file(dir.path());
         assert_eq!(view.path.as_deref(), Some("t3.json"));
         let file = view.file.unwrap();
         assert!(
@@ -621,8 +620,8 @@ mod tests {
         );
         assert_eq!(file.worktree_submodules.as_deref(), Some("none"));
         assert!(file.scripts[0].run_on_settle);
-        std::fs::write(dir.join("orbyn.json"), "{ nope").unwrap();
-        let view = read_project_file(&dir);
+        std::fs::write(dir.path().join("orbyn.json"), "{ nope").unwrap();
+        let view = read_project_file(dir.path());
         assert_eq!(
             view.path.as_deref(),
             Some("orbyn.json"),
@@ -630,7 +629,6 @@ mod tests {
         );
         assert!(view.file.is_none());
         assert!(view.problem.is_some());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

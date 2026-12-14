@@ -16,9 +16,8 @@ mod tests {
     use super::*;
     #[test]
     fn image_history_is_bounded_saturating_and_cascades_with_its_project() {
-        let root = std::env::temp_dir().join(crate::util::new_id());
-        std::fs::create_dir(&root).unwrap();
-        let store = Store::open(&root.join("test.sqlite3"), "test").unwrap();
+        let root = crate::testing::TempDir::new();
+        let store = Store::open(&root.path().join("test.sqlite3"), "test").unwrap();
         let project = store
             .add_project(super::super::NewProject {
                 path: "/history",
@@ -40,8 +39,6 @@ mod tests {
         assert_eq!(history["259.png"].0, i64::MAX);
         store.delete_project(&project.id).unwrap();
         assert!(store.project_image_history(&project.id).unwrap().is_empty());
-        drop(store);
-        std::fs::remove_dir_all(root).unwrap();
     }
 }
 #[derive(Clone, Copy)]

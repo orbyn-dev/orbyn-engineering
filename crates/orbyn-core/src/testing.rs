@@ -144,14 +144,15 @@ fn wait_within(
 /// pipes: a pipe held open by a grandchild that outlives the killed child — git's fsmonitor
 /// daemon starts one — would block the read exactly as the wait blocked.
 fn output_within(
-    mut command: std::process::Command,
+    command: std::process::Command,
     timeout: std::time::Duration,
 ) -> Result<std::process::Output, String> {
     let shown = command_line(&command);
-    let folder = std::env::temp_dir();
-    let id = crate::util::new_id();
-    let out = folder.join(format!("orbyn-git-{id}.out"));
-    let err = folder.join(format!("orbyn-git-{id}.err"));
+    let folder = TempDir::new();
+    // Move `command` after `folder` so any `Stdio` file handles inside it close before `folder` drops.
+    let mut command = command;
+    let out = folder.path().join("orbyn-git.out");
+    let err = folder.path().join("orbyn-git.err");
     let capture = |path: &Path, stream: &str| {
         std::fs::File::create(path)
             .map(std::process::Stdio::from)
@@ -167,14 +168,11 @@ fn output_within(
     let waited = wait_within(&mut child, &shown, timeout, || {
         std::fs::read_to_string(&err).unwrap_or_default()
     });
-    let output = waited.map(|status| std::process::Output {
+    waited.map(|status| std::process::Output {
         status,
         stdout: std::fs::read(&out).unwrap_or_default(),
         stderr: std::fs::read(&err).unwrap_or_default(),
-    });
-    let _ = std::fs::remove_file(&out);
-    let _ = std::fs::remove_file(&err);
-    output
+    })
 }
 
 /// Runs a git command the caller built, with its own `-c` overrides say, and panics naming it

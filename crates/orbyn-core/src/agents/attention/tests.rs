@@ -507,19 +507,7 @@ async fn a_quiet_console_with_a_question_appends_the_waiting_event() {
         )
         .unwrap();
     let session = core.terminals.named(&thread_id, "engine-console").unwrap();
-    let watch = Watch {
-        thread_id: thread_id.clone(),
-        terminal_id: "engine-console".into(),
-        terminal_title: "Fake console".into(),
-        engine: "claude".into(),
-        quiet: Duration::from_millis(100),
-        redactor: Arc::new(Redactor::default()),
-        hub: core.attention.clone(),
-        store: core.store.clone(),
-        shell: core.shell.clone(),
-        session,
-    };
-    let task = tokio::spawn(run(watch));
+    let task = tokio::spawn(run(watch_for(&core, &thread_id, session, None)));
     let deadline = Instant::now() + Duration::from_secs(10);
     let event = loop {
         let events = core.store.events_after(&thread_id, 0, 20).unwrap();
@@ -554,6 +542,27 @@ async fn a_quiet_console_with_a_question_appends_the_waiting_event() {
     let _ = core.terminals.close_one(&thread_id, "engine-console");
     task.abort();
     let _ = task.await;
+}
+
+fn watch_for(
+    core: &Arc<Core>,
+    thread_id: &str,
+    session: Arc<crate::host::terminal::PtySession>,
+    on_output: Option<tokio::sync::watch::Sender<u64>>,
+) -> Watch {
+    Watch {
+        thread_id: thread_id.to_owned(),
+        terminal_id: "engine-console".into(),
+        terminal_title: "Fake console".into(),
+        engine: "claude".into(),
+        quiet: Duration::from_millis(100),
+        redactor: Arc::new(Redactor::default()),
+        hub: core.attention.clone(),
+        store: core.store.clone(),
+        shell: core.shell.clone(),
+        session,
+        on_output,
+    }
 }
 
 /// The attention values in a thread's log, oldest first, as the window reads them.
@@ -772,19 +781,13 @@ async fn a_conpty_repaint_after_a_resize_leaves_the_item_open() {
         )
         .unwrap();
     let session = core.terminals.named(&thread_id, "engine-console").unwrap();
-    let watch = Watch {
-        thread_id: thread_id.clone(),
-        terminal_id: "engine-console".into(),
-        terminal_title: "Fake console".into(),
-        engine: "claude".into(),
-        quiet: Duration::from_millis(100),
-        redactor: Arc::new(Redactor::default()),
-        hub: core.attention.clone(),
-        store: core.store.clone(),
-        shell: core.shell.clone(),
-        session: session.clone(),
-    };
-    let task = tokio::spawn(run(watch));
+    let (output_tx, mut output_rx) = tokio::sync::watch::channel(0u64);
+    let task = tokio::spawn(run(watch_for(
+        &core,
+        &thread_id,
+        session.clone(),
+        Some(output_tx),
+    )));
 
     // The question, then quiet: the item is present.
     let waiting = wait_for_op(&core, &thread_id, "waiting", Duration::from_secs(20))
@@ -794,6 +797,7 @@ async fn a_conpty_repaint_after_a_resize_leaves_the_item_open() {
 
     // The strip appears and the pane shrinks: the service resizes the pty and ConPTY redraws it.
     let before = session.scrollback().len();
+    let seen_before = *output_rx.borrow_and_update();
     session.resize(80, 6).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     while session.scrollback().len() == before {
@@ -805,7 +809,13 @@ async fn a_conpty_repaint_after_a_resize_leaves_the_item_open() {
     }
 
     // Nothing was typed and the program printed nothing: the repaint leaves the item alone.
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        output_rx.wait_for(|&n| n > seen_before),
+    )
+    .await
+    .expect("watcher should process the repaint output")
+    .unwrap();
     assert!(
         wait_for_op(&core, &thread_id, "clear", Duration::ZERO)
             .await
@@ -881,19 +891,7 @@ async fn a_first_read_read_as_a_repaint_still_starts_the_quiet_watch() {
         )
         .unwrap();
     let session = core.terminals.named(&thread_id, "engine-console").unwrap();
-    let watch = Watch {
-        thread_id: thread_id.clone(),
-        terminal_id: "engine-console".into(),
-        terminal_title: "Fake console".into(),
-        engine: "claude".into(),
-        quiet: Duration::from_millis(100),
-        redactor: Arc::new(Redactor::default()),
-        hub: core.attention.clone(),
-        store: core.store.clone(),
-        shell: core.shell.clone(),
-        session: session.clone(),
-    };
-    let task = tokio::spawn(run(watch));
+    let task = tokio::spawn(run(watch_for(&core, &thread_id, session.clone(), None)));
     // The strip appearing resizes the pane, and a window is held open across the console's first
     // print: that read arrives as the repaint of a resize rather than as a print of its own.
     let resizing = {
@@ -1009,19 +1007,7 @@ async fn turning_the_setting_off_stops_new_detection_on_an_open_console() {
     }
     // Off before the watcher's first tick could report the question.
     set_enabled(&core, false);
-    let watch = Watch {
-        thread_id: thread_id.clone(),
-        terminal_id: "engine-console".into(),
-        terminal_title: "Fake console".into(),
-        engine: "claude".into(),
-        quiet: Duration::from_millis(100),
-        redactor: Arc::new(Redactor::default()),
-        hub: core.attention.clone(),
-        store: core.store.clone(),
-        shell: core.shell.clone(),
-        session,
-    };
-    let task = tokio::spawn(run(watch));
+    let task = tokio::spawn(run(watch_for(&core, &thread_id, session, None)));
     let off = Instant::now() + Duration::from_secs(3);
     while Instant::now() < off {
         assert_eq!(
