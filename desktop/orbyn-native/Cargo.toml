@@ -18,7 +18,7 @@ publish = false
 alacritty_terminal = "0.26"
 futures-util = "0.3"
 gpui = "0.3"
-gpui_platform = "0.3"
+gpui_platform = { version = "0.3", features = ["font-kit"] }
 orbyn-contracts = { path = "../../crates/orbyn-contracts" }
 orbyn-native-client = { path = "crates/orbyn-native-client" }
 orbyn-native-platform = { path = "crates/orbyn-native-platform" }

@@ -6,7 +6,7 @@ use gpui::{
     div, px,
 };
 use orbyn_native_theme::ThemeTokens;
-use orbyn_native_ui::to_gpui_hsla;
+use orbyn_native_ui::{BotFace, to_gpui_hsla};
 
 use crate::crew::{CrewBotStatus, CrewHubAction, CrewRole, LivingCrewWorkspace};
 
@@ -234,7 +234,6 @@ pub fn render_bot_peek(
 ) -> impl IntoElement {
     let c = tokens.colors;
     let role = state.role;
-    let role_color = role.color(&c);
     let (status_fg, status_bg, status_border) = state.status.badge_colors(&c);
     let pause_label = if state.paused { "Resume" } else { "Pause" };
     let is_paused = state.paused;
@@ -252,22 +251,9 @@ pub fn render_bot_peek(
                 .gap(px(8.0))
                 .min_w_0()
                 .child(
-                    div()
-                        .size(px(26.0))
-                        .flex_shrink_0()
-                        .rounded(px(tokens.radii.pill))
-                        .bg(to_gpui_hsla(c.surfaces.raise))
-                        .border_2()
-                        .border_color(to_gpui_hsla(role_color))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            div()
-                                .size(px(9.0))
-                                .rounded(px(tokens.radii.pill))
-                                .bg(to_gpui_hsla(role_color)),
-                        ),
+                    BotFace::new(role.bot_role())
+                        .expression(state.status.bot_expression())
+                        .size_px(26.0),
                 )
                 .child(
                     div()

@@ -82,7 +82,7 @@ fn main() {
         let reduce_motion = platform.reduce_motion();
 
         cx.set_global(OrbynThemeContext::with_reduce_motion(
-            ThemeMode::Dark,
+            ThemeMode::Light,
             reduce_motion,
         ));
 

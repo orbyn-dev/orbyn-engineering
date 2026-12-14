@@ -11,7 +11,9 @@ mod tests;
 
 use std::sync::{Arc, Mutex};
 
-use gpui::{AppContext, BorrowAppContext, Context, Entity, FocusHandle, KeyDownEvent};
+use gpui::{
+    AppContext, BorrowAppContext, Context, Entity, FocusHandle, KeyDownEvent, SharedString,
+};
 use orbyn_native_client::OrbyndSupervisor;
 use orbyn_native_platform::{PlatformInfo, PlatformShell, WindowChromeMetrics};
 use orbyn_native_theme::ThemeMode;
@@ -33,6 +35,53 @@ pub use state::{AppRoute, OrbynShellState, ShellToast};
 
 gpui::actions!(orbyn_shell, [ToggleCommandPalette, DismissOverlay]);
 
+/// Resolves the UI font family at runtime: prefers `"Geist"` when installed, otherwise falls
+/// back to the platform's native system UI font so text renders crisply without warnings.
+pub fn resolve_ui_font_family(installed_fonts: &[String]) -> SharedString {
+    if installed_fonts
+        .iter()
+        .any(|name| name.eq_ignore_ascii_case("Geist"))
+    {
+        return SharedString::from("Geist");
+    }
+    #[cfg(target_os = "macos")]
+    {
+        SharedString::from(".SystemUIFont")
+    }
+    #[cfg(target_os = "windows")]
+    {
+        SharedString::from("Segoe UI")
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        SharedString::from("sans-serif")
+    }
+}
+
+/// Resolves the monospace font family at runtime: prefers `"JetBrains Mono"` when installed,
+/// otherwise falls back to a crisp native monospace font (`"Menlo"` on macOS, `"Consolas"` on
+/// Windows, `"monospace"` elsewhere).
+pub fn resolve_mono_font_family(installed_fonts: &[String]) -> SharedString {
+    if installed_fonts
+        .iter()
+        .any(|name| name.eq_ignore_ascii_case("JetBrains Mono"))
+    {
+        return SharedString::from("JetBrains Mono");
+    }
+    #[cfg(target_os = "macos")]
+    {
+        SharedString::from("Menlo")
+    }
+    #[cfg(target_os = "windows")]
+    {
+        SharedString::from("Consolas")
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        SharedString::from("monospace")
+    }
+}
+
 /// Root GPUI view composing all Orbyn Native workspace routes, overlays, and `orbynd` state.
 pub struct OrbynShellView {
     pub state: OrbynShellState,
@@ -40,6 +89,7 @@ pub struct OrbynShellView {
     supervisor: Arc<Mutex<Option<OrbyndSupervisor>>>,
     pub(crate) platform_info: PlatformInfo,
     pub(crate) chrome_metrics: WindowChromeMetrics,
+    pub(crate) ui_font_family: SharedString,
     pub(crate) focus_handle: FocusHandle,
     generation: u64,
     worker_abort: Option<tokio::task::AbortHandle>,
@@ -72,7 +122,11 @@ impl OrbynShellView {
         let platform_info = platform.info();
         let chrome_metrics = platform.chrome_metrics();
         let reduce_motion = platform.reduce_motion();
-        let theme_mode = OrbynThemeContext::read(cx).mode;
+        let theme_mode = cx
+            .try_global::<OrbynThemeContext>()
+            .map(|theme| theme.mode)
+            .unwrap_or(ThemeMode::Light);
+        let ui_font_family = resolve_ui_font_family(&cx.text_system().all_font_names());
         let state = OrbynShellState::demo(theme_mode, reduce_motion);
 
         let crew_view = cx.new(|_| LivingCrewWorkspace::new());
@@ -130,6 +184,7 @@ impl OrbynShellView {
             supervisor,
             platform_info,
             chrome_metrics,
+            ui_font_family,
             focus_handle: cx.focus_handle(),
             generation: 0,
             worker_abort: None,

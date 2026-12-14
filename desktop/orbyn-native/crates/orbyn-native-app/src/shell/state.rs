@@ -386,7 +386,7 @@ pub fn boot_shell() {
     let platform = create_platform_shell();
     let metrics = platform.chrome_metrics();
     let reduce_motion = platform.reduce_motion();
-    let mode = ThemeMode::Dark;
+    let mode = ThemeMode::Light;
     tracing::info!(
         os = ?platform.os_kind(),
         titlebar = metrics.titlebar_height_px,

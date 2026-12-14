@@ -5,7 +5,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, px,
 };
 use orbyn_native_theme::ThemeTokens;
-use orbyn_native_ui::to_gpui_hsla;
+use orbyn_native_ui::{BotFace, to_gpui_hsla};
 
 use crate::crew::hub::{CrewCardModel, CrewHubState};
 use crate::crew::session_plan::PlanProgress;
@@ -52,7 +52,6 @@ fn render_crew_card(
 ) -> impl IntoElement {
     let c = tokens.colors;
     let role = card.role;
-    let role_color = role.color(&c);
     let (status_fg, status_bg, status_border) = card.status.badge_colors(&c);
     let card_border = if selected_peek == Some(role) {
         c.semantic.accent_border
@@ -60,22 +59,9 @@ fn render_crew_card(
         c.borders.line
     };
 
-    let avatar = div()
-        .size(px(34.0))
-        .flex_shrink_0()
-        .rounded(px(tokens.radii.pill))
-        .bg(to_gpui_hsla(c.surfaces.raise))
-        .border_2()
-        .border_color(to_gpui_hsla(role_color))
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(
-            div()
-                .size(px(12.0))
-                .rounded(px(tokens.radii.pill))
-                .bg(to_gpui_hsla(role_color)),
-        );
+    let avatar = BotFace::new(role.bot_role())
+        .expression(card.status.bot_expression())
+        .size_px(34.0);
 
     let status_pill = div()
         .flex()

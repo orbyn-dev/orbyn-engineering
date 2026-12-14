@@ -260,6 +260,7 @@ fn file_pill(
     label: SharedString,
     tgt: OpenFileTarget,
     theme: &OrbynThemeContext,
+    mono_font: &SharedString,
     on_open: &Option<OpenFileHandler>,
 ) -> impl IntoElement {
     let tints = semantic_tints(theme.mode);
@@ -273,7 +274,7 @@ fn file_pill(
         .border_color(tints.accent_border)
         .flex()
         .items_center()
-        .font_family(theme.tokens.typography.mono_font);
+        .font_family(mono_font.clone());
     if let Some(h) = on_open.as_ref().map(Rc::clone) {
         el = el.cursor_pointer().on_click(move |_, w, cx| h(&tgt, w, cx));
     }
@@ -324,13 +325,14 @@ fn render_approval(
 fn render_message(
     msg: ThreadMessage,
     theme: &OrbynThemeContext,
+    mono_font: &SharedString,
     on_open: &Option<OpenFileHandler>,
 ) -> impl IntoElement {
     let c = theme.tokens.colors;
     let t = theme.tokens.typography;
     let r = theme.tokens.radii;
     let pill = |id: String, lbl: SharedString, tgt: OpenFileTarget| {
-        file_pill(id, lbl, tgt, theme, on_open)
+        file_pill(id, lbl, tgt, theme, mono_font, on_open)
     };
     let mut hdr = hrow().child(
         txt(t.caption, to_gpui_hsla(c.ink_muted), msg.role.label())
@@ -368,10 +370,11 @@ fn render_message(
                     .gap(px(4.0));
                 if let Some(lang) = language {
                     cb = cb.child(
-                        txt(t.micro, to_gpui_hsla(c.ink_muted), lang).font_family(t.mono_font),
+                        txt(t.micro, to_gpui_hsla(c.ink_muted), lang)
+                            .font_family(mono_font.clone()),
                     );
                 }
-                let body = txt(t.meta, to_gpui_hsla(c.ink), code).font_family(t.mono_font);
+                let body = txt(t.meta, to_gpui_hsla(c.ink), code).font_family(mono_font.clone());
                 el = el.child(cb.child(body));
             }
             MessageBlock::FileReference(tgt) => {
@@ -399,7 +402,8 @@ impl RenderOnce for ThreadCanvas {
         let theme = cx
             .try_global::<OrbynThemeContext>()
             .cloned()
-            .unwrap_or_else(|| OrbynThemeContext::new(ThemeMode::Dark));
+            .unwrap_or_else(|| OrbynThemeContext::new(ThemeMode::Light));
+        let mono_font = crate::shell::resolve_mono_font_family(&cx.text_system().all_font_names());
         let pending = self
             .approvals
             .iter()
@@ -427,7 +431,7 @@ impl RenderOnce for ThreadCanvas {
             .py(px(12.0))
             .gap(px(12.0));
         for msg in self.messages {
-            list = list.child(render_message(msg, &theme, &self.on_open_file));
+            list = list.child(render_message(msg, &theme, &mono_font, &self.on_open_file));
         }
         for approval in self.approvals {
             list = list.child(render_approval(approval, &theme, &self.on_approval));

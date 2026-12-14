@@ -13,7 +13,7 @@ mod tests;
 
 use gpui::{Context, IntoElement, ParentElement, Render, Styled, Window, div, px};
 use orbyn_native_theme::{RgbaColor, ThemeColors};
-use orbyn_native_ui::{OrbynThemeContext, to_gpui_hsla};
+use orbyn_native_ui::{BotExpression, BotRole, OrbynThemeContext, to_gpui_hsla};
 
 pub use bot_peek::{BotPeekState, ToolTraceEntry, ToolTraceStatus, render_bot_peek};
 pub use hub::{CrewCardModel, CrewHubState, HandoffNode, render_crew_hub};
@@ -96,6 +96,16 @@ impl CrewRole {
         }
     }
 
+    /// Maps this [`CrewRole`] to the canonical [`BotRole`] for [`orbyn_native_ui::BotFace`].
+    pub const fn bot_role(self) -> BotRole {
+        match self {
+            Self::Chief => BotRole::Chief,
+            Self::Builder => BotRole::Builder,
+            Self::Reviewer => BotRole::Reviewer,
+            Self::Researcher => BotRole::Researcher,
+        }
+    }
+
     /// Maps a contract bot identifier (case-insensitive) to a canonical [`CrewRole`].
     pub fn from_bot_id(id: &str) -> Option<Self> {
         let normalized = id.trim().to_ascii_lowercase();
@@ -134,6 +144,19 @@ impl CrewBotStatus {
             Self::Done => "Done",
             Self::Failed => "Failed",
             Self::Paused => "Paused",
+        }
+    }
+
+    /// Maps this operational status to an expressive [`BotExpression`] for [`orbyn_native_ui::BotFace`].
+    pub const fn bot_expression(self) -> BotExpression {
+        match self {
+            Self::Ready => BotExpression::Idle,
+            Self::Thinking => BotExpression::Thinking,
+            Self::Coding => BotExpression::Coding,
+            Self::Reviewing => BotExpression::Reviewing,
+            Self::Waiting | Self::Paused => BotExpression::Waiting,
+            Self::Done => BotExpression::Done,
+            Self::Failed => BotExpression::Failed,
         }
     }
 

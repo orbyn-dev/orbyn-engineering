@@ -76,7 +76,7 @@ where
 
 /// Executes deterministic headless readiness checks without creating a window or network socket.
 pub fn run_smoke_exit() -> SmokeSummary {
-    let tokens = ThemeTokens::for_mode(ThemeMode::Dark);
+    let tokens = ThemeTokens::for_mode(ThemeMode::Light);
     let platform = create_platform_shell();
     let info = platform.info();
     let metrics = platform.chrome_metrics();
@@ -98,7 +98,7 @@ pub fn run_smoke_exit() -> SmokeSummary {
         "orbynd_daemon",
     ];
 
-    let ok = tokens.mode == ThemeMode::Dark
+    let ok = tokens.mode == ThemeMode::Light
         && metrics.titlebar_height_px > 0.0
         && !shell_state.command_items.is_empty()
         && !shell_state.workbench.file_sources.is_empty()

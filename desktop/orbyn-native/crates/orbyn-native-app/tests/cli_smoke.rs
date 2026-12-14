@@ -40,7 +40,7 @@ fn cli_smoke_exit_exits_zero_and_emits_valid_ok_json() {
 
     assert_eq!(value["ok"], serde_json::Value::Bool(true));
     assert_eq!(value["routes_count"], serde_json::json!(9));
-    assert_eq!(value["theme_mode"], serde_json::json!("dark"));
+    assert_eq!(value["theme_mode"], serde_json::json!("light"));
     assert!(
         value["version"]
             .as_str()
