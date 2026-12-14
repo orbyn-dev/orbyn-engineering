@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { shortSha } from "../../../lib/format";
 import type {
   SecurityFindingDisposition,
   SecurityFindingSeverity,
@@ -37,10 +38,6 @@ const SEVERITY_LABELS: Record<SecurityFindingSeverity, string> = {
   low: "Low",
   info: "Info",
 };
-
-function shortSha(sha: string): string {
-  return sha.length > 10 ? sha.slice(0, 10) : sha;
-}
 
 export function SecurityReviewReport({
   report,

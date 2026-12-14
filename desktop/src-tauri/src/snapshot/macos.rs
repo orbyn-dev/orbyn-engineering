@@ -114,7 +114,9 @@ impl SetupPlatform for MacSetup {
     fn open_screen_recording_settings(&self) {
         // Best effort: the state answer still reports the grant. The argument is fixed here,
         // never built from page input, and there is no shell.
-        let _ = Command::new("/usr/bin/open")
+        let mut command = Command::new("/usr/bin/open");
+        crate::child_env::for_tool(&mut command);
+        let _ = command
             .arg(SCREEN_RECORDING_SETTINGS)
             .stdout(Stdio::null())
             .stderr(Stdio::null())

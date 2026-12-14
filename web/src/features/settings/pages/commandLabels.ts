@@ -22,6 +22,8 @@ export const COMMAND_LABELS: Record<string, string> = {
   "diff.toggle": "Toggle Changes",
   "editor.openFavorite": "Open in editor",
   "filePicker.toggle": "Find a file",
+  "ide.toggleDock": "Toggle IDE dock",
+  "ide.toggleMode": "Switch IDE mode",
   "modelPicker.toggle": "Choose model",
   "navigation.back": "Back",
   "navigation.forward": "Forward",

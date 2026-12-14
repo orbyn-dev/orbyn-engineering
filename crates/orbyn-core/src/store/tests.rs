@@ -9,6 +9,7 @@ use serde_json::json;
 use super::*;
 use crate::error::CoreError;
 use crate::testing::TempDir;
+use rusqlite::ErrorCode::ConstraintViolation;
 
 pub(super) struct Fixture {
     pub(super) path: PathBuf,
@@ -229,11 +230,11 @@ fn terminal_state_never_changes_even_by_direct_sql() {
         f.store.finish_run(&run, RunState::Completed, None),
         Err(CoreError::RunClosed)
     ));
-    let result = f
+    let res = f
         .store
         .writer()
         .execute("UPDATE runs SET state = 'running' WHERE id = ?1", [&run]);
-    assert!(result.is_err());
+    assert!(res.unwrap_err().sqlite_error_code() == Some(ConstraintViolation));
 }
 
 #[test]
@@ -537,11 +538,10 @@ fn rejected_steer_note_failure_rolls_back_its_queue_insertion() {
     let run = running(&f.store, &f.thread);
     let before = f.store.latest_seq(&f.thread).unwrap();
     f.store.writer().execute_batch("CREATE TRIGGER fixture_reject_event BEFORE INSERT ON thread_events BEGIN SELECT RAISE(ABORT, 'fixture note failure'); END;").unwrap();
-    assert!(
-        f.store
-            .requeue_failed_steer(&run, &f.thread, "steer-6", "all or nothing")
-            .is_err()
-    );
+    assert!(matches!(
+        f.store.requeue_failed_steer(&run, &f.thread, "steer-6", "all or nothing"),
+        Err(CoreError::Store(e)) if e.sqlite_error_code() == Some(ConstraintViolation)
+    ));
     assert!(f.store.list_queue(&f.thread).unwrap().is_empty());
     assert_eq!(f.store.latest_seq(&f.thread).unwrap(), before);
 }

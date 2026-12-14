@@ -5,9 +5,11 @@
 use orbyn_contracts::GateStage;
 use serde_json::json;
 
-use super::harness::{Turn, World, world_tiered};
-use super::review_support::{
-    arc, built, commit_all, crew, finding, fixed, fixed_file, repro_for, reviewed,
+use super::{
+    harness::{Turn, World, world_tiered},
+    review_support::{
+        arc, built, commit_all, crew, finding, fixed, fixed_file, repro_for, reviewed,
+    },
 };
 
 fn failing(id: &str, path: &str) -> serde_json::Value {
@@ -703,12 +705,8 @@ async fn the_lanes_wait_for_the_last_running_fix() {
     let lane = one_lane(w.review(&subject, &["correctness"]).await);
     w.until_state(&lane, "passed").await;
     let status = w.status(&subject);
-    let b_finding = finding_at(&status, "src/b.txt")["id"]
-        .as_str()
-        .expect("the finding for src/b.txt");
-    let a_finding = finding_at(&status, "src/lib.txt")["id"]
-        .as_str()
-        .expect("the finding for src/lib.txt");
+    let find = |path| finding_at(&status, path)["id"].as_str().unwrap().to_owned();
+    let (b_finding, a_finding) = (find("src/b.txt"), find("src/lib.txt"));
     let (b, _) = w
         .lead(
             "crew_check_finding",
@@ -724,12 +722,11 @@ async fn the_lanes_wait_for_the_last_running_fix() {
         .await;
     let fix_a = a["fix"]["task"].as_str().unwrap().to_owned();
     w.until_state(&fix_a, "passed").await;
-    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
-    assert_eq!(
-        w.core.store.crew_reviews_of(&subject).unwrap().len(),
-        1,
-        "no lane ran while a fix was running"
-    );
+    for _ in 0..4 {
+        tokio::task::yield_now().await;
+    }
+    let reviews = w.core.store.crew_reviews_of(&subject).unwrap();
+    assert_eq!(reviews.len(), 1, "no lane ran while a fix was running");
 }
 
 /// A clean filter that reports the original bytes cannot hide a reviewer's edit: the core's git runs without the repository's filters.

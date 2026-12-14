@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::ide::{IdeOpenFileRequest, IdeSelectionHandoff, IdeStatus};
+
 wire! {
 /// What the desktop shell tells the windows. A link or menu item only ever moves
 /// the UI; nothing here can start work.
@@ -31,6 +33,12 @@ pub enum ShellEvent {
         #[ts(type = "number")]
         seq: i64,
     },
+    /// ADE ↔ IDE mode or dock state changed.
+    IdeModeChanged { status: IdeStatus },
+    /// The service asked the IDE shell to open a file location.
+    IdeOpenFile { request: IdeOpenFileRequest },
+    /// The IDE handed off a code selection or diagnostic to ADE.
+    IdeSelectionHandoff { handoff: IdeSelectionHandoff },
 }
 }
 

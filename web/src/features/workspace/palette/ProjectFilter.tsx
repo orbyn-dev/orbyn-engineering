@@ -9,7 +9,7 @@ import { ProjectBadge } from "../../../product/ui/badges";
 import { usePopover } from "../../../ui/usePopover";
 
 export const POPUP_WIDTH = 288;
-/** The popup's tallest size (max-height in shell.css), which the vertical clamp keeps inside the window. */
+/** The popup's tallest size (max-height in features/workspace/sidebar/styles/sidebar-groups.css), which the vertical clamp keeps inside the window. */
 export const POPUP_HEIGHT = 320;
 /** The popup under its trigger, left edges aligned, pulled back in when the window is too small for it. */
 export function popupPlace(

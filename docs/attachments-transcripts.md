@@ -2,7 +2,7 @@
 
 What the web composer and thread need from the service for three Beta frame groups. Transcript export, import and the composer
 attach, the routes under B43, are built and wired in the web (`web/src/features/thread/transcriptFile/` and
-`web/src/features/thread/composer/transcriptsClient.ts`): a file dropped on the composer posts the real attach route and becomes a
+`web/src/features/thread/composer/transcripts/transcriptsClient.ts`): a file dropped on the composer posts the real attach route and becomes a
 transcript chip. The photo conversion route is built and its web client is wired (below): WebP is decoded and written
 again, while HEIC and HEIF are still refused by the service until a decoder is linked, so a HEIC photo shows that message
 instead of uploading as it is. The earlier-messages read is

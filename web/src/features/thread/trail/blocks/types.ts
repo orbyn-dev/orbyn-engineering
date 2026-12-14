@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { SubagentActivity, ToolItem } from "../../../../product/timeline/types";
 import type { useUi } from "../../../../product/state/ui";
-import type { callPath } from "../../toolCalls";
+import type { callPath } from "../../tools/toolCalls";
 import type { parsed } from "../../../../product/timeline/toolTrace";
 
 /** What Block works out once and hands to the renderer for the call's kind. */

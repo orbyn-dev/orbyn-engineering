@@ -543,25 +543,7 @@
   overflow: hidden;
 }
 
-@media (max-width: 640px) {
-  .topbar-branch {
-    max-width: 11ch;
-  }
-}
 @media (max-width: 599px) {
-  .thread-main > .topbar {
-    padding: 0 8px;
-    flex-wrap: nowrap;
-  }
-  .thread-main > .topbar .crumbs {
-    flex-wrap: nowrap;
-  }
-  .thread-main > .topbar .crumbs .page-sub {
-    flex-wrap: nowrap;
-  }
-  .transcript-inner {
-    padding: 12px 16px;
-  }
   .composer {
     padding: 0 8px 4px;
   }
@@ -571,19 +553,9 @@
   .hero-title {
     font-size: var(--text-heading);
   }
-  .text-action {
-    min-height: var(--hit);
-    padding: 0 8px 0 2px;
-  }
   .drawer {
     flex: 1;
     height: auto;
-  }
-  .msg-bubble {
-    max-width: 90%;
-  }
-  .sent-files {
-    max-width: 90%;
   }
 }
 @media (max-width: 420px) {

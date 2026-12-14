@@ -398,17 +398,29 @@ pub fn ask_with_limit(
     limit: Duration,
     show: impl FnOnce() -> bool + Send + 'static,
 ) -> Result<bool, PresenceError> {
+    ask_with_limit_then(flag, limit, show, || {})
+}
+
+fn ask_with_limit_then(
+    flag: &Arc<AtomicBool>,
+    limit: Duration,
+    show: impl FnOnce() -> bool + Send + 'static,
+    on_exit: impl FnOnce() + Send + 'static,
+) -> Result<bool, PresenceError> {
     if flag.swap(true, Ordering::SeqCst) {
         return Err(PresenceError::Busy);
     }
-    struct Release(Arc<AtomicBool>);
-    impl Drop for Release {
+    struct Release<F: FnOnce()>(Arc<AtomicBool>, Option<F>);
+    impl<F: FnOnce()> Drop for Release<F> {
         fn drop(&mut self) {
             self.0.store(false, Ordering::SeqCst);
+            if let Some(on_exit) = self.1.take() {
+                on_exit();
+            }
         }
     }
     let (sender, receiver) = channel();
-    let release = Release(flag.clone());
+    let release = Release(flag.clone(), Some(on_exit));
     std::thread::spawn(move || {
         let _release = release;
         let _ = sender.send(show());
@@ -765,45 +777,13 @@ mod tests {
 
     #[test]
     fn invisible_characters_in_the_text_are_refused() {
-        for c in [
-            '\u{0}',
-            '\u{7}',
-            '\u{1B}',
-            '\u{85}',
-            '\t',
-            '\n',
-            '\u{00AD}',
-            '\u{200B}',
-            '\u{200E}',
-            '\u{200F}',
-            '\u{2028}',
-            '\u{2029}',
-            '\u{202A}',
-            '\u{202E}',
-            '\u{2066}',
-            '\u{2067}',
-            '\u{2069}',
-            '\u{2060}',
-            '\u{3164}',
-            '\u{FE0F}',
-            '\u{FEFF}',
-            '\u{E0041}',
-            '\u{FFA0}',
-            '\u{0600}',
-            '\u{0605}',
-            '\u{06DD}',
-            '\u{070F}',
-            '\u{08E2}',
-            '\u{13430}',
-            '\u{1343F}',
-            '\u{0600}',
-            '\u{0605}',
-            '\u{06DD}',
-            '\u{070F}',
-            '\u{08E2}',
-            '\u{13430}',
-            '\u{1343F}',
-        ] {
+        for c in concat!(
+            "\u{0}\u{7}\u{1B}\u{85}\t\n\u{00AD}\u{200B}\u{200E}\u{200F}\u{2028}\u{2029}\u{202A}\u{202E}",
+            "\u{2066}\u{2067}\u{2069}\u{2060}\u{3164}\u{FE0F}\u{FEFF}\u{E0041}\u{FFA0}",
+            "\u{0600}\u{0605}\u{06DD}\u{070F}\u{08E2}\u{13430}\u{1343F}"
+        )
+        .chars()
+        {
             for bad in [
                 Hold {
                     command_shown: format!("a{c}b"),
@@ -834,10 +814,18 @@ mod tests {
         let presence = Presence::default();
         let flag = presence.dialog_flag();
         let (release, held) = channel::<()>();
-        let result = ask_with_limit(&flag, Duration::from_millis(30), move || {
-            let _ = held.recv();
-            true
-        });
+        let (closed, wait_closed) = channel::<()>();
+        let result = ask_with_limit_then(
+            &flag,
+            Duration::from_millis(30),
+            move || {
+                let _ = held.recv();
+                true
+            },
+            move || {
+                let _ = closed.send(());
+            },
+        );
         // The late click is thrown away: the person's wait ended in a timeout, not an approval.
         assert_eq!(result, Err(PresenceError::Timeout));
         // The dialog is still up: nothing new starts, and no second dialog opens.
@@ -848,15 +836,10 @@ mod tests {
         );
         // Once it is gone, the next approval can.
         drop(release);
-        let mut free = false;
-        for _ in 0..100 {
-            if presence.begin().is_ok() {
-                free = true;
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert!(free);
+        wait_closed
+            .recv_timeout(Duration::from_secs(1))
+            .expect("the dialog thread exited");
+        assert!(presence.begin().is_ok());
         assert_eq!(ask_with_limit(&flag, SHORT, || true), Ok(true));
     }
 

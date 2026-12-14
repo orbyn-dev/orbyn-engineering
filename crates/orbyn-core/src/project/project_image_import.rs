@@ -175,38 +175,32 @@ mod tests {
 
     const PNG: &[u8] = b"\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\x0d\x49\x44\x41\x54\x78\x9c\x63\x60\x68\xf8\xff\x1f\x00\x04\x82\x02\x7f\xe7\xd8\x5a\x6c\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82";
 
-    struct Dir(PathBuf);
-    impl Drop for Dir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-    fn dir() -> Dir {
-        let path = std::env::temp_dir().join(format!("orbyn-import-{}", crate::util::new_id()));
-        std::fs::create_dir_all(&path).unwrap();
-        Dir(path)
+    fn dir() -> crate::testing::TempDir {
+        crate::testing::TempDir::new()
     }
 
     #[test]
     fn an_image_is_copied_once_under_its_content_name() {
         let (data, outside) = (dir(), dir());
-        let source = outside.0.join("Logo.PNG");
+        let source = outside.path().join("Logo.PNG");
         std::fs::write(&source, PNG).unwrap();
-        let hint = import(&data.0, &source).unwrap();
+        let hint = import(data.path(), &source).unwrap();
         let name = imported_name(&hint).expect("a well-formed hint");
         assert_eq!(name, format!("{}.png", hex(&Sha256::digest(PNG))));
         assert_eq!(
-            std::fs::read(data.0.join(DIRECTORY).join(name)).unwrap(),
+            std::fs::read(data.path().join(DIRECTORY).join(name)).unwrap(),
             PNG
         );
         // The copy no longer depends on the original.
         std::fs::remove_file(&source).unwrap();
-        assert!(open(&data.0, name).unwrap().is_some());
-        let again = outside.0.join("copy.png");
+        assert!(open(data.path(), name).unwrap().is_some());
+        let again = outside.path().join("copy.png");
         std::fs::write(&again, PNG).unwrap();
-        assert_eq!(import(&data.0, &again).unwrap(), hint);
+        assert_eq!(import(data.path(), &again).unwrap(), hint);
         assert_eq!(
-            std::fs::read_dir(data.0.join(DIRECTORY)).unwrap().count(),
+            std::fs::read_dir(data.path().join(DIRECTORY))
+                .unwrap()
+                .count(),
             1
         );
     }
@@ -214,68 +208,77 @@ mod tests {
     #[test]
     fn a_wrong_kind_a_large_file_or_a_folder_is_refused() {
         let (data, outside) = (dir(), dir());
-        let fake = outside.0.join("fake.png");
+        let fake = outside.path().join("fake.png");
         std::fs::write(&fake, b"not an image").unwrap();
-        assert!(matches!(import(&data.0, &fake), Err(CoreError::Invalid(_))));
-        let text = outside.0.join("notes.txt");
+        assert!(matches!(
+            import(data.path(), &fake),
+            Err(CoreError::Invalid(_))
+        ));
+        let text = outside.path().join("notes.txt");
         std::fs::write(&text, PNG).unwrap();
-        assert!(matches!(import(&data.0, &text), Err(CoreError::Invalid(_))));
-        let large = outside.0.join("large.png");
+        assert!(matches!(
+            import(data.path(), &text),
+            Err(CoreError::Invalid(_))
+        ));
+        let large = outside.path().join("large.png");
         let mut bytes = PNG.to_vec();
         bytes.resize(IMPORT_LIMIT as usize + 1, 0);
         std::fs::write(&large, bytes).unwrap();
         assert!(matches!(
-            import(&data.0, &large),
+            import(data.path(), &large),
             Err(CoreError::FileTooLarge { .. })
         ));
-        let folder = outside.0.join("folder.png");
+        let folder = outside.path().join("folder.png");
         std::fs::create_dir(&folder).unwrap();
         assert!(matches!(
-            import(&data.0, &folder),
+            import(data.path(), &folder),
             Err(CoreError::Invalid(_))
         ));
         assert!(matches!(
-            import(&data.0, Path::new("relative.png")),
+            import(data.path(), Path::new("relative.png")),
             Err(CoreError::Invalid(_))
         ));
         assert!(
-            !data.0.join(DIRECTORY).exists()
-                || std::fs::read_dir(data.0.join(DIRECTORY)).unwrap().count() == 0
+            !data.path().join(DIRECTORY).exists()
+                || std::fs::read_dir(data.path().join(DIRECTORY))
+                    .unwrap()
+                    .count()
+                    == 0
         );
     }
 
     #[test]
     fn a_png_must_fully_decode_within_the_dimension_budget_before_copying() {
         let (data, outside) = (dir(), dir());
-        let source = outside.0.join("fragment.png");
+        let source = outside.path().join("fragment.png");
         for end in [8, 33, PNG.len() - 10] {
             std::fs::write(&source, &PNG[..end]).unwrap();
-            assert!(import(&data.0, &source).is_err(), "truncated at {end}");
+            assert!(import(data.path(), &source).is_err(), "truncated at {end}");
         }
         let mut wide = std::io::Cursor::new(Vec::new());
         image::RgbaImage::from_pixel(8193, 1, image::Rgba([0, 128, 255, 255]))
             .write_to(&mut wide, image::ImageFormat::Png)
             .unwrap();
         std::fs::write(&source, wide.into_inner()).unwrap();
-        assert!(import(&data.0, &source).is_err());
-        assert!(!data.0.join(DIRECTORY).exists());
+        assert!(import(data.path(), &source).is_err());
+        assert!(!data.path().join(DIRECTORY).exists());
         std::fs::write(&source, PNG).unwrap();
-        assert!(import(&data.0, &source).is_ok());
+        assert!(import(data.path(), &source).is_ok());
     }
 
     #[test]
     fn an_svg_must_be_text_with_an_svg_element() {
         let (data, outside) = (dir(), dir());
-        let good = outside.0.join("mark.svg");
+        let good = outside.path().join("mark.svg");
         std::fs::write(
             &good,
             "<?xml version=\"1.0\"?><svg xmlns=\"http://www.w3.org/2000/svg\"/>",
         )
         .unwrap();
-        assert!(import(&data.0, &good).unwrap().ends_with(".svg"));
-        let bad = outside.0.join("bad.svg");
+        assert!(import(data.path(), &good).unwrap().ends_with(".svg"));
+        let bad = outside.path().join("bad.svg");
         std::fs::write(&bad, "<html></html>").unwrap();
-        assert!(import(&data.0, &bad).is_err());
+        assert!(import(data.path(), &bad).is_err());
     }
 
     #[test]
@@ -308,15 +311,15 @@ mod tests {
     fn a_missing_or_linked_copy_is_not_opened() {
         let data = dir();
         let name = format!("{}.png", "b".repeat(64));
-        assert!(open(&data.0, &name).unwrap().is_none());
+        assert!(open(data.path(), &name).unwrap().is_none());
         #[cfg(unix)]
         {
             let outside = dir();
-            let real = outside.0.join("real.png");
+            let real = outside.path().join("real.png");
             std::fs::write(&real, PNG).unwrap();
-            std::fs::create_dir_all(data.0.join(DIRECTORY)).unwrap();
-            std::os::unix::fs::symlink(&real, data.0.join(DIRECTORY).join(&name)).unwrap();
-            assert!(open(&data.0, &name).unwrap().is_none());
+            std::fs::create_dir_all(data.path().join(DIRECTORY)).unwrap();
+            std::os::unix::fs::symlink(&real, data.path().join(DIRECTORY).join(&name)).unwrap();
+            assert!(open(data.path(), &name).unwrap().is_none());
         }
     }
 }

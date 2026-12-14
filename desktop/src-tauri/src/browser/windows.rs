@@ -77,36 +77,12 @@ use windows::Win32::System::Com::{
 use windows::Win32::UI::Shell::SHCreateMemStream;
 use windows::core::{HSTRING, Interface as _, PWSTR};
 
-use super::page_js::{
-    INSTALL, MAX_PROBE_TEXT_BYTES, MEASURE, READ_CONSOLE, parse_console, parse_measures,
-    parse_probe, wrap_probe,
+use super::page_js::INSTALL;
+use super::policy::{
+    CONSOLE_FAILED, LEFT, MOVED, Read, Replies, START, Slot, Wanted, answers_from, checked_capture,
+    http_status, listening_window, lock_unpoisoned, loopback_text, stopped, unwrap_script_result,
 };
-use super::{
-    Captured, MAX_PNG_BYTES, PageMeasures, Request, TIMEOUT, checked_png, is_loopback, png_size,
-    profile_dir, time_left, window_label,
-};
-
-/// What a job says when the page's console could not be read.
-const CONSOLE_FAILED: &str = "The page's console could not be read.";
-/// What a job says when the page could not be measured.
-const MEASURES_FAILED: &str = "The page could not be measured.";
-/// What a job says when the probe could not run, or was refused for its size.
-const PROBE_FAILED: &str = "The page probe could not run.";
-
-/// The time the job keeps back from its limit for reading the page after the console window, so a
-/// window as long as the limit cannot leave the read with nothing.
-const READ_MARGIN: Duration = Duration::from_millis(500);
-
-/// The document the job's window opens on: no host, no network, and the only navigation that is not
-/// the page's own.
-const START: &str = "about:blank";
-
-/// What a job says when it was stopped because a navigation, or a frame's, left this machine.
-const LEFT: &str = "The page tried to leave this machine.";
-
-/// What a job says when the page navigated again after the load it reports and before its image:
-/// the image would show a document the status does not belong to.
-const MOVED: &str = "The page navigated again before its image could be taken.";
+use super::{Captured, MAX_PNG_BYTES, Request, TIMEOUT, profile_dir, time_left, window_label};
 
 /// What the page's window reports while the job runs.
 enum Event {
@@ -291,18 +267,7 @@ pub(super) fn capture(
                 })
                 .map_err(|error| format!("The page's image could not be taken: {error}."))?;
             let png = taken.recv_timeout(left).map_err(|_| TIMEOUT.to_owned())??;
-            let png = checked_png(png, MAX_PNG_BYTES)?;
-            let size = png_size(&png);
-            if size != Some(request.viewport) {
-                return Err(format!(
-                    "The page was captured at {}x{} instead of {}x{}.",
-                    size.map_or(0, |size| size.0),
-                    size.map_or(0, |size| size.1),
-                    request.viewport.0,
-                    request.viewport.1,
-                ));
-            }
-            Some(png)
+            Some(checked_capture(png, request.viewport, MAX_PNG_BYTES)?)
         } else {
             None
         };
@@ -411,7 +376,7 @@ fn start(setup: PageStart<'_>) -> Result<(), String> {
         // recorded number with it, so a blank image cannot be reported with the status before it.
         let mut id = 0u64;
         let read = unsafe { args.NavigationId(&mut id) }.is_ok().then_some(id);
-        *lock_page(&recording) = recorded(&uri, read);
+        *lock_unpoisoned(&recording) = recorded(&uri, read);
         Ok(())
     }));
     unsafe { core.add_NavigationStarting(&page, std::ptr::null_mut()) }
@@ -423,7 +388,7 @@ fn start(setup: PageStart<'_>) -> Result<(), String> {
         let Some(args) = args else { return Ok(()) };
         let mut id = 0u64;
         let _ = unsafe { args.NavigationId(&mut id) };
-        if *lock_page(&watched) != Some(id) {
+        if *lock_unpoisoned(&watched) != Some(id) {
             // The window's own blank document, not the page.
             return Ok(());
         }
@@ -515,78 +480,6 @@ fn open_page(
         .map_err(|error| format!("The page's address could not be opened: {error}."))
 }
 
-/// What the job reads from the page after its load, decided once from the request.
-struct Wanted {
-    /// How long to listen for console errors, already clamped; none means the console is not read.
-    console: Option<Duration>,
-    metrics: bool,
-    /// The probe wrapped as one guarded expression.
-    probe: Option<String>,
-}
-
-impl Wanted {
-    /// A probe over its limit is refused here, before a window is opened.
-    fn of(request: &Request) -> Result<Self, String> {
-        let probe = match request.probe.as_deref() {
-            Some(text) => Some(wrap_probe(text).map_err(|_| PROBE_FAILED.to_owned())?),
-            None => None,
-        };
-        Ok(Self {
-            console: request.console_window(),
-            metrics: request.metrics,
-            probe,
-        })
-    }
-
-    fn any(&self) -> bool {
-        self.console.is_some() || self.metrics || self.probe.is_some()
-    }
-
-    /// The fixed scripts to run, in the order they are asked.
-    fn scripts(&self) -> Vec<(Slot, String)> {
-        let mut scripts = Vec::new();
-        if self.console.is_some() {
-            scripts.push((Slot::Console, READ_CONSOLE.to_owned()));
-        }
-        if self.metrics {
-            scripts.push((Slot::Measures, MEASURE.to_owned()));
-        }
-        if let Some(probe) = &self.probe {
-            scripts.push((Slot::Probe, probe.clone()));
-        }
-        scripts
-    }
-}
-
-/// Which script a reply belongs to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Slot {
-    Console,
-    Measures,
-    Probe,
-}
-
-/// The replies to the fixed scripts, each already decoded to the script's own JSON text, or none
-/// when the script failed, was never answered or returned anything but a string.
-#[derive(Debug, Default)]
-struct Replies {
-    console: Option<String>,
-    measures: Option<String>,
-    probe: Option<String>,
-}
-
-type Read = (
-    Option<Vec<String>>,
-    Option<PageMeasures>,
-    Option<serde_json::Value>,
-);
-
-/// The longest window the job listens for console errors: the one the request named, never past its
-/// limit, and with the read's margin kept back.
-fn listening_window(window: Duration, left: Duration) -> Duration {
-    window.min(left.saturating_sub(READ_MARGIN))
-}
-
 /// Waits out the console window on the job's own thread, watching what the page's window reports:
 /// a page that leaves this machine while it is listened to is refused, any other event is noise.
 fn listen(
@@ -658,7 +551,7 @@ fn read_page(
     }
     // The scripts ran in the page the window showed while they ran: if it moved on, what they read
     // belongs to another document than the status.
-    if !still_the_same_document(navigation, *lock_page(page)) {
+    if !still_the_same_document(navigation, *lock_unpoisoned(page)) {
         return Err(MOVED.to_owned());
     }
     answers_from(wanted, replies)
@@ -676,7 +569,7 @@ fn run_scripts(
     ended: &AtomicBool,
     results: &mpsc::Sender<Reply>,
 ) -> Result<(), String> {
-    if !still_the_same_document(navigation, *lock_page(page)) {
+    if !still_the_same_document(navigation, *lock_unpoisoned(page)) {
         return Err(MOVED.to_owned());
     }
     // The job may have answered while this callback waited for the window's thread.
@@ -705,53 +598,6 @@ fn run_scripts(
     Ok(())
 }
 
-/// The one layer WebView2 adds around a script's result: it hands back the result as JSON, so a
-/// script that returns a string arrives as a JSON string literal holding that string. Anything that
-/// is not a string literal - `null` for `undefined`, a number, an object - is no reply.
-fn unwrap_script_result(raw: &str) -> Option<String> {
-    match serde_json::from_str::<serde_json::Value>(raw).ok()? {
-        serde_json::Value::String(text) => Some(text),
-        _ => None,
-    }
-}
-
-/// The answer's fields from the scripts' replies, each only when asked for. A reply that is missing,
-/// or that the page's own parser refuses, fails the job with that script's fixed sentence.
-fn answers_from(wanted: &Wanted, replies: Replies) -> Result<Read, String> {
-    let console = if wanted.console.is_some() {
-        let text = replies.console.ok_or_else(|| CONSOLE_FAILED.to_owned())?;
-        // The console is a JSON array of lines; anything else is not the recorder's answer.
-        if !serde_json::from_str::<serde_json::Value>(&text).is_ok_and(|value| value.is_array()) {
-            return Err(CONSOLE_FAILED.to_owned());
-        }
-        Some(parse_console(&text))
-    } else {
-        None
-    };
-    let metrics = if wanted.metrics {
-        let text = replies.measures.ok_or_else(|| MEASURES_FAILED.to_owned())?;
-        if !serde_json::from_str::<serde_json::Value>(&text).is_ok_and(|value| value.is_object()) {
-            return Err(MEASURES_FAILED.to_owned());
-        }
-        Some(parse_measures(&text))
-    } else {
-        None
-    };
-    let probe = if wanted.probe.is_some() {
-        let text = replies.probe.ok_or_else(|| PROBE_FAILED.to_owned())?;
-        let value =
-            parse_probe(&text, MAX_PROBE_TEXT_BYTES).ok_or_else(|| PROBE_FAILED.to_owned())?;
-        // The wrapper's own marker: the probe threw, so no result was read.
-        if value.get("__probe_error").is_some() {
-            return Err(PROBE_FAILED.to_owned());
-        }
-        Some(value)
-    } else {
-        None
-    };
-    Ok((console, metrics, probe))
-}
-
 /// The page's own area, in device pixels, and its rasterisation scale, one image pixel per CSS
 /// pixel whatever scaling the monitor uses: so two machines capture the same page at the same
 /// viewport. Set before the page's address is requested, and set again before its image, so the
@@ -777,13 +623,6 @@ fn set_layout(
         let _ = unsafe { scaled.SetRasterizationScale(1.0) };
     }
     Ok(())
-}
-
-/// True once this job's answer has gone or its limit has passed: the queued callback that asks is
-/// about to start work nobody reads. Both are the job's own state, and the window's thread is not
-/// where the answer was made, so it is asked again immediately before that work starts.
-fn stopped(deadline: Instant, ended: &AtomicBool) -> bool {
-    ended.load(Ordering::SeqCst) || time_left(deadline).is_none()
 }
 
 /// The work a job does before it creates its window: the folders earlier jobs had to leave are tried
@@ -924,18 +763,7 @@ fn navigation_uri(args: &ICoreWebView2NavigationStartingEventArgs) -> String {
 /// The one navigation rule, for the page's own document and for every child frame alike: plain HTTP
 /// on this machine, and the job's own blank document, which names no host and can carry nothing.
 fn navigation_allowed(uri: &str) -> bool {
-    uri == START
-        || url::Url::parse(uri)
-            .map(|url| is_loopback(&url))
-            .unwrap_or(false)
-}
-
-/// The page's latest navigation id, however a poisoned lock is met: it holds one number, so a panic
-/// elsewhere cannot leave it half-written and there is nothing to distrust.
-fn lock_page(latest: &Mutex<Option<u64>>) -> std::sync::MutexGuard<'_, Option<u64>> {
-    latest
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+    uri == START || loopback_text(uri)
 }
 
 /// The number the page's guard records for a navigation that just started, or none when that
@@ -977,12 +805,9 @@ fn completion(response: Option<i32>, error: COREWEBVIEW2_WEB_ERROR_STATUS) -> Re
     if matches!(error, COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED) {
         return Err(failure(error));
     }
-    match response {
-        Some(code) if (100..600).contains(&code) => {
-            u16::try_from(code).map_err(|_| "The page's answer had no status.".to_owned())
-        }
-        _ => Err(failure(error)),
-    }
+    response
+        .and_then(|c| http_status(i64::from(c)).ok())
+        .ok_or_else(|| failure(error))
 }
 
 /// Why the browser could not load the page, in one plain sentence.
@@ -1027,7 +852,7 @@ fn take(
     answer: mpsc::Sender<Result<Vec<u8>, String>>,
 ) -> Result<(), String> {
     // The status is of the navigation that loaded; an image of any other document would contradict it.
-    if !still_the_same_document(navigation, *lock_page(&page)) {
+    if !still_the_same_document(navigation, *lock_unpoisoned(&page)) {
         return Err(MOVED.to_owned());
     }
     // The area and scale the page loaded at: set again so the image cannot be of another layout
@@ -1042,7 +867,7 @@ fn take(
     let handler = CapturePreviewCompletedHandler::create(Box::new(move |outcome| {
         // The page may have navigated while the surface was being rasterised: the image is then of
         // another document than the status, and the job answers with neither.
-        let same_document = still_the_same_document(navigation, *lock_page(&page));
+        let same_document = still_the_same_document(navigation, *lock_unpoisoned(&page));
         let png = match outcome {
             Ok(()) if same_document => unsafe { stream_bytes(&read_back) }
                 .ok_or_else(|| "The page's image could not be read.".to_owned()),
@@ -1114,13 +939,7 @@ static PENDING: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 /// The list of folders still waiting, copied out for a pass.
 #[cfg(test)]
 fn pending_paths() -> Vec<PathBuf> {
-    lock().clone()
-}
-
-fn lock() -> std::sync::MutexGuard<'static, Vec<PathBuf>> {
-    PENDING
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+    lock_unpoisoned(&PENDING).clone()
 }
 
 /// True once the folder is gone: removed now, or never there to begin with.
@@ -1138,7 +957,7 @@ fn sweep(pending: &mut Vec<PathBuf>, mut remove: impl FnMut(&Path) -> bool) -> u
 
 /// Keeps one folder for another attempt.
 fn remember(path: &Path) {
-    let mut pending = lock();
+    let mut pending = lock_unpoisoned(&PENDING);
     if !pending.iter().any(|held| held == path) {
         pending.push(path.to_path_buf());
     }
@@ -1146,7 +965,7 @@ fn remember(path: &Path) {
 
 /// Tries every folder that is still waiting; failures stay for the next pass.
 fn sweep_pending() {
-    let mut pending = lock();
+    let mut pending = lock_unpoisoned(&PENDING);
     let _ = sweep(&mut pending, gone);
 }
 
@@ -1194,28 +1013,6 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-
-    #[test]
-    fn a_job_that_has_answered_or_run_out_loads_nothing_and_takes_no_image() {
-        // The decision the window's thread makes for itself, because the answer is made on another
-        // thread while its callback waits: a job with time left and no answer keeps working.
-        assert!(!stopped(
-            Instant::now() + Duration::from_secs(5),
-            &AtomicBool::new(false)
-        ));
-        // The job has answered - the caller stopped waiting - so nothing started now is read.
-        assert!(stopped(
-            Instant::now() + Duration::from_secs(5),
-            &AtomicBool::new(true)
-        ));
-        // The limit passed while the callback was queued: the same, with time left in neither.
-        assert!(stopped(
-            Instant::now() - Duration::from_millis(1),
-            &AtomicBool::new(false)
-        ));
-        // The queueing itself cannot be exercised without a real webview: this is the decision both
-        // call sites take, not Windows handing a callback back after the deadline.
-    }
 
     #[test]
     fn a_job_abandoned_during_the_sweep_creates_no_window() {
@@ -1431,12 +1228,8 @@ mod tests {
 
     #[test]
     fn a_folder_goes_and_leaves_the_list_only_once_it_is_deleted() {
-        let dir = std::env::temp_dir().join(format!(
-            "orbyn-page-check-{}-pending-bookkeeping",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let temp = crate::testing::TempDir::new("page-check-pending");
+        let dir = temp.path().to_path_buf();
         remember(&dir);
         // The same folder is remembered once, however often it is reported.
         remember(&dir);
@@ -1451,179 +1244,9 @@ mod tests {
 
     #[test]
     fn a_folder_that_is_not_there_is_already_deleted() {
-        let missing = std::env::temp_dir().join(format!(
-            "orbyn-page-check-{}-never-made",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&missing);
+        let temp = crate::testing::TempDir::new("page-check-missing");
+        let missing = temp.path().join("never-made");
         assert!(gone(&missing));
-    }
-
-    fn asked(console: bool, metrics: bool, probe: bool) -> Wanted {
-        Wanted::of(&Request {
-            request_id: "r".to_owned(),
-            url: "http://127.0.0.1/".to_owned(),
-            viewport: (1280, 800),
-            screenshot: false,
-            allowed_ms: 1000,
-            console_ms: console.then_some(50),
-            metrics,
-            probe: probe.then(|| "document.title".to_owned()),
-        })
-        .unwrap()
-    }
-
-    #[test]
-    fn a_script_result_is_decoded_one_layer_and_only_a_string_is_a_reply() {
-        // The runtime hands back JSON: a string result is a JSON string literal around the script's own JSON.
-        assert_eq!(
-            unwrap_script_result(r#""[\"boom\"]""#),
-            Some(r#"["boom"]"#.to_owned())
-        );
-        assert_eq!(unwrap_script_result(r#""[]""#), Some("[]".to_owned()));
-        // `undefined` arrives as `null`; numbers, objects and garbage are not replies either.
-        assert_eq!(unwrap_script_result("null"), None);
-        assert_eq!(unwrap_script_result("42"), None);
-        assert_eq!(unwrap_script_result(r#"{"a":1}"#), None);
-        assert_eq!(unwrap_script_result("not json"), None);
-        assert_eq!(unwrap_script_result(""), None);
-    }
-
-    #[test]
-    fn replies_become_only_the_fields_that_were_asked_for() {
-        let replies = || Replies {
-            console: Some(r#"["boom"]"#.to_owned()),
-            measures: Some(
-                r#"{"total_bytes":10,"js_bytes":4,"dom_nodes":3,"lcp_ms":null}"#.to_owned(),
-            ),
-            probe: Some(r#"{"a":1}"#.to_owned()),
-        };
-        let (console, metrics, probe) = answers_from(&asked(true, true, true), replies()).unwrap();
-        assert_eq!(console, Some(vec!["boom".to_owned()]));
-        assert_eq!(metrics.unwrap().dom_nodes, Some(3));
-        assert_eq!(probe, Some(serde_json::json!({"a": 1})));
-        let (console, metrics, probe) =
-            answers_from(&asked(false, true, false), replies()).unwrap();
-        assert!(console.is_none() && probe.is_none() && metrics.is_some());
-        assert_eq!(
-            answers_from(&asked(false, false, false), Replies::default()).unwrap(),
-            (None, None, None)
-        );
-    }
-
-    #[test]
-    fn a_missing_or_unreadable_reply_fails_with_the_fixed_sentence() {
-        assert_eq!(
-            answers_from(&asked(true, false, false), Replies::default()),
-            Err(CONSOLE_FAILED.to_owned())
-        );
-        assert_eq!(
-            answers_from(
-                &asked(true, false, false),
-                Replies {
-                    console: Some("{}".to_owned()),
-                    ..Replies::default()
-                }
-            ),
-            Err(CONSOLE_FAILED.to_owned())
-        );
-        assert_eq!(
-            answers_from(&asked(false, true, false), Replies::default()),
-            Err(MEASURES_FAILED.to_owned())
-        );
-        assert_eq!(
-            answers_from(
-                &asked(false, true, false),
-                Replies {
-                    measures: Some("[]".to_owned()),
-                    ..Replies::default()
-                }
-            ),
-            Err(MEASURES_FAILED.to_owned())
-        );
-        assert_eq!(
-            answers_from(&asked(false, false, true), Replies::default()),
-            Err(PROBE_FAILED.to_owned())
-        );
-        assert_eq!(
-            answers_from(
-                &asked(false, false, true),
-                Replies {
-                    probe: Some("not json".to_owned()),
-                    ..Replies::default()
-                }
-            ),
-            Err(PROBE_FAILED.to_owned())
-        );
-    }
-
-    #[test]
-    fn a_probe_that_threw_fails_with_the_fixed_sentence() {
-        let threw = |text: &str| {
-            answers_from(
-                &asked(false, false, true),
-                Replies {
-                    probe: Some(text.to_owned()),
-                    ..Replies::default()
-                },
-            )
-        };
-        assert_eq!(
-            threw(r#"{"__probe_error":"ReferenceError: x is not defined"}"#),
-            Err(PROBE_FAILED.to_owned())
-        );
-        // A probe's own object without the marker is its value, and a non-object is never the marker.
-        assert_eq!(
-            threw(r#"{"a":1}"#).unwrap().2,
-            Some(serde_json::json!({"a": 1}))
-        );
-        assert_eq!(threw("[1]").unwrap().2, Some(serde_json::json!([1])));
-    }
-
-    #[test]
-    fn a_probe_over_its_limit_is_refused_before_a_window_opens() {
-        let mut request = Request {
-            request_id: "r".to_owned(),
-            url: "http://127.0.0.1/".to_owned(),
-            viewport: (1280, 800),
-            screenshot: false,
-            allowed_ms: 1000,
-            console_ms: None,
-            metrics: false,
-            probe: Some("x".repeat(MAX_PROBE_TEXT_BYTES + 1)),
-        };
-        assert!(matches!(Wanted::of(&request), Err(why) if why == PROBE_FAILED));
-        request.probe = None;
-        assert!(!Wanted::of(&request).unwrap().any());
-    }
-
-    #[test]
-    fn the_scripts_run_in_a_fixed_order_and_only_when_asked() {
-        let slots: Vec<Slot> = asked(true, true, true)
-            .scripts()
-            .into_iter()
-            .map(|(slot, _)| slot)
-            .collect();
-        assert_eq!(slots, vec![Slot::Console, Slot::Measures, Slot::Probe]);
-        assert!(asked(false, false, false).scripts().is_empty());
-        assert!(!asked(false, false, false).any());
-    }
-
-    #[test]
-    fn the_console_window_never_passes_the_limit_and_keeps_a_margin_for_the_read() {
-        let second = Duration::from_secs(1);
-        assert_eq!(
-            listening_window(Duration::from_millis(100), second),
-            Duration::from_millis(100)
-        );
-        assert_eq!(
-            listening_window(Duration::from_secs(10), second),
-            second - READ_MARGIN
-        );
-        assert_eq!(
-            listening_window(second, Duration::from_millis(100)),
-            Duration::ZERO
-        );
     }
 
     #[test]

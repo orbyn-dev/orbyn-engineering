@@ -499,10 +499,12 @@ impl Git {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_git_source_reads_the_files_of_a_commit_read_only() {
-    let dir = std::env::temp_dir().join(format!("orbyn-escape-files-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let tmp = crate::testing::TempDir::new();
+    let dir = tmp.path();
     std::fs::create_dir_all(dir.join("src")).unwrap();
-    let git = Git { dir: dir.clone() };
+    let git = Git {
+        dir: dir.to_path_buf(),
+    };
     git.run(&["init", "-q"]);
     std::fs::write(dir.join("src/a.rs"), "1\n").unwrap();
     std::fs::write(dir.join("b.rs"), "1\n").unwrap();
@@ -533,15 +535,15 @@ async fn the_git_source_reads_the_files_of_a_commit_read_only() {
     assert_eq!((read.1, read.2, read.3), (None, None, None));
     // Nothing was written to the repository.
     assert_eq!(git.run(&["status", "--porcelain"]), before);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_fix_that_changed_more_than_the_file_limit_is_unresolved_never_shortened() {
-    let dir = std::env::temp_dir().join(format!("orbyn-escape-many-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let git = Git { dir: dir.clone() };
+    let tmp = crate::testing::TempDir::new();
+    let dir = tmp.path();
+    let git = Git {
+        dir: dir.to_path_buf(),
+    };
     git.run(&["init", "-q"]);
     std::fs::write(dir.join("base.txt"), "x\n").unwrap();
     git.run(&["add", "-A"]);
@@ -570,5 +572,4 @@ async fn a_fix_that_changed_more_than_the_file_limit_is_unresolved_never_shorten
     .unwrap();
     assert_eq!(a.map(|f| f.len()), Some(2000));
     assert_eq!(b, None);
-    let _ = std::fs::remove_dir_all(&dir);
 }

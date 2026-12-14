@@ -116,6 +116,8 @@ pub(crate) const DEFAULTS: &[(&str, &str, &str)] = &[
     ("mod+shift+2", "usage.period.week", "usagePageOpen"),
     ("mod+shift+3", "usage.period.month", "usagePageOpen"),
     ("mod+shift+4", "usage.period.quarter", "usagePageOpen"),
+    ("mod+alt+e", "ide.toggleMode", ""),
+    ("mod+l", "ide.toggleDock", "!previewFocus"),
 ];
 
 fn defaults() -> Vec<KeybindingRule> {
@@ -533,14 +535,7 @@ mod tests {
     #[test]
     fn saving_equivalent_chord_in_another_context_replaces_and_stages_the_old_rule() {
         use crate::account::settings_record::{ZONE, keybinding_name};
-        use crate::{CoreConfig, testing::TempDir};
-        let dir = TempDir::new();
-        let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
-        config.engines.lookup_latest = false;
-        let core = Core::open(config).unwrap();
-        core.store
-            .account_enable(ZONE, &[], false, Some("test-device"))
-            .unwrap();
+        let (_dir, core) = core_with_account();
         let old = rule("Mod + Y", "example.action", Some("editor"));
         let other = rule("mod+y", "other.action", Some("browser"));
         let other_chord = rule("alt+z", "example.action", Some("terminal"));

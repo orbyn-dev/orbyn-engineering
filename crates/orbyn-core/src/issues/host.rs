@@ -129,7 +129,13 @@ mod tests {
             "https://",
             "",
         ] {
-            assert!(validate_host(bad).is_err(), "{bad:?} must be refused");
+            assert!(
+                matches!(
+                    validate_host(bad),
+                    Err(CoreError::Invalid(ref msg)) if msg.contains("not allowed")
+                ),
+                "{bad:?} must be refused"
+            );
         }
     }
 

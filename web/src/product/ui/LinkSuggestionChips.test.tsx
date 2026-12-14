@@ -7,7 +7,7 @@ import type { ThreadLinkSuggestion } from "../../generated/ThreadLinkSuggestion"
 import { useConnection } from "../state/connection";
 import { resetLinkSuggestions } from "../state/linkSuggestions";
 import { useThreadPulls } from "../../features/pulls";
-import { PullsRow } from "../../features/thread/PullChip";
+import { PullsRow } from "../../features/thread/header/PullChip";
 import { LinkSuggestionChips } from "./LinkSuggestionChips";
 
 const thread = { id: "t-sugg", project_id: "p1" } as Thread;

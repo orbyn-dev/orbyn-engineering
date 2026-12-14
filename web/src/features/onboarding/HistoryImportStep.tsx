@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { plural } from "../../lib/format";
 import { startHistoryImport, useHistoryImport } from "./historyImport";
 import type { HistorySession } from "../../generated/HistorySession";
 import { historyKey, SessionPickTable } from "../../product/ui/SessionPickTable";
@@ -6,8 +7,6 @@ import { Button } from "../../ui/controls";
 
 /** How many of the newest sessions start out chosen. */
 const CHOSEN_BY_DEFAULT = 3;
-
-const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 /**
  * The ready state's choice: the sessions as a table, newest first, with the three most recent chosen. Import

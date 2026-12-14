@@ -608,6 +608,8 @@ struct Watch {
     store: Arc<Store>,
     shell: Arc<ShellBridge>,
     session: Arc<PtySession>,
+    #[cfg(test)]
+    on_output: Option<tokio::sync::watch::Sender<u64>>,
 }
 
 impl Core {
@@ -680,6 +682,8 @@ impl Core {
             store: self.store.clone(),
             shell: self.shell.clone(),
             session,
+            #[cfg(test)]
+            on_output: None,
         };
         let (thread_id, terminal_id, created_at) = (
             watch.thread_id.clone(),
@@ -705,6 +709,8 @@ async fn run(watch: Watch) {
         store,
         shell,
         session,
+        #[cfg(test)]
+        on_output,
     } = watch;
     let (scrollback, mut output) = session.attach();
     let mut writes = session.writes();
@@ -723,6 +729,7 @@ async fn run(watch: Watch) {
     let mut last_output = Instant::now();
     let mut since = crate::util::now();
     let started = Instant::now();
+    let emit = |notices| emit_all(&store, &shell, notices, &terminal_title, &engine);
     let mut ticks = tokio::time::interval(TICK);
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
@@ -742,13 +749,7 @@ async fn run(watch: Watch) {
                         continue;
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                        emit_all(
-                            &store,
-                            &shell,
-                            hub.closed(&thread_id, &terminal_id),
-                            &terminal_title,
-                            &engine,
-                        );
+                        emit(hub.closed(&thread_id, &terminal_id));
                         return;
                     }
                 };
@@ -767,42 +768,31 @@ async fn run(watch: Watch) {
                 let cause = Print::of(wrote, repaint);
                 if cause == Print::Repaint {
                     printed = true;
+                    #[cfg(test)]
+                    if let Some(tx) = &on_output {
+                        tx.send_modify(|n| *n += 1);
+                    }
                     continue;
                 }
-                let notices = cause.notices(&hub, &thread_id, &terminal_id);
-                emit_all(&store, &shell, notices, &terminal_title, &engine);
+                emit(cause.notices(&hub, &thread_id, &terminal_id));
                 printed = true;
                 last_output = Instant::now();
                 since = crate::util::now();
+                #[cfg(test)]
+                if let Some(tx) = &on_output {
+                    tx.send_modify(|n| *n += 1);
+                }
             }
             changed = writes.changed() => {
                 if changed.is_err() {
-                    emit_all(
-                        &store,
-                        &shell,
-                        hub.closed(&thread_id, &terminal_id),
-                        &terminal_title,
-                        &engine,
-                    );
+                    emit(hub.closed(&thread_id, &terminal_id));
                     return;
                 }
-                emit_all(
-                    &store,
-                    &shell,
-                    hub.input(&thread_id, &terminal_id),
-                    &terminal_title,
-                    &engine,
-                );
+                emit(hub.input(&thread_id, &terminal_id));
             }
             changed = state.changed() => {
                 if changed.is_err() || *state.borrow() != PtyOutputState::Reading {
-                    emit_all(
-                        &store,
-                        &shell,
-                        hub.closed(&thread_id, &terminal_id),
-                        &terminal_title,
-                        &engine,
-                    );
+                    emit(hub.closed(&thread_id, &terminal_id));
                     return;
                 }
             }
@@ -810,13 +800,7 @@ async fn run(watch: Watch) {
                 // The child ending is `closed` even if an inherited descriptor keeps
                 // its output open for a while.
                 if changed.is_err() || exit.borrow().is_some() {
-                    emit_all(
-                        &store,
-                        &shell,
-                        hub.closed(&thread_id, &terminal_id),
-                        &terminal_title,
-                        &engine,
-                    );
+                    emit(hub.closed(&thread_id, &terminal_id));
                     return;
                 }
             }
@@ -835,14 +819,13 @@ async fn run(watch: Watch) {
                 let Some(evaluation) = evaluate(&redactor, &text, session.echo_off()) else {
                     continue;
                 };
-                let notices = hub.quiet(
+                emit(hub.quiet(
                     &thread_id,
                     &terminal_id,
                     now_ms(started),
                     since.clone(),
                     evaluation,
-                );
-                emit_all(&store, &shell, notices, &terminal_title, &engine);
+                ));
             }
         }
     }

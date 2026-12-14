@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { SemDiffChange } from "../../../generated/SemDiffChange";
 import type { SemDiffResponse } from "../../../generated/SemDiffResponse";
 import type { SemEntityRef } from "../../../generated/SemEntityRef";
-import { useAsync } from "../../../lib/useAsync";
+import { isAbortError, useAsync } from "../../../lib/useAsync";
 import {
   groupSemChangesByFile,
   semChangeKindBadge,
@@ -134,10 +134,6 @@ function FallbackCard({
 
 function semChangeKey(change: SemDiffChange, index: number): string {
   return `${change.file_path}:${change.entity_type}:${change.entity_name}:${change.entity_id || index}:${change.start_line ?? ""}`;
-}
-
-function isAbortError(error: unknown): boolean {
-  return error instanceof DOMException && error.name === "AbortError";
 }
 
 type TaggedSemDiff =

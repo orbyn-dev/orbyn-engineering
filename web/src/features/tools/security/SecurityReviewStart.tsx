@@ -1,3 +1,4 @@
+import { shortSha } from "../../../lib/format";
 import type { SecurityReviewPreview } from "./securityApi";
 
 export interface SecurityProjectOption {
@@ -24,10 +25,6 @@ export interface SecurityReviewStartProps {
   onConfirmedChange: (next: boolean) => void;
   onRequestReview: () => void;
   onCancelRequest: () => void;
-}
-
-function shortSha(sha: string): string {
-  return sha.length > 10 ? sha.slice(0, 10) : sha;
 }
 
 export function SecurityReviewStart({

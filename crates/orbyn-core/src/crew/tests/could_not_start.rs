@@ -263,7 +263,7 @@ async fn a_dismiss_that_lands_first_means_the_lead_is_not_asked() {
         "{answer:?}"
     );
     assert_eq!(w.task(&id).state, "cancelled");
-    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    tokio::task::yield_now().await;
     assert_eq!(
         w.sent_to(&w.lead).len(),
         before,

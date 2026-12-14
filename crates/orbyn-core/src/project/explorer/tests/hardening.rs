@@ -176,6 +176,7 @@ async fn a_made_up_id_does_not_make_git_list_on_every_request() {
 
 #[tokio::test]
 async fn a_burst_of_changes_is_announced_once_then_once_more() {
+    tokio::time::pause();
     let reads = ExplorerReads::default();
     let heard = Arc::new(Mutex::new(Vec::new()));
     let sink = heard.clone();
@@ -187,7 +188,9 @@ async fn a_burst_of_changes_is_announced_once_then_once_more() {
     }
     reads.statuses.announce("explorer:other");
     assert_eq!(*heard.lock().unwrap(), ["explorer:p", "explorer:other"]);
-    tokio::time::sleep(ANNOUNCE_GAP * 3).await;
+    tokio::task::yield_now().await;
+    tokio::time::advance(ANNOUNCE_GAP + std::time::Duration::from_millis(5)).await;
+    tokio::task::yield_now().await;
     assert_eq!(
         *heard.lock().unwrap(),
         ["explorer:p", "explorer:other", "explorer:p"]

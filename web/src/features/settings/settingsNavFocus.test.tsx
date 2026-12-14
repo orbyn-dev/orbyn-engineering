@@ -54,7 +54,7 @@ describe("the phone settings chip row (pb-k55-chips)", () => {
   });
 
   it("aligns the chip strip + compact header with the back link at <= 640 px, and keeps the sidebar + breadcrumb from 641 px", async () => {
-    const pages = readCss("styles/pages.css");
+    const pages = readCss("features/settings/styles/settings-extras.css");
     expect(pages).toContain("@media (max-width: 640px)");
     expect(pages).not.toMatch(/@media\s*\(max-width:\s*599px\)/);
 

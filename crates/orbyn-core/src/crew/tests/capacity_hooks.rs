@@ -585,11 +585,11 @@ async fn a_failure_is_retried_three_times_then_left_so_it_cannot_hold_back_newer
 async fn linked_worktrees_of_one_repository_share_the_note_lock_and_lose_no_note() {
     let w = quiet().await;
     let mut merges = chained_merges(&w, 8).await;
-    let base = std::env::temp_dir().join(format!("orbyn-wt-{}-{}", std::process::id(), NOW));
+    let base_dir = crate::testing::TempDir::new();
+    let base = base_dir.path();
     let mut paths = vec![w.repo.clone()];
     for name in ["a", "b"] {
         let path = base.join(name);
-        std::fs::create_dir_all(&base).unwrap();
         gitq(
             &w.repo,
             &["worktree", "add", "-q", "--detach", &path.to_string_lossy()],
@@ -614,7 +614,6 @@ async fn linked_worktrees_of_one_repository_share_the_note_lock_and_lose_no_note
     let notes_ref = format!("--ref={NOTE_REF}");
     let listed = gitq(&w.repo, &["notes", &notes_ref, "list"]).await;
     let count = gitq(&w.repo, &["rev-list", "--count", NOTE_REF]).await;
-    let _ = std::fs::remove_dir_all(&base);
     assert_eq!(listed.lines().count(), 8, "{listed}");
     assert_eq!(count.trim(), "8");
 }
