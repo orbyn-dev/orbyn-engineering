@@ -8,7 +8,7 @@ use crate::store::Store;
 
 /// Extension methods on [`Store`] for Crew goal state transitions.
 pub trait CrewGoalStore {
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     fn create_crew_goal(
         &self,
         thread: &str,
@@ -85,7 +85,7 @@ pub trait CrewGoalStore {
 }
 
 impl CrewGoalStore for Store {
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     fn create_crew_goal(
         &self,
         thread: &str,
