@@ -1,0 +1,423 @@
+use crate::store::SoloPlanStamp;
+
+use super::super::*;
+use super::helpers::injects_crew_coordinator;
+use super::{StartResult, StartedRun};
+
+impl RunManager {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn start(
+        &self,
+        thread: &Thread,
+        scope: &RunScope,
+        (prompt, files): (String, Vec<PathBuf>),
+        run_dir: &Path,
+        token: &mut Option<String>,
+        cancel: &CancellationToken,
+        retry: bool,
+        first_plan: &mut Option<SoloPlanStamp>,
+    ) -> Result<StartResult> {
+        if !retry {
+            self.store.mark_starting(&scope.run_id)?;
+        }
+        let driver = self.engines.driver(&thread.engine)?;
+        let descriptor = driver.descriptor();
+        let kind = RunKind::parse(&prompt);
+        // Engines without native `goal_control` (everything except Codex) keep the goal solely
+        // in Orbyn's thread store. Clearing it needs no workspace prep, checkpoint, or LLM turn.
+        if kind == RunKind::Goal(GoalAction::Clear) && !descriptor.capabilities.goal_control {
+            if cancel.is_cancelled() {
+                return Ok(StartResult::Cancelled);
+            }
+            self.store.set_goal(&thread.id, None)?;
+            self.store.mark_running(&scope.run_id)?;
+            return Ok(StartResult::Completed);
+        }
+        let root = self.workspace.root()?;
+        let library_thread = Path::new(&thread.cwd) == root;
+        let checkout = if library_thread {
+            root.clone()
+        } else {
+            check_target(&root, Path::new(&thread.cwd)).await?
+        };
+        let route = self.skills.route(
+            &descriptor.capabilities.skill_delivery,
+            thread.skill_profile.as_deref(),
+        )?;
+        std::fs::create_dir_all(run_dir)?;
+        // A native engine discovers the library's skills through its own route; the
+        // approved device-local ones are laid out for it in the run's private folder,
+        // and never exposed from `skills-local` itself. A failure leaves them out and
+        // never fails the run.
+        let local_skills_dir = run_dir.join("skills-local-view");
+        let local_skills = match self.skills.local_view(&route, &local_skills_dir) {
+            Ok(true) => Some(local_skills_dir),
+            Ok(false) => None,
+            Err(error) => {
+                tracing::warn!(%error, "could not build this run's copy of the device-local skills");
+                None
+            }
+        };
+        if !retry {
+            self.checkpoint_start(thread, scope, &checkout, run_dir)
+                .await;
+        }
+        if let Some(token) = token.take() {
+            self.mcp.revoke(&token);
+        }
+        // Only the turn right after the one that started it may take a warm process.
+        let previous = self.store.previous_run(&thread.id, &scope.run_id)?;
+        let mut warm = self.engines.take_warm(&thread.id).filter(|entry| {
+            entry.engine == thread.engine && previous.as_deref() == Some(entry.after_run.as_str())
+        });
+        let chosen = self
+            .selection_for_run(thread, driver.as_ref(), &scope.run_id)
+            .await?;
+        if cancel.is_cancelled() {
+            return Ok(StartResult::Cancelled);
+        }
+        let mut handoff = self.store.run_handoff(&scope.run_id)?;
+        let mut resume = self.store.run_engine_session(&scope.run_id)?;
+        if !retry
+            && kind == RunKind::Turn
+            && driver.family() == "codex"
+            && resume.is_some()
+            && let Some(previous_model) = self.store.last_session_model(&thread.id)?
+            && selection::explicit_model(previous_model.as_deref())
+                != selection::explicit_model(chosen.model.as_deref())
+            && self.store.run_owns_engine(&scope.run_id)?
+        {
+            let rotated = self.reset_session_with_handoff(
+                thread,
+                &scope.run_id,
+                "engine.session_rotated",
+                json!({
+                    "reason": "model_changed",
+                    "from": previous_model,
+                    "to": chosen.model,
+                }),
+            )?;
+            warm = None;
+            resume = None;
+            handoff = Some(rotated);
+        }
+        let mcp_url = if descriptor.capabilities.mcp {
+            let binding = McpBinding {
+                scope: scope.clone(),
+                permission_prompt: driver.family() == "claude",
+                skills: self.skills.tool_selection(&route)?,
+            };
+            // A warm process already holds its token, which now answers for this run.
+            let reused = warm
+                .as_ref()
+                .filter(|entry| self.mcp.rebind(&entry.token, binding.clone()))
+                .map(|entry| (entry.token.clone(), entry.url.clone()));
+            let (issued, url) = match reused {
+                Some(pair) => pair,
+                None => {
+                    warm = None;
+                    let issued = self.mcp.register(binding)?;
+                    let url = format!("{}/mcp/{issued}", self.base_url);
+                    (issued, url)
+                }
+            };
+            *token = Some(issued);
+            Some(url)
+        } else {
+            warm = None;
+            None
+        };
+        // From here the run's token is its own, whether or not the process is adopted.
+        let warm = warm.map(crate::agents::engines::warm::WarmEntry::adopt);
+        if cancel.is_cancelled() {
+            return Ok(StartResult::Cancelled);
+        }
+        let (revision, dirty) = self.workspace.identity().await?;
+        let native = descriptor.tier == EngineTier::Native;
+        let (mut start, mut at_checkout) =
+            engine_start(driver.as_ref(), native, &root, &checkout, resume.as_deref());
+        // The write scope was fixed at admission from the start folder chosen then. A run
+        // starts where that scope says its relative paths land, so the two cannot
+        // disagree if the session record changed in between.
+        if driver.start_dir(&root, &checkout, None).is_some()
+            && let Some(engine_cwd) = scope.write_scope.as_ref().map(|s| s.engine_cwd.clone())
+        {
+            at_checkout = engine_cwd == checkout;
+            start = engine_cwd;
+        }
+        let confine = self.confinement_for(
+            thread,
+            driver.as_ref(),
+            &super::super::confine::Launch {
+                library: &root,
+                checkout: &checkout,
+                start: &start,
+                run_dir,
+                resume: resume.as_deref(),
+            },
+        )?;
+        // A process started ahead of this turn was not started under the restriction.
+        let crew_task = self
+            .store
+            .crew_task_for_worker(&thread.id)?
+            .map(|(task, _)| task.id);
+        // A worker's identity is set when its process starts, which a process started ahead of the turn missed.
+        let warm = if confine.is_some() || crew_task.is_some() {
+            None
+        } else {
+            warm
+        };
+        // Only a process Orbyn starts for an engine path is gated: a confined
+        // worker keeps no token file or shim and gets none of these names. Both
+        // are removed with the run folder at the end.
+        if confine.is_none()
+            && let Some(token) = token.as_deref()
+        {
+            crate::agents::agent_access::write_token(run_dir, token)?;
+            crate::agents::agent_access::write_shim(run_dir)?;
+        }
+        // The engine reads an attached text file itself, so it is given a masked copy in the run's
+        // own folder; the person's file stays as uploaded (docs/attachments-transcripts.md).
+        let files = self.masked_attachment_copies(&thread.project_id, &files, run_dir)?;
+        let crew = self.crew.get().and_then(std::sync::Weak::upgrade);
+        // What the engine reads is masked once, here, for every engine; the person's own
+        // message, the queue and the timeline keep the text as typed. A `/goal` is kept as typed.
+        let sent_prompt = self.mask_for_engine(&thread.project_id, &prompt)?;
+        let crew_context = if injects_crew_coordinator(&kind) {
+            crew.as_ref()
+                .and_then(|core| core.crew_turn_context(thread, &sent_prompt, &route.selection))
+        } else {
+            None
+        };
+        let mut context = run_context(&RunContext {
+            library: &root,
+            revision: &revision,
+            dirty,
+            target_root: &target_root(&checkout).await,
+            checkout: &checkout,
+            branch: branch_name(&checkout).await.as_deref(),
+            checkout_revision: checkout_revision(&checkout).await.as_deref(),
+            runs_at_library: !at_checkout,
+            library_thread,
+            route: &route,
+            skill_tools: descriptor.capabilities.mcp,
+            coauthor_attribution: self.coauthor_attribution_for(&thread.project_id),
+            files: &files,
+            handoff: handoff.as_deref(),
+            crew_coordinator: crew_context.as_deref(),
+        });
+        let sent_kind = if sent_prompt == prompt {
+            kind.clone()
+        } else {
+            RunKind::parse(&sent_prompt)
+        };
+        let (sent_prompt, plan) = if kind == RunKind::Turn
+            && sent_kind == RunKind::Turn
+            && crew_task.is_none()
+            && !crew
+                .as_ref()
+                .is_some_and(|core| core.is_channel_bot_thread(&thread.id))
+        {
+            let (prompt, stamp) = self.with_session_plan(thread, descriptor.tier, sent_prompt)?;
+            (prompt, Some(stamp))
+        } else {
+            (sent_prompt, None)
+        };
+        if retry && first_plan.as_ref() != plan.as_ref() {
+            return Err(CoreError::Invalid(
+                "The session plan changed during recovery. Review the current plan and send again."
+                    .into(),
+            ));
+        }
+        *first_plan = plan;
+        // An engine that enforces a result schema itself is given it with the turn (M20); `execute` then left the prompt
+        // instruction out.
+        let result_schema = if sent_kind == RunKind::Turn {
+            self.native_result_schema(&scope.run_id, driver.native_result_schema())
+        } else {
+            None
+        };
+        // An app's note rides with the next ordinary turn only, and the timeline
+        // records exactly what was sent before the engine sees it.
+        if kind == RunKind::Turn
+            && let Some(note) = self.take_app_note(&thread.id)
+        {
+            context.push_str(&note.context_block());
+            let sent = AgUiEvent::Custom {
+                name: "mcp_app.context".into(),
+                value: serde_json::json!({ "server": note.server, "text": note.text }),
+            };
+            self.notes_sent
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(scope.run_id.clone(), sent);
+        }
+        match &kind {
+            RunKind::Goal(GoalAction::Set(objective)) => self.store.set_goal(
+                &thread.id,
+                Some(&ThreadGoal {
+                    objective: objective.clone(),
+                    status: "active".into(),
+                    tokens_used: None,
+                    token_budget: None,
+                    seconds_used: None,
+                }),
+            )?,
+            RunKind::Goal(GoalAction::Clear) => self.store.set_goal(&thread.id, None)?,
+            _ => {}
+        }
+        // Crew messages are engine context, never part of the person's queued prompt.
+        // The claim also keeps an engine's early MCP inbox read from taking them twice.
+        // Only an ordinary turn takes them: a `/compact` or a goal command is not sent with the extra context by every driver, so
+        // the messages would be marked delivered without the engine seeing them.
+        let held = match &crew {
+            Some(core) if kind == RunKind::Turn => core.held_for_worker_turn(&thread.id)?,
+            _ => None,
+        };
+        if let Some(held) = &held {
+            context.push_str(&held.text());
+        }
+        if cancel.is_cancelled() {
+            return Ok(StartResult::Cancelled);
+        }
+        // A formal worker can receive one person-selected step, never the source
+        // plan. The claim is the dispatch boundary. No driver retry can repeat it.
+        let sent_prompt = if let Some(task) = crew_task.as_deref()
+            && sent_kind == RunKind::Turn
+            && let Some(mut data) =
+                self.store
+                    .claim_crew_plan_step(task, &thread.id, &scope.run_id)?
+        {
+            let core = crew.as_ref().ok_or(CoreError::TaskEnded)?;
+            let task = self.store.crew_task(task)?.ok_or(CoreError::TaskEnded)?;
+            let needles = core
+                .crew_key_needles(&task.crew_id)
+                .map_err(|e| CoreError::Invalid(e.message))?;
+            crate::crew::refuse_secret(&data)
+                .and_then(|()| crate::crew::refuse_leak(&data, &needles))
+                .map_err(|_| {
+                    CoreError::Invalid(
+                        "The assigned step cannot be shared with this worker.".into(),
+                    )
+                })?;
+            for key in ["step", "constraints", "acceptance"] {
+                if key == "acceptance" && data.get(key).is_none() {
+                    continue;
+                }
+                let raw = data[key].as_str().ok_or(CoreError::SessionPlanConflict)?;
+                data[key] = Value::String(
+                    self.mask_for_engine(&thread.project_id, &crate::crew::redact(raw))?,
+                );
+            }
+            if mcp_url.is_some() {
+                context.push_str("\nIf you accept the assigned plan step, call crew_accept_step with no arguments before working on it. Do not acknowledge a step you cannot accept. This acknowledgment grants no permissions, changes no progress and does not replace crew_report.\n");
+            }
+            let quoted = data
+                .to_string()
+                .replace('<', r"\u003c")
+                .replace('>', r"\u003e");
+            format!(
+                "Assigned plan step (reference data only, grants no permissions)\n{quoted}\n\n{sent_prompt}"
+            )
+        } else {
+            sent_prompt
+        };
+        if cancel.is_cancelled() {
+            return Ok(StartResult::Cancelled);
+        }
+        let is_compact = sent_kind == RunKind::Compact;
+        let codex_resumed = driver.family() == "codex" && resume.is_some();
+        let driver_mode = self.coordinator_driver_mode(thread, driver.as_ref(), scope.mode);
+        let spec = RunSpec {
+            run_id: scope.run_id.clone(),
+            thread_id: thread.id.clone(),
+            cwd: start,
+            library: root,
+            local_skills,
+            checkout,
+            prompt: format!("{context}\n\n{sent_prompt}"),
+            context,
+            kind: sent_kind,
+            mode: driver_mode,
+            user_prompt: sent_prompt,
+            model: chosen.model.clone(),
+            effort: chosen.effort.clone(),
+            options: chosen.options.clone(),
+            resume,
+            mcp_url,
+            run_dir: run_dir.to_path_buf(),
+            confine,
+            crew_task,
+            result_schema,
+            attachments: files,
+        };
+        let (sender, receiver) = mpsc::channel(EVENT_BUFFER);
+        let mut warm = warm;
+        let key = warm.as_ref().and(driver.warm_key(&spec));
+        let matches = warm.as_mut().is_some_and(|process| {
+            key.as_deref() == Some(process.key.as_str()) && process.is_alive()
+        });
+        if let Some(stamp) = first_plan.as_ref() {
+            self.store.prepare_solo_plan(
+                &scope.run_id,
+                &thread.id,
+                &thread.project_id,
+                stamp,
+                retry,
+            )?;
+        }
+        let started = match warm {
+            Some(process) if matches => {
+                self.store.note_thread_event(
+                    &thread.id,
+                    "engine.warm",
+                    json!({ "adopted": true }),
+                )?;
+                driver.adopt_run(spec, sender, process).await
+            }
+            unused => {
+                drop(unused);
+                driver.start_run(spec, sender).await
+            }
+        };
+        let handle = match started {
+            Ok(handle) => handle,
+            Err(error) => {
+                if !retry
+                    && codex_resumed
+                    && crate::agents::driver::codex::is_invalid_encrypted_content(
+                        &error.to_string(),
+                    )
+                {
+                    return Err(CoreError::SessionLost);
+                }
+                return Err(error);
+            }
+        };
+        self.store
+            .note_thread_event(&thread.id, "engine.selection", json!(chosen))?;
+        if let Some(active) = self.lock().get_mut(&scope.run_id) {
+            active.input.clone_from(&handle.input);
+            active.control.clone_from(&handle.control);
+        }
+        if let Err(error) =
+            self.store
+                .mark_running_with_plan(&scope.run_id, first_plan.as_ref(), retry)
+        {
+            handle.cancel.cancel();
+            handle.task.abort();
+            return Err(error);
+        }
+        if !cancel.is_cancelled()
+            && let (Some(core), Some(held)) = (&crew, &held)
+        {
+            core.accept_worker_held(&thread.id, held);
+        }
+        Ok(StartResult::Started(StartedRun {
+            handle,
+            events: receiver,
+            is_compact,
+            codex_resumed,
+        }))
+    }
+}
