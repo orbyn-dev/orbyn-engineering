@@ -1,18 +1,17 @@
 //! Native 336px System Tray Popover view matching `#ng-tray-popover` with
-//! deterministic macOS (`⌘`) and Windows/Linux (`Ctrl+`) shortcut labels.
+//! borderless `StatusPill`, `UsageMeter`, crisp SVG icons, and OS-formatted shortcuts.
 
 use std::sync::Arc;
 
 use gpui::{
-    Context, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
+    Context, FontWeight, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
     StatefulInteractiveElement, Styled, Window, div, px,
 };
 use orbyn_native_platform::OsKind;
 use orbyn_native_theme::RgbaColor;
-use orbyn_native_ui::{OrbynThemeContext, to_gpui_hsla};
+use orbyn_native_ui::{OrbynThemeContext, StatusPill, StatusTone, UsageMeter, to_gpui_hsla};
 
-use super::usage::budget_status;
-use super::{meta_badge, progress_meter, status_pill};
+use super::{meta_badge, svg_icon};
 
 /// Canonical tray popover body width in logical pixels (`tokens/native-tokens.json`).
 pub const TRAY_POPOVER_WIDTH_PX: f32 = 336.0;
@@ -230,6 +229,7 @@ impl TrayPopoverView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let c = theme.tokens.colors;
+        let hover_bg = to_gpui_hsla(c.surfaces.hover);
         let dot = item.status.dot_color(theme);
         let meta_color = if item.status == TrayThreadStatus::Waiting {
             c.semantic.amber
@@ -240,9 +240,11 @@ impl TrayPopoverView {
 
         div()
             .id(SharedString::from(format!("tray-thread-{}", item.id)))
-            .px(px(10.0))
-            .py(px(6.0))
-            .rounded(px(theme.tokens.radii.sm))
+            .px(px(12.0))
+            .py(px(8.0))
+            .border_b_1()
+            .border_color(to_gpui_hsla(c.borders.line))
+            .hover(move |s| s.bg(hover_bg))
             .flex()
             .items_center()
             .justify_between()
@@ -258,20 +260,21 @@ impl TrayPopoverView {
                     .gap(px(8.0))
                     .child(
                         div()
-                            .size(px(7.0))
-                            .rounded(px(theme.tokens.radii.pill))
-                            .bg(to_gpui_hsla(dot)),
+                            .size(px(6.5))
+                            .rounded_full()
+                            .bg(to_gpui_hsla(dot))
+                            .flex_shrink_0(),
                     )
                     .child(
                         div()
-                            .text_size(px(theme.tokens.typography.meta))
+                            .text_size(px(12.5))
                             .text_color(to_gpui_hsla(c.text.t1))
                             .child(item.title.clone()),
                     ),
             )
             .child(
                 div()
-                    .text_size(px(theme.tokens.typography.caption))
+                    .text_size(px(11.5))
                     .text_color(to_gpui_hsla(meta_color))
                     .child(item.meta.clone()),
             )
@@ -282,54 +285,34 @@ impl Render for TrayPopoverView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = OrbynThemeContext::read(cx).clone();
         let c = theme.tokens.colors;
-        let s = c.semantic;
+        let hover_bg = to_gpui_hsla(c.surfaces.hover);
 
         let active_count = self.running_count() + self.waiting_count();
-        let header_pill = status_pill(
-            &format!("{active_count} active"),
-            s.accent,
-            s.accent_bg,
-            s.accent_border,
-            &theme,
-        );
+        let header_pill = StatusPill::new(if active_count > 0 {
+            StatusTone::Working
+        } else {
+            StatusTone::Done
+        })
+        .label(format!("{active_count} active"));
 
         let active_items: Vec<TrayThreadItem> =
             self.active_threads().into_iter().cloned().collect();
         let finished_items: Vec<TrayThreadItem> =
             self.finished_threads().into_iter().cloned().collect();
 
-        let mut active_list = div().px(px(6.0)).py(px(4.0)).flex().flex_col().gap(px(2.0));
-        for item in &active_items {
-            active_list = active_list.child(self.render_thread_row(item, &theme, cx));
+        let mut sessions = div().flex().flex_col();
+        for item in active_items.iter().chain(finished_items.iter()) {
+            sessions = sessions.child(self.render_thread_row(item, &theme, cx));
         }
 
-        let finished_list = (!finished_items.is_empty()).then(|| {
-            let mut list = div()
-                .px(px(6.0))
-                .py(px(4.0))
-                .border_t_1()
-                .border_color(to_gpui_hsla(c.borders.line))
-                .flex()
-                .flex_col()
-                .gap(px(2.0));
-            for item in &finished_items {
-                list = list.child(self.render_thread_row(item, &theme, cx));
-            }
-            list
-        });
-
-        let meter_level = budget_status(self.plan_percent);
-        let usage_card = div()
-            .mx(px(10.0))
-            .my(px(8.0))
-            .p(px(10.0))
-            .rounded(px(theme.tokens.radii.md))
-            .bg(to_gpui_hsla(c.surfaces.bg))
-            .border_1()
+        let usage_strip = div()
+            .px(px(12.0))
+            .py(px(10.0))
+            .border_b_1()
             .border_color(to_gpui_hsla(c.borders.line))
             .flex()
             .flex_col()
-            .gap(px(6.0))
+            .gap(px(7.0))
             .child(
                 div()
                     .flex()
@@ -337,48 +320,29 @@ impl Render for TrayPopoverView {
                     .justify_between()
                     .child(
                         div()
-                            .text_size(px(theme.tokens.typography.caption))
-                            .text_color(to_gpui_hsla(c.text.t1))
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(to_gpui_hsla(c.text.t2))
                             .child("Plan usage"),
                     )
                     .child(meta_badge(&self.plan_tier, &theme)),
             )
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .text_size(px(theme.tokens.typography.caption))
-                    .child(
-                        div()
-                            .text_color(to_gpui_hsla(c.text.t2))
-                            .child(format!("{:.0}% of weekly limit", self.plan_percent)),
-                    )
-                    .child(
-                        div()
-                            .text_color(to_gpui_hsla(c.text.t3))
-                            .child(self.plan_resets.clone()),
-                    ),
-            )
-            .child(progress_meter(
-                self.plan_percent,
-                meter_level.fill_color(&theme),
-                &theme,
-            ));
+                UsageMeter::new(self.plan_percent)
+                    .label(format!("{:.0}% of weekly limit", self.plan_percent))
+                    .value_label(self.plan_resets.clone()),
+            );
 
         let [(open_lbl, open_sc), (new_lbl, new_sc), (quit_lbl, quit_sc)] = self.footer_shortcuts();
 
         let footer = div()
-            .px(px(6.0))
-            .pb(px(6.0))
-            .pt(px(4.0))
-            .border_t_1()
-            .border_color(to_gpui_hsla(c.borders.line))
+            .p(px(6.0))
             .flex()
             .flex_col()
             .gap(px(2.0))
             .child(tray_footer_row(
                 "tray-open-orbyn",
+                "layout-panel-right",
                 open_lbl,
                 open_sc,
                 TrayAction::OpenOrbyn,
@@ -387,6 +351,7 @@ impl Render for TrayPopoverView {
             ))
             .child(tray_footer_row(
                 "tray-new-thread",
+                "plus",
                 new_lbl,
                 new_sc,
                 TrayAction::NewThread,
@@ -395,6 +360,7 @@ impl Render for TrayPopoverView {
             ))
             .child(tray_footer_row(
                 "tray-quit-orbyn",
+                "x",
                 quit_lbl,
                 quit_sc,
                 TrayAction::QuitOrbyn,
@@ -402,12 +368,29 @@ impl Render for TrayPopoverView {
                 cx,
             ));
 
+        let icon_btn = |id: &'static str, icon: &'static str, action: TrayAction| {
+            div()
+                .id(id)
+                .size(px(24.0))
+                .rounded(px(6.0))
+                .hover(move |s| s.bg(hover_bg))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .on_click(cx.listener(move |view, _event, _window, _cx| {
+                    view.dispatch(action.clone());
+                }))
+                .child(svg_icon(icon, 13.0, c.text.t3))
+        };
+
         div()
             .w(px(TRAY_POPOVER_WIDTH_PX))
             .rounded(px(theme.tokens.radii.lg))
             .bg(to_gpui_hsla(c.surfaces.popover))
             .border_1()
-            .border_color(to_gpui_hsla(c.borders.line2))
+            .border_color(to_gpui_hsla(c.borders.line))
+            .overflow_hidden()
             .flex()
             .flex_col()
             .child(
@@ -419,23 +402,47 @@ impl Render for TrayPopoverView {
                     .flex()
                     .items_center()
                     .justify_between()
+                    .gap(px(8.0))
                     .child(
                         div()
-                            .text_size(px(theme.tokens.typography.meta))
-                            .text_color(to_gpui_hsla(c.text.t1))
-                            .child("Orbyn Engineering"),
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .text_size(px(13.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(to_gpui_hsla(c.text.t1))
+                                    .child("Orbyn Engineering"),
+                            )
+                            .child(header_pill),
                     )
-                    .child(header_pill),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(2.0))
+                            .child(icon_btn(
+                                "tray-refresh-btn",
+                                "refresh-cw",
+                                TrayAction::OpenOrbyn,
+                            ))
+                            .child(icon_btn(
+                                "tray-settings-btn",
+                                "settings",
+                                TrayAction::OpenOrbyn,
+                            )),
+                    ),
             )
-            .child(active_list)
-            .children(finished_list)
-            .child(usage_card)
+            .child(sessions)
+            .child(usage_strip)
             .child(footer)
     }
 }
 
 fn tray_footer_row(
     id: &'static str,
+    icon: &'static str,
     label: &'static str,
     shortcut: String,
     action: TrayAction,
@@ -443,11 +450,13 @@ fn tray_footer_row(
     cx: &mut Context<TrayPopoverView>,
 ) -> impl IntoElement {
     let c = theme.tokens.colors;
+    let hover_bg = to_gpui_hsla(c.surfaces.hover);
     div()
         .id(id)
-        .px(px(10.0))
+        .px(px(8.0))
         .py(px(6.0))
-        .rounded(px(theme.tokens.radii.sm))
+        .rounded(px(7.0))
+        .hover(move |s| s.bg(hover_bg))
         .flex()
         .items_center()
         .justify_between()
@@ -457,13 +466,20 @@ fn tray_footer_row(
         }))
         .child(
             div()
-                .text_size(px(theme.tokens.typography.meta))
-                .text_color(to_gpui_hsla(c.text.t1))
-                .child(label),
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(svg_icon(icon, 13.5, c.text.t3))
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .text_color(to_gpui_hsla(c.text.t1))
+                        .child(label),
+                ),
         )
         .child(
             div()
-                .text_size(px(theme.tokens.typography.caption))
+                .text_size(px(11.5))
                 .text_color(to_gpui_hsla(c.text.t3))
                 .child(shortcut),
         )

@@ -519,3 +519,74 @@ fn workspace_ids_remain_monotonic_across_add_remove_cycles() {
     assert!(view.handle_workspace_input_key("b", Some("b"), false, false));
     assert_eq!(view.workspace_input(), "a b");
 }
+
+#[test]
+fn redesigned_secondary_controls_icons_tabs_and_periods() {
+    // All 5 Settings categories expose valid embedded SVG icon names.
+    assert_eq!(SettingsSection::ALL.len(), 5);
+    for section in SettingsSection::ALL {
+        assert!(
+            crate::assets::ICON_NAMES.contains(&section.icon_name()),
+            "missing icon asset for {:?}",
+            section
+        );
+    }
+
+    // Settings auto-cleanup toggle switch state.
+    let mut settings = SettingsView::sample();
+    assert!(settings.auto_cleanup_enabled());
+    assert!(!settings.toggle_auto_cleanup());
+    assert!(!settings.auto_cleanup_enabled());
+    assert!(settings.toggle_auto_cleanup());
+
+    // Provider SVG asset mapping resolves to bundled provider marks.
+    for id in [
+        "claude",
+        "codex",
+        "gemini-cli",
+        "deepseek",
+        "cursor",
+        "opencode",
+        "ollama",
+    ] {
+        let asset = provider_asset_name(id);
+        assert!(
+            crate::assets::PROVIDER_NAMES.contains(&asset),
+            "missing provider SVG asset {asset} for {id}"
+        );
+    }
+
+    // PRs & Issues detail tabs and approve/merge state transition.
+    let mut prs = PrsIssuesView::sample();
+    assert_eq!(prs.detail_tab(), PrDetailTab::Summary);
+    prs.set_detail_tab(PrDetailTab::Changes);
+    assert_eq!(prs.detail_tab(), PrDetailTab::Changes);
+    assert!(prs.approve_or_merge_item("pr-3402"));
+    assert_eq!(
+        prs.selected_item().map(|i| i.status),
+        Some(ItemStatus::Merged)
+    );
+    assert!(!prs.approve_or_merge_item("pr-3402"));
+
+    // Usage period selector and NaN-safe budget status.
+    let mut usage = UsageView::sample();
+    assert_eq!(usage.period(), UsagePeriod::SevenDays);
+    usage.set_period(UsagePeriod::ThirtyDays);
+    assert_eq!(usage.period(), UsagePeriod::ThirtyDays);
+    usage.set_period(UsagePeriod::AllTime);
+    assert_eq!(usage.period(), UsagePeriod::AllTime);
+    assert_eq!(budget_status(f32::NAN), BudgetLevel::Healthy);
+
+    // Relaunching onboarding after skip or completion resets completed state cleanly.
+    settings.set_theme(ThemeMode::Light);
+    settings.skip_onboarding();
+    assert!(settings.onboarding().is_completed());
+    settings.set_show_onboarding(true);
+    assert!(settings.show_onboarding());
+    assert!(!settings.onboarding().is_completed());
+    assert_eq!(
+        settings.onboarding().step(),
+        OnboardingStep::WelcomeAppearance
+    );
+    assert_eq!(settings.onboarding().selected_theme(), ThemeMode::Light);
+}

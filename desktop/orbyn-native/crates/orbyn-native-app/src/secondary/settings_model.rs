@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use gpui::{App, Window};
 use orbyn_native_theme::{RgbaColor, ThemeMode};
-use orbyn_native_ui::{OrbynThemeContext, ProviderKind};
+use orbyn_native_ui::{OrbynThemeContext, ProviderKind, StatusTone};
 
 /// Supported auto-cleanup intervals (days) for isolated git worktrees.
 pub const AUTO_CLEANUP_OPTIONS: [u16; 3] = [7, 14, 30];
@@ -190,15 +190,17 @@ pub enum SettingsSection {
     Providers,
     Workspaces,
     Shortcuts,
+    About,
 }
 
 impl SettingsSection {
     /// All settings sections in canonical display order.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::Appearance,
         Self::Providers,
         Self::Workspaces,
         Self::Shortcuts,
+        Self::About,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -207,6 +209,7 @@ impl SettingsSection {
             Self::Providers => "Providers",
             Self::Workspaces => "Workspaces",
             Self::Shortcuts => "Shortcuts",
+            Self::About => "About",
         }
     }
 
@@ -216,6 +219,18 @@ impl SettingsSection {
             Self::Providers => "providers",
             Self::Workspaces => "workspaces",
             Self::Shortcuts => "shortcuts",
+            Self::About => "about",
+        }
+    }
+
+    /// Bundled 16×16 SVG icon name for the Settings left category rail.
+    pub const fn icon_name(self) -> &'static str {
+        match self {
+            Self::Appearance => "sparkles",
+            Self::Providers => "cpu",
+            Self::Workspaces => "folder",
+            Self::Shortcuts => "terminal",
+            Self::About => "book-open",
         }
     }
 }
@@ -234,6 +249,14 @@ impl ProviderConnectionStatus {
             Self::Connected => "Connected",
             Self::NeedsSignIn => "Needs sign-in",
             Self::NotInstalled => "Not installed",
+        }
+    }
+
+    pub const fn status_tone(self) -> StatusTone {
+        match self {
+            Self::Connected => StatusTone::Done,
+            Self::NeedsSignIn => StatusTone::Waiting,
+            Self::NotInstalled => StatusTone::Idle,
         }
     }
 
