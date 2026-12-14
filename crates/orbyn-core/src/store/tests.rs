@@ -573,6 +573,13 @@ fn a_tool_left_open_by_a_crash_is_closed_with_a_note() {
                 tool_call_id: id.into(),
             };
             f.store.append_run_event(&run, &end).unwrap();
+            let result = AgUiEvent::ToolCallResult {
+                message_id: format!("res-{id}"),
+                tool_call_id: id.into(),
+                content: "completed".into(),
+                role: Some("tool".into()),
+            };
+            f.store.append_run_event(&run, &result).unwrap();
         }
     }
     let successor = Store::open(&f.path, "epoch-b").unwrap();
@@ -590,7 +597,10 @@ fn a_tool_left_open_by_a_crash_is_closed_with_a_note() {
             _ => None,
         })
         .collect();
-    assert_eq!(notes, ["open: Interrupted before a result."]);
+    assert_eq!(
+        notes,
+        ["done: completed", "open: Interrupted before a result."]
+    );
 }
 
 #[test]
