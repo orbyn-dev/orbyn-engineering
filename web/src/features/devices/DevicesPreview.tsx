@@ -1,16 +1,28 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Pill } from "../../ui/controls";
+import { loadDevMock } from "../../product/devMocks";
 import { useUi } from "../../product/state/ui";
-import type { Device, PlatformStatus } from "./contract";
+import type { Device, DevicesApi, PlatformStatus } from "./contract";
 import { setDevicesApi } from "./api";
 import { DevicesFloat } from "./FloatingDevice";
 import { DevicesPanel } from "./DevicesPanel";
 import { SetupHub } from "./setup/SetupHub";
 import { ToolVersions } from "./setup/ToolVersions";
-import { setDevicesPlannedApi } from "./planned";
+import { setDevicesPlannedApi, type DevicesPlannedApi } from "./planned";
 import { DevicesToolsPreview, TOOLS_FRAMES } from "./DevicesToolsPreview";
 import { DevicesLivePreview, LIVE_FRAMES } from "./DevicesLivePreview";
 import "./devices.css";
+
+interface DevicesMockApi extends DevicesApi {
+  failNextDetail(code: string): void;
+}
+
+interface DevicesPreviewMockModule {
+  createDevicesMock(options: { devices: Device[]; platforms: PlatformStatus[]; delayMs: number }): DevicesMockApi;
+  createDevicesPlannedMock(options: { iosMissing: boolean; offline: boolean; delayMs: number; supported: boolean }): DevicesPlannedApi;
+  deviceFixtures(): Device[];
+  stateFixture(state: "booted" | "frozen" | "crashed" | "shutdown"): Device;
+}
 
 /**
  * The dev-only page for the device-* frames (`#/preview/devices?frame=<id>`). It installs the mock clients and renders the
@@ -82,8 +94,8 @@ function Frame({ frame }: { frame: string }) {
   useEffect(() => {
     if (liveFrame) return;
     let live = true;
-    void import("../../../mock/devices").then((m) => {
-      if (!live) return;
+    void loadDevMock<DevicesPreviewMockModule>("devices").then((m) => {
+      if (!live || !m) return;
       const planned = m.createDevicesPlannedMock({
         iosMissing: frame === "device-setup-tools-ios-missing",
         offline: frame === "device-tool-versions-offline",

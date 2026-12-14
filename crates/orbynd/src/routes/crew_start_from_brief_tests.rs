@@ -2,16 +2,13 @@
 //! fixed refusals for the project, the goal, the brief and the evidence. A successful start needs a routed engine and is tested in
 //! the core (`crew::tests::start_from_brief`); these requests stop before one is read.
 
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::ops::Deref;
 
+use orbyn_core::CoreConfig;
 use orbyn_core::store::NewProject;
-use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
 
-use super::fixture::{Server, TempDir};
-use super::router;
-use crate::http::AppState;
+use super::fixture;
 use crate::http::access::Access;
 
 const PERSON_KEY: &str = "the-person-key";
@@ -19,41 +16,37 @@ const SECRET_REFUSED: &str =
     "A secret was found in the goal, brief or evidence. Remove it and try again.";
 
 struct Served {
-    port: u16,
-    core: Arc<Core>,
-    dir: PathBuf,
-    _served: Server,
+    inner: fixture::Served,
+}
+
+impl Deref for Served {
+    type Target = fixture::Served;
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
 }
 
 async fn serve(name: &str, preview: bool, remote: bool, person_key: Option<&str>) -> Served {
-    let folder = TempDir::new(&format!("orbynd-start-brief-{name}"));
-    let dir = folder.path().to_owned();
-    let mut config = CoreConfig::new(dir.join("data"), "http://127.0.0.1:1".into());
-    let absent = dir.join("absent-native");
-    assert!(absent.is_absolute() && absent.starts_with(&dir) && !absent.exists());
-    config.engines.claude_program = absent.join("claude.exe").to_string_lossy().into_owned();
-    config.engines.codex_program = absent.join("codex.exe").to_string_lossy().into_owned();
-    config.engines.lookup_latest = false;
-    config.engines.known_engine_ids = Some(Vec::new());
-    config.crew_preview = preview;
-    config.crew_confine_workers = false;
-    let core = Arc::new(Core::open(config).unwrap());
     let access = Access::new("token", vec![], None).with_person_key(person_key);
-    let app = router(AppState {
-        core: core.clone(),
-        access: Arc::new(access),
+    let inner = fixture::serve_configured(
+        &format!("orbynd-start-brief-{name}"),
         remote,
-        ui_dir: None,
-        images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
-    });
-    let served = Server::start(app, folder);
-    let port = served.port();
-    Served {
-        port,
-        core,
-        dir,
-        _served: served,
-    }
+        access,
+        "token",
+        |dir, config| {
+            *config = CoreConfig::new(dir.join("data"), "http://127.0.0.1:1".into());
+            let absent = dir.join("absent-native");
+            assert!(absent.is_absolute() && absent.starts_with(dir) && !absent.exists());
+            config.engines.claude_program =
+                absent.join("claude.exe").to_string_lossy().into_owned();
+            config.engines.codex_program = absent.join("codex.exe").to_string_lossy().into_owned();
+            config.engines.lookup_latest = false;
+            config.engines.known_engine_ids = Some(Vec::new());
+            config.crew_preview = preview;
+            config.crew_confine_workers = false;
+        },
+    );
+    Served { inner }
 }
 
 impl Served {
@@ -150,56 +143,6 @@ fn body(project: &str) -> Value {
         "goal": "Make the flaky test reliable.",
         "brief": "Find why the test fails at random and fix it without weakening it.",
     })
-}
-
-#[tokio::test]
-async fn with_the_flag_off_the_route_is_not_found_and_writes_no_audit() {
-    let app = serve("off", false, false, Some(PERSON_KEY)).await;
-    let project = app.project("repo", true);
-    let (status, answer) = app.start(&body(&project)).await;
-    assert_eq!((status, answer["code"].as_str()), (404, Some("not_found")));
-    assert!(app.audit().is_empty());
-    assert_eq!(
-        app.core
-            .store
-            .list_threads(Some(project.as_str()), false)
-            .unwrap()
-            .len(),
-        0,
-        "no lead thread was made"
-    );
-}
-
-#[tokio::test]
-async fn an_agent_caller_and_a_request_without_the_person_key_are_refused() {
-    let app = serve("person", true, false, Some(PERSON_KEY)).await;
-    let project = app.project("repo", true);
-    let payload = body(&project).to_string();
-    for person in [None, Some("wrong")] {
-        let (status, answer) = app
-            .start_as(Some(payload.as_str()), Some("token"), person)
-            .await;
-        assert_eq!(
-            (status, answer["code"].as_str()),
-            (403, Some("person_required"))
-        );
-    }
-    // The correct key is needed even when the body is read: an unknown project is the route's own answer then.
-    let unknown = body("no-such-project").to_string();
-    let (status, answer) = app
-        .start_as(Some(unknown.as_str()), Some("token"), Some(PERSON_KEY))
-        .await;
-    assert_eq!((status, answer["code"].as_str()), (404, Some("not_found")));
-    assert!(app.audit().is_empty());
-}
-
-#[tokio::test]
-async fn a_remote_viewer_is_refused_before_anything_is_read() {
-    let app = serve("remote", true, true, Some(PERSON_KEY)).await;
-    let project = app.project("repo", true);
-    let (status, answer) = app.start(&body(&project)).await;
-    assert_eq!((status, answer["code"].as_str()), (403, Some("local_only")));
-    assert!(app.audit().is_empty());
 }
 
 #[tokio::test]

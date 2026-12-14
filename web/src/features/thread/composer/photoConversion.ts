@@ -6,6 +6,7 @@
  * the production client. The mock lives in web/mock/attachments.ts and is installed only by the dev-only preview.
  */
 
+import { loadDevMock } from "../../../product/devMocks";
 import { realPhotoConversionApi } from "./photoConversionClient";
 import type { ConversionKind, PhotoConversionApi } from "./photoConversionContract";
 
@@ -47,5 +48,7 @@ export function setPhotoConversionApi(next: PhotoConversionApi | null): void {
 
 // Dev only: `#/preview/attachments` installs the mock. In a production build the flag is false and the mock is never emitted.
 if (__ORBYN_PREVIEWS__ && typeof location !== "undefined" && location.hash.startsWith("#/preview/attachments")) {
-  void import("../../../../mock/attachments").then((module) => setPhotoConversionApi(module.createPhotoConversionMock({ delayMs: 1200 })));
+  void loadDevMock<{ createPhotoConversionMock(options: { delayMs: number }): PhotoConversionApi }>("attachments").then((module) => {
+    if (module) setPhotoConversionApi(module.createPhotoConversionMock({ delayMs: 1200 }));
+  });
 }

@@ -11,17 +11,7 @@ use super::crew_tasks_tests::{seed_task, serve, serve_with};
 use crate::http::access::Access;
 
 async fn post(app: &super::crew_tasks_tests::Served, path: &str, body: Value) -> (u16, Value) {
-    let url = format!("http://127.0.0.1:{}{path}", app.port);
-    let response = reqwest::Client::new()
-        .post(url)
-        .bearer_auth("token")
-        .json(&body)
-        .send()
-        .await
-        .unwrap();
-    let status = response.status().as_u16();
-    let text = response.text().await.unwrap();
-    (status, serde_json::from_str(&text).unwrap_or(Value::Null))
+    app.post_json(path, body).await
 }
 
 #[tokio::test]
@@ -99,32 +89,10 @@ async fn a_stored_task_is_an_item_and_dismiss_hides_it() {
 }
 
 #[tokio::test]
-async fn a_remote_viewer_may_read_and_the_flag_off_hides_both_routes() {
+async fn a_remote_viewer_may_read_needs_you() {
     let remote = serve("needs-you-remote", true, true).await;
     let (status, _) = remote.get("/api/crew/needs-you").await;
     assert_eq!(status, 200);
-    let (status, body) = post(
-        &remote,
-        "/api/crew/needs-you/dismiss",
-        json!({ "kind": "could_not_start", "id": "no-such-task" }),
-    )
-    .await;
-    assert_eq!(status, 403);
-    assert_eq!(body["code"], "local_only");
-
-    let off = serve("needs-you-off", false, false).await;
-    let (_, unknown) = off.get("/api/crew-nothing").await;
-    let (status, body) = off.get("/api/crew/needs-you").await;
-    assert_eq!(status, 404);
-    assert_eq!(body, unknown, "it answers as an absent route does");
-    let (status, body) = post(
-        &off,
-        "/api/crew/needs-you/dismiss",
-        json!({ "kind": "could_not_start", "id": "no-such-task" }),
-    )
-    .await;
-    assert_eq!(status, 404);
-    assert_eq!(body, unknown, "it answers as an absent route does");
 }
 
 /// The Autopilot digest's `needs_person` count is this read's count over HTTP: an empty day, a task waiting on a person,

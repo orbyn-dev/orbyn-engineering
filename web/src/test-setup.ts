@@ -9,6 +9,9 @@ import { useThreadLogs } from "./product/state/threadLogs";
 import { useConnection } from "./product/state/connection";
 import { useUi } from "./product/state/ui";
 import { useWorkspace } from "./product/state/workspace";
+import { registerAllDevMocks } from "../mock/dev/registerDevMocks";
+
+registerAllDevMocks();
 
 // 5 s: the 1 s default expires for findBy/waitFor on loaded workers; a genuinely missing element still fails.
 configure({ asyncUtilTimeout: 5_000 });

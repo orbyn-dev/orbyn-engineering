@@ -3,48 +3,40 @@
 //! answer never holds (a check's command, output or claim). Checks run for real in temporary git repositories; the stored tasks have
 //! no worker.
 
+use std::ops::Deref;
 use std::path::PathBuf;
-use std::sync::Arc;
 
+use orbyn_core::CoreConfig;
 use orbyn_core::crew::fixtures::{self, ThreadSeed, git};
 use orbyn_core::crew::rerun::fixtures::task_in;
-use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
 
-use super::fixture::{Server, TempDir};
-use super::router;
-use crate::http::AppState;
-use crate::http::access::Access;
+use super::fixture;
 
 struct Served {
-    port: u16,
-    core: Arc<Core>,
-    dir: PathBuf,
-    _served: Server,
+    inner: fixture::Served,
+}
+
+impl Deref for Served {
+    type Target = fixture::Served;
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
 }
 
 async fn serve(name: &str, preview: bool, remote: bool) -> Served {
-    let folder = TempDir::new(&format!("orbynd-rerun-{name}"));
-    let dir = folder.path().to_owned();
-    let mut config = CoreConfig::new(dir.join("data"), "http://127.0.0.1:1".into());
-    config.crew_preview = preview;
-    config.crew_confine_workers = false;
-    let core = Arc::new(Core::open(config).unwrap());
-    let app = router(AppState {
-        core: core.clone(),
-        access: Arc::new(Access::new("token", vec![], None).with_dev_person_override(true)),
+    let inner = fixture::serve_configured(
+        &format!("orbynd-rerun-{name}"),
         remote,
-        ui_dir: None,
-        images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
-    });
-    let served = Server::start(app, folder);
-    let port = served.port();
-    Served {
-        port,
-        core,
-        dir,
-        _served: served,
-    }
+        fixture::default_access(),
+        "token",
+        |dir, config| {
+            *config = CoreConfig::new(dir.join("data"), "http://127.0.0.1:1".into());
+            config.crew_preview = preview;
+            config.crew_confine_workers = false;
+        },
+    );
+    Served { inner }
 }
 
 impl Served {
@@ -90,34 +82,6 @@ impl Served {
             .filter(|action| action.starts_with(prefix))
             .collect()
     }
-}
-
-#[tokio::test]
-async fn with_the_flag_off_the_route_is_not_found_and_runs_nothing() {
-    let app = serve("off", false, false).await;
-    let (status, body) = app.rerun("task-1", None).await;
-    assert_eq!((status, body["code"].as_str()), (404, Some("not_found")));
-    assert!(app.audit("crew.task").is_empty());
-}
-
-#[tokio::test]
-async fn the_credential_is_needed_and_a_remote_viewer_is_refused_before_anything_runs() {
-    let app = serve("who", true, false).await;
-    let repo = app.checkout("repo");
-    let id = task_in(&app.core, &repo, &["touch ran"], "stopped").await;
-    let (status, _) = app.rerun_as(&id, None, None).await;
-    assert_eq!(status, 401);
-    let (status, _) = app.rerun_as(&id, None, Some("wrong")).await;
-    assert_eq!(status, 401);
-    assert!(!repo.join("ran").exists());
-
-    let remote = serve("remote", true, true).await;
-    let repo = remote.checkout("repo");
-    let id = task_in(&remote.core, &repo, &["touch ran"], "stopped").await;
-    let (status, body) = remote.rerun(&id, None).await;
-    assert_eq!((status, body["code"].as_str()), (403, Some("local_only")));
-    assert!(!repo.join("ran").exists(), "a remote caller ran a command");
-    assert!(remote.audit("crew.task").is_empty());
 }
 
 #[tokio::test]

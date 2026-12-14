@@ -230,4 +230,31 @@ describe("tool call rows", () => {
     expect(commandText(call("Bash", { cwd: "/work" }))).toBe("");
     expect(commandText(call("Bash", { command: "git status" }))).toBe("git status");
   });
+
+  it("classifies native harness subagent tool names and formats image_view rows", () => {
+    const label = (item: ToolItem) => {
+      const { verb, object, note } = callLabel(item, "/work");
+      return [callKind(item), verb, object, note];
+    };
+    expect(label(call("spawn_agent", { agent: "Explore", description: "Audit SSE mux", model: "Haiku 4.5" }))).toEqual([
+      "subagent",
+      "Subagent",
+      "Explore",
+      null,
+    ]);
+    expect(label(call("invoke_subagent", { agent_name: "Reviewer", task: "Check tests" }))).toEqual([
+      "subagent",
+      "Subagent",
+      "Reviewer",
+      null,
+    ]);
+    expect(label(call("delegate_task", { name: "Scout" }))).toEqual(["subagent", "Subagent", "Scout", null]);
+    expect(label(call("runSubagent", { name: "Verifier" }))).toEqual(["subagent", "Subagent", "Verifier", null]);
+    expect(label(call("image_view", { file_path: "e2e/screens/login-error.png" }))).toEqual([
+      "image",
+      "Viewed",
+      "login-error.png",
+      null,
+    ]);
+  });
 });

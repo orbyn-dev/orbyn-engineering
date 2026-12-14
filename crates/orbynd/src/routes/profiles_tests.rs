@@ -1,50 +1,59 @@
 //! Execution profiles over HTTP: the five writes are `Person` routes a service token alone cannot use, a grant-raising profile is
 //! never applied without the person's acknowledgement, and the list is a bare array with the built-ins first.
 
-use std::sync::Arc;
+use std::ops::Deref;
 
+use orbyn_core::CoreConfig;
 use orbyn_core::store::{NewProject, NewThread};
-use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
 
-use super::fixture::{Server, TempDir};
-use super::router;
-use crate::http::AppState;
-use crate::http::access::Access;
+use super::fixture;
 
 const KEY: &str = "the-key";
 
 struct Served {
-    port: u16,
-    core: Arc<Core>,
+    inner: fixture::Served,
     thread: String,
-    _served: Server,
+}
+
+impl Deref for Served {
+    type Target = fixture::Served;
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
 }
 
 async fn serve(name: &str) -> Served {
-    let folder = TempDir::new(&format!("orbynd-profiles-{name}"));
-    let dir = folder.path().to_owned();
-    let mut config = CoreConfig::new(dir.join("data"), "http://127.0.0.1:1".into());
-    config.crew_preview = true;
-    let core = Arc::new(Core::open(config).unwrap());
-    let project = core
+    let inner = fixture::serve_configured(
+        &format!("orbynd-profiles-{name}"),
+        false,
+        fixture::person_access(KEY),
+        "token",
+        |dir, config| {
+            *config = CoreConfig::new(dir.join("data"), "http://127.0.0.1:1".into());
+            config.crew_preview = true;
+        },
+    );
+    let project = inner
+        .core
         .store
         .add_project(NewProject {
-            path: &dir.to_string_lossy(),
+            path: &inner.dir.to_string_lossy(),
             name: "p",
             is_git: false,
             managed: false,
             scratch: false,
         })
         .unwrap();
-    let thread = core
+    let thread = inner
+        .core
         .store
         .create_thread(NewThread {
             project_id: project.id,
             title: "t".into(),
             engine: "claude".into(),
             model: None,
-            cwd: dir.to_string_lossy().into_owned(),
+            cwd: inner.dir.to_string_lossy().into_owned(),
             worktree: None,
             skill_profile: None,
             parent_thread_id: None,
@@ -52,20 +61,9 @@ async fn serve(name: &str) -> Served {
             scratch: false,
         })
         .unwrap();
-    let app = router(AppState {
-        core: core.clone(),
-        access: Arc::new(Access::new("token", vec![], None).with_person_key(Some(KEY))),
-        remote: false,
-        ui_dir: None,
-        images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
-    });
-    let served = Server::start(app, folder);
-    let port = served.port();
     Served {
-        port,
-        core,
+        inner,
         thread: thread.id,
-        _served: served,
     }
 }
 
@@ -78,22 +76,9 @@ impl Served {
         body: Option<Value>,
         person: bool,
     ) -> (u16, Value) {
-        let mut request = reqwest::Client::new()
-            .request(
-                method.parse().unwrap(),
-                format!("http://127.0.0.1:{}{path}", self.port),
-            )
-            .bearer_auth("token");
-        if person {
-            request = request.header("x-orbyn-person", KEY);
-        }
-        if let Some(body) = body {
-            request = request.json(&body);
-        }
-        let response = request.send().await.unwrap();
-        let status = response.status().as_u16();
-        let text = response.text().await.unwrap();
-        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
+        self.inner
+            .call_as(method, path, body, Some("token"), person.then_some(KEY))
+            .await
     }
 
     fn mode(&self) -> String {

@@ -110,8 +110,12 @@ export function analyze(sources) {
     for (const m of stripComments(sources.get(from)).matchAll(IMPORT)) {
       const to = resolveImport(from, m[1], files);
       if (!to) {
-        const target = path.posix.normalize(path.posix.join(path.posix.dirname(from), m[1]));
-        if (!ASSET.test(m[1]) && (engineHostFile || !target.startsWith("generated/"))) unresolved.push(`${from}: ${m[1]}`);
+        const specPath = m[1].split(/[?#]/)[0];
+        const target = path.posix.normalize(path.posix.join(path.posix.dirname(from), specPath));
+        const allowedBootstrapMock = !engineHostFile && from === "main.tsx" && target.startsWith("../mock/");
+        if (!ASSET.test(specPath) && !allowedBootstrapMock && (engineHostFile || !target.startsWith("generated/"))) {
+          unresolved.push(`${from}: ${m[1]}`);
+        }
         continue;
       }
       if (to === from) continue;

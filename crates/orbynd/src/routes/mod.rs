@@ -37,7 +37,6 @@ mod explorer;
 mod files;
 mod gate;
 mod governance;
-mod inspect;
 mod interactions;
 mod issues;
 mod library;
@@ -54,7 +53,6 @@ mod renders;
 mod repos;
 mod runs;
 mod secrets;
-mod security_review;
 mod sem;
 mod settings;
 mod shell;
@@ -65,6 +63,7 @@ pub mod stream_mux;
 mod terminal;
 mod text_generators;
 mod threads;
+mod tools;
 mod ui;
 mod updates;
 pub mod usage;
@@ -227,8 +226,7 @@ pub fn router(state: AppState) -> Router {
         .merge(runs::routes(state.clone()))
         .merge(interactions::routes())
         .merge(skills::routes())
-        .merge(inspect::routes())
-        .merge(security_review::routes())
+        .merge(tools::routes())
         .merge(gate::routes())
         .merge(governance::routes())
         .merge(stream::routes())

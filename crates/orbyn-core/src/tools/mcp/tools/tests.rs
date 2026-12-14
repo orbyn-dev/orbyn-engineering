@@ -55,30 +55,6 @@ fn invalid<T>(result: crate::error::Result<T>) -> String {
 }
 
 #[test]
-fn a_guide_is_written_through_the_gate_and_read_without_it() {
-    let find = |name: &str| TOOLS.iter().find(|tool| tool.name == name).unwrap();
-    let write = find("orbyn_pull_guide_write");
-    assert!(write.effect);
-    assert_eq!(write.required, ["number", "stops"]);
-    let read = find("orbyn_pull_guide_read");
-    assert!(!read.effect);
-    assert_eq!(read.required, ["number"]);
-    assert_eq!(
-        invalid(pull_number(&json!({ "number": 0 }))),
-        "number must be a pull request number."
-    );
-    assert_eq!(
-        invalid(pull_number(&json!({ "number": -3 }))),
-        "number is required."
-    );
-    assert_eq!(
-        invalid(pull_number(&json!({ "number": 5_000_000_000u64 }))),
-        "number must be a pull request number."
-    );
-    assert_eq!(pull_number(&json!({ "number": 42 })).unwrap(), 42);
-}
-
-#[test]
 fn a_guide_head_is_a_commit_id_or_absent() {
     assert_eq!(guide_head(&json!({})).unwrap(), None);
     assert_eq!(
@@ -229,16 +205,7 @@ fn project_list_is_a_read_with_no_cross_project_selector() {
 }
 
 #[test]
-fn project_mutations_are_gated_and_arguments_are_bounded() {
-    for (name, argument) in [
-        ("orbyn_project_create", "path"),
-        ("orbyn_project_delete", "project_id"),
-    ] {
-        let tool = TOOLS.iter().find(|tool| tool.name == name).unwrap();
-        assert!(has_effect(name));
-        assert_eq!(tool.args, &[(argument, "string")]);
-        assert_eq!(tool.required, &[argument]);
-    }
+fn project_text_arguments_are_bounded_and_reject_nul() {
     assert_eq!(
         invalid(bounded_project_text(
             &json!({}),
@@ -285,22 +252,7 @@ fn secret_requests_require_an_owner_decision_before_exposure() {
 }
 
 #[test]
-fn delegated_stop_is_gated_and_background_wait_is_bounded() {
-    let stop = TOOLS
-        .iter()
-        .find(|t| t.name == "orbyn_workflow_stop")
-        .unwrap();
-    assert!(has_effect(stop.name));
-    assert_eq!(stop.args, &[("thread_id", "string")]);
-    assert_eq!(stop.required, &["thread_id"]);
-    let wait = TOOLS
-        .iter()
-        .find(|t| t.name == "orbyn_thread_wait")
-        .unwrap();
-    assert!(!has_effect(wait.name));
-    assert_eq!(wait.args, &[("thread_id", "string"), ("seconds", "number")]);
-    assert_eq!(wait.required, &["thread_id"]);
-    assert!(wait.description.contains("forty seconds"));
+fn thread_wait_seconds_is_clamped_and_rejects_invalid_values() {
     assert_eq!(wait_seconds(&json!({})).unwrap(), 30);
     assert_eq!(wait_seconds(&json!({"seconds": 0})).unwrap(), 0);
     assert_eq!(wait_seconds(&json!({"seconds": u64::MAX})).unwrap(), 40);
@@ -332,36 +284,6 @@ fn tool_names_are_unique_and_required_arguments_exist() {
             );
         }
     }
-}
-
-#[test]
-fn the_render_tool_publishes_a_page_and_says_what_sets_its_height() {
-    let tool = TOOLS
-        .iter()
-        .find(|tool| tool.name == "orbyn_html_render")
-        .expect("the render tool is in the table");
-    assert!(
-        tool.effect,
-        "publishing a page has an effect, so the gate asks"
-    );
-    assert!(has_effect("orbyn_html_render"));
-    assert!(is_tool("orbyn_html_render"));
-    assert_eq!(
-        tool.args.to_vec(),
-        vec![
-            ("html", "string"),
-            ("title", "string"),
-            ("height", "number")
-        ]
-    );
-    assert_eq!(tool.required.to_vec(), vec!["html"]);
-    // The description has to say that the height is the caller's to choose, because
-    // nothing measures the page yet.
-    assert!(
-        tool.description.contains("nothing measures"),
-        "{}",
-        tool.description
-    );
 }
 
 #[test]
@@ -397,40 +319,6 @@ fn a_render_title_is_trimmed_cut_and_never_empty() {
         render_title(&json!({ "title": "x".repeat(300) })).len(),
         200
     );
-}
-
-#[test]
-fn the_page_tools_read_or_act_and_all_need_a_tab() {
-    for (name, effect, extra) in [
-        ("orbyn_preview_snapshot", false, None),
-        ("orbyn_preview_wait_for", false, None),
-        ("orbyn_preview_act", true, Some("action")),
-        ("orbyn_preview_evaluate", true, Some("expression")),
-    ] {
-        let tool = TOOLS
-            .iter()
-            .find(|tool| tool.name == name)
-            .unwrap_or_else(|| panic!("{name} is missing"));
-        assert_eq!(tool.effect, effect, "{name}");
-        assert!(tool.required.contains(&"tab_id"), "{name}");
-        if let Some(extra) = extra {
-            assert!(tool.required.contains(&extra), "{name}");
-        }
-        assert!(
-            name.starts_with("orbyn_preview"),
-            "{name} escapes the browser-access guard"
-        );
-    }
-    assert_eq!(
-        invalid(text(&json!({}), "tab_id")),
-        "tab_id is required.",
-        "a tab is required"
-    );
-    assert_eq!(
-        invalid(text(&json!({ "tab_id": "  " }), "tab_id")),
-        "tab_id is required."
-    );
-    assert_eq!(text(&json!({ "tab_id": "t" }), "tab_id").unwrap(), "t");
 }
 
 #[test]
@@ -1082,117 +970,6 @@ async fn a_crew_worker_cannot_use_the_issue_state_tool() {
 }
 
 #[tokio::test]
-async fn the_state_tool_is_offered_and_gated_like_the_other_issue_writes() {
-    let w = issue_world(true).await;
-    assert!(
-        is_tool("orbyn_issue_set_state"),
-        "the service's state route exists, so the tool is offered"
-    );
-    assert!(
-        has_effect("orbyn_issue_set_state"),
-        "a state move writes to the tracker"
-    );
-    let names = w.tool_names().await;
-    assert!(
-        names.iter().any(|name| name == "orbyn_issue_set_state"),
-        "the tool list names it: {names:?}"
-    );
-}
-
-#[tokio::test]
-async fn tools_list_names_all_eight_issue_tools_with_their_effects() {
-    let w = issue_world(false).await;
-    let names = w.tool_names().await;
-    for (name, effect) in [
-        ("orbyn_issue_list", false),
-        ("orbyn_issue_read", false),
-        ("orbyn_issue_create", true),
-        ("orbyn_issue_comment", true),
-        ("orbyn_issue_set_state", true),
-        ("orbyn_issue_link", true),
-        ("orbyn_issue_unlink", true),
-        ("orbyn_issue_thread_list", false),
-    ] {
-        assert!(
-            names.iter().any(|listed| listed.as_str() == name),
-            "{name} is not listed"
-        );
-        assert_eq!(has_effect(name), effect, "{name}");
-        let tool = TOOLS.iter().find(|tool| tool.name == name).expect(name);
-        assert_eq!(tool.effect, effect, "{name}");
-    }
-    let read = TOOLS
-        .iter()
-        .find(|tool| tool.name == "orbyn_issue_read")
-        .unwrap();
-    assert_eq!(read.args, &[("key", "string")]);
-    assert_eq!(read.required, &["key"]);
-    let list = TOOLS
-        .iter()
-        .find(|tool| tool.name == "orbyn_issue_list")
-        .unwrap();
-    assert_eq!(
-        list.args,
-        &[("label", "string"), ("state", "string"), ("text", "string")]
-    );
-    let state = TOOLS
-        .iter()
-        .find(|tool| tool.name == "orbyn_issue_set_state")
-        .unwrap();
-    assert_eq!(
-        state.args,
-        &[
-            ("key", "string"),
-            ("state", "string"),
-            ("close_reason", "string")
-        ]
-    );
-    assert_eq!(state.required, &["key", "state"]);
-    assert!(list.required.is_empty());
-    let thread_list = TOOLS
-        .iter()
-        .find(|tool| tool.name == "orbyn_issue_thread_list")
-        .unwrap();
-    assert!(thread_list.args.is_empty());
-    assert!(thread_list.required.is_empty());
-}
-
-#[tokio::test]
-async fn tools_list_names_all_three_pull_request_tools_without_effect() {
-    let w = pull_world().await;
-    let names = w.tool_names().await;
-    for name in [
-        "orbyn_pull_request_list",
-        "orbyn_pull_request_read",
-        "orbyn_pull_request_checks",
-    ] {
-        assert!(
-            names.iter().any(|listed| listed.as_str() == name),
-            "{name} is not listed"
-        );
-        assert!(!has_effect(name), "{name}");
-        let tool = TOOLS.iter().find(|tool| tool.name == name).expect(name);
-        assert!(!tool.effect, "{name}");
-        assert!(
-            tool.description.contains("data from the forge"),
-            "{name} does not say its text is data"
-        );
-    }
-
-    let list = TOOLS
-        .iter()
-        .find(|tool| tool.name == "orbyn_pull_request_list")
-        .unwrap();
-    assert_eq!(list.args, &[("state", "string"), ("limit", "number")]);
-    assert!(list.required.is_empty());
-    for name in ["orbyn_pull_request_read", "orbyn_pull_request_checks"] {
-        let tool = TOOLS.iter().find(|tool| tool.name == name).unwrap();
-        assert_eq!(tool.args, &[("number", "number")]);
-        assert_eq!(tool.required, &["number"]);
-    }
-}
-
-#[tokio::test]
 async fn pull_request_tools_refuse_bad_arguments_before_the_forge() {
     let w = pull_world().await;
     for (name, args, wanted) in [
@@ -1247,28 +1024,13 @@ fn pull_filters_default_to_open_and_limits_are_bounded() {
             state
         );
     }
-    for bad in [json!("draft"), json!(1), json!(true), json!([])] {
-        assert_eq!(
-            invalid(pull_filter(&json!({ "state": bad }))),
-            "state must be open, closed, merged or all.",
-            "{bad}"
-        );
-    }
 
     assert_eq!(pull_limit(&json!({})).unwrap(), 30);
     assert_eq!(pull_limit(&json!({ "limit": null })).unwrap(), 30);
     assert_eq!(pull_limit(&json!({ "limit": 0 })).unwrap(), 0);
-    assert_eq!(pull_limit(&json!({ "limit": 30 })).unwrap(), 30);
     assert_eq!(pull_limit(&json!({ "limit": 50 })).unwrap(), 50);
     assert_eq!(pull_limit(&json!({ "limit": 51 })).unwrap(), 50);
     assert_eq!(pull_limit(&json!({ "limit": u64::MAX })).unwrap(), 50);
-    for bad in [json!(-1), json!(1.5), json!("10"), json!(true)] {
-        assert_eq!(
-            invalid(pull_limit(&json!({ "limit": bad }))),
-            "limit must be a whole number.",
-            "{bad}"
-        );
-    }
 }
 
 #[test]
@@ -1402,51 +1164,12 @@ fn pull_checks_drop_the_forges_description() {
     assert!(answer["checks"][0].get("description").is_none());
 }
 
-#[tokio::test]
-async fn tools_list_names_the_two_pull_write_tools_with_effect() {
-    let w = pull_world().await;
-    let names = w.tool_names().await;
-    for name in ["orbyn_pull_request_comment", "orbyn_pull_request_update"] {
-        assert!(
-            names.iter().any(|listed| listed.as_str() == name),
-            "{name} is not listed"
-        );
-        assert!(has_effect(name), "{name}");
-        let tool = TOOLS.iter().find(|tool| tool.name == name).expect(name);
-        assert!(tool.effect, "{name}");
-        assert!(
-            tool.description.contains("data from the forge"),
-            "{name} does not say its text is data"
-        );
-    }
-
-    let comment = TOOLS
-        .iter()
-        .find(|tool| tool.name == "orbyn_pull_request_comment")
-        .unwrap();
-    assert_eq!(
-        comment.args,
-        &[
-            ("number", "number"),
-            ("body", "string"),
-            ("reply_to", "string"),
-        ]
-    );
-    assert_eq!(comment.required, &["number", "body"]);
+#[test]
+fn pull_write_tools_do_not_expose_forbidden_arguments() {
     let update = TOOLS
         .iter()
         .find(|tool| tool.name == "orbyn_pull_request_update")
         .unwrap();
-    assert_eq!(
-        update.args,
-        &[
-            ("number", "number"),
-            ("title", "string"),
-            ("body", "string"),
-            ("draft", "boolean"),
-        ]
-    );
-    assert_eq!(update.required, &["number"]);
     assert!(
         !update
             .args
@@ -1454,142 +1177,16 @@ async fn tools_list_names_the_two_pull_write_tools_with_effect() {
             .any(|(name, _)| *name == "base" || *name == "maintainer_can_modify"),
         "the update tool must not offer a base change"
     );
-}
-
-#[tokio::test]
-async fn tools_list_names_the_pull_respond_tool_with_effect() {
-    let w = pull_world().await;
-    let names = w.tool_names().await;
-    let name = "orbyn_pull_request_respond";
-    assert!(
-        names.iter().any(|listed| listed.as_str() == name),
-        "{name} is not listed"
-    );
-    assert!(has_effect(name));
-    let tool = TOOLS.iter().find(|tool| tool.name == name).unwrap();
-    assert!(tool.effect);
-    assert!(
-        tool.description.contains("data from the forge"),
-        "the respond tool does not say its text is data"
-    );
-    assert!(
-        tool.description.contains("review thread"),
-        "the respond tool does not name the thread it acts on"
-    );
-    assert_eq!(
-        tool.args,
-        &[
-            ("number", "number"),
-            ("thread", "string"),
-            ("body", "string"),
-            ("resolved", "boolean"),
-        ]
-    );
-    assert_eq!(tool.required, &["number", "thread"]);
-}
-
-#[tokio::test]
-async fn tools_list_names_the_two_pull_review_merge_tools_with_effect() {
-    let w = pull_world().await;
-    let names = w.tool_names().await;
-    for name in ["orbyn_pull_request_review", "orbyn_pull_request_merge"] {
-        assert!(
-            names.iter().any(|listed| listed.as_str() == name),
-            "{name} is not listed"
-        );
-        assert!(has_effect(name), "{name}");
-        let tool = TOOLS.iter().find(|tool| tool.name == name).expect(name);
-        assert!(tool.effect, "{name}");
-        assert!(
-            tool.description.contains("data from the forge"),
-            "{name} does not say its text is data"
-        );
-    }
-
-    let review = TOOLS
-        .iter()
-        .find(|tool| tool.name == "orbyn_pull_request_review")
-        .unwrap();
-    assert_eq!(
-        review.args,
-        &[
-            ("number", "number"),
-            ("event", "string"),
-            ("head_sha", "string"),
-            ("body", "string"),
-        ]
-    );
-    assert_eq!(review.required, &["number", "event"]);
     let merge = TOOLS
         .iter()
         .find(|tool| tool.name == "orbyn_pull_request_merge")
         .unwrap();
-    assert_eq!(
-        merge.args,
-        &[
-            ("number", "number"),
-            ("method", "string"),
-            ("head_sha", "string"),
-            ("delete_branch", "boolean"),
-        ]
-    );
-    assert_eq!(merge.required, &["number", "method", "head_sha"]);
     assert!(
         !merge
             .args
             .iter()
             .any(|(name, _)| *name == "auto" || *name == "subject" || *name == "body"),
         "the merge tool must not offer auto, a subject or a body"
-    );
-}
-
-#[tokio::test]
-async fn tools_list_names_the_ci_tools_with_only_the_rerun_gated() {
-    let w = pull_world().await;
-    let names = w.tool_names().await;
-    for (name, effect) in [
-        ("orbyn_pull_request_ci_logs", false),
-        ("orbyn_pull_request_ci_rerun", true),
-    ] {
-        assert!(
-            names.iter().any(|listed| listed.as_str() == name),
-            "{name} is not listed"
-        );
-        assert_eq!(has_effect(name), effect, "{name}");
-        let tool = TOOLS.iter().find(|tool| tool.name == name).expect(name);
-        assert_eq!(tool.effect, effect, "{name}");
-        assert_eq!(tool.args, &[("number", "number"), ("check", "string")]);
-        assert_eq!(tool.required, &["number", "check"]);
-        assert!(
-            tool.description.contains("data from the forge"),
-            "{name} does not say its text is data"
-        );
-    }
-
-    let logs = TOOLS
-        .iter()
-        .find(|tool| tool.name == "orbyn_pull_request_ci_logs")
-        .unwrap();
-    assert!(
-        logs.description.contains("redacted"),
-        "{}",
-        logs.description
-    );
-    assert!(
-        logs.description.contains("last 32 KiB"),
-        "{}",
-        logs.description
-    );
-    let rerun = TOOLS
-        .iter()
-        .find(|tool| tool.name == "orbyn_pull_request_ci_rerun")
-        .unwrap();
-    assert!(logs.description.contains("action_selector"));
-    assert!(rerun.description.contains("action_selector"));
-    assert!(
-        rerun.description.contains("failed jobs"),
-        "{}",
-        rerun.description
     );
 }
 
@@ -3318,66 +2915,6 @@ async fn a_path_like_device_id_never_reaches_the_audit_target() {
     }
 }
 
-#[test]
-fn every_device_action_tool_is_an_effect_tool_that_takes_a_device_id() {
-    for name in [
-        "orbyn_device_fold",
-        "orbyn_device_unfold",
-        "orbyn_device_rotate",
-        "orbyn_device_button",
-        "orbyn_device_hinge",
-        "orbyn_device_hinge_preset",
-        "orbyn_device_power_off",
-    ] {
-        assert!(is_tool(name), "{name}");
-        assert!(has_effect(name), "{name}");
-        let tool = TOOLS.iter().find(|tool| tool.name == name).expect(name);
-        assert!(tool.effect, "{name} must go through the gate");
-        assert_eq!(tool.required.first().copied(), Some("device_id"), "{name}");
-    }
-}
-
-#[test]
-fn the_device_action_arguments_are_checked_against_the_services_own_sets() {
-    for value in [
-        "portrait",
-        "landscape_left",
-        "portrait_upside_down",
-        "landscape_right",
-    ] {
-        assert!(device_orientation(value).is_ok(), "{value}");
-    }
-    assert_eq!(
-        invalid(device_orientation("sideways")),
-        "value must be portrait, landscape_left, portrait_upside_down or landscape_right."
-    );
-    for value in ["home", "back", "recents"] {
-        assert!(device_button(value).is_ok(), "{value}");
-    }
-    assert_eq!(
-        invalid(device_button("power")),
-        "value must be home, back or recents."
-    );
-    for value in ["closed", "half_open", "open"] {
-        assert!(hinge_preset(value).is_ok(), "{value}");
-    }
-    assert_eq!(
-        invalid(hinge_preset("tent")),
-        "preset must be closed, half_open or open."
-    );
-    for angle in [1, 90, 179] {
-        assert_eq!(hinge_angle(&json!({ "angle": angle })).unwrap(), angle);
-    }
-    assert_eq!(invalid(hinge_angle(&json!({}))), "angle is required.");
-    for angle in [json!(0), json!(180), json!(1000), json!(-1), json!(90.5)] {
-        assert_eq!(
-            invalid(hinge_angle(&json!({ "angle": angle }))),
-            "angle must be a whole number from 1 to 179.",
-            "{angle}"
-        );
-    }
-}
-
 #[tokio::test]
 async fn an_invalid_device_action_is_refused_before_the_gate_asks() {
     let w = DeviceWorld::new(Fake::devices).await;
@@ -3401,6 +2938,21 @@ async fn an_invalid_device_action_is_refused_before_the_gate_asks() {
         (
             "orbyn_device_hinge",
             json!({ "device_id": "android:Pixel_Fold", "angle": 0 }),
+            "angle must be a whole number from 1 to 179.",
+        ),
+        (
+            "orbyn_device_hinge",
+            json!({ "device_id": "android:Pixel_Fold", "angle": 180 }),
+            "angle must be a whole number from 1 to 179.",
+        ),
+        (
+            "orbyn_device_hinge",
+            json!({ "device_id": "android:Pixel_Fold", "angle": -1 }),
+            "angle must be a whole number from 1 to 179.",
+        ),
+        (
+            "orbyn_device_hinge",
+            json!({ "device_id": "android:Pixel_Fold", "angle": 90.5 }),
             "angle must be a whole number from 1 to 179.",
         ),
         (

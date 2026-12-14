@@ -1,9 +1,15 @@
 import { useEffect, useState, type ComponentType } from "react";
+import { loadDevMock } from "../../../product/devMocks";
 import { Frame } from "../shared/Frame";
 import { Dashboard } from "./Dashboard";
 import type { DashboardClient } from "./contract";
 import { ALL } from "./prefs";
 import type { DashboardFrameId } from "./names";
+
+interface CrewDashboardMockModule {
+  createCrewDashboardMock(options?: { delayMs?: number; failAll?: boolean; never?: boolean }): DashboardClient;
+  SAMPLE_PROJECTS: readonly { id: string; name: string }[];
+}
 
 type Setup = {
   mock?: { delayMs?: number; failAll?: boolean; never?: boolean };
@@ -36,8 +42,8 @@ function DashFrame({ id }: { id: DashboardFrameId }) {
   const [sample, setSample] = useState<{ client: DashboardClient; projects: readonly { id: string; name: string }[] } | null>(null);
   useEffect(() => {
     let live = true;
-    void import("../../../../mock/crewDashboard").then((module) => {
-      if (live) setSample({ client: module.createCrewDashboardMock(setup.mock), projects: module.SAMPLE_PROJECTS });
+    void loadDevMock<CrewDashboardMockModule>("crewDashboard").then((module) => {
+      if (live && module) setSample({ client: module.createCrewDashboardMock(setup.mock), projects: module.SAMPLE_PROJECTS });
     });
     return () => { live = false; };
   }, [setup.mock]);
