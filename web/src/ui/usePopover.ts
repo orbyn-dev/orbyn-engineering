@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, type RefObject } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, type RefObject } from "react";
 import { captureFocusReturn, moveFocus, tabbables, watchOutside, type CloseCause, type FocusReturn, type PopoverKind } from "./focusReturn";
 
 export interface PopoverStop {
@@ -42,15 +42,19 @@ export function usePopover({ kind, root, trigger, active = true, closing, stops,
   if (!active) state.current = { focusReturn: null, moved: false };
   else if (!state.current.focusReturn) state.current.focusReturn = captureFocusReturn(trigger?.() ?? undefined);
 
-  const dismiss = (cause: CloseCause, target?: EventTarget | null) => {
+  const latest = useRef({ active, closing, onClose, stops, trigger, kind });
+  latest.current = { active, closing, onClose, stops, trigger, kind };
+
+  const dismiss = useCallback((cause: CloseCause, target?: EventTarget | null) => {
     const current = state.current;
-    if (!active || closing || current.moved || !current.focusReturn) return;
+    const { active: isActive, closing: isClosing, onClose: close } = latest.current;
+    if (!isActive || isClosing || current.moved || !current.focusReturn) return;
     current.moved = true;
+    // Do not cancel `afterOutsideClick` on popover unmount: non-Presence callers unmount
+    // synchronously inside `close()` while the trigger stays connected and expects focus return.
     moveFocus(current.focusReturn, cause, target);
-    onClose();
-  };
-  const latest = useRef({ dismiss, stops, trigger, kind });
-  latest.current = { dismiss, stops, trigger, kind };
+    close();
+  }, []);
 
   // Keep markers across ordinary renders: a nested portal reads its ancestor's marker during layout.
   useLayoutEffect(() => {
@@ -64,11 +68,18 @@ export function usePopover({ kind, root, trigger, active = true, closing, stops,
       markedRoot.current = element;
     }
     if (!element) return;
-    element.setAttribute("data-popover-root", id);
+    if (element.getAttribute("data-popover-root") !== id) {
+      element.setAttribute("data-popover-root", id);
+    }
     // A popover opened from inside another names it, so only that one counts as inside it.
     const owner = latest.current.trigger?.()?.closest<HTMLElement>("[data-popover-root]")?.dataset.popoverRoot;
-    if (owner) element.setAttribute("data-popover-owner", owner);
-    else element.removeAttribute("data-popover-owner");
+    if (owner) {
+      if (element.getAttribute("data-popover-owner") !== owner) {
+        element.setAttribute("data-popover-owner", owner);
+      }
+    } else if (element.hasAttribute("data-popover-owner")) {
+      element.removeAttribute("data-popover-owner");
+    }
   });
 
   // Cleanup belongs to this hook's lifetime, not each render, and only releases markers it still owns.
@@ -86,7 +97,8 @@ export function usePopover({ kind, root, trigger, active = true, closing, stops,
     const inRoot = (target: EventTarget | null) => target instanceof Node && !!root.current?.contains(target);
     const inTrigger = (target: EventTarget | null) => target instanceof Node && !!latest.current.trigger?.()?.contains(target);
     const onKeyDown = (event: KeyboardEvent) => {
-      const { dismiss: close, stops, kind: mode } = latest.current;
+      const { stops, kind: mode } = latest.current;
+      const close = dismiss;
       const target = event.target;
       const element = root.current;
       // Focus nowhere (its field was disabled under it) still lets Escape close it.
@@ -152,13 +164,13 @@ export function usePopover({ kind, root, trigger, active = true, closing, stops,
     };
     const stop = watchOutside(
       (target) => inRoot(target) || inTrigger(target) || inMenu(target),
-      (cause, target) => latest.current.dismiss(cause, target),
+      (cause, target) => dismiss(cause, target),
     );
     return () => {
       stop();
       document.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [active, closing, root, id]);
+  }, [active, closing, dismiss, root, id]);
 
   // Closed from outside (the trigger toggling it): the same as Escape, unless focus moved on already.
   useLayoutEffect(() => {
@@ -169,5 +181,5 @@ export function usePopover({ kind, root, trigger, active = true, closing, stops,
     if (!focused || focused === document.body || focused.closest("[data-popover-root], [data-closing]")) current.focusReturn.restore();
   }, [closing]);
 
-  return { dismiss };
+  return useMemo(() => ({ dismiss }), [dismiss]);
 }

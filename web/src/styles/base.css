@@ -30,15 +30,22 @@ body {
    wins over them in Chromium, so the pair is scoped to the engines that cannot paint the thumb. A row that
    draws no bar at all, such as the model picker's chips, hides it on its own. */
 ::-webkit-scrollbar {
-  width: 4px;
-  height: 4px;
+  width: 6px;
+  height: 6px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  border-radius: 2px;
-  background: var(--color-borderStrong);
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: var(--color-border);
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  border: 1px solid transparent;
+  background: var(--color-borderHover);
+  background-clip: padding-box;
 }
 ::-webkit-scrollbar-corner {
   background: transparent;
@@ -105,8 +112,16 @@ select {
 }
 code,
 pre,
-kbd {
+kbd,
+samp,
+.mono {
   font-family: var(--font-mono);
+  font-variant-ligatures: none;
+}
+code,
+pre,
+kbd,
+samp {
   font-size: var(--text-small);
 }
 pre {
@@ -115,6 +130,9 @@ pre {
 }
 small {
   font-size: var(--text-small);
+}
+:focus:not(:focus-visible) {
+  outline: none;
 }
 button:focus-visible,
 a:focus-visible,
@@ -175,7 +193,8 @@ select {
     .iss-search,
     .cb-in,
     .mem-search-wrap,
-    .ql-search
+    .ql-search,
+    .native-search-pill
   )
   input:not([type="checkbox"], [type="radio"]):not([type="hidden"]),
 .pulls-fld .pulls-inp input:not([type="checkbox"], [type="radio"]) {
@@ -194,6 +213,10 @@ select:focus-visible {
 }
 /* A select picked with the mouse is still `:focus-visible` in Chrome, and WKWebView shows the ring on a clicked
    title bar button the same way; the ring is for keys. */
+:root[data-input="pointer"] button:focus-visible,
+:root[data-input="pointer"] a:focus-visible,
+:root[data-input="pointer"] summary:focus-visible,
+:root[data-input="pointer"] [tabindex]:focus-visible,
 :root[data-input="pointer"] select:focus-visible,
 :root[data-input="pointer"] .tbi:focus-visible {
   outline: none;
@@ -269,9 +292,9 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
   gap: 6px;
   min-height: var(--button-h);
   padding: 0 14px;
-  border: 1px solid var(--color-borderStrong);
-  border-radius: var(--radius-9);
-  background: transparent;
+  border: 1px solid var(--color-btn-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
   color: var(--color-text);
   font-size: var(--button-fs);
   font-weight: 500;
@@ -283,7 +306,7 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
     background-color var(--m-fast) var(--m-io),
     border-color var(--m-fast) var(--m-io),
     box-shadow var(--m-fast) var(--m-io),
-    transform var(--m-fast) var(--m-io);
+    transform var(--m-fast) var(--spring-snappy);
 }
 .btn:hover:not(:disabled) {
   background: var(--color-hover);
@@ -313,16 +336,47 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
   border-color: var(--color-primaryHover);
 }
 .btn-danger {
-  border-color: var(--color-dangerBorder);
+  background: transparent;
+  border-color: var(--color-btn-border);
   color: var(--color-danger);
 }
 .btn-danger:hover:not(:disabled) {
   background: var(--color-dangerSoft);
-  border-color: var(--color-danger);
+  border-color: var(--color-dangerBorder);
 }
 .btn-quiet {
   border-color: transparent;
   background: transparent;
+}
+/* Elevated menus */
+.menu {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-14);
+  background: var(--surface-popover);
+  box-shadow: var(--shadow-popover);
+}
+.menu hr,
+.menu .menu-separator {
+  height: 1px;
+  margin: 4px 0;
+  border: 0;
+  background: var(--color-divider);
+}
+.menu .menu-shortcut {
+  margin-left: auto;
+  padding-left: 16px;
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-label);
+  font-variant-ligatures: none;
+}
+.menu [data-destructive],
+.menu .menu-item-danger {
+  color: var(--color-danger);
+}
+.menu [data-destructive]:hover:not(:disabled),
+.menu .menu-item-danger:hover:not(:disabled) {
+  background: var(--color-dangerSoft);
 }
 .icon-btn {
   position: relative;
@@ -359,6 +413,7 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
   gap: 4px;
   min-height: 22px;
   padding: 0 8px;
+  border: 0;
   border-radius: var(--radius-pill);
   background: var(--color-chip);
   color: var(--color-chipText);

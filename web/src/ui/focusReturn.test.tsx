@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Menu } from "./Menu";
 import { Presence } from "./Presence";
+import { captureFocusReturn } from "./focusReturn";
 import { usePopover } from "./usePopover";
 
 beforeEach(() => {
@@ -266,4 +267,45 @@ it("closes a read-only popover on Tab and moves on", () => {
   fireEvent.keyDown(screen.getByLabelText("first"), { key: "Tab" });
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.getByRole("button", { name: "after" })).toHaveFocus();
+});
+
+it("cancels a pending afterOutsideClick timer so it cannot steal focus after unmount", () => {
+  render(
+    <main>
+      <button type="button">trigger</button>
+      <p id="plain-cancel">plain</p>
+    </main>,
+  );
+  const trigger = screen.getByRole("button", { name: "trigger" });
+  const focusReturn = captureFocusReturn(trigger);
+  const cancel = focusReturn.afterOutsideClick(document.getElementById("plain-cancel"));
+  cancel();
+  act(() => void vi.advanceTimersByTime(10));
+  expect(trigger).not.toHaveFocus();
+});
+
+it("cancels submenu hoverTimer on pointer leave and renders shortcut hints as kbd", () => {
+  render(
+    <main>
+      <Menu
+        x={5}
+        y={5}
+        label="Actions"
+        items={[
+          { label: "Rename", shortcut: "⌘R" },
+          { label: "Move to…", children: [{ label: "Inbox" }] },
+        ]}
+        onClose={() => undefined}
+      />
+    </main>,
+  );
+  const kbd = document.querySelector("kbd.menu-shortcut");
+  expect(kbd).not.toBeNull();
+  expect(kbd).toHaveTextContent("⌘R");
+
+  const menu = screen.getByRole("menu", { name: "Actions" });
+  fireEvent.pointerEnter(screen.getByRole("menuitem", { name: "Move to…" }));
+  fireEvent.pointerLeave(menu);
+  act(() => void vi.advanceTimersByTime(200));
+  expect(screen.queryByRole("menu", { name: "Move to…" })).toBeNull();
 });

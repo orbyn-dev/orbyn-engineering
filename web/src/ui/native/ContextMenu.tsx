@@ -1,0 +1,180 @@
+import {
+  Fragment,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type JSX,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import { createPortal } from "react-dom";
+import { usePopover } from "../usePopover";
+
+export interface ContextMenuItem {
+  id: string;
+  label: string;
+  icon?: ReactNode;
+  shortcut?: string;
+  destructive?: boolean;
+  disabled?: boolean;
+  onSelect(): void;
+}
+
+export interface ContextMenuSection {
+  id?: string;
+  label?: string;
+  items: readonly ContextMenuItem[];
+}
+
+export interface ContextMenuPosition {
+  x: number;
+  y: number;
+}
+
+export interface ContextMenuProps {
+  sections: readonly ContextMenuSection[];
+  open: boolean;
+  onClose(): void;
+  anchorRef?: RefObject<HTMLElement | null>;
+  position?: ContextMenuPosition | null;
+  ariaLabel: string;
+  className?: string;
+}
+
+const EDGE_MARGIN = 8;
+const ANCHOR_GAP = 6;
+
+export function ContextMenu({
+  sections,
+  open,
+  onClose,
+  anchorRef,
+  position,
+  ariaLabel,
+  className,
+}: ContextMenuProps): JSX.Element | null {
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [coords, setCoords] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
+
+  const { dismiss } = usePopover({
+    kind: "menu",
+    root: menuRef,
+    trigger: () => anchorRef?.current ?? undefined,
+    active: open,
+    onClose,
+  });
+
+  const posX = position?.x;
+  const posY = position?.y;
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const menu = menuRef.current;
+    if (!menu) return;
+
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const menuW = menu.offsetWidth || 200;
+    const menuH = menu.offsetHeight || 120;
+
+    let rawLeft = EDGE_MARGIN;
+    let rawTop = EDGE_MARGIN;
+
+    if (posX !== undefined && posY !== undefined) {
+      rawLeft = posX;
+      rawTop = posY;
+    } else if (anchorRef?.current) {
+      const rect = anchorRef.current.getBoundingClientRect();
+      rawLeft = rect.left;
+      const belowTop = rect.bottom + ANCHOR_GAP;
+      const fitsBelow = belowTop + menuH <= vh - EDGE_MARGIN;
+      rawTop = fitsBelow ? belowTop : Math.max(EDGE_MARGIN, rect.top - ANCHOR_GAP - menuH);
+    }
+
+    const maxLeft = Math.max(EDGE_MARGIN, vw - menuW - EDGE_MARGIN);
+    const maxTop = Math.max(EDGE_MARGIN, vh - menuH - EDGE_MARGIN);
+
+    setCoords({
+      left: Math.min(Math.max(EDGE_MARGIN, rawLeft), maxLeft),
+      top: Math.min(Math.max(EDGE_MARGIN, rawTop), maxTop),
+    });
+
+    menu.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus();
+  }, [open, posX, posY, anchorRef]);
+
+  if (!open) return null;
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const items = [
+      ...(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? []),
+    ];
+    if (items.length === 0) return;
+    const currentIdx = items.indexOf(document.activeElement as HTMLButtonElement);
+
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      items[(currentIdx + 1 + items.length) % items.length]?.focus();
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      items[(currentIdx - 1 + items.length) % items.length]?.focus();
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      items[0]?.focus();
+    } else if (event.key === "End") {
+      event.preventDefault();
+      items[items.length - 1]?.focus();
+    }
+  };
+
+  const visibleSections = sections.filter((section) => section.items.length > 0);
+  const menuClasses = className
+    ? `native-popover-surface native-context-menu ${className}`
+    : "native-popover-surface native-context-menu";
+
+  return createPortal(
+    <div
+      ref={menuRef}
+      role="menu"
+      aria-label={ariaLabel}
+      className={menuClasses}
+      style={{ top: coords.top, left: coords.left }}
+      onKeyDown={handleKeyDown}
+    >
+      {visibleSections.map((section, sectionIndex) => (
+        <Fragment key={section.id ?? section.label ?? sectionIndex}>
+          {sectionIndex > 0 ? <div role="separator" className="native-context-divider" /> : null}
+          {section.label ? <div className="native-context-heading">{section.label}</div> : null}
+          {section.items.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="menuitem"
+              disabled={item.disabled}
+              className="native-context-item"
+              data-destructive={item.destructive ? "true" : undefined}
+              onClick={() => {
+                if (item.disabled) return;
+                dismiss("select");
+                item.onSelect();
+              }}
+            >
+              {item.icon !== undefined && item.icon !== null ? (
+                <span className="native-context-icon" aria-hidden="true">
+                  {item.icon}
+                </span>
+              ) : null}
+              <span className="native-context-label">{item.label}</span>
+              {item.shortcut ? (
+                <kbd className="native-context-shortcut" aria-hidden="true">
+                  {item.shortcut}
+                </kbd>
+              ) : null}
+            </button>
+          ))}
+        </Fragment>
+      ))}
+    </div>,
+    document.body,
+  );
+}

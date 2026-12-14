@@ -216,3 +216,31 @@ it("changes owner from A to B and removes it when the trigger moves outside", ()
   fireEvent.pointerDown(screen.getByRole("button", { name: "Child inside" }));
   expect(closeB).toHaveBeenCalledOnce();
 });
+
+it("keeps dismiss stable and avoids redundant DOM attribute writes on re-renders", () => {
+  const handles: ReturnType<typeof usePopover>[] = [];
+  function StablePop({ tick }: { tick: number }) {
+    const root = useRef<HTMLDivElement>(null);
+    const handle = usePopover({ kind: "fields", root, onClose: () => undefined });
+    handles.push(handle);
+    return (
+      <div ref={root} role="dialog" aria-label="Stable">
+        <span>{tick}</span>
+      </div>
+    );
+  }
+
+  const view = render(<StablePop tick={0} />);
+  const element = screen.getByRole("dialog", { name: "Stable" });
+  const setAttr = vi.spyOn(element, "setAttribute");
+  const removeAttr = vi.spyOn(element, "removeAttribute");
+
+  view.rerender(<StablePop tick={1} />);
+  view.rerender(<StablePop tick={2} />);
+
+  expect(handles[1]).toBe(handles[0]);
+  expect(handles[2]).toBe(handles[0]);
+  expect(handles[1]?.dismiss).toBe(handles[0]?.dismiss);
+  expect(setAttr).not.toHaveBeenCalled();
+  expect(removeAttr).not.toHaveBeenCalled();
+});
