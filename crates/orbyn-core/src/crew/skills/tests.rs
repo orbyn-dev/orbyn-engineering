@@ -161,8 +161,12 @@ fn stack_detection_identifies_rust_react_astryx_playwright_ci_and_designs() {
     assert!(stack.has_ci_workflows);
     assert!(stack.has_orbyn_designs);
 
-    // Cached call returns identical deterministic profile.
+    // Cached call returns identical deterministic profile, and invalidates when manifests change.
     assert_eq!(RepoStackProfile::detect_cached(root), stack);
+    assert!(!stack.languages.contains(&StackLanguage::Go));
+    fs::write(root.join("go.mod"), "module example.com/demo\n\ngo 1.23\n").unwrap();
+    let refreshed = RepoStackProfile::detect_cached(root);
+    assert!(refreshed.languages.contains(&StackLanguage::Go));
 }
 
 #[test]

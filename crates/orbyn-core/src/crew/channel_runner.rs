@@ -1427,8 +1427,20 @@ impl Core {
                 turn_budget_hit: false,
             };
 
-            let reusable_child =
-                self.find_reusable_child_thread(&thread_id, &bot_id, provider, &expected_cwd);
+            let effective_skill_profile = bot_cfg
+                .skill_profile
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .or_else(|| parent_thread.skill_profile.clone());
+            let reusable_child = self.find_reusable_child_thread(
+                &thread_id,
+                &bot_id,
+                provider,
+                &expected_cwd,
+                effective_skill_profile.as_deref(),
+            );
 
             let start_result: CoreResult<String> = if let Err(error) = self
                 .start_goal_attempt(
@@ -1724,6 +1736,7 @@ impl Core {
         bot_id: &str,
         expected_engine: &str,
         expected_cwd: &str,
+        expected_skill_profile: Option<&str>,
     ) -> Option<Thread> {
         let key = (parent_thread_id.to_owned(), bot_id.to_owned());
         let cached_id = {
@@ -1769,6 +1782,7 @@ impl Core {
             if !archived
                 && thread.engine == expected_engine
                 && thread.cwd == expected_cwd
+                && thread.skill_profile.as_deref() == expected_skill_profile
                 && thread.active_run.is_none()
             {
                 let mut reg = self
@@ -7603,9 +7617,20 @@ mod tests {
         // Simulate restart: in-memory persistent_child map is empty, yet SQLite has `Crew @builder`.
         assert!(core.is_channel_bot_thread(&persisted_child.id));
         let reused = core
-            .find_reusable_child_thread(&parent.id, "builder", "alpha", "/project")
+            .find_reusable_child_thread(&parent.id, "builder", "alpha", "/project", None)
             .expect("must rehydrate persistent child thread from SQLite");
         assert_eq!(reused.id, persisted_child.id);
+        // Changing skill_profile must not reuse a child thread bound to a different profile.
+        assert!(
+            core.find_reusable_child_thread(
+                &parent.id,
+                "builder",
+                "alpha",
+                "/project",
+                Some("specialist"),
+            )
+            .is_none()
+        );
 
         // Now cached in memory too.
         let cached = {

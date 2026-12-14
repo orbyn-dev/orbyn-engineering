@@ -762,15 +762,15 @@ impl Store {
             return Ok(());
         }
         self.commit(|tx, _| {
-            let project_exists: bool = tx
+            let trusted_live: bool = tx
                 .query_row(
-                    "SELECT 1 FROM projects WHERE id = ?1",
+                    "SELECT trusted = 1 AND removed_at IS NULL FROM projects WHERE id = ?1",
                     [&entry.project_id],
-                    |_| Ok(true),
+                    |row| row.get::<_, bool>(0),
                 )
                 .optional()?
                 .unwrap_or(false);
-            if !project_exists {
+            if !trusted_live {
                 return Ok(());
             }
             let obligations_json = serde_json::to_string(&entry.obligations)?;
@@ -874,17 +874,18 @@ impl Store {
             return Ok(());
         }
         self.commit(|tx, _| {
-            let project_exists: bool = tx
-                .query_row(
-                    "SELECT 1 FROM projects WHERE id = ?1",
-                    [project_id],
-                    |_| Ok(true),
-                )
-                .optional()?
-                .unwrap_or(false);
-            if !project_exists {
-                return Ok(());
-            }
+            check_trusted(tx, project_id)?;
+            // Hard rule 6: write append-only audit row BEFORE mutating state.
+            audit(
+                tx,
+                project_id,
+                "skill_verdict",
+                json!({
+                    "runId": run_id,
+                    "skillName": skill_name,
+                    "satisfiedState": satisfied_state.as_str(),
+                }),
+            )?;
             let updated = tx.execute(
                 "UPDATE crew_run_skill_ledger
                  SET satisfied_state = ?1

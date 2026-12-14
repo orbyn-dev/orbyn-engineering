@@ -730,6 +730,7 @@ impl Core {
             &project_id,
             &version_ids,
             check_id,
+            orbyn_contracts::DecisionEvidenceCheckKind::ProjectTest,
             verdict.commit.as_str(),
             verdict.passed(),
             Some(&uri),

@@ -9,6 +9,7 @@ use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
+use std::time::UNIX_EPOCH;
 
 use serde_json::Value;
 
@@ -84,7 +85,48 @@ pub struct RepoStackProfile {
     pub has_orbyn_designs: bool,
 }
 
-static STACK_CACHE: OnceLock<Mutex<HashMap<PathBuf, RepoStackProfile>>> = OnceLock::new();
+type StackFingerprint = Vec<(u64, u128)>;
+
+static STACK_CACHE: OnceLock<Mutex<HashMap<PathBuf, (StackFingerprint, RepoStackProfile)>>> =
+    OnceLock::new();
+
+const FINGERPRINT_REL_PATHS: &[&str] = &[
+    "Cargo.toml",
+    "package.json",
+    "tsconfig.json",
+    "pyproject.toml",
+    "requirements.txt",
+    "go.mod",
+    "manifest.json",
+    "web/package.json",
+    "web/tsconfig.json",
+    "app/package.json",
+    "desktop/src-tauri/Cargo.toml",
+    ".github/workflows",
+    "orbyn-designs",
+    "AGENTS.md",
+];
+
+fn manifest_fingerprint(root: &Path) -> StackFingerprint {
+    FINGERPRINT_REL_PATHS
+        .iter()
+        .map(|rel| {
+            let p = root.join(rel);
+            match std::fs::metadata(&p) {
+                Ok(meta) => {
+                    let nanos = meta
+                        .modified()
+                        .ok()
+                        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                        .map(|d| d.as_nanos())
+                        .unwrap_or(0);
+                    (meta.len(), nanos)
+                }
+                Err(_) => (0, 0),
+            }
+        })
+        .collect()
+}
 
 impl RepoStackProfile {
     /// Detects the repository stack deterministically from manifests under `root`.
@@ -129,12 +171,15 @@ impl RepoStackProfile {
         profile
     }
 
-    /// Returns a cached `RepoStackProfile` for `root`, computing it once per canonical root.
+    /// Returns a cached `RepoStackProfile` for `root`, invalidating automatically when
+    /// root manifest files or workflow directories change on disk (mtime/size fingerprint).
     pub fn detect_cached(root: &Path) -> Self {
         let key = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        let fp = manifest_fingerprint(&key);
         let cache = STACK_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
         if let Ok(guard) = cache.lock()
-            && let Some(hit) = guard.get(&key)
+            && let Some((cached_fp, hit)) = guard.get(&key)
+            && *cached_fp == fp
         {
             return hit.clone();
         }
@@ -143,7 +188,7 @@ impl RepoStackProfile {
             if guard.len() >= 256 {
                 guard.clear();
             }
-            guard.insert(key, detected.clone());
+            guard.insert(key, (fp, detected.clone()));
         }
         detected
     }
@@ -159,6 +204,10 @@ impl RepoStackProfile {
 }
 
 fn read_bounded_utf8(path: &Path) -> Option<String> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
     let file = File::open(path).ok()?;
     let mut buf = Vec::new();
     file.take(MAX_MANIFEST_BYTES).read_to_end(&mut buf).ok()?;

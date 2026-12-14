@@ -257,31 +257,50 @@ impl Core {
             .record_verified_review(lead, proof)
             .map_err(|err| err.public_message())?;
         // Link the verified review approval to any matching project decisions on this commit.
-        let mut seen = HashSet::new();
-        let input = crate::crew::decisions::DecisionResolutionInput {
-            project_id: &active.project_id,
-            task_text: &summary,
-            owned_paths: &active.owned_paths,
-            impacted_symbols: &[],
-            current_revision: Some(commit.as_str()),
-        };
-        if let Ok(resolution) = self.resolve_decisions_for_task(&input, &mut seen)
-            && !resolution.matches.is_empty()
-        {
-            let version_ids: Vec<String> = resolution
-                .matches
-                .into_iter()
-                .map(|m| m.version_id)
-                .collect();
-            let uri = format!("crew://review/{review_id}/task/{task}");
-            let _ = self.record_verification_decision_evidence(
-                &active.project_id,
-                &version_ids,
-                "independent_review",
-                commit.as_str(),
-                true,
-                Some(&uri),
-            );
+        // Scope strictly by changed/owned paths (never LLM-authored review summary prose).
+        if !active.owned_paths.is_empty() {
+            let mut seen = HashSet::new();
+            let input = crate::crew::decisions::DecisionResolutionInput {
+                project_id: &active.project_id,
+                task_text: "",
+                owned_paths: &active.owned_paths,
+                impacted_symbols: &[],
+                current_revision: Some(commit.as_str()),
+            };
+            match self.resolve_decisions_for_task(&input, &mut seen) {
+                Ok(resolution) if !resolution.matches.is_empty() => {
+                    let version_ids: Vec<String> = resolution
+                        .matches
+                        .into_iter()
+                        .map(|m| m.version_id)
+                        .collect();
+                    let uri = format!("crew://review/{review_id}/task/{task}");
+                    if let Err(error) = self.record_verification_decision_evidence(
+                        &active.project_id,
+                        &version_ids,
+                        "independent_review",
+                        orbyn_contracts::DecisionEvidenceCheckKind::ReviewVerdict,
+                        commit.as_str(),
+                        true,
+                        Some(&uri),
+                    ) {
+                        tracing::debug!(
+                            %error,
+                            review_id = %review_id,
+                            task = %task,
+                            "could not link independent review approval to project decisions"
+                        );
+                    }
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::debug!(
+                        %error,
+                        review_id = %review_id,
+                        "could not resolve project decisions for verified review"
+                    );
+                }
+            }
         }
         Ok(format!(
             "Independent review approved. Crew task {task} passed all keyed checks at {commit}. {summary}"

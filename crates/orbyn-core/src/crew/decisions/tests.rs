@@ -950,6 +950,7 @@ async fn mcp_skill_load_records_verified_mcp_with_sha256_and_uncalled_stays_unob
     assert_eq!(reads[0].skill_name, "how");
     assert_eq!(reads[0].skill_revision, expected_sha);
     assert_eq!(reads[0].observed_read_state, SkillReadState::VerifiedMcp);
+    assert_eq!(reads[0].satisfied_state, SkillSatisfiedState::Unknown);
 
     // Check dna::resolve exposes verified_mcp for "how" and unobserved for uncalled skills
     let dna = crate::crew::futures::dna_resolve_for_test(
@@ -1194,6 +1195,7 @@ fn sem_symbol_scope_matches_impacted_symbols_and_verify_evidence_transitions_lif
             &project.id,
             std::slice::from_ref(&version_id),
             "crew_verify",
+            DecisionEvidenceCheckKind::ProjectTest,
             "deadbeef01",
             true,
             Some("crew://task/t1/gate/g1"),
@@ -1212,6 +1214,7 @@ fn sem_symbol_scope_matches_impacted_symbols_and_verify_evidence_transitions_lif
             &project.id,
             std::slice::from_ref(&version_id),
             "chk-auth-test",
+            DecisionEvidenceCheckKind::ProjectTest,
             "deadbeef02",
             false,
             Some("crew://task/t2/gate/g2"),
@@ -1223,4 +1226,107 @@ fn sem_symbol_scope_matches_impacted_symbols_and_verify_evidence_transitions_lif
     assert_eq!(ver2.lifecycle_state, DecisionLifecycleState::Contradicted);
     assert_eq!(ver2.evidence[0].tested_revision, "deadbeef02");
     assert_eq!(ver2.evidence[0].result, DecisionEvidenceResult::Fail);
+}
+
+#[test]
+fn note_native_skill_read_rejects_untrusted_symlinks_traversal_and_out_of_root() {
+    let dir = TempDir::new();
+    let outside = TempDir::new();
+    let core = open_core(dir.path());
+
+    let proj_dir = dir.path().join("proj");
+    std::fs::create_dir_all(&proj_dir).unwrap();
+    let untrusted_dir = dir.path().join("untrusted");
+    std::fs::create_dir_all(&untrusted_dir).unwrap();
+
+    let project = fixtures::project(&core, &proj_dir.to_string_lossy(), "Trusted", false);
+    core.store.trust_project(&project.id, "test").unwrap();
+    let untrusted = fixtures::project(&core, &untrusted_dir.to_string_lossy(), "Untrusted", false);
+
+    let thread = fixtures::thread(
+        &core,
+        fixtures::ThreadSeed::new(&project.id, "Containment", "claude", &project.path),
+    );
+    let run = fixtures::admit_run(&core, &thread.id, "Check containment", "person");
+
+    // 1. Untrusted project fails closed on both note_native_skill_read and verdict writes.
+    let untrusted_skill = untrusted_dir.join(".claude/skills/how/SKILL.md");
+    std::fs::create_dir_all(untrusted_skill.parent().unwrap()).unwrap();
+    std::fs::write(&untrusted_skill, "---\nname: how\n---\n").unwrap();
+    assert!(matches!(
+        core.note_native_skill_read(&run.id, &untrusted.id, &untrusted_skill),
+        Err(CoreError::FolderUntrusted)
+    ));
+    assert!(matches!(
+        core.record_skill_obligation_verdict(
+            &run.id,
+            &untrusted.id,
+            "how",
+            SkillSatisfiedState::Verified,
+        ),
+        Err(CoreError::FolderUntrusted)
+    ));
+
+    // 2. Out-of-root path is rejected even for a trusted project.
+    let outside_skill = outside.path().join(".claude/skills/how/SKILL.md");
+    std::fs::create_dir_all(outside_skill.parent().unwrap()).unwrap();
+    std::fs::write(&outside_skill, "---\nname: how\n---\n").unwrap();
+    assert!(
+        !core
+            .note_native_skill_read(&run.id, &project.id, &outside_skill)
+            .unwrap()
+    );
+
+    // 3. Parent-dir traversal segment `..` is rejected.
+    let traversal = proj_dir
+        .join(".claude/skills/how")
+        .join("..")
+        .join("how/SKILL.md");
+    assert!(
+        !core
+            .note_native_skill_read(&run.id, &project.id, &traversal)
+            .unwrap()
+    );
+
+    // 4. Symlink on SKILL.md or skill directory is rejected.
+    #[cfg(unix)]
+    {
+        let sym_file_dir = proj_dir.join(".claude/skills/sym-file");
+        std::fs::create_dir_all(&sym_file_dir).unwrap();
+        let sym_file = sym_file_dir.join("SKILL.md");
+        std::os::unix::fs::symlink(&outside_skill, &sym_file).unwrap();
+        assert!(
+            !core
+                .note_native_skill_read(&run.id, &project.id, &sym_file)
+                .unwrap()
+        );
+
+        let sym_dir_parent = proj_dir.join(".claude/skills");
+        let sym_dir = sym_dir_parent.join("sym-dir");
+        std::os::unix::fs::symlink(outside_skill.parent().unwrap(), &sym_dir).unwrap();
+        assert!(
+            !core
+                .note_native_skill_read(&run.id, &project.id, &sym_dir.join("SKILL.md"))
+                .unwrap()
+        );
+    }
+
+    // 5. Verdict write records an append-only audit row before mutating.
+    core.record_skill_obligation_verdict(
+        &run.id,
+        &project.id,
+        "how",
+        SkillSatisfiedState::Verified,
+    )
+    .unwrap();
+    let audit_count: i64 = core
+        .store
+        .reader()
+        .query_row(
+            "SELECT count(*) FROM audit_events WHERE action = 'crew.decisions.skill_verdict' AND target = ?1",
+            [&project.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(audit_count, 1);
 }

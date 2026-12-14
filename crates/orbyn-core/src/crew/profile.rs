@@ -263,7 +263,7 @@ pub fn validate_profile_transition(
     }
 }
 
-fn validate_bot_roster(roster: &[CrewBotConfig]) -> Result<()> {
+fn validate_bot_roster(store: &Store, roster: &mut [CrewBotConfig]) -> Result<()> {
     let mut seen_ids = HashSet::new();
     for bot in roster {
         if bot.id.trim().is_empty() {
@@ -284,11 +284,34 @@ fn validate_bot_roster(roster: &[CrewBotConfig]) -> Result<()> {
                 bot.name
             )));
         }
+        if let Some(raw) = bot.skill_profile.as_deref() {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Err(CoreError::Invalid(format!(
+                    "bot '{}' skill_profile must not be empty",
+                    bot.id
+                )));
+            }
+            if trimmed.chars().any(char::is_control) {
+                return Err(CoreError::Invalid(format!(
+                    "bot '{}' skill_profile contains unsupported control characters",
+                    bot.id
+                )));
+            }
+            if trimmed != crate::tools::skills::DEFAULT_PROFILE && store.profile(trimmed)?.is_none()
+            {
+                return Err(CoreError::Invalid(format!(
+                    "bot '{}' references unknown skill_profile '{}'",
+                    bot.id, trimmed
+                )));
+            }
+            bot.skill_profile = Some(trimmed.to_owned());
+        }
     }
     Ok(())
 }
 
-fn validate_global_settings(settings: &CrewGlobalSettings) -> Result<()> {
+fn validate_global_settings(store: &Store, settings: &mut CrewGlobalSettings) -> Result<()> {
     if settings.max_parallel_bots == 0 {
         return Err(CoreError::Invalid(
             "max_parallel_bots must be at least 1".into(),
@@ -297,7 +320,7 @@ fn validate_global_settings(settings: &CrewGlobalSettings) -> Result<()> {
     if settings.turn_budget == 0 {
         return Err(CoreError::Invalid("turn_budget must be at least 1".into()));
     }
-    validate_bot_roster(&settings.default_roster)
+    validate_bot_roster(store, &mut settings.default_roster)
 }
 
 fn unavailable_reason(reason: &Unavailable) -> String {
@@ -775,9 +798,10 @@ impl ProjectCrewStore {
         settings: &CrewGlobalSettings,
         actor: &str,
     ) -> Result<CrewGlobalSettings> {
-        validate_global_settings(settings)?;
-        self.store.save_crew_global_settings(settings, actor)?;
-        Ok(settings.clone())
+        let mut normalized = settings.clone();
+        validate_global_settings(&self.store, &mut normalized)?;
+        self.store.save_crew_global_settings(&normalized, actor)?;
+        Ok(normalized)
     }
 
     /// Reads the stored profile or returns a fresh `Unconfigured` profile.
@@ -975,7 +999,7 @@ impl ProjectCrewStore {
         }
         // Enforce StrictDepthOne.
         profile.max_depth = CREW_MAX_DEPTH;
-        validate_bot_roster(&profile.roster)?;
+        validate_bot_roster(&self.store, &mut profile.roster)?;
 
         if profile.state == ProjectCrewProfileState::Ready
             && !profile.roster.iter().any(|b| b.enabled)
@@ -2174,6 +2198,57 @@ mod tests {
                 .iter()
                 .any(|r| r.contains("provider problem") && r.contains("stopped responding")),
             "{reasons3:?}"
+        );
+    }
+
+    #[test]
+    fn validate_bot_roster_validates_and_trims_skill_profile() {
+        let dir = crate::testing::TempDir::new();
+        let store = Store::open(&dir.path().join("db.sqlite3"), "test").unwrap();
+        store
+            .save_profile(&orbyn_contracts::SkillProfile {
+                id: "frontend-specialist".into(),
+                name: "Frontend Specialist".into(),
+                skills: vec!["orbyn-ui-design".into()],
+            })
+            .unwrap();
+
+        let make_bot = |skill_profile: Option<&str>| CrewBotConfig {
+            id: "builder".into(),
+            name: "Builder".into(),
+            role: CrewBotRole::Builder,
+            face_shape: BotFaceShape::Circle,
+            face_color: "#4F8EF7".into(),
+            provider: "claude".into(),
+            model: "default".into(),
+            effort: BotEffort::Default,
+            worktree_isolated: false,
+            enabled: true,
+            skill_profile: skill_profile.map(str::to_owned),
+        };
+
+        // Empty/whitespace, control chars, and unknown profiles are rejected.
+        for bad in ["", "   ", "bad\nprofile", "does-not-exist"] {
+            let mut roster = vec![make_bot(Some(bad))];
+            assert!(
+                matches!(
+                    validate_bot_roster(&store, &mut roster),
+                    Err(CoreError::Invalid(_))
+                ),
+                "expected invalid for {bad:?}"
+            );
+        }
+
+        // Default and existing saved profiles succeed and are trimmed.
+        let mut default_roster = vec![make_bot(Some(" default "))];
+        validate_bot_roster(&store, &mut default_roster).unwrap();
+        assert_eq!(default_roster[0].skill_profile.as_deref(), Some("default"));
+
+        let mut custom_roster = vec![make_bot(Some("  frontend-specialist  "))];
+        validate_bot_roster(&store, &mut custom_roster).unwrap();
+        assert_eq!(
+            custom_roster[0].skill_profile.as_deref(),
+            Some("frontend-specialist")
         );
     }
 }

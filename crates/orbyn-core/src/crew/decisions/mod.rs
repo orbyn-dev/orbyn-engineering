@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::io::Read;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 use orbyn_contracts::{
     AttachDecisionEvidenceRequest, CrewDecision, CrewDecisionConflict, CrewDecisionMatch,
@@ -20,8 +20,8 @@ use serde_json::json;
 use crate::app::Core;
 use crate::crew::guard::find_secret;
 use crate::error::{CoreError, Result};
-use crate::tools::local_skills::MAX_SKILL_BYTES;
-use crate::util::{new_id, now, sha256_hex};
+use crate::tools::local_skills::{AREA_DIR, MAX_SKILL_BYTES};
+use crate::util::{canonicalize, new_id, now, sha256_hex};
 
 #[cfg(test)]
 mod tests;
@@ -307,7 +307,7 @@ impl Core {
             delivery_route: "mcp".into(),
             observed_read_state: SkillReadState::VerifiedMcp,
             obligations: Vec::new(),
-            satisfied_state: SkillSatisfiedState::Verified,
+            satisfied_state: SkillSatisfiedState::Unknown,
             recorded_at: now(),
         };
         self.store.record_skill_read(&entry)
@@ -315,17 +315,52 @@ impl Core {
 
     /// Records a verified filesystem read (`verified_fs`) when an engine reads a native
     /// `SKILL.md` under `.claude/skills/<name>/SKILL.md`, `.agents/skills/<name>/SKILL.md`,
-    /// or `skills-local/<name>/SKILL.md`. Returns `Ok(true)` if a skill read was recorded.
+    /// or `skills-local/<name>/SKILL.md`. Enforces trusted-project access, rejects symlinks
+    /// and `..` segments, verifies `SKILL.md` is a regular file, and confirms the canonical
+    /// path is strictly contained within an allowed root (project checkout, managed library,
+    /// `<data>/skills-local`, or `<data>/runs/<run_id>/skills-local-view`).
     pub fn note_native_skill_read(
         &self,
         run_id: &str,
         project_id: &str,
         path: &Path,
     ) -> Result<bool> {
+        self.decision_access(project_id)?;
+        if path
+            .components()
+            .any(|part| matches!(part, Component::ParentDir))
+        {
+            return Ok(false);
+        }
         let Some(skill_name) = extract_native_skill_name(path) else {
             return Ok(false);
         };
-        let Ok(file) = std::fs::File::open(path) else {
+        let Ok(file_meta) = std::fs::symlink_metadata(path) else {
+            return Ok(false);
+        };
+        if file_meta.file_type().is_symlink() || !file_meta.is_file() {
+            return Ok(false);
+        }
+        let Some(skill_dir) = path.parent() else {
+            return Ok(false);
+        };
+        let Ok(dir_meta) = std::fs::symlink_metadata(skill_dir) else {
+            return Ok(false);
+        };
+        if dir_meta.file_type().is_symlink() || !dir_meta.is_dir() {
+            return Ok(false);
+        }
+        let Ok(canon_path) = canonicalize(path) else {
+            return Ok(false);
+        };
+        let allowed_roots = self.allowed_native_skill_roots(project_id, run_id);
+        if !allowed_roots
+            .iter()
+            .any(|root| canon_path.starts_with(root))
+        {
+            return Ok(false);
+        }
+        let Ok(file) = std::fs::File::open(&canon_path) else {
             return Ok(false);
         };
         let mut bytes = Vec::new();
@@ -355,8 +390,42 @@ impl Core {
         Ok(true)
     }
 
+    fn allowed_native_skill_roots(&self, project_id: &str, run_id: &str) -> Vec<PathBuf> {
+        let mut roots = Vec::new();
+        if let Ok(project) = self.store.project(project_id)
+            && let Ok(canon) = canonicalize(Path::new(&project.path))
+        {
+            roots.push(canon);
+        }
+        if let Ok(lib_root) = self.workspace.root()
+            && let Ok(canon) = canonicalize(&lib_root)
+        {
+            roots.push(canon);
+        }
+        if let Ok(canon) = canonicalize(&self.config.data_dir.join(AREA_DIR)) {
+            roots.push(canon);
+        }
+        if !run_id.is_empty()
+            && !run_id.contains(['/', '\\', ':'])
+            && run_id != "."
+            && run_id != ".."
+        {
+            let run_view = self
+                .config
+                .data_dir
+                .join("runs")
+                .join(run_id)
+                .join("skills-local-view");
+            if let Ok(canon) = canonicalize(&run_view) {
+                roots.push(canon);
+            }
+        }
+        roots
+    }
+
     /// Transitions `satisfied_state` (`Unknown -> Verified | Failed | Waived`) for a skill
-    /// in `crew_run_skill_ledger` after verification gates complete.
+    /// in `crew_run_skill_ledger` after verification gates complete. Enforces trusted-project
+    /// access and writes an append-only audit row before mutating.
     pub fn record_skill_obligation_verdict(
         &self,
         run_id: &str,
@@ -364,6 +433,7 @@ impl Core {
         skill_name: &str,
         satisfied_state: SkillSatisfiedState,
     ) -> Result<()> {
+        self.decision_access(project_id)?;
         let trimmed = skill_name.trim();
         if trimmed.is_empty() {
             return Err(CoreError::Invalid("skill_name cannot be empty.".into()));
@@ -375,11 +445,13 @@ impl Core {
     /// Records code-decided verification evidence for active decision versions on the exact
     /// tested commit SHA. Passing evidence transitions `Challenged | Contradicted -> Revalidated`
     /// and `Recorded -> Applicable`; failing evidence transitions to `Contradicted`.
+    #[allow(clippy::too_many_arguments)]
     pub fn record_verification_decision_evidence(
         &self,
         project_id: &str,
         decision_version_ids: &[String],
         check_id: &str,
+        check_kind: DecisionEvidenceCheckKind,
         commit: &str,
         passed: bool,
         evidence_uri: Option<&str>,
@@ -414,7 +486,7 @@ impl Core {
             let req = AttachDecisionEvidenceRequest {
                 version_id: Some(version_id.clone()),
                 check_id: safe_check_id.clone(),
-                check_kind: DecisionEvidenceCheckKind::ProjectTest,
+                check_kind,
                 tested_revision: safe_commit.clone(),
                 config_digest: config_digest.clone(),
                 result,

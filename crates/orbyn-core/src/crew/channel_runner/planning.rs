@@ -20,7 +20,15 @@ impl Core {
         prompt: &str,
         selected: &[String],
     ) -> Option<String> {
-        let impacted_symbols = if self.crew_enabled()
+        let is_team_or_worker = self.chief_of_staff_context(thread).is_some()
+            || self
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .active_by_child
+                .contains_key(&thread.id);
+        let impacted_symbols = if is_team_or_worker
+            && self.crew_enabled()
             && !prompt.trim_start().starts_with("<crew-")
             && self
                 .store
@@ -320,12 +328,14 @@ fn advice_with_stack(
             combined_paths.push(p.clone());
         }
     }
-    let mut checks: Checks = changed_obligations(&combined_paths).into_iter().collect();
+    let mut checks: Checks = BTreeSet::new();
     let mut result = String::new();
     if let Some(model) = fixture(&text, &combined_paths) {
         result = replay(model, words(&text).any(|w| w == "offline"), &mut checks);
     }
-    // Use the 50-skill obligation manifest + RepoStackProfile + TaskComplexityTier token budget.
+    // Use the 50-skill obligation manifest + RepoStackProfile + TaskComplexityTier token budget,
+    // deduplicating by skill_name across changed_obligations and select_skill_obligations
+    // while enforcing the active tier's max skill and token caps.
     let skill_plan = select_skill_obligations(&SkillSelectionInput {
         task_text: task,
         role,
@@ -334,7 +344,45 @@ fn advice_with_stack(
         stack,
         explicit_skills: &[],
     });
+    let changed = changed_obligations(&combined_paths);
+    let max_skills = skill_plan.tier.max_skills();
+    let token_budget = skill_plan.token_budget;
+    let mut seen_skills: HashSet<&'static str> = HashSet::new();
+    let mut used_skills: usize = 0;
+    let mut used_tokens: u32 = 0;
+
+    // 1. Prioritize changed-file obligations first (deduped by skill_name, bounded by tier).
+    for (skill, check) in changed {
+        if used_skills >= max_skills {
+            break;
+        }
+        let cost = crate::crew::skills::lookup_skill(skill)
+            .map(|spec| spec.token_cost_hint)
+            .unwrap_or(300);
+        if used_tokens.saturating_add(cost) > token_budget {
+            continue;
+        }
+        if seen_skills.insert(skill) {
+            used_skills += 1;
+            used_tokens = used_tokens.saturating_add(cost);
+            checks.insert((skill, check));
+        }
+    }
+
+    // 2. Fill remaining tier budget from select_skill_obligations without duplicating skill_name.
     for item in &skill_plan.skills {
+        if used_skills >= max_skills {
+            break;
+        }
+        if seen_skills.contains(item.skill_name) {
+            continue;
+        }
+        if used_tokens.saturating_add(item.token_cost_hint) > token_budget {
+            continue;
+        }
+        seen_skills.insert(item.skill_name);
+        used_skills += 1;
+        used_tokens = used_tokens.saturating_add(item.token_cost_hint);
         checks.insert((item.skill_name, item.obligation));
     }
     if !checks.is_empty() {
