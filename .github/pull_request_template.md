@@ -25,6 +25,14 @@ first, up to 12); it is disabled on GitHub, so nothing is posted, and nothing is
 
 Frames built:
 
+## Before / After (UI/UX)
+
+<!-- Required for any visible UI/UX change (GPUI desktop, Web/PWA, or Mobile). Attach real rendered screenshots or write "n/a (no UI changes)". -->
+
+| Before | After |
+| --- | --- |
+| <!-- screenshot or n/a --> | <!-- screenshot or n/a --> |
+
 ## Testing
 
 - <!-- what you ran yourself, with its result: local checks, packaged app, real engine, manual -->
