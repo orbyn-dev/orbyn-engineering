@@ -23,7 +23,7 @@ group; a new group adds its own `README.md` and a row here.
 | --- | --- |
 | [agents](src/agents/README.md) | Engine registry, drivers, engine sessions and history, model selection, usage |
 | [conversation](src/conversation/README.md) | Threads and runs: admission, composer, questions, checkpoints, changes, automations, published pages, search |
-| [crew](src/crew/README.md) | Crew (Preview, off by default): the router, `crew_start`, `crew_report`, the verifier, the loop guard and the bus (`crew_post`, `crew_ask`, the board); the protocol's objects live in contracts and the store |
+| [crew](src/crew/README.md) | Crew (Preview, on by default; `ORBYN_CREW_PREVIEW=0` opts out): the router, `crew_start`, `crew_report`, the verifier, the loop guard, Chief-of-Staff channel/drain queues and the bus (`crew_post`, `crew_ask`, the board); the protocol's objects live in contracts and `orbyn-store` |
 | [governance](src/governance/README.md) | Policy, the approval gate, the computer gateway and the outbound request list |
 | [project](src/project/README.md) | Projects, the managed workspace, project files, icons and images, setup, checkout files |
 | [source_control](src/source_control/README.md) | Git, Jujutsu, forge CLIs, commit text and review guides |
@@ -35,19 +35,21 @@ group; a new group adds its own `README.md` and a row here.
 | [settings](src/settings/README.md) | Preferences, keybindings and the environment's published identity |
 | [redaction](src/redaction/README.md) | Secret redaction: the recognised formats, the person's patterns, per-surface and per-project settings; Crew's fixed rule |
 | [operations](src/operations/README.md) | Diagnostics, local traces, telemetry export, maintenance and updates |
-| [host](src/host/README.md) | Child processes, inherited environment, terminals and the desktop shell bridge |
 | `credentials` | macOS keychain storage for engine API keys (`engine-credentials` feature) |
 | `issues` | Project issue tracker bindings and reads (behind `CoreConfig::issues`) |
 | `library` | Library workflow runs and bindings |
 | `profiles` | Workspace and thread profiles |
 | `repos` | Multi-repository membership and views (behind `CoreConfig::multi_repo`) |
 
-Shared by every group, at the crate root: `app` (assembly), `error`, `memory`
-(persistent cross-session memory entries), `store` (durable state), `util` (including
-`util::swr`, the stale-while-revalidate cache that slow reads answer from; see
-[Instant reads](../../docs/architecture.md#instant-reads)) and `testing` (unit-test
-helpers). The crate also builds the `orbyn-confine` binary (`src/bin/orbyn_confine.rs`)
-for Linux Landlock/`bwrap` worker confinement.
+Shared by every group, at the crate root: `app` (assembly) and `memory` (persistent
+cross-session memory entries), plus re-exports from sibling workspace crates: `error`,
+`util` (including `util::swr`, the stale-while-revalidate cache that slow reads answer
+from; see [Instant reads](../../docs/architecture.md#instant-reads)) and `testing` from
+`orbyn-util`, `host` (child processes, inherited environment, confinement, terminals and
+the desktop shell bridge; see [orbyn-host](../orbyn-host/src/README.md)) from `orbyn-host`,
+and `store` (durable SQLite state) from `orbyn-store`. The crate also builds the
+`orbyn-confine` binary (`src/bin/orbyn_confine.rs`) for Linux Landlock/`bwrap` worker
+confinement.
 
 Before a group calls into another, check that the decision belongs to the group
 being called, not the caller.
@@ -65,7 +67,7 @@ Three shared capabilities keep their current decision owners:
 
 - Groups are an ownership map, not layers. Today they call each other in both
   directions (`agents` and `conversation`, for example), and only the crate-level
-  direction `orbynd -> orbyn-core -> orbyn-contracts` is enforced.
+  direction `orbynd -> orbyn-core -> {orbyn-store, orbyn-host, orbyn-util, orbyn-code-sandbox, orbyn-contracts}` is enforced.
 - Groups are folders, not crates. Rust visibility does not stop one group from
   using another's `pub` items.
 - `app` and `store` are used by nearly every group. They are the crate's

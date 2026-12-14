@@ -263,7 +263,7 @@ field name or a rule itself. What follows is the app's side of the agreement.
 - Only **person-level values** sync: the global value of a key, never a project override and never the project file's
   layer.
 - `default_theme` syncs; `default_theme_set_at` does not. It stays the local "apply once" stamp
-  ([EnvironmentTheme](../crates/orbyn-contracts/src/settings.rs)) and is set when a remote theme is applied.
+  ([EnvironmentTheme](../crates/orbyn-contracts/src/platform/settings.rs)) and is set when a remote theme is applied.
 
 **Synced keys** (11 of the 71 in the catalog in `preferences.rs`, plus keybindings). This is the list agreed with
 Engineering 1, narrowed by the [rule below](#what-never-syncs). Only the person-level value of a key syncs.

@@ -466,7 +466,7 @@ One shape everywhere an error crosses the wire:
 ## Host status (core to UI)
 
 Not a host frame: this is what the core's `GET /api/engine-host` route returns (Local read), one entry per family. The contract is
-`crates/orbyn-contracts/src/engine_host.rs` with the generated `EngineHost*.ts` in `web/src/generated` (HostDriver slices 1 and 2: #941, merged; slice 3 is this change). The host sends none of these fields; the core builds them from the host's `hello`, its own restart
+`crates/orbyn-contracts/src/providers/engine_host.rs` with the generated `EngineHost*.ts` in `web/src/generated` (HostDriver slices 1 and 2: #941, merged; slice 3 is this change). The host sends none of these fields; the core builds them from the host's `hello`, its own restart
 bookkeeping and its own checks. No entry carries an environment, arguments, a key, a path, a token or a stack.
 
 **Slice 1 (the contract above).** `EngineHostStatus`:

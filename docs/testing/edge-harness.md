@@ -50,7 +50,7 @@ read as tests. The ledgers were written on 24 Nov against an earlier main, so th
 
 | Suite | Unit file | Tests now | Ledger (24 Nov) | Edge tests today |
 | --- | --- | --- | --- | --- |
-| Store | [store/tests.rs](../../crates/orbyn-core/src/store/tests.rs) | 56 | 55 | [service.rs](../../crates/orbynd/tests/service_routes/service.rs) 42, [composer.rs](../../crates/orbynd/tests/threads/composer.rs) 18, [old_database.rs](../../crates/orbynd/tests/db_seed/old_database.rs) 3 |
+| Store | [store/tests.rs](../../crates/orbyn-store/src/tests.rs) | 56 | 55 | [service.rs](../../crates/orbynd/tests/service_routes/service.rs) 42, [composer.rs](../../crates/orbynd/tests/threads/composer.rs) 18, [old_database.rs](../../crates/orbynd/tests/db_seed/old_database.rs) 3 |
 | Devices | [devices/tests.rs](../../crates/orbyn-core/src/devices/tests.rs) | 67 | 67 | [devices.rs](../../crates/orbynd/tests/devices_preview/devices.rs) 5 |
 | Claude driver | [claude/tests.rs](../../crates/orbyn-core/src/agents/driver/claude/tests.rs) | 61 | 59 | [drivers.rs](../../crates/orbynd/tests/engines/drivers.rs) 51 (all engines), [workflows.rs](../../crates/orbynd/tests/issues/workflows.rs) 6, [no_reply.rs](../../crates/orbynd/tests/threads/no_reply.rs) 3 |
 | Codex driver | [codex/tests.rs](../../crates/orbyn-core/src/agents/driver/codex/tests.rs) | 55 | 52 | [drivers.rs](../../crates/orbynd/tests/engines/drivers.rs) 51 (all engines), [interactions.rs](../../crates/orbynd/tests/threads/interactions.rs) 36 |
@@ -217,11 +217,11 @@ approvals and events through the routes. This is the harness row 3.4 consumes fo
 resume commit and prompt send"; 3.3 built it and one case, 3.4 writes the rest.
 
 **H4, an old-database builder at a chosen version. Built.**
-[crates/orbyn-core/src/store/migrations.rs](../../crates/orbyn-core/src/store/migrations.rs) is
-private (`mod migrations;` in [store/mod.rs](../../crates/orbyn-core/src/store/mod.rs)), and
-[crew_formats_tests.rs](../../crates/orbyn-core/src/store/crew_formats_tests.rs) already builds a
+[crates/orbyn-store/src/migrations.rs](../../crates/orbyn-store/src/migrations.rs) is
+private (`mod migrations;` in [orbyn-store/src/lib.rs](../../crates/orbyn-store/src/lib.rs)), and
+[crew_formats_tests.rs](../../crates/orbyn-store/src/crew/core/crew_formats_tests.rs) already builds a
 database at version N by applying the real migration list to a bare `rusqlite::Connection`
-(`fn database(dir, through)`). `store/mod.rs` now re-exports `MIGRATIONS` under the existing
+(`fn database(dir, through)`). `orbyn-store/src/lib.rs` now re-exports `MIGRATIONS` under the existing
 `test-support` feature (`#[cfg(feature = "test-support")] pub use migrations::MIGRATIONS;`; nothing
 in a normal build reads it), and `orbynd/tests/support` adds `old_database(data, through)` — the
 same builder, writing the file the service opens — plus `latest_schema()`. A case builds the
