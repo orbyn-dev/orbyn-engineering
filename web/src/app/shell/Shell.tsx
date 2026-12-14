@@ -10,7 +10,7 @@ import { usePanelMotionRoot } from "../../product/panels/panelAnimations";
 import { useTaskRunNotifications } from "../taskNotifications";
 import { useLayoutWidth } from "../../lib/useLayout";
 import { closeSettings, goToHash, routeHref, useRoute } from "../../product/state/route";
-import { useIdeMode } from "../../features/ide";
+import { IdeWorkspace, useIdeMode } from "../../features/ide";
 import { DRAFT_LAYOUT, useUi } from "../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../product/state/workspace";
 import { TitleBar } from "../TitleBar";
@@ -53,7 +53,17 @@ export function Shell() {
   const layout = useLayoutWidth();
   const projects = useVisibleProjects();
   const ideStatus = useIdeMode((state) => state.status);
-  const ideDocked = Boolean(ideStatus?.available && ideStatus.mode === "ide" && ideStatus.dock === "docked");
+  const localMode = useIdeMode((state) => state.localMode);
+  const localDock = useIdeMode((state) => state.localDock);
+  const toggleIdeDock = useIdeMode((state) => state.toggleDock);
+  const nativeIdeDocked = Boolean(ideStatus?.available && ideStatus.mode === "ide" && ideStatus.dock === "docked");
+  const integratedIde = Boolean(!ideStatus?.available && localMode === "ide");
+  useEffect(() => {
+    useUi.getState().setIdeIntegrated(integratedIde);
+    return () => {
+      useUi.getState().setIdeIntegrated(false);
+    };
+  }, [integratedIde]);
   const collapsed = useUi((state) => state.sidebarCollapsed);
   const sidebarWidth = useSidebarWidth();
   const behindSettings = useRef<PageRoute>({ name: "home" });
@@ -129,7 +139,7 @@ export function Shell() {
   // opened Settings belongs to that page, whether or not focus has caught up with it yet.
   const coveredKey = routeHref(underneath);
   useRouteFocus(routeKey, route.name, threadReady && !(phone && drawerOpen) && (!waitsForScreen || painted === screenKey), main, coveredKey);
-  const showNav = ideDocked ? false : phone ? home || drawerOpen : navDrawer ? drawerOpen : reading ? readingNav : !collapsed;
+  const showNav = nativeIdeDocked || integratedIde ? false : phone ? home || drawerOpen : navDrawer ? drawerOpen : reading ? readingNav : !collapsed;
   // A docked sidebar stays mounted while collapsed: showing it again must not rebuild every row.
   const docked = !navDrawer && !phone;
   const navMounted = showNav || docked;
@@ -181,8 +191,9 @@ export function Shell() {
       data-nav-mode={navDrawer ? "drawer" : undefined}
       data-drawer={overlaid ? "open" : undefined}
       data-layout={layout}
-      data-ide-dock={ideDocked ? "true" : undefined}
-      data-reading-nav={reading && docked && readingNav ? "open" : undefined}
+      data-ide-dock={nativeIdeDocked ? "true" : undefined}
+      data-ide-integrated={integratedIde ? "true" : undefined}
+      data-reading-nav={!integratedIde && !nativeIdeDocked && reading && docked && readingNav ? "open" : undefined}
       data-page={underneath.name}
       style={{ "--sidebar-w": `${sidebarWidth}px` } as CSSProperties}
     >
@@ -230,31 +241,33 @@ export function Shell() {
         }
       />
       {palette ? <CommandPalette start={palette} onClose={() => setPalette(null)} /> : null}
-      {phone && home ? (
-        // The sidebar is this page, so nothing is drawn under it.
-        <main id="main" ref={main} tabIndex={-1} hidden />
-      ) : (
-        // The page under the phone's sheet stays mounted, so its scroll and its terminal survive.
-        <main id="main" ref={main} tabIndex={-1} className="main" hidden={phone && drawerOpen}>
-          {route.name === "settings" ? (
-            // Both boundaries hand the answer back to this page: the failure reports Settings' own address,
-            // so focus follows the error state as it follows the page, and both the loading state and the
-            // failure answer Escape, because the page that owns the key is not up in either.
-            <ScreenBoundary screenKey={routeKey} onScreen={setSettingsOnPage} onClose={() => closeSettings(underneath)}>
-              <Suspense fallback={<SettingsLoading onClose={() => closeSettings(underneath)} />}>
-                <SettingsPage section={route.section} sub={route.sub} unknown={route.unknown} row={route.row} onClose={() => closeSettings(underneath)} />
-                <ScreenPainted screenKey={routeKey} onScreen={setSettingsOnPage} />
-              </Suspense>
-            </ScreenBoundary>
-          ) : null}
-          {/* The page behind settings stays mounted, so a terminal, preview or scroll position survives. `hidden` takes it out of the
-              accessibility tree and the tab order while Settings is open, so the open page owns the only h1. Not `inert`: the theme
-              editor's element picker shows this page again (`html[data-inspecting]`) and inert content cannot be pointed at. */}
-          <div className="main-view" hidden={route.name === "settings"}>
-            <RouteView route={underneath} needsProject={needsProject} onScreen={setScreenOnPage} />
-          </div>
-        </main>
-      )}
+      <IdeWorkspace active={integratedIde} route={route} dock={localDock} onToggleDock={toggleIdeDock}>
+        {phone && home && !integratedIde ? (
+          // The sidebar is this page, so nothing is drawn under it.
+          <main id="main" ref={main} tabIndex={-1} hidden />
+        ) : (
+          // The page under the phone's sheet stays mounted, so its scroll and its terminal survive.
+          <main id="main" ref={main} tabIndex={-1} className="main" hidden={phone && drawerOpen && !integratedIde}>
+            {route.name === "settings" ? (
+              // Both boundaries hand the answer back to this page: the failure reports Settings' own address,
+              // so focus follows the error state as it follows the page, and both the loading state and the
+              // failure answer Escape, because the page that owns the key is not up in either.
+              <ScreenBoundary screenKey={routeKey} onScreen={setSettingsOnPage} onClose={() => closeSettings(underneath)}>
+                <Suspense fallback={<SettingsLoading onClose={() => closeSettings(underneath)} />}>
+                  <SettingsPage section={route.section} sub={route.sub} unknown={route.unknown} row={route.row} onClose={() => closeSettings(underneath)} />
+                  <ScreenPainted screenKey={routeKey} onScreen={setSettingsOnPage} />
+                </Suspense>
+              </ScreenBoundary>
+            ) : null}
+            {/* The page behind settings stays mounted, so a terminal, preview or scroll position survives. `hidden` takes it out of the
+                accessibility tree and the tab order while Settings is open, so the open page owns the only h1. Not `inert`: the theme
+                editor's element picker shows this page again (`html[data-inspecting]`) and inert content cannot be pointed at. */}
+            <div className="main-view" hidden={route.name === "settings"}>
+              <RouteView route={underneath} needsProject={needsProject} onScreen={setScreenOnPage} />
+            </div>
+          </main>
+        )}
+      </IdeWorkspace>
     </div>
     </NeedsYouShared>
   );

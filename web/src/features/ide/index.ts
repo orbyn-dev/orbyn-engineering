@@ -1,2 +1,3 @@
 export { IdeModeSwitch } from "./IdeModeSwitch";
-export { useIdeMode } from "./ideModeStore";
+export { IdeWorkspace } from "./IdeWorkspace";
+export { effectiveDock, effectiveMode, useIdeMode } from "./ideModeStore";

@@ -1,25 +1,20 @@
 import { Maximize2 } from "lucide-react";
-import { useIdeMode } from "./ideModeStore";
+import { effectiveMode, useIdeMode } from "./ideModeStore";
 import "./ideMode.css";
 
-const DEFAULT_UNAVAILABLE_NOTICE =
-  "IDE mode needs the Orbyn desktop IDE shell. Your ADE workspace stays ready here.";
-
-/** Top-chrome ADE | IDE mode switch, docked expand button, and unavailable fallback notice. */
+/** Top-chrome ADE | IDE mode switch and native docked expand button. */
 export function IdeModeSwitch() {
   const status = useIdeMode((state) => state.status);
-  const fallbackOpen = useIdeMode((state) => state.fallbackOpen);
+  const mode = useIdeMode(effectiveMode);
   const busy = useIdeMode((state) => state.busy);
   const setMode = useIdeMode((state) => state.setMode);
-  const dismissFallback = useIdeMode((state) => state.dismissFallback);
 
-  const inIde = Boolean(status?.available && status.mode === "ide");
-  const docked = Boolean(inIde && status?.dock === "docked");
-  const notice = status?.reason || DEFAULT_UNAVAILABLE_NOTICE;
+  const inIde = mode === "ide";
+  const nativeDocked = Boolean(status?.available && status.mode === "ide" && status.dock === "docked");
 
   return (
     <>
-      {docked ? (
+      {nativeDocked ? (
         <button
           type="button"
           className="ide-expand-btn"
@@ -55,18 +50,6 @@ export function IdeModeSwitch() {
           IDE
         </button>
       </div>
-      {fallbackOpen ? (
-        <div className="ide-fallback-notice" role="status">
-          <p className="ide-fallback-text">{notice}</p>
-          <button
-            type="button"
-            className="ide-fallback-action"
-            onClick={dismissFallback}
-          >
-            Return to ADE
-          </button>
-        </div>
-      ) : null}
     </>
   );
 }

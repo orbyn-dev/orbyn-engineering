@@ -1,4 +1,4 @@
-/* ADE ↔ IDE mode switch, docked expand button, and unavailable fallback notice. */
+/* ADE ↔ IDE mode switch and native docked expand button. */
 .ide-mode-switch {
   display: inline-flex;
   align-items: center;
@@ -42,8 +42,7 @@
 }
 
 .ide-mode-btn:focus-visible,
-.ide-expand-btn:focus-visible,
-.ide-fallback-action:focus-visible {
+.ide-expand-btn:focus-visible {
   outline: 2px solid var(--color-focus);
   outline-offset: 1px;
 }
@@ -77,55 +76,6 @@
   background: var(--color-rowHover);
   border-color: var(--color-borderHover);
   color: var(--color-text);
-}
-
-.ide-fallback-notice {
-  position: fixed;
-  top: calc(var(--titlebar-h) + 6px);
-  right: 12px;
-  z-index: 25;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-  width: max-content;
-  max-width: min(360px, calc(100vw - 24px));
-  padding: 10px 12px;
-  border: 1px solid var(--color-borderStrong);
-  border-radius: var(--radius-10);
-  background: var(--color-surface);
-  color: var(--color-text);
-  box-shadow: 0 8px 24px var(--color-panelShadow);
-  white-space: normal;
-  pointer-events: auto;
-}
-
-.ide-fallback-text {
-  margin: 0;
-  color: var(--color-textSoft);
-  font-size: var(--text-meta);
-  line-height: 1.4;
-}
-
-.ide-fallback-action {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: var(--button-h-sm);
-  padding: 0 10px;
-  border: 1px solid var(--color-borderStrong);
-  border-radius: var(--radius-7);
-  background: var(--color-primary);
-  color: var(--color-onAccent);
-  font-family: var(--font-sans);
-  font-size: var(--text-meta);
-  font-weight: 500;
-  cursor: pointer;
-  transition: background-color var(--m-fast) var(--m-io);
-}
-
-.ide-fallback-action:hover {
-  background: var(--color-primaryHover);
 }
 
 @media (max-width: 420px) {

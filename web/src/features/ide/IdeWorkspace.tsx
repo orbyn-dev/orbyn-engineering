@@ -1,0 +1,237 @@
+import { FileCode2, FolderTree, MessageSquare, SquareTerminal, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import type { IdeDockState } from "../../api/types";
+import { useLayoutWidth } from "../../lib/useLayout";
+import type { Route } from "../../product/state/route";
+import { fileName, isFileTab, issueTabLabel, parseFileTab, useUi, type FileTabId } from "../../product/state/ui";
+import { FileTab, TerminalDrawerBody } from "../panels";
+import { Explorer } from "../workspace";
+import "./ideWorkspace.css";
+
+type NarrowPane = "explorer" | "editor" | "terminal" | "thread";
+
+const NARROW_TABS: readonly { id: NarrowPane; label: string }[] = [
+  { id: "explorer", label: "Explorer" },
+  { id: "editor", label: "Editor" },
+  { id: "terminal", label: "Terminal" },
+  { id: "thread", label: "Thread" },
+];
+
+function fileTabInfo(id: FileTabId): { label: string; title: string } {
+  const target = parseFileTab(id);
+  if (!target) return { label: "File", title: "File" };
+  if (target.kind === "issue") {
+    const label = issueTabLabel(target.key);
+    return { label, title: label };
+  }
+  if (target.kind === "worktree") return { label: "Worktree", title: "Worktree" };
+  return { label: fileName(target.path), title: target.path };
+}
+
+export interface IdeWorkspaceProps {
+  active: boolean;
+  route: Route;
+  dock: IdeDockState;
+  onToggleDock(): void;
+  children: ReactNode;
+}
+
+/**
+ * Integrated built-in IDE workspace wrapping `<main>` at a fixed React tree slot
+ * so ADE <-> IDE transitions never unmount or reload the live thread.
+ */
+export function IdeWorkspace({ active, route, dock, onToggleDock, children }: IdeWorkspaceProps) {
+  const layout = useLayoutWidth();
+  const narrow = layout === "phone" || layout === "small";
+  const [explorerOpen, setExplorerOpen] = useState(true);
+  const [terminalOpen, setTerminalOpen] = useState(true);
+  const [narrowPane, setNarrowPane] = useState<NarrowPane>("editor");
+
+  const panelTabOrder = useUi((state) => state.panelTabOrder);
+  const panelTab = useUi((state) => state.panelTab);
+  const openPanelTab = useUi((state) => state.openPanelTab);
+  const closePanelTab = useUi((state) => state.closePanelTab);
+
+  const fileTabs = useMemo(
+    () => panelTabOrder.filter((tab): tab is FileTabId => isFileTab(tab)),
+    [panelTabOrder],
+  );
+
+  const activeFileTab: FileTabId | null =
+    panelTab && isFileTab(panelTab) && fileTabs.includes(panelTab)
+      ? panelTab
+      : (fileTabs[0] ?? null);
+
+  const prevPanelTab = useRef(panelTab);
+  useEffect(() => {
+    if (panelTab !== prevPanelTab.current) {
+      prevPanelTab.current = panelTab;
+      if (active && narrow && panelTab && isFileTab(panelTab)) {
+        setNarrowPane("editor");
+      }
+    }
+  }, [active, narrow, panelTab]);
+
+  const activeThreadId = route.name === "thread" ? route.id : null;
+  const showExplorer = active && (narrow ? narrowPane === "explorer" : explorerOpen);
+  const showEditor = active && (narrow ? narrowPane === "editor" : true);
+  const showTerminal = active && (narrow ? narrowPane === "terminal" : terminalOpen);
+  const showCenter = active && (showEditor || showTerminal);
+  const showThread = !active || (narrow ? narrowPane === "thread" : dock === "docked");
+
+  return (
+    <div
+      className="ide-stage"
+      data-ide-active={active ? "true" : "false"}
+      data-ide-narrow={active && narrow ? "true" : undefined}
+    >
+      {active ? (
+        <div className="ide-toolbar" role="toolbar" aria-label="IDE workspace panes">
+          {narrow ? (
+            <div className="ide-narrow-tabs" role="tablist" aria-label="IDE panes">
+              {NARROW_TABS.map((pane) => {
+                const selected = narrowPane === pane.id;
+                return (
+                  <button
+                    key={pane.id}
+                    type="button"
+                    role="tab"
+                    className="ide-narrow-tab"
+                    aria-selected={selected}
+                    data-active={selected || undefined}
+                    onClick={() => setNarrowPane(pane.id)}
+                  >
+                    {pane.id === "explorer" ? <FolderTree size={14} aria-hidden /> : null}
+                    {pane.id === "editor" ? <FileCode2 size={14} aria-hidden /> : null}
+                    {pane.id === "terminal" ? <SquareTerminal size={14} aria-hidden /> : null}
+                    {pane.id === "thread" ? <MessageSquare size={14} aria-hidden /> : null}
+                    <span>{pane.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="ide-toolbar-btn"
+                aria-pressed={explorerOpen}
+                data-active={explorerOpen || undefined}
+                onClick={() => setExplorerOpen((open) => !open)}
+              >
+                <FolderTree size={14} aria-hidden />
+                <span>Explorer</span>
+              </button>
+              <button
+                type="button"
+                className="ide-toolbar-btn"
+                aria-pressed={terminalOpen}
+                data-active={terminalOpen || undefined}
+                onClick={() => setTerminalOpen((open) => !open)}
+              >
+                <SquareTerminal size={14} aria-hidden />
+                <span>Terminal</span>
+              </button>
+              <button
+                type="button"
+                className="ide-toolbar-btn"
+                aria-pressed={dock === "docked"}
+                data-active={dock === "docked" || undefined}
+                onClick={onToggleDock}
+              >
+                <MessageSquare size={14} aria-hidden />
+                <span>Thread</span>
+              </button>
+            </>
+          )}
+        </div>
+      ) : null}
+
+      <div className="ide-grid">
+        {showExplorer ? (
+          <aside className="ide-explorer-pane" aria-label="Explorer">
+            <Explorer route={route} embedded />
+          </aside>
+        ) : null}
+
+        {showCenter ? (
+          <section className="ide-center-pane" aria-label="Editor and terminal">
+            {showEditor ? (
+              <div className="ide-editor-pane">
+                {fileTabs.length > 0 ? (
+                  <div className="ide-tabbar" role="tablist" aria-label="Open files">
+                    {fileTabs.map((tab) => {
+                      const info = fileTabInfo(tab);
+                      const selected = tab === activeFileTab;
+                      return (
+                        <div
+                          key={tab}
+                          className="ide-tab"
+                          data-active={selected || undefined}
+                        >
+                          <button
+                            type="button"
+                            role="tab"
+                            className="ide-tab-btn"
+                            aria-selected={selected}
+                            title={info.title}
+                            onClick={() => openPanelTab(tab)}
+                          >
+                            {info.label}
+                          </button>
+                          <button
+                            type="button"
+                            className="ide-tab-close"
+                            aria-label={`Close ${info.label}`}
+                            onClick={() => closePanelTab(tab)}
+                          >
+                            <X size={12} aria-hidden />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : null}
+                <div className="ide-editor-body">
+                  {activeFileTab ? (
+                    <FileTab key={activeFileTab} id={activeFileTab} threadId={activeThreadId} />
+                  ) : (
+                    <div className="ide-empty">
+                      <p className="ide-empty-text">Select a file from Explorer to open it here.</p>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : null}
+
+            {showTerminal ? (
+              <section className="ide-terminal-pane" aria-label="Terminal">
+                {activeThreadId ? (
+                  <TerminalDrawerBody
+                    threadId={activeThreadId}
+                    embedded
+                    onClose={() => {
+                      if (narrow) setNarrowPane("editor");
+                      else setTerminalOpen(false);
+                    }}
+                  />
+                ) : (
+                  <div className="ide-empty">
+                    <p className="ide-empty-text">Open a thread to start an integrated terminal.</p>
+                  </div>
+                )}
+              </section>
+            ) : null}
+          </section>
+        ) : null}
+
+        <div
+          className="ide-thread-pane"
+          data-ide-thread-hidden={active && !showThread ? "true" : undefined}
+        >
+          {children}
+        </div>
+      </div>
+    </div>
+  );
+}
