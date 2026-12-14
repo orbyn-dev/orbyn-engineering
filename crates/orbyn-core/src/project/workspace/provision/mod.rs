@@ -1,0 +1,317 @@
+//! The library is part of the product, so nobody sets it up. First launch unpacks the
+//! snapshot the app ships with, which needs no network and takes no time to speak of.
+//! Later, when Git and a network are there, a real clone replaces it so updates can
+//! arrive, and until that works the snapshot simply stays. Neither step touches a
+//! target, and neither makes a run wait.
+
+mod archive;
+
+#[cfg(test)]
+mod tests;
+
+use std::path::{Path, PathBuf};
+
+use serde_json::json;
+use tokio_util::sync::CancellationToken;
+
+use super::{CLONE_SYMLINKS, Workspace, WorkspaceState, upstream_of, validate_library};
+use crate::app::Core;
+use crate::error::{CoreError, Result};
+use crate::source_control::git::{git, text};
+use crate::util::{canonicalize, new_id};
+
+use archive::{
+    CLONE_TIMEOUT, FIRST_ATTEMPT, LIBRARY_DIR, LONGEST_GAP, REPLACED, SET_ASIDE, STAGING, Staging,
+    UNKNOWN, clear_staging, commit_snapshot, read_bundle, recover_replacement, settle_replaced,
+    trace_phase, unpack, write_empty_library,
+};
+pub(super) use archive::{UNBUNDLED, idle_poll};
+
+impl Workspace {
+    /// Makes sure there is a library before the service answers anything. A library
+    /// already in place is left exactly as it is, and an adopted one is never looked
+    /// at, even when it has gone missing: that folder is the person's.
+    pub async fn provision(&self) -> Result<()> {
+        std::fs::create_dir_all(&self.data_dir)?;
+        let data = canonicalize(&self.data_dir)?;
+        recover_replacement(&data)?;
+        clear_staging(&data)?;
+        let root = data.join(LIBRARY_DIR);
+        let mut url = self.default_url.clone();
+        match self.current() {
+            Some(state) if state.adopted => return Ok(()),
+            Some(state) if state.root.exists() => return self.settle_state(state).await,
+            // Saved, then a crash before the folder arrived, or a person removed it.
+            Some(state) => url = state.url.unwrap_or(url),
+            None if root.exists() => match validate_library(&root).await {
+                Ok(real) => return self.keep_found_library(real).await,
+                Err(error) => {
+                    tracing::warn!("set aside an unusable library: {error}");
+                    let aside = data.join(format!("{SET_ASIDE}{}", new_id()));
+                    std::fs::rename(&root, aside)?;
+                }
+            },
+            None => {}
+        }
+        self.install_snapshot(&data, &root, url).await
+    }
+
+    /// A crash can land between a replacement and saving it.
+    async fn settle_state(&self, mut state: WorkspaceState) -> Result<()> {
+        if state.snapshot.is_some() && upstream_of(&state.root).await.is_some() {
+            state.snapshot = None;
+            self.save(state.clone())?;
+        }
+        if let Err(error) = self.repair_managed_skill_links(&state).await {
+            tracing::warn!(
+                root = %state.root.display(),
+                error = %error,
+                "could not repair missing skill symlinks during workspace startup"
+            );
+        }
+        Ok(())
+    }
+
+    async fn keep_found_library(&self, root: PathBuf) -> Result<()> {
+        let tracked = upstream_of(&root).await.is_some();
+        let origin = git(&root, &["remote", "get-url", "origin"]).await;
+        self.save(WorkspaceState {
+            root,
+            adopted: false,
+            url: Some(origin.map_or_else(|_| self.default_url.clone(), |url| text(&url))),
+            rollback: None,
+            snapshot: (!tracked).then(|| UNKNOWN.to_owned()),
+        })
+    }
+
+    async fn install_snapshot(&self, data: &Path, root: &Path, url: String) -> Result<()> {
+        let staging = Staging(data.join(format!("{STAGING}{}", new_id())));
+        trace_phase("snapshot.staging", "begin");
+        std::fs::create_dir_all(&staging.0)?;
+        trace_phase("snapshot.staging", "end");
+        let bundle = self.bundle.as_deref().and_then(read_bundle);
+        let revision = match bundle {
+            Some((archive, revision)) => {
+                trace_phase("snapshot.unpack", "begin");
+                unpack(&archive, &staging.0)?;
+                trace_phase("snapshot.unpack", "end");
+                revision
+            }
+            None => {
+                trace_phase("snapshot.empty", "begin");
+                write_empty_library(&staging.0)?;
+                trace_phase("snapshot.empty", "end");
+                UNBUNDLED.to_owned()
+            }
+        };
+        commit_snapshot(&staging.0, &revision).await;
+        trace_phase("snapshot.repo", "begin");
+        std::fs::create_dir_all(staging.0.join("repo"))?;
+        trace_phase("snapshot.repo", "end");
+        // State first: a crash here reads as a library that went missing, and a
+        // finished folder never exists with nothing saying what it is.
+        trace_phase("snapshot.state", "begin");
+        self.save(WorkspaceState {
+            root: root.to_path_buf(),
+            adopted: false,
+            url: Some(url),
+            rollback: None,
+            snapshot: Some(revision),
+        })?;
+        trace_phase("snapshot.state", "end");
+        trace_phase("snapshot.rename", "begin");
+        std::fs::rename(&staging.0, root)?;
+        trace_phase("snapshot.rename", "end");
+        Ok(())
+    }
+
+    /// Refuses to replace anything a person changed. `repo/` crosses over, so it is the
+    /// one thing allowed; anything else ignored would be lost with the old folder.
+    async fn check_replaceable(&self, state: &WorkspaceState) -> Result<()> {
+        let root = &state.root;
+        if !root.join(".git").exists() {
+            return Ok(());
+        }
+        let is_dirty = |bytes: &[u8]| {
+            String::from_utf8_lossy(bytes)
+                .lines()
+                .any(|line| line != "!! repo/")
+        };
+        let status = git(root, &["status", "--porcelain", "--ignored"]).await?;
+        if is_dirty(&status) {
+            if !state.adopted {
+                match self.repair_managed_skill_links(state).await {
+                    Ok(restored) if restored > 0 => {
+                        let rechecked = git(root, &["status", "--porcelain", "--ignored"]).await?;
+                        if !is_dirty(&rechecked) {
+                            return Ok(());
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        tracing::warn!(
+                            root = %root.display(),
+                            error = %error,
+                            "could not repair missing skill symlinks before replacing snapshot"
+                        );
+                    }
+                }
+            }
+            return Err(CoreError::LibraryDirty(
+                "The library has local edits, so it stays as it is.".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Replaces a snapshot with a clone of its URL. `Ok(false)` means there was nothing
+    /// to do. Any failure leaves the snapshot in place; with `wait`, a finished clone
+    /// waits for a moment with no run, and without it a run is `RunsActive`.
+    pub async fn upgrade_snapshot(&self, wait: bool) -> Result<bool> {
+        let _one_at_a_time = self.upgrading.lock().await;
+        let Some(state) = self.current() else {
+            return Ok(false);
+        };
+        if state.adopted || state.snapshot.is_none() {
+            return Ok(false);
+        }
+        let url = state
+            .url
+            .clone()
+            .unwrap_or_else(|| self.default_url.clone());
+        if url.starts_with('-') {
+            return Err(CoreError::Invalid("That URL is not valid.".into()));
+        }
+        self.check_replaceable(&state).await?;
+        let data = canonicalize(&self.data_dir)?;
+        let staging = Staging(data.join(format!("{STAGING}{}", new_id())));
+        let target = staging.0.to_string_lossy().into_owned();
+        let args = if cfg!(unix) {
+            [
+                "clone",
+                "-c",
+                CLONE_SYMLINKS,
+                "--quiet",
+                "--",
+                &url,
+                &target,
+            ]
+        } else {
+            [
+                "-c",
+                CLONE_SYMLINKS,
+                "clone",
+                "--quiet",
+                "--",
+                &url,
+                &target,
+            ]
+        };
+        match tokio::time::timeout(CLONE_TIMEOUT, git(&data, &args)).await {
+            Ok(cloned) => cloned?,
+            Err(_) => return Err(CoreError::Git("The clone took too long.".into())),
+        };
+        validate_library(&staging.0).await?;
+        loop {
+            #[cfg(test)]
+            self.replacement_ready.notify_one();
+            let writer = self.library_access.write().await;
+            self.check_replaceable(&state).await?;
+            let replaced = self.replace_library(&state, &staging.0);
+            drop(writer);
+            match replaced {
+                Err(CoreError::RunsActive) if wait => tokio::time::sleep(self.idle_poll).await,
+                other => return other.map(|()| true),
+            }
+        }
+    }
+
+    /// The swap itself. It holds the admission lock for a few renames with nothing
+    /// awaited, so a run arriving now waits that long and then sees the new library.
+    fn replace_library(&self, state: &WorkspaceState, staging: &Path) -> Result<()> {
+        let moving = self.moving_lock();
+        if *moving || !self.store.active_runs()?.is_empty() {
+            return Err(CoreError::RunsActive);
+        }
+        let root = &state.root;
+        let old = root.with_file_name(format!("{REPLACED}{}", new_id()));
+        std::fs::rename(root, &old)?;
+        if let Err(error) = std::fs::rename(staging, root) {
+            let _ = std::fs::rename(&old, root);
+            return Err(error.into());
+        }
+        settle_replaced(root, &old)?;
+        std::fs::create_dir_all(root.join("repo"))?;
+        let mut next = state.clone();
+        next.snapshot = None;
+        self.save(next)?;
+        drop(moving);
+        self.audit(
+            "workspace.cloned",
+            &root.to_string_lossy(),
+            json!({ "url": state.url, "replaced": state.snapshot }),
+        )
+    }
+
+    /// Asks for an attempt now, as a person checking for updates does.
+    pub(in crate::project::workspace) fn wake_upgrade(&self) {
+        self.upgrade_wake.notify_one();
+    }
+
+    /// What provisioning left beside the library.
+    #[cfg(test)]
+    pub(in crate::project::workspace) fn leftovers(
+        data: &Path,
+    ) -> std::collections::HashSet<String> {
+        std::fs::read_dir(data)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(STAGING))
+            .collect()
+    }
+}
+
+impl Core {
+    /// Keeps trying for a real clone, quietly, with growing gaps, for as long as there
+    /// is a snapshot. It stays off the network when told to, unless a person asks.
+    pub async fn run_library_upgrades(&self, stop: CancellationToken) {
+        if !self.config.engines.lookup_latest {
+            return;
+        }
+        let mut gap = FIRST_ATTEMPT;
+        loop {
+            let asked = tokio::select! {
+                () = stop.cancelled() => return,
+                () = tokio::time::sleep(gap) => false,
+                () = self.workspace.upgrade_wake.notified() => true,
+            };
+            if self.workspace.root().is_err()
+                && let Err(error) = self.workspace.provision().await
+            {
+                tracing::warn!("the library is not in place yet: {error}");
+            }
+            let allowed = self
+                .store
+                .settings()
+                .is_ok_and(|settings| settings.background_update_checks != Some(false));
+            if !(asked || allowed) {
+                continue;
+            }
+            let attempt = tokio::select! {
+                () = stop.cancelled() => return,
+                attempt = self.workspace.upgrade_snapshot(true) => attempt,
+            };
+            match attempt {
+                Ok(_) => return,
+                Err(error) => tracing::debug!(
+                    phase = "snapshot.upgrade",
+                    stage = "failed",
+                    code = error.code(),
+                    "library provisioning"
+                ),
+            }
+            gap = (gap * 2).min(LONGEST_GAP);
+        }
+    }
+}

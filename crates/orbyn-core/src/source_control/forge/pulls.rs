@@ -1,13 +1,13 @@
 //! Reading pull requests: the list, one pull request, its checks, conversation, timeline, files and revisions.
 
-use super::github::{
+use super::parse::{check_state, id_of, parse_pull, person};
+use super::process::{call, call_json, call_pages, use_gt};
+use super::providers::github::{
     GH_LIST_FIELDS, GH_VIEW_FIELDS, MARK_VIEWED_MUTATION, PULL_ID_QUERY, THREADS_QUERY,
     UNMARK_VIEWED_MUTATION, VIEWED_FILES_QUERY, github_comment, github_threads, parse_github_event,
     parse_github_file, parse_github_revision, parse_github_viewed_page, raw_github_checks,
 };
-use super::gitlab::{gitlab_conversation, parse_gitlab_file, parse_gitlab_revision};
-use super::parse::{check_state, id_of, parse_pull, person};
-use super::process::{call, call_json, call_pages, use_gt};
+use super::providers::gitlab::{gitlab_conversation, parse_gitlab_file, parse_gitlab_revision};
 use super::{Forge, azure, forgejo};
 use crate::error::{CoreError, Result};
 use crate::util::json::{field, optional};

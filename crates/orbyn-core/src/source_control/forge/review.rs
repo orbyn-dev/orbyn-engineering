@@ -1,8 +1,8 @@
 //! Reviewing a pull request: comments, reactions, review submissions, reviewers and labels.
 
-use super::github::{ADD_THREAD_REPLY_MUTATION, RESOLVE_MUTATION, UNRESOLVE_MUTATION};
-use super::gitlab::gitlab_emoji;
 use super::process::{call, call_input, call_json, call_pages, use_gt};
+use super::providers::github::{ADD_THREAD_REPLY_MUTATION, RESOLVE_MUTATION, UNRESOLVE_MUTATION};
+use super::providers::gitlab::gitlab_emoji;
 use super::pulls::pull_detail;
 use super::{Forge, azure, forgejo};
 use crate::error::{CoreError, Result};

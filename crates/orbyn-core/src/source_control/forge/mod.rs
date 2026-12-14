@@ -8,15 +8,14 @@ mod azure;
 pub(crate) mod cache;
 mod create;
 pub(crate) mod crew;
-pub(crate) mod crew_review;
+pub(crate) use crew::review as crew_review;
 mod details;
 mod forgejo;
-mod github;
-mod gitlab;
 mod lifecycle;
 mod merge;
 mod parse;
 mod process;
+mod providers;
 pub(crate) mod publish;
 mod pulls;
 mod review;
@@ -181,12 +180,6 @@ fn custom_host_candidate(remote: &str) -> bool {
                 .split_once(':')
                 .is_some_and(|(prefix, _)| !prefix.contains('/') && prefix.contains('@')))
 }
-
-#[cfg(test)]
-mod routing_tests;
-
-#[cfg(test)]
-mod revision_tests;
 
 #[cfg(test)]
 mod tests;

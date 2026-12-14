@@ -38,7 +38,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::util::sha256_hex;
 
-use super::Repository;
+use super::remote::Repository;
 
 /// Most folders kept. The catalog itself refuses more registered projects than this.
 const MAX_FOLDERS: usize = 512;
