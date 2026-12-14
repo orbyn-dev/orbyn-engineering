@@ -480,7 +480,7 @@ impl Store {
             "SELECT id, project_id, provider, model, reason, held_until, created_at, cleared_at
              FROM crew_provider_holds
              WHERE project_id = ?1 AND cleared_at IS NULL
-             ORDER BY held_until ASC, id ASC
+             ORDER BY held_until DESC, id DESC
              LIMIT ?2",
         )?;
         let mut rows = stmt.query(params![project_id, MAX_HOLDS_PER_PROJECT as i64])?;
@@ -491,6 +491,7 @@ impl Store {
                 out.push(hold);
             }
         }
+        out.reverse();
         Ok(out)
     }
 
@@ -580,9 +581,10 @@ impl Store {
                     require_capability_parity, updated_by, updated_at
              FROM crew_fallback_policies
              WHERE project_id = ?1
-             ORDER BY bot_id ASC",
+             ORDER BY bot_id ASC
+             LIMIT ?2",
         )?;
-        let mut rows = stmt.query([project_id])?;
+        let mut rows = stmt.query(params![project_id, MAX_HOLDS_PER_PROJECT as i64])?;
         let mut out = Vec::new();
         while let Some(row) = rows.next()? {
             out.push(policy_from_row(row)?);
