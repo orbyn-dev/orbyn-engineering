@@ -5,8 +5,9 @@ import { onShellChange } from "../api";
 import type { ShellAction } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
-import { Check, Info } from "lucide-react";
+import { Info } from "lucide-react";
 import { Button } from "../../../ui/controls";
+import { StatusPill } from "../../../ui/native";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
 
 const PERMISSIONS: Record<string, { title: string; missing: string; open: ShellAction }> = {
@@ -57,10 +58,10 @@ export function DesktopApp() {
         return (
           <SettingRow key={permission.id} title={known.title} description={permission.granted ? "Granted by macOS" : known.missing}>
             {permission.granted ? (
-              <span className="set-pill"><Check size={13} aria-hidden />Granted</span>
+              <StatusPill tone="done" label="Granted" />
             ) : (
               <>
-                <span className="set-pill">Not granted</span>
+                <StatusPill tone="idle" label="Not granted" />
                 <Button small onClick={() => act(known.open)}>
                   Open System Settings
                 </Button>

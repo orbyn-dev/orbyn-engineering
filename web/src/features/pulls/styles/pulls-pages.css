@@ -167,16 +167,12 @@
 .pull-actor {
   font-weight: 500;
 }
-.pull-files summary {
-  display: flex;
+.pull-files .native-disclosure-title {
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  min-height: 28px;
-  cursor: pointer;
+  gap: 6px;
 }
-.pull-files summary span:first-of-type {
-  flex: 1;
-  min-width: 0;
+.pull-files .native-disclosure-title span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -215,11 +211,6 @@
 .pull-thread {
   padding: 8px 0;
   border-top: 1px solid var(--color-divider);
-}
-.pull-thread summary {
-  display: flex;
-  gap: 8px;
-  cursor: pointer;
 }
 .pull-thread textarea {
   width: 100%;
@@ -323,11 +314,6 @@
 .pull-thread {
   padding: 8px 0;
   border-top: 1px solid var(--color-divider);
-}
-.pull-thread summary {
-  display: flex;
-  gap: 8px;
-  cursor: pointer;
 }
 .pull-thread textarea {
   width: 100%;

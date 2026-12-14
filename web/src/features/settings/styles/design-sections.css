@@ -198,7 +198,7 @@
 .setting-line-control:has(> .set-model-moves, > * > .set-model-moves) {
   gap: 10px;
 }
-.set-grp .set-pill {
+.set-grp :is(.set-pill, .native-status-pill) {
   margin-left: 8px;
 }
 /* The model id field under a fallback model's Other… (s-x-projects-fallback-other). */
@@ -363,6 +363,6 @@
   font-size: 13px;
   line-height: 1.45;
 }
-.set-track .set-pill {
+.set-track :is(.set-pill, .native-status-pill) {
   margin-left: auto;
 }

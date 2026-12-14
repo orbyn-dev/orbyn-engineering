@@ -1,4 +1,4 @@
-import { Check, ChevronRight, Plus, RefreshCw } from "lucide-react";
+import { ChevronRight, Plus, RefreshCw } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { ApiFailure } from "../../../api/client";
 import { listProviders, queryPreferences, updatePreferences } from "../api";
@@ -13,6 +13,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { isPreviewProvider, ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { Button } from "../../../ui/controls";
 import { ConfirmDialog } from "../../../ui/Dialog";
+import { StatusPill, type StatusPillTone } from "../../../ui/native";
 import type { InstanceStore } from "./ProviderInstances";
 import { PreferenceInheritance } from "../rows/PreferenceInheritance";
 import { useSettingsScope } from "../rows/SettingsScopeContext";
@@ -52,17 +53,17 @@ function useProvidersInUse() {
 
 /** The status cell: what the person has to do, else that the provider is ready. A listed engine that was not found says so through its label. */
 function Status({ engine, labelled, entry }: { engine: EngineStatus; labelled: boolean; entry?: ProviderEntry }) {
-  if (!engine.installed) return labelled ? null : <span className="set-pill warn">Not found</span>;
+  if (!engine.installed) return labelled ? null : <StatusPill tone="failed" label="Not found" />;
   // A failed start the service reported beats "Ready"; the label chip for it is not drawn a second time (see `Labels`).
   const startFailed = engine.start_issue?.kind === "failed" || entry?.labels.includes("start_failed");
-  if (startFailed) return <span className="set-pill warn">Start failed</span>;
+  if (startFailed) return <StatusPill tone="failed" label="Start failed" />;
   if (engine.auth === "logged_out" || engine.start_issue?.kind === "signed_out" || entry?.labels.includes("signed_out")) {
-    return <span className="set-pill dot">Signed out</span>;
+    return <StatusPill tone="waiting" label="Signed out" />;
   }
   // Found but unable to start beats Ready and Update; its chip is not drawn a second time (see `Labels`).
-  if (entry?.labels.includes("cant_start")) return <span className="set-pill warn">{LABEL_TEXT.cant_start}</span>;
-  if (engine.latest && engine.version && engine.latest !== engine.version) return <span className="set-pill">Update {engine.latest}</span>;
-  return <span className="set-pill"><Check size={13} aria-hidden />Ready</span>;
+  if (entry?.labels.includes("cant_start")) return <StatusPill tone="failed" label={LABEL_TEXT.cant_start} />;
+  if (engine.latest && engine.version && engine.latest !== engine.version) return <StatusPill tone="waiting" label={`Update ${engine.latest}`} />;
+  return <StatusPill tone="done" label="Ready" />;
 }
 
 /** An instance is named `Provider · Name`: the provider leads the row, and the instance's own name opens the line under it. */
@@ -78,13 +79,19 @@ const subtitle = (engine: EngineStatus, note?: string | null) => {
   return [rowNames(engine).label, via ?? (engine.tier === "acp" ? null : who), note].filter(Boolean).join(" · ") || null;
 };
 
+function labelTone(label: VisibleProviderLabel): StatusPillTone {
+  if (label === "not_found" || label === "cant_start" || label === "start_failed") return "failed";
+  if (label === "signed_out") return "waiting";
+  return "idle";
+}
+
 /** The labels the service gives a provider: what Orbyn has not seen or cannot control. */
 function Labels({ entry, showsCantStart = false }: { entry: ProviderEntry | undefined; showsCantStart?: boolean }) {
   // Signed out, Start failed and Can’t start are the Status cell's words where it draws them, so they are not repeated as chips.
   // Unbuilt "planned" chips are omitted in shipping UI.
   return <>{entry?.labels
     .filter((label): label is VisibleProviderLabel => label !== "planned" && label !== "signed_out" && label !== "start_failed" && !(showsCantStart && label === "cant_start"))
-    .map((label) => <span key={label} className="set-pill dot">{LABEL_TEXT[label]}</span>)}</>;
+    .map((label) => <StatusPill key={label} tone={labelTone(label)} label={LABEL_TEXT[label]} />)}</>;
 }
 
 /** The grouped list, read again whenever the engines change. `null` until the service answers or when it cannot. */
@@ -189,7 +196,7 @@ export function ProviderTable({ engines, store, onOpen, onEdit, catalog = null }
             {openable
               ? <button type="button" className="set-row-open name" aria-label={accessibleName} onClick={(event) => { event.stopPropagation(); onOpen(engine.id); }}>{title}<ChevronRight size={12} aria-hidden /></button>
               : <span className="name">{title}</span>}
-            {preview ? <span className="prov-preview-pill">Preview</span> : null}
+            {preview ? <StatusPill tone="preview" label="Preview" /> : null}
           </span>
           {note ? <span className="sub">{note}</span> : null}
           {installHint ? <span className="sub mono">{installHint}</span> : null}
@@ -225,7 +232,7 @@ export function ProviderTable({ engines, store, onOpen, onEdit, catalog = null }
       <span role="cell">
         <span className="prov-name-row">
           <span className="name">{entry.name}</span>
-          {isPreviewProvider({ id: entry.id, name: entry.name }) ? <span className="prov-preview-pill">Preview</span> : null}
+          {isPreviewProvider({ id: entry.id, name: entry.name }) ? <StatusPill tone="preview" label="Preview" /> : null}
         </span>
         {entry.note ? <span className="sub">{entry.note}</span> : null}
       </span>
