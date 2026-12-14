@@ -358,6 +358,7 @@ fn socket_time(left: Duration) -> Duration {
 /// True for a window this module made for a page check. The window-state plugin keeps application
 /// windows' state and must leave these alone: its restore ends in `show()` and `set_focus()`, which
 /// is exactly what a hidden check window must never do.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn is_check_window(label: &str) -> bool {
     label.starts_with(CHECK_WINDOW)
 }
@@ -408,46 +409,40 @@ fn document_status(url: &Url, deadline: Instant) -> Result<u16, String> {
     // and the size bound hold across every block.
     let mut head = Vec::with_capacity(512);
     let mut block = 0;
-    let mut byte = [0u8; 1];
+    let mut chunk = [0u8; 1024];
     loop {
-        while !head[block..].ends_with(b"\r\n\r\n") {
-            if head.len() >= MAX_HEAD_BYTES {
-                return Err("The page's answer had no status.".to_owned());
+        if let Some(len) = head[block..]
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n")
+            .map(|pos| pos + 4)
+        {
+            let end = block + len;
+            let status = status_of(&head[block..end])?;
+            if (100..200).contains(&status) {
+                block = end;
+                continue;
             }
-            // The limit is the job's own, not the socket's: no read may outlive it, and a peer
-            // that trickles one byte at a time cannot stretch the loop past it.
-            let left = time_left(deadline).ok_or_else(|| TIMEOUT.to_owned())?;
-            let _ = stream.set_read_timeout(Some(socket_time(left)));
-            match stream.read(&mut byte) {
-                Ok(1) => head.push(byte[0]),
-                // A socket timer is not the job's limit. Windows can fire one a moment before the
-                // `Instant` deadline passes, and the answer belongs to the deadline: asking again
-                // leaves the decision to the check above, which no timer can move. Nothing is
-                // pushed, so a read that ran out reads as if it never happened.
-                Err(waited)
-                    if matches!(waited.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
-                {
-                    continue;
-                }
-                // The peer finished, or the connection broke: nothing final came.
-                _ => break,
+            return in_time(status, deadline);
+        }
+        if head.len() >= MAX_HEAD_BYTES {
+            return Err("The page's answer had no status.".to_owned());
+        }
+        let left = time_left(deadline).ok_or_else(|| TIMEOUT.to_owned())?;
+        let _ = stream.set_read_timeout(Some(socket_time(left)));
+        let limit = chunk.len().min(MAX_HEAD_BYTES - head.len());
+        match stream.read(&mut chunk[..limit]) {
+            Ok(read) if read > 0 => head.extend_from_slice(&chunk[..read]),
+            Err(waited) if matches!(waited.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                continue;
+            }
+            Ok(_) | Err(_) => {
+                return Err(if time_left(deadline).is_none() {
+                    TIMEOUT.to_owned()
+                } else {
+                    "The page's answer had no status.".to_owned()
+                });
             }
         }
-        if !head[block..].ends_with(b"\r\n\r\n") {
-            // The peer stopped, or a read ran out with the job's limit: nothing final came.
-            return Err(if time_left(deadline).is_none() {
-                TIMEOUT.to_owned()
-            } else {
-                "The page's answer had no status.".to_owned()
-            });
-        }
-        let status = status_of(&head[block..])?;
-        if (100..200).contains(&status) {
-            // An informational block is not the answer: the final block follows it.
-            block = head.len();
-            continue;
-        }
-        return in_time(status, deadline);
     }
 }
 

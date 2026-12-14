@@ -32,6 +32,7 @@ fn main() {
         "menubar_action",
         "window_menu_run",
         "window_set_maximize_rect",
+        "window_set_theme",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("run tauri-build");
