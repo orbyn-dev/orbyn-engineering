@@ -1,5 +1,5 @@
 import { Check, ChevronRight, Copy } from "lucide-react";
-import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, memo, useContext, useMemo, useState, type ReactNode } from "react";
 import { useRoute } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
@@ -262,6 +262,68 @@ function renderBlock(block: Block, key: number, path: string): ReactNode {
   }
 }
 
+function blocksEqual(a: Block, b: Block): boolean {
+  if (a === b) return true;
+  if (a.type !== b.type) return false;
+  switch (a.type) {
+    case "heading":
+      return b.type === "heading" && a.level === b.level && a.text === b.text && a.fromHtml === b.fromHtml;
+    case "paragraph":
+      return b.type === "paragraph" && a.text === b.text && a.fromHtml === b.fromHtml;
+    case "code":
+      return b.type === "code" && a.lang === b.lang && a.text === b.text;
+    case "math":
+      return b.type === "math" && a.source === b.source;
+    case "rule":
+      return true;
+    case "quote":
+      return b.type === "quote" && blockListEqual(a.blocks, b.blocks);
+    case "details":
+      return (
+        b.type === "details" &&
+        a.summary === b.summary &&
+        a.open === b.open &&
+        a.fromHtml === b.fromHtml &&
+        blockListEqual(a.blocks, b.blocks)
+      );
+    case "list":
+      return (
+        b.type === "list" &&
+        a.ordered === b.ordered &&
+        a.start === b.start &&
+        a.tasks.length === b.tasks.length &&
+        a.tasks.every((task, i) => task === b.tasks[i]) &&
+        a.items.length === b.items.length &&
+        a.items.every((item, i) => blockListEqual(item, b.items[i]!))
+      );
+    case "table":
+      return (
+        b.type === "table" &&
+        a.fromHtml === b.fromHtml &&
+        a.aligns.length === b.aligns.length &&
+        a.aligns.every((al, i) => al === b.aligns[i]) &&
+        a.head.length === b.head.length &&
+        a.head.every((cell, i) => cell === b.head[i]) &&
+        a.rows.length === b.rows.length &&
+        a.rows.every((row, i) => {
+          const other = b.rows[i]!;
+          return row.length === other.length && row.every((cell, j) => cell === other[j]);
+        })
+      );
+  }
+}
+
+function blockListEqual(a: Block[], b: Block[]): boolean {
+  return a.length === b.length && a.every((block, i) => blocksEqual(block, b[i]!));
+}
+
+const MarkdownBlock = memo(
+  function MarkdownBlock({ block, path }: { block: Block; path: string }) {
+    return <>{renderBlock(block, 0, path)}</>;
+  },
+  (prev, next) => prev.path === next.path && blocksEqual(prev.block, next.block),
+);
+
 export function Markdown({ text, projectId = null, remoteImages = "render", repoId }: { text: string; projectId?: string | null; remoteImages?: "render" | "link"; /** The repository whose file is drawn: its relative media and links are that repository's, never the thread's folder's. */ repoId?: string }) {
   const blocks = useMemo(() => parseBlocks(text.split(/\r\n|\n|\r/)), [text]);
   const route = useRoute();
@@ -275,7 +337,7 @@ export function Markdown({ text, projectId = null, remoteImages = "render", repo
     <MarkdownProjectContext.Provider value={projectId}>
       <MarkdownThreadContext.Provider value={thread}>
         <RemoteImages.Provider value={remoteImages}>
-          <div className="md">{blocks.map((block, at) => renderBlock(block, at, String(at)))}</div>
+          <div className="md">{blocks.map((block, at) => <MarkdownBlock key={at} block={block} path={String(at)} />)}</div>
         </RemoteImages.Provider>
       </MarkdownThreadContext.Provider>
     </MarkdownProjectContext.Provider>

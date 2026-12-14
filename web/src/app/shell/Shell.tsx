@@ -244,10 +244,10 @@ export function Shell() {
       <IdeWorkspace active={integratedIde} route={route} dock={localDock} onToggleDock={toggleIdeDock}>
         {phone && home && !integratedIde ? (
           // The sidebar is this page, so nothing is drawn under it.
-          <main id="main" ref={main} tabIndex={-1} hidden />
+          <main id="main" ref={main} aria-label="Workspace content" tabIndex={-1} hidden />
         ) : (
           // The page under the phone's sheet stays mounted, so its scroll and its terminal survive.
-          <main id="main" ref={main} tabIndex={-1} className="main" hidden={phone && drawerOpen && !integratedIde}>
+          <main id="main" ref={main} aria-label="Workspace content" tabIndex={-1} className="main" hidden={phone && drawerOpen && !integratedIde}>
             {route.name === "settings" ? (
               // Both boundaries hand the answer back to this page: the failure reports Settings' own address,
               // so focus follows the error state as it follows the page, and both the loading state and the
