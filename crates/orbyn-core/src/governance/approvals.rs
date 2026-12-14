@@ -5,7 +5,7 @@
 mod device;
 
 use std::collections::HashMap;
-use std::path::{Component, Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -37,71 +37,7 @@ fn current_via() -> Option<ApprovalVia> {
     VIA.try_with(Clone::clone).ok()
 }
 
-pub use crate::util::primitives::run_types::{RunScope, WriteScope};
-
-impl WriteScope {
-    /// `path` as this engine means it, so a person reads the real target and a
-    /// relative path can never be taken for one in the checkout.
-    pub fn absolute(&self, path: &str) -> String {
-        self.engine_cwd.join(path).to_string_lossy().into_owned()
-    }
-
-    /// Where `path` really lands, links followed.
-    pub(crate) fn resolved(&self, path: &str) -> Option<PathBuf> {
-        resolve_existing(&self.engine_cwd.join(path))
-    }
-
-    /// True when `path` lands inside the checkout after resolving `..` and any
-    /// symlink in the part of the path that exists, and is not one of the data
-    /// folder's protected files.
-    pub fn permits(&self, path: &str) -> bool {
-        if self
-            .data_dir
-            .as_deref()
-            .is_some_and(|data_dir| is_protected(data_dir, &self.engine_cwd.join(path)))
-        {
-            return false;
-        }
-        let Some(resolved) = self.resolved(path) else {
-            return false;
-        };
-        let inside = crate::util::canonicalize(&self.checkout)
-            .is_ok_and(|checkout| resolved.starts_with(checkout));
-        inside
-            && !self.excluded.iter().any(|excluded| {
-                crate::util::canonicalize(excluded).is_ok_and(|e| resolved.starts_with(e))
-            })
-    }
-}
-
-/// Removes `.` and `..`, then canonicalizes the deepest existing ancestor.
-pub(crate) fn resolve_existing(path: &Path) -> Option<PathBuf> {
-    let mut plain = PathBuf::new();
-    for part in path.components() {
-        match part {
-            Component::ParentDir => {
-                if !plain.pop() {
-                    return None;
-                }
-            }
-            Component::CurDir => {}
-            other => plain.push(other),
-        }
-    }
-    let mut existing = plain.as_path();
-    let mut rest = Vec::new();
-    loop {
-        if let Ok(real) = crate::util::canonicalize(existing) {
-            return Some(
-                rest.into_iter()
-                    .rev()
-                    .fold(real, |path, part| path.join(part)),
-            );
-        }
-        rest.push(existing.file_name()?.to_owned());
-        existing = existing.parent()?;
-    }
-}
+pub use crate::util::primitives::run_types::{RunScope, WriteScope, resolve_existing};
 
 /// True when the thread's mode answers an action nobody wrote a rule for.
 /// Computer, browser and device actions always reach a person; no mode allows them.

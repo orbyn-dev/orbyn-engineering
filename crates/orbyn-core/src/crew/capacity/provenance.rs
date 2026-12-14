@@ -29,21 +29,6 @@ const APP_EMAIL: &str = "crew@orbyn.invalid";
 
 pub use crate::util::primitives::crew_types::{Author, AuthoredHunk, Hunk};
 
-impl Author {
-    /// The same engine and model as an `Unknown` author: what a line nobody confirmed reads as.
-    fn unconfirmed(&self) -> Author {
-        match self {
-            Author::Agent { engine, model } | Author::Unknown { engine, model } => {
-                Author::Unknown {
-                    engine: engine.clone(),
-                    model: model.clone(),
-                }
-            }
-            Author::Person => Author::Person,
-        }
-    }
-}
-
 /// What `record_at_merge` did. The store write succeeded, or the call returned an error; the note may still have failed.
 #[derive(Debug)]
 pub struct Recorded {

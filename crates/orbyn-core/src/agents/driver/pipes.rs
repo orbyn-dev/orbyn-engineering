@@ -313,3 +313,7 @@ mod one_shot_tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "confine_tests.rs"]
+mod confine_tests;
