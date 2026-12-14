@@ -5073,6 +5073,7 @@ every method, path and which routes need a credential.
 | `GET /api/crew/flow/messages`, `POST /api/crew/flow/messages/send` | Crew Swim Lanes messaging (`#3016`; `Local` read, `Person` write) |
 | `POST /api/tools/inspect-artifact` | `Person` (desktop-only). Local, zero-retention artifact metadata inspection for Mach-O, ELF, PE, and ZIP packages; reads headers/metadata in memory on this device only and never executes, uploads, or persists file contents or full paths. |
 | `POST /api/projects/:id/security-reviews/preview`, `GET, POST /api/projects/:id/security-reviews`, `GET, DELETE /api/projects/:id/security-reviews/:report_id`, `PATCH /api/projects/:id/security-reviews/:report_id/findings/:finding_id` | `Person` (migration 127, `private_security_reviews.sql`). Owner-only local private security reviews for trusted projects: exact redacted scope preview with explicit confirmation and idempotency key, isolated per-owner report storage, finding disposition updates, and hard deletion. |
+| `GET /api/ide/status`, `POST /api/ide/{mode,open,handoff}` | `Local`. In-memory ADE ↔ IDE mode status, surface/dock switching, file-open coordination and code/diagnostic handoff (`#3335`, `host::ide`). |
 | `POST /auth/session` | Exchange a remote access key for a cookie (`204`) |
 | `POST /agui/threads/:id` | External AG-UI endpoint (`RunAgentInput` in, SSE out) |
 | `POST /mcp/:thread_token` | Per-run MCP server |
@@ -5101,3 +5102,7 @@ the schema with no network loader (so nothing is ever fetched) and records one r
 `schema_mismatch`, `too_large`. No retry or repair turn; a cancelled or failed run records none. The event is stored with the run like
 any other and reads back from the thread history. Log lines carry the run id and sizes only. **Planned**: each engine's own structured
 output; today every engine gets the instruction. Not verified on a real engine.
+
+## IDE mode and workspace-context sync
+
+ADE ↔ IDE mode (`#3335`, `orbyn-core` `host::ide`) coordinates surface switching (`ade` ↔ `ide`), dock visibility, file-open requests and code/diagnostic selection handoffs between the ADE workbench and the desktop IDE shell over `ShellEvent` (`ide_mode_changed`, `ide_open_file`, `ide_selection_handoff`). Availability is opted in at daemon start via `ORBYN_IDE_MODE=1` (with optional `ORBYN_IDE_HOST`, defaulting to `rscode-gpui`); without the desktop IDE shell, `GET /api/ide/status` reports `available: false` and `POST /api/ide/mode` / `POST /api/ide/open` refuse IDE activation while keeping ADE ready. All four `/api/ide/*` routes stay `Local` because they coordinate in-memory UI mode and bounded selection/path handoffs only, with no external side effects or credential writes; the desktop launch `person_key` (`x-orbyn-person`) remains strictly isolated to the trusted Orbyn desktop shell and is never passed to IDE extensions or third-party editor hosts.

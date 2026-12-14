@@ -1,6 +1,7 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+mod ide;
 mod person_key;
 mod presence_stdio;
 mod request_boundaries;

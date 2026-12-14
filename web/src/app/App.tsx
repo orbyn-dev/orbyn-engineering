@@ -8,6 +8,7 @@ import { useUi, applyTheme } from "../product/state/ui";
 import { ErrorState, Splash } from "../product/ui/states";
 import { onShellEvent, ScreenBoundary, Shell } from "./shell";
 import { useConnection, watchConnection } from "../product/state/connection";
+import { useIdeMode } from "../product/state/ideMode";
 import { upgradeToast } from "../product/state/healthToasts";
 import { AttentionPreview, attentionPreviewRoute, CommandBlocksPreview, commandBlocksPreviewRoute, PreviewWindow, previewWindowRoute } from "../features/panels";
 import { CrewPreview, crewPreviewRoute } from "../features/crew";
@@ -167,6 +168,7 @@ function BootedApp() {
   useEffect(() => {
     if (!ready) return;
     void readShellStatus().catch(() => undefined);
+    void useIdeMode.getState().load();
     const preview = previewWindowRoute(window.location.hash);
     return followShell((event) => {
       if (!preview) onShellEvent(event);

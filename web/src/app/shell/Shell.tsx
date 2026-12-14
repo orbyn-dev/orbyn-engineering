@@ -10,6 +10,7 @@ import { usePanelMotionRoot } from "../../product/panels/panelAnimations";
 import { useTaskRunNotifications } from "../taskNotifications";
 import { useLayoutWidth } from "../../lib/useLayout";
 import { closeSettings, goToHash, routeHref, useRoute } from "../../product/state/route";
+import { useIdeMode } from "../../product/state/ideMode";
 import { DRAFT_LAYOUT, useUi } from "../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../product/state/workspace";
 import { TitleBar } from "../TitleBar";
@@ -51,6 +52,8 @@ export function Shell() {
   const route = useRoute();
   const layout = useLayoutWidth();
   const projects = useVisibleProjects();
+  const ideStatus = useIdeMode((state) => state.status);
+  const ideDocked = Boolean(ideStatus?.available && ideStatus.mode === "ide" && ideStatus.dock === "docked");
   const collapsed = useUi((state) => state.sidebarCollapsed);
   const sidebarWidth = useSidebarWidth();
   const behindSettings = useRef<PageRoute>({ name: "home" });
@@ -126,7 +129,7 @@ export function Shell() {
   // opened Settings belongs to that page, whether or not focus has caught up with it yet.
   const coveredKey = routeHref(underneath);
   useRouteFocus(routeKey, route.name, threadReady && !(phone && drawerOpen) && (!waitsForScreen || painted === screenKey), main, coveredKey);
-  const showNav = phone ? home || drawerOpen : navDrawer ? drawerOpen : reading ? readingNav : !collapsed;
+  const showNav = ideDocked ? false : phone ? home || drawerOpen : navDrawer ? drawerOpen : reading ? readingNav : !collapsed;
   // A docked sidebar stays mounted while collapsed: showing it again must not rebuild every row.
   const docked = !navDrawer && !phone;
   const navMounted = showNav || docked;
@@ -178,6 +181,7 @@ export function Shell() {
       data-nav-mode={navDrawer ? "drawer" : undefined}
       data-drawer={overlaid ? "open" : undefined}
       data-layout={layout}
+      data-ide-dock={ideDocked ? "true" : undefined}
       data-reading-nav={reading && docked && readingNav ? "open" : undefined}
       data-page={underneath.name}
       style={{ "--sidebar-w": `${sidebarWidth}px` } as CSSProperties}

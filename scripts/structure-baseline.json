@@ -252,7 +252,7 @@
     "crates/orbyn-core/src/redaction/tests.rs": 1047,
     "crates/orbyn-core/src/repos/mod.rs": 644,
     "crates/orbyn-core/src/repos/tests.rs": 2002,
-    "crates/orbyn-core/src/settings/keybindings.rs": 871,
+    "crates/orbyn-core/src/settings/keybindings.rs": 866,
     "crates/orbyn-core/src/settings/preferences.rs": 1333,
     "crates/orbyn-core/src/settings/preferences/scoped.rs": 707,
     "crates/orbyn-core/src/source_control/forge/azure/tests.rs": 734,

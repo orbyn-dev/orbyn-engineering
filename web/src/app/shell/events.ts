@@ -1,6 +1,7 @@
 import { dataChanged, shellChanged, threadNotice } from "../../api/shell";
 import type { ShellEvent } from "../../api/types";
 import { goToHash, parseRoute } from "../../product/state/route";
+import { useIdeMode } from "../../product/state/ideMode";
 import { useUi } from "../../product/state/ui";
 import { runHandlers } from "../../product/shell/shortcuts";
 import { runShellCommand } from "./commands";
@@ -29,5 +30,10 @@ export function onShellEvent(event: ShellEvent) {
     case "show_preview":
       goToHash(`/threads/${event.thread_id}`);
       useUi.getState().showInBrowser({ tabId: event.tab_id });
+      return;
+    case "ide_mode_changed":
+    case "ide_selection_handoff":
+      useIdeMode.getState().applyEvent(event);
+      return;
   }
 }
