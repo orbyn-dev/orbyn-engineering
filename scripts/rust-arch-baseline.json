@@ -40,7 +40,7 @@
     "crates/orbyn-core/src/source_control/git.rs": 1636,
     "crates/orbyn-core/src/tools/mcp/tools/tests.rs": 3327,
     "crates/orbynd/src/routes/classes.rs": 1506,
-    "crates/orbynd/src/routes/crew.rs": 1661,
+    "crates/orbynd/src/routes/crew/crew.rs": 1661,
     "crates/orbynd/tests/crew/crew_live_delegation.rs": 2803,
     "crates/orbynd/tests/devices_preview/preview.rs": 1520,
     "crates/orbynd/tests/engines/drivers.rs": 1518

@@ -494,7 +494,7 @@ async fn the_view_names_the_platform_and_never_a_secret() {
 #[test]
 fn the_development_account_switch_is_debug_only() {
     // A Windows checkout may use CRLF line endings.
-    let source = include_str!("../main.rs").replace("\r\n", "\n");
+    let source = include_str!("../../main.rs").replace("\r\n", "\n");
     let uses: Vec<usize> = source
         .match_indices("ORBYN_ACCOUNT_DEV")
         .map(|(at, _)| at)
@@ -539,7 +539,7 @@ fn the_development_account_switch_is_debug_only() {
             );
         }
     }
-    let manifest = include_str!("../../Cargo.toml");
+    let manifest = include_str!("../../../Cargo.toml");
     assert!(
         manifest.contains("default = [\"engine-client\"]"),
         "engine-client must be enabled in default features"
