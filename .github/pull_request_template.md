@@ -27,11 +27,12 @@ Frames built:
 
 ## Before / After (UI/UX)
 
-<!-- Required for any visible UI/UX change (GPUI desktop, Web/PWA, or Mobile). Attach real rendered screenshots or write "n/a (no UI changes)". -->
+<!-- Required for any visible UI/UX change (Desktop or Web/PWA). Embed real side-by-side screenshots for every changed screen or state (one row per screen/state), or write "n/a (no UI changes)". -->
 
 | Before | After |
-| --- | --- |
-| <!-- screenshot or n/a --> | <!-- screenshot or n/a --> |
+| :---: | :---: |
+| ![Before — screen 1](<!-- image url -->) | ![After — screen 1](<!-- image url -->) |
+| ![Before — screen 2](<!-- image url -->) | ![After — screen 2](<!-- image url -->) |
 
 ## Testing
 
