@@ -13,7 +13,6 @@
     "crates/orbyn-core/src/crew/autopilot/merge/api.rs": 2009,
     "crates/orbyn-core/src/crew/autopilot/review.rs": 3513,
     "crates/orbyn-core/src/crew/bot_drain.rs": 2153,
-    "crates/orbyn-core/src/crew/channel_runner.rs": 8088,
     "crates/orbyn-core/src/crew/oracle/api.rs": 1579,
     "crates/orbyn-core/src/crew/profile.rs": 2119,
     "crates/orbyn-core/src/crew/start.rs": 1522,

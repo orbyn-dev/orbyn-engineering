@@ -1,0 +1,439 @@
+use std::collections::{BTreeSet, HashSet};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use orbyn_contracts::{CrewGoal, Thread, ThreadBotsResponse};
+
+use super::ChannelRunRegistry;
+use crate::app::Core;
+use crate::crew::channel_wake::BotWakeOutcome;
+use crate::crew::guard::redact;
+use crate::crew::profile::ProjectCrewStore;
+use crate::error::Result as CoreResult;
+use crate::source_control::git::{git, primary_checkout};
+use crate::util::canonicalize;
+
+impl Core {
+    /// Retires all Crew channel bot sessions belonging to `thread_id` (Region D
+    /// `Dormant -> Retired`) when the thread is archived or deleted, and removes unshared
+    /// bot worktrees when `profile.cleanup_worktrees` is enabled.
+    pub(crate) fn retire_crew_channel_thread(&self, thread_id: &str, project_id: &str) {
+        if let Err(err) = self.stop_active_goal(thread_id) {
+            tracing::warn!(%err, %thread_id, "could not close archived Crew goal");
+        }
+        let retired = self.crew_channels.retire_thread(thread_id);
+        let active_children: Vec<String> = {
+            let mut reg = self
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut children = Vec::new();
+            reg.goal_reminders.remove(thread_id);
+            let ChannelRunRegistry {
+                active_by_child,
+                goal_proofs,
+                ..
+            } = &mut *reg;
+            active_by_child.retain(|child_id, entry| {
+                if entry.parent_thread_id == thread_id {
+                    goal_proofs.remove(&entry.task_id);
+                    children.push(child_id.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+            reg.persistent_child
+                .retain(|(parent, _), _| parent != thread_id);
+            reg.wake.clear_thread(thread_id);
+            children
+        };
+        for child_id in active_children {
+            if let Ok(stale_queued) = self.store.list_queue(&child_id) {
+                for queued in stale_queued {
+                    let _ = self.store.remove_queued(&queued.id);
+                }
+            }
+            if let Ok(Some(run)) = self.store.thread(&child_id).map(|t| t.active_run) {
+                let _ = self.runs.cancel(&run.id);
+            }
+        }
+        let cleanup = ProjectCrewStore::new(self.store.clone())
+            .profile(project_id)
+            .ok()
+            .is_some_and(|p| p.cleanup_worktrees);
+        if !cleanup || retired.is_empty() {
+            return;
+        }
+        let project_root = self
+            .store
+            .project(project_id)
+            .ok()
+            .map(|p| PathBuf::from(p.path))
+            .map(|p| canonicalize(&p).unwrap_or(p));
+        let live_threads = self
+            .store
+            .list_threads(Some(project_id), false)
+            .unwrap_or_default();
+        let live_ids: BTreeSet<&str> = live_threads
+            .iter()
+            .filter(|t| t.id != thread_id)
+            .map(|t| t.id.as_str())
+            .collect();
+        let active_cwds: BTreeSet<PathBuf> = live_threads
+            .iter()
+            .filter(|t| {
+                t.id != thread_id
+                    && t.lifecycle
+                        .as_ref()
+                        .and_then(|l| l.parent_thread_id.as_deref())
+                        .is_none_or(|parent| parent != thread_id && live_ids.contains(parent))
+            })
+            .map(|t| {
+                let p = PathBuf::from(&t.cwd);
+                canonicalize(&p).unwrap_or(p)
+            })
+            .collect();
+        let mut to_remove: Vec<PathBuf> = Vec::new();
+        for (_, worktree) in retired {
+            let Some(path) = worktree else {
+                continue;
+            };
+            let wt = PathBuf::from(&path);
+            let wt_key = canonicalize(&wt).unwrap_or_else(|_| wt.clone());
+            if active_cwds.contains(&wt_key) {
+                continue;
+            }
+            if project_root.as_ref().is_some_and(|root| root == &wt_key) {
+                continue;
+            }
+            if !to_remove.contains(&wt_key) {
+                to_remove.push(wt_key);
+            }
+        }
+        if to_remove.is_empty() {
+            return;
+        }
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                for wt in to_remove {
+                    if !wt.exists() {
+                        continue;
+                    }
+                    let Ok(primary) = primary_checkout(&wt).await else {
+                        continue;
+                    };
+                    let wt_canon = canonicalize(&wt).unwrap_or_else(|_| wt.clone());
+                    if primary == wt_canon {
+                        continue;
+                    }
+                    let target = wt_canon.to_string_lossy().into_owned();
+                    let _ = git(&primary, &["worktree", "remove", "--", &target]).await;
+                }
+            });
+        }
+    }
+
+    pub(in crate::crew) fn stop_goal_workers(
+        self: &Arc<Self>,
+        thread: &Thread,
+        goal: &CrewGoal,
+    ) -> CoreResult<()> {
+        let ids: HashSet<_> = goal.attempts.iter().map(|a| a.task_id.as_str()).collect();
+        let children = {
+            let mut reg = self
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            reg.goal_reminders.remove(&thread.id);
+            reg.goal_ci_rechecks.remove(&thread.id);
+            reg.wake.discard_goal_tasks(&thread.id, &ids);
+            for task in &ids {
+                reg.goal_proofs.remove(*task);
+                reg.task_target_repo.remove(*task);
+                reg.helper_caller_by_task.remove(*task);
+            }
+            let mut children = Vec::new();
+            reg.active_by_child.retain(|child, run| {
+                if run.parent_thread_id == thread.id && ids.contains(run.task_id.as_str()) {
+                    children.push(child.clone());
+                    return false;
+                }
+                true
+            });
+            children
+        };
+        self.persist_crew_wake_state();
+        for child in children {
+            if let Ok(worker) = self.store.thread(&child)
+                && let Some(run) = worker.active_run
+            {
+                let _ = self.runs.cancel(&run.id);
+            }
+        }
+        self.crew_channels.discard_goal_routes(&thread.id, &ids);
+        for snap in self.crew_bot_drain.remove_goal_tasks(&thread.id, &ids)? {
+            self.crew_channels.sync_bot_finished(
+                &thread.id,
+                &snap.bot_id,
+                &snap,
+                "Stopped".into(),
+                None,
+                None,
+            );
+        }
+        if let Some(run_id) = self.store.remove_goal_wakes(&thread.id, &goal.id)? {
+            let _ = self.runs.cancel(&run_id);
+        }
+        self.kick_channel_drain(thread.project_id.clone());
+        Ok(())
+    }
+
+    /// Cancels ONLY the named bot's active worker run on `thread_id` (NEVER cancelling the parent
+    /// Chief of Staff run), pauses/settles its drain slot cleanly so `"continue"` can resume it,
+    /// releases its `max_parallel_bots` slot, and returns the updated thread bots snapshot.
+    pub(crate) fn stop_channel_bot(
+        self: &Arc<Self>,
+        thread_id: &str,
+        bot_id: &str,
+    ) -> CoreResult<ThreadBotsResponse> {
+        let needle = bot_id.trim();
+        let canonical_bot_id = {
+            let current = self.crew_channels.thread_bots(thread_id);
+            current
+                .bots
+                .iter()
+                .find(|b| {
+                    b.bot_id.eq_ignore_ascii_case(needle) || b.bot_name.eq_ignore_ascii_case(needle)
+                })
+                .map(|b| b.bot_id.clone())
+                .or_else(|| {
+                    self.crew_bot_drain
+                        .thread_snapshots(thread_id)
+                        .into_iter()
+                        .find(|s| s.bot_id.eq_ignore_ascii_case(needle))
+                        .map(|s| s.bot_id)
+                })
+                .unwrap_or_else(|| needle.to_owned())
+        };
+
+        let (stopped_child, stopped_active, fallback_child_id) = {
+            let mut reg = self
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let active_key = reg
+                .active_by_child
+                .iter()
+                .find(|(_, run)| {
+                    run.parent_thread_id == thread_id
+                        && (run.bot_id.eq_ignore_ascii_case(&canonical_bot_id)
+                            || run.bot_name.eq_ignore_ascii_case(needle))
+                })
+                .map(|(child_id, _)| child_id.clone());
+            let removed = active_key
+                .as_ref()
+                .and_then(|child_id| reg.active_by_child.remove(child_id));
+            if let Some(active) = &removed {
+                reg.goal_proofs.remove(&active.task_id);
+            }
+            let persistent = reg
+                .persistent_child
+                .get(&(thread_id.to_owned(), canonical_bot_id.clone()))
+                .cloned();
+            (active_key, removed, persistent)
+        };
+
+        // Cancel ONLY this bot's worker run — never the parent thread's run.
+        let child_to_cancel = stopped_child.as_deref().or(fallback_child_id.as_deref());
+        if let Some(child_id) = child_to_cancel
+            && let Ok(child) = self.store.thread(child_id)
+            && let Some(active_run) = child.active_run
+        {
+            let _ = self.runs.cancel(&active_run.id);
+        }
+
+        let handoff = child_to_cancel
+            .and_then(|cid| self.store.recovery_handoff(cid).ok())
+            .map(|text| redact(&text))
+            .map(|text| text.trim().to_owned())
+            .filter(|text| !text.is_empty());
+
+        let task_id = stopped_active
+            .as_ref()
+            .map(|a| a.task_id.clone())
+            .or_else(|| {
+                self.crew_bot_drain
+                    .snapshot(thread_id, &canonical_bot_id)
+                    .and_then(|s| s.active_task_id)
+            })
+            .unwrap_or_default();
+
+        if !task_id.is_empty()
+            && self
+                .store
+                .crew_goal(thread_id)?
+                .is_some_and(|g| g.attempts.iter().any(|a| a.task_id == task_id))
+        {
+            self.record_goal_outcome(
+                thread_id,
+                &task_id,
+                "cancelled",
+                Some("Worker stopped by the person."),
+            );
+            self.pause_current_goal(
+                thread_id,
+                "A worker was stopped. Review its changes before resuming.",
+            );
+        }
+        let _ = self.crew_channels.pause_bot_task(
+            thread_id,
+            &canonical_bot_id,
+            &task_id,
+            "Stopped".to_owned(),
+            handoff.clone(),
+            None,
+        );
+
+        if let Some(active) = stopped_active {
+            let outcome_target = self.resolve_bot_outcome_target(
+                thread_id,
+                &active.origin,
+                active.caller_thread_id.as_deref(),
+            );
+            self.post_bot_outcome_to_parent(
+                &outcome_target,
+                &active.bot_id,
+                &active.bot_name,
+                active.role,
+                &active.task_id,
+                stopped_child.as_deref(),
+                active.worktree.as_deref(),
+                "Stopped",
+                handoff.as_deref(),
+                None,
+                None,
+                active.batch_run_id.as_deref(),
+            );
+            self.record_cos_wake_outcome(
+                &outcome_target,
+                &active.project_id,
+                BotWakeOutcome {
+                    review_notice: None,
+                    bot_id: active.bot_id.clone(),
+                    bot_name: active.bot_name.clone(),
+                    task_id: active.task_id.clone(),
+                    status: "Stopped".to_owned(),
+                    summary: handoff,
+                    error: None,
+                },
+            );
+            self.kick_channel_drain(active.project_id);
+        } else if let Some(snap) = self.crew_bot_drain.snapshot(thread_id, &canonical_bot_id) {
+            self.kick_channel_drain(snap.project_id);
+        }
+
+        Ok(self.crew_channels.thread_bots(thread_id))
+    }
+
+    /// Cancels all active delegated bot runs on `thread_id`, clears queued tasks and pending
+    /// Chief-of-Staff wake batches, resets `ThreadChannelService::stop_all`, and returns the
+    /// updated thread bots snapshot (never cancelling the parent Chief of Staff run).
+    pub(crate) fn stop_all_channel_bots(
+        self: &Arc<Self>,
+        thread_id: &str,
+    ) -> CoreResult<ThreadBotsResponse> {
+        self.stop_active_goal(thread_id)?;
+        let (stopped_runs, persistent_children) = {
+            let mut reg = self
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            reg.goal_reminders.remove(thread_id);
+            reg.wake.clear_thread(thread_id);
+            let active_keys: Vec<String> = reg
+                .active_by_child
+                .iter()
+                .filter(|(_, run)| run.parent_thread_id == thread_id)
+                .map(|(child_id, _)| child_id.clone())
+                .collect();
+            let mut removed = Vec::with_capacity(active_keys.len());
+            for child_id in active_keys {
+                if let Some(entry) = reg.active_by_child.remove(&child_id) {
+                    reg.goal_proofs.remove(&entry.task_id);
+                    removed.push((child_id, entry));
+                }
+            }
+            let persistent: Vec<String> = reg
+                .persistent_child
+                .iter()
+                .filter(|((parent, _), _)| parent == thread_id)
+                .map(|(_, child_id)| child_id.clone())
+                .collect();
+            (removed, persistent)
+        };
+
+        let mut affected_projects: BTreeSet<String> = self
+            .crew_bot_drain
+            .thread_snapshots(thread_id)
+            .into_iter()
+            .map(|s| s.project_id)
+            .collect();
+
+        let mut cancelled_children: BTreeSet<String> = BTreeSet::new();
+        for (child_id, active) in &stopped_runs {
+            affected_projects.insert(active.project_id.clone());
+            cancelled_children.insert(child_id.clone());
+            if let Ok(child) = self.store.thread(child_id)
+                && let Some(active_run) = child.active_run
+            {
+                let _ = self.runs.cancel(&active_run.id);
+            }
+        }
+        for child_id in persistent_children {
+            if cancelled_children.insert(child_id.clone())
+                && let Ok(child) = self.store.thread(&child_id)
+                && let Some(active_run) = child.active_run
+            {
+                let _ = self.runs.cancel(&active_run.id);
+            }
+        }
+
+        self.crew_channels.stop_all(thread_id);
+
+        for (child_id, active) in stopped_runs {
+            let handoff = self
+                .store
+                .recovery_handoff(&child_id)
+                .ok()
+                .map(|text| redact(&text))
+                .map(|text| text.trim().to_owned())
+                .filter(|text| !text.is_empty());
+            let outcome_target = self.resolve_bot_outcome_target(
+                thread_id,
+                &active.origin,
+                active.caller_thread_id.as_deref(),
+            );
+            self.post_bot_outcome_to_parent(
+                &outcome_target,
+                &active.bot_id,
+                &active.bot_name,
+                active.role,
+                &active.task_id,
+                Some(&child_id),
+                active.worktree.as_deref(),
+                "Stopped",
+                handoff.as_deref(),
+                None,
+                None,
+                active.batch_run_id.as_deref(),
+            );
+        }
+
+        for project_id in affected_projects {
+            self.kick_channel_drain(project_id);
+        }
+
+        Ok(self.crew_channels.thread_bots(thread_id))
+    }
+}
