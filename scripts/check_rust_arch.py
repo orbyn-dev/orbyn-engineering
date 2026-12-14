@@ -40,7 +40,10 @@ from pathlib import Path
 MAX_LINES = 1500
 ROOT = Path(__file__).resolve().parent.parent
 BASELINE = Path(__file__).resolve().parent / "rust-arch-baseline.json"
-STORE_USE = re.compile(r"\b(?:crate|orbyn_core)::store\b|\b(?:crate|orbyn_core)::\{[^;]*?\bstore\b", re.S)
+STORE_USE = re.compile(
+    r"\b(?:crate|orbyn_core)::store\b|\b(?:crate|orbyn_core)::\{[^;]*?\bstore\b|\borbyn_store\b",
+    re.S,
+)
 STORE_ATTR = re.compile(r"\.\s*store\b(?!\s*\()")
 COMMENTS = re.compile(r"/\*.*?\*/|(?<!:)//[^\n]*", re.S)
 ORBYND = "crates/orbynd/src/"
