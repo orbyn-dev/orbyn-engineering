@@ -263,8 +263,59 @@
 }
 
 .ide-stage[data-ide-active="true"] .ide-thread-pane .topbar {
-  padding-left: 16px;
-  padding-right: 16px;
+  padding-left: 12px;
+  padding-right: 12px;
+  gap: 6px;
+}
+
+.ide-stage[data-ide-active="true"] .ide-thread-pane .thread-main > .topbar .crumbs {
+  gap: 6px;
+  flex: 1 1 110px;
+}
+
+.ide-stage[data-ide-active="true"] .ide-thread-pane .thread-main > .topbar .crumbs h1 {
+  min-width: 7ch;
+}
+
+.ide-stage[data-ide-active="true"] .ide-thread-pane .crew-strip {
+  gap: 3px;
+  margin-right: 2px;
+}
+
+.ide-stage[data-ide-active="true"] .ide-thread-pane .crew-sbot {
+  padding: 1px;
+}
+
+.ide-stage[data-ide-active="true"] .ide-thread-pane .crew-sbot .bf-root,
+.ide-stage[data-ide-active="true"] .ide-thread-pane .crew-sbot .bf-svg {
+  width: 20px;
+  height: 20px;
+}
+
+.ide-stage[data-ide-active="true"] .ide-thread-pane .crew-sbadge {
+  width: 8px;
+  height: 8px;
+}
+
+.ide-stage[data-ide-active="true"] .ide-thread-pane .composer {
+  padding: 0 10px 8px 10px;
+}
+
+.ide-stage[data-ide-active="true"] .ide-thread-pane .composer-bar {
+  gap: 4px;
+  padding: 4px 8px 6px 6px;
+  flex-wrap: wrap;
+}
+
+.ide-stage[data-ide-active="true"] .ide-thread-pane .composer-context {
+  padding: 6px 8px;
+  gap: 4px 10px;
+  justify-content: flex-start;
+}
+
+.ide-stage[data-ide-active="true"] .ide-thread-pane .composer-context dl {
+  gap: 4px 10px;
+  max-width: 100%;
 }
 
 .ide-stage[data-ide-active="true"] .ide-thread-pane .context,

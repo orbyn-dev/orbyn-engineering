@@ -29,6 +29,7 @@ export function TopBar({
   project,
   detailsShown: _detailsShown,
   panelShown,
+  ideIntegrated,
   onToggleDetails,
   onTogglePanel,
   bots,
@@ -40,6 +41,7 @@ export function TopBar({
   project: Project | null;
   detailsShown: boolean;
   panelShown: boolean;
+  ideIntegrated?: boolean;
   onToggleDetails(): void;
   onTogglePanel(): void;
   bots?: readonly DelegatedBotSummary[];
@@ -48,6 +50,8 @@ export function TopBar({
   onSelectBot?: (botId: string | null) => void;
 }) {
   const layout = useLayoutWidth();
+  const ideIntegratedState = useUi((state) => state.ideIntegrated);
+  const inIde = ideIntegrated ?? ideIntegratedState;
   const togglePanel = useUi((state) => state.togglePanel);
   const projectBranch = useWorkspace(
     (state) => state.managed.data?.targets.find((t) => t.project_id === thread.project_id)?.branch ?? null,
@@ -100,9 +104,11 @@ export function TopBar({
       <SessionButton threadId={thread.id} bots={bots} showButton={isWide(layout)} />
       <div className="layout-toggles" role="group" aria-label="Layout">
         {/* A plain button on the phone: the sheet replaces the whole thread, header included, so it is never shown pressed. */}
-        <IconButton label="Show side panel" data-panel-toggle pressed={narrow ? undefined : panelShown} onClick={onTogglePanel}>
-          <PanelRight size={16} aria-hidden />
-        </IconButton>
+        {inIde ? null : (
+          <IconButton label="Show side panel" data-panel-toggle pressed={narrow ? undefined : panelShown} onClick={onTogglePanel}>
+            <PanelRight size={16} aria-hidden />
+          </IconButton>
+        )}
         <ThreadHeaderMenu
           sessionHint={narrow ? follow : null}
           bots={bots}
