@@ -381,6 +381,7 @@ impl Render for OrbynShellView {
             }))
             .flex()
             .flex_col()
+            .font_family(self.ui_font_family.clone())
             .bg(to_gpui_hsla(c.canvas))
             .text_color(to_gpui_hsla(c.ink))
             .child(self.render_titlebar(cx))

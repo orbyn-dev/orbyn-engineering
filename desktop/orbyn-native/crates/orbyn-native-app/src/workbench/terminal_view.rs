@@ -19,6 +19,7 @@ use super::terminal_pty::{PtyConnectionStatus, TerminalCellSnapshot, TerminalPal
 /// GPUI view rendering the terminal dock, splitter, header tabs, GPU cell grid, and command footer.
 pub struct TerminalDockView {
     pub state: TerminalDockState,
+    mono_font_family: SharedString,
     splitter_focus: FocusHandle,
     body_focus: FocusHandle,
     input_focus: FocusHandle,
@@ -26,8 +27,11 @@ pub struct TerminalDockView {
 
 impl TerminalDockView {
     pub fn new(state: TerminalDockState, cx: &mut Context<Self>) -> Self {
+        let mono_font_family =
+            crate::shell::resolve_mono_font_family(&cx.text_system().all_font_names());
         Self {
             state,
+            mono_font_family,
             splitter_focus: cx.focus_handle(),
             body_focus: cx.focus_handle(),
             input_focus: cx.focus_handle(),
@@ -144,7 +148,7 @@ impl TerminalDockView {
                 v.state.select_tab(tid);
                 cx.notify();
             }))
-            .child(mono(tp.caption, fg).child(tab.title.clone()))
+            .child(mono(tp.caption, fg, self.mono_font_family.clone()).child(tab.title.clone()))
             .child(close)
     }
 
@@ -259,7 +263,7 @@ impl TerminalDockView {
             .px(px(14.0))
             .py(px(10.0))
             .bg(to_gpui_hsla(pal.bg))
-            .font_family("JetBrains Mono")
+            .font_family(self.mono_font_family.clone())
             .font_features(FontFeatures::disable_ligatures())
             .text_size(px(tp.caption))
             .flex()
@@ -348,7 +352,7 @@ impl TerminalDockView {
             .flex_1()
             .h(px(28.0))
             .px(px(10.0))
-            .font_family("JetBrains Mono")
+            .font_family(self.mono_font_family.clone())
             .font_features(FontFeatures::disable_ligatures())
             .text_size(px(tp.caption))
             .text_color(to_gpui_hsla(if empty { c.ink_muted } else { c.ink }))
@@ -426,9 +430,9 @@ fn row_box(id: impl Into<gpui::ElementId>, bg: RgbaColor, bd: RgbaColor, r: f32)
         .border_color(to_gpui_hsla(bd))
 }
 
-fn mono(size: f32, fg: RgbaColor) -> Div {
+fn mono(size: f32, fg: RgbaColor, font_family: SharedString) -> Div {
     div()
-        .font_family("JetBrains Mono")
+        .font_family(font_family)
         .font_features(FontFeatures::disable_ligatures())
         .text_size(px(size))
         .text_color(to_gpui_hsla(fg))

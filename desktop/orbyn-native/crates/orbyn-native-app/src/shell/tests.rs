@@ -6,7 +6,7 @@ use orbyn_native_ui::ToastTone;
 
 use crate::cli::{CliCommand, parse_cli_args, run_smoke_exit, version_string};
 use crate::shell::daemon::default_service_file_candidates;
-use crate::shell::{AppRoute, OrbynShellState};
+use crate::shell::{AppRoute, OrbynShellState, resolve_mono_font_family, resolve_ui_font_family};
 use crate::thread::{OpenFileTarget, WorkspaceMode};
 
 #[test]
@@ -181,7 +181,7 @@ fn cli_arg_parsing_and_smoke_exit_summary() {
     let summary = run_smoke_exit();
     assert!(summary.ok);
     assert_eq!(summary.routes_count, 9);
-    assert_eq!(summary.theme_mode, "dark");
+    assert_eq!(summary.theme_mode, "light");
     assert!(summary.titlebar_height_px > 0.0);
     assert!(summary.modules_wired.contains(&"thread"));
     assert!(summary.modules_wired.contains(&"crew"));
@@ -193,4 +193,33 @@ fn cli_arg_parsing_and_smoke_exit_summary() {
 
     // Verify service.json candidates list is well-formed on this platform.
     let _candidates = default_service_file_candidates();
+}
+
+#[test]
+fn runtime_font_resolution_prefers_canonical_fonts_and_falls_back_safely() {
+    let with_canonical = vec!["Geist".to_owned(), "JetBrains Mono".to_owned()];
+    assert_eq!(resolve_ui_font_family(&with_canonical).as_ref(), "Geist");
+    assert_eq!(
+        resolve_mono_font_family(&with_canonical).as_ref(),
+        "JetBrains Mono"
+    );
+
+    let empty: Vec<String> = Vec::new();
+    let ui_fallback = resolve_ui_font_family(&empty);
+    let mono_fallback = resolve_mono_font_family(&empty);
+    #[cfg(target_os = "macos")]
+    {
+        assert_eq!(ui_fallback.as_ref(), ".SystemUIFont");
+        assert_eq!(mono_fallback.as_ref(), "Menlo");
+    }
+    #[cfg(target_os = "windows")]
+    {
+        assert_eq!(ui_fallback.as_ref(), "Segoe UI");
+        assert_eq!(mono_fallback.as_ref(), "Consolas");
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        assert_eq!(ui_fallback.as_ref(), "sans-serif");
+        assert_eq!(mono_fallback.as_ref(), "monospace");
+    }
 }

@@ -5,8 +5,12 @@
 
 use std::fmt;
 use std::io::{BufRead, BufReader};
+use std::net::TcpStream;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::time::Duration;
+
+const MAX_PREAMBLE_LINES: usize = 64;
 
 use serde::Deserialize;
 use thiserror::Error;
@@ -87,6 +91,7 @@ pub fn read_service_file(path: &Path) -> Result<StartupInfo, SupervisorError> {
 pub struct OrbyndSupervisor {
     startup: StartupInfo,
     child: Option<Child>,
+    child_stdin: Option<ChildStdin>,
 }
 
 impl fmt::Debug for OrbyndSupervisor {
@@ -112,6 +117,7 @@ impl OrbyndSupervisor {
                 pid: None,
             },
             child: None,
+            child_stdin: None,
         })
     }
 
@@ -121,53 +127,99 @@ impl OrbyndSupervisor {
         Ok(Self {
             startup,
             child: None,
+            child_stdin: None,
         })
     }
 
-    /// Spawns `orbynd` and reads its first stdout JSON readiness line (`{"url","token",...}`).
+    /// Spawns `orbynd` with piped stdin (so `--parent-stdin` binds lifetime to this supervisor),
+    /// skips up to 64 non-JSON preamble lines until the startup JSON line (`{"url","token",...}`),
+    /// and drains remaining stdout in a background thread so the child never blocks on a full pipe.
     ///
     /// Never passes `token` or `person_key` in the child environment.
     pub fn spawn(binary: &Path, args: &[&str]) -> Result<Self, SupervisorError> {
         let mut child = Command::new(binary)
             .args(args)
-            .stdin(Stdio::null())
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .spawn()?;
 
-        let stdout = child.stdout.take().ok_or(SupervisorError::PrematureExit)?;
-        let mut reader = BufReader::new(stdout);
-        let mut line = String::new();
-        let read = match reader.read_line(&mut line) {
-            Ok(n) => n,
-            Err(err) => {
+        let child_stdin = child.stdin.take();
+        let stdout = match child.stdout.take() {
+            Some(stdout) => stdout,
+            None => {
+                drop(child_stdin);
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(SupervisorError::Io(err));
+                return Err(SupervisorError::PrematureExit);
             }
         };
-        if read == 0 {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(SupervisorError::PrematureExit);
-        }
 
-        match parse_startup_line(&line) {
-            Ok(mut startup) => {
-                if startup.pid.is_none() {
-                    startup.pid = Some(child.id());
+        let mut reader = BufReader::new(stdout);
+        let mut line = String::new();
+        let mut preamble_skipped = 0usize;
+
+        let mut startup = loop {
+            line.clear();
+            let read = match reader.read_line(&mut line) {
+                Ok(n) => n,
+                Err(err) => {
+                    drop(child_stdin);
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(SupervisorError::Io(err));
                 }
-                Ok(Self {
-                    startup,
-                    child: Some(child),
-                })
-            }
-            Err(err) => {
+            };
+            if read == 0 {
+                drop(child_stdin);
                 let _ = child.kill();
                 let _ = child.wait();
-                Err(err)
+                return Err(SupervisorError::PrematureExit);
             }
+
+            let trimmed = line.trim();
+            if !trimmed.starts_with('{') {
+                if preamble_skipped < MAX_PREAMBLE_LINES {
+                    preamble_skipped += 1;
+                    continue;
+                }
+                let err = parse_startup_line(trimmed).unwrap_err();
+                drop(child_stdin);
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(err);
+            }
+
+            match parse_startup_line(trimmed) {
+                Ok(parsed) => break parsed,
+                Err(err) => {
+                    drop(child_stdin);
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(err);
+                }
+            }
+        };
+
+        if startup.pid.is_none() {
+            startup.pid = Some(child.id());
         }
+
+        // Drain remaining stdout so `orbynd` never blocks on a full pipe buffer.
+        let _ = std::thread::Builder::new()
+            .name("orbynd-stdout-drain".to_owned())
+            .spawn(move || {
+                let mut sink = String::new();
+                while matches!(reader.read_line(&mut sink), Ok(n) if n > 0) {
+                    sink.clear();
+                }
+            });
+
+        Ok(Self {
+            startup,
+            child: Some(child),
+            child_stdin,
+        })
     }
 
     /// Returns the parsed startup metadata (credentials remain redacted in `Debug`).
@@ -180,6 +232,17 @@ impl OrbyndSupervisor {
         self.child.is_some()
     }
 
+    /// Checks whether the supervised `orbynd` loopback TCP endpoint is accepting connections
+    /// within `timeout`, allowing callers to reject stale `service.json` files from dead processes.
+    pub fn is_endpoint_reachable(&self, timeout: Duration) -> bool {
+        let Ok(addrs) = self.startup.url.socket_addrs(|| None) else {
+            return false;
+        };
+        addrs
+            .into_iter()
+            .any(|addr| TcpStream::connect_timeout(&addr, timeout).is_ok())
+    }
+
     /// Builds a configured [`OrbyndClient`] targeting this supervised `orbynd`.
     pub fn client(&self) -> Result<OrbyndClient, SupervisorError> {
         Ok(OrbyndClient::new(
@@ -188,8 +251,9 @@ impl OrbyndSupervisor {
         )?)
     }
 
-    /// Explicitly stops and reaps any owned `orbynd` child process.
+    /// Explicitly stops and reaps any owned `orbynd` child process, closing piped stdin first.
     pub fn shutdown(&mut self) {
+        drop(self.child_stdin.take());
         if let Some(mut child) = self.child.take() {
             let _ = child.kill();
             let _ = child.wait();
@@ -236,5 +300,76 @@ mod tests {
                 "must reject invalid startup payload: {bad}"
             );
         }
+    }
+
+    #[test]
+    fn is_endpoint_reachable_detects_live_and_closed_loopback_ports() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let port = listener.local_addr().expect("local_addr").port();
+        let url = format!("http://127.0.0.1:{port}");
+        let sup =
+            OrbyndSupervisor::attach(&url, AuthCredentials::new("tok-live", None)).expect("attach");
+        assert!(sup.is_endpoint_reachable(Duration::from_millis(250)));
+        drop(listener);
+
+        // Pick a closed non-ephemeral port so parallel tests binding `:0` cannot race on it.
+        let closed_port = (1u16..=100)
+            .find(|&p| {
+                let addr = std::net::SocketAddr::from(([127, 0, 0, 1], p));
+                TcpStream::connect_timeout(&addr, Duration::from_millis(20)).is_err()
+            })
+            .expect("closed non-ephemeral loopback port");
+        let closed_url = format!("http://127.0.0.1:{closed_port}");
+        let closed_sup =
+            OrbyndSupervisor::attach(&closed_url, AuthCredentials::new("tok-closed", None))
+                .expect("attach closed");
+        assert!(!closed_sup.is_endpoint_reachable(Duration::from_millis(250)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn spawn_skips_non_json_preamble_lines_and_keeps_piped_stdin_open_until_shutdown() {
+        let script = r#"
+printf 'initializing orbynd...\n'
+printf 'loading local config\n'
+printf '{"url":"http://127.0.0.1:4321","token":"tok-pre","person_key":"pk-1"}\n'
+cat >/dev/null
+"#;
+        let mut sup = OrbyndSupervisor::spawn(Path::new("/bin/sh"), &["-c", script])
+            .expect("spawn with preamble");
+        assert!(sup.owns_child());
+        assert!(sup.child_stdin.is_some());
+        assert_eq!(sup.startup().credentials.token(), "tok-pre");
+        assert_eq!(sup.startup().credentials.person_key(), Some("pk-1"));
+
+        // Child must still be alive because piped stdin has not been closed yet.
+        let status = sup
+            .child
+            .as_mut()
+            .expect("child present")
+            .try_wait()
+            .expect("try_wait");
+        assert!(
+            status.is_none(),
+            "child should stay alive while stdin pipe is open"
+        );
+
+        sup.shutdown();
+        assert!(!sup.owns_child());
+        assert!(sup.child_stdin.is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn drop_closes_piped_stdin_and_stops_spawned_child() {
+        let script = r#"
+printf '{"url":"http://127.0.0.1:4322","token":"tok-drop"}\n'
+cat >/dev/null
+"#;
+        let sup =
+            OrbyndSupervisor::spawn(Path::new("/bin/sh"), &["-c", script]).expect("spawn child");
+        assert!(sup.owns_child());
+        assert!(sup.child_stdin.is_some());
+        drop(sup);
     }
 }
