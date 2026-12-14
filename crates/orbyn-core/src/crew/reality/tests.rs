@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use orbyn_contracts::{
-    RealityCandidateSpec, RealityCandidateStatus, RealityEvaluationCriteria, RealityRunStatus,
-    RecordCandidateEvaluationRequest, StartRealityRunRequest,
+    CrewRealityRun, RealityCandidateSpec, RealityCandidateStatus, RealityEvaluationCriteria,
+    RealityRunStatus, RecordCandidateEvaluationRequest, StartRealityRunRequest,
 };
 
 use crate::app::{Core, CoreConfig};
@@ -57,6 +57,15 @@ fn sample_run_request(criteria: RealityEvaluationCriteria) -> StartRealityRunReq
     }
 }
 
+fn cand_id(run: &CrewRealityRun, label: &str) -> String {
+    run.candidates
+        .iter()
+        .find(|c| c.label == label)
+        .unwrap()
+        .id
+        .clone()
+}
+
 fn passing_eval(
     candidate_id: &str,
     latency: Option<u32>,
@@ -93,20 +102,8 @@ fn comparable_two_candidate_run_selects_strictly_dominant_winner_with_deltas() {
     assert_eq!(run.status, RealityRunStatus::Proposed);
     assert_eq!(run.candidates.len(), 2);
 
-    let a_id = run
-        .candidates
-        .iter()
-        .find(|c| c.label == "Candidate A")
-        .unwrap()
-        .id
-        .clone();
-    let b_id = run
-        .candidates
-        .iter()
-        .find(|c| c.label == "Candidate B")
-        .unwrap()
-        .id
-        .clone();
+    let a_id = cand_id(&run, "Candidate A");
+    let b_id = cand_id(&run, "Candidate B");
 
     // First candidate recorded -> run transitions to Running while awaiting second candidate.
     let mid = core
@@ -162,20 +159,8 @@ fn tied_or_tradeoff_candidates_leave_winner_none_for_human_selection() {
             "person",
         )
         .unwrap();
-    let a_id = run
-        .candidates
-        .iter()
-        .find(|c| c.label == "Candidate A")
-        .unwrap()
-        .id
-        .clone();
-    let b_id = run
-        .candidates
-        .iter()
-        .find(|c| c.label == "Candidate B")
-        .unwrap()
-        .id
-        .clone();
+    let a_id = cand_id(&run, "Candidate A");
+    let b_id = cand_id(&run, "Candidate B");
 
     // A has better latency (40ms vs 80ms), B has better memory (90MB vs 210MB) -> genuine trade-off.
     core.record_candidate_evaluation(
@@ -218,20 +203,8 @@ fn failing_candidate_never_selected_and_neither_passing_produces_no_winner() {
     let run = core
         .create_reality_run(&project_id, sample_run_request(criteria), "person")
         .unwrap();
-    let a_id = run
-        .candidates
-        .iter()
-        .find(|c| c.label == "Candidate A")
-        .unwrap()
-        .id
-        .clone();
-    let b_id = run
-        .candidates
-        .iter()
-        .find(|c| c.label == "Candidate B")
-        .unwrap()
-        .id
-        .clone();
+    let a_id = cand_id(&run, "Candidate A");
+    let b_id = cand_id(&run, "Candidate B");
 
     // Candidate A fails security gate even with great latency.
     let mut eval_a = passing_eval(&a_id, Some(10), Some(50));
@@ -262,20 +235,8 @@ fn timed_out_candidate_produces_inconclusive_with_no_winner() {
             "person",
         )
         .unwrap();
-    let a_id = run
-        .candidates
-        .iter()
-        .find(|c| c.label == "Candidate A")
-        .unwrap()
-        .id
-        .clone();
-    let b_id = run
-        .candidates
-        .iter()
-        .find(|c| c.label == "Candidate B")
-        .unwrap()
-        .id
-        .clone();
+    let a_id = cand_id(&run, "Candidate A");
+    let b_id = cand_id(&run, "Candidate B");
 
     core.record_candidate_evaluation(
         &project_id,
@@ -434,4 +395,176 @@ fn migration_129_to_130_creates_crew_reality_tables() {
         )
         .unwrap();
     assert_eq!(exists, 2);
+}
+
+#[test]
+fn re_evaluating_finalized_run_is_rejected() {
+    let (_dir, core, project_id) = core_with_project(true);
+    let run = core
+        .create_reality_run(
+            &project_id,
+            sample_run_request(RealityEvaluationCriteria::default()),
+            "person",
+        )
+        .unwrap();
+    let a_id = cand_id(&run, "Candidate A");
+    let b_id = cand_id(&run, "Candidate B");
+
+    core.record_candidate_evaluation(
+        &project_id,
+        &run.id,
+        passing_eval(&a_id, Some(40), Some(100)),
+        "person",
+    )
+    .unwrap();
+    let done = core
+        .record_candidate_evaluation(
+            &project_id,
+            &run.id,
+            passing_eval(&b_id, Some(80), Some(150)),
+            "person",
+        )
+        .unwrap();
+    assert_eq!(done.status, RealityRunStatus::Compared);
+
+    let err = core
+        .record_candidate_evaluation(
+            &project_id,
+            &run.id,
+            passing_eval(&b_id, Some(10), Some(50)),
+            "person",
+        )
+        .unwrap_err();
+    assert!(matches!(err, CoreError::Invalid(_)));
+}
+
+#[test]
+fn asymmetric_metrics_custom_metrics_and_custom_primary_metric_leave_winner_none() {
+    let (_dir, core, project_id) = core_with_project(true);
+
+    // 1. Asymmetric Some/None latency -> non-dominating, winner stays None.
+    let run1 = core
+        .create_reality_run(
+            &project_id,
+            sample_run_request(RealityEvaluationCriteria::default()),
+            "person",
+        )
+        .unwrap();
+    let a1 = cand_id(&run1, "Candidate A");
+    let b1 = cand_id(&run1, "Candidate B");
+    core.record_candidate_evaluation(
+        &project_id,
+        &run1.id,
+        passing_eval(&a1, Some(30), Some(100)),
+        "person",
+    )
+    .unwrap();
+    let r1 = core
+        .record_candidate_evaluation(
+            &project_id,
+            &run1.id,
+            passing_eval(&b1, None, Some(120)),
+            "person",
+        )
+        .unwrap();
+    assert_eq!(r1.status, RealityRunStatus::Compared);
+    assert!(r1.winning_candidate_id.is_none());
+
+    // 2. Differing custom metrics without primary_metric -> winner stays None.
+    let run2 = core
+        .create_reality_run(
+            &project_id,
+            sample_run_request(RealityEvaluationCriteria::default()),
+            "person",
+        )
+        .unwrap();
+    let a2 = cand_id(&run2, "Candidate A");
+    let b2 = cand_id(&run2, "Candidate B");
+    let mut ea2 = passing_eval(&a2, Some(30), Some(100));
+    ea2.metrics.insert("throughput_rps".into(), 500.0);
+    let mut eb2 = passing_eval(&b2, Some(60), Some(140));
+    eb2.metrics.insert("throughput_rps".into(), 1200.0);
+    core.record_candidate_evaluation(&project_id, &run2.id, ea2, "person")
+        .unwrap();
+    let r2 = core
+        .record_candidate_evaluation(&project_id, &run2.id, eb2, "person")
+        .unwrap();
+    assert_eq!(r2.status, RealityRunStatus::Compared);
+    assert!(r2.winning_candidate_id.is_none());
+
+    // 3. Custom primary_metric ('throughput_rps') is never auto-minimized.
+    let run3 = core
+        .create_reality_run(
+            &project_id,
+            sample_run_request(RealityEvaluationCriteria {
+                primary_metric: Some("throughput_rps".into()),
+                ..Default::default()
+            }),
+            "person",
+        )
+        .unwrap();
+    let a3 = cand_id(&run3, "Candidate A");
+    let b3 = cand_id(&run3, "Candidate B");
+    let mut ea3 = passing_eval(&a3, Some(30), Some(100));
+    ea3.metrics.insert("throughput_rps".into(), 500.0);
+    let mut eb3 = passing_eval(&b3, Some(60), Some(140));
+    eb3.metrics.insert("throughput_rps".into(), 1200.0);
+    core.record_candidate_evaluation(&project_id, &run3.id, ea3, "person")
+        .unwrap();
+    let r3 = core
+        .record_candidate_evaluation(&project_id, &run3.id, eb3, "person")
+        .unwrap();
+    assert_eq!(r3.status, RealityRunStatus::Compared);
+    assert!(r3.winning_candidate_id.is_none());
+    assert!(r3.trade_off_summary.contains("throughput_rps"));
+    assert!(r3.trade_off_summary.contains("human selection required"));
+}
+
+#[test]
+fn invalid_branch_names_and_worktree_path_isolation_are_enforced() {
+    let (_dir, core, project_id) = core_with_project(true);
+    for bad_branch in [
+        "-dash",
+        "refs/heads/main",
+        "refs/heads/master",
+        "origin/main",
+        "origin/master",
+        "feat~1",
+        "feat^2",
+        "a:b",
+        "a?b",
+        "a*b",
+        "a[0]",
+        "a\\b",
+        "a@{0}",
+        "feat.lock",
+        "a//b",
+    ] {
+        let mut req = sample_run_request(RealityEvaluationCriteria::default());
+        req.candidates[0].worktree_branch = bad_branch.into();
+        let err = core
+            .create_reality_run(&project_id, req, "person")
+            .unwrap_err();
+        assert!(
+            matches!(err, CoreError::Invalid(_)),
+            "expected invalid for {bad_branch}"
+        );
+    }
+
+    let mut traversal = sample_run_request(RealityEvaluationCriteria::default());
+    traversal.candidates[0].worktree_path = Some("/tmp/wt/../escape".into());
+    assert!(matches!(
+        core.create_reality_run(&project_id, traversal, "person")
+            .unwrap_err(),
+        CoreError::Invalid(_)
+    ));
+
+    let mut dup_path = sample_run_request(RealityEvaluationCriteria::default());
+    dup_path.candidates[0].worktree_path = Some("/tmp/wt/shared".into());
+    dup_path.candidates[1].worktree_path = Some("/tmp/wt/shared".into());
+    assert!(matches!(
+        core.create_reality_run(&project_id, dup_path, "person")
+            .unwrap_err(),
+        CoreError::Invalid(_)
+    ));
 }

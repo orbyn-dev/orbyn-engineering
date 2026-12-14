@@ -74,18 +74,43 @@ fn validate_safe_text(text: &str, max_chars: usize, field: &str) -> Result<Strin
 
 fn validate_branch(branch: &str) -> Result<String> {
     let clean = validate_safe_text(branch, MAX_BRANCH_CHARS, "worktreeBranch")?;
-    if clean.contains("..")
+    let has_forbidden = clean.starts_with('-')
         || clean.starts_with('/')
         || clean.ends_with('/')
-        || clean.chars().any(char::is_whitespace)
-    {
+        || clean.ends_with(".lock")
+        || clean.contains("..")
+        || clean.contains("//")
+        || clean.contains("@{")
+        || clean
+            .chars()
+            .any(|c| c.is_whitespace() || matches!(c, '~' | '^' | ':' | '?' | '*' | '[' | '\\'));
+    if has_forbidden {
         return Err(CoreError::Invalid(
             "worktreeBranch must be a valid isolated git branch name.".into(),
         ));
     }
-    if matches!(clean.as_str(), "main" | "master" | "HEAD") {
+    if matches!(
+        clean.as_str(),
+        "main"
+            | "master"
+            | "HEAD"
+            | "refs/heads/main"
+            | "refs/heads/master"
+            | "origin/main"
+            | "origin/master"
+    ) {
         return Err(CoreError::Invalid(
             "worktreeBranch must be an isolated candidate branch, not main/master/HEAD.".into(),
+        ));
+    }
+    Ok(clean)
+}
+
+fn validate_worktree_path(path: &str) -> Result<String> {
+    let clean = validate_safe_text(path, MAX_PATH_CHARS, "candidate.worktreePath")?;
+    if clean.split(['/', '\\']).any(|seg| seg == "..") {
+        return Err(CoreError::Invalid(
+            "candidate.worktreePath cannot contain '..' traversal segments.".into(),
         ));
     }
     Ok(clean)
@@ -186,17 +211,22 @@ impl Core {
 
         let mut seen_labels = HashSet::new();
         let mut seen_branches = HashSet::new();
+        let mut seen_paths = HashSet::new();
         let mut owned_candidates = Vec::with_capacity(req.candidates.len());
 
         for spec in req.candidates {
             let label = validate_safe_text(&spec.label, MAX_LABEL_CHARS, "candidate.label")?;
             let branch = validate_branch(&spec.worktree_branch)?;
             let path = match spec.worktree_path {
-                Some(p) => Some(validate_safe_text(
-                    &p,
-                    MAX_PATH_CHARS,
-                    "candidate.worktreePath",
-                )?),
+                Some(p) => {
+                    let clean_path = validate_worktree_path(&p)?;
+                    if !seen_paths.insert(clean_path.clone()) {
+                        return Err(CoreError::Invalid(format!(
+                            "duplicate candidate worktreePath '{clean_path}'; candidates must stay isolated."
+                        )));
+                    }
+                    Some(clean_path)
+                }
                 None => None,
             };
             if !seen_labels.insert(label.clone()) {
@@ -261,8 +291,7 @@ impl Core {
         let clean_actor = validate_safe_text(actor, MAX_LABEL_CHARS, "actor")?;
         let now_ts = now();
 
-        let updated = self
-            .store
+        self.store
             .record_candidate_evaluation(RecordCandidateEvaluationParams {
                 project_id,
                 run_id,
@@ -282,12 +311,7 @@ impl Core {
                 metrics: &metrics,
                 actor: &clean_actor,
                 now_ts: &now_ts,
-            })?;
-
-        if updated.candidates.iter().all(|c| c.status.is_terminal()) {
-            return self.finalize_reality_comparison(project_id, run_id, &clean_actor);
-        }
-        Ok(updated)
+            })
     }
 
     pub fn finalize_reality_comparison(
@@ -298,16 +322,11 @@ impl Core {
     ) -> Result<CrewRealityRun> {
         self.reality_access(project_id)?;
         let clean_actor = validate_safe_text(actor, MAX_LABEL_CHARS, "actor")?;
-        let run = self.store.get_reality_run(project_id, run_id)?;
-        let outcome = evaluate::compare_candidates(&run);
         let now_ts = now();
         self.store
             .finalize_reality_comparison(FinalizeRealityComparisonParams {
                 project_id,
                 run_id,
-                status: outcome.status,
-                winning_candidate_id: outcome.winning_candidate_id.as_deref(),
-                trade_off_summary: &outcome.trade_off_summary,
                 actor: &clean_actor,
                 now_ts: &now_ts,
             })

@@ -14,6 +14,17 @@ use super::{AuditRecord, Store, ensure_live, insert_audit, project_row};
 use crate::error::{CoreError, Result};
 
 const MAX_RUNS_PER_PROJECT: usize = 200;
+const MAX_CANDIDATES_PER_RUN: usize = 32;
+
+fn is_terminal_run(status: RealityRunStatus) -> bool {
+    matches!(
+        status,
+        RealityRunStatus::Compared
+            | RealityRunStatus::NoWinner
+            | RealityRunStatus::Inconclusive
+            | RealityRunStatus::Cancelled
+    )
+}
 
 /// Spec for inserting a candidate row alongside a new reality run.
 pub struct NewRealityCandidate<'a> {
@@ -65,9 +76,6 @@ pub struct RecordCandidateEvaluationParams<'a> {
 pub struct FinalizeRealityComparisonParams<'a> {
     pub project_id: &'a str,
     pub run_id: &'a str,
-    pub status: RealityRunStatus,
-    pub winning_candidate_id: Option<&'a str>,
-    pub trade_off_summary: &'a str,
     pub actor: &'a str,
     pub now_ts: &'a str,
 }
@@ -182,17 +190,25 @@ fn candidate_from_row(row: &rusqlite::Row<'_>) -> Result<CrewRealityCandidate> {
     })
 }
 
-fn load_candidates(conn: &Connection, run_id: &str) -> Result<Vec<CrewRealityCandidate>> {
+fn load_candidates(
+    conn: &Connection,
+    project_id: &str,
+    run_id: &str,
+) -> Result<Vec<CrewRealityCandidate>> {
     let mut stmt = conn.prepare(
         "SELECT id, run_id, project_id, label, worktree_branch, worktree_path, status,
                 functional_passed, existing_tests_passed, latency_p95_ms, memory_peak_mb,
                 migration_compatible, offline_compatible, accessibility_passed, security_passed,
                 evidence_uri, metrics_json, created_at, updated_at
          FROM crew_reality_candidates
-         WHERE run_id = ?1
-         ORDER BY id ASC",
+         WHERE run_id = ?1 AND project_id = ?2
+         ORDER BY id ASC
+         LIMIT ?3",
     )?;
-    let rows = stmt.query_map([run_id], |r| Ok(candidate_from_row(r)))?;
+    let rows = stmt.query_map(
+        params![run_id, project_id, MAX_CANDIDATES_PER_RUN as i64],
+        |r| Ok(candidate_from_row(r)),
+    )?;
     let mut out = Vec::new();
     for item in rows {
         out.push(item??);
@@ -251,7 +267,6 @@ fn run_from_row(
 }
 
 fn load_run(conn: &Connection, project_id: &str, run_id: &str) -> Result<CrewRealityRun> {
-    let candidates = load_candidates(conn, run_id)?;
     let maybe = conn
         .query_row(
             "SELECT id, project_id, title, requirement, base_revision, fixture_digest,
@@ -260,13 +275,51 @@ fn load_run(conn: &Connection, project_id: &str, run_id: &str) -> Result<CrewRea
              FROM crew_reality_runs
              WHERE id = ?1 AND project_id = ?2",
             params![run_id, project_id],
-            |r| Ok(run_from_row(r, candidates)),
+            |r| Ok(run_from_row(r, Vec::new())),
         )
         .optional()?;
-    match maybe {
-        Some(res) => res,
-        None => Err(CoreError::NotFound("reality_run".into())),
-    }
+    let mut run = match maybe {
+        Some(res) => res?,
+        None => return Err(CoreError::NotFound("reality_run".into())),
+    };
+    run.candidates = load_candidates(conn, project_id, run_id)?;
+    Ok(run)
+}
+
+fn persist_comparison(
+    tx: &Transaction<'_>,
+    project_id: &str,
+    run_id: &str,
+    actor: &str,
+    now_ts: &str,
+    run: &CrewRealityRun,
+) -> Result<CrewRealityRun> {
+    let outcome = crate::crew::reality::evaluate::compare_candidates(run);
+    audit(
+        tx,
+        project_id,
+        "run_compared",
+        actor,
+        json!({
+            "run_id": run_id,
+            "status": outcome.status.as_str(),
+            "winning_candidate_id": outcome.winning_candidate_id,
+        }),
+    )?;
+    tx.execute(
+        "UPDATE crew_reality_runs
+         SET status = ?1, winning_candidate_id = ?2, trade_off_summary = ?3, updated_at = ?4
+         WHERE id = ?5 AND project_id = ?6",
+        params![
+            outcome.status.as_str(),
+            outcome.winning_candidate_id.as_deref(),
+            outcome.trade_off_summary,
+            now_ts,
+            run_id,
+            project_id,
+        ],
+    )?;
+    load_run(tx, project_id, run_id)
 }
 
 impl Store {
@@ -381,10 +434,11 @@ impl Store {
             check_trusted(tx, p.project_id)?;
 
             let run = load_run(tx, p.project_id, p.run_id)?;
-            if run.status == RealityRunStatus::Cancelled {
-                return Err(CoreError::Invalid(
-                    "cannot evaluate a cancelled reality run".into(),
-                ));
+            if is_terminal_run(run.status) {
+                return Err(CoreError::Invalid(format!(
+                    "cannot evaluate a finalized or cancelled reality run (status={})",
+                    run.status.as_str()
+                )));
             }
             if run.base_revision != p.base_revision || run.fixture_digest != p.fixture_digest {
                 return Err(CoreError::Invalid(
@@ -460,7 +514,18 @@ impl Store {
                 params![next_run_status, p.now_ts, p.run_id, p.project_id],
             )?;
 
-            load_run(tx, p.project_id, p.run_id)
+            let updated = load_run(tx, p.project_id, p.run_id)?;
+            if updated.candidates.iter().all(|c| c.status.is_terminal()) {
+                return persist_comparison(
+                    tx,
+                    p.project_id,
+                    p.run_id,
+                    p.actor,
+                    p.now_ts,
+                    &updated,
+                );
+            }
+            Ok(updated)
         })
     }
 
@@ -472,42 +537,14 @@ impl Store {
             check_trusted(tx, p.project_id)?;
 
             let run = load_run(tx, p.project_id, p.run_id)?;
-            if run.status == RealityRunStatus::Cancelled {
-                return Err(CoreError::Invalid(
-                    "cannot finalize a cancelled reality run".into(),
-                ));
+            if is_terminal_run(run.status) {
+                return Err(CoreError::Invalid(format!(
+                    "cannot finalize a finalized or cancelled reality run (status={})",
+                    run.status.as_str()
+                )));
             }
 
-            audit(
-                tx,
-                p.project_id,
-                "run_compared",
-                p.actor,
-                json!({
-                    "run_id": p.run_id,
-                    "status": p.status.as_str(),
-                    "winning_candidate_id": p.winning_candidate_id,
-                }),
-            )?;
-
-            tx.execute(
-                "UPDATE crew_reality_runs
-                 SET status = ?1,
-                     winning_candidate_id = ?2,
-                     trade_off_summary = ?3,
-                     updated_at = ?4
-                 WHERE id = ?5 AND project_id = ?6",
-                params![
-                    p.status.as_str(),
-                    p.winning_candidate_id,
-                    p.trade_off_summary,
-                    p.now_ts,
-                    p.run_id,
-                    p.project_id,
-                ],
-            )?;
-
-            load_run(tx, p.project_id, p.run_id)
+            persist_comparison(tx, p.project_id, p.run_id, p.actor, p.now_ts, &run)
         })
     }
 

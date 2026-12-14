@@ -78,36 +78,63 @@ fn format_metrics(c: &CrewRealityCandidate) -> String {
     }
 }
 
-fn metric_value(c: &CrewRealityCandidate, metric: &str) -> Option<f64> {
+fn known_lower_is_better_metric(c: &CrewRealityCandidate, metric: &str) -> Option<Option<f64>> {
     match metric {
-        "latency_p95_ms" => c.latency_p95_ms.map(f64::from),
-        "memory_peak_mb" => c.memory_peak_mb.map(f64::from),
-        other => c.metrics.get(other).copied().filter(|v| v.is_finite()),
+        "latency_p95_ms" => Some(c.latency_p95_ms.map(f64::from)),
+        "memory_peak_mb" => Some(c.memory_peak_mb.map(f64::from)),
+        _ => None,
     }
 }
 
+fn custom_metrics_differ(a: &CrewRealityCandidate, b: &CrewRealityCandidate) -> bool {
+    if a.metrics.len() != b.metrics.len() {
+        return true;
+    }
+    for (k, va) in &a.metrics {
+        match b.metrics.get(k) {
+            Some(vb) if (va - vb).abs() <= f64::EPSILON => {}
+            _ => return true,
+        }
+    }
+    false
+}
+
 fn strictly_dominates(a: &CrewRealityCandidate, b: &CrewRealityCandidate) -> bool {
+    if custom_metrics_differ(a, b) {
+        return false;
+    }
+
     let mut comparable = 0usize;
     let mut strictly_better = false;
 
-    if let (Some(la), Some(lb)) = (a.latency_p95_ms, b.latency_p95_ms) {
-        comparable += 1;
-        if la > lb {
-            return false;
+    match (a.latency_p95_ms, b.latency_p95_ms) {
+        (Some(la), Some(lb)) => {
+            comparable += 1;
+            if la > lb {
+                return false;
+            }
+            if la < lb {
+                strictly_better = true;
+            }
         }
-        if la < lb {
-            strictly_better = true;
-        }
+        (None, None) => {}
+        (Some(_), None) | (None, Some(_)) => return false,
     }
-    if let (Some(ma), Some(mb)) = (a.memory_peak_mb, b.memory_peak_mb) {
-        comparable += 1;
-        if ma > mb {
-            return false;
+
+    match (a.memory_peak_mb, b.memory_peak_mb) {
+        (Some(ma), Some(mb)) => {
+            comparable += 1;
+            if ma > mb {
+                return false;
+            }
+            if ma < mb {
+                strictly_better = true;
+            }
         }
-        if ma < mb {
-            strictly_better = true;
-        }
+        (None, None) => {}
+        (Some(_), None) | (None, Some(_)) => return false,
     }
+
     comparable > 0 && strictly_better
 }
 
@@ -237,9 +264,23 @@ pub fn compare_candidates(run: &CrewRealityRun) -> ComparisonOutcome {
     };
 
     if let Some(ref primary) = run.criteria.primary_metric {
+        let is_known = matches!(primary.as_str(), "latency_p95_ms" | "memory_peak_mb");
+        if !is_known {
+            return ComparisonOutcome {
+                status: RealityRunStatus::Compared,
+                winning_candidate_id: None,
+                trade_off_summary: format!(
+                    "Compared ({header}): custom primary metric '{primary}' has no built-in optimization direction; no automatic winner selected — human selection required. {deltas}.{disq_note}"
+                ),
+            };
+        }
         let scored: Option<Vec<(&CrewRealityCandidate, f64)>> = passing
             .iter()
-            .map(|c| metric_value(c, primary).map(|v| (*c, v)))
+            .map(|c| {
+                known_lower_is_better_metric(c, primary)
+                    .flatten()
+                    .map(|v| (*c, v))
+            })
             .collect();
         if let Some(mut pairs) = scored {
             pairs.sort_by(|a, b| a.1.total_cmp(&b.1));
