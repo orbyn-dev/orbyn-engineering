@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
-import { PassThrough } from "node:stream";
-import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { claudeFamily } from "../src/families/claude.mjs";
-import { runHost } from "../src/host.mjs";
 import { replaySdk } from "./replay.mjs";
+import { bootHost, handshake } from "./support/harness.mjs";
 
 const fixture = (n) => fileURLToPath(new URL(`./fixtures/claude/${n}.ndjson`, import.meta.url));
 
@@ -44,38 +42,15 @@ function boot(file, { history = [], subagentHistory = [], withSessionMessages = 
         }
       : {}),
   };
-  const input = new PassThrough();
-  const output = new PassThrough();
-  const frames = [];
-  const waiters = [];
-  createInterface({ input: output }).on("line", (line) => {
-    frames.push(JSON.parse(line));
-    for (const w of [...waiters]) w();
-  });
-  runHost({ family: claudeFamily({ loadSdk: async () => sdk }), input, output });
-  const next = (pred) =>
-    new Promise((resolve) => {
-      const check = () => {
-        const i = frames.findIndex(pred);
-        if (i < 0) return false;
-        resolve(frames.splice(i, 1)[0]);
-        const w = waiters.indexOf(check);
-        if (w >= 0) waiters.splice(w, 1);
-        return true;
-      };
-      if (!check()) waiters.push(check);
-    });
-  const send = (f) => input.write(`${JSON.stringify(f)}\n`);
-  return { replay, calls, next, send, input, file: fixture(file) };
+  const h = bootHost(claudeFamily({ loadSdk: async () => sdk }));
+  return { replay, calls, ...h, file: fixture(file) };
 }
 
 async function open(h, extra = {}, request = {}) {
   const { readFileSync } = await import("node:fs");
   const o = readFileSync(h.file, "utf8").split("\n").map((l) => l && JSON.parse(l)).find((l) => l?.frame?.type === "query.open").frame.options;
   const sdk = { model: o.model, permissionMode: o.permissionMode, ...(o.allowDangerouslySkipPermissions ? { allowDangerouslySkipPermissions: true } : {}) };
-  await h.next((f) => f.type === "hello");
-  h.send({ id: 1, type: "init", protocol: 1 });
-  await h.next((f) => f.id === 1);
+  await handshake(h);
   h.send({ id: 2, type: "open", operation: "create", sessionId: "s", cwd: "/tmp/x", options: { sdk, ...extra }, ...request });
   assert.equal((await h.next((f) => f.id === 2)).ok, true);
 }
@@ -162,10 +137,6 @@ async function promptOf(name) {
 
 test("an authentication failure result ends the run with kind auth", async () => {
   const { AsyncQueue } = await import("../src/asyncQueue.mjs");
-  const input = new PassThrough();
-  const output = new PassThrough();
-  const frames = [];
-  createInterface({ input: output }).on("line", (l) => frames.push(JSON.parse(l)));
   const query = ({ prompt }) => {
     const out = new AsyncQueue();
     (async () => {
@@ -175,25 +146,17 @@ test("an authentication failure result ends the run with kind auth", async () =>
     })();
     return out[Symbol.asyncIterator] ? { [Symbol.asyncIterator]: () => out[Symbol.asyncIterator](), close() {}, interrupt: async () => {} } : null;
   };
-  runHost({ family: claudeFamily({ loadSdk: async () => ({ query }) }), input, output });
-  const send = (f) => input.write(`${JSON.stringify(f)}\n`);
-  send({ id: 1, type: "init", protocol: 1 });
-  send({ id: 2, type: "open", operation: "create", sessionId: "s", cwd: "/tmp", options: { sdk: {} } });
-  send({ id: 3, type: "send", sessionId: "s", message: "hi" });
-  await new Promise((resolve) => {
-    const t = setInterval(() => frames.some((f) => f.type === "runDone") && (clearInterval(t), resolve()), 5);
-  });
-  const done = frames.find((f) => f.type === "runDone");
+  const h = bootHost(claudeFamily({ loadSdk: async () => ({ query }) }));
+  h.send({ id: 1, type: "init", protocol: 1 });
+  h.send({ id: 2, type: "open", operation: "create", sessionId: "s", cwd: "/tmp", options: { sdk: {} } });
+  h.send({ id: 3, type: "send", sessionId: "s", message: "hi" });
+  const done = await h.next((f) => f.type === "runDone");
   assert.equal(done.ok, false);
   assert.equal(done.error.cause.kind, "auth");
 });
 
 test("models, usage, stopTask and background call the SDK query", async () => {
   const { AsyncQueue } = await import("../src/asyncQueue.mjs");
-  const input = new PassThrough();
-  const output = new PassThrough();
-  const frames = [];
-  createInterface({ input: output }).on("line", (l) => frames.push(JSON.parse(l)));
   const calls = [];
   const query = ({ prompt }) => {
     const out = new AsyncQueue();
@@ -207,25 +170,22 @@ test("models, usage, stopTask and background call the SDK query", async () => {
       backgroundTasks: async (id) => (calls.push(`bg:${id}`), true),
     };
   };
-  runHost({ family: claudeFamily({ loadSdk: async () => ({ query }) }), input, output });
-  const send = (f) => input.write(`${JSON.stringify(f)}\n`);
-  const reply = (id) => new Promise((resolve) => {
-    const t = setInterval(() => { const f = frames.find((x) => x.id === id); if (f) { clearInterval(t); resolve(f); } }, 5);
-  });
-  send({ id: 1, type: "init", protocol: 1 });
-  send({ id: 2, type: "models", claudePath: "/bin/claude" });
+  const h = bootHost(claudeFamily({ loadSdk: async () => ({ query }) }));
+  const reply = (id) => h.until((x) => x.id === id);
+  h.send({ id: 1, type: "init", protocol: 1 });
+  h.send({ id: 2, type: "models", claudePath: "/bin/claude" });
   assert.equal((await reply(2)).result[0].value, "m1");
-  send({ id: 3, type: "open", operation: "create", sessionId: "s", cwd: "/tmp", options: { sdk: {} } });
+  h.send({ id: 3, type: "open", operation: "create", sessionId: "s", cwd: "/tmp", options: { sdk: {} } });
   await reply(3);
-  send({ id: 4, type: "usage", sessionId: "s" });
+  h.send({ id: 4, type: "usage", sessionId: "s" });
   assert.equal((await reply(4)).ok, false, "no live query before the first send");
-  send({ id: 5, type: "send", sessionId: "s", message: "hi" });
+  h.send({ id: 5, type: "send", sessionId: "s", message: "hi" });
   await reply(5);
-  send({ id: 6, type: "usage", sessionId: "s" });
+  h.send({ id: 6, type: "usage", sessionId: "s" });
   assert.deepEqual((await reply(6)).result, { total_tokens: 5, opts: { detail: "summary" } });
-  send({ id: 7, type: "stopTask", sessionId: "s", taskId: "t1" });
+  h.send({ id: 7, type: "stopTask", sessionId: "s", taskId: "t1" });
   assert.equal((await reply(7)).result.stopped, true);
-  send({ id: 8, type: "background", sendId: 5, toolCallId: "tu1" });
+  h.send({ id: 8, type: "background", sendId: 5, toolCallId: "tu1" });
   assert.equal((await reply(8)).result.backgrounded, true);
   assert.deepEqual(calls.filter((c) => c !== "close"), ["stop:t1", "bg:tu1"]);
   assert.ok(calls.includes("close"), "the models probe is closed");
@@ -233,10 +193,6 @@ test("models, usage, stopTask and background call the SDK query", async () => {
 
 test("AskUserQuestion is a question frame; answers come back in updatedInput", async () => {
   const { AsyncQueue } = await import("../src/asyncQueue.mjs");
-  const input = new PassThrough();
-  const output = new PassThrough();
-  const frames = [];
-  createInterface({ input: output }).on("line", (l) => frames.push(JSON.parse(l)));
   let toolResult;
   const query = ({ prompt, options }) => {
     const out = new AsyncQueue();
@@ -248,19 +204,15 @@ test("AskUserQuestion is a question frame; answers come back in updatedInput", a
     })();
     return { [Symbol.asyncIterator]: () => out[Symbol.asyncIterator](), close() {}, interrupt: async () => {} };
   };
-  runHost({ family: claudeFamily({ loadSdk: async () => ({ query }) }), input, output });
-  const send = (f) => input.write(`${JSON.stringify(f)}\n`);
-  const wait = (pred) => new Promise((resolve) => {
-    const t = setInterval(() => { const f = frames.find(pred); if (f) { clearInterval(t); resolve(f); } }, 5);
-  });
-  send({ id: 1, type: "init", protocol: 1 });
-  send({ id: 2, type: "open", operation: "create", sessionId: "s", cwd: "/tmp", options: { sdk: {} } });
-  send({ id: 3, type: "send", sessionId: "s", message: "hi" });
-  const q = await wait((f) => f.type === "question");
+  const h = bootHost(claudeFamily({ loadSdk: async () => ({ query }) }));
+  h.send({ id: 1, type: "init", protocol: 1 });
+  h.send({ id: 2, type: "open", operation: "create", sessionId: "s", cwd: "/tmp", options: { sdk: {} } });
+  h.send({ id: 3, type: "send", sessionId: "s", message: "hi" });
+  const q = await h.until((f) => f.type === "question");
   assert.equal(q.tool, "AskUserQuestion");
-  assert.equal(frames.some((f) => f.type === "permission"), false);
-  send({ id: 4, type: "respond", requestId: q.requestId, decision: { answers: { "Which?": "A" } } });
-  await wait((f) => f.type === "runDone");
+  assert.equal(h.all.some((f) => f.type === "permission"), false);
+  h.send({ id: 4, type: "respond", requestId: q.requestId, decision: { answers: { "Which?": "A" } } });
+  await h.until((f) => f.type === "runDone");
   assert.equal(toolResult.behavior, "allow");
   assert.deepEqual(toolResult.updatedInput.answers, { "Which?": "A" });
   assert.equal("updatedPermissions" in toolResult, false);

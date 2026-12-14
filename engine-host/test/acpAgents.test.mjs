@@ -1,8 +1,5 @@
 import assert from "node:assert/strict";
-import { PassThrough } from "node:stream";
-import { createInterface } from "node:readline";
 import { test } from "node:test";
-import { runHost } from "../src/host.mjs";
 import {
   acpAgentArgs,
   acpFamily,
@@ -18,6 +15,7 @@ import {
   KIRO_CONFIG_IDS,
   normalizeKiroToolCall,
 } from "../src/families/acpAgents.mjs";
+import { bootHost, handshake, settle } from "./support/harness.mjs";
 
 // Per-agent units. The elicitation shapes and the model/config cases come from T3 Code's
 // provider-acp-registry droidAcp/ompAcp and provider-acp runtimeModel tests (MIT, Copyright (c)
@@ -26,7 +24,6 @@ import {
 // here is a recorded transcript; test/fixtures/kiro/ holds those.
 
 const WORKSPACE = "/work";
-const settle = (ms = 40) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // ---------------------------------------------------------------------------------------------
 // Droid and OMP elicit forms.
@@ -471,39 +468,7 @@ function kiroAgent({ extensions = [KIRO_COMPACT_METHOD], options } = {}) {
   return api;
 }
 
-function boot({ spawn, ...familyOptions } = {}) {
-  const input = new PassThrough();
-  const output = new PassThrough();
-  const frames = [];
-  const all = [];
-  const waiters = [];
-  createInterface({ input: output }).on("line", (line) => {
-    const frame = JSON.parse(line);
-    all.push(frame);
-    frames.push(frame);
-    for (const waiter of [...waiters]) waiter();
-  });
-  runHost({ family: acpFamily({ spawn, ...familyOptions }), input, output });
-  const next = (predicate) =>
-    new Promise((resolve) => {
-      const check = () => {
-        const index = frames.findIndex(predicate);
-        if (index < 0) return false;
-        resolve(frames.splice(index, 1)[0]);
-        const at = waiters.indexOf(check);
-        if (at >= 0) waiters.splice(at, 1);
-        return true;
-      };
-      if (!check()) waiters.push(check);
-    });
-  return { next, send: (frame) => input.write(`${JSON.stringify(frame)}\n`), all };
-}
-
-async function handshake(h) {
-  await h.next((frame) => frame.type === "hello");
-  h.send({ id: 1, type: "init", protocol: 1 });
-  await h.next((frame) => frame.id === 1);
-}
+const boot = ({ spawn, ...familyOptions } = {}) => bootHost(acpFamily({ spawn, ...familyOptions }));
 
 async function openKiro(h, agent = kiroAgent(), extra = {}, id = 2) {
   h.send({

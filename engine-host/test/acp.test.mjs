@@ -1,70 +1,16 @@
 import assert from "node:assert/strict";
-import { PassThrough } from "node:stream";
-import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { runHost } from "../src/host.mjs";
 import { acpFamily, acpLaunch, acpModelCatalog, ACP_PROTOCOL_VERSION, acpStderrExcerpt, deleteEnvKey, parseCompactCommand } from "../src/families/acp.mjs";
 import { replayAcp } from "./replayAcp.mjs";
+import { bootHost, handshake, settle } from "./support/harness.mjs";
 
 const fixture = (name) => fileURLToPath(new URL(`./fixtures/acp/${name}.ndjson`, import.meta.url));
 const WORKSPACE = "/work";
 const AGENT = { command: "fake-agent", args: [], env: {}, id: "default" };
-const settle = (ms = 40) => new Promise((resolve) => setTimeout(resolve, ms));
 const runs = (h, sendId) => h.all.filter((frame) => frame.type === "runDone" && frame.sendId === sendId);
 
-function boot({ spawn, ...familyOptions } = {}) {
-  const input = new PassThrough();
-  const output = new PassThrough();
-  const frames = [];
-  const all = [];
-  const waiters = [];
-  createInterface({ input: output }).on("line", (line) => {
-    const frame = JSON.parse(line);
-    all.push(frame);
-    frames.push(frame);
-    for (const waiter of [...waiters]) waiter();
-  });
-  runHost({ family: acpFamily({ spawn, ...familyOptions }), input, output });
-  // A frame can depend on a timer the host unrefs (a request deadline, the compact command wait): a sidecar
-  // must be able to exit when it is idle, so those timers never hold the loop open. A test that awaits such
-  // a frame would let the loop drain and Node would cancel the test ("Promise resolution is still pending but
-  // the event loop has already resolved") instead of reporting a verdict. Hold the loop open while waiting.
-  const next = (predicate, timeoutMs = 60_000) =>
-    new Promise((resolve, reject) => {
-      let deadline = null;
-      function stop() {
-        if (deadline !== null) {
-          clearTimeout(deadline);
-          deadline = null;
-        }
-        const indexOfCheck = waiters.indexOf(check);
-        if (indexOfCheck >= 0) waiters.splice(indexOfCheck, 1);
-      }
-      function check() {
-        const index = frames.findIndex(predicate);
-        if (index < 0) return false;
-        stop();
-        resolve(frames.splice(index, 1)[0]);
-        return true;
-      }
-      if (!check()) {
-        deadline = setTimeout(() => {
-          stop();
-          reject(new Error(`timed out after ${timeoutMs}ms waiting for expected frame`));
-        }, timeoutMs);
-        waiters.push(check);
-      }
-    });
-  const send = (frame) => input.write(`${JSON.stringify(frame)}\n`);
-  return { next, send, all, input };
-}
-
-async function handshake(h) {
-  await h.next((frame) => frame.type === "hello");
-  h.send({ id: 1, type: "init", protocol: 1 });
-  await h.next((frame) => frame.id === 1);
-}
+const boot = ({ spawn, ...familyOptions } = {}) => bootHost(acpFamily({ spawn, ...familyOptions }));
 
 async function open(h, extra = {}, id = 2, sessionId = "s") {
   h.send({
