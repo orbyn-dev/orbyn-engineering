@@ -228,7 +228,7 @@ sections below). Publishing a linked repository supports Azure DevOps and Forgej
 ## As built: web UI
 
 The web client for the project repository routes (`web/src/features/repos/`) uses the generated types (`RepoRow`, `ReposView`,
-`RepoClone`, `RepoScan`, `ScannedFolder`) and was checked against `crates/orbynd/src/routes/repos.rs`. Real against the first guess:
+`RepoClone`, `RepoScan`, `ScannedFolder`) and was checked against `crates/orbynd/src/routes/scm/repos.rs`. Real against the first guess:
 
 - **Scan source** is `"child" | "code_workspace"` on the wire (snake_case, as every generated enum). The guess and this document's first
   draft said `code-workspace`; the page dropped such entries as unknown, so a workspace import listed nothing. Fixed in the client and above.

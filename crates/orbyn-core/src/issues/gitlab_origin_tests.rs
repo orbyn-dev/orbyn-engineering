@@ -20,6 +20,12 @@ fn a_loopback_origin_replaces_the_host_and_the_connection_still_needs_an_https_h
     // the one used and an `http` host is refused before any request.
     let plain = GitLab::with_origin("https://gitlab.example.com", token(), None).unwrap();
     assert_eq!(plain.host, "https://gitlab.example.com");
-    assert!(GitLab::with_origin("http://127.0.0.1:4010", token(), None).is_err());
-    assert!(GitLab::with_origin("http://gitlab.example.com", token(), None).is_err());
+    assert!(matches!(
+        GitLab::with_origin("http://127.0.0.1:4010", token(), None),
+        Err(CoreError::Invalid(ref msg)) if msg.contains("https://")
+    ));
+    assert!(matches!(
+        GitLab::with_origin("http://gitlab.example.com", token(), None),
+        Err(CoreError::Invalid(ref msg)) if msg.contains("https://")
+    ));
 }
