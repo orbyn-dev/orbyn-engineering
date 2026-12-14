@@ -8,7 +8,7 @@ use super::{AuditRecord, Store, insert_audit};
 use crate::error::{CoreError, Result};
 use crate::source_control::forge::crew::is_commit;
 
-pub(super) const SCHEMA: &str = r#"
+pub(in crate::store) const SCHEMA: &str = r#"
 CREATE TABLE crew_forge_merges (
     task_id TEXT PRIMARY KEY REFERENCES crew_tasks(id) ON DELETE CASCADE,
     revision INTEGER NOT NULL CHECK(revision >= 0),

@@ -59,7 +59,7 @@
     "crates/orbyn-core/src/project/projects/tests.rs": 1,
     "crates/orbyn-core/src/repos/tests.rs": 1,
     "crates/orbyn-core/src/source_control/git_tests.rs": 2,
-    "crates/orbyn-core/src/store/crew_lessons_tests.rs": 3,
+    "crates/orbyn-core/src/store/crew/lessons/crew_lessons_tests.rs": 3,
     "crates/orbyn-core/src/tools/mcp/tools/tests/device_support.rs": 1,
     "crates/orbyn-core/src/util/swr/tests.rs": 1,
     "crates/orbynd/src/routes/account/account_canary_tests.rs": 1,

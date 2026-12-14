@@ -10,7 +10,7 @@ use crate::testing::TempDir;
 fn task_in(store: &Store) -> String {
     let brief = match CrewObject::parse(
         &serde_json::from_str::<Value>(include_str!(
-            "../../../../docs/crew/protocol/schemas/examples/brief.valid.basic.json"
+            "../../../../../../docs/crew/protocol/schemas/examples/brief.valid.basic.json"
         ))
         .unwrap(),
     )
@@ -21,7 +21,7 @@ fn task_in(store: &Store) -> String {
     };
     let key = match CrewObject::parse(
         &serde_json::from_str::<Value>(include_str!(
-            "../../../../docs/crew/protocol/schemas/examples/answer-key.valid.basic.json"
+            "../../../../../../docs/crew/protocol/schemas/examples/answer-key.valid.basic.json"
         ))
         .unwrap(),
     )
@@ -37,7 +37,7 @@ fn task_in(store: &Store) -> String {
 fn fact(rev: u64, base_rev: u64, value: &str) -> Fact {
     let CrewObject::Fact(mut fact) = CrewObject::parse(
         &serde_json::from_str::<Value>(include_str!(
-            "../../../../docs/crew/protocol/schemas/examples/fact.valid.observation.json"
+            "../../../../../../docs/crew/protocol/schemas/examples/fact.valid.observation.json"
         ))
         .unwrap(),
     )

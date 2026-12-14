@@ -13,7 +13,7 @@ use crate::testing::TempDir;
 macro_rules! example {
     ($name:literal) => {
         include_str!(concat!(
-            "../../../../docs/crew/protocol/schemas/examples/",
+            "../../../../../../docs/crew/protocol/schemas/examples/",
             $name,
             ".json"
         ))
