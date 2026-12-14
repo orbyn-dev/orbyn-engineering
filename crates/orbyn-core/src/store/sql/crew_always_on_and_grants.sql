@@ -66,3 +66,7 @@ CREATE TABLE crew_role_workspaces (
 
 CREATE INDEX crew_role_workspaces_by_project
     ON crew_role_workspaces(project_id, status, created_at DESC);
+
+CREATE UNIQUE INDEX crew_role_workspaces_active_port
+    ON crew_role_workspaces(ephemeral_port)
+    WHERE status != 'torn_down' AND ephemeral_port IS NOT NULL;

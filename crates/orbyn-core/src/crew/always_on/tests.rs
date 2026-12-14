@@ -71,11 +71,18 @@ fn duplicate_and_delayed_observations_dedup_link_decisions_and_resolve() {
 
     // Duplicate/delayed event updates last_seen_at on the SAME row, never creating a duplicate.
     let second = core
-        .record_observation(&project_id, req, Some("2026-12-14T01:15:00Z"))
+        .record_observation(&project_id, req.clone(), Some("2026-12-14T01:15:00Z"))
         .unwrap();
     assert_eq!(second.id, first.id);
     assert_eq!(second.first_seen_at, "2026-12-14T01:00:00Z");
     assert_eq!(second.last_seen_at, "2026-12-14T01:15:00Z");
+
+    // Out-of-order older event does NOT move last_seen_at backward.
+    let stale = core
+        .record_observation(&project_id, req.clone(), Some("2026-12-14T01:05:00Z"))
+        .unwrap();
+    assert_eq!(stale.id, first.id);
+    assert_eq!(stale.last_seen_at, "2026-12-14T01:15:00Z");
 
     let state = core.crew_always_on_state(&project_id).unwrap();
     assert_eq!(state.observations.len(), 1);
@@ -94,6 +101,16 @@ fn duplicate_and_delayed_observations_dedup_link_decisions_and_resolve() {
         resolved.resolved_at.as_deref(),
         Some("2026-12-14T01:30:00Z")
     );
+
+    // Dismissed observation is NOT reopened by later duplicate events.
+    let dismissed = core
+        .crew_dismiss_always_on_observation(&project_id, &first.id)
+        .unwrap();
+    assert_eq!(dismissed.status, AlwaysOnObservationStatus::Dismissed);
+    let after_dismiss = core
+        .record_observation(&project_id, req, Some("2026-12-14T02:00:00Z"))
+        .unwrap();
+    assert_eq!(after_dismiss.status, AlwaysOnObservationStatus::Dismissed);
 }
 
 #[test]

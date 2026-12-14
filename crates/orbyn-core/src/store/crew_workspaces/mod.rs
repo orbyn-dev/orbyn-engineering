@@ -228,12 +228,19 @@ impl Store {
              created_at \
              FROM crew_role_grants \
              WHERE project_id = ?1 AND role = ?2 AND app_id = ?3 AND revoked_at IS NULL \
-             ORDER BY expires_at DESC",
+             ORDER BY expires_at DESC \
+             LIMIT ?4",
         )?;
         let rows = stmt
-            .query_map(params![project_id, role.as_str(), app_id], |row| {
-                Ok(grant_from_row(row))
-            })?
+            .query_map(
+                params![
+                    project_id,
+                    role.as_str(),
+                    app_id,
+                    MAX_GRANTS_PER_PROJECT as i64
+                ],
+                |row| Ok(grant_from_row(row)),
+            )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut active = Vec::new();
         for item in rows {
@@ -288,6 +295,49 @@ impl Store {
                 grant.revoked_at = Some(revoked_at.to_owned());
             }
             Ok(grant)
+        })
+    }
+
+    pub fn revoke_role_grants_for_role(
+        &self,
+        project_id: &str,
+        role: WorkspaceRole,
+        revoked_at: &str,
+        reason: &str,
+    ) -> Result<usize> {
+        self.commit(|tx, _| {
+            check_trusted(tx, project_id)?;
+
+            let active_count: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM crew_role_grants \
+                 WHERE project_id = ?1 AND role = ?2 AND revoked_at IS NULL",
+                params![project_id, role.as_str()],
+                |row| row.get(0),
+            )?;
+
+            if active_count == 0 {
+                return Ok(0);
+            }
+
+            audit(
+                tx,
+                project_id,
+                "role_grants_revoked_for_role",
+                "system",
+                None,
+                json!({
+                    "role": role.as_str(),
+                    "count": active_count,
+                    "reason": reason,
+                }),
+            )?;
+
+            let updated = tx.execute(
+                "UPDATE crew_role_grants SET revoked_at = ?1 \
+                 WHERE project_id = ?2 AND role = ?3 AND revoked_at IS NULL",
+                params![revoked_at, project_id, role.as_str()],
+            )?;
+            Ok(updated)
         })
     }
 
@@ -443,6 +493,11 @@ impl Store {
                 .transpose()?
                 .ok_or_else(|| CoreError::NotFound("role workspace".into()))?;
 
+            if ws.status == RoleWorkspaceStatus::TornDown && status != RoleWorkspaceStatus::TornDown
+            {
+                return Err(CoreError::WorkspaceRefused("workspace_torn_down".into()));
+            }
+
             audit(
                 tx,
                 project_id,
@@ -459,10 +514,22 @@ impl Store {
             let next_torn_down = torn_down_at
                 .map(str::to_owned)
                 .or_else(|| ws.torn_down_at.clone());
-            tx.execute(
-                "UPDATE crew_role_workspaces SET status = ?1, torn_down_at = ?2 WHERE id = ?3",
-                params![status.as_str(), next_torn_down, ws.id],
-            )?;
+            let updated = if status == RoleWorkspaceStatus::TornDown {
+                tx.execute(
+                    "UPDATE crew_role_workspaces SET status = ?1, torn_down_at = ?2 \
+                     WHERE id = ?3",
+                    params![status.as_str(), next_torn_down, ws.id],
+                )?
+            } else {
+                tx.execute(
+                    "UPDATE crew_role_workspaces SET status = ?1, torn_down_at = ?2 \
+                     WHERE id = ?3 AND status != 'torn_down'",
+                    params![status.as_str(), next_torn_down, ws.id],
+                )?
+            };
+            if updated == 0 {
+                return Err(CoreError::WorkspaceRefused("workspace_torn_down".into()));
+            }
 
             ws.status = status;
             ws.torn_down_at = next_torn_down;
@@ -474,10 +541,13 @@ impl Store {
         let conn = self.reader();
         let mut stmt = conn.prepare(
             "SELECT ephemeral_port FROM crew_role_workspaces \
-             WHERE status != 'torn_down' AND ephemeral_port IS NOT NULL",
+             WHERE status != 'torn_down' AND ephemeral_port IS NOT NULL \
+             LIMIT ?1",
         )?;
         let rows = stmt
-            .query_map([], |row| row.get::<_, i64>(0))?
+            .query_map([MAX_WORKSPACES_PER_PROJECT as i64], |row| {
+                row.get::<_, i64>(0)
+            })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut ports = HashSet::with_capacity(rows.len());
         for p in rows {

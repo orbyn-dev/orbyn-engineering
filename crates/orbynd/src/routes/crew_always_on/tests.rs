@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
-use orbyn_contracts::{AlwaysOnObservationKind, RecordObservationRequest};
+use orbyn_contracts::{
+    AcquireRunnerLeaseRequest, AlwaysOnObservationKind, RecordObservationRequest,
+};
 use orbyn_core::crew::fixtures;
 use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
@@ -112,4 +114,27 @@ async fn always_on_http_trust_gate_person_gate_and_dismissal() {
     let (status, dismissed) = served.call("POST", &dismiss_path, true).await;
     assert_eq!(status, 200, "{dismissed}");
     assert_eq!(dismissed["status"], json!("dismissed"));
+
+    // Acquire a runner lease and verify GET never leaks leaseToken.
+    let _ = served
+        .core
+        .acquire_runner_lease(
+            &project.id,
+            AcquireRunnerLeaseRequest {
+                job_key: "ci-watch".into(),
+                owner_host: "laptop-mac".into(),
+                ttl_secs: 60,
+                stuck_timeout_secs: 180,
+            },
+            None,
+        )
+        .unwrap()
+        .expect("lease acquired");
+    let (status, snapshot) = served.call("GET", &base, false).await;
+    assert_eq!(status, 200, "{snapshot}");
+    assert_eq!(
+        snapshot["runnerLeases"][0]["ownerHost"],
+        json!("laptop-mac")
+    );
+    assert!(snapshot["runnerLeases"][0].get("leaseToken").is_none());
 }
