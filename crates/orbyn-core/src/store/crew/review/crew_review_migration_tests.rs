@@ -121,8 +121,10 @@ fn a_failed_review_schema_attempt_has_no_partial_tables_or_version_receipt() {
     }
     {
         let tx = conn.transaction().unwrap();
-        tx.execute_batch(include_str!("crew_review_controls.sql"))
-            .unwrap();
+        tx.execute_batch(include_str!(
+            "../../sql/crew_planning/crew_review_controls.sql"
+        ))
+        .unwrap();
         assert!(
             tx.execute_batch("INSERT INTO no_such_table VALUES (1)")
                 .is_err()
@@ -141,8 +143,10 @@ fn a_failed_review_schema_attempt_has_no_partial_tables_or_version_receipt() {
     );
     // A clean retry uses the same SQL and records its version in the transaction.
     let tx = conn.transaction().unwrap();
-    tx.execute_batch(include_str!("crew_review_controls.sql"))
-        .unwrap();
+    tx.execute_batch(include_str!(
+        "../../sql/crew_planning/crew_review_controls.sql"
+    ))
+    .unwrap();
     tx.execute(
         "INSERT INTO schema_migrations VALUES (?1,'retry')",
         params![46],

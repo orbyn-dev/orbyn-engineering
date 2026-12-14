@@ -64,7 +64,7 @@ pub(super) fn refuse(error: CrewError) -> CoreError {
 }
 
 /// Reads a stored body back as the object it must be.
-pub(super) fn read_object(text: &str) -> Result<CrewObject> {
+pub(in crate::store) fn read_object(text: &str) -> Result<CrewObject> {
     let value = serde_json::from_str(text)?;
     CrewObject::parse(&value).map_err(|error| {
         CoreError::Internal(format!("a stored crew object no longer verifies: {error}"))

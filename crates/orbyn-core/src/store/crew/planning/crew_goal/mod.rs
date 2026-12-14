@@ -67,7 +67,7 @@ fn user_message(
         .optional()?)
 }
 
-pub(super) fn record_planning(
+pub(in crate::store) fn record_planning(
     tx: &Transaction<'_>,
     epoch: &str,
     thread: &str,
@@ -133,7 +133,11 @@ pub(super) fn record_planning(
 }
 
 /// Called by the run's closing transaction. The source_run index keeps regular turns cheap.
-pub(super) fn finish_planning(tx: &Transaction<'_>, run: &str, cancelled: bool) -> Result<()> {
+pub(in crate::store) fn finish_planning(
+    tx: &Transaction<'_>,
+    run: &str,
+    cancelled: bool,
+) -> Result<()> {
     tx.execute(
         "UPDATE crew_goals SET body=json_set(body,'$.state',?2,'$.summary',?3,'$.updated_at',?4)
         WHERE source_run=?1 AND json_extract(body,'$.state')='planning'",

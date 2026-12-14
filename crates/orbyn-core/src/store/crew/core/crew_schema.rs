@@ -5,7 +5,7 @@
 // keyed by its brief's id. The answer key has a table of its own: the brief a worker reads
 // comes from `crew_briefs`, which has no column that can hold the key (H1). Objects are
 // immutable, so an update is refused; only a task's `state` moves.
-pub(super) const CREW_TABLES: &str = r#"
+pub(in crate::store) const CREW_TABLES: &str = r#"
 CREATE TABLE crew_tasks (
     id TEXT PRIMARY KEY CHECK(id GLOB 'sha256:*'),
     crew_id TEXT NOT NULL,
@@ -100,7 +100,7 @@ BEGIN SELECT RAISE(ABORT, 'crew objects are immutable'); END;
 // can hold more than one (a re-route after `needs_person` is a new decision). The decision
 // names the brief it answers and carries only engines, models and reasons from this
 // machine's own configuration, never the answer key.
-pub(super) const CREW_ROUTES: &str = r#"
+pub(in crate::store) const CREW_ROUTES: &str = r#"
 CREATE TABLE crew_route_decisions (
     id TEXT PRIMARY KEY CHECK(id GLOB 'sha256:*'),
     task_id TEXT NOT NULL REFERENCES crew_tasks(id) ON DELETE CASCADE,
@@ -118,7 +118,7 @@ BEGIN SELECT RAISE(ABORT, 'crew objects are immutable'); END;
 // (SPEC.md section 6). The row is mutable, since only a task's state and counters move; the
 // objects a run produces stay immutable. A report has its own immutable table. Nothing here
 // can hold the answer key: the guard keeps a fingerprint (a hash), never a check.
-pub(super) const CREW_RUNS: &str = r#"
+pub(in crate::store) const CREW_RUNS: &str = r#"
 CREATE TABLE crew_runs (
     task_id TEXT PRIMARY KEY REFERENCES crew_tasks(id) ON DELETE CASCADE,
     lead_thread_id TEXT NOT NULL,
@@ -145,7 +145,7 @@ BEGIN SELECT RAISE(ABORT, 'crew objects are immutable'); END;
 
 // Schema 33: what the protected paths held when the task started (a hash per file, never a
 // check) and the claim that makes one verification run at a time.
-pub(super) const CREW_PROTECTED: &str = r#"
+pub(in crate::store) const CREW_PROTECTED: &str = r#"
 ALTER TABLE crew_runs ADD COLUMN protected TEXT;
 ALTER TABLE crew_runs ADD COLUMN verifying_since TEXT;
 "#;
@@ -158,7 +158,7 @@ ALTER TABLE crew_runs ADD COLUMN verifying_since TEXT;
 // sent with the next prompt), `tool_result` (returned in the recipient's next bus tool result),
 // `held` (no running turn took it, so nothing is sent until a prompt or a tool call) or `failed`. Rows are only added; the newest row for a message and recipient says
 // where it stands. The mode lives here, not in the message, so a message's id does not depend on it.
-pub(super) const CREW_BUS: &str = r#"
+pub(in crate::store) const CREW_BUS: &str = r#"
 ALTER TABLE crew_messages ADD COLUMN sender TEXT NOT NULL DEFAULT '';
 CREATE INDEX crew_messages_by_sender ON crew_messages(task_id, sender);
 
@@ -194,7 +194,7 @@ BEGIN SELECT RAISE(ABORT, 'crew objects are immutable'); END;
 // changed. Today the only kind is `hop_reset`: a lead message to one member restarted the exchange count of every
 // pair that member is in (SPEC.md H4). The body names the member, the message by id and each pair with its count
 // before the reset. It holds no message text, and passes the secret scan and the answer-key check before it is stored.
-pub(super) const CREW_BUS_EVENTS: &str = r#"
+pub(in crate::store) const CREW_BUS_EVENTS: &str = r#"
 CREATE TABLE crew_bus_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     crew_id TEXT NOT NULL,
@@ -215,7 +215,7 @@ BEGIN SELECT RAISE(ABORT, 'crew objects are immutable'); END;
 // finding from another. A finding has no state of its own: its confirmation is a Gate at stage `finding_check` stored with the
 // reviewed task. A repro row keeps the lead's repro check that confirmed or cleared a finding (core only: it is part of the key
 // for the fix, and never shown to a worker). A fix row ties a confirmed finding to the builder task that answers it. All rows are immutable.
-pub(super) const CREW_REVIEW: &str = r#"
+pub(in crate::store) const CREW_REVIEW: &str = r#"
 -- The index entries that hid a change from git when the task started (`git ls-files -v` showing `h` or `S`), as a JSON list.
 -- A check fails if the worker adds one: an edit to such a file does not show in any git diff.
 ALTER TABLE crew_runs ADD COLUMN index_flags TEXT;
@@ -275,7 +275,7 @@ BEGIN SELECT RAISE(ABORT, 'crew objects are immutable'); END;
 // disagreement or trip wire, appended by the core only and never changed. A row names the action by kind, target and paths,
 // who decided, the rule or the reasons and the tier. It holds no secret and no answer-key text: the core redacts, withholds and
 // scans each row before it is stored. Counters (denials in a row, denials in a run) are read from these rows, never kept apart.
-pub(super) const CREW_AUTOPILOT: &str = r#"
+pub(in crate::store) const CREW_AUTOPILOT: &str = r#"
 CREATE TABLE crew_autopilot_modes (
     scope TEXT PRIMARY KEY,
     mode TEXT NOT NULL CHECK(mode IN ('off', 'on', 'full')),
@@ -301,7 +301,7 @@ BEGIN SELECT RAISE(ABORT, 'crew objects are immutable'); END;
 // reached the target branch, which is one item of the Review queue: the commit before, the merge commit, the proof, what was
 // not verified, the review window and the person's answer, and what the watch on main found. A merge is a `--no-ff` merge commit,
 // so a revert is one `git revert -m 1`. A person's release (`released`) lasts for the entry. The queue is local: it moves a local branch and nothing is pushed.
-pub(super) const CREW_MERGES: &str = r#"
+pub(in crate::store) const CREW_MERGES: &str = r#"
 CREATE TABLE crew_merge_queue (
     task_id TEXT PRIMARY KEY REFERENCES crew_tasks(id) ON DELETE CASCADE,
     crew_id TEXT NOT NULL,
@@ -359,7 +359,7 @@ CREATE INDEX crew_merges_by_target ON crew_merges(repo, branch, id);
 // column changes it after, and the core refuses the attempt). It is created off. `crew_background_runs` is one row per run: its
 // state, what it spent against the budget it was given, why it stopped and whether it waits for the person's review. At most one
 // run per crew is `running`. No project key: a removed project keeps its crews, which a later trigger refuses to start.
-pub(super) const CREW_BACKGROUND: &str = r#"
+pub(in crate::store) const CREW_BACKGROUND: &str = r#"
 CREATE TABLE crew_background (
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL,
@@ -401,7 +401,7 @@ CREATE INDEX crew_background_runs_by_crew ON crew_background_runs(background_id,
 // Schema 42: a run keeps the budget it was given. `crew_background_runs.budget_turns` and `budget_minutes` are copied from the crew
 // when the run opens, and the crew's own budget is fixed by a trigger; this fixes the copy the same way, so a stopped run can never
 // be edited to look as if it stayed within a budget it exceeded. The core never writes these columns after the insert.
-pub(super) const CREW_BACKGROUND_RUN_BUDGET: &str = r#"
+pub(in crate::store) const CREW_BACKGROUND_RUN_BUDGET: &str = r#"
 CREATE TRIGGER crew_background_runs_budget_fixed BEFORE UPDATE OF budget_turns, budget_minutes ON crew_background_runs
 BEGIN SELECT RAISE(ABORT, 'a background run keeps the budget it was given'); END;
 "#;
@@ -411,7 +411,7 @@ BEGIN SELECT RAISE(ABORT, 'a background run keeps the budget it was given'); END
 // repository, so a repository file cannot loosen the guard. A pattern is a bare name or `*.suffix`, 1 to 253 characters; the
 // writer checks the charset and holds no more than 200 entries, and writes an audit row in the same transaction before the change.
 // Nothing here is a secret: a name with a password, a token or a URL is refused before it is stored.
-pub(super) const CREW_GUARD_TARGETS: &str = r#"
+pub(in crate::store) const CREW_GUARD_TARGETS: &str = r#"
 CREATE TABLE crew_guard_targets (
     id TEXT PRIMARY KEY,
     list TEXT NOT NULL CHECK(list IN ('prod', 'safe')),
@@ -430,7 +430,7 @@ CREATE TABLE crew_guard_targets (
 // per breaker or person write, added in the same transaction before the mode row changes, and never changed or removed. The
 // `cause` is the revert commit that tripped or reset the breaker, `restore:<recovery start>` for a return, or `person:<audit id>`.
 // On this device only: never a file in a repository. Nothing reads these rows for a decision yet.
-pub(super) const CREW_AUTONOMY: &str = r#"
+pub(in crate::store) const CREW_AUTONOMY: &str = r#"
 CREATE TABLE crew_area_modes (
     project_id TEXT NOT NULL,
     area TEXT NOT NULL,

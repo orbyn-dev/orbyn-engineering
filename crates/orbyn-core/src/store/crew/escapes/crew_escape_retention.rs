@@ -6,7 +6,7 @@ use crate::error::{CoreError, Result};
 use rusqlite::{Connection, Transaction, params};
 use serde_json::json;
 
-pub(super) const WRITER_VERSION: i64 = 57;
+pub(in crate::store) const WRITER_VERSION: i64 = 57;
 
 struct Eviction {
     id: String,

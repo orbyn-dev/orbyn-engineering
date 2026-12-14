@@ -427,9 +427,9 @@ async fn the_note_ref_is_never_pushed_by_what_the_app_runs() {
 
     // And the code that pushes or fetches names no broad or notes refspec.
     for source in [
-        include_str!("../source_control/scm/mod.rs"),
-        include_str!("../source_control/scm/stack.rs"),
-        include_str!("../source_control/scm/pulls.rs"),
+        include_str!("../../../source_control/scm/mod.rs"),
+        include_str!("../../../source_control/scm/stack.rs"),
+        include_str!("../../../source_control/scm/pulls.rs"),
     ] {
         for broad in [
             "refs/notes",

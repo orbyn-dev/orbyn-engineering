@@ -2,6 +2,17 @@
 //! checks the current owner and state first; followers are woken only after
 //! commit. Calls are short local SQLite operations and never span an await.
 
+macro_rules! store_sql {
+    ($path:literal) => {
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src/store/sql/",
+            $path
+        ))
+    };
+}
+use store_sql;
+
 mod account_sync;
 mod agent_projects;
 mod approvals;
@@ -14,114 +25,21 @@ mod billed_events_tests;
 mod catalog;
 mod changes;
 mod checkpoints;
-mod crew;
-mod crew_added_lanes;
-mod crew_artifact_prunes;
-mod crew_autonomy;
-mod crew_autonomy_person;
-#[cfg(test)]
-mod crew_autonomy_tests;
-mod crew_autopilot;
-mod crew_background;
-#[cfg(test)]
-mod crew_background_tests;
-mod crew_background_watch;
-#[cfg(test)]
-mod crew_background_watch_tests;
-mod crew_backtest;
-#[cfg(test)]
-mod crew_backtest_tests;
-mod crew_bus;
-#[cfg(test)]
-mod crew_bus_tests;
-mod crew_cancel;
-mod crew_capacity;
-#[cfg(test)]
-mod crew_capacity_tests;
-pub(crate) mod crew_decisions;
-mod crew_digest_claims;
-mod crew_escape_checks;
-#[cfg(test)]
-mod crew_escape_checks_tests;
-mod crew_escape_person;
-#[cfg(test)]
-mod crew_escape_person_tests;
-mod crew_escape_retention;
-#[cfg(test)]
-mod crew_escape_retention_tests;
-mod crew_escape_scan;
-#[cfg(test)]
-mod crew_escape_scan_tests;
-mod crew_escapes;
-#[cfg(test)]
-mod crew_escapes_tests;
-mod crew_eval_samples;
-#[cfg(test)]
-mod crew_eval_samples_tests;
-mod crew_finding_dismissals;
-mod crew_flow;
-#[cfg(test)]
-mod crew_formats_tests;
-mod crew_futures;
-mod crew_goal;
-mod crew_goal_candidate;
-mod crew_guard;
-mod crew_head_proofs;
-#[cfg(test)]
-mod crew_lease_tests;
-mod crew_leases;
-mod crew_lessons;
-#[cfg(test)]
-mod crew_lessons_tests;
-mod crew_merge_corrections;
-mod crew_merge_forge;
-mod crew_skill_proposals;
-#[cfg(test)]
-mod crew_skill_proposals_tests;
-mod crew_solo_merges;
-#[cfg(test)]
-mod crew_solo_merges_tests;
-pub(crate) use crew_merge_corrections::ForgeCorrection;
 #[cfg(test)]
 mod code_run_waits_tests;
 pub(crate) mod code_runs;
-mod crew_manual_checks;
+mod crew;
 #[cfg(test)]
-mod crew_manual_checks_tests;
-mod crew_merges;
+mod crew_escape_checks_tests;
 #[cfg(test)]
-mod crew_merges_tests;
-mod crew_needs_you;
-mod crew_oracle;
+use crew::crew_escapes_tests;
 #[cfg(test)]
-mod crew_oracle_tests;
-mod crew_paused_starts;
-#[cfg(test)]
-mod crew_paused_starts_tests;
-mod crew_person_commits;
-#[cfg(test)]
-mod crew_person_commits_tests;
-mod crew_plan_steps;
-mod crew_profile;
-mod crew_provenance;
-#[cfg(test)]
-mod crew_provenance_tests;
-mod crew_rerun;
-mod crew_resume;
-mod crew_review;
-mod crew_review_controls;
-#[cfg(test)]
-mod crew_review_migration_tests;
-mod crew_review_publications;
-mod crew_run_signatures;
-mod crew_runs;
-mod crew_schema;
-mod crew_task_checks;
-mod crew_task_ledger;
-#[cfg(test)]
-mod crew_tests;
-mod crew_tier_settings;
-mod crew_worker_provider;
+pub(crate) use crew::last_events_sql;
+pub(crate) use crew::{
+    ForgeCorrection, Lane, Publication, PublicationState, ReviewConsent, ReviewControl,
+    crew_decisions, lane,
+};
+use crew::{crew_escape_retention, crew_goal, crew_merge_forge, crew_plan_steps, crew_schema};
 mod device_grants;
 #[cfg(test)]
 mod device_grants_tests;
@@ -192,62 +110,7 @@ mod usage_snapshots;
 pub use billed_events::{AccountRead, BilledEvent, BilledTotal, Recorded, parse_billed_events};
 pub use changes::{KeptChange, Snapshot};
 pub use checkpoints::NativeSessionMove;
-pub use crew::{CrewPinnedRef, CrewTask};
-pub use crew_added_lanes::AddedLane;
-pub use crew_autonomy::{AreaChange, AreaEvent, AreaMode, AreaWrite};
-pub use crew_autonomy_person::{PersonWrite, Seen};
-pub use crew_autopilot::{AutopilotEvent, EVENT_KINDS};
-pub use crew_background::{
-    BackgroundReviewRow, BackgroundRow, BackgroundRunRow, NewBackground,
-    PER_PROJECT_MAX as BACKGROUND_PER_PROJECT_MAX, RunEnd, Unwound,
-};
-pub use crew_background_watch::{
-    NewWatchChange, WATCHES_PER_PROJECT_MAX, WatchChangeRow, WatchRaisedRow, WatchStateRow,
-};
-pub use crew_backtest::{
-    BacktestLaneRow, BacktestResultRow, BacktestRunRow, BacktestState, LaneState,
-    MOST_BUDGET_TOKENS, NewLane, ResultOutcome,
-};
-pub use crew_bus::{CrewBusEvent, CrewDelivery, FactWrite};
-pub use crew_cancel::CancelStart;
-pub use crew_capacity::{SampleBatch, SampledTask};
-pub use crew_escape_checks::{CheckFinish, CheckProposal, EscapeCheckRecord};
-pub use crew_escape_person::{EVENTS_PER_PROJECT_MAX, EscapeDecision};
-pub use crew_escape_scan::{EscapesAdded, PossibleEscape};
-pub use crew_escapes::{
-    ESCAPES_PER_PROJECT_MAX, EVENTS_PER_ESCAPE_MAX, EscapeEventRecord, EscapeRecord,
-    EscapeReportData, EscapeReportMerge, EscapeTally,
-};
-pub use crew_eval_samples::CrewEvalSample;
-pub use crew_finding_dismissals::FindingDismissal;
-#[cfg(test)]
-pub(crate) use crew_flow::last_events_sql;
-pub use crew_flow::{
-    DELIVERY_WINDOW, LIVE_WORKERS_MAX, LiveWorker, MESSAGE_WINDOW, MemberTimes, SubagentThreadRow,
-};
-pub use crew_guard::ENTRIES_MAX as GUARD_ENTRIES_MAX;
-pub use crew_head_proofs::{HeadProof, ProofOutcome};
-pub use crew_lessons::{CrewLesson, EVIDENCE_MAX, LessonEvidence, NewCrewLesson, UNDO_SECS};
-pub use crew_manual_checks::{ManualCheck, ManualCheckState, NOTE_MAX as MANUAL_CHECK_NOTE_MAX};
-pub use crew_merge_forge::{ForgeMerge, ForgePhase, ForgeResolution, usable_pull_url};
-pub use crew_merges::{MergeEntry, MergeRecord, MergeStateMove, OPEN_MERGE_STATES};
-pub use crew_needs_you::{NeedsYouDismissal, NeedsYouTask};
-pub use crew_oracle::{OracleRunRecord, StoredOracleCheck, StoredOracleSurvivor};
-pub use crew_paused_starts::{PAUSED_STARTS_PER_PROJECT, PausedStartRow};
-pub use crew_provenance::StoredHunk;
-pub use crew_resume::ResumeOutcome;
-pub(crate) use crew_resume::{Lane, lane};
-pub use crew_review::{CrewFix, CrewReview, FindingRepro, StoredFinding};
-pub(crate) use crew_review_controls::{ReviewConsent, ReviewControl};
-pub(crate) use crew_review_publications::{Publication, PublicationState};
-pub use crew_run_signatures::CrewRunSignature;
-pub use crew_runs::CrewRun;
-pub use crew_skill_proposals::{
-    CrewSkillProposal, NewCrewSkillProposal, PROPOSAL_TEXT_MAX, ReadyLessonGroup,
-    proposal_group_key,
-};
-pub use crew_solo_merges::{NewSoloMerge, SoloMergeRecord};
-pub use crew_task_checks::{CrewTaskCheck, MAX_SAVED_CHECKS_PER_TASK, NewCrewTaskCheck};
+pub use crew::*;
 
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};

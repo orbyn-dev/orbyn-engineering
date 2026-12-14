@@ -257,7 +257,11 @@ impl Store {
 }
 
 /// Engine start is a delivery receipt, never an assertion of acceptance or completion.
-pub(super) fn record_started(tx: &Transaction<'_>, worker: &str, run: &str) -> Result<()> {
+pub(in crate::store) fn record_started(
+    tx: &Transaction<'_>,
+    worker: &str,
+    run: &str,
+) -> Result<()> {
     tx.execute(
         "UPDATE crew_plan_steps SET started_at = ?3 WHERE claimed_run_id = ?1
          AND worker_thread_id = ?2 AND started_at IS NULL",
@@ -272,7 +276,7 @@ mod tests {
     use crate::store::tests::{Fixture, admit, fixture, thread_in};
     use orbyn_contracts::{SessionPlan, SessionPlanStep, UpdateSessionPlan};
 
-    include!("crew_plan_steps/acceptance_tests.rs");
+    include!("acceptance_tests.rs");
 
     const TASK: &str = "sha256:plan-task";
 

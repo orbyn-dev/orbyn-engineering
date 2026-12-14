@@ -12,17 +12,17 @@ fn setup() -> (TempDir, Store, String, Lease) {
     let store = Store::open(&dir.path().join("orbyn.sqlite3"), "lease-tests").unwrap();
     let parse = |text: &str| CrewObject::parse(&serde_json::from_str(text).unwrap()).unwrap();
     let CrewObject::Brief(brief): CrewObject = parse(include_str!(
-        "../../../../docs/crew/protocol/schemas/examples/brief.valid.basic.json"
+        "../../../../../../docs/crew/protocol/schemas/examples/brief.valid.basic.json"
     )) else {
         unreachable!()
     };
     let CrewObject::AnswerKey(key): CrewObject = parse(include_str!(
-        "../../../../docs/crew/protocol/schemas/examples/answer-key.valid.basic.json"
+        "../../../../../../docs/crew/protocol/schemas/examples/answer-key.valid.basic.json"
     )) else {
         unreachable!()
     };
     let CrewObject::Lease(lease): CrewObject = parse(include_str!(
-        "../../../../docs/crew/protocol/schemas/examples/lease.valid.granted.json"
+        "../../../../../../docs/crew/protocol/schemas/examples/lease.valid.granted.json"
     )) else {
         unreachable!()
     };
