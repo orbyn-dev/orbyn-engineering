@@ -103,7 +103,7 @@ export function CrewTeamSessionPicker({
 
   if (sessions.length === 0) {
     return (
-      <Button tone="quiet" small onClick={() => onOpenSession()}>
+      <Button tone="primary" small onClick={() => onOpenSession()}>
         New thread
       </Button>
     );
@@ -111,7 +111,7 @@ export function CrewTeamSessionPicker({
 
   if (sessions.length === 1) {
     return (
-      <Button tone="quiet" small onClick={() => pick(sessions[0]!.threadId)}>
+      <Button tone="primary" small onClick={() => pick(sessions[0]!.threadId)}>
         Open in thread
       </Button>
     );
@@ -130,7 +130,7 @@ export function CrewTeamSessionPicker({
     <div className="ch-session-wrap" ref={wrapRef}>
       <Button
         id={triggerId}
-        tone="quiet"
+        tone="primary"
         small
         aria-haspopup="menu"
         aria-expanded={open}
