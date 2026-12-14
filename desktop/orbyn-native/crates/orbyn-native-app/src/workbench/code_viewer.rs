@@ -120,11 +120,13 @@ impl CodeViewerState {
     }
 }
 
-/// GPUI view rendering syntax-highlighted source code, line gutter, and jump-target chips.
+/// GPUI view rendering syntax-highlighted source code and line gutter.
 pub struct CodeViewerView {
     pub state: CodeViewerState,
+    pub show_header: bool,
     scroll_handle: ScrollHandle,
     pending_scroll_line: Option<usize>,
+    mono_font_family: Option<SharedString>,
 }
 
 impl Default for CodeViewerView {
@@ -137,9 +139,17 @@ impl CodeViewerView {
     pub fn new(state: CodeViewerState) -> Self {
         Self {
             state,
+            show_header: true,
             scroll_handle: ScrollHandle::new(),
             pending_scroll_line: None,
+            mono_font_family: None,
         }
+    }
+
+    /// Shows or hides the standalone file-path header when embedded inside [`super::WorkbenchView`].
+    pub fn with_embedded_header(mut self, show: bool) -> Self {
+        self.show_header = show;
+        self
     }
 
     pub fn jump_and_scroll(&mut self, target: &JumpTarget) -> bool {
@@ -150,19 +160,15 @@ impl CodeViewerView {
         jumped
     }
 
-    fn render_header(&self, tokens: &ThemeTokens) -> Div {
+    fn render_header(&self, tokens: &ThemeTokens, mono_family: &SharedString) -> Div {
         let c = tokens.colors;
         let path = if self.state.file_path.is_empty() {
             "No file open".to_owned()
         } else {
             self.state.file_path.clone()
         };
-        let line_info = match self.state.highlighted_line {
-            Some(ln) => format!("Ln {ln} · {} lines", self.state.lines.len()),
-            None => format!("{} lines", self.state.lines.len()),
-        };
         div()
-            .h(px(40.0))
+            .h(px(38.0))
             .w_full()
             .px(px(14.0))
             .bg(to_gpui_hsla(c.surface))
@@ -170,107 +176,17 @@ impl CodeViewerView {
             .border_color(to_gpui_hsla(c.border))
             .flex()
             .items_center()
-            .gap(px(10.0))
             .child(
-                mono_box(tokens)
+                mono_box(mono_family.clone())
                     .flex_1()
                     .min_w_0()
                     .overflow_hidden()
                     .whitespace_nowrap()
+                    .text_ellipsis()
                     .text_size(px(tokens.typography.meta))
                     .text_color(to_gpui_hsla(c.ink))
                     .child(path),
             )
-            .child(
-                div()
-                    .px(px(8.0))
-                    .py(px(2.0))
-                    .rounded(px(tokens.radii.pill))
-                    .bg(to_gpui_hsla(c.elevated))
-                    .border_1()
-                    .border_color(to_gpui_hsla(c.border_strong))
-                    .text_size(px(tokens.typography.caption))
-                    .text_color(to_gpui_hsla(c.ink_muted))
-                    .child(self.state.language.label()),
-            )
-            .child(
-                mono_box(tokens)
-                    .text_size(px(tokens.typography.caption))
-                    .text_color(to_gpui_hsla(c.ink_muted))
-                    .child(line_info),
-            )
-    }
-
-    fn render_jump_bar(&self, tokens: &ThemeTokens, cx: &mut Context<Self>) -> Div {
-        let c = tokens.colors;
-        let mut chips = self.state.jump_targets.clone();
-        if chips.is_empty()
-            && !self.state.file_path.is_empty()
-            && let Some(ln) = self.state.highlighted_line
-        {
-            chips.push(JumpTarget {
-                path: self.state.file_path.clone(),
-                line: ln,
-                column: None,
-            });
-        }
-        let mut bar = div()
-            .w_full()
-            .px(px(14.0))
-            .py(px(6.0))
-            .bg(to_gpui_hsla(c.surface))
-            .border_b_1()
-            .border_color(to_gpui_hsla(c.border))
-            .flex()
-            .items_center()
-            .gap(px(6.0))
-            .child(
-                div()
-                    .text_size(px(tokens.typography.caption))
-                    .text_color(to_gpui_hsla(c.ink_muted))
-                    .child("Jump:"),
-            );
-
-        if chips.is_empty() {
-            return bar.child(
-                div()
-                    .text_size(px(tokens.typography.caption))
-                    .text_color(to_gpui_hsla(c.ink_muted))
-                    .child("Click any line number or path:line target"),
-            );
-        }
-        for (idx, target) in chips.into_iter().enumerate() {
-            let active = target.path == self.state.file_path
-                && self.state.highlighted_line == Some(target.line);
-            let bg = if active {
-                RgbaColor {
-                    a: 0.16,
-                    ..c.bot.build
-                }
-            } else {
-                c.elevated
-            };
-            let label = target.display();
-            bar = bar.child(
-                mono_box(tokens)
-                    .id(SharedString::from(format!("code-jump-chip-{idx}")))
-                    .px(px(8.0))
-                    .py(px(2.0))
-                    .rounded(px(tokens.radii.pill))
-                    .bg(to_gpui_hsla(bg))
-                    .border_1()
-                    .border_color(to_gpui_hsla(c.border_strong))
-                    .text_size(px(tokens.typography.caption))
-                    .text_color(to_gpui_hsla(if active { c.ink } else { c.ink_muted }))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |view, _ev, _win, cx| {
-                        view.jump_and_scroll(&target);
-                        cx.notify();
-                    }))
-                    .child(label),
-            );
-        }
-        bar
     }
 }
 
@@ -281,8 +197,14 @@ impl Render for CodeViewerView {
         if let Some(idx) = self.pending_scroll_line.take() {
             self.scroll_handle.scroll_to_item(idx);
         }
+        let mono_family = self
+            .mono_font_family
+            .get_or_insert_with(|| {
+                crate::shell::resolve_mono_font_family(&cx.text_system().all_font_names())
+            })
+            .clone();
         let mono_font = Font {
-            family: SharedString::from(tokens.typography.mono_font),
+            family: mono_family.clone(),
             features: FontFeatures::disable_ligatures(),
             ..Default::default()
         };
@@ -301,12 +223,13 @@ impl Render for CodeViewerView {
             let active = self.state.highlighted_line == Some(line_no);
             let row_bg = if active {
                 RgbaColor {
-                    a: 0.14,
-                    ..c.bot.build
+                    a: 0.12,
+                    ..c.accent
                 }
             } else {
                 RgbaColor::from_hex_alpha(0, 0.0)
             };
+            let hover_bg = if active { row_bg } else { c.hover };
             let target_path = self.state.file_path.clone();
             let content_el: gpui::AnyElement = if line.is_empty() {
                 div().child(" ").into_any_element()
@@ -325,11 +248,12 @@ impl Render for CodeViewerView {
                     .into_any_element()
             };
             list = list.child(
-                mono_box(&tokens)
+                mono_box(mono_family.clone())
                     .w_full()
-                    .min_h(px(self.state.row_height_px.max(18.0)))
+                    .min_h(px(self.state.row_height_px.max(20.0)))
                     .px(px(12.0))
                     .bg(to_gpui_hsla(row_bg))
+                    .hover(move |s| s.bg(to_gpui_hsla(hover_bg)))
                     .text_size(px(tokens.typography.caption))
                     .flex()
                     .items_center()
@@ -337,7 +261,9 @@ impl Render for CodeViewerView {
                     .child(
                         div()
                             .id(SharedString::from(format!("code-ln-{line_no}")))
-                            .w(px(44.0))
+                            .w(px(40.0))
+                            .flex_shrink_0()
+                            .text_right()
                             .text_color(to_gpui_hsla(if active { c.ink } else { c.ink_muted }))
                             .cursor_pointer()
                             .on_click(cx.listener(move |view, _ev, _win, cx| {
@@ -348,7 +274,7 @@ impl Render for CodeViewerView {
                                 });
                                 cx.notify();
                             }))
-                            .child(format!("{line_no:>4}")),
+                            .child(line_no.to_string()),
                     )
                     .child(
                         div()
@@ -361,20 +287,21 @@ impl Render for CodeViewerView {
             );
         }
 
-        div()
+        let mut root = div()
             .size_full()
             .bg(to_gpui_hsla(c.canvas))
             .flex()
-            .flex_col()
-            .child(self.render_header(&tokens))
-            .child(self.render_jump_bar(&tokens, cx))
-            .child(list)
+            .flex_col();
+        if self.show_header {
+            root = root.child(self.render_header(&tokens, &mono_family));
+        }
+        root.child(list)
     }
 }
 
-fn mono_box(tokens: &ThemeTokens) -> Div {
+fn mono_box(mono_family: SharedString) -> Div {
     div()
-        .font_family(tokens.typography.mono_font)
+        .font_family(mono_family)
         .font_features(FontFeatures::disable_ligatures())
 }
 

@@ -140,7 +140,7 @@ impl TerminalDockState {
     pub fn new(container_height_px: f32) -> Self {
         let tab = TerminalTab {
             id: 1,
-            title: "zsh · main".to_owned(),
+            title: "orbyn-engineering".to_owned(),
             emulator: TerminalEmulator::new(DEFAULT_COLS, DEFAULT_ROWS, DEFAULT_SCROLLBACK),
             selection_range: None,
             split_active: false,
@@ -317,6 +317,10 @@ impl TerminalDockState {
         }
     }
 
+    pub fn handle_footer_key(&mut self, ks: &gpui::Keystroke) -> bool {
+        super::terminal_input::handle_footer_key(self, ks)
+    }
+
     pub fn pump_pty_output(&mut self) -> usize {
         let Some(adapter) = self.adapter.clone() else {
             self.pty_status = PtyConnectionStatus::Disconnected;
@@ -336,10 +340,7 @@ impl TerminalDockState {
 #[derive(Clone, Copy)]
 pub(crate) enum HeaderAction {
     NewTab,
-    AddSelection,
     Clear,
-    Split,
-    Maximize,
     Close,
 }
 
@@ -347,19 +348,9 @@ impl HeaderAction {
     pub(crate) fn apply(self, state: &mut TerminalDockState) -> bool {
         match self {
             Self::NewTab => {
-                state.new_tab(format!("zsh · {}", state.tabs.len() + 1));
-            }
-            Self::AddSelection => {
-                state.trigger_add_selection();
-                return false;
+                state.new_tab(format!("orbyn-{}", state.tabs.len() + 1));
             }
             Self::Clear => state.clear_active_tab(),
-            Self::Split => {
-                state.toggle_split();
-            }
-            Self::Maximize => {
-                state.toggle_maximize();
-            }
             Self::Close => state.visible = false,
         }
         true

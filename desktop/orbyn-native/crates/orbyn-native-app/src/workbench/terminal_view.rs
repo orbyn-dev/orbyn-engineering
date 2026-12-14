@@ -6,27 +6,26 @@ use std::time::Duration;
 use gpui::{
     Context, Div, FocusHandle, FontFeatures, InteractiveElement, IntoElement, KeyDownEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Render, ScrollEvent,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, px,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, px, svg,
 };
 use orbyn_native_ui::{OrbynThemeContext, to_gpui_hsla};
 
+use crate::assets::icon_path;
+
 use super::terminal::{
-    HeaderAction, TERMINAL_HEADER_HEIGHT_PX, TERMINAL_SPLITTER_HIT_PX, TerminalCommandMode,
-    TerminalDockState, TerminalTab,
+    HeaderAction, TERMINAL_HEADER_HEIGHT_PX, TERMINAL_SPLITTER_HIT_PX, TerminalDockState,
+    TerminalTab,
 };
-use super::terminal_input::{
-    handle_body_key, handle_body_scroll, handle_footer_key, handle_splitter_key,
-};
+use super::terminal_input::{handle_body_key, handle_body_scroll, handle_splitter_key};
 use super::terminal_palette::{TerminalPalette, mono, render_snapshot_row, row_box};
 use super::terminal_pty::PtyConnectionStatus;
 
-/// GPUI view rendering the terminal dock, splitter, header tabs, GPU cell grid, and command footer.
+/// GPUI view rendering the terminal dock, splitter, header tabs, and GPU cell grid.
 pub struct TerminalDockView {
     pub state: TerminalDockState,
     mono_font_family: SharedString,
     splitter_focus: FocusHandle,
     body_focus: FocusHandle,
-    input_focus: FocusHandle,
     selecting: bool,
     selection_anchor_row: Option<usize>,
 }
@@ -59,47 +58,41 @@ impl TerminalDockView {
             mono_font_family,
             splitter_focus: cx.focus_handle(),
             body_focus: cx.focus_handle(),
-            input_focus: cx.focus_handle(),
             selecting: false,
             selection_anchor_row: None,
         }
     }
 
-    fn action_btn(
+    fn icon_btn(
         &self,
         id: &'static str,
-        label: &'static str,
-        raised: bool,
-        active_ink: bool,
+        icon: &'static str,
         action: HeaderAction,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let t = OrbynThemeContext::read(cx).tokens;
-        let bg = if raised {
-            t.colors.elevated
-        } else {
-            t.colors.hover
-        };
-        let fg = if active_ink {
-            t.colors.ink
-        } else {
-            t.colors.ink_muted
-        };
+        let c = t.colors;
         div()
             .id(id)
-            .px(px(7.0))
-            .py(px(3.0))
+            .size(px(24.0))
             .rounded(px(t.radii.sm))
-            .bg(to_gpui_hsla(bg))
-            .text_size(px(11.0))
-            .text_color(to_gpui_hsla(fg))
+            .flex()
+            .items_center()
+            .justify_center()
             .cursor_pointer()
+            .hover(move |s| s.bg(to_gpui_hsla(c.hover)))
             .on_click(cx.listener(move |v, _e, _w, cx| {
                 if action.apply(&mut v.state) {
                     cx.notify();
                 }
             }))
-            .child(label)
+            .child(
+                svg()
+                    .path(icon_path(icon))
+                    .size(px(13.0))
+                    .flex_shrink_0()
+                    .text_color(to_gpui_hsla(c.ink_muted)),
+            )
     }
 
     fn end_splitter_drag(&mut self, _ev: &MouseUpEvent, _w: &mut Window, cx: &mut Context<Self>) {
@@ -152,112 +145,76 @@ impl TerminalDockView {
         let t = OrbynThemeContext::read(cx).tokens;
         let (c, r, tp) = (t.colors, t.radii, t.typography);
         let (on, tid) = (tab.id == self.state.active_tab_id, tab.id);
-        let (bg, bd, fg) = if on {
-            (c.elevated, c.border_strong, c.ink)
-        } else {
-            (c.surface, c.border, c.ink_muted)
-        };
+        let fg = if on { c.ink } else { c.ink_muted };
         let close = div()
             .id(SharedString::from(format!("term-tab-close-{tid}")))
-            .px(px(3.0))
-            .text_size(px(tp.caption))
-            .text_color(to_gpui_hsla(c.ink_muted))
+            .size(px(16.0))
+            .rounded(px(r.xs))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .hover(move |s| s.bg(to_gpui_hsla(c.hover)))
             .on_click(cx.listener(move |v, _e, _w, cx| {
+                cx.stop_propagation();
                 v.state.close_tab(tid);
                 cx.notify();
             }))
-            .child("×");
-        row_box(SharedString::from(format!("term-tab-{tid}")), bg, bd, r.sm)
+            .child(
+                svg()
+                    .path(icon_path("x"))
+                    .size(px(11.0))
+                    .flex_shrink_0()
+                    .text_color(to_gpui_hsla(c.ink_muted)),
+            );
+        let mut el = div()
+            .id(SharedString::from(format!("term-tab-{tid}")))
             .h(px(26.0))
-            .px(px(8.0))
+            .px(px(9.0))
             .gap(px(6.0))
+            .rounded(px(r.sm))
+            .flex()
+            .items_center()
             .cursor_pointer()
+            .hover(move |s| s.bg(to_gpui_hsla(if on { c.active } else { c.hover })))
             .on_click(cx.listener(move |v, _e, _w, cx| {
                 v.state.select_tab(tid);
                 cx.notify();
             }))
+            .child(
+                svg()
+                    .path(icon_path("terminal"))
+                    .size(px(13.0))
+                    .flex_shrink_0()
+                    .text_color(to_gpui_hsla(fg)),
+            )
             .child(mono(tp.caption, fg, self.mono_font_family.clone()).child(tab.title.clone()))
-            .child(close)
+            .child(close);
+        if on {
+            el = el.bg(to_gpui_hsla(c.active));
+        }
+        el
     }
 
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = OrbynThemeContext::read(cx).tokens;
-        let (c, r, tp) = (t.colors, t.radii, t.typography);
-        let (dot, label) = match self.state.pty_status {
-            PtyConnectionStatus::Connected => (c.success, "PTY Connected"),
-            PtyConnectionStatus::Connecting => (c.warning, "PTY Connecting"),
-            PtyConnectionStatus::Closed => (c.danger, "PTY Closed"),
-            PtyConnectionStatus::Disconnected => (c.ink_muted, "Disconnected"),
-        };
+        let c = OrbynThemeContext::read(cx).tokens.colors;
         let mut left = div().flex().items_center().gap(px(4.0));
         for tab in &self.state.tabs {
             left = left.child(self.render_tab(tab, cx));
         }
-        left = left.child(self.action_btn(
-            "term-new-tab",
-            "+",
-            false,
-            false,
-            HeaderAction::NewTab,
-            cx,
-        ));
+        left = left.child(self.icon_btn("term-new-tab", "plus", HeaderAction::NewTab, cx));
 
-        let has_sel = self.state.selected_text().is_some();
-        let split_on = self.state.active_tab().is_some_and(|tab| tab.split_active);
-        let status_pill = row_box("term-status-pill", c.hover, c.border, r.pill)
-            .px(px(8.0))
-            .py(px(3.0))
-            .gap(px(6.0))
-            .child(
-                div()
-                    .size(px(6.0))
-                    .rounded(px(r.pill))
-                    .bg(to_gpui_hsla(dot)),
-            )
-            .child(
-                div()
-                    .text_size(px(tp.micro))
-                    .text_color(to_gpui_hsla(c.ink_muted))
-                    .child(label),
-            );
-        let max_lbl = if self.state.maximized {
-            "Restore"
-        } else {
-            "Max"
-        };
-        let btns = [
-            (
-                "term-add-selection",
-                "Add selection",
-                true,
-                has_sel,
-                HeaderAction::AddSelection,
-            ),
-            ("term-clear-btn", "Clear", false, false, HeaderAction::Clear),
-            (
-                "term-split-btn",
-                "Split",
-                split_on,
-                split_on,
-                HeaderAction::Split,
-            ),
-            (
-                "term-max-btn",
-                max_lbl,
-                false,
-                false,
-                HeaderAction::Maximize,
-            ),
-            ("term-close-btn", "×", false, false, HeaderAction::Close),
-        ];
-        let mut right = div().flex().items_center().gap(px(6.0)).child(status_pill);
-        for (id, text, raised, ink, act) in btns {
-            right = right.child(self.action_btn(id, text, raised, ink, act, cx));
-        }
+        let right = div()
+            .flex()
+            .items_center()
+            .gap(px(4.0))
+            .child(self.icon_btn("term-clear-btn", "refresh-cw", HeaderAction::Clear, cx))
+            .child(self.icon_btn("term-close-btn", "x", HeaderAction::Close, cx));
+
         div()
             .h(px(TERMINAL_HEADER_HEIGHT_PX))
             .w_full()
-            .px(px(10.0))
+            .px(px(12.0))
             .bg(to_gpui_hsla(c.surface))
             .border_b_1()
             .border_color(to_gpui_hsla(c.border))
@@ -412,80 +369,6 @@ impl TerminalDockView {
         }
         body
     }
-
-    fn render_footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = OrbynThemeContext::read(cx).tokens;
-        let (c, r, tp) = (t.colors, t.radii, t.typography);
-        let mut seg = row_box("term-mode-seg", c.surface, c.border, r.sm).p(px(2.0));
-        for mode in TerminalCommandMode::ALL {
-            let on = self.state.mode == mode;
-            seg = seg.child(
-                div()
-                    .id(SharedString::from(format!("term-mode-{}", mode.label())))
-                    .px(px(8.0))
-                    .py(px(3.0))
-                    .rounded(px(r.xs))
-                    .bg(to_gpui_hsla(if on { c.elevated } else { c.surface }))
-                    .text_size(px(tp.caption))
-                    .text_color(to_gpui_hsla(if on { c.ink } else { c.ink_muted }))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |v, _e, _w, cx| {
-                        v.state.mode = mode;
-                        cx.notify();
-                    }))
-                    .child(mode.label()),
-            );
-        }
-        let empty = self.state.input_buffer.is_empty();
-        let display = if empty {
-            format!("{} command...", self.state.mode.label())
-        } else {
-            self.state.input_buffer.clone()
-        };
-        let input = row_box("term-cmd-input", c.surface, c.border_strong, r.sm)
-            .flex_1()
-            .h(px(28.0))
-            .px(px(10.0))
-            .font_family(self.mono_font_family.clone())
-            .font_features(FontFeatures::disable_ligatures())
-            .text_size(px(tp.caption))
-            .text_color(to_gpui_hsla(if empty { c.ink_muted } else { c.ink }))
-            .cursor_text()
-            .track_focus(&self.input_focus)
-            .tab_index(0)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|v, _e: &MouseDownEvent, w, cx| {
-                    w.focus(&v.input_focus, cx);
-                    cx.notify();
-                }),
-            )
-            .on_key_down(cx.listener(|v, ev: &KeyDownEvent, _w, cx| {
-                if handle_footer_key(&mut v.state, &ev.keystroke) {
-                    cx.stop_propagation();
-                    cx.notify();
-                }
-            }))
-            .child(display);
-
-        div()
-            .px(px(12.0))
-            .py(px(8.0))
-            .bg(to_gpui_hsla(c.canvas))
-            .border_t_1()
-            .border_color(to_gpui_hsla(c.border))
-            .flex()
-            .items_center()
-            .gap(px(10.0))
-            .child(seg)
-            .child(input)
-            .child(
-                div()
-                    .text_size(px(tp.micro))
-                    .text_color(to_gpui_hsla(c.ink_muted))
-                    .child("↵ Run · ⌘K Clear"),
-            )
-    }
 }
 
 impl Render for TerminalDockView {
@@ -516,6 +399,5 @@ impl Render for TerminalDockView {
         root.child(self.render_splitter(cx))
             .child(self.render_header(cx))
             .child(self.render_body(cx))
-            .child(self.render_footer(cx))
     }
 }
