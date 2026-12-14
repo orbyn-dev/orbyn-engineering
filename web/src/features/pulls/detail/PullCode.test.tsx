@@ -353,15 +353,15 @@ describe("opening a file from the pull request", () => {
     const user = userEvent.setup();
     render(<Shared load={async () => [file()]} />);
     await screen.findByText("auth/login.ts");
-    const details = screen.getByText("auth/login.ts").closest("details")!;
-    expect(details).toHaveAttribute("open");
+    const disclosure = screen.getByText("auth/login.ts").closest(".native-disclosure")!;
+    expect(disclosure).toHaveAttribute("data-open", "true");
     await user.click(screen.getByRole("button", { name: "Open the file auth/login.ts" }));
     expect(pullsApi.projectWorktrees).toHaveBeenCalledWith("p", undefined);
     await waitFor(() => {
       expect(useUi.getState().panelOpen).toBe(true);
       expect(useUi.getState().panelTab).toBe(fileTabId({ kind: "explorer", projectId: "p", worktreeId: "wt-main", path: "auth/login.ts" }));
     });
-    expect(details).toHaveAttribute("open");
+    expect(disclosure).toHaveAttribute("data-open", "true");
   });
 
   it("opens the file as a thread file tab when viewed inside a thread, and passes repo_id when multi-repo", async () => {
@@ -488,9 +488,9 @@ describe("eng2-pr-detail", () => {
     render(<Shared load={async () => list} />);
     await user.type(await screen.findByLabelText("Filter files"), "other");
     await user.click(screen.getByRole("button", { name: "Continue review" }));
-    const summary = screen.getByText("other/0.ts").closest("summary");
-    expect(summary).toHaveFocus();
-    expect(summary?.closest("details")).toHaveAttribute("open");
+    const trigger = screen.getByText("other/0.ts").closest(".native-disclosure-trigger");
+    expect(trigger).toHaveFocus();
+    expect(trigger?.closest(".native-disclosure")).toHaveAttribute("data-open", "true");
     expect(pullsApi.setViewed).not.toHaveBeenCalled();
     await user.clear(screen.getByLabelText("Filter files"));
     await user.type(screen.getByLabelText("Filter files"), "logout");

@@ -289,12 +289,17 @@
 .set-tbl.prov .set-states > * {
   min-width: 0;
 }
-.set-tbl.prov .set-states .set-pill {
+.set-tbl.prov .set-states :is(.set-pill, .native-status-pill) {
   max-width: 100%;
   height: auto;
-  min-height: 22px;
+  min-height: 20px;
+  padding-block: 3px;
   overflow-wrap: anywhere;
   white-space: normal;
+}
+.set-tbl.prov .set-states .native-status-pill-label {
+  min-width: 0;
+  line-height: 1.2;
 }
 
 /* Key caps */

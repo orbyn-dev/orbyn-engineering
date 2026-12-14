@@ -212,7 +212,7 @@ it("renders canonical 16px ProviderLogo marks in the Providers table for every b
     expect(logo).toHaveAttribute("height", "16");
   }
   const deepseekRow = within(table).getByText("DeepSeek", { selector: ".name" }).closest("[role=row]") as HTMLElement;
-  expect(within(deepseekRow).getByText("Preview", { selector: ".prov-preview-pill" })).toBeVisible();
+  expect(within(deepseekRow).getByText("Preview", { selector: ".native-status-pill-label" })).toBeVisible();
 });
 
 it("shows DeepSeek Preview pill, install hint when uninstalled, and zero-key ProviderDetail without KeyStorageRow", async () => {
@@ -236,7 +236,7 @@ it("shows DeepSeek Preview pill, install hint when uninstalled, and zero-key Pro
   );
   const table = await screen.findByRole("table", { name: "Providers" });
   const row = within(table).getByText("DeepSeek", { selector: ".name" }).closest("[role=row]") as HTMLElement;
-  expect(within(row).getByText("Preview", { selector: ".prov-preview-pill" })).toBeVisible();
+  expect(within(row).getByText("Preview", { selector: ".native-status-pill-label" })).toBeVisible();
   expect(within(row).getByText("npm i -g @deepseek-ai/dsh")).toBeVisible();
   unmount();
 

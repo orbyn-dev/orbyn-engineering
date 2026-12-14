@@ -8,7 +8,7 @@ test("resume the first unread file, then return to the same PR queue", async ({ 
   await row.press("Enter");
   await page.getByRole("tab", { name: /^Files changed/ }).click();
   await page.getByRole("button", { name: "Continue review" }).press("Enter");
-  await expect(page.locator(".pull-files summary").filter({ hasText: "auth/redirect.test.ts" })).toBeFocused();
+  await expect(page.locator(".pull-files .native-disclosure-trigger").filter({ hasText: "auth/redirect.test.ts" })).toBeFocused();
   await expect(page.getByRole("checkbox", { name: "Viewed auth/redirect.test.ts" })).not.toBeChecked();
   await page.goBack();
   await expect(row).toBeFocused();

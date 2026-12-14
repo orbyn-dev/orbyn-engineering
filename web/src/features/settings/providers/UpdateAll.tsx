@@ -1,4 +1,4 @@
-import { Check, ChevronLeft, Loader2 } from "lucide-react";
+import { ChevronLeft } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { EngineStatus } from "../../../api/types";
@@ -7,6 +7,7 @@ import { toFailure } from "../../../lib/useAsync";
 import { useWorkspace } from "../../../product/state/workspace";
 import { ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { Button } from "../../../ui/controls";
+import { StatusPill } from "../../../ui/native";
 import { SettingsBanner } from "../rows/SettingsBanner";
 import { useEngineUpdates } from "./engineUpdates";
 
@@ -48,9 +49,9 @@ function Row({ engine, result, line, running, final, retry }: { engine: EngineSt
           : <span className="sub">{done ? result.version ?? engine.latest ?? engine.version : engine.version}</span>}
       </span>
       <span className="set-update-end">
-        {failed ? <><span className="set-pill bad">Failed</span>{retry ? <Button small onClick={retry}>Try again</Button> : null}</>
-          : running ? <span className="set-pill"><Loader2 size={13} className="spin" aria-hidden />Updating…</span>
-          : done ? <span className="set-pill good"><Check size={13} aria-hidden />{!final && result.version ? `Updated to ${result.version}` : "Updated"}</span>
+        {failed ? <><StatusPill tone="failed" label="Failed" />{retry ? <Button small onClick={retry}>Try again</Button> : null}</>
+          : running ? <StatusPill tone="working" label="Updating…" />
+          : done ? <StatusPill tone="done" label={!final && result.version ? `Updated to ${result.version}` : "Updated"} />
           : null}
       </span>
     </div>
