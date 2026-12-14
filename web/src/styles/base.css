@@ -152,9 +152,8 @@ select {
  * A search or filter pill draws the field: its wrapper owns the fill, padding and focus ring, and the input inside is
  * bare. The global input rule above is more specific than a wrapper's own `.x input`, so without this the input
  * kept its white fill, border and padding and showed as a field inside the pill. The second `:not` lifts the
- * rule to 0,3,1, above `.settings-main input:not(...)` and the like. Add a new pill's
- * wrapper class here; fieldInPill.test.ts fails when a stylesheet has a bare input in a wrapper that is neither
- * here nor in its exemption list (fields whose input is the visible field).
+ * rule to 0,3,1, above `.settings-main input:not(...)` and the like. Add any new pill's
+ * wrapper class here so its inner input stays bare inside the pill.
  */
 :is(
     .set-find,

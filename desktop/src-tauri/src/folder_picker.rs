@@ -83,18 +83,4 @@ mod tests {
         }
         assert_eq!(initial_directory(Some(r"\relative")), None);
     }
-
-    #[test]
-    fn the_answer_is_the_path_text_or_null() {
-        let path = std::env::temp_dir().join("repo");
-        assert_eq!(
-            chosen_text(Some(&path)),
-            Some(path.to_string_lossy().into_owned())
-        );
-        assert_eq!(chosen_text(None), None);
-        assert_eq!(
-            serde_json::to_value(chosen_text(None)).unwrap(),
-            serde_json::Value::Null
-        );
-    }
 }

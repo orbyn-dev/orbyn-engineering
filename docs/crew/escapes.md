@@ -445,7 +445,7 @@ PR 1 to PR 4 already serve; 25 of the 28 frame ids in `web/src/features/crew/esc
   `LiveEscapeLog.tsx`, `LiveEscapePossible.tsx`, `LiveEscapeDetail.tsx`, `live/check.tsx`, `LiveEscapeSettings.tsx`,
   `LiveRouteCounts.tsx` and `LiveEscapeDashboard.tsx` draw them over `live/api.ts` and `live/useEscapes.ts`; `screens.ts` splits live from drawn and `names.ts` lists every
   frame. The drawn frames are `report.tsx`, `create-check.tsx`
-  and `create-check-tooling.tsx`. Tests: `live/*.test.tsx`, `frames.test.ts` and `web/e2e/crew-designs.spec.ts`.
+  and `create-check-tooling.tsx`. Tests: `live/*.test.tsx` and `frames.test.ts`.
 - **Writes stay a person's.** Every act is a person's click carrying `seen`; a stale answer shows the service's own words and
   reloads, and drawing a screen never writes. Settings save stays Planned (the thresholds read is bound; no write).
 - **Derived, not invented.** The log's limit banner draws only when the unfiltered read's total reaches the store's own 5,000 cap

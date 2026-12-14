@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { forgetKept } from "../../lib/keptData";
 import { useAsync } from "../../lib/useAsync";
+import { loadDevMock } from "../../product/devMocks";
 import { createCredentialsApi } from "./credentialsApi";
 import { createHostControl } from "./hostControl";
 import { hostCrashes, hostRows } from "./hostStatus";
@@ -46,7 +47,9 @@ const listeners = new Set<() => void>();
 // Dev only: `#/preview/engine-host` installs the mock so the screens can be seen before the routes exist. In a
 // production build the flag is false, this branch is dead code and the mock is never emitted.
 if (__ORBYN_PREVIEWS__ && typeof location !== "undefined" && location.hash.startsWith("#/preview/engine-host")) {
-  void import("../../../mock/engineHost").then((module) => setEngineHostApi(module.createEngineHostMock({ delayMs: 400 })));
+  void loadDevMock<{ createEngineHostMock(options: { delayMs: number }): EngineHostApi }>("engineHost").then((module) => {
+    if (module) setEngineHostApi(module.createEngineHostMock({ delayMs: 400 }));
+  });
 }
 
 export const engineHostApi = (): EngineHostApi => current;
