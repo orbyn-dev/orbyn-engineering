@@ -38,8 +38,6 @@
     "crates/orbyn-core/src/repos/tests.rs": 2002,
     "crates/orbyn-core/src/source_control/forge/tests.rs": 1621,
     "crates/orbyn-core/src/source_control/git.rs": 1636,
-    "crates/orbyn-core/src/store/mod.rs": 1592,
-    "crates/orbyn-core/src/store/runs.rs": 2370,
     "crates/orbyn-core/src/tools/mcp/tools/tests.rs": 3327,
     "crates/orbynd/src/routes/classes.rs": 1506,
     "crates/orbynd/src/routes/crew.rs": 1661,
