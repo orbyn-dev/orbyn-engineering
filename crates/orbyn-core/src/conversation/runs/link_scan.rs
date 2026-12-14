@@ -9,7 +9,7 @@ use orbyn_contracts::{AgUiEvent, LinkSuggestionKind};
 
 use crate::app::Core;
 use crate::store::Store;
-pub use crate::util::link_scan::{DetectedLink, MAX_LINKS_PER_TURN, extract_forge_links};
+pub use crate::util::link_scan::{DetectedLink, extract_forge_links};
 
 /// Maximum bytes buffered per turn for URL scanning.
 const MAX_SCAN_BYTES: usize = 512 * 1024;
@@ -273,7 +273,7 @@ mod tests {
             text.push_str(&format!("https://github.com/acme/app/issues/{n}\n"));
         }
         let links = extract_forge_links(&text);
-        assert_eq!(links.len(), MAX_LINKS_PER_TURN);
+        assert_eq!(links.len(), crate::util::link_scan::MAX_LINKS_PER_TURN);
         assert_eq!(links[0].kind, LinkSuggestionKind::Pull);
         assert_eq!(links[0].target_key, "acme/app#1");
         assert_eq!(links[1].target_key, "acme/app#2");

@@ -93,7 +93,6 @@ mod worktree;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use crate::redaction::Scrub;
 pub(crate) use workers::worker_refusal;
 
 pub use crate::redaction::{

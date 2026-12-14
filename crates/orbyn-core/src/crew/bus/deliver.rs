@@ -24,7 +24,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use orbyn_contracts::{CrewError, CrewMessage, MessageKind};
+use orbyn_contracts::{CrewMessage, MessageKind};
 use serde_json::json;
 
 use crate::agents::driver::SteerMessage;
