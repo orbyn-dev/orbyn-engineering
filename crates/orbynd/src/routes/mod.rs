@@ -31,6 +31,7 @@ mod crew_guards;
 mod crew_lessons;
 mod crew_map;
 mod crew_oracle;
+mod crew_reality;
 mod crew_skill_proposals;
 mod crew_tasks;
 mod crew_workspaces;

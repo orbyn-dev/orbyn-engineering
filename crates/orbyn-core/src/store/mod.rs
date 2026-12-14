@@ -1,5 +1,4 @@
 //! Durable state: transactional local SQLite operations; followers wake only after commit.
-
 mod account_sync;
 mod agent_projects;
 mod approvals;
@@ -106,6 +105,7 @@ mod crew_profile;
 mod crew_provenance;
 #[cfg(test)]
 mod crew_provenance_tests;
+pub(crate) mod crew_reality;
 mod crew_rerun;
 mod crew_resume;
 mod crew_review;

@@ -1,5 +1,4 @@
-//! Crew tables: verified objects in, the answer key kept apart, immutable rows, and the
-//! migration that creates them.
+//! Crew tables: verified objects in, answer key kept apart, immutable rows, and migrations.
 
 use crate::crew::lifecycle::Next;
 use orbyn_contracts::{AnswerKey, Brief, CrewObject, CrewThreadMode};
@@ -469,6 +468,8 @@ fn a_database_without_crew_tables_gets_them_in_30_to_39() {
             "crew_plan_steps",
             "crew_provenance_start",
             "crew_provider_holds",
+            "crew_reality_candidates",
+            "crew_reality_runs",
             "crew_reports",
             "crew_results",
             "crew_review_controls",

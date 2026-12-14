@@ -498,6 +498,21 @@ pub const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/projects/{id}/reality",
+        "Crew Reality: person key, local only, Preview, create a parallel reality testing run with isolated candidates",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/reality/{run_id}/evaluate",
+        "Crew Reality: person key, local only, Preview, record candidate evaluation against frozen base revision and fixture digest",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/reality/{run_id}/cancel",
+        "Crew Reality: person key, local only, Preview, cancel a parallel reality run while preserving isolated branches",
+    ),
+    (
+        "POST",
         "/api/crew/projects/{id}/workspaces/grants",
         "Crew Workspaces: person key, local only, Preview, create a fail-closed expiring role grant in a trusted project",
     ),

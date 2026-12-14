@@ -136,10 +136,9 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (127, include_str!("sql/private_security_reviews.sql")),
     (128, include_str!("crew_continuity.sql")),
     (129, include_str!("sql/crew_always_on_and_grants.sql")),
+    (130, include_str!("sql/crew_reality.sql")),
 ];
-// What each install, update and removal of an engine did: when, whether it worked, why not, the
-// command shown to a person and the installer's last lines (already redacted). Bounded per engine
-// by the writer, which keeps the newest twenty. Nothing here is secret.
+// Engine install/update/removal history (redacted, bounded per engine, no secrets).
 const ENGINE_INSTALLS: &str = r#"
 CREATE TABLE engine_installs (
     id TEXT PRIMARY KEY,

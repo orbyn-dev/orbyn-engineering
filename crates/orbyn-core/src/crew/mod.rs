@@ -64,6 +64,7 @@ pub mod profile;
 pub mod proposals;
 mod protect;
 mod prove_head;
+pub mod reality;
 mod recover;
 mod report;
 pub mod rerun;

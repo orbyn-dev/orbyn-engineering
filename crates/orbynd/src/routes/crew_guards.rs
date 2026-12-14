@@ -498,6 +498,21 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/projects/{id}/reality",
+        "core create_reality_run: Preview, person transport, trusted project, creates isolated parallel reality run with frozen baseRevision/fixtureDigest, secret screened, audited before mutation; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/reality/{run_id}/evaluate",
+        "core record_candidate_evaluation: Preview, person transport, trusted project, enforces frozen baseRevision/fixtureDigest, deterministic non-AI comparator, audited before mutation; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/reality/{run_id}/cancel",
+        "core cancel_reality_run: Preview, person transport, trusted project, reversible cancel preserving isolated candidate branches, audited before mutation; local only",
+    ),
+    (
+        "POST",
         "/api/crew/projects/{id}/workspaces/grants",
         "core grant_role_app_access: Preview, person transport, trusted project, fail-closed expiring role grant, Reviewer strictly read-only, audited before mutation; local only",
     ),
