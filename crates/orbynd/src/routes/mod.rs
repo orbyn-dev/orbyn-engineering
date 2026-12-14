@@ -25,6 +25,7 @@ mod crew_decisions;
 mod crew_dev;
 mod crew_escapes;
 mod crew_futures;
+mod crew_guards;
 mod crew_lessons;
 mod crew_map;
 mod crew_oracle;
