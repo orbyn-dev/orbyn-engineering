@@ -38,6 +38,9 @@ const rememberClosed = (layoutKey: string, tabs: RightTab[]) => {
 };
 
 interface UiState extends Prefs {
+  /** True while the integrated web IDE workspace owns the file editor and terminal panes. Never persisted. */
+  ideIntegrated: boolean;
+  setIdeIntegrated(on: boolean): void;
   /** Counts saved server preferences, so a mounted reader can read them again. Never persisted. */
   preferencesRevision: number;
   bumpPreferencesRevision(): void;
@@ -358,6 +361,10 @@ export const useUi = create<UiState>((set, get) => {
       const { [DRAFT_LAYOUT]: _draft, ...others } = state.layouts;
       set({ layouts: others, layoutKey: threadId });
       savePrefs();
+    },
+    ideIntegrated: false,
+    setIdeIntegrated(ideIntegrated) {
+      set({ ideIntegrated });
     },
     preferencesRevision: 0,
     bumpPreferencesRevision() {

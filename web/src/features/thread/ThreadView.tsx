@@ -75,6 +75,7 @@ export function ThreadView({ id }: { id: string }) {
   const projects = useWorkspace((state) => state.projects.data);
   const setLastThread = useUi((state) => state.setLastThread);
   const panelPref = useUi((state) => state.panelOpen);
+  const ideIntegrated = useUi((state) => state.ideIntegrated);
   const closePanel = useUi((state) => state.closePanel);
   const setPanelOpen = useUi((state) => state.setPanelOpen);
   const panelTab = useUi((state) => state.panelTab);
@@ -150,26 +151,27 @@ export function ThreadView({ id }: { id: string }) {
     useUi.getState().setPanelNarrow(phone);
   }, [phone]);
   const panelOpen = panelPref;
+  const effectivePanelOpen = panelOpen && !ideIntegrated;
   // Over the thread, Escape closes the panel and focus goes back to the header button.
-  useEscapeClose(panelOpen && overlays && !maximized, () => setPanelOpen(false), () =>
+  useEscapeClose(effectivePanelOpen && overlays && !maximized, () => setPanelOpen(false), () =>
     document.querySelector<HTMLElement>("[data-panel-toggle]"),
   );
   // A small window has room for the sidebar drawer or the panel, not both: opening one closes the other.
   useEffect(() => {
-    if (panelOpen && layout === "small") useSidebarDrawer.getState().close();
-  }, [panelOpen, layout]);
+    if (effectivePanelOpen && layout === "small") useSidebarDrawer.getState().close();
+  }, [effectivePanelOpen, layout]);
   // Escape can close the overlay through the shell before its own listener runs. Return focus after
   // the header is visible, without taking it from a control the person chose outside the panel.
   const focusToggleOnClose = useRef(false);
   useEffect(() => {
-    if (panelOpen) { focusToggleOnClose.current = overlays; return; }
+    if (effectivePanelOpen) { focusToggleOnClose.current = overlays; return; }
     if (!focusToggleOnClose.current) return;
     focusToggleOnClose.current = false;
     const active = document.activeElement;
     if (!phone && active && active !== document.body && !active.closest(".context, .context-scrim")) return;
     document.querySelector<HTMLElement>("[data-panel-toggle]")?.focus();
-  }, [panelOpen, phone, overlays]);
-  const panelPresent = useLingering(panelOpen, motion.exitMs);
+  }, [effectivePanelOpen, phone, overlays]);
+  const panelPresent = useLingering(effectivePanelOpen, motion.exitMs);
   // A panel that is already open when the thread appears stays still; later opens and closes slide.
   const panelMoves = useSettledAfter(thread ? id : null);
 
@@ -196,7 +198,7 @@ export function ThreadView({ id }: { id: string }) {
 
   const engine = engineById(engines, thread.engine);
   // The panel takes the thread's place on the phone and when maximised; otherwise it docks or floats over it.
-  const swapped = panelOpen && (phone || maximized);
+  const swapped = effectivePanelOpen && (phone || maximized);
 
   const beforeSend = async () => {
     if (!hero) return;
@@ -313,11 +315,11 @@ export function ThreadView({ id }: { id: string }) {
         </div>
         {panelOpen && panelTab === "terminal" ? null : <TerminalBar threadId={id} onOpen={() => openPanelTab("terminal")} />}
       </section>
-      {panelPresent ? (
+      {!ideIntegrated && panelPresent ? (
         <PanelHost
           thread={thread}
           mode={phone ? "sheet" : overlays ? "overlay" : "docked"}
-          closing={!panelOpen}
+          closing={!effectivePanelOpen}
           moves={panelMoves}
           maximized={maximized}
           content={{
