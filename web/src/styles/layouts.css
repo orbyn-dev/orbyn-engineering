@@ -1,5 +1,5 @@
 /* Workspace layouts, chosen in Settings › Appearance and set on <html data-workspace>.
-   Console is the base styling in shell.css and thread.css; Ledger and Reading adjust it.
+   Console is the base styling in shell.css and features/thread/styles/thread-core.css; Ledger and Reading adjust it.
    They change arrangement and density only, never colour or behaviour. */
 
 /* Ledger: threads that need you sort first (groups.ts); rows are denser. */
@@ -100,7 +100,7 @@
   }
 }
 :root[data-workspace="reading"] .shell:not([data-reading-nav="open"]):is([data-layout="medium"], [data-layout="wide"], [data-layout="xwide"]) > .main {
-  /* The one row: the title bar floats over the top of the page (see shell.css), so there is no row above it. */
+  /* The one row: the title bar floats over the top of the page (see shell.css and shell-chrome.css), so there is no row above it. */
   grid-area: 1 / 1;
   border-top: 0;
   border-left: 0;

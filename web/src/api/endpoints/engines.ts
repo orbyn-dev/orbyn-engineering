@@ -1,0 +1,124 @@
+import { request } from "./transport";
+import type { AppUpdateRequest } from "../../generated/AppUpdateRequest";
+import type { BinaryProbe } from "../../generated/BinaryProbe";
+import type { DependencyHealth } from "../../generated/DependencyHealth";
+import type { EngineUpdateOutcome } from "../../generated/EngineUpdateOutcome";
+import type { GateHistorySummary } from "../../generated/GateHistorySummary";
+import type { ProbeBinary } from "../../generated/ProbeBinary";
+import type { SkillPackStatus } from "../../generated/SkillPackStatus";
+import type { TaskRun } from "../../generated/TaskRun";
+import type { WebhookAddress } from "../../generated/WebhookAddress";
+import type { WebhookDelivery } from "../../generated/WebhookDelivery";
+import type { WebhookEndpoint } from "../../generated/WebhookEndpoint";
+import type {
+  ApplyAllResult,
+  CleanupPreview,
+  CustomEngine,
+  EditorInfo,
+  EngineFeedbackReceipt,
+  EngineFeedbackRequest,
+  EngineLimits,
+  EngineModels,
+  EngineStatus,
+  EngineTools,
+  KeybindingsView,
+  LimitsOverview,
+  NativeSessionCount,
+  ScheduledTask,
+  ServerInfo,
+  ServerSettings,
+  ShellAction,
+  ShellStatus,
+  UpdateStatus,
+  UsageReport,
+  UsageScanProgress,
+} from "../types";
+
+const q = encodeURIComponent;
+
+export const engineEndpoints = {
+  /** Whether GitHub and each provider's service answer from this machine. Asked for, never polled by the service. */
+  dependencyHealth: (signal?: AbortSignal) =>
+    request<DependencyHealth>("GET", "/api/health/dependencies", undefined, signal),
+  /** Whether a program path runs, and its version. Runs `--version` with no shell, for at most five seconds. */
+  probeBinary: (path: string) =>
+    request<BinaryProbe>("POST", "/api/engines/probe-binary", { path } satisfies ProbeBinary),
+  /** How many conversations an engine keeps in its own history folder. */
+  nativeSessionCount: (engineId: string, signal?: AbortSignal) =>
+    request<NativeSessionCount>("GET", `/api/engines/${q(engineId)}/native-sessions/count`, undefined, signal),
+  /** What Delete now, or Delete settled worktrees, would remove: counts and sizes. Changes nothing. `kinds` limits it to those entry kinds. */
+  storageCleanupPreview: (signal?: AbortSignal, kinds?: string[]) =>
+    request<CleanupPreview>("GET", `/api/storage/cleanup/preview${kinds ? `?kinds=${kinds.map(encodeURIComponent).join(",")}` : ""}`, undefined, signal),
+  /** A task's last 50 firings, newest first. */
+  taskRuns: (taskId: string, signal?: AbortSignal) =>
+    request<TaskRun[]>("GET", `/api/tasks/${q(taskId)}/runs`, undefined, signal),
+  /** Whether the webhook takes requests and its address up to the token, which is never returned. */
+  taskWebhook: (taskId: string, signal?: AbortSignal) =>
+    request<WebhookAddress>("GET", `/api/tasks/${q(taskId)}/webhook`, undefined, signal),
+  /** Every scheduled task, with when it last ran. */
+  tasks: (signal?: AbortSignal) => request<ScheduledTask[]>("GET", "/api/tasks", undefined, signal),
+  /** Starts a task's run now, outside its schedule. */
+  runTask: (taskId: string) => request<void>("POST", `/api/tasks/${q(taskId)}/run`),
+  /** What a task's webhook received, newest first, each with the sender the headers name when they name one. */
+  taskDeliveries: (taskId: string, signal?: AbortSignal) =>
+    request<WebhookDelivery[]>("GET", `/api/tasks/${q(taskId)}/deliveries`, undefined, signal),
+  /** Issues a new webhook address. The old one stops working, and the new one is returned only here. */
+  rotateTaskWebhook: (taskId: string) =>
+    request<WebhookEndpoint>("POST", `/api/tasks/${q(taskId)}/webhook`),
+  /** The same for Settings: an engine, without a thread. */
+  engineTools: (engine: string, refresh = false, signal?: AbortSignal) =>
+    request<EngineTools>("GET", `/api/engines/${q(engine)}/tools${refresh ? "?refresh=1" : ""}`, undefined, signal),
+  keybindings: (signal?: AbortSignal) =>
+    request<KeybindingsView>("GET", "/api/keybindings", undefined, signal, { share: true }),
+  usage: (days: number, signal?: AbortSignal, device?: string) =>
+    request<UsageReport>("GET", `/api/usage?days=${days}${device && device !== "all" ? `&device=${q(device)}` : ""}`, undefined, signal),
+  refreshUsage: (days: number, device?: string) =>
+    request<UsageReport>("POST", `/api/usage/refresh?days=${days}${device && device !== "all" ? `&device=${q(device)}` : ""}`),
+  /** Files done against files total per engine while a usage scan runs (a refresh during a scan joins it). */
+  usageScan: (signal?: AbortSignal) => request<UsageScanProgress>("GET", "/api/usage/scan", undefined, signal),
+  engineLimits: (engine: string, force: boolean, signal?: AbortSignal) =>
+    request<EngineLimits>("GET", `/api/engines/${q(engine)}/limits${force ? "?force=true" : ""}`, undefined, signal),
+  limits: (force: boolean, signal?: AbortSignal) =>
+    request<LimitsOverview>("GET", `/api/limits${force ? "?force=true" : ""}`, undefined, signal),
+  /** `refresh` reads now, whatever the service has kept, for a check the person asked for. */
+  updates: (signal?: AbortSignal, refresh = false) =>
+    request<UpdateStatus>("GET", `/api/updates${refresh ? "?refresh=1" : ""}`, undefined, signal),
+  shell: (signal?: AbortSignal, fresh = false) =>
+    request<ShellStatus>("GET", "/api/shell", undefined, signal, { share: true, fresh }),
+  shellAction: (action: ShellAction) => request<void>("POST", "/api/shell/actions", { action }),
+  checkUpdates: () => request<UpdateStatus>("POST", "/api/updates/check"),
+  applyAppUpdate: (update: AppUpdateRequest) => request<void>("POST", "/api/updates/app/apply", update),
+  downloadAppUpdate: (update: AppUpdateRequest) => request<void>("POST", "/api/updates/app/download", update),
+  applyAllUpdates: () => request<ApplyAllResult>("POST", "/api/updates/apply-all"),
+  settings: (signal?: AbortSignal) =>
+    request<ServerSettings>("GET", "/api/settings", undefined, signal),
+  putSettings: (body: ServerSettings) => request<ServerSettings>("PUT", "/api/settings", body),
+  /** Changes some settings on top of what the service holds now. PUT replaces everything,
+   * so building the body from a screen's older copy could undo someone else's change. */
+  updateSettings: async (change: (current: ServerSettings) => ServerSettings) =>
+    engineEndpoints.putSettings(change(await engineEndpoints.settings())),
+
+  skills: (signal?: AbortSignal) => request<SkillPackStatus>("GET", "/api/skills", undefined, signal),
+  info: (signal?: AbortSignal) =>
+    request<ServerInfo>("GET", "/api/info", undefined, signal, { share: true }),
+  signIn: (key: string) => request<void>("POST", "/auth/session", { key }),
+  editors: (signal?: AbortSignal) => request<EditorInfo[]>("GET", "/api/editors", undefined, signal, { share: true }),
+
+  engines: (signal?: AbortSignal) =>
+    request<EngineStatus[]>("GET", "/api/engines", undefined, signal),
+  models: (engine: string, signal?: AbortSignal, refresh = false) =>
+    request<EngineModels>("GET", `/api/engines/${q(engine)}/models${refresh ? "?refresh=true" : ""}`, undefined, signal),
+  sendFeedback: (engine: string, body: EngineFeedbackRequest) =>
+    request<EngineFeedbackReceipt>("POST", `/api/engines/${q(engine)}/feedback`, body),
+  refreshEngines: () => request<EngineStatus[]>("POST", "/api/engines/refresh"),
+  updateEngine: (id: string) => request<void>("POST", `/api/engines/${q(id)}/update`),
+  updateAllEngines: () => request<EngineUpdateOutcome[]>("POST", "/api/engines/update-all"),
+  installEngine: (id: string) => request<EngineStatus>("POST", `/api/engines/${q(id)}/install`),
+  installRecommended: (id: string) => request<void>("POST", `/api/engines/${q(id)}/install-recommended`),
+  addCustomEngine: (body: CustomEngine) =>
+    request<EngineStatus>("POST", "/api/engines/custom", body),
+  removeCustomEngine: (id: string) => request<void>("DELETE", `/api/engines/custom/${q(id)}`),
+
+  gateHistory: (signal?: AbortSignal) =>
+    request<GateHistorySummary>("GET", "/api/gate/history", undefined, signal),
+};

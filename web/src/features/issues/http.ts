@@ -12,7 +12,7 @@ import type { StartIssueThread } from "../../generated/StartIssueThread";
 import type {
   CreateIssueInput, IssueDetail, IssueFind, IssueList, IssueListFailure, IssueQuery, IssueRef, IssueTarget, IssuesApi, ThreadDraft, TrackerKind, TrackerRow, TrackerScopes,
 } from "./contract";
-import { assigneeIdsProblem, commentProblem, createProblem, readCandidates, readComment, readDetail, readTemplates, routeAbsent, updateProblem } from "./edit";
+import { assigneeIdsProblem, commentProblem, createProblem, readCandidates, readComment, readDetail, readTemplates, routeAbsent, updateProblem } from "./model/edit";
 
 /**
  * The HTTP client behind `IssuesApi`: one function per route in docs/issues.md, through the app's own `request`, which adds the

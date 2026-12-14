@@ -222,24 +222,7 @@ pub fn on_action(app: &AppHandle, action: ShellAction) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    struct Folder(PathBuf);
-
-    impl Folder {
-        fn new(name: &str) -> Self {
-            let path =
-                std::env::temp_dir().join(format!("orbyn-shell-{name}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&path);
-            std::fs::create_dir_all(&path).unwrap();
-            Self(path)
-        }
-    }
-
-    impl Drop for Folder {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
+    use crate::testing::TempDir;
 
     fn target(root: &Path) -> PathBuf {
         let name = if cfg!(windows) { "orbyn.exe" } else { "orbyn" };
@@ -248,11 +231,11 @@ mod tests {
 
     #[test]
     fn the_command_installs_moves_with_the_app_and_comes_out() {
-        let folder = Folder::new("install");
-        let path = cli_path(&folder.0, &folder.0);
-        install_cli(&path, &target(&folder.0)).unwrap();
+        let folder = TempDir::new("shell-install");
+        let path = cli_path(folder.path(), folder.path());
+        install_cli(&path, &target(folder.path())).unwrap();
         assert!(is_ours(&path));
-        install_cli(&path, &target(&folder.0.join("moved"))).unwrap();
+        install_cli(&path, &target(&folder.path().join("moved"))).unwrap();
         assert!(is_ours(&path));
         remove_cli(&path).unwrap();
         assert!(std::fs::symlink_metadata(&path).is_err());
@@ -346,11 +329,11 @@ mod tests {
 
     #[test]
     fn something_else_at_that_path_is_left_alone() {
-        let folder = Folder::new("refuse");
-        let path = cli_path(&folder.0, &folder.0);
+        let folder = TempDir::new("shell-refuse");
+        let path = cli_path(folder.path(), folder.path());
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, "mine").unwrap();
-        assert!(install_cli(&path, &target(&folder.0)).is_err());
+        assert!(install_cli(&path, &target(folder.path())).is_err());
         assert!(remove_cli(&path).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "mine");
     }

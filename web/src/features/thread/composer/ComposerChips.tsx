@@ -7,7 +7,7 @@ import { useComposerChips } from "../../../product/state/composerChipStore";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { chipLabel, chipsClipboard, type ComposerChip, type ReviewChip } from "../../../product/composer/composerContext";
-import { ChipHidden } from "./ChipHidden";
+import { ChipHidden } from "./chips/ChipHidden";
 
 const ICONS = {
   file: FileCode,

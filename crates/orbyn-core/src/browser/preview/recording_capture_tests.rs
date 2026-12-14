@@ -19,7 +19,7 @@ struct Fixture {
     server: tokio::task::JoinHandle<()>,
     pumping: Option<tokio::task::JoinHandle<()>>,
     _viewer: broadcast::Receiver<Arc<str>>,
-    root: PathBuf,
+    _dir: crate::testing::TempDir,
 }
 
 impl Fixture {
@@ -85,7 +85,7 @@ impl Fixture {
         let manager = PreviewManager::default();
         lock(&manager.tabs).insert("tab".into(), tab.clone());
         let viewer = tab.frames.subscribe();
-        let root = std::env::temp_dir().join(format!("recording-capture-{}", new_id()));
+        let _dir = crate::testing::TempDir::new();
         let fixture = Self {
             manager,
             tab,
@@ -94,7 +94,7 @@ impl Fixture {
             server,
             pumping: None,
             _viewer: viewer,
-            root,
+            _dir,
         };
         fixture.start_recording("first");
         fixture
@@ -105,7 +105,7 @@ impl Fixture {
             .start_recording(
                 "thread",
                 "tab",
-                self.root.join(name),
+                self._dir.path().join(name),
                 PreviewRecordingOptions {
                     fps: 10,
                     show_mouse_presses: true,
@@ -148,7 +148,11 @@ impl Fixture {
         tokio::time::timeout(Duration::from_secs(2), owner.wait_for_frames(count))
             .await
             .unwrap();
-        let path = self.root.join(clip).join(format!("{:06}.jpg", count - 1));
+        let path = self
+            ._dir
+            .path()
+            .join(clip)
+            .join(format!("{:06}.jpg", count - 1));
         image::open(path).unwrap().to_rgb8()
     }
 
@@ -165,7 +169,6 @@ impl Fixture {
             .await
             .unwrap()
             .unwrap();
-        std::fs::remove_dir_all(self.root).unwrap();
     }
 }
 

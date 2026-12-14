@@ -78,7 +78,7 @@ pub async fn list(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
-    state.core.store.thread(&id)?;
+    state.core.thread(&id)?;
     Ok(Json(state.core.previews.list(&id)))
 }
 
@@ -125,7 +125,7 @@ pub async fn window(
     State(state): State<AppState>,
     Path((id, tab)): Path<(String, String)>,
 ) -> ApiResult<StatusCode> {
-    state.core.store.thread(&id)?;
+    state.core.thread(&id)?;
     // The manager checks that this tab actually belongs to this thread.
     drop(state.core.previews.subscribe(&id, &tab)?);
     state.core.shell.preview_window(&id, &tab)?;
@@ -377,7 +377,7 @@ pub async fn clear_console(
     State(state): State<AppState>,
     Path((id, tab)): Path<(String, String)>,
 ) -> ApiResult<StatusCode> {
-    state.core.store.thread(&id)?;
+    state.core.thread(&id)?;
     state.core.previews.clear_console(&id, &tab)?;
     Ok(StatusCode::NO_CONTENT)
 }

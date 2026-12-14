@@ -11,12 +11,7 @@ pub(super) struct Checkout {
     pub(super) base: PathBuf,
     pub(super) data: PathBuf,
     pub(super) path: PathBuf,
-}
-
-impl Drop for Checkout {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.base);
-    }
+    _dir: crate::testing::TempDir,
 }
 
 const FILES: [&str; 5] = [
@@ -29,13 +24,12 @@ const FILES: [&str; 5] = [
 
 /// A Git checkout inside a data folder, with `FILES` committed.
 pub(super) fn checkout() -> Checkout {
-    let base = std::fs::canonicalize(std::env::temp_dir())
-        .unwrap()
-        .join(format!("orbyn-lease-{}", crate::util::new_id()));
+    let dir = crate::testing::TempDir::new();
+    let base = dir.path().to_path_buf();
     let data = base.join("data");
     let path = data.join("workspace/repo/p");
-    for dir in ["runs/mine", "workspace/lib"] {
-        std::fs::create_dir_all(data.join(dir)).unwrap();
+    for folder in ["runs/mine", "workspace/lib"] {
+        std::fs::create_dir_all(data.join(folder)).unwrap();
     }
     std::fs::create_dir_all(&path).unwrap();
     for file in FILES {
@@ -48,7 +42,12 @@ pub(super) fn checkout() -> Checkout {
     crate::testing::run_git(&path, &["config", "user.name", "T"]);
     crate::testing::run_git(&path, &["add", "."]);
     crate::testing::run_git(&path, &["commit", "-q", "-m", "first"]);
-    Checkout { base, data, path }
+    Checkout {
+        base,
+        data,
+        path,
+        _dir: dir,
+    }
 }
 
 pub(super) fn rules(c: &Checkout, lease: &[(&str, bool)]) -> Confinement {

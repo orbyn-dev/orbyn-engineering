@@ -18,7 +18,7 @@ pub fn routes() -> Router<AppState> {
 }
 
 async fn workspace_status(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
-    let projects = state.core.store.list_projects()?;
+    let projects = state.core.list_projects()?;
     Ok(Json(state.core.workspace.status(&projects).await?))
 }
 

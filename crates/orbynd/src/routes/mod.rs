@@ -37,6 +37,7 @@ mod explorer;
 mod files;
 mod gate;
 mod governance;
+mod ide;
 mod interactions;
 mod issues;
 mod library;
@@ -198,6 +199,7 @@ pub fn router(state: AppState) -> Router {
         .merge(threads::routes())
         .merge(workspace::routes())
         .merge(shell::routes())
+        .merge(ide::routes())
         .merge(updates::routes())
         .merge(composer::routes())
         .merge(assets::routes())

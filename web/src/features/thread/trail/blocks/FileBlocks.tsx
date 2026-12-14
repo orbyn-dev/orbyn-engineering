@@ -1,5 +1,5 @@
 import { FileDiff as FileDiffIcon, FileText, FolderOpen, SquarePen } from "lucide-react";
-import { DROPPED_OUTPUT_LABEL, editDiff, isDroppedOutputNotice, readRange, sourceLines, pluralize, editStat } from "../../toolCalls";
+import { DROPPED_OUTPUT_LABEL, editDiff, isDroppedOutputNotice, readRange, sourceLines, pluralize, editStat } from "../../tools/toolCalls";
 import { BlockHead } from "./BlockParts";
 import { GenericBlock } from "./GenericBlock";
 import { InspectItem } from "./InspectItem";

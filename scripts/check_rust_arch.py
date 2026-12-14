@@ -62,29 +62,9 @@ SPAWN_EXCEPTIONS = {
         1,
         "the login-shell PATH probe starts from a cleared environment so the service's tokens and ORBYN_* settings never reach a person's rc files; every routed helper widens PATH through this same probe, so routing it would recurse",
     ),
-    "crates/orbynd/src/bin/orbyn.rs": (
-        6,
-        "CLI binary launches sidecar and shell commands via `Command as Process` outside `host::child_env`; tracked for Wave 3B routing",
-    ),
     "crates/orbynd/src/bin/orbyn_fake_engine/": (
         3,
         "the fake engine binary used by tests, never shipped: the ACP bridge it starts and the one tool call it makes (acp.rs), and the stand-in `git` (main.rs) that forwards its arguments to the real Git named by ORBYN_FAKE_GIT_REAL; none takes user text",
-    ),
-    "desktop/src-tauri/src/activity.rs": (
-        1,
-        "desktop/src-tauri is outside orbyn-core and spawns macOS caffeinate directly; tracked for Wave 3D env scrubbing",
-    ),
-    "desktop/src-tauri/src/core_process.rs": (
-        1,
-        "desktop/src-tauri is outside orbyn-core and launches the sidecar directly; tracked for Wave 3D env scrubbing",
-    ),
-    "desktop/src-tauri/src/power.rs": (
-        1,
-        "desktop/src-tauri is outside orbyn-core and launches power helper directly; tracked for Wave 3D env scrubbing",
-    ),
-    "desktop/src-tauri/src/snapshot/macos.rs": (
-        1,
-        "desktop/src-tauri is outside orbyn-core and opens macOS settings directly; tracked for Wave 3D env scrubbing",
     ),
 }
 

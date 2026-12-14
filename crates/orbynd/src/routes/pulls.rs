@@ -810,10 +810,10 @@ async fn linked_pulls(
     Path(id): Path<String>,
     Query(query): Query<RepoQuery>,
 ) -> ApiResult<impl IntoResponse> {
-    state.core.store.thread(&id)?;
+    state.core.thread(&id)?;
     let reply = orbyn_core::in_repo(query.repo_id, async {
         let repo = state.core.pull_repo(&id)?;
-        state.core.store.linked_pulls(&id, &repo)
+        state.core.linked_pulls(&id, &repo)
     })
     .await?;
     Ok(Json(reply))

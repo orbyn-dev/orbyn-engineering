@@ -1,0 +1,285 @@
+.popup-menu {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  /* Its own width, not what is left before the window edge, so placement sees an overflow. */
+  width: max-content;
+  min-width: 160px;
+  max-width: min(320px, calc(100vw - 16px));
+  max-height: min(400px, calc(100dvh - 16px));
+  padding: 5px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: var(--radius-lg);
+  background: var(--color-raised);
+  box-shadow:
+    0 10px 30px var(--color-shadow),
+    0 0 0 1px var(--color-borderStrong);
+  transition:
+    translate var(--m-base) var(--m-out),
+    scale var(--m-base) var(--m-out),
+    opacity var(--m-base) var(--m-out);
+}
+.popup-menu::-webkit-scrollbar-track {
+  margin-block: 8px;
+}
+/* Enter: fade, rise 4px and settle from .98 at the trigger. */
+@starting-style {
+  .popup-menu {
+    translate: 0 -4px;
+    scale: 0.98;
+    opacity: 0;
+  }
+}
+
+.popup-menu button {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 9px;
+  min-height: 30px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-textSoft);
+  font-size: var(--text-nav);
+  text-align: left;
+  cursor: pointer;
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .popup-menu button {
+    min-height: var(--button-h-sm);
+  }
+}
+.popup-menu button:hover:not(:disabled),
+.popup-menu button:focus-visible {
+  background: var(--color-selected);
+  color: var(--color-text);
+  outline: none;
+}
+.popup-menu button[data-destructive] {
+  color: var(--color-danger);
+}
+.popup-menu .menu-lead {
+  display: inline-flex;
+  flex: none;
+  width: 14px;
+}
+.popup-menu .menu-chev {
+  margin-left: auto;
+  color: var(--color-muted);
+}
+.popup-menu .menu-shortcut {
+  margin-left: auto;
+  padding-left: 18px;
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-label);
+}
+/* A row that carries a label of its own, such as Crew views and its Planned pill: the pill sits where a shortcut would. */
+.popup-menu .menu-planned-row {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 9px;
+}
+.popup-menu .menu-planned-row .pill {
+  margin-left: auto;
+}
+.menu-separator {
+  height: 1px;
+  margin: 4px 0;
+  border: 0;
+  background: var(--color-divider);
+}
+.popup-menu button:disabled {
+  color: var(--color-faint);
+  cursor: default;
+}
+.popup-menu button[aria-current],
+.popup-menu button[data-option-on] {
+  color: var(--color-text);
+}
+/* Leaving: a menu or popover stays mounted, inert, and fades out over --m-base-out with --m-io,
+   opacity only. Reduced motion keeps the same fade over --m-fast (the global block below). */
+.popup-menu[data-closing],
+.menu[data-closing],
+.mention-menu[data-closing],
+.model-picker[data-closing],
+.traits-menu[data-closing] {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--m-base-out) var(--m-io);
+}
+.hover-card {
+  position: fixed;
+  z-index: 55;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 320px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--color-raised) 84%, transparent);
+  backdrop-filter: blur(16px);
+  box-shadow:
+    inset 0 0 0 1px var(--color-outline),
+    0 18px 44px -18px var(--color-shadow);
+  font-size: var(--text-meta);
+  pointer-events: none;
+  transition:
+    translate var(--m-fast) var(--m-out),
+    scale var(--m-fast) var(--m-out),
+    opacity var(--m-fast) var(--m-out);
+  transform-origin: left top;
+}
+@starting-style {
+  .hover-card {
+    translate: 0 -2px;
+    scale: 0.98;
+    opacity: 0;
+  }
+}
+.hover-card-title {
+  overflow: hidden;
+  color: var(--color-text);
+  font-weight: 500;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hover-card-rows {
+  display: grid;
+  gap: 6px;
+  padding-left: 2px;
+  color: var(--color-muted);
+}
+.hover-card-rows > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.hover-card-rows svg {
+  flex: none;
+}
+.hover-card-rows span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hover-card .badge,
+.hover-card .engine-glyph {
+  width: 12px;
+  height: 12px;
+}
+.toasts {
+  position: fixed;
+  z-index: 70;
+  right: 16px;
+  left: auto;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  max-width: min(360px, calc(100vw - 32px));
+  pointer-events: none;
+}
+.toast {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: min(300px, 100%);
+  max-width: 100%;
+  padding: 10px 12px 10px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  color: var(--color-text);
+  box-shadow:
+    0 10px 30px var(--color-shadow),
+    0 0 0 1px var(--color-borderStrong);
+  font-size: var(--text-nav);
+  pointer-events: auto;
+  transition:
+    translate var(--m-base) var(--m-out),
+    opacity var(--m-base) var(--m-out);
+}
+.toast > svg {
+  flex: none;
+  margin-right: -2px;
+}
+.toast-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin: 0 3px 0 1px;
+  border-radius: 50%;
+  background: var(--color-warn);
+}
+.toast-action {
+  margin-left: auto;
+}
+.toast-failed {
+  color: var(--color-danger);
+}
+.star-prompt {
+  align-items: flex-start;
+  max-width: 360px;
+  padding: 14px;
+}
+.folders-notice {
+  align-items: flex-start;
+  max-width: 360px;
+  padding: 14px;
+}
+.folders-notice-body {
+  min-width: 0;
+  flex: 1;
+}
+.folders-notice-body p {
+  margin: 6px 0 12px;
+  color: var(--color-muted);
+}
+.star-prompt-icon {
+  flex: none;
+  color: var(--color-warn);
+}
+.star-prompt-body {
+  min-width: 0;
+  flex: 1;
+}
+.star-prompt-body p {
+  margin: 6px 0 12px;
+  color: var(--color-muted);
+}
+.star-prompt-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+/* Clone jobs are toasts, so they stack inside .toasts: that is the designed toast position, clear of
+   the sidebar's footer, and the one live region a failure is announced from. A layer of their own at
+   a fixed offset sat over the sidebar's Engines chip. */
+.clone-jobs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.clone-job {
+  max-width: min(420px, 100%);
+}
+.clone-job-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@starting-style {
+  .toast {
+    translate: 0 12px;
+    opacity: 0;
+  }
+}

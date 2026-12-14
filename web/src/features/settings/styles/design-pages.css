@@ -1,0 +1,350 @@
+/* The Claude path choices: the frame draws two setting rows, the SDK one carrying Default. */
+.claude-path-choices {
+  display: flex;
+  flex-direction: column;
+}
+.claude-path-choice {
+  justify-content: flex-start;
+  gap: 12px;
+  cursor: pointer;
+}
+.claude-path-choice .set-radio {
+  margin-top: 0;
+}
+.claude-path-choice[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.6;
+}
+.claude-path-label {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.claude-path-help,
+.claude-path-next {
+  padding: 0 0 8px;
+}
+.claude-path-host {
+  margin-top: 12px;
+}
+.set-radio {
+  display: inline-block;
+  position: relative;
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin-top: 3px;
+  border: 1.5px solid var(--color-borderStrong);
+  border-radius: 50%;
+}
+.set-radio.on {
+  border-color: var(--color-text);
+}
+.set-radio.on::after {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  background: var(--color-text);
+}
+.set-pill.dot::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+/* A group's heading inside the one providers table. */
+.set-grp-row {
+  display: block;
+}
+.set-grp-row > .set-grp {
+  display: block;
+}
+.set-grp-row + .set-tr {
+  border-top: 1px solid var(--color-border);
+}
+/* A provider's states side by side: the ready or update pill and every label the service gives it. */
+.set-states {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* Where Keybindings is stored: the label and the path in a field-sized box. */
+.set-stored {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding-top: 8px;
+  font-size: var(--text-small);
+}
+.set-path {
+  display: inline-block;
+  line-height: 26px;
+  vertical-align: middle;
+  height: 28px;
+  min-width: 0;
+  max-width: min(100%, 480px);
+  padding: 0 10px;
+  border: 1px solid var(--color-borderStrong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* An installer's command and last lines, in the provider page (pa-log, pa-cap in the install-* frames). */
+.pa-log {
+  display: flex;
+  flex-direction: column;
+  margin: 8px 0 2px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--color-sunken);
+  color: var(--color-textSoft);
+  font: 11.5px/1.65 var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.pa-log b {
+  font-weight: 400;
+  color: var(--color-text);
+}
+.pa-log .bad {
+  color: var(--color-danger);
+}
+.pa-cap {
+  padding: 8px 0 2px;
+  color: var(--color-muted);
+  font-size: 11.5px;
+}
+
+/* The breadcrumb above the page title, and the way back that replaces it on a sub-page in a narrow window (pb-k55-*). */
+.settings-crumbs {
+  flex: none;
+  width: 100%;
+  max-width: none;
+  margin-inline: 0;
+  padding: 18px 32px 0;
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+}
+.settings-crumbs ol {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.settings-crumbs li {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.settings-crumbs a {
+  color: var(--color-muted);
+  text-decoration: none;
+}
+.settings-crumbs a:hover {
+  color: var(--color-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.settings-crumbs a:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+.settings-crumbs b {
+  color: var(--color-text);
+  font-weight: 500;
+}
+.settings-crumbs-back {
+  width: 100%;
+  max-width: none;
+  margin-inline: 0;
+  padding: 18px 16px 0;
+}
+.settings-crumbs-back a {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--color-textSoft);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: nowrap;
+}
+.settings-crumbs + .settings-head {
+  padding-top: 6px;
+}
+@media (min-width: 900px) {
+  .shell:has(> .titlebar[data-bar="float"]) .settings-page .settings-crumbs {
+    padding-right: max(32px, calc(var(--bar-end-w, 0px) + 26px));
+  }
+}
+@media (min-width: 641px) and (max-width: 899px) {
+  .settings-crumbs,
+  .settings-crumbs-back {
+    padding-inline: 20px;
+  }
+  .shell:has(> .titlebar[data-bar="float"]) .settings-page .settings-crumbs {
+    padding-right: max(20px, calc(var(--bar-end-w, 0px) + 26px));
+  }
+}
+
+/* The note for an address Settings does not have. */
+.settings-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 12px 0 4px;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  background: var(--color-sunken);
+  color: var(--color-text);
+  font-size: var(--text-small);
+}
+
+@media (max-width: 640px) {
+  .settings-crumbs { padding: 12px 16px 0; }
+  .settings-note { flex-wrap: wrap; }
+  .settings-note > span { flex: 1 1 100%; }
+}
+
+/* The row an address names (pb-k55-row-anchor): a steady 2 px inset ring in the Browser panel pointer's blue on the selected background;
+   the 3 px halo that fades over about half a second fits inside the 4 px narrow gutter (16 px body padding minus 12 px row margin)
+   so it never clips at 375 px, and is left out with reduced motion (pb-k55-row-anchor-still). */
+.settings-page [data-anchored="true"] {
+  margin-inline: -12px;
+  padding-inline: 12px;
+  border-radius: 10px;
+  background: var(--color-selected);
+  box-shadow: inset 0 0 0 2px var(--color-blueSolid);
+  outline: none;
+  animation: set-anchor-halo var(--m-hover) var(--m-out);
+}
+@keyframes set-anchor-halo {
+  from { box-shadow: inset 0 0 0 2px var(--color-blueSolid), 0 0 0 3px color-mix(in srgb, var(--color-blueSolid) 30%, transparent); }
+  to { box-shadow: inset 0 0 0 2px var(--color-blueSolid), 0 0 0 3px transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .settings-page [data-anchored="true"] { animation: none; }
+}
+/* The anchored row above declares outline: none, but base.css's [tabindex]:focus-visible ring has the same specificity
+   and comes later in the cascade, so it applied anyway: this rule wins the tie. The blue inset ring is the focus
+   indicator, and forced colors gets a real outline below because that mode drops the inset shadow. */
+.settings-page [data-anchored="true"]:focus-visible { outline: none; }
+@media (forced-colors: active) {
+  .settings-page [data-anchored="true"]:focus-visible { outline: 2px solid CanvasText; outline-offset: -2px; }
+}
+
+/* Theme editor: the element inspector (parity K15). Settings is hidden while picking so the app behind it can be pointed at.
+   `!important` is required to beat base.css's `[hidden] { display: none !important; }`, and `contents` preserves shell.css's `.main-view` layout. */
+html[data-inspecting] .settings-page { display: none; }
+html[data-inspecting] .main-view[hidden] { display: contents !important; }
+.inspector-layer { position: fixed; inset: 0; z-index: 2000; pointer-events: none; }
+.inspector-dim { position: absolute; inset: 0; background: color-mix(in srgb, var(--color-text) 18%, transparent); }
+.inspector-outline { position: fixed; outline: 2px solid var(--color-blue); outline-offset: -1px; background: color-mix(in srgb, var(--color-blue) 10%, transparent); }
+.inspector-tip { position: fixed; padding: 2px 8px; border-radius: var(--radius-5); background: var(--color-primary); color: var(--color-onAccent); font-size: 11.5px; font-family: var(--font-mono); white-space: nowrap; }
+.inspector-bar { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 14px; border-radius: 10px; background: var(--color-background); border: 1px solid var(--color-borderStrong); box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18); pointer-events: auto; max-width: calc(100vw - 32px); }
+.inspector-card { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-sunken); }
+.inspector-card p { margin: 0; }
+.inspector-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.inspector-card-head code { color: var(--color-muted); font-size: 11.5px; }
+.tkn[data-picked] { outline: 2px solid var(--color-blue); outline-offset: 4px; border-radius: var(--radius-5); }
+
+/* Target size (WCAG 2.2 AA 2.5.8): the small text controls in Settings are at least the designed hit size (--hit, 28 px,
+   above the 24 px minimum), so a click lands without widening the type or the row. */
+.settings-page :is(.set-link, .set-red-link, .set-row-open, .tg-toggle, .tg-open-skills) {
+  min-height: var(--hit);
+  min-width: var(--hit);
+}
+.settings-page .settings-crumbs a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--hit);
+  min-width: var(--hit);
+}
+
+/* Worktree cleanup: each project's mode, then its three rules (s-x-worktrees-cleanup-rules). A rule row wraps instead of
+   querying a width: its controls drop under the name and helper line when the pane is too narrow for both, as in
+   s-x-worktrees-cleanup-rules-narrow. (Only the Providers table may be a container; see rowLayout.test.tsx.) */
+.set-tbl.cleanup .set-tr {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.set-tbl.cleanup .set-inline-control select {
+  width: auto;
+}
+.set-tbl.cleanup .set-tr > :last-child {
+  justify-self: end;
+  text-align: right;
+}
+.set-tbl.cleanup .set-tr.cleanup-rule {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 6px 12px;
+  padding: 6px 4px 6px 22px;
+}
+.cleanup-rule-name {
+  display: flex;
+  flex: 1 1 260px;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.cleanup-rule > [role="cell"]:last-child {
+  flex: 0 1 270px;
+  min-width: 0;
+  display: flex;
+  justify-content: flex-end;
+  margin-left: auto;
+  text-align: right;
+}
+.cleanup-rule-help {
+  font-size: var(--text-meta);
+}
+.cleanup-rule-control {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+.cleanup-rule-control .set-inline-control {
+  justify-content: flex-end;
+}
+@media (max-width: 640px) {
+  .set-tbl.cleanup .set-tr {
+    grid-template-columns: minmax(0, 1fr);
+    padding-block: 8px;
+  }
+  .set-tbl.cleanup .set-tr > :last-child {
+    justify-self: start;
+    text-align: left;
+  }
+  .cleanup-rule > [role="cell"]:last-child {
+    justify-content: flex-start;
+    margin-left: 0;
+    text-align: left;
+  }
+  .cleanup-rule-control {
+    align-items: flex-start;
+  }
+  .cleanup-rule-control .set-inline-control {
+    justify-content: flex-start;
+  }
+}
+.cleanup-note {
+  padding: 8px 4px 0;
+  font-size: var(--text-meta);
+}

@@ -23,7 +23,7 @@ pub fn routes() -> Router<AppState> {
 }
 
 async fn list_rules(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.store.list_rules()?))
+    Ok(Json(state.core.list_policy_rules()?))
 }
 
 async fn create_rule(
@@ -35,7 +35,7 @@ async fn create_rule(
     }
     Ok((
         StatusCode::CREATED,
-        Json(state.core.store.add_rule(&rule, LOCAL_USER)?),
+        Json(state.core.add_policy_rule(&rule, LOCAL_USER)?),
     ))
 }
 
@@ -43,7 +43,7 @@ async fn delete_rule(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult<StatusCode> {
-    state.core.store.delete_rule(&id, LOCAL_USER)?;
+    state.core.delete_policy_rule(&id, LOCAL_USER)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -74,7 +74,7 @@ async fn computer_action(
     Path(id): Path<String>,
     ApiJson(action): ApiJson<ComputerAction>,
 ) -> ApiResult<impl IntoResponse> {
-    let thread = state.core.store.thread(&id)?;
+    let thread = state.core.thread(&id)?;
     let result = match &thread.active_run {
         Some(run) => {
             let scope = orbyn_core::governance::approvals::RunScope {

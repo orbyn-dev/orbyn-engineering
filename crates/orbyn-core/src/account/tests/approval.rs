@@ -398,20 +398,19 @@ async fn a_digits_call_that_never_reached_the_server_gives_its_try_back() {
 async fn the_stand_ins_digits_die_with_the_request_not_with_the_allowance() {
     let dir = TempDir::new();
     let core = dev(&dir, "digits-life");
+    let stand_in = core.account.stand_in();
     // The request lives 800 ms; the trusted device answers 150 ms into it.
-    core.account
-        .stand_in()
-        .set_incoming_life(Duration::from_millis(800));
+    stand_in.set_incoming_life(Duration::from_millis(800));
     asking(&core, "late@example.com").await;
-    tokio::time::sleep(Duration::from_millis(150)).await;
-    core.account.stand_in().answer(Answer::Allow);
+    stand_in.advance_clock(Duration::from_millis(150));
+    stand_in.answer(Answer::Allow);
     // What is left of the request, not the full life from the allowance: the Engine issues the
     // digits inside the request they belong to.
-    assert!(!core.account.stand_in().digits_expired());
+    assert!(!stand_in.digits_expired());
     // 725 ms on, the request is 875 ms old and over its 800 ms, though only 725 ms have passed
     // since the allowance a clock that started there would still be serving.
-    tokio::time::sleep(Duration::from_millis(725)).await;
-    assert!(core.account.stand_in().digits_expired());
+    stand_in.advance_clock(Duration::from_millis(725));
+    assert!(stand_in.digits_expired());
 }
 
 #[tokio::test]

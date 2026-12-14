@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/client";
 import { inDesktopApp, onShellChange, readShellStatus } from "../api/shell";
 import { SyncTitleButton, useSignedInAccount } from "../features/account";
+import { IdeModeSwitch } from "../features/ide";
 import { attentionRank, EnvironmentIdentity } from "../features/workspace";
 import { useAsync } from "../lib/useAsync";
 import { useReadingNav } from "./readingNav";
@@ -226,6 +227,7 @@ export function TitleBar({ layout, navShown, drawerNav }: { layout: LayoutWidth;
             {waiting} waiting on you
           </span>
         ) : null}
+        <IdeModeSwitch />
         {controls ? <WindowMenu /> : null}
         {controls ? <WindowControls /> : null}
       </span>

@@ -1,0 +1,469 @@
+.thread-layout {
+  position: relative;
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  /* Nothing here may hand .main something to scroll: each panel has its own scroller. */
+  overflow: clip;
+}
+.thread-main {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+/* Container queries also adapt the thread's content to its available width. */
+.thread-main {
+  container-type: inline-size;
+}
+.thread-stage {
+  --details-reserve: 0px;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+/* The page heading: a 22px title, a muted sub line and the page's actions. */
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 0 12px;
+  min-height: var(--topbar-h);
+  padding: 7px 28px;
+  flex: none;
+  /* When the actions leave the title under about 10 characters (a 640 px window with Git, Repos, PRs and Details), the title takes its own row. */
+  flex-wrap: wrap;
+}
+.crumbs {
+  display: flex;
+  /* The title and the chips shrink with an ellipsis rather than wrapping. */
+  flex-wrap: nowrap;
+  align-items: baseline;
+  gap: 0 12px;
+  flex: 1 1 160px;
+  min-width: 0;
+}
+.crumbs h1,
+.crumb-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--color-text);
+  font-size: var(--text-page);
+  font-weight: 500;
+  letter-spacing: -0.015em;
+  line-height: 28px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.thread-main > .topbar {
+  max-width: 100%;
+  height: var(--topbar-h);
+  min-height: var(--topbar-h);
+  /* Balance the 1px bottom border so controls share the .titlebar's 22px centre line. */
+  padding: 1px 12px 0 20px;
+  border-bottom: 1px solid var(--color-border);
+  flex-wrap: nowrap;
+  gap: 10px;
+  overflow: hidden;
+}
+.shell:has(> .titlebar[data-bar="float"] .titlebar-end:not(:empty)) .thread-main > .topbar {
+  padding-right: max(12px, calc(var(--bar-end-w, 0px) + 14px + 12px));
+}
+.thread-main > .topbar .crumbs {
+  align-items: center;
+  gap: 8px;
+  overflow: hidden;
+}
+.thread-main > .topbar .crumbs :is(.fam-chip, .pr-chip, .repos-chip, .iss-chip-btn) {
+  flex: none;
+  height: 22px;
+  margin: 0;
+  padding: 0 7px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-caption);
+  white-space: nowrap;
+}
+.thread-main > .topbar .crumbs h1 {
+  min-width: 4ch;
+  font-size: 13.5px;
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1.3;
+}
+.topbar-project {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.page-sub {
+  display: inline-flex;
+  align-items: center;
+  /* The meta line gives way first: its items ellipsize, and it wraps under the title only if it must. */
+  flex: 0 1 auto;
+  gap: 12px;
+  overflow: hidden;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--color-muted);
+  font-size: var(--text-small);
+}
+.page-sub-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 24ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The engine an Unmanaged thread runs on: its pills must not be clipped, and the history sentence reads in the normal text colour. */
+.page-sub-item.thread-engine {
+  max-width: none;
+  overflow: visible;
+}
+.page-sub-item.thread-ran-on {
+  max-width: none;
+  color: var(--color-text);
+}
+.topbar-branch {
+  flex: 0 0 auto;
+  height: 22px;
+  max-width: min(22ch, 200px);
+  min-width: 0;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  background: var(--color-chip);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  color: var(--color-muted);
+  overflow: hidden;
+}
+.topbar-branch > svg {
+  flex: none;
+}
+.topbar-branch-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.crumb-slash {
+  flex: none;
+  color: var(--color-faint);
+}
+.layout-toggles {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+}
+.thread-stage > .banner {
+  width: min(var(--reading-w), calc(100% - 32px));
+  margin: 8px auto 0;
+  flex: none;
+  transform: translateX(calc(var(--details-reserve, 0px) / -2));
+}
+
+/* Transcript */
+.transcript-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.transcript {
+  /* Positioned so absolute children, such as sr-only text, stay clipped by this box. */
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  /* The windowed rows keep the reading place themselves; the browser must not also adjust it. */
+  overflow-anchor: none;
+}
+.transcript-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: calc(var(--reading-w) + var(--details-reserve, 0px) + 32px);
+  margin: 0 auto;
+  padding: 24px calc(var(--details-reserve, 0px) + 16px) 24px 16px;
+}
+.item[data-revealed] {
+  border-radius: var(--radius-md);
+  outline: 1px solid var(--color-accentText);
+  outline-offset: 6px;
+}
+.item {
+  min-width: 0;
+}
+.transcript-wrap .jump {
+  flex: none;
+  align-self: center;
+  margin-block: 4px;
+  min-height: 32px;
+  padding-inline: 12px;
+  border-radius: var(--radius-pill);
+  background: var(--color-raised);
+  box-shadow: 0 4px 16px var(--color-shadow);
+}
+.transcript-wrap .jump:hover:not(:disabled) {
+  background: var(--color-raised);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .transcript-wrap .jump {
+    animation: jump-appear calc(120ms * var(--motion-k)) ease-out;
+  }
+}
+@keyframes jump-appear {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+/* Share 12px of the windowed list's 16px gap with the action row. The
+   streaming caret occupies the same slot until the final actions arrive. */
+.transcript .item-message {
+  --message-action-height: 24px;
+}
+.transcript .item-message:not(:last-child) > :is(.msg-user, .msg-assistant):has(> .msg-actions, > .msg-streaming) {
+  margin-bottom: -12px;
+}
+.transcript .item-message .msg-actions,
+.transcript .item-message .msg-streaming {
+  height: var(--message-action-height);
+}
+.msg-streaming {
+  display: flex;
+  align-items: center;
+  margin-top: 4px;
+}
+@media (hover: none) {
+  .transcript .item-message {
+    --message-action-height: 36px;
+  }
+  .transcript .msg-actions {
+    opacity: 1;
+    height: 36px;
+  }
+  .transcript .msg-actions .icon-btn {
+    width: 36px;
+    height: 36px;
+  }
+}
+.msg-user {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+.msg-bubble {
+  max-width: 80%;
+  padding: 10px 14px;
+  border: 0;
+  border-radius: var(--radius-xl) var(--radius-xl) var(--radius-xs) var(--radius-xl);
+  background: var(--color-message);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.sent-files {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  max-width: 80%;
+  margin-top: 6px;
+  padding: 0;
+  list-style: none;
+}
+.sent-files button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  max-width: 240px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--color-chip);
+  color: inherit;
+  font-size: var(--text-meta);
+  cursor: pointer;
+}
+.sent-files button:hover:not(:disabled) {
+  background: var(--color-hover);
+}
+.sent-files button:disabled {
+  color: var(--color-muted);
+  cursor: progress;
+}
+.sent-files span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sent-files svg {
+  flex: none;
+  color: var(--color-muted);
+}
+.sent-path span {
+  font-family: var(--font-mono);
+}
+.sent-files-error {
+  max-width: 80%;
+  margin-top: 4px;
+  color: var(--color-danger);
+  font-size: var(--text-meta);
+}
+.sent-preview-text {
+  max-height: 60vh;
+  margin: 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+  font-size: var(--text-small);
+}
+.msg-assistant {
+  position: relative;
+  min-width: 0;
+  padding: 0 4px;
+  color: var(--color-textSoft);
+  line-height: 1.7;
+}
+.item-work + .item-message .msg-assistant {
+  margin-top: 2px;
+}
+.work {
+  display: flex;
+  flex-direction: column;
+  margin-top: 8px;
+}
+.work-summary {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 4px;
+  min-height: 26px;
+  margin-left: 6px;
+  padding: 2px 4px 2px 14px;
+  border: 0;
+  border-left: 1px solid var(--color-borderStrong);
+  border-radius: 0;
+  background: transparent;
+  color: var(--color-muted);
+  font-size: var(--text-nav);
+  cursor: pointer;
+}
+.work-summary:hover {
+  color: var(--color-text);
+}
+.work hr {
+  display: none;
+}
+.tool-stack {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 28px 0 2px;
+  min-width: 0;
+}
+.tool-avatars {
+  display: inline-flex;
+  flex: none;
+}
+.tool-avatars .engine-glyph,
+.tool-more {
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--color-background);
+  background: var(--color-sendIdle);
+}
+.tool-avatars > * + * {
+  margin-left: -4px;
+}
+.tool-more {
+  display: inline-grid;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--color-muted);
+  font-size: var(--text-caption);
+}
+.tool-stack-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-meta);
+  line-height: 1.35;
+}
+.tool-stack-text strong {
+  font-weight: 600;
+}
+.tool-stack-time {
+  flex: none;
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+  font-variant-numeric: tabular-nums;
+}
+.thread-state {
+  min-height: 0;
+}
+.run-status-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  margin-top: 4px;
+  padding: 0 4px;
+  color: var(--color-muted);
+  font-size: var(--text-small);
+}
+.run-status-row svg {
+  flex: none;
+}
+.run-status {
+  color: var(--color-textSoft);
+}
+.end-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  padding: 0 4px;
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+}
+.run-status-detail {
+  min-width: 0;
+  color: var(--color-muted);
+}
+.text-action {
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--color-text);
+  font-size: var(--text-small);
+  font-weight: 500;
+  cursor: pointer;
+}
+.text-action:hover {
+  text-decoration: underline;
+}
+.caret {
+  display: inline-block;
+  width: 8px;
+  height: 16px;
+  margin-top: 2px;
+  background: var(--color-primary);
+  border-radius: 2px;
+}

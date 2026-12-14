@@ -1,12 +1,11 @@
 import { useRef } from "react";
 import type { Thread } from "../../../api/types";
+import { plural } from "../../../lib/format";
 import { chipLabel, type ReviewChip } from "../../../product/composer/composerContext";
 import { batchSummary, groupByFile, reviewMessage } from "../../../product/composer/reviewBatch";
 import { useUi } from "../../../product/state/ui";
 import { ConfirmDialog } from "../../../ui/Dialog";
 import { sendReviewDrafts } from "./sendReview";
-
-const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 /** The confirm for Send all to engine: it shows the one message that will go, and sends nothing until Send. */
 export function SendAllDialog({ thread, drafts, onClose }: { thread: Thread; drafts: readonly ReviewChip[]; onClose(): void }) {

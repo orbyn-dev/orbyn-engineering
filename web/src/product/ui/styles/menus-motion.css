@@ -1,0 +1,91 @@
+.menu,
+.mention-menu {
+  transition:
+    translate var(--m-base) var(--m-out),
+    scale var(--m-base) var(--m-out),
+    opacity var(--m-base) var(--m-out);
+}
+
+.menu {
+  transform-origin: top right;
+}
+.mention-menu {
+  transform-origin: bottom left;
+}
+@starting-style {
+  .menu,
+  .mention-menu {
+    translate: 0 -4px;
+    scale: 0.98;
+    opacity: 0;
+  }
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+/* Reduced motion, following the Motion Designs reduced-motion section: only fades
+   remain (opacity and colour properties at --m-fast with --m-io, no delay). Slides, pops
+   and scales are not in the transition list, so they jump to their end state and the
+   element simply fades; the spinner and every other keyframe stop (the spinner then shows
+   as a static ring beside its label). Hold-to-quit is the one exception, because its fill
+   is progress: .quit-progress restores its own linear scaleX transition. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-property: opacity, color, background-color, border-color, box-shadow, fill, stroke !important;
+    transition-duration: var(--m-fast) !important;
+    transition-timing-function: var(--m-io) !important;
+    transition-delay: 0s !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+  .btn:active:not(:disabled) {
+    transform: none;
+  }
+  .field-error {
+    translate: none;
+  }
+}
+
+:root[data-contrast="more"],
+/* Dim sets its own colours at a higher specificity, so it needs its own selector. */
+:root[data-contrast="more"][data-theme="dark"][data-preset="dim"] {
+  --color-muted: var(--color-textSoft);
+  --color-border: var(--color-outline);
+}
+:root[data-smoothing="on"] {
+  -webkit-font-smoothing: antialiased;
+}
+
+.badge-image { background: transparent; overflow: hidden; }
+.project-image-display { position: relative; display: inline-flex; flex-shrink: 0; width: 20px; height: 20px; }
+.project-image-pending { position: absolute; inset: 0; opacity: 0; pointer-events: none; }
+.badge-image img { width: 100%; height: 100%; object-fit: contain; }
+
+.project-monogram { border-radius: 25%; background: color-mix(in srgb, currentColor 14%, transparent); font-size: var(--text-micro); font-weight: 600; user-select: none; }
+.project-color-gray { --tint: var(--project-color-gray); }
+.project-color-red { --tint: var(--project-color-red); }
+.project-color-orange { --tint: var(--project-color-orange); }
+.project-color-amber { --tint: var(--project-color-amber); }
+.project-color-yellow { --tint: var(--project-color-yellow); }
+.project-color-lime { --tint: var(--project-color-lime); }
+.project-color-green { --tint: var(--project-color-green); }
+.project-color-emerald { --tint: var(--project-color-emerald); }
+.project-color-teal { --tint: var(--project-color-teal); }
+.project-color-cyan { --tint: var(--project-color-cyan); }
+.project-color-sky { --tint: var(--project-color-sky); }
+.project-color-blue { --tint: var(--project-color-blue); }
+.project-color-indigo { --tint: var(--project-color-indigo); }
+.project-color-violet { --tint: var(--project-color-violet); }
+.project-color-purple { --tint: var(--project-color-purple); }
+.project-color-fuchsia { --tint: var(--project-color-fuchsia); }
+.project-color-pink { --tint: var(--project-color-pink); }
+.project-color-rose { --tint: var(--project-color-rose); }
+.menu-heading {
+  padding: 6px 9px 3px;
+  color: var(--color-muted);
+  font-size: var(--text-caption);
+}

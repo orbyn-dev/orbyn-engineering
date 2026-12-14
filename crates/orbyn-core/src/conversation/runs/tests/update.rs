@@ -72,7 +72,9 @@ async fn an_update_ends_the_process_kept_for_the_next_turn() {
     .await;
     let run = f.core.runs.admit(&f.thread, "go", "t").unwrap();
     assert_eq!(until_terminal(&f.core, &run.id).await, RunState::Completed);
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    for _ in 0..4 {
+        tokio::task::yield_now().await;
+    }
     assert!(!f.core.engines.has_warm(&f.thread), "off by default");
 
     f.core
@@ -136,16 +138,16 @@ async fn failed_update_keeps_its_output_and_clears_the_lock() {
 #[tokio::test]
 async fn hung_update_is_stopped_at_its_timeout_with_its_children() {
     let dir = TempDir::new();
-    let marker = dir.path().join("survived");
-    let script = format!("(sleep 1; touch '{}') & wait", marker.display());
-    let f = fixture_with(finished(), &script, Duration::from_millis(100)).await;
+    let pid_file = dir.path().join("pid");
+    let script = format!("{} wait", crate::testing::setsid_sleeper(&pid_file, false));
+    let f = fixture_with(finished(), &script, Duration::from_millis(250)).await;
     let timed_out = f.core.engines.update("script", "t").await;
     match timed_out {
         Err(CoreError::UpdateFailed(output)) => assert!(output.contains("in time")),
         other => panic!("{other:?}"),
     }
-    tokio::time::sleep(Duration::from_millis(1300)).await;
-    assert!(!marker.exists(), "the update's child outlived its timeout");
+    let pid = crate::testing::sleeper_pid(&pid_file).await;
+    crate::testing::assert_process_reaped(pid, "the update's timeout").await;
 }
 
 #[cfg(unix)]

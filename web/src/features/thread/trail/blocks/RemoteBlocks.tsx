@@ -1,5 +1,5 @@
 import { Globe, GitFork, Link2, Plug } from "lucide-react";
-import { DROPPED_OUTPUT_LABEL, argEntries, callLabel, isDroppedOutputNotice, plain, pluralize, subagentEffort, subagentModel, subagentTask, isWebAddress, hostOf } from "../../toolCalls";
+import { DROPPED_OUTPUT_LABEL, argEntries, callLabel, isDroppedOutputNotice, plain, pluralize, subagentEffort, subagentModel, subagentTask, isWebAddress, hostOf } from "../../tools/toolCalls";
 import { BlockHead, Kvs } from "./BlockParts";
 import { InspectItem } from "./InspectItem";
 import type { BlockContext } from "./types";

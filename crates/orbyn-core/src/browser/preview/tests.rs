@@ -2,7 +2,6 @@ use crate::app::{Core, CoreConfig};
 use crate::browser::preview_bridge::Bridge;
 use crate::governance::computer::cdp::{BrowserSession, LaunchOptions};
 use crate::testing::TempDir;
-use crate::util::new_id;
 use orbyn_contracts::PreviewRecordingOptions;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -184,11 +183,12 @@ async fn fixture_session(
 
 #[tokio::test]
 async fn unsafe_focus_suppresses_saved_labels_without_suppressing_human_dispatch() {
+    let dir = TempDir::new();
     let (session, server) = fixture_session(false).await;
     let tab = fixture_tab(session, "human");
     let manager = PreviewManager::default();
     lock(&manager.tabs).insert("tab".into(), tab.clone());
-    let folder = std::env::temp_dir().join(format!("recording-unsafe-{}", new_id()));
+    let folder = dir.path().join("recording");
     manager
         .start_recording(
             "thread",
@@ -247,7 +247,6 @@ async fn unsafe_focus_suppresses_saved_labels_without_suppressing_human_dispatch
         focus["params"]["contextId"], 7,
         "the page's own scripts never see the focus check"
     );
-    let _ = std::fs::remove_dir_all(folder);
 }
 
 #[tokio::test]
@@ -255,6 +254,7 @@ async fn a_dialog_never_waits_behind_the_per_frame_focus_check() {
     use futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::tungstenite::Message;
 
+    let dir = TempDir::new();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let (checking, checked) = tokio::sync::oneshot::channel();
@@ -320,12 +320,11 @@ async fn a_dialog_never_waits_behind_the_per_frame_focus_check() {
     let tab = fixture_tab(session, "human");
     let manager = PreviewManager::default();
     lock(&manager.tabs).insert("tab".into(), tab.clone());
-    let folder = std::env::temp_dir().join(format!("recording-dialog-{}", new_id()));
     manager
         .start_recording(
             "thread",
             "tab",
-            folder.clone(),
+            dir.path().join("recording"),
             PreviewRecordingOptions {
                 show_key_presses: true,
                 ..PreviewRecordingOptions::default()
@@ -349,7 +348,6 @@ async fn a_dialog_never_waits_behind_the_per_frame_focus_check() {
     drop(tab);
     drop(manager);
     server.abort();
-    let _ = std::fs::remove_dir_all(folder);
     assert!(
         answered.is_ok(),
         "answering the dialog waited behind the focus check"
@@ -359,11 +357,12 @@ async fn a_dialog_never_waits_behind_the_per_frame_focus_check() {
 
 #[tokio::test]
 async fn failed_summary_publication_keeps_the_manager_owner_for_retry() {
+    let dir = TempDir::new();
     let (session, server) = fixture_session(false).await;
     let tab = fixture_tab(session, "human");
     let manager = PreviewManager::default();
     lock(&manager.tabs).insert("tab".into(), tab.clone());
-    let folder = std::env::temp_dir().join(format!("recording-retry-{}", new_id()));
+    let folder = dir.path().join("recording");
     manager
         .start_recording(
             "thread",
@@ -415,7 +414,6 @@ async fn failed_summary_publication_keeps_the_manager_owner_for_retry() {
     drop(tab);
     drop(manager);
     server.await.unwrap();
-    let _ = std::fs::remove_dir_all(folder);
 }
 
 #[tokio::test]
@@ -1057,14 +1055,15 @@ async fn a_held_profile_is_removed_once_its_files_are_released() {
     let profile = dir.path().join("held-profile");
     std::fs::create_dir_all(&profile).unwrap();
     let held = hold_against_deletion(&profile.join("DevToolsActivePort"));
-    let release = tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        drop(held);
-    });
-    super::pump::remove_profile(&profile)
-        .await
-        .expect("the retry must wait for the browser to release its files");
-    release.await.unwrap();
+    let removal = super::pump::remove_profile(&profile);
+    tokio::pin!(removal);
+    tokio::select! {
+        biased;
+        result = &mut removal => panic!("held profile must wait to be released: {result:?}"),
+        () = std::future::ready(()) => {}
+    }
+    drop(held);
+    removal.await.expect("retry waited for release");
     assert!(!profile.exists(), "the profile outlived its tab");
 }
 

@@ -609,8 +609,8 @@ mod tests {
 
     #[test]
     fn command_files_keep_their_front_matter_description() {
-        let dir = std::env::temp_dir().join(new_id());
-        std::fs::create_dir_all(&dir).unwrap();
+        let tmp = crate::testing::TempDir::new();
+        let dir = tmp.path();
         std::fs::write(
             dir.join("ship.md"),
             "---\ndescription: \"Ship it\"\n---\nbody",
@@ -619,13 +619,12 @@ mod tests {
         std::fs::write(dir.join("plain.md"), "no front matter").unwrap();
         std::fs::write(dir.join("notes.txt"), "not a command").unwrap();
         assert_eq!(
-            command_files(&dir),
+            command_files(dir),
             [
                 ("plain".to_owned(), String::new()),
                 ("ship".to_owned(), "Ship it".to_owned())
             ]
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

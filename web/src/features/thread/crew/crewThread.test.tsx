@@ -9,9 +9,9 @@ import { useConnection } from "../../../product/state/connection";
 import { botTabId, DRAFT_LAYOUT, RIGHT_TAB_IDS, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import * as crewFeature from "../../crew";
-import { MentionMenu } from "../composer/MentionMenu";
-import { crewBotSuggestions } from "../composer/suggestions";
-import { TimelineThread } from "../timelineThread";
+import { MentionMenu } from "../composer/input/MentionMenu";
+import { crewBotSuggestions } from "../composer/input/suggestions";
+import { TimelineThread } from "../timeline/timelineThread";
 import { isCrewWakePrompt, withLocalPrompts } from "../Transcript";
 import { BotResultRow } from "./BotResultRow";
 import {
