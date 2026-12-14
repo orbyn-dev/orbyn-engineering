@@ -16,7 +16,7 @@ use orbyn_contracts::{
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::json;
 
-use super::{AuditRecord, Store, ensure_live, insert_audit, project_row};
+use crate::store::{AuditRecord, Store, ensure_live, insert_audit, project_row};
 use crate::error::{CoreError, Result};
 use crate::util::{new_id, now};
 
