@@ -102,6 +102,10 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
         "/api/crew/projects/{id}/futures/{experiment}/cancel",
     ),
     ("DELETE", "/api/crew/projects/{id}/futures/{experiment}"),
+    (
+        "POST",
+        "/api/crew/projects/{id}/always-on/observations/{obs_id}/dismiss",
+    ),
     ("POST", "/api/crew/projects/{id}/continuity/policy"),
     (
         "POST",
@@ -125,6 +129,23 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
         "/api/crew/projects/{id}/decisions/{decision_id}/evidence",
     ),
     ("DELETE", "/api/crew/projects/{id}/decisions/{decision_id}"),
+    ("POST", "/api/crew/projects/{id}/workspaces/grants"),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/workspaces/grants/{grant_id}",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/workspaces/{workspace_id}/takeover",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/workspaces/{workspace_id}/takeover",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/workspaces/{workspace_id}",
+    ),
     ("PUT", "/api/crew/projects/{id}/profile"),
     ("DELETE", "/api/crew/projects/{id}/profile"),
     ("POST", "/api/crew/projects/{id}/profile/probe"),
@@ -213,9 +234,11 @@ pub const READS: &[(&str, &str)] = &[
     ("GET", "/api/crew/settings"),
     ("GET", "/api/crew/projects/{id}/futures"),
     ("GET", "/api/crew/projects/{id}/futures/{experiment}"),
+    ("GET", "/api/crew/projects/{id}/always-on"),
     ("GET", "/api/crew/projects/{id}/continuity"),
     ("GET", "/api/crew/projects/{id}/decisions"),
     ("GET", "/api/crew/projects/{id}/profile"),
+    ("GET", "/api/crew/projects/{id}/workspaces"),
     ("GET", "/api/crew/threads/{id}/bots"),
     ("GET", "/api/crew/threads/{id}/channel/stream"),
 ];

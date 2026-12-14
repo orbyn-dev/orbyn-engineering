@@ -106,6 +106,10 @@ pub const ENFORCED: &[(&str, &str)] = &[
         "/api/crew/projects/{id}/decisions/{decision_id}/evidence",
     ),
     ("DELETE", "/api/crew/projects/{id}/decisions/{decision_id}"),
+    (
+        "POST",
+        "/api/crew/projects/{id}/always-on/observations/{obs_id}/dismiss",
+    ),
     ("POST", "/api/crew/projects/{id}/continuity/policy"),
     (
         "POST",
@@ -118,6 +122,23 @@ pub const ENFORCED: &[(&str, &str)] = &[
     (
         "DELETE",
         "/api/crew/projects/{id}/continuity/holds/{hold_id}",
+    ),
+    ("POST", "/api/crew/projects/{id}/workspaces/grants"),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/workspaces/grants/{grant_id}",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/workspaces/{workspace_id}/takeover",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/workspaces/{workspace_id}/takeover",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/workspaces/{workspace_id}",
     ),
     ("PUT", "/api/crew/projects/{id}/profile"),
     ("DELETE", "/api/crew/projects/{id}/profile"),

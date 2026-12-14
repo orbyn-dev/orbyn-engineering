@@ -1,5 +1,6 @@
 //! Crew runtime control, capacity, dashboard, goal, lead, rerun, tier, and timeline contracts.
 
+mod crew_always_on;
 mod crew_cancel;
 mod crew_capacity;
 mod crew_continuity;
@@ -10,7 +11,9 @@ mod crew_lead;
 mod crew_rerun;
 mod crew_tiers;
 mod crew_timeline;
+mod crew_workspaces;
 
+pub use crew_always_on::*;
 pub use crew_cancel::*;
 pub use crew_capacity::*;
 pub use crew_continuity::*;
@@ -21,3 +24,4 @@ pub use crew_lead::*;
 pub use crew_rerun::*;
 pub use crew_tiers::*;
 pub use crew_timeline::*;
+pub use crew_workspaces::*;

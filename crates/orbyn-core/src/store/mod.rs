@@ -1,6 +1,4 @@
-//! Durable state. Every run, approval and event write is a transaction that
-//! checks the current owner and state first; followers are woken only after
-//! commit. Calls are short local SQLite operations and never span an await.
+//! Durable state: transactional local SQLite operations; followers wake only after commit.
 
 mod account_sync;
 mod agent_projects;
@@ -16,6 +14,7 @@ mod changes;
 mod checkpoints;
 mod crew;
 mod crew_added_lanes;
+pub(crate) mod crew_always_on;
 mod crew_artifact_prunes;
 mod crew_autonomy;
 mod crew_autonomy_person;
@@ -123,6 +122,7 @@ mod crew_task_ledger;
 mod crew_tests;
 mod crew_tier_settings;
 mod crew_worker_provider;
+pub(crate) mod crew_workspaces;
 mod device_grants;
 #[cfg(test)]
 mod device_grants_tests;

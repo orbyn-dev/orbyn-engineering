@@ -1,0 +1,254 @@
+use orbyn_contracts::{
+    CreateRoleGrantRequest, ProvisionRoleWorkspaceRequest, RoleGrantScope, RoleWorkspaceStatus,
+    WorkspaceRole,
+};
+
+use super::takeover::{BrowserTakeoverCoordinator, TAKEOVER_SILENCE_TIMEOUT_MS};
+use crate::app::{Core, CoreConfig};
+use crate::crew::fixtures;
+
+fn test_core() -> (Core, crate::testing::TempDir, String) {
+    let dir = crate::testing::TempDir::new();
+    let mut cfg = CoreConfig::new(dir.path().to_path_buf(), "http://127.0.0.1:1".into());
+    cfg.crew_preview = true;
+    cfg.crew_confine_workers = false;
+    let core = Core::open(cfg).unwrap();
+    let project = fixtures::project(&core, &dir.path().to_string_lossy(), "Workspaces", false);
+    core.store.trust_project(&project.id, "test").unwrap();
+    (core, dir, project.id)
+}
+
+#[test]
+fn separate_buyer_and_admin_qa_workspaces_have_distinct_profiles_dbs_and_ports() {
+    let (core, _dir, project_id) = test_core();
+
+    let buyer_qa = core
+        .provision_role_workspace(
+            &project_id,
+            ProvisionRoleWorkspaceRequest {
+                run_id: "run-qa-buyer".into(),
+                role: WorkspaceRole::Qa,
+                worktree_path: Some("/tmp/wt-buyer".into()),
+                memory_budget_mb: None,
+            },
+        )
+        .unwrap();
+
+    let admin_qa = core
+        .provision_role_workspace(
+            &project_id,
+            ProvisionRoleWorkspaceRequest {
+                run_id: "run-qa-admin".into(),
+                role: WorkspaceRole::Qa,
+                worktree_path: Some("/tmp/wt-admin".into()),
+                memory_budget_mb: None,
+            },
+        )
+        .unwrap();
+
+    assert!(buyer_qa.browser_profile_id.is_some());
+    assert!(admin_qa.browser_profile_id.is_some());
+    assert_ne!(buyer_qa.browser_profile_id, admin_qa.browser_profile_id);
+    assert!(buyer_qa.isolated_db_path.is_some());
+    assert!(admin_qa.isolated_db_path.is_some());
+    assert_ne!(buyer_qa.isolated_db_path, admin_qa.isolated_db_path);
+    assert!(buyer_qa.ephemeral_port.is_some());
+    assert!(admin_qa.ephemeral_port.is_some());
+    assert_ne!(buyer_qa.ephemeral_port, admin_qa.ephemeral_port);
+
+    // Reviewer stays read-only with optional worktree_path and no writable DB/browser profile.
+    let reviewer = core
+        .provision_role_workspace(
+            &project_id,
+            ProvisionRoleWorkspaceRequest {
+                run_id: "run-review".into(),
+                role: WorkspaceRole::Reviewer,
+                worktree_path: None,
+                memory_budget_mb: None,
+            },
+        )
+        .unwrap();
+    assert!(reviewer.worktree_path.is_none());
+    assert!(reviewer.browser_profile_id.is_none());
+    assert!(reviewer.isolated_db_path.is_none());
+    assert!(reviewer.ephemeral_port.is_none());
+    assert_eq!(reviewer.memory_budget_mb, 512);
+}
+
+#[test]
+fn role_grants_fail_closed_expire_revoke_and_deny_reviewer_write() {
+    let (core, _dir, project_id) = test_core();
+
+    // Unset grant => denied (fail closed).
+    assert!(
+        !core
+            .check_role_app_access(
+                &project_id,
+                WorkspaceRole::Delivery,
+                "vercel-preview",
+                RoleGrantScope::DeployPreview,
+                Some("2026-12-14T04:00:00Z"),
+            )
+            .unwrap()
+    );
+
+    // Reviewer is ALWAYS denied write and deploy_preview.
+    assert!(
+        core.grant_role_app_access(
+            &project_id,
+            CreateRoleGrantRequest {
+                role: WorkspaceRole::Reviewer,
+                app_id: "github".into(),
+                scope: RoleGrantScope::Write,
+                ttl_secs: 300,
+            },
+            "person",
+            Some("2026-12-14T04:00:00Z"),
+        )
+        .is_err()
+    );
+    assert!(
+        !core
+            .check_role_app_access(
+                &project_id,
+                WorkspaceRole::Reviewer,
+                "github",
+                RoleGrantScope::Write,
+                Some("2026-12-14T04:00:00Z"),
+            )
+            .unwrap()
+    );
+
+    // Grant Delivery explicit DeployPreview for 60s.
+    let grant = core
+        .grant_role_app_access(
+            &project_id,
+            CreateRoleGrantRequest {
+                role: WorkspaceRole::Delivery,
+                app_id: "vercel-preview".into(),
+                scope: RoleGrantScope::DeployPreview,
+                ttl_secs: 60,
+            },
+            "person",
+            Some("2026-12-14T04:00:00Z"),
+        )
+        .unwrap();
+
+    // Allowed while active.
+    assert!(
+        core.check_role_app_access(
+            &project_id,
+            WorkspaceRole::Delivery,
+            "vercel-preview",
+            RoleGrantScope::DeployPreview,
+            Some("2026-12-14T04:00:30Z"),
+        )
+        .unwrap()
+    );
+
+    // Denied automatically once expired.
+    assert!(
+        !core
+            .check_role_app_access(
+                &project_id,
+                WorkspaceRole::Delivery,
+                "vercel-preview",
+                RoleGrantScope::DeployPreview,
+                Some("2026-12-14T04:01:00Z"),
+            )
+            .unwrap()
+    );
+
+    // Revoking immediately denies even before expiry.
+    let _ = core.revoke_role_grant(&project_id, &grant.id).unwrap();
+    assert!(
+        !core
+            .check_role_app_access(
+                &project_id,
+                WorkspaceRole::Delivery,
+                "vercel-preview",
+                RoleGrantScope::DeployPreview,
+                Some("2026-12-14T04:00:10Z"),
+            )
+            .unwrap()
+    );
+
+    // Teardown with revoke_grants=true revokes active grants on cancellation.
+    let ws = core
+        .provision_role_workspace(
+            &project_id,
+            ProvisionRoleWorkspaceRequest {
+                run_id: "run-cancel".into(),
+                role: WorkspaceRole::Frontend,
+                worktree_path: None,
+                memory_budget_mb: None,
+            },
+        )
+        .unwrap();
+    let _active_grant = core
+        .grant_role_app_access(
+            &project_id,
+            CreateRoleGrantRequest {
+                role: WorkspaceRole::Frontend,
+                app_id: "figma".into(),
+                scope: RoleGrantScope::Read,
+                ttl_secs: 600,
+            },
+            "person",
+            Some("2026-12-14T04:00:00Z"),
+        )
+        .unwrap();
+    let torn = core
+        .teardown_role_workspace(&project_id, &ws.id, true)
+        .unwrap();
+    assert_eq!(torn.status, RoleWorkspaceStatus::TornDown);
+    assert!(
+        !core
+            .check_role_app_access(
+                &project_id,
+                WorkspaceRole::Frontend,
+                "figma",
+                RoleGrantScope::Read,
+                Some("2026-12-14T04:00:10Z"),
+            )
+            .unwrap()
+    );
+}
+
+#[test]
+fn browser_takeover_epoch_pause_65s_dead_man_switch_and_secret_guard() {
+    let coord = BrowserTakeoverCoordinator::new();
+    let ws = "ws-browser-1";
+
+    assert_eq!(coord.can_automate(ws, 1_000), Ok(0));
+
+    // Human takes control -> epoch increments, automation blocked, lease_id not in public status.
+    let (status, lease_id) = coord.take_control(ws, "viewer-alice", 1_000);
+    assert!(status.active);
+    assert_eq!(status.epoch, 1);
+    assert_eq!(status.viewer_id.as_deref(), Some("viewer-alice"));
+    assert_eq!(coord.can_automate(ws, 5_000), Err("human_takeover_active"));
+
+    // Heartbeat keeps lease alive.
+    let hb = coord.heartbeat(ws, &lease_id, 40_000).unwrap();
+    assert_eq!(hb.last_heartbeat_ms, Some(40_000));
+    assert_eq!(coord.can_automate(ws, 90_000), Err("human_takeover_active"));
+
+    // After 65s silence from last heartbeat (40_000 + 65_000 = 105_000), dead-man's switch releases.
+    let released = coord.sweep_silent(40_000 + TAKEOVER_SILENCE_TIMEOUT_MS);
+    assert_eq!(released, vec![ws.to_owned()]);
+    assert_eq!(
+        coord.can_automate(ws, 40_000 + TAKEOVER_SILENCE_TIMEOUT_MS),
+        Ok(2)
+    );
+
+    // SecretGuard blocks eval/screenshots while password is in DOM, clears on navigate.
+    assert_eq!(coord.can_eval_or_screenshot(ws), Ok(()));
+    coord.mark_secret_in_dom(ws);
+    assert_eq!(coord.can_eval_or_screenshot(ws), Err("secret_in_dom"));
+    assert!(coord.status(ws, 200_000).secret_in_dom);
+
+    coord.clear_secret_on_navigate(ws);
+    assert_eq!(coord.can_eval_or_screenshot(ws), Ok(()));
+    assert!(!coord.status(ws, 200_000).secret_in_dom);
+}

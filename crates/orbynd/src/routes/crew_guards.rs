@@ -458,6 +458,11 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/projects/{id}/always-on/observations/{obs_id}/dismiss",
+        "core crew_dismiss_always_on_observation: Preview, person transport, trusted project, audited before mutation, never starts an agent; local only",
+    ),
+    (
+        "POST",
         "/api/crew/projects/{id}/continuity/policy",
         "core crew_set_fallback_policy: Preview, person transport, trusted project, strict NoSilentModelSwap default or explicit authorized fallback targets, audited before mutation; local only",
     ),
@@ -490,6 +495,31 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
         "POST",
         "/api/crew/projects/{id}/decisions/{decision_id}/evidence",
         "core crew_attach_decision_evidence: Preview, person transport, trusted project, revision-bound evidence attachment, audited before mutation; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/workspaces/grants",
+        "core grant_role_app_access: Preview, person transport, trusted project, fail-closed expiring role grant, Reviewer strictly read-only, audited before mutation; local only",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/workspaces/grants/{grant_id}",
+        "core revoke_role_grant: Preview, person transport, trusted project, revokes an expiring role grant immediately, audited before mutation; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/workspaces/{workspace_id}/takeover",
+        "core crew_take_workspace_control: Preview, person transport, trusted project, epoch-gated in-memory browser human takeover, audited before status change; local only",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/workspaces/{workspace_id}/takeover",
+        "core crew_release_workspace_control: Preview, person transport, trusted project, releases epoch-gated browser human takeover, audited before status change; local only",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/workspaces/{workspace_id}",
+        "core teardown_role_workspace: Preview, person transport, trusted project, tears down role workspace and revokes active grants, audited before mutation; local only",
     ),
     (
         "DELETE",

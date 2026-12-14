@@ -3,6 +3,7 @@
 //! `orbyn-contracts` and their tables in `store`.
 
 mod accessibility;
+pub mod always_on;
 mod artifact_retention;
 mod autopilot;
 mod background;
@@ -89,6 +90,7 @@ mod watch;
 pub(crate) mod worker_process;
 mod workers;
 mod working;
+pub mod workspaces;
 mod worktree;
 
 #[cfg(test)]

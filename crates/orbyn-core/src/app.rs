@@ -258,9 +258,7 @@ pub struct Core {
     /// Crew Preview: the last unix second a person started a task from a brief in a project, for the five second gap. In memory
     /// only: it is a guard against a double click, not a record.
     pub(crate) crew_brief_starts: std::sync::Mutex<std::collections::HashMap<String, i64>>,
-    /// Crew Preview: one lease step at a time, so the live-lease read and the grant or terminal
-    /// objects it allows are one step, whether a member's request, a start, a correction or a
-    /// release writes it.
+    /// Crew Preview: one lease step at a time across member requests, starts, corrections, and releases.
     pub(crate) crew_lease_grants: tokio::sync::Mutex<()>,
     /// Crew Preview: serialises creation/reading of the device's run-proof signing key file.
     pub(crate) run_signing_lock: std::sync::Mutex<()>,
@@ -295,6 +293,7 @@ pub struct Core {
         Arc<std::sync::Mutex<crate::crew::channel_runner::ChannelRunRegistry>>,
     /// Crew Preview: serialises persisting `ChannelWakeCoordinator` snapshots to SQLite.
     pub(crate) crew_wake_persist_lock: Arc<std::sync::Mutex<()>>,
+    pub(crate) crew_takeovers: crate::crew::workspaces::BrowserTakeoverCoordinator,
     /// Engine API keys, kept in the OS keychain only (`credentials`).
     pub(crate) credentials: crate::credentials::Credentials,
     /// Personal-library environment-set values, kept in the OS keychain only, in their own service (`credentials::env_sets`).
@@ -526,6 +525,7 @@ impl Core {
             crew_starts: tokio::sync::Mutex::new(()),
             crew_brief_starts: std::sync::Mutex::new(std::collections::HashMap::new()),
             crew_lease_grants: tokio::sync::Mutex::new(()),
+            crew_takeovers: crate::crew::workspaces::BrowserTakeoverCoordinator::new(),
             run_signing_lock: std::sync::Mutex::new(()),
             browser_host: std::sync::Mutex::new(None),
             crew_bus: crate::crew::Bus::default(),

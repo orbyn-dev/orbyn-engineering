@@ -458,6 +458,11 @@ pub const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/projects/{id}/always-on/observations/{obs_id}/dismiss",
+        "Crew Always-On: person key, local only, Preview, dismiss an always-on observation in a trusted project",
+    ),
+    (
+        "POST",
         "/api/crew/projects/{id}/continuity/policy",
         "Crew Continuity: person key, local only, Preview, configure strict or explicitly authorized fallback targets for a bot in a trusted project",
     ),
@@ -490,6 +495,31 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/crew/projects/{id}/decisions/{decision_id}/evidence",
         "Crew Decisions: person key, local only, Preview, attach revision-bound verification evidence to a decision",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/workspaces/grants",
+        "Crew Workspaces: person key, local only, Preview, create a fail-closed expiring role grant in a trusted project",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/workspaces/grants/{grant_id}",
+        "Crew Workspaces: person key, local only, Preview, revoke an expiring role grant immediately",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/workspaces/{workspace_id}/takeover",
+        "Crew Workspaces: person key, local only, Preview, take epoch-gated human browser control of a role workspace",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/workspaces/{workspace_id}/takeover",
+        "Crew Workspaces: person key, local only, Preview, release human browser control of a role workspace",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/workspaces/{workspace_id}",
+        "Crew Workspaces: person key, local only, Preview, tear down a role workspace and revoke active grants",
     ),
     (
         "DELETE",
