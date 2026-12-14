@@ -1113,6 +1113,12 @@ it("keeps the legacy GitHub checks request and file review progress when a daemo
   expect(screen.getByRole("checkbox", { name: "Viewed auth/redirect.ts" })).toBeEnabled();
 });
 
+it("omits Review on the forge in the review revision notice when a scoped host link fails validation", async () => {
+  await show({ ...detail({ url: "http://evil.example/pullrequest/142" }), forge: "azure", head_sha: null });
+  const notice = screen.getByRole("region", { name: "Review revision" });
+  expect(within(notice).queryByRole("link", { name: "Review on the forge" })).toBeNull();
+});
+
 it.each(["azure", "forgejo", "github", "gitlab"])("shows native Azure Boards only for Azure PRs (%s)", async (forge) => {
   await show({ ...detail(), forge });
   expect(!!screen.queryByRole("button", { name: "Azure Boards" })).toBe(forge === "azure");

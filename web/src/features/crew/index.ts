@@ -89,3 +89,8 @@ export {
   type ResolvedCrewSubagentBot,
   type ThreadBotsReadResult,
 } from "./bot-faces";
+
+export { PullStepWatch } from "./stepWatch/StepWatches";
+export { StepWatchCard } from "./stepWatch/StepWatchCard";
+export { StepWatchSetup } from "./stepWatch/StepWatchSetup";
+export { useStepWatches } from "./stepWatch/useStepWatches";

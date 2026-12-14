@@ -8,7 +8,7 @@ import { useWaited } from "../../lib/motion";
 import { toFailure } from "../../lib/useAsync";
 import { useLayoutWidth } from "../../lib/useLayout";
 import { useNow } from "../../lib/useNow";
-import { useConnectionKind } from "../../product/state/connection";
+import { useConnection, useConnectionKind } from "../../product/state/connection";
 import { navigate } from "../../product/state/route";
 import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
@@ -23,6 +23,8 @@ import { useThreadRepos } from "../repos";
 import { GitActionDialog, useGitAvailable } from "../panels";
 import { createPullRequestPlan } from "../../product/git/plans";
 import { checksSummary, chipDot, chipLabel, forgeName, numberLabel, readyToMerge, stateWord, WATCH_TIP } from "../../product/pulls/labels";
+import { PullStepWatch, useStepWatches } from "../crew";
+import type { StepWatch } from "../../generated/StepWatch";
 import { PullRepoFailures } from "./PullRepoFailures";
 import "./pullChip.css";
 import { agoWords } from "../../lib/format";
@@ -121,7 +123,7 @@ export function LinkForm({ thread, host = "The host", onDone, onCancel }: { thre
   );
 }
 
-function Row({ thread, row, onOpen }: { thread: Thread; row: PullRow; onOpen(): void }) {
+function Row({ thread, row, onOpen, stepWatch, canWatch }: { thread: Thread; row: PullRow; onOpen(): void; stepWatch?: StepWatch; canWatch: boolean }) {
   const { pull, repo } = row;
   const entry = useThreadPullEntry(thread.id);
   const setWatch = useThreadPulls((state) => state.setWatch);
@@ -186,14 +188,14 @@ function Row({ thread, row, onOpen }: { thread: Thread; row: PullRow; onOpen(): 
           <span className="pr-branch">{[project, pull.head].filter(Boolean).join(" · ")}</span>
         </span>
       </button>
-      <label className="pr-watch" data-disabled={offline || undefined} title={WATCH_TIP}>
+      <label className="pr-watch" data-disabled={offline || !!stepWatch || undefined} title={stepWatch ? "Stop watching checks before turning on Watch." : WATCH_TIP}>
         <span>Watch</span>
         <input
           type="checkbox"
           role="switch"
           aria-label="Watch"
           checked={watching}
-          disabled={offline}
+          disabled={offline || !!stepWatch}
           onChange={(event) => {
             setWatch(thread.id, pull.number, event.target.checked, repoId).catch((failure: unknown) =>
               pushToast(`Couldn't do that. ${toFailure(failure).message}`),
@@ -204,6 +206,9 @@ function Row({ thread, row, onOpen }: { thread: Thread; row: PullRow; onOpen(): 
       <button type="button" className="pr-unlink" aria-label={`Unlink ${numberLabel(pull)}`} onClick={(event) => void unlink(event.currentTarget)}>
         Unlink
       </button>
+      {canWatch && (pull.state === "open" || stepWatch) && <PullStepWatch
+        target={{ thread_id: thread.id, project_id: thread.project_id, repo_id: repoId ?? thread.project_id, number: pull.number }}
+        watch={stepWatch} legacy={watching} offline={offline} />}
     </div>
   );
 }
@@ -226,6 +231,9 @@ export function PullList({ thread, onOpen, focusFirst, sheet = false }: { thread
   const updating = useWaited(entry.busy);
   const pulls = entry.pulls ?? [];
   const rows = entry.rows ?? [];
+  const remote = useConnection((state) => state.remote);
+  const repos = [...new Set(rows.map((row) => row.repo.primary ? thread.project_id : row.repo.id).filter((id): id is string => !!id))];
+  const watches = useStepWatches(thread.project_id, thread.id, repos);
   const loaded = entry.pulls !== null;
   const multi = entry.repos !== null;
   // Leaving the form (Cancel, or a pull request linked) puts focus back on "Link a pull request…".
@@ -248,7 +256,7 @@ export function PullList({ thread, onOpen, focusFirst, sheet = false }: { thread
   }, []);
   const move = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    if ((event.target as HTMLElement).closest("input[type=text], input:not([type])")) return;
+    if ((event.target as HTMLElement).closest("input[type=text], input:not([type]), select, textarea, dialog")) return;
     const rows = [...(root.current?.querySelectorAll<HTMLElement>(".pr-open") ?? [])];
     const at = rows.findIndex((row) => row.closest(".pr-row")?.contains(document.activeElement));
     const next = rows[at + (event.key === "ArrowDown" ? 1 : -1)];
@@ -298,15 +306,22 @@ export function PullList({ thread, onOpen, focusFirst, sheet = false }: { thread
           </>
         ) : null
       ) : (
-        rows.map((row) => <Row key={rowKey(row)} thread={thread} row={row} onOpen={onOpen} />)
+        rows.map((row) => <Row key={rowKey(row)} thread={thread} row={row} onOpen={onOpen}
+          canWatch={!remote && watches.data !== null && (row.repo.primary || !!row.repo.id)}
+          stepWatch={watches.data?.find((watch) => watch.active && watch.thread_id === thread.id &&
+            watch.project_id === thread.project_id && watch.repo_id === (row.repo.primary ? thread.project_id : row.repo.id) &&
+            watch.number === row.pull.number)} />)
       )}
+      {!remote && watches.error && <div className="pr-note" role="alert">
+        Couldn’t refresh watched checks. <Button small onClick={watches.reload}>Retry</Button>
+      </div>}
       {multi ? <PullRepoFailures repos={entry.failedRepos} busy={entry.busy} onRetry={() => void retryFailed(thread.id)} /> : null}
       <button type="button" className="pr-link" aria-expanded={linking} onClick={() => setLinking(true)}>
         <Plus size={14} aria-hidden />
         Link a pull request…
       </button>
       <div className="pr-foot">
-        <Button small className="pr-refresh" disabled={offline || entry.busy} onClick={() => void refresh(thread)}>
+        <Button small className="pr-refresh" disabled={offline || entry.busy} onClick={() => { void refresh(thread); if (!remote) void watches.reload(); }}>
           <RefreshCw size={12} aria-hidden />
           Refresh
         </Button>

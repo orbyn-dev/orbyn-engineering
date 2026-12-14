@@ -24,7 +24,11 @@ export function usePullReview(
   const reviewNotice = !current || review.head ? null : (
     <section className="pull-card" aria-label="Review revision">
       <p role="alert">{reviewChanged ? "This pull request changed. Check the latest diff and checks before submitting a review." : "Review unavailable until the current commit is known."}</p>
-      {link && <a href={link} target="_blank" rel="noreferrer">Review on the forge</a>}{" "}
+      {link ? (
+        <>
+          <a href={link} target="_blank" rel="noreferrer">Review on the forge</a>{" "}
+        </>
+      ) : null}
       {reviewChanged && accept && current.head_sha ? (
         <Button small onClick={accept}>I reviewed {current.head_sha.slice(0, 8)}</Button>
       ) : <Button small onClick={refreshReview}>Refresh review</Button>}

@@ -259,6 +259,10 @@
   font-size: var(--text-meta);
   opacity: 0;
 }
+/* Keep the secondary action under its switch, outside the title and the inline watch. */
+.pr-row:has(.pr-step-watch) .pr-open { grid-row: 1 / span 2; }
+.pr-row:has(.pr-step-watch) .pr-watch { grid-row: 1; align-self: end; }
+.pr-row:has(.pr-step-watch) .pr-unlink { grid-column: 2; grid-row: 2; margin: 0; }
 .pr-row:hover .pr-unlink,
 .pr-row:focus-within .pr-unlink {
   opacity: 1;

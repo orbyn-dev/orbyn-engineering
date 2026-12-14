@@ -52,6 +52,10 @@ impl Store {
                 params![thread_id, repo_id],
             )?;
             tx.execute(
+                "DELETE FROM step_watches WHERE thread_id = ?1 AND repo_id = ?2",
+                params![thread_id, repo_id],
+            )?;
+            tx.execute(
                 "DELETE FROM thread_repos WHERE thread_id = ?1 AND repo_id = ?2",
                 params![thread_id, repo_id],
             )?;

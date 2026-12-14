@@ -8,6 +8,7 @@
 //               { do: "click", role, name, prefix?, exact?, within? }   a button, tab, checkbox ... by its accessible name (`within`: only inside the region of that name)
 //               { do: "hover", role, name, prefix? }  or  { do: "hover", selector, text? }   rest the pointer there (a CSS selector, and the text it must hold)
 //               { do: "fill", label, value, exact? }          a field by its label (exact when another label contains it)
+//               { do: "select", label, value }            choose a native select option by value
 //               { do: "press", key }
 //               { do: "route", route, delay | status }        network behaviour from here on
 //               { do: "moveFocus", selector, key, target }   press a key on a control and require visible focus on the destination
@@ -218,7 +219,41 @@ const readingLayout = (width) => ({
   ],
 });
 
+// Pass 613. These are real routes, ordinary Watch stays separate from the observation controls.
+const stepWatchFrame = (state, route = "#/threads/t-done", steps = []) => ({
+  route, scenario: `crew-step-watch-${state}`,
+  steps: [...(route.startsWith("#/threads/") ? [click("button", "Pull requests", { exact: true })] : []), ...steps],
+});
+const watchInbox = "#/crew/inbox";
+const watchActivity = "#/crew/activity?project=p-app";
+const chooseWatch = click("button", "Watch this step", { exact: true });
+const reviewWatch = click("button", "Review fix with Crew", { exact: true });
+const chooseCsv = { do: "select", label: "Plan step", value: "verify" };
+
 export const FRAMES = {
+  "crew-step-watch-setup": stepWatchFrame("setup", undefined, [chooseWatch, chooseCsv]),
+  "crew-step-watch-checks-only": stepWatchFrame("checks-only", undefined, [chooseWatch]),
+  "crew-step-watch-error": stepWatchFrame("error", undefined, [chooseWatch, chooseCsv, chooseWatch]),
+  "crew-step-watch-conflict": stepWatchFrame("conflict"),
+  "crew-step-watch-waiting": stepWatchFrame("waiting"),
+  "crew-step-watch-pending": stepWatchFrame("pending"),
+  "crew-step-watch-paused": stepWatchFrame("paused"),
+  "crew-step-watch-failed": stepWatchFrame("failed", watchInbox),
+  "crew-step-watch-secondary": stepWatchFrame("secondary", watchInbox),
+  "crew-step-watch-blocked": stepWatchFrame("blocked", watchInbox, [reviewWatch]),
+  "crew-step-watch-assigned": stepWatchFrame("assigned", watchInbox, [reviewWatch]),
+  "crew-step-watch-handoff": stepWatchFrame("handoff", watchInbox, [reviewWatch]),
+  "crew-step-watch-recovered": stepWatchFrame("recovered", watchActivity),
+  "crew-step-watch-stale": stepWatchFrame("stale"),
+  "crew-step-watch-limited": stepWatchFrame("limited"),
+  "crew-step-watch-offline": stepWatchFrame("offline"),
+  "crew-step-watch-degraded": stepWatchFrame("degraded"),
+  "crew-step-watch-revoked": stepWatchFrame("revoked", watchActivity),
+  "crew-step-watch-superseded": stepWatchFrame("superseded", watchActivity),
+  "crew-step-watch-closed": stepWatchFrame("closed", watchActivity),
+  "crew-step-watch-stopped": stepWatchFrame("stopped", watchActivity),
+  "crew-step-watch-activity": stepWatchFrame("activity", watchActivity),
+  "crew-step-watch-narrow": { ...stepWatchFrame("narrow", watchInbox), width: 320 },
   "eng2-save-memory": { route: "#/threads/t-done", scenario: "invoice-plan", steps: [
     { do: "moveFocus", selector: '.msg-user [aria-label="Save as memory"]', key: "Enter", target: '.mem-dialog [data-dialog-focus]' },
   ] },

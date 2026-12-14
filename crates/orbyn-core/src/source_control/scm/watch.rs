@@ -19,6 +19,7 @@ impl Core {
                 tracing::debug!(%error, "could not refresh a pull request");
             }
         }
+        self.observe_steps().await;
         let watches = self.store.pull_watches(None).unwrap_or_default();
         for watch in watches {
             if let Err(error) = self.check_watch(&watch).await {
@@ -87,7 +88,9 @@ impl Core {
                 failures: 0,
             },
         )?;
-        if !news.is_empty() {
+        // An in-flight prompt watch may have been stopped or replaced with an
+        // observation while the network read was pending.
+        if !news.is_empty() && self.store.prompt_watch_current(watch)? {
             let prompt = wake_prompt(number, &repo_id, &thread.cwd, &news);
             self.runs.enqueue(&watch.thread_id, &prompt, &[])?;
         }

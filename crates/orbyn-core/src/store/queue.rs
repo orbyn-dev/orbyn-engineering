@@ -498,14 +498,41 @@ impl Store {
 
     /// Links a pull request of one repository of the thread; the thread's own project is its primary repository.
     pub fn link_pull(&self, thread_id: &str, repo_id: &str, pull: &PullRequest) -> Result<()> {
+        self.write_pull(thread_id, repo_id, pull, false).map(|_| ())
+    }
+
+    /// A forge read can finish after an unlink or another refresh has closed the
+    /// link. Only an open row that accepted this result can settle the thread.
+    pub(crate) fn refresh_linked_pull(
+        &self,
+        thread_id: &str,
+        repo_id: &str,
+        pull: &PullRequest,
+    ) -> Result<bool> {
+        self.write_pull(thread_id, repo_id, pull, true)
+    }
+
+    fn write_pull(
+        &self,
+        thread_id: &str,
+        repo_id: &str,
+        pull: &PullRequest,
+        refresh: bool,
+    ) -> Result<bool> {
+        let sql = if refresh {
+            "UPDATE thread_pull_requests SET url=?3, title=?4, state=?5, head=?6, base=?7, author=?8
+             WHERE thread_id=?1 AND repo_id=?9 AND number=?2 AND state='open'"
+        } else {
+            "INSERT INTO thread_pull_requests
+                (thread_id, repo_id, number, url, title, state, head, base, author)
+             VALUES (?1, ?9, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT (thread_id, repo_id, number) DO UPDATE SET url = excluded.url,
+                title = excluded.title, state = excluded.state, head = excluded.head,
+                base = excluded.base, author = excluded.author"
+        };
         self.commit(|tx, _| {
-            tx.execute(
-                "INSERT INTO thread_pull_requests
-                    (thread_id, repo_id, number, url, title, state, head, base, author)
-                 VALUES (?1, ?9, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-                 ON CONFLICT (thread_id, repo_id, number) DO UPDATE SET url = excluded.url,
-                    title = excluded.title, state = excluded.state, head = excluded.head,
-                    base = excluded.base, author = excluded.author",
+            let applied = tx.execute(
+                sql,
                 params![
                     thread_id,
                     pull.number as i64,
@@ -517,8 +544,11 @@ impl Store {
                     pull.author,
                     repo_id
                 ],
-            )?;
-            Ok(())
+            )? != 0;
+            if applied && matches!(pull.state.as_str(), "closed" | "merged") {
+                super::step_watches::close_linked(tx, thread_id, repo_id, pull.number)?;
+            }
+            Ok(applied)
         })
     }
 
@@ -568,6 +598,17 @@ impl Store {
     pub fn watch_pull(&self, thread_id: &str, repo_id: &str, number: u64) -> Result<PullWatch> {
         let created_at = now();
         self.commit(|tx, _| {
+            let observing: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM step_watches
+                 WHERE thread_id=?1 AND repo_id=?2 AND number=?3 AND active)",
+                params![thread_id, repo_id, number as i64],
+                |r| r.get(0),
+            )?;
+            if observing {
+                return Err(CoreError::Invalid(
+                    "Stop watching this step before enabling agent notifications.".into(),
+                ));
+            }
             tx.execute(
                 "INSERT INTO pull_watches (thread_id, repo_id, number, created_at)
                  VALUES (?1, ?2, ?3, ?4)
@@ -582,6 +623,20 @@ impl Store {
             number,
             created_at,
         })
+    }
+
+    pub(crate) fn prompt_watch_current(&self, row: &WatchRow) -> Result<bool> {
+        Ok(self.reader().query_row(
+            "SELECT EXISTS(SELECT 1 FROM pull_watches
+             WHERE thread_id=?1 AND repo_id=?2 AND number=?3 AND created_at=?4)",
+            params![
+                row.thread_id,
+                row.repo_id,
+                row.number as i64,
+                row.created_at
+            ],
+            |r| r.get(0),
+        )?)
     }
 
     pub fn unwatch_pull(&self, thread_id: &str, repo_id: &str, number: u64) -> Result<()> {
@@ -743,6 +798,7 @@ impl Store {
                 "DELETE FROM pull_watches WHERE thread_id = ?1 AND repo_id = ?2 AND number = ?3",
                 params![thread_id, repo_id, number as i64],
             )?;
+            super::step_watches::stop(tx, thread_id, Some(repo_id), Some(number as i64))?;
             let changed = tx.execute(
                 "DELETE FROM thread_pull_requests WHERE thread_id = ?1 AND repo_id = ?2 AND number = ?3",
                 params![thread_id, repo_id, number as i64],

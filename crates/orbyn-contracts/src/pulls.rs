@@ -824,3 +824,58 @@ mod tests {
         }
     }
 }
+
+wire! {
+/// Observation alone grants no permission to enqueue a turn.
+#[serde(deny_unknown_fields)]
+pub struct StartStepWatch {
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub step: Option<crate::CrewPlanStepRef>,
+}
+}
+
+wire! {
+#[serde(deny_unknown_fields)]
+pub struct ReviewStepWatch {
+    pub id: String,
+    pub head: String,
+}
+}
+
+wire! {
+pub struct StepWatchCheck {
+    pub name: String,
+    // pass, fail, pending or neutral
+    pub state: String,
+    pub url: Option<String>,
+    pub workflow: Option<String>,
+}
+}
+
+wire! {
+/// One durable observation card per watched pull request revision.
+pub struct StepWatch {
+    pub id: String,
+    pub project_id: String,
+    pub thread_id: String,
+    pub repo_id: String,
+    pub number: u32,
+    pub step: Option<crate::CrewPlanStepRef>,
+    pub step_title: Option<String>,
+    pub device: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub last_checked_at: Option<String>,
+    // First failure at this head. Repeated polls cannot move these timestamps.
+    pub failed_at: Option<String>,
+    pub recovered_at: Option<String>,
+    pub active: bool,
+    pub needs_you: bool,
+    // waiting, pending, failing, passing, closed, stopped or superseded
+    pub status: String,
+    // waiting, current, limited, offline, degraded, stale, revoked, paused or stopped
+    pub coverage: String,
+    pub head: Option<String>,
+    pub checks: Vec<StepWatchCheck>,
+}
+}

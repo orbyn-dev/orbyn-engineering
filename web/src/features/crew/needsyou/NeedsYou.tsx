@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefCallback } from "react";
+import { StepWatchCard } from "../stepWatch/StepWatchCard";
 import { useUi } from "../../../product/state/ui";
 import { Button } from "../../../ui/controls";
 import { UNAVAILABLE_REASON, unavailable } from "../autopilot/review/Parts";
@@ -119,6 +120,7 @@ function ActionButton({ item, action, handlers }: { item: NeedsItem; action: Nee
 /** One item of the inbox as a row: bot face, status, what it is, who asked, the risk in words, what waiting costs, and its actions. */
 export function NeedsRow({ item, handlers }: { item: NeedsItem; rank?: number; handlers: NeedsActions }) {
   const animated = useUi((state) => state.botAnimations);
+  if (item.stepWatch) return <li className="sw-inbox" data-request-id={item.id} tabIndex={-1}><StepWatchCard watch={item.stepWatch} /></li>;
   const statusKey = statusKeyOf(item.kind);
   const botRole = botRoleOf(item);
   const fromText = scrubFrom(item.from, botRole);
@@ -149,6 +151,7 @@ export function NeedsRow({ item, handlers }: { item: NeedsItem; rank?: number; h
 
 /** The 320 px panel's card: kind, status, risk and reversibility, the title, who asked, what waiting costs, and the actions. */
 export function NeedsCard({ item, handlers }: { item: NeedsItem; handlers: NeedsActions }) {
+  if (item.stepWatch) return <li className="sw-inbox" data-request-id={item.id} tabIndex={-1}><StepWatchCard watch={item.stepWatch} /></li>;
   const statusKey = statusKeyOf(item.kind);
   const botRole = botRoleOf(item);
   const fromText = scrubFrom(item.engine ?? item.from, botRole);

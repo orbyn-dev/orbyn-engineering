@@ -177,6 +177,7 @@ impl Store {
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 params![thread, revision, project, plan_id, payload, now()],
             )?;
+            super::step_watches::pause_bound(tx, thread)?;
             Ok(SessionPlanState { revision, plan })
         })
     }

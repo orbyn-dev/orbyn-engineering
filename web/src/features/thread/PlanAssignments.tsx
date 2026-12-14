@@ -7,7 +7,7 @@ import { routeHref } from "../../product/state/route";
 import { useVisibleProjects, useWorkspace } from "../../product/state/workspace";
 import { Button } from "../../ui/controls";
 import { useCrewFlag } from "../crew";
-import { readAssignments } from "./assignments/api";
+import { readAssignments } from "../../api/planAssignments";
 import { PlanHandoff, type HandoffReceipt } from "./PlanHandoff";
 
 export type StepOwnership =

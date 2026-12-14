@@ -103,9 +103,9 @@ fn check_schema(conn: &mut Connection) {
     assert_eq!(
         number(
             conn,
-            "SELECT COUNT(*) FROM schema_migrations WHERE version BETWEEN 119 AND 125"
+            "SELECT COUNT(*) FROM schema_migrations WHERE version BETWEEN 119 AND 126"
         ),
-        7
+        8
     );
     assert_eq!(
         number(conn, "SELECT COUNT(*) FROM pragma_table_xinfo('threads')
@@ -133,6 +133,7 @@ fn check_schema(conn: &mut Connection) {
         "session_plan_revisions",
         "crew_plan_steps",
         "session_plan_continuations",
+        "step_watches",
     ] {
         number(conn, &format!("SELECT COUNT(*) FROM {table}"));
     }
@@ -418,7 +419,7 @@ fn a_failure_after_renumbering_restores_each_preview_ledger() {
 }
 
 #[test]
-fn a_failure_recording_125_rolls_back_the_whole_window_and_retries_after_reopen() {
+fn a_failure_recording_126_rolls_back_the_whole_window_and_retries_after_reopen() {
     for (first, initial) in [
         (119, 118),
         (119, 119),
@@ -429,6 +430,7 @@ fn a_failure_recording_125_rolls_back_the_whole_window_and_retries_after_reopen(
         (122, 123),
         (123, 122),
         (123, 124),
+        (123, 125),
     ] {
         let dir = crate::testing::TempDir::new();
         let path = dir.path().join("late.db");
@@ -440,13 +442,13 @@ fn a_failure_recording_125_rolls_back_the_whole_window_and_retries_after_reopen(
         }
         conn.execute_batch(
             "CREATE TRIGGER fail_last_record BEFORE INSERT ON schema_migrations
-             WHEN NEW.version=125
-             BEGIN SELECT RAISE(ABORT, 'injected failure at 125'); END;",
+             WHEN NEW.version=126
+             BEGIN SELECT RAISE(ABORT, 'injected failure at 126'); END;",
         )
         .unwrap();
         let before = snapshot(&conn);
         let error = migrate(&mut conn).unwrap_err();
-        assert!(error.to_string().contains("injected failure at 125"));
+        assert!(error.to_string().contains("injected failure at 126"));
         drop(conn);
         let mut conn = Connection::open(&path).unwrap();
         assert_eq!(snapshot(&conn), before);
@@ -477,6 +479,7 @@ fn complete_objects_in_an_unrecognized_order_do_not_claim_preview_versions() {
         include_str!("../crew_decisions.sql"),
         PLAN_SQL[1],
         PLAN_SQL[2],
+        include_str!("../step_watches.sql"),
     ] {
         let mut conn = Connection::open_in_memory().unwrap();
         at_118(&conn);
@@ -489,12 +492,12 @@ fn complete_objects_in_an_unrecognized_order_do_not_claim_preview_versions() {
 
 #[test]
 fn later_versions_may_extend_the_schema_but_never_authorize_shifting_a_partial_ledger() {
-    for missing in std::iter::once(None).chain((119..=125).map(Some)) {
+    for missing in std::iter::once(None).chain((119..=126).map(Some)) {
         let mut conn = Connection::open_in_memory().unwrap();
-        preview(&conn, 123, 125);
+        watch_preview(&conn, 123, 126);
         apply(
             &conn,
-            126,
+            127,
             "ALTER TABLE session_plan_revisions ADD COLUMN later_change TEXT;",
         );
         if let Some(version) = missing {
@@ -506,6 +509,131 @@ fn later_versions_may_extend_the_schema_but_never_authorize_shifting_a_partial_l
         let result = super::align(&tx);
         assert_eq!(result.is_err(), missing.is_some(), "missing={missing:?}");
         assert_eq!(snapshot(&tx), before);
+    }
+}
+
+fn watch_preview(conn: &Connection, first: i64, latest: i64) {
+    preview(conn, first, latest - 1);
+    apply(conn, latest, include_str!("../step_watches.sql"));
+    conn.execute_batch(
+        r#"INSERT INTO step_watches VALUES
+            ('w', 's', 'p', 'secondary', 37, 'github.com/example/repo', 1, 8, 2,
+             '{"state":"failed"}', '{"state":"pending"}', 1);"#,
+    )
+    .unwrap();
+}
+
+fn check_watch(conn: &Connection) {
+    assert_eq!(
+        number(
+            conn,
+            r#"SELECT COUNT(*) FROM step_watches
+               WHERE id='w' AND thread_id='s' AND project_id='p' AND repo_id='secondary'
+               AND number=37 AND origin='github.com/example/repo' AND active=1
+               AND generation=8 AND failures=2 AND pending=1
+               AND snapshot='{"state":"failed"}' AND delivered='{"state":"pending"}'"#
+        ),
+        1
+    );
+}
+
+#[test]
+fn watch_previews_preserve_pending_delivery_and_claims_across_rollback_and_reopen() {
+    for (first, latest) in [(119, 121), (120, 123), (121, 124), (122, 125)] {
+        let dir = crate::testing::TempDir::new();
+        let path = dir.path().join("watch.db");
+        let mut conn = Connection::open(&path).unwrap();
+        watch_preview(&conn, first, latest);
+        // Crew decisions is absent in all four previews. Fail its insertion
+        // only after the original Watch timestamp has moved to 126.
+        conn.execute_batch(&format!(
+            "CREATE TRIGGER fail_decisions BEFORE INSERT ON schema_migrations
+             WHEN NEW.version=122 AND EXISTS (
+                 SELECT 1 FROM schema_migrations WHERE version=126 AND applied_at='original-{latest}')
+             BEGIN SELECT RAISE(ABORT, 'after watch remap'); END;"
+        ))
+        .unwrap();
+        let before = snapshot(&conn);
+        let error = migrate(&mut conn).unwrap_err();
+        assert!(error.to_string().contains("after watch remap"));
+        drop(conn);
+        let mut conn = Connection::open(&path).unwrap();
+        assert_eq!(snapshot(&conn), before);
+        check_watch(&conn);
+        conn.execute_batch("DROP TRIGGER fail_decisions").unwrap();
+        let upgrade = migrate(&mut conn).unwrap().unwrap();
+        assert_eq!(
+            (upgrade.from, upgrade.to),
+            (latest, MIGRATIONS.last().unwrap().0)
+        );
+        drop(conn);
+        let mut conn = Connection::open(&path).unwrap();
+        check_schema(&mut conn);
+        check_preview(&conn, first, latest - 1);
+        check_watch(&conn);
+        let timestamp: String = conn
+            .query_row(
+                "SELECT applied_at FROM schema_migrations WHERE version=126",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(timestamp, format!("original-{latest}"));
+    }
+}
+
+#[test]
+fn mixed_or_modified_watch_previews_are_rejected_before_remapping() {
+    for (first, latest) in [(119, 121), (120, 123), (121, 124), (122, 125)] {
+        for drift in [
+            "ALTER TABLE step_watches ADD COLUMN extra TEXT",
+            "DROP INDEX step_watch_project",
+            "DROP INDEX step_watch_owner;
+             CREATE INDEX step_watch_owner ON step_watches(thread_id,repo_id,number) WHERE active",
+            "DROP INDEX step_watch_pending;
+             CREATE INDEX step_watch_pending ON step_watches(pending)",
+            "DELETE FROM schema_migrations WHERE version=120",
+            if first == 119 {
+                PLAN_SQL[2]
+            } else {
+                "DROP TABLE session_plan_continuations"
+            },
+        ] {
+            let mut conn = Connection::open_in_memory().unwrap();
+            watch_preview(&conn, first, latest);
+            conn.execute_batch(drift).unwrap();
+            let before = snapshot(&conn);
+            let error = migrate(&mut conn).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("Unrecognized session plan migration history")
+            );
+            assert_eq!(snapshot(&conn), before);
+            check_watch(&conn);
+        }
+    }
+}
+
+#[test]
+fn a_contiguous_ledger_cannot_authorize_an_unreleased_watch_combination() {
+    // Each has a complete set of independently valid DDL objects and one
+    // marker per object group, but the Watch release never followed this prefix.
+    for (first, latest) in [
+        (119, 122),
+        (120, 122),
+        (121, 123),
+        (122, 123),
+        (122, 124),
+        (123, 124),
+        (123, 125),
+    ] {
+        let mut conn = Connection::open_in_memory().unwrap();
+        watch_preview(&conn, first, latest);
+        let before = snapshot(&conn);
+        assert!(migrate(&mut conn).is_err());
+        assert_eq!(snapshot(&conn), before);
+        check_watch(&conn);
     }
 }
 
