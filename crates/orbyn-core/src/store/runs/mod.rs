@@ -1,0 +1,22 @@
+//! Run lifecycle writes. Every transition is a compare-and-set on the previous
+//! state and the owner epoch, so a late event or a stale process cannot move a run.
+
+mod close;
+mod items;
+mod lifecycle;
+mod recovery;
+mod session;
+#[cfg(test)]
+mod tests;
+mod usage;
+mod usage_totals;
+#[cfg(test)]
+mod usage_totals_tests;
+
+pub use lifecycle::Admission;
+pub(super) use lifecycle::{admit_in, admit_in_for_engine, guard_active, set_state};
+pub use recovery::Recovery;
+pub use usage::CumulativeTokens;
+pub use usage_totals::RunUsageTotal;
+
+const RUN_COLUMNS: &str = "id, thread_id, state, error, started_at, ended_at";
