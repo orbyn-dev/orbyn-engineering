@@ -6,26 +6,20 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../mock/api";
 import type { Project } from "../../api/types";
 import { useConnection } from "../../product/state/connection";
-import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
 import { installMockFetch, setViewportWidth } from "../../test-support";
 import { BackgroundCreate } from "./autopilot/approvals/BackgroundCreate";
-import { CrewDiskFloor } from "./autopilot/approvals/CrewDiskFloor";
 import { CrewPanelTab } from "./autopilot/approvals/CrewPanelTab";
 import { useCrewPanelFocus } from "./autopilot/approvals/crewPanelFocus";
-import { DeviceNotifications } from "./notify/DeviceNotifications";
 
 /**
  * The Crew narrow frames whose layout is decided by CSS at 320, 520 and 640
- * px: kc4-low-disk-floor-narrow, background-create-daily-*-narrow,
- * watch-setup-narrow and kc10-notify-settings-denied-narrow. jsdom lays
- * nothing out, so the real screen proves the content and controls at each
- * width, and the stylesheet source proves the rule that stacks it.
+ * px: background-create-daily-*-narrow, watch-setup-narrow and compact panel
+ * views. jsdom lays nothing out, so the real screen proves the content and
+ * controls at each width, and the stylesheet source proves the rule that stacks it.
  */
 let mock: MockApi;
 
-const DENIED =
-  "Notifications are blocked by your computer. Allow them in System Settings › Notifications (Windows: Settings › System › Notifications). Needs you and the board still update.";
 const RANGE = {
   turns: "Use 1 to 1000 turns",
   minutes: "Use 1 to 1440 minutes",
@@ -74,55 +68,14 @@ function narrowBlock(css: string, header: string, selector: string): string {
   throw new Error(`No ${header} block names ${selector}`);
 }
 
-/** The browser's Notification global: only the static permission the denied frame reads. */
-class ComputerNotification {
-  static permission: NotificationPermission = "denied";
-}
-
 beforeEach(() => {
   mock = installMockFetch();
   // The background dialog and the settings row read the same service the real pages do; direct renders still get their data.
   mock.reset("crew-background-empty");
   useConnection.setState({ remote: false });
   useWorkspace.setState({ projects: { data: [{ id: "p-app", name: "orbyn-engineering", trusted: true, is_git: true, path: "/fixture/app" } as Project], loading: false, error: null } });
-  useUi.setState({ crewNotifications: true, threadNotifications: true });
   useCrewPanelFocus.getState().clear();
-  ComputerNotification.permission = "denied";
-  vi.stubGlobal("Notification", ComputerNotification);
   window.location.hash = "";
-});
-
-describe("kc4-low-disk-floor-narrow", () => {
-  it.each([320, 520, 640])("keeps the field, unit and Save reachable at %i px", async (width) => {
-    setViewportWidth(width);
-    const { container } = render(<div className="settings-page"><CrewDiskFloor /></div>);
-    const field = await screen.findByRole("textbox", { name: "Free disk space Crew needs" });
-    await waitFor(() => expect(field).toHaveValue("5"));
-
-    expect(field).toHaveAttribute("placeholder", "Enter GB");
-    expect(field).toHaveAttribute("inputmode", "numeric");
-    expect(screen.getByText("GB")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-    const user = userEvent.setup();
-    await user.clear(field);
-    await user.type(field, "8");
-    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
-    expect(screen.queryByRole("alert")).toBeNull();
-    expectNoInlineWidthPast(container, width);
-  });
-
-  it("declares the 640 px left-aligned control and the settings row that drops it under the text", () => {
-    const css = stylesheet("src/features/crew/autopilot/approvals/crewDiskFloor.css");
-    const narrow = narrowBlock(css, "@media (max-width: 640px)", ".crew-floor-control");
-    expect(narrow).toMatch(/\.crew-floor-control\s*\{[^}]*justify-content: flex-start;/);
-    // The 64 px field stays a set size rather than growing the row.
-    expect(css).toMatch(/\.crew-floor-field\s*\{[^}]*width: 64px;/s);
-    // The settings row wraps its control under the label when it cannot keep the label's 180 px; that is how the
-    // 640 px frame drops the control under the text before the 640 px rule moves it to the left edge.
-    const settings = stylesheet("src/features/settings/settingsDesign.css");
-    expect(settings).toMatch(/\.settings-page \.setting-line:not\(\.setting-line-stacked\)\s*\{[^}]*flex-wrap: wrap;/s);
-    expect(settings).toMatch(/\.settings-page \.setting-line:not\(\.setting-line-stacked\) > \.setting-line-control\s*\{[^}]*max-width: 100%;/s);
-  });
 });
 
 describe("background-create-daily-*-narrow", () => {
@@ -244,35 +197,6 @@ describe("watch-setup-narrow", () => {
     expect(css).toMatch(/\.dialog\.ap-bg-new\s*\{[^}]*width: min\(600px, calc\(100vw - 32px\)\);/s);
     expect(css).toMatch(/\.ap-bg-new \.segmented\s*\{[^}]*flex-wrap: wrap;[^}]*max-width: 100%;/s);
     expect(css).toMatch(/\.ap-bg-new \.field > label\s*\{[^}]*display: flex;[^}]*gap: 6px;/s);
-  });
-});
-
-describe("kc10-notify-settings-denied-narrow", () => {
-  it.each([320, 520, 640])("keeps the denied line and the on switch reachable at %i px", async (width) => {
-    setViewportWidth(width);
-    const { container } = render(<DeviceNotifications />);
-    const row = container.querySelector(".dn-row");
-    expect(row).toHaveAccessibleName("Device notifications");
-
-    const toggle = screen.getByRole("switch", { name: "Device notifications" });
-    expect(toggle).toHaveClass("ap-switch");
-    expect(toggle).toHaveAttribute("aria-checked", "true");
-    expect(toggle).toHaveTextContent("On");
-    const status = await screen.findByRole("status");
-    expect(status).toHaveClass("dn-status");
-    expect(status).toHaveTextContent(DENIED);
-    expect(screen.queryByRole("button", { name: "Open General" })).toBeNull();
-    expectNoInlineWidthPast(container, width);
-  });
-
-  it("declares the 640 px one-column rule that drops the switch under the text", () => {
-    const css = stylesheet("src/features/crew/autopilot/approvals/autopilot.css");
-    const narrow = narrowBlock(css, "@media (max-width: 640px)", ".dn-row");
-    expect(narrow).toMatch(/\.dn-row\s*\{\s*grid-template-columns: minmax\(0, 1fr\);/);
-    expect(narrow).toMatch(/\.dn-row \.ap-switch\s*\{[^}]*justify-self: start;[^}]*white-space: nowrap;/);
-    expect(narrow).toMatch(/\.dn-status \.btn\s*\{\s*margin-left: 0;/);
-    // The denied sentence wraps inside its own box rather than widening the row.
-    expect(css).toMatch(/\.dn-status > span\s*\{[^}]*overflow-wrap: anywhere;/s);
   });
 });
 

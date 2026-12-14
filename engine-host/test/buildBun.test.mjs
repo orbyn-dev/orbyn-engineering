@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  EXTERNAL_SDKS,
   bunBuildArgs,
   defaultOutfile,
   parseCli,
@@ -23,10 +22,12 @@ test("bunBuildArgs enables compile, minify, bytecode, package.json autoload, and
     "--no-compile-autoload-dotenv",
     "--no-compile-autoload-bunfig",
   ]);
-  for (const sdk of EXTERNAL_SDKS) {
-    const idx = args.indexOf(sdk);
-    assert.ok(idx > 0 && args[idx - 1] === "--external", `expected --external ${sdk}`);
+  const expectedExternalSdks = ["@anthropic-ai/claude-agent-sdk", "@cursor/sdk"];
+  const actualExternalSdks = [];
+  for (let i = 0; i < args.length - 1; i += 1) {
+    if (args[i] === "--external") actualExternalSdks.push(args[i + 1]);
   }
+  assert.deepEqual(actualExternalSdks, expectedExternalSdks);
   assert.deepEqual(args.slice(-3), [
     "/repo/engine-host/src/main.mjs",
     "--outfile",

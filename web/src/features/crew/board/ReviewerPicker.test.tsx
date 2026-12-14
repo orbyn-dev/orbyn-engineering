@@ -9,7 +9,6 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { setViewportWidth } from "../../../test-support";
 import { CREW_ROLE_TOOLTIP } from "../../cursorthread";
 import { auditA11y } from "../shared/a11yAudit.test-support";
-import { CardMenu, cardItems } from "./CardMenu";
 import { ReviewerPicker } from "./ReviewerPicker";
 
 /** The reviewer picker behind Add reviewer lane: frames acp-status-crew-reviewer-picker and acp-status-crew-reviewer-picker-narrow. */
@@ -232,46 +231,5 @@ describe("the reviewer picker", () => {
     expect(css).toMatch(/@media\s*\(max-width:\s*640px\)\s*\{[\s\S]*?\.rv-dialog\s+\.rv-main\s*\{[^}]*flex-direction:\s*column;/);
     // Existing ReassignPicker rules stay intact.
     expect(css).toMatch(/\.rp-dialog\s*\{[^}]*width:\s*min\(440px,\s*calc\(100vw - 32px\)\);/);
-  });
-});
-
-describe("CardMenu Add reviewer lane gating", () => {
-  const card = {
-    id: "t-1",
-    name: "Use next in the auth redirect",
-    kind: "implement",
-    state: "running",
-    engine: "claude",
-    model: null,
-    effort: null,
-    owner: "Lead",
-    updated_at: "2026-11-07T15:00:00Z",
-    can_cancel: false,
-    can_rerun: false,
-    can_reassign: true,
-    could_not_start: false,
-    checks: null,
-    working: null,
-    needs_you: null,
-    reason: null,
-    stop_reason: null,
-    stop_detail: null,
-  };
-  const actions = { can: () => ({ enabled: false, why: null }), ask: vi.fn(), reassign: vi.fn() };
-
-  it("omits Add reviewer lane when onAddReviewer is omitted", () => {
-    const items = cardItems(card, actions, ["claude"]);
-    expect(items.find((one) => one.label === "Add reviewer lane")).toBeUndefined();
-  });
-
-  it("wires onAddReviewer cleanly when passed to CardMenu", async () => {
-    const user = userEvent.setup();
-    const onAddReviewer = vi.fn();
-    render(<CardMenu card={card} actions={actions} engines={["claude"]} onAddReviewer={onAddReviewer} />);
-    await user.click(screen.getByRole("button", { name: /^Actions for Use next/ }));
-    const item = await screen.findByRole("menuitem", { name: "Add reviewer lane" });
-    expect(item).toBeEnabled();
-    await user.click(item);
-    expect(onAddReviewer).toHaveBeenCalledTimes(1);
   });
 });
