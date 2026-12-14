@@ -6,12 +6,12 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use orbyn_contracts::{BlockLimits, BlockList, BlockOutputPage, CommandBlock};
 
+use super::parser::{BlockEvent, BlockParser};
+use super::text::{MAX_COMMAND_CHARS, TextCleaner, clean_command};
+use super::{BlockRedactor, RedactorLoader};
 use crate::error::{CoreError, Result};
-use crate::host::blocks::parser::{BlockEvent, BlockParser};
-use crate::host::blocks::text::{MAX_COMMAND_CHARS, TextCleaner, clean_command};
-use crate::redaction::{Redactor, Surface, redactor_from};
-use crate::store::Store;
 use crate::util;
+type Redactor = dyn BlockRedactor;
 
 /// Blocks one terminal keeps; the oldest is dropped whole.
 pub const MAX_BLOCKS: usize = 500;
@@ -55,19 +55,19 @@ pub fn limits() -> BlockLimits {
 /// redaction set once when the terminal opens; no command text is kept when the
 /// set cannot be read.
 pub struct BlockStore {
-    store: Arc<Store>,
+    loader: RedactorLoader,
 }
 
 impl BlockStore {
-    pub(crate) fn new(store: Arc<Store>) -> Self {
-        Self { store }
+    pub(crate) fn new(loader: RedactorLoader) -> Self {
+        Self { loader }
     }
 
     /// One terminal's blocks. When the redaction rules cannot be read it keeps
     /// nothing, and the routes answer an empty list rather than trusting
     /// unredacted text.
     pub(crate) fn terminal(&self, thread_id: &str, terminal_id: &str) -> Arc<TerminalBlocks> {
-        let redactor = match redactor_from(&self.store, Surface::Terminal, None) {
+        let redactor = match (self.loader)() {
             Ok(redactor) => Some(redactor),
             Err(error) => {
                 tracing::warn!(
@@ -80,7 +80,7 @@ impl BlockStore {
             }
         };
         let mut blocks = TerminalBlocks::new(redactor, thread_id, terminal_id);
-        blocks.store = Some(self.store.clone());
+        blocks.loader = Some(self.loader.clone());
         Arc::new(blocks)
     }
 }
@@ -90,7 +90,7 @@ pub struct TerminalBlocks {
     inner: Mutex<Inner>,
     redactor: Option<Arc<Redactor>>,
     /// Where the rule set is read again when an answer is built; `None` in tests.
-    store: Option<Arc<Store>>,
+    loader: Option<RedactorLoader>,
 }
 
 struct Inner {
@@ -162,14 +162,14 @@ impl TerminalBlocks {
                 closed: false,
             }),
             redactor,
-            store: None,
+            loader: None,
         }
     }
 
     /// The rule set as it is now, for an answer. Tests keep the captured one.
     fn answer_redactor(&self) -> Option<Arc<Redactor>> {
-        match &self.store {
-            Some(store) => redactor_from(store, Surface::Terminal, None).ok(),
+        match &self.loader {
+            Some(loader) => loader().ok(),
             None => self.redactor.clone(),
         }
     }
@@ -185,7 +185,7 @@ impl TerminalBlocks {
             return;
         }
         let mut parser = std::mem::take(&mut inner.parser);
-        parser.push(chunk, &mut |event| inner.event(event, &redactor));
+        parser.push(chunk, &mut |event| inner.event(event, redactor.as_ref()));
         inner.parser = parser;
     }
 
@@ -200,12 +200,12 @@ impl TerminalBlocks {
             return;
         }
         let mut parser = std::mem::take(&mut inner.parser);
-        parser.finish(&mut |event| inner.event(event, &redactor));
+        parser.finish(&mut |event| inner.event(event, redactor.as_ref()));
         inner.parser = parser;
         inner.closed = true;
         // The parser emits the end when it saw a C; this covers a running block
         // whose mark arrived in an incomplete sequence.
-        inner.end_running(None, &redactor);
+        inner.end_running(None, redactor.as_ref());
     }
 
     /// Drops the finished blocks and their kept output. A running block stays with its
@@ -261,7 +261,7 @@ impl TerminalBlocks {
             .iter()
             .skip(start)
             .take(end - start)
-            .map(|block| block.view(&redactor))
+            .map(|block| block.view(redactor.as_ref()))
             .collect();
         let next_before = if start > 0 {
             inner.blocks.get(start).map(|block| list_cursor(block.seq))
@@ -329,7 +329,7 @@ impl TerminalBlocks {
         {
             end = relative + newline + 1;
         }
-        let text = redact(&redactor, &block.text[relative..end]);
+        let text = redact(redactor.as_ref(), &block.text[relative..end]);
         let next = if end < block.text.len() {
             Some(output_cursor(&block.id, block.dropped_bytes + end))
         } else {
@@ -527,7 +527,7 @@ fn flush_pending(block: &mut Block, redactor: &Redactor, force: bool) -> usize {
         } else {
             last_line_start(&block.pending)
         };
-        for span in redactor.spans(&block.pending) {
+        for span in redactor.span_ranges(&block.pending) {
             if span.end == block.pending.len() {
                 candidate = candidate.min(span.start);
             } else if span.start < candidate && span.end > candidate {
@@ -543,7 +543,7 @@ fn flush_pending(block: &mut Block, redactor: &Redactor, force: bool) -> usize {
         return 0;
     }
     let head = block.pending[..commit].to_owned();
-    block.hidden_text += redactor.spans(&head).len();
+    block.hidden_text += redactor.span_ranges(&head).len();
     let redacted = redact(redactor, &head);
     block.pending.drain(..commit);
     block.text.push_str(&redacted);
@@ -616,7 +616,7 @@ fn redacted_head(redactor: &Redactor, text: &str, max_chars: usize) -> (String, 
         .nth(max_chars)
         .map_or(text.len(), |(at, _)| at);
     let hidden = redactor
-        .spans(text)
+        .span_ranges(text)
         .iter()
         .filter(|span| span.start < cut)
         .count();
@@ -677,14 +677,14 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
+    use crate::redaction::Redactor as R;
 
     fn plain() -> TerminalBlocks {
-        TerminalBlocks::new(Some(Arc::new(Redactor::default())), "thread", "main")
+        TerminalBlocks::new(Some(Arc::new(R::default())), "thread", "main")
     }
-
     fn redacting() -> TerminalBlocks {
         TerminalBlocks::new(
-            Some(Arc::new(Redactor::with(&BTreeSet::new(), Vec::new()))),
+            Some(Arc::new(R::with(&BTreeSet::new(), vec![]))),
             "thread",
             "main",
         )

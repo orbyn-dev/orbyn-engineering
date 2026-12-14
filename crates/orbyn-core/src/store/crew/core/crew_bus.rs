@@ -9,9 +9,9 @@ use rusqlite::{OptionalExtension, params};
 use super::Store;
 use super::crew::{CrewTask, checked, find_task, insert_object, read_object, task_row};
 use super::crew_runs::CrewRun;
-use crate::crew::lifecycle::is_final;
 use crate::error::{CoreError, Result};
 use crate::util::now;
+use crate::util::primitives::crew_lifecycle::is_final;
 
 /// How one message reached one recipient, as recorded.
 #[derive(Clone, Debug, PartialEq, Eq)]

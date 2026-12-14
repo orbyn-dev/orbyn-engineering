@@ -198,9 +198,7 @@ fn invalid(why: &str) -> CoreError {
     CoreError::Invalid(format!("Crew forge receipt: {why}"))
 }
 
-pub fn is_commit(value: &str) -> bool {
-    matches!(value.len(), 40 | 64) && value.bytes().all(|b| b.is_ascii_hexdigit())
-}
+pub use crate::util::primitives::is_commit;
 
 fn string<'a>(value: &'a Value, key: &str) -> Result<&'a str> {
     value[key]

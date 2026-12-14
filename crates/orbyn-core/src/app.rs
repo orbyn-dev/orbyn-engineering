@@ -17,9 +17,7 @@ use crate::conversation::runs::{RunManager, RunServices};
 use crate::error::{CoreError, Result};
 use crate::governance::approvals::ApprovalGate;
 use crate::governance::computer::{ComputerBackend, ComputerConfig, ComputerGateway, LocalBackend};
-use crate::host::{
-    blocks::BlockStore, ide::IdeState, shell::ShellBridge, terminal::TerminalManager,
-};
+use crate::host::{ide::IdeState, shell::ShellBridge, terminal::TerminalManager};
 use crate::operations::updates::UpdateCenter;
 use crate::project::{project_setup::SetupManager, projects::ClonePool, workspace::Workspace};
 use crate::source_control::branch_names::{Naming, NamingMode};
@@ -339,9 +337,9 @@ impl Core {
         }
         let gate = Arc::new(ApprovalGate::new(store.clone(), config.approval_timeout));
         let questions = Arc::new(QuestionDesk::new(store.clone(), config.approval_timeout));
-        let terminals = Arc::new(TerminalManager::with_blocks(Arc::new(BlockStore::new(
-            store.clone(),
-        ))));
+        let terminals = Arc::new(TerminalManager::with_blocks(
+            crate::operations::host_facade::terminal_block_store(store.clone()),
+        ));
         let setups = Arc::new(SetupManager::new(store.clone())?);
         let http = reqwest::Client::builder()
             .user_agent(concat!("orbyn/", env!("CARGO_PKG_VERSION")))

@@ -284,13 +284,7 @@ pub(crate) fn proposed_plan_events(id: &str, plan: &str) -> Vec<EngineEvent> {
     ]
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct ItemRecord {
-    pub id: String,
-    pub kind: String,
-    pub raw: Value,
-    pub exit_code: Option<i64>,
-}
+pub use crate::util::primitives::run_types::{GoalAction, ItemRecord, RunKind};
 
 impl From<AgUiEvent> for EngineEvent {
     fn from(event: AgUiEvent) -> Self {
@@ -320,61 +314,6 @@ pub fn workflow_item_id(tool_call_id: &str) -> String {
 pub enum RunControl {
     /// Stop the engine's own workflow task that this tool call launched.
     StopWorkflow { tool_call_id: String },
-}
-
-/// What this run asks of the engine.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum RunKind {
-    Turn,
-    /// `/compact`.
-    Compact,
-    Goal(GoalAction),
-}
-
-/// What a `/goal` message asks for.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum GoalAction {
-    Set(String),
-    Clear,
-    Pause,
-    Resume,
-}
-
-fn compact_remainder(text: &str) -> Option<&str> {
-    let prefix = text.get(..8)?;
-    if !prefix.eq_ignore_ascii_case("/compact") {
-        return None;
-    }
-    let rest = &text[8..];
-    if rest.is_empty() || rest.starts_with(char::is_whitespace) {
-        Some(rest)
-    } else {
-        None
-    }
-}
-
-impl RunKind {
-    pub fn parse(prompt: &str) -> Self {
-        let text = prompt.trim();
-        if compact_remainder(text).is_some() {
-            return Self::Compact;
-        }
-        match text.strip_prefix("/goal ").map(str::trim) {
-            Some("clear") => Self::Goal(GoalAction::Clear),
-            Some("pause") => Self::Goal(GoalAction::Pause),
-            Some("resume") => Self::Goal(GoalAction::Resume),
-            Some(objective) if !objective.is_empty() => {
-                Self::Goal(GoalAction::Set(objective.to_owned()))
-            }
-            _ => Self::Turn,
-        }
-    }
-
-    /// Returns the trimmed non-empty remainder after `/compact` when `prompt` parses as `Self::Compact`.
-    pub fn compact_instructions(prompt: &str) -> Option<&str> {
-        let rest = compact_remainder(prompt.trim())?.trim();
-        (!rest.is_empty()).then_some(rest)
-    }
 }
 
 #[async_trait]

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{AuditRecord, Store, insert_audit};
 use crate::error::{CoreError, Result};
-use crate::source_control::forge::crew::is_commit;
+use crate::util::primitives::is_commit;
 
 pub(in crate::store) const SCHEMA: &str = r#"
 CREATE TABLE crew_forge_merges (

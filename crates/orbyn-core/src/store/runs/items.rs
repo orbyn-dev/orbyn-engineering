@@ -4,10 +4,10 @@ use orbyn_contracts::ThreadItemRecord;
 use rusqlite::{OptionalExtension, params};
 
 use super::lifecycle::guard_active;
-use crate::agents::driver::ItemRecord;
 use crate::error::{CoreError, Result};
 use crate::store::{Store, parse_json};
 use crate::util::now;
+use crate::util::primitives::run_types::ItemRecord;
 
 impl Store {
     /// Keeps an engine item for the inspector. Later reports replace earlier ones.

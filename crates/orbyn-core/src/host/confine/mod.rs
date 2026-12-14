@@ -571,7 +571,7 @@ fn inside(data: &Path, allowed: PathBuf) -> Result<PathBuf> {
     }
     // The skills-local area holds the skills a worker later reads through the skills tools: a worker that could write it could
     // plant what a later run loads. Refused for the area and anything inside it.
-    if allowed.starts_with(data.join(crate::tools::local_skills::AREA_DIR)) {
+    if allowed.starts_with(data.join(crate::util::primitives::LOCAL_SKILLS_AREA_DIR)) {
         return Err(CoreError::EngineUnavailable(format!(
             "A crew worker could not be restricted: {} is Orbyn's skills-local folder or inside it.",
             allowed.display()
@@ -661,7 +661,7 @@ fn project_folder(start: &Path) -> Result<String> {
     let real = canonical(start)?;
     match real.to_str() {
         Some(text) if text.is_ascii() && text.len() < 200 => {
-            Ok(crate::agents::claude_history::project_folder_name(text))
+            Ok(crate::util::primitives::project_folder_name(text))
         }
         _ => Err(CoreError::EngineUnavailable(format!(
             "A crew worker could not be restricted: Claude's folder name for {} is not certain.",

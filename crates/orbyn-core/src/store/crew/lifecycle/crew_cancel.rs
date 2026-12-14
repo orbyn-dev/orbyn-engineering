@@ -139,7 +139,7 @@ impl Store {
                 )?;
                 return Ok(CancelStart::Retry(run));
             }
-            if crate::crew::lifecycle::is_final(&task.state) {
+            if crate::util::primitives::crew_lifecycle::is_final(&task.state) {
                 return Err(CoreError::TaskEnded);
             }
             let run = find_run(tx, task_id).ok().map(Box::new);
@@ -175,7 +175,7 @@ impl Store {
                 )?;
                 return Ok((task, false));
             }
-            if crate::crew::lifecycle::is_final(&task.state) {
+            if crate::util::primitives::crew_lifecycle::is_final(&task.state) {
                 audit(
                     tx,
                     actor,

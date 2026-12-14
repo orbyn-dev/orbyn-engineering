@@ -16,7 +16,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::app::Core;
-use crate::crew::{autopilot::Mode, start::Caller, tool::invalid};
+use crate::crew::{autopilot::Mode, goal::CrewGoalStore, start::Caller, tool::invalid};
 use crate::error::{CoreError, Result as CoreResult};
 use crate::tools::mcp::McpBinding;
 use crate::util::new_id;

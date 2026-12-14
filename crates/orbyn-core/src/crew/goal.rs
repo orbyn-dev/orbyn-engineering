@@ -2,6 +2,9 @@
 //! Observations are accepted only for that attempt, never for a later retry of the same step.
 
 mod plan;
+mod store_ext;
+
+pub use store_ext::CrewGoalStore;
 
 use orbyn_contracts::{CrewBotConfig, CrewGoal, CrewGoalAttempt, CrewGoalPlan, ModelSelection};
 use serde::Serialize;

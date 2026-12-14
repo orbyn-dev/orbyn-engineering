@@ -1,7 +1,7 @@
 //! Atomic metadata edits for an observed physical project selection.
 use super::{Store, project_row};
 use crate::error::{CoreError, Result};
-use orbyn_contracts::{Project, ProjectIconOverride, ProjectScopeCatalog};
+use orbyn_contracts::{Project, ProjectIconOverride};
 use rusqlite::params;
 use std::{collections::BTreeMap, path::Path};
 
@@ -45,7 +45,7 @@ mod tests {
 enum Edit<'a> {
     Name(&'a str),
     Icon(&'a Option<ProjectIconOverride>),
-    Image(&'a str),
+    Image { path: &'a str, remember: bool },
 }
 
 fn remember_image(tx: &rusqlite::Transaction<'_>, id: &str, path: &str) -> Result<()> {
@@ -69,59 +69,60 @@ impl Store {
     }
     pub(crate) fn change_selected_project_image(
         &self,
-        catalog: &ProjectScopeCatalog,
         library_root: &Path,
         expected: &BTreeMap<String, String>,
         path: &str,
+        remember: bool,
+        fence: impl FnOnce(&[Project]) -> Result<()>,
     ) -> Result<Vec<Project>> {
         self.edit_project_metadata(
-            catalog,
             library_root,
             Expected::Revisions(expected),
-            Edit::Image(path),
+            Edit::Image { path, remember },
+            fence,
         )
     }
     pub(crate) fn rename_selected_projects(
         &self,
-        catalog: &ProjectScopeCatalog,
         library_root: &Path,
         expected: &BTreeMap<String, String>,
         name: &str,
+        fence: impl FnOnce(&[Project]) -> Result<()>,
     ) -> Result<Vec<Project>> {
         self.edit_project_metadata(
-            catalog,
             library_root,
             Expected::Names(expected),
             Edit::Name(name),
+            fence,
         )
     }
     pub(crate) fn change_selected_project_icon(
         &self,
-        catalog: &ProjectScopeCatalog,
         library_root: &Path,
         expected: &BTreeMap<String, String>,
         icon: &Option<ProjectIconOverride>,
+        fence: impl FnOnce(&[Project]) -> Result<()>,
     ) -> Result<Vec<Project>> {
         self.edit_project_metadata(
-            catalog,
             library_root,
             Expected::Revisions(expected),
             Edit::Icon(icon),
+            fence,
         )
     }
     fn edit_project_metadata(
         &self,
-        catalog: &ProjectScopeCatalog,
         library_root: &Path,
         expected: Expected<'_>,
         edit: Edit<'_>,
+        fence: impl FnOnce(&[Project]) -> Result<()>,
     ) -> Result<Vec<Project>> {
         self.commit(|tx, _| {
             let mut statement = tx.prepare("SELECT * FROM projects WHERE scratch = 0")?;
             let projects = statement
                 .query_map([], project_row)?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
-            crate::project::project_scopes::fence_members(&projects, catalog, library_root)?;
+            fence(&projects)?;
             let expected_map = match expected {
                 Expected::Names(values) | Expected::Revisions(values) => values,
             };
@@ -139,7 +140,7 @@ impl Store {
                 if Path::new(&project.path) == library_root || !matches {
                     return Err(CoreError::SettingsConflict);
                 }
-                let next = crate::project::project_icon_override::revision(&project.metadata_revision)?
+                let next = crate::util::primitives::project_icon::revision(&project.metadata_revision)?
                     .checked_add(1)
                     .ok_or_else(|| CoreError::Invalid("Project metadata revision is exhausted.".into()))?;
                 project.metadata_revision = next.to_string();
@@ -149,19 +150,19 @@ impl Store {
                         project.project_icon = icon.clone();
                         project.favicon_path = None;
                     }
-                    Edit::Image(path) => {
+                    Edit::Image { path, .. } => {
                         project.favicon_path = Some(path.to_owned());
                         project.project_icon = None;
                     }
                 }
                 selected.push(project);
             }
-            if serde_json::to_vec(&selected)?.len() > crate::project::project_scopes::MAX_PROJECT_METADATA_BYTES {
+            if serde_json::to_vec(&selected)?.len() > crate::util::primitives::MAX_PROJECT_METADATA_BYTES {
                 return Err(CoreError::Invalid("This settings scope is too large.".into()));
             }
             // Compare the complete selection before any partial-column update.
             for project in &selected {
-                let revision = crate::project::project_icon_override::revision(&project.metadata_revision)?;
+                let revision = crate::util::primitives::project_icon::revision(&project.metadata_revision)?;
                 match edit {
                     Edit::Name(name) => {
                         tx.execute(
@@ -176,10 +177,10 @@ impl Store {
                             params![project.id, encoded, revision],
                         )?;
                     }
-                    Edit::Image(path) => {
+                    Edit::Image { path, remember } => {
                         tx.execute("UPDATE projects SET favicon_path=?2, project_icon=NULL, metadata_revision=?3 WHERE id=?1", params![project.id,path,revision])?;
                         // Search history ranks the checkout's own files; an imported copy is none.
-                        if crate::project::project_image_import::imported_name(path).is_none() {
+                        if remember {
                             remember_image(tx, &project.id, path)?;
                         }
                     }

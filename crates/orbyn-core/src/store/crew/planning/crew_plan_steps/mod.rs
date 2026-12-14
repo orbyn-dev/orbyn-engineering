@@ -62,7 +62,7 @@ fn available(conn: &Connection, reference: &CrewPlanStepRef) -> Result<()> {
         |r| r.get::<_, String>(0),
     )?;
     for state in states {
-        if !crate::crew::lifecycle::is_final(&state?) {
+        if !crate::util::primitives::crew_lifecycle::is_final(&state?) {
             return Err(CoreError::CrewTaskBusy(
                 "This plan step already has a Crew task. Stop it before reassigning.".into(),
             ));
@@ -166,7 +166,7 @@ impl Store {
                 plan_id: row.get(1)?,
                 revision: row.get(2)?,
                 step_id: row.get(3)?,
-                active: !crate::crew::lifecycle::is_final(&task_state),
+                active: !crate::util::primitives::crew_lifecycle::is_final(&task_state),
                 task_state,
                 stale: row.get(5)?,
                 claimed_at: row.get(6)?,
@@ -243,7 +243,7 @@ impl Store {
                    AND NOT EXISTS(SELECT 1 FROM audit_events WHERE action = 'crew.task.cancel' AND target = ?1)",
                 params![task,worker,project], |row| row.get(0),
             ).optional()?;
-            if state.as_deref().is_none_or(crate::crew::lifecycle::is_final) {
+            if state.as_deref().is_none_or(crate::util::primitives::crew_lifecycle::is_final) {
                 return Err(CoreError::TaskEnded);
             }
             let value = selected(tx, &project, &reference)?;

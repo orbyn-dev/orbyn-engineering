@@ -86,20 +86,7 @@ impl Page {
     }
 }
 
-/// An id as the routes take it: plain characters and a sane length, never a path.
-pub fn valid_id(id: &str) -> Result<()> {
-    let fine = !id.is_empty()
-        && id.len() <= 96
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '_' | '-' | '.'))
-        && !id.starts_with('.');
-    if fine {
-        Ok(())
-    } else {
-        Err(CoreError::Invalid("that id is not valid".into()))
-    }
-}
+pub use crate::util::primitives::valid_crew_id as valid_id;
 
 /// A commit as a client names it: the whole object id, 40 or 64 hex digits, never a prefix.
 fn valid_commit(commit: &str) -> Result<()> {

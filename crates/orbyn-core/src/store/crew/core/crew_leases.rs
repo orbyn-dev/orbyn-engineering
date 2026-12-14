@@ -84,7 +84,7 @@ impl Store {
         }
         self.commit(|tx, _| {
             let task = find_task(tx, task_id)?;
-            if crate::crew::lifecycle::is_final(&task.state) {
+            if crate::util::primitives::crew_lifecycle::is_final(&task.state) {
                 return Err(CoreError::RunClosed);
             }
             belongs_to(&task, &object)?;

@@ -13,11 +13,11 @@ use orbyn_contracts::TerminalInfo;
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 use tokio::sync::{broadcast, watch};
 
-use crate::credentials::EnvSecret;
 use crate::error::{CoreError, Result};
 use crate::host::blocks::{BlockStore, TerminalBlocks};
 use crate::host::process::ProcessTree;
-use crate::redaction::LiteralMasker;
+use crate::util::primitives::EnvSecret;
+use crate::util::primitives::literal_masker::LiteralMasker;
 
 const SCROLLBACK_BYTES: usize = 8 * 1024 * 1024;
 const SCROLLBACK_LINES: usize = 5_000;
@@ -962,7 +962,7 @@ mod tests {
             engine,
         };
         let blocks = || Some(Arc::new(TerminalBlocks::new(None, "t", "main")));
-        let masker = crate::redaction::LiteralMasker::new(&[("KEY", "value-1")]).unwrap();
+        let masker = LiteralMasker::new(&[("KEY", "value-1")]).unwrap();
         let secrets = RunSecrets {
             env: Vec::new(),
             mask: masker,

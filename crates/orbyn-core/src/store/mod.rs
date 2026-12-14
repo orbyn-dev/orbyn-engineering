@@ -443,7 +443,7 @@ impl Store {
                 .ok_or_else(|| CoreError::NotFound("project".into()))?;
             ensure_live(tx, &project)?;
             let revision =
-                crate::project::project_icon_override::revision(&project.metadata_revision)?
+                crate::util::primitives::project_icon::revision(&project.metadata_revision)?
                     .checked_add(1)
                     .ok_or_else(|| {
                         CoreError::Invalid("Project metadata revision is exhausted.".into())
@@ -478,7 +478,7 @@ impl Store {
             )?;
             if !project.trusted {
                 let revision =
-                    crate::project::project_icon_override::revision(&project.metadata_revision)?
+                    crate::util::primitives::project_icon::revision(&project.metadata_revision)?
                         .checked_add(1)
                         .ok_or_else(|| {
                             CoreError::Invalid("Project metadata revision is exhausted.".into())
@@ -505,7 +505,7 @@ impl Store {
                 return Ok(project);
             }
             let revision =
-                crate::project::project_icon_override::revision(&project.metadata_revision)?
+                crate::util::primitives::project_icon::revision(&project.metadata_revision)?
                     .checked_add(1)
                     .ok_or_else(|| {
                         CoreError::Invalid("Project metadata revision is exhausted.".into())
@@ -655,7 +655,7 @@ impl Store {
                 .optional()?
                 .ok_or_else(|| CoreError::NotFound("project".into()))?;
             let revision =
-                crate::project::project_icon_override::revision(&project.metadata_revision)?
+                crate::util::primitives::project_icon::revision(&project.metadata_revision)?
                     .checked_add(1)
                     .ok_or_else(|| {
                         CoreError::Invalid("Project metadata revision is exhausted.".into())
@@ -1195,7 +1195,7 @@ fn project_row(row: &Row<'_>) -> rusqlite::Result<Project> {
     let stored_icon: Option<String> = row.get("project_icon")?;
     let project_icon = stored_icon
         .as_deref()
-        .map(crate::project::project_icon_override::read_stored)
+        .map(crate::util::primitives::project_icon::read_stored)
         .transpose()
         .map_err(|error| {
             rusqlite::Error::FromSqlConversionFailure(

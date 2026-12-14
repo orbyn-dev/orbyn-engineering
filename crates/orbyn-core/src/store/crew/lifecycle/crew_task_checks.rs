@@ -10,8 +10,8 @@ use serde_json::json;
 use super::crew::find_task;
 use super::crew_rerun::audit;
 use super::{Store, new_id, now};
-use crate::crew::lifecycle::is_final;
 use crate::error::{CoreError, Result};
+use crate::util::primitives::crew_lifecycle::is_final;
 
 /// Maximum persistent check definitions saved per task.
 pub const MAX_SAVED_CHECKS_PER_TASK: usize = 50;

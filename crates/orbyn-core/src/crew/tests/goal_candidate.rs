@@ -11,7 +11,7 @@ use super::autopilot_merge::gitq;
 use super::harness::{Turn, report, world_forge_review};
 use super::review_support::{commit_all, lead_binding, reviewed};
 use crate::crew::autopilot::{Mode, ModeScope};
-use crate::crew::profile::ProjectCrewStore;
+use crate::crew::{goal::CrewGoalStore, profile::ProjectCrewStore};
 use crate::store::Admission;
 use crate::testing::run_git;
 

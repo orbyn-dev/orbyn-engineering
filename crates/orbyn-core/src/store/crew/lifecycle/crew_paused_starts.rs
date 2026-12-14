@@ -4,8 +4,8 @@
 use rusqlite::{OptionalExtension, Transaction, params};
 
 use super::Store;
-use crate::crew::capacity::PausedKind;
 use crate::error::{CoreError, Result};
+use crate::util::primitives::crew_types::PausedKind;
 
 /// The most rows kept for one project. The oldest by last sighting are dropped past it.
 pub const PAUSED_STARTS_PER_PROJECT: u32 = 200;

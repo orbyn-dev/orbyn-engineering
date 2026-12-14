@@ -11,9 +11,9 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::Value;
 
 use super::Store;
-use crate::account::merge::{Field, Hlc, Record, Stamp, merge_records};
-use crate::account::settings_record::{MAX_RECORD_BYTES, Staged};
 use crate::error::{CoreError, Result};
+use crate::util::primitives::account_merge::*;
+use crate::util::primitives::settings_record::*;
 
 /// A lost offline edit: the setting was changed on two devices while both were
 /// offline. The newer change won; the older value is kept here to offer back.
@@ -159,9 +159,9 @@ pub(super) fn mark_applied(tx: &Connection, zone: &str, max_wall: i64) -> Result
 
 /// A removal marker of a set element older than the horizon.
 pub(crate) fn is_old_tombstone(name: &str, field: &Field, now_ms: i64) -> bool {
-    crate::account::settings_record::set_key_of(name).is_some()
+    set_key_of(name).is_some()
         && field.value.get("removed") == Some(&Value::Bool(true))
-        && field.stamp.wall_ms < now_ms - crate::account::settings_record::TOMBSTONE_HORIZON_MS
+        && field.stamp.wall_ms < now_ms - TOMBSTONE_HORIZON_MS
 }
 
 fn skipped_names(conn: &Connection, zone: &str) -> Result<std::collections::BTreeSet<String>> {
@@ -406,7 +406,7 @@ impl Store {
     /// Fields from the account stamped later than the drift limit: kept and passed
     /// on, never applied.
     pub(crate) fn account_held_back_len(&self, zone: &str) -> Result<usize> {
-        let cutoff = crate::util::unix_now_ms() + crate::account::merge::MAX_DRIFT_MS;
+        let cutoff = crate::util::unix_now_ms() + MAX_DRIFT_MS;
         let n: i64 = self.reader().query_row(
             "SELECT COUNT(*) FROM account_fields WHERE zone = ?1 AND applied = 0 AND wall > ?2",
             params![zone, cutoff],
@@ -501,7 +501,7 @@ impl Store {
             let pending = pending_edits(tx, zone)?;
             // A stamp far ahead of this clock never beats an edit waiting here, or that
             // edit would be thrown away at every merge: the edit uploads instead.
-            let cutoff = now_ms + crate::account::merge::MAX_DRIFT_MS;
+            let cutoff = now_ms + MAX_DRIFT_MS;
             let mut remote = remote.clone();
             remote.retain(|name, field| !(field.stamp.wall_ms > cutoff && pending.contains_key(name)));
             let remote = &remote;
