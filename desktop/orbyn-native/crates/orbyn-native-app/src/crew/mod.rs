@@ -17,11 +17,14 @@ mod tests;
 use std::sync::Arc;
 
 use gpui::{
-    Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement,
+    Render, ScrollHandle, StatefulInteractiveElement, Styled, Subscription, Window, div, px,
 };
 use orbyn_native_theme::{RgbaColor, ThemeColors};
-use orbyn_native_ui::{BotExpression, BotRole, OrbynThemeContext, to_gpui_hsla};
+use orbyn_native_ui::{
+    BotExpression, BotRole, OrbynThemeContext, StatusTone, TextInputEvent, TextInputState,
+    to_gpui_hsla,
+};
 
 pub use bot_peek::{BotPeekState, ToolTraceEntry, ToolTraceStatus, render_bot_peek};
 pub use hub::{CrewCardModel, CrewHubState, HandoffNode, render_crew_hub};
@@ -168,6 +171,17 @@ impl CrewBotStatus {
         }
     }
 
+    /// Maps this operational status to a borderless [`StatusTone`] for [`orbyn_native_ui::StatusPill`].
+    pub const fn status_tone(self) -> StatusTone {
+        match self {
+            Self::Ready | Self::Done | Self::Reviewing => StatusTone::Done,
+            Self::Coding => StatusTone::Working,
+            Self::Thinking => StatusTone::Preview,
+            Self::Waiting | Self::Paused => StatusTone::Waiting,
+            Self::Failed => StatusTone::Failed,
+        }
+    }
+
     /// Semantic `(foreground, background, border)` colors for status badges.
     pub const fn badge_colors(self, colors: &ThemeColors) -> (RgbaColor, RgbaColor, RgbaColor) {
         match self {
@@ -231,7 +245,10 @@ pub struct LivingCrewWorkspace {
     pub thread_id: String,
     pub custom_model_draft: String,
     pub check_draft: String,
-    steer_focus: Option<FocusHandle>,
+    scroll_handle: ScrollHandle,
+    steer_input: Option<Entity<TextInputState>>,
+    steer_input_role: Option<CrewRole>,
+    _steer_subscription: Option<Subscription>,
     custom_model_focus: Option<FocusHandle>,
     check_focus: Option<FocusHandle>,
     on_new_thread: Option<RoleCallback>,
@@ -264,7 +281,10 @@ impl LivingCrewWorkspace {
             thread_id: "thread-gpui-phase3".to_owned(),
             custom_model_draft: String::new(),
             check_draft: String::new(),
-            steer_focus: None,
+            scroll_handle: ScrollHandle::new(),
+            steer_input: None,
+            steer_input_role: None,
+            _steer_subscription: None,
             custom_model_focus: None,
             check_focus: None,
             on_new_thread: None,
@@ -307,10 +327,52 @@ impl LivingCrewWorkspace {
         self
     }
 
-    pub(crate) fn ensure_steer_focus(&mut self, cx: &mut Context<Self>) -> FocusHandle {
-        self.steer_focus
-            .get_or_insert_with(|| cx.focus_handle())
-            .clone()
+    pub(crate) fn ensure_steer_input(&mut self, cx: &mut Context<Self>) -> Entity<TextInputState> {
+        let role = self.bot_peek.role;
+        let placeholder = format!(
+            "Steer {} directly without leaving Chief thread...",
+            role.short_label()
+        );
+        if let Some(input) = &self.steer_input {
+            let input = input.clone();
+            if self.steer_input_role != Some(role) {
+                let clear_existing = self.bot_peek.steer_draft.is_empty();
+                input.update(cx, |state, cx| {
+                    state.set_placeholder(placeholder, cx);
+                    if clear_existing {
+                        state.clear(cx);
+                    }
+                });
+                self.steer_input_role = Some(role);
+            }
+            return input;
+        }
+
+        let input = cx.new(|cx| TextInputState::single_line(cx, placeholder));
+        let sub = cx.subscribe(
+            &input,
+            |this, input, event: &TextInputEvent, cx| match event {
+                TextInputEvent::Change(text) => {
+                    this.bot_peek.set_steer_draft(text.clone());
+                    cx.notify();
+                }
+                TextInputEvent::Submit(text) => {
+                    let role = this.bot_peek.role;
+                    if !text.trim().is_empty() {
+                        this.dispatch_action(CrewHubAction::SteerBot {
+                            role,
+                            instruction: text.clone(),
+                        });
+                        input.update(cx, |state, cx| state.clear(cx));
+                        cx.notify();
+                    }
+                }
+            },
+        );
+        self.steer_input = Some(input.clone());
+        self.steer_input_role = Some(role);
+        self._steer_subscription = Some(sub);
+        input
     }
 
     pub(crate) fn ensure_custom_model_focus(&mut self, cx: &mut Context<Self>) -> FocusHandle {
@@ -456,10 +518,9 @@ impl Render for LivingCrewWorkspace {
         let progress = self.session_plan.progress();
         let revision = self.session_plan.state.revision;
 
-        let steer_focus = self.ensure_steer_focus(cx);
+        let steer_input = self.ensure_steer_input(cx);
         let custom_model_focus = self.ensure_custom_model_focus(cx);
         let check_focus = self.ensure_check_focus(cx);
-        let steer_focused = steer_focus.is_focused(window);
         let custom_model_focused = custom_model_focus.is_focused(window);
         let check_focused = check_focus.is_focused(window);
 
@@ -467,8 +528,10 @@ impl Render for LivingCrewWorkspace {
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(tokens.spacing.md))
-            .p(px(tokens.spacing.lg))
+            .gap(px(tokens.spacing.lg))
+            .px(px(tokens.spacing.lg))
+            .pt(px(tokens.spacing.lg))
+            .pb(px(32.0))
             .child(hub_render::render_crew_hub_with_state(
                 &self.hub,
                 self.editing_role,
@@ -498,7 +561,7 @@ impl Render for LivingCrewWorkspace {
             .w_full()
             .flex()
             .items_stretch()
-            .gap(px(tokens.spacing.md))
+            .gap(px(tokens.spacing.lg))
             .child(div().flex_1().min_w_0().child(render_session_plan(
                 &self.session_plan,
                 &tokens,
@@ -509,8 +572,7 @@ impl Render for LivingCrewWorkspace {
             bottom_split = bottom_split.child(div().flex_1().min_w_0().child(
                 bot_peek_render::render_bot_peek_panel(
                     &self.bot_peek,
-                    Some(&steer_focus),
-                    steer_focused,
+                    Some(steer_input),
                     &tokens,
                     cx,
                 ),
@@ -519,8 +581,10 @@ impl Render for LivingCrewWorkspace {
 
         div()
             .id("crew-workspace-scroll")
+            .flex_1()
             .size_full()
             .overflow_y_scroll()
+            .track_scroll(&self.scroll_handle)
             .bg(to_gpui_hsla(c.surfaces.bg))
             .text_color(to_gpui_hsla(c.text.t1))
             .child(content.child(bottom_split))

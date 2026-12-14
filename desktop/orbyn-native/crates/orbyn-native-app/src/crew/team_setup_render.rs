@@ -1,16 +1,15 @@
 //! Pure-GPUI rendering for the expandable cross-provider Team Setup panel.
 
 use gpui::{
-    Context, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, MouseDownEvent,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, div, px,
+    Context, FocusHandle, FontWeight, IntoElement, KeyDownEvent, MouseDownEvent, ParentElement,
+    SharedString, Styled, div, px,
 };
 use orbyn_native_theme::ThemeTokens;
-use orbyn_native_ui::to_gpui_hsla;
+use orbyn_native_ui::{ButtonSize, ButtonVariant, OrbynButton, ToggleSwitch, to_gpui_hsla};
 
 use crate::crew::team_setup::{EffortLevel, ProviderKind, TeamSetupState};
 use crate::crew::team_setup_sections::{
     accent_pill, action_btn, provider_toggle_chip, render_checks_section, render_parallel_stepper,
-    toggle_chip,
 };
 use crate::crew::text_input::{TextInputKeyOutcome, handle_draft_key, render_draft_input};
 use crate::crew::{CrewHubAction, CrewRole, LivingCrewWorkspace};
@@ -103,7 +102,7 @@ pub(crate) fn render_team_setup_panel(
         model_pills = model_pills.child(accent_pill(
             id,
             label,
-            Some(provider.ui_provider()),
+            Some(provider),
             is_selected,
             tokens,
             cx.listener(move |view, _e, _w, cx| {
@@ -125,7 +124,7 @@ pub(crate) fn render_team_setup_panel(
         .w_full()
         .flex()
         .items_center()
-        .gap(px(6.0))
+        .gap(px(8.0))
         .child(render_draft_input(
             SharedString::from("setup-custom-model-input"),
             custom_model_draft,
@@ -151,7 +150,6 @@ pub(crate) fn render_team_setup_panel(
         .child(action_btn(
             SharedString::from("setup-add-model-btn"),
             "+ Add model",
-            tokens,
             cx.listener(|view, _e, _w, cx| {
                 cx.stop_propagation();
                 submit_custom_model_draft(view);
@@ -175,30 +173,32 @@ pub(crate) fn render_team_setup_panel(
         ));
     }
 
-    let enabled_switch = toggle_chip(
+    let view_for_enabled = cx.entity().clone();
+    let enabled_switch = ToggleSwitch::new(
         SharedString::from(format!("setup-enabled-{}", role.id())),
-        "Enabled",
         bot.enabled,
-        tokens,
-        cx.listener(move |view, _e, _w, cx| {
-            cx.stop_propagation();
+    )
+    .label("Enabled")
+    .on_change(move |_next, _event, _window, cx| {
+        view_for_enabled.update(cx, |view, cx| {
             view.team_setup.toggle_bot_enabled(role);
             cx.notify();
-        }),
-    );
+        });
+    });
 
-    let worktree_toggle = toggle_chip(
+    let view_for_worktree = cx.entity().clone();
+    let worktree_toggle = ToggleSwitch::new(
         SharedString::from(format!("setup-worktree-{}", role.id())),
-        "Isolated worktree",
         bot.isolated_worktree,
-        tokens,
-        cx.listener(move |view, _e, _w, cx| {
-            cx.stop_propagation();
+    )
+    .label("Isolated worktree")
+    .on_change(move |_next, _event, _window, cx| {
+        view_for_worktree.update(cx, |view, cx| {
             view.team_setup.toggle_bot_worktree(role);
             view.hub.sync_from_team_setup(&view.team_setup);
             cx.notify();
-        }),
-    );
+        });
+    });
 
     let checks_section =
         render_checks_section(state, check_draft, check_focus, check_focused, tokens, cx);
@@ -210,7 +210,6 @@ pub(crate) fn render_team_setup_panel(
         .child(action_btn(
             SharedString::from("setup-cancel-btn"),
             "Cancel",
-            tokens,
             cx.listener(|view, _e, _w, cx| {
                 cx.stop_propagation();
                 view.dispatch_action(CrewHubAction::CancelTeamSetup);
@@ -218,34 +217,27 @@ pub(crate) fn render_team_setup_panel(
             }),
         ))
         .child(
-            div()
-                .id("setup-apply-btn")
-                .px(px(10.0))
-                .py(px(4.0))
-                .rounded(px(tokens.radii.sm))
-                .bg(to_gpui_hsla(c.button.btn))
-                .text_size(px(tokens.typography.caption))
-                .text_color(to_gpui_hsla(c.button.btnt))
-                .cursor_pointer()
+            OrbynButton::new("setup-apply-btn", "Done")
+                .variant(ButtonVariant::Primary)
+                .size(ButtonSize::Sm)
                 .on_click(cx.listener(|view, _e, _w, cx| {
                     cx.stop_propagation();
                     let snapshot = view.team_setup.clone();
                     view.dispatch_action(CrewHubAction::ApplyTeamSetup(snapshot));
                     cx.notify();
-                }))
-                .child("Done"),
+                })),
         );
 
     div()
         .w_full()
         .flex()
         .flex_col()
-        .gap(px(tokens.spacing.md))
-        .p(px(tokens.spacing.md))
-        .rounded(px(tokens.radii.lg))
+        .gap(px(14.0))
+        .p(px(tokens.spacing.lg))
+        .rounded(px(tokens.radii.xl))
         .bg(to_gpui_hsla(c.surfaces.main))
         .border_1()
-        .border_color(to_gpui_hsla(c.borders.line2))
+        .border_color(to_gpui_hsla(c.borders.line))
         .child(
             div()
                 .w_full()
@@ -263,6 +255,7 @@ pub(crate) fn render_team_setup_panel(
                         .child(
                             div()
                                 .text_size(px(tokens.typography.body))
+                                .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(to_gpui_hsla(c.text.t1))
                                 .child(format!("Team Setup · {}", role.label())),
                         )
@@ -272,23 +265,39 @@ pub(crate) fn render_team_setup_panel(
         )
         .child(
             div()
+                .w_full()
+                .pt(px(14.0))
+                .border_t_1()
+                .border_color(to_gpui_hsla(c.borders.line))
                 .flex()
                 .flex_wrap()
                 .items_center()
+                .justify_between()
                 .gap(px(tokens.spacing.md))
-                .child(enabled_switch)
-                .child(worktree_toggle)
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(20.0))
+                        .child(enabled_switch)
+                        .child(worktree_toggle),
+                )
                 .child(effort_pills),
         )
         .child(
             div()
                 .w_full()
+                .pt(px(14.0))
+                .border_t_1()
+                .border_color(to_gpui_hsla(c.borders.line))
                 .flex()
                 .flex_col()
-                .gap(px(6.0))
+                .gap(px(8.0))
                 .child(
                     div()
                         .text_size(px(tokens.typography.micro))
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(to_gpui_hsla(c.text.t3))
                         .child("Enabled providers"),
                 )
@@ -297,12 +306,16 @@ pub(crate) fn render_team_setup_panel(
         .child(
             div()
                 .w_full()
+                .pt(px(14.0))
+                .border_t_1()
+                .border_color(to_gpui_hsla(c.borders.line))
                 .flex()
                 .flex_col()
-                .gap(px(6.0))
+                .gap(px(8.0))
                 .child(
                     div()
                         .text_size(px(tokens.typography.micro))
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(to_gpui_hsla(c.text.t3))
                         .child("Model (all enabled providers)"),
                 )
@@ -312,7 +325,7 @@ pub(crate) fn render_team_setup_panel(
         .child(
             div()
                 .w_full()
-                .pt(px(tokens.spacing.sm))
+                .pt(px(14.0))
                 .border_t_1()
                 .border_color(to_gpui_hsla(c.borders.line))
                 .flex()
