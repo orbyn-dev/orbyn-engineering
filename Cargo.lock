@@ -2202,6 +2202,8 @@ dependencies = [
  "orbyn-contracts 0.1.0",
  "orbyn-core",
  "orbyn-device-client",
+ "orbyn-host",
+ "orbyn-util",
  "portable-pty",
  "regex",
  "regex-syntax",
@@ -2282,6 +2284,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "orbyn-host"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "orbyn-contracts 0.1.0",
+ "orbyn-util",
+ "portable-pty",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "ulid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "orbyn-planner"
 version = "0.1.0"
 source = "git+https://github.com/orbyn-dev/orbyn-engine?tag=engine-v0.2.4#db006e3bdf4e5dc411af1464665f63c8679172ce"
@@ -2310,6 +2329,30 @@ dependencies = [
  "ed25519-dalek",
  "sha2 0.11.1",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "orbyn-util"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "getrandom 0.4.3",
+ "icu_properties",
+ "libc",
+ "orbyn-contracts 0.1.0",
+ "regex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tracing",
+ "ulid",
+ "unicode-segmentation",
+ "windows-sys 0.61.2",
+ "zeroize",
 ]
 
 [[package]]
