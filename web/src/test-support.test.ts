@@ -10,5 +10,5 @@ it("serves the shell event stream as one that stays open and quiet, so no retry 
   const first = await Promise.race([reader.read().then(() => "ended"), new Promise((done) => setTimeout(() => done("open"), 100))]);
   expect(first).toBe("open");
   controller.abort();
-  await expect(reader.read()).rejects.toThrow();
+  await expect(reader.read()).rejects.toMatchObject({ name: "AbortError", message: "Aborted" });
 });

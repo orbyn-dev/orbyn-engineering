@@ -33,7 +33,7 @@ it("transfers private draft edges, rejects invalid graphs and keeps current link
   expect(parseDraft(json, scope, { plan, revision: 1 }).plan).toEqual(plan);
   const malformed = JSON.parse(json);
   malformed.plan.steps[2].depends_on = [last.id];
-  expect(() => parseDraft(JSON.stringify(malformed), scope, { plan, revision: 1 })).toThrow();
+  expect(() => parseDraft(JSON.stringify(malformed), scope, { plan, revision: 1 })).toThrow(/valid Orbyn session draft JSON file/);
   const current = { revision: 2, plan: { ...plan, steps: [{ ...last, depends_on: [first.id] }, middle, first] } };
   expect(reconcileDraft(current, parseDraft(json, scope, current), false).plan).toEqual(current.plan);
 });

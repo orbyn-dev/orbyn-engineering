@@ -165,9 +165,9 @@ describe("Futures in a Team thread", () => {
     useConnection.setState({remote: true});
     render(<FuturesAction projectId="p1" threadId="t1" />);
     expect(screen.queryByRole("button", {name: "Explore consequences"})).toBeNull();
-    expect(() => futuresApi("..")).toThrow();
-    expect(() => futuresApi("p1").inspect("other/project")).toThrow();
-    expect(() => futuresApi("p1").deleteDecision("../bad")).toThrow();
+    expect(() => futuresApi("..")).toThrow("Invalid Futures identifier.");
+    expect(() => futuresApi("p1").inspect("other/project")).toThrow("Invalid Futures identifier.");
+    expect(() => futuresApi("p1").deleteDecision("../bad")).toThrow("Invalid Futures identifier.");
   });
 
   it("binds the model to the preview and copies a reproducible brief without posting it", async () => {

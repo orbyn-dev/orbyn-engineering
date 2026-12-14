@@ -45,7 +45,7 @@ it("rejects unknown fields, duplicate IDs, bad types, malformed UTF-8 and files 
       { steps: [{ ...step, extra: true }] }, { steps: null }, { title: "x".repeat(201) },
       { markdown: "é".repeat(32769) }, { constraints: "x".repeat(2049) }, { extra: true }, { title: "\ud800" },
     ].map((fields) => ({ ...valid, plan: { ...plan, ...fields } })),
-  ]) expect(() => parseDraft(JSON.stringify(changed), scope, saved)).toThrow();
+  ]) expect(() => parseDraft(JSON.stringify(changed), scope, saved)).toThrow(/valid Orbyn session draft JSON file/);
   await expect(readDraft(file("x".repeat(1024 * 1024 + 1)))).rejects.toThrow(/1 MiB/);
   await expect(readDraft(new File([new Uint8Array([255])], "bad.json"))).rejects.toThrow(/UTF-8/);
   await expect(readDraft(new File([encode()], "wrong.md"))).rejects.toThrow(/JSON/);

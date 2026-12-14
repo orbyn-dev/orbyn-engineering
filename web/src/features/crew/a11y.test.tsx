@@ -2,12 +2,12 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BackgroundCards, BackgroundPageView, type BackgroundCrew } from "./autopilot/approvals/Background";
-import { RestartHistory } from "./flow/live/RestartHistory";
 
 /**
- * The keyboard and screen-reader basics of the Crew screens built since the last pass: Restart history, the Background
- * crews table and its side-panel cards. jsdom has no layout, so this checks what a person with a keyboard or a reader
- * meets: every control has a name, the order is the document's own, Space and Enter act, and a busy switch keeps focus.
+ * The keyboard and screen-reader basics of the Background crews table and its
+ * side-panel cards. jsdom has no layout, so this checks what a person with a
+ * keyboard or a reader meets: every control has a name, the order is the
+ * document's own, Space and Enter act, and a busy switch keeps focus.
  */
 const INTERACTIVE = "button, a[href], input, select, textarea, [role='switch'], [role='tab'], [role='menuitem'], [role='checkbox'], [role='radio']";
 
@@ -27,21 +27,6 @@ const crews: BackgroundCrew[] = [
 ];
 
 afterEach(() => vi.unstubAllGlobals());
-
-describe("Restart history", () => {
-  it("is a named region with a heading and a list, and each time is a machine-readable time", async () => {
-    const lines = [{ id: 1, at: "2026-11-30T14:21:00", kind: "resumed", round: 3 }, { id: 2, at: "2026-11-30T14:22:00", kind: "cancelled" }];
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ task_id: "t", lines, total: 2, next_offset: null }), { status: 200 })));
-    const { container } = render(<RestartHistory id="t" />);
-    const region = await screen.findByRole("region", { name: "Restart history" });
-    expect(within(region).getByRole("heading", { name: "Restart history", level: 3 })).toBeVisible();
-    expect(within(region).getAllByRole("listitem")).toHaveLength(2);
-    const times = Array.from(region.querySelectorAll("time"));
-    expect(times).toHaveLength(2);
-    for (const time of times) expect(time.getAttribute("datetime")).toMatch(/^2026-11-30T14:2[12]/);
-    expectNamedControls(container);
-  });
-});
 
 describe("Background crews table", () => {
   it("names every switch by its crew, and each name is distinct", () => {

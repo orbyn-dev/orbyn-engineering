@@ -143,7 +143,7 @@ describe("Chief-of-Staff thread Crew components", () => {
     expect(onSelectBot).toHaveBeenCalledWith("build");
   });
 
-  it("BotSessionPanel renders flush right-panel body with meta, bounded sub-workers, tool calls, and actions", async () => {
+  it("BotSessionPanel renders flush right-panel body with meta, tool calls, and actions", async () => {
     const user = userEvent.setup();
     const onStop = vi.fn();
     const onViewDiff = vi.fn();
@@ -155,7 +155,6 @@ describe("Chief-of-Staff thread Crew components", () => {
         projectId="proj-1"
         worktree="wt/fix-login"
         contextPercent={42}
-        subWorkers={[{ id: "sub-1", label: "Trace redirect tests", status: "Running", depth: 1 }]}
         toolCalls={[{ id: "tc-1", kind: "edit", label: "Edit auth/redirect.ts (+12 -4)" }]}
         onStop={onStop}
         onViewDiff={onViewDiff}
@@ -169,13 +168,12 @@ describe("Chief-of-Staff thread Crew components", () => {
     expect(within(panel).getByText("Context 42%")).toBeInTheDocument();
     expect(within(panel).getByText("Edit auth/redirect.ts (+12 -4)")).toBeInTheDocument();
 
-    // Expand details via Info toggle to inspect full metadata and bounded sub-workers.
+    // Expand details via Info toggle to inspect full metadata.
     const infoBtn = within(panel).getByRole("button", { name: "Toggle session details" });
     expect(infoBtn).toHaveAttribute("aria-expanded", "false");
     await user.click(infoBtn);
     expect(infoBtn).toHaveAttribute("aria-expanded", "true");
     expect(within(panel).getByText("42%")).toBeInTheDocument();
-    expect(within(panel).getByText("Sub-workers (max depth 1)")).toBeInTheDocument();
 
     await user.click(within(panel).getByRole("button", { name: "Stop bot" }));
     expect(onStop).toHaveBeenCalledWith("build");

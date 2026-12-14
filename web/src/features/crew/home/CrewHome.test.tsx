@@ -16,7 +16,7 @@ import { useModelStore } from "../../../product/state/modelStore";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import type { BackgroundRead } from "../autopilot/approvals/backgroundModel";
-import { useBotSessionFocus } from "../bot-faces";
+import { BotFace, BotStatusPill, useBotSessionFocus } from "../bot-faces";
 import { flowApi } from "../flow/live/api";
 import { useFlowCrews } from "../flow/live/useFlow";
 import { CrewActivityTab, buildActivityItems } from "./CrewActivityTab";
@@ -27,7 +27,7 @@ import {
   DEFAULT_CREW_ROLES,
   useCrewProfiles,
 } from "./crewProfileStore";
-import { BotFace, BotStatusPill, toCanonicalBotRole } from "./index";
+import { toCanonicalBotRole } from "./botRole";
 
 const project = (id: string, name: string, is_git = true): Project => ({
   id,
