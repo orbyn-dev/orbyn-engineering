@@ -10,11 +10,7 @@
     "crates/orbyn-core/src/crew/autopilot/hard.rs": 1607,
     "crates/orbyn-core/src/crew/autopilot/merge/api.rs": 2009,
     "crates/orbyn-core/src/crew/oracle/api.rs": 1579,
-    "crates/orbyn-core/src/devices/tool_settings_tests.rs": 1580,
-    "crates/orbyn-core/src/project/workspace.rs": 2147,
-    "crates/orbyn-core/src/repos/tests.rs": 1995,
-    "crates/orbyn-core/src/source_control/forge/tests.rs": 1621,
-    "crates/orbyn-core/src/source_control/git.rs": 1636
+    "crates/orbyn-core/src/devices/tool_settings_tests.rs": 1580
   },
   "orbynd_git_spawns": {},
   "orbynd_store_refs": {},
