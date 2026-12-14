@@ -3,4 +3,5 @@
 
 pub mod crew;
 pub mod secondary;
+pub mod thread;
 pub mod workbench;
