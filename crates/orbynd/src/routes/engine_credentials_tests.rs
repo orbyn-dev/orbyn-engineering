@@ -3,6 +3,7 @@
 //! keychain is never touched.
 
 use std::collections::HashMap;
+use std::ops::Deref;
 use std::sync::{Arc, Mutex};
 
 use orbyn_core::credentials::{Credentials, DEV_SERVICE, Failure, SecretBackend};
@@ -11,8 +12,7 @@ use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use zeroize::Zeroizing;
 
-use super::fixture::{Server, TempDir};
-use super::router;
+use super::fixture::{self, TempDir};
 use crate::http::AppState;
 use crate::http::access::Access;
 
@@ -67,10 +67,15 @@ impl SecretBackend for Memory {
 }
 
 struct Served {
-    port: u16,
-    core: Arc<Core>,
+    inner: fixture::Served,
     memory: Arc<Memory>,
-    _served: Server,
+}
+
+impl Deref for Served {
+    type Target = fixture::Served;
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
 }
 
 async fn serve(name: &str, remote: bool) -> Served {
@@ -78,25 +83,18 @@ async fn serve(name: &str, remote: bool) -> Served {
     let dir = folder.path().to_owned();
     let memory = Arc::new(Memory::default());
     let core = Arc::new(
-        Core::open(CoreConfig::new(dir.clone(), "http://127.0.0.1:1".into()))
+        Core::open(CoreConfig::new(dir, "http://127.0.0.1:1".into()))
             .unwrap()
             .with_credentials(Credentials::new(memory.clone(), DEV_SERVICE)),
     );
-    let app = router(AppState {
-        core: core.clone(),
-        access: Arc::new(Access::new("token", vec![], None).with_person_key(Some("the-key"))),
-        remote,
-        ui_dir: None,
-        images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
-    });
-    let served = Server::start(app, folder);
-    let port = served.port();
-    Served {
-        port,
+    let inner = fixture::serve_with_core(
         core,
-        memory,
-        _served: served,
-    }
+        folder,
+        fixture::person_access("the-key"),
+        remote,
+        "token",
+    );
+    Served { inner, memory }
 }
 
 impl Served {
@@ -108,22 +106,16 @@ impl Served {
         body: Value,
         person: bool,
     ) -> (u16, Value, String) {
-        let url = format!("http://127.0.0.1:{}{path}", self.port);
-        let mut request = reqwest::Client::new()
-            .request(method.parse().unwrap(), url)
-            .bearer_auth("token")
-            .json(&body);
-        if person {
-            request = request.header("x-orbyn-person", "the-key");
-        }
-        let response = request.send().await.unwrap();
-        let status = response.status().as_u16();
-        let text = response.text().await.unwrap();
-        (
-            status,
-            serde_json::from_str(&text).unwrap_or(Value::Null),
-            text,
-        )
+        self.inner
+            .call_raw(
+                method,
+                path,
+                Some(body),
+                Some("token"),
+                person.then_some("the-key"),
+                None,
+            )
+            .await
     }
 
     async fn opt_in(&self, on: bool) {

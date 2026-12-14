@@ -1,65 +1,45 @@
 //! HTTP route tests for Crew settings, per-project profiles, SetupProber, thread channel routing,
 //! delegated bot summaries, and `local_only` / `Person` key enforcement.
 
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::ops::Deref;
 
 use orbyn_core::crew::fixtures;
-use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
 
-use super::fixture::{Server, TempDir};
-use super::router;
-use crate::http::AppState;
-use crate::http::access::Access;
+use super::fixture;
 
 struct Served {
-    port: u16,
-    core: Arc<Core>,
-    dir: PathBuf,
-    _served: Server,
+    inner: fixture::Served,
+}
+
+impl Deref for Served {
+    type Target = fixture::Served;
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
 }
 
 async fn serve(remote: bool) -> Served {
-    let folder = TempDir::new("orbynd-crew-channel");
-    let dir = folder.path().to_owned();
-    let mut config = CoreConfig::new(dir.clone(), "http://127.0.0.1:1".into());
-    config.crew_preview = true;
-    config.crew_confine_workers = false;
-    let core = Arc::new(Core::open(config).unwrap());
-    let app = router(AppState {
-        core: core.clone(),
-        access: Arc::new(Access::new("token", vec![], None).with_person_key(Some("person-key"))),
+    let inner = fixture::serve_crew_with(
+        "orbynd-crew-channel",
+        true,
         remote,
-        ui_dir: None,
-        images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
-    });
-    let served = Server::start(app, folder);
-    let port = served.port();
-    Served {
-        port,
-        core,
-        dir,
-        _served: served,
-    }
+        fixture::person_access("person-key"),
+    );
+    Served { inner }
 }
 
 impl Served {
     async fn call(&self, method: &str, path: &str, body: Option<Value>, key: bool) -> (u16, Value) {
-        let url = format!("http://127.0.0.1:{}{path}", self.port);
-        let mut request = reqwest::Client::new()
-            .request(method.parse().unwrap(), url)
-            .bearer_auth("token");
-        if key {
-            request = request.header("x-orbyn-person", "person-key");
-        }
-        if let Some(body) = body {
-            request = request.json(&body);
-        }
-        let response = request.send().await.unwrap();
-        let status = response.status().as_u16();
-        let text = response.text().await.unwrap();
-        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
+        self.inner
+            .call_as(
+                method,
+                path,
+                body,
+                Some("token"),
+                key.then_some("person-key"),
+            )
+            .await
     }
 }
 

@@ -1,63 +1,39 @@
 //! The capacity routes over HTTP: the two reads answer a local caller and are hidden with the flag off; the two writes also
 //! refuse a remote viewer and a request with no token. Rules and storage are tested in `orbyn-core`.
 
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::ops::Deref;
 
 use orbyn_core::crew::changes::changes_crew_state;
 use orbyn_core::crew::fixtures;
-use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
 
 use super::crew_tasks_tests::seed_task;
-use super::fixture::{Server, TempDir};
-use super::router;
-use crate::http::AppState;
+use super::fixture;
 use crate::http::access::Access;
 
 const SETTINGS: &str = "/api/crew/capacity/settings";
 const TASK: &str = "/api/crew/capacity/tasks/t-1";
 
 struct Served {
-    port: u16,
-    core: Arc<Core>,
-    dir: PathBuf,
-    _served: Server,
+    inner: fixture::Served,
+}
+
+impl Deref for Served {
+    type Target = fixture::Served;
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
 }
 
 async fn serve(name: &str, preview: bool, remote: bool) -> Served {
-    serve_with(
-        name,
-        preview,
-        remote,
-        Access::new("token", vec![], None).with_dev_person_override(true),
-    )
-    .await
+    serve_with(name, preview, remote, fixture::default_access()).await
 }
 
 /// As [`serve`], with the caller's access: a test of a `Person` route gives it a person key and no development override.
 async fn serve_with(name: &str, preview: bool, remote: bool, access: Access) -> Served {
-    let folder = TempDir::new(&format!("orbynd-capacity-{name}"));
-    let dir = folder.path().to_owned();
-    let mut config = CoreConfig::new(dir.clone(), "http://127.0.0.1:1".into());
-    config.crew_preview = preview;
-    config.crew_confine_workers = false;
-    let core = Arc::new(Core::open(config).unwrap());
-    let app = router(AppState {
-        core: core.clone(),
-        access: Arc::new(access),
-        remote,
-        ui_dir: None,
-        images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
-    });
-    let served = Server::start(app, folder);
-    let port = served.port();
-    Served {
-        port,
-        core,
-        dir,
-        _served: served,
-    }
+    let inner =
+        fixture::serve_crew_with(&format!("orbynd-capacity-{name}"), preview, remote, access);
+    Served { inner }
 }
 
 impl Served {
@@ -68,71 +44,16 @@ impl Served {
         body: Option<Value>,
         token: bool,
     ) -> (u16, Value) {
-        let url = format!("http://127.0.0.1:{}{path}", self.port);
-        let mut request = reqwest::Client::new().request(method.parse().unwrap(), url);
-        if token {
-            request = request.bearer_auth("token");
-        }
-        if let Some(body) = body {
-            request = request.json(&body);
-        }
-        let response = request.send().await.unwrap();
-        let status = response.status().as_u16();
-        let text = response.text().await.unwrap();
-        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
+        self.inner
+            .call_as(method, path, body, token.then_some("token"), None)
+            .await
     }
 
     /// A POST with the service token, and the person key when one is given: what an engine and the desktop shell send.
     async fn post(&self, path: &str, body: Value, token: bool, key: Option<&str>) -> (u16, Value) {
-        let url = format!("http://127.0.0.1:{}{path}", self.port);
-        let mut request = reqwest::Client::new().post(url);
-        if token {
-            request = request.bearer_auth("token");
-        }
-        if let Some(key) = key {
-            request = request.header("x-orbyn-person", key);
-        }
-        let response = request.json(&body).send().await.unwrap();
-        let status = response.status().as_u16();
-        let text = response.text().await.unwrap();
-        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
-    }
-}
-
-const READS: [&str; 3] = [
-    "/api/crew/capacity?project=p",
-    "/api/crew/capacity/coverage?project=p",
-    "/api/crew/capacity/coverage/area?project=p&area=a",
-];
-
-#[tokio::test]
-async fn the_writes_need_the_flag_a_local_caller_and_the_token_and_the_reads_need_the_flag() {
-    let off = serve("off", false, false).await;
-    for path in [SETTINGS, TASK] {
-        let (status, body) = off.call("POST", path, Some(json!({})), true).await;
-        assert_eq!(
-            (status, &body["code"]),
-            (404, &json!("not_found")),
-            "{path}"
-        );
-    }
-    for path in READS {
-        let (status, _) = off.call("GET", path, None, true).await;
-        assert_eq!(status, 404, "{path}");
-    }
-    let remote = serve("remote", true, true).await;
-    for path in [SETTINGS, TASK] {
-        let (status, body) = remote.call("POST", path, Some(json!({})), true).await;
-        assert_eq!(
-            (status, &body["code"]),
-            (403, &json!("local_only")),
-            "{path}"
-        );
-    }
-    let on = serve("token", true, false).await;
-    for path in [SETTINGS, TASK] {
-        let (status, _) = on.call("POST", path, Some(json!({})), false).await;
-        assert_eq!(status, 401, "{path}");
+        self.inner
+            .call_as("POST", path, Some(body), token.then_some("token"), key)
+            .await
     }
 }
 

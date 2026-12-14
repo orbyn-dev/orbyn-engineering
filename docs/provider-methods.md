@@ -19,7 +19,7 @@ spec or test that exercises it. The live ACP registry is a third-party download,
 | 11 | chatgpt handoff.subscribe | Excluded: account handoff | none by design |
 | 12 | install start | Built: ACP registry install and recommended-engine install (`POST /api/engines/{id}/install-recommended`, the registry's Install) | `web/e2e/real/registry.spec.ts` (fixture registry: found, installed as a provider, kept in its history `GET /api/engines/{id}/installs`) |
 | 13 | install cancel | Refused, recorded: no cancel of a running install (#176, closed) | not a gap |
-| 14 | install subscribe | Built: `GET /api/engines/update-events` SSE reports each `EngineUpdateProgress` while an update or an ACP install runs | `crates/orbynd/tests/service.rs` `engine_update_progress_is_an_event_stream`; core tests `an_update_reports_each_installer_line_while_it_runs` and `a_dropped_update_still_finishes_for_its_listeners` (`crates/orbyn-core/src/agents/engines/tests.rs`) |
+| 14 | install subscribe | Built: `GET /api/engines/update-events` SSE reports each `EngineUpdateProgress` while an update or an ACP install runs | `crates/orbynd/tests/service_routes/service.rs` `engine_update_progress_is_an_event_stream`; core tests `an_update_reports_each_installer_line_while_it_runs` and `a_dropped_update_still_finishes_for_its_listeners` (`crates/orbyn-core/src/agents/engines/tests.rs`) |
 | 15 | install remove | Built: the registry's Remove, one history row | `web/e2e/real/registry.spec.ts` (removed, then the history reads `remove`, `install`) |
 
 Not covered, and why: an install from the live registry (a download from a third party: the owner's call) and a real engine

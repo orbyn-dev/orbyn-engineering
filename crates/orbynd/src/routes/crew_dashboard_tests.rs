@@ -2,64 +2,38 @@
 //! and the empty answer for a repository the person has never used Crew in. The figures themselves are tested in `orbyn-core`
 //! (`crew/tests/dashboard.rs`), and the route's own documentation row in `crates/orbynd/tests/routes.json`.
 
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::ops::Deref;
 
 use orbyn_core::crew::fixtures;
-use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
 
-use super::fixture::{Server, TempDir};
-use super::router;
-use crate::http::AppState;
-use crate::http::access::Access;
+use super::fixture;
 
 const DASHBOARD: &str = "/api/crew/dashboard";
 /// The project menu's counts: the same family, one path segment further in.
 const PROJECTS: &str = "/api/crew/dashboard/projects";
 
 struct Served {
-    port: u16,
-    core: Arc<Core>,
-    dir: PathBuf,
-    _served: Server,
+    inner: fixture::Served,
+}
+
+impl Deref for Served {
+    type Target = fixture::Served;
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
 }
 
 async fn serve(name: &str, preview: bool, remote: bool) -> Served {
-    let folder = TempDir::new(&format!("orbynd-dashboard-{name}"));
-    let dir = folder.path().to_owned();
-    let mut config = CoreConfig::new(dir.clone(), "http://127.0.0.1:1".into());
-    config.crew_preview = preview;
-    config.crew_confine_workers = false;
-    let core = Arc::new(Core::open(config).unwrap());
-    let app = router(AppState {
-        core: core.clone(),
-        access: Arc::new(Access::new("token", vec![], None).with_dev_person_override(true)),
-        remote,
-        ui_dir: None,
-        images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
-    });
-    let served = Server::start(app, folder);
-    let port = served.port();
-    Served {
-        port,
-        core,
-        dir,
-        _served: served,
-    }
+    let inner = fixture::serve_crew(&format!("orbynd-dashboard-{name}"), preview, remote);
+    Served { inner }
 }
 
 impl Served {
     async fn get(&self, path: &str, token: bool) -> (u16, Value) {
-        let url = format!("http://127.0.0.1:{}{path}", self.port);
-        let mut request = reqwest::Client::new().request(reqwest::Method::GET, url);
-        if token {
-            request = request.bearer_auth("token");
-        }
-        let response = request.send().await.unwrap();
-        let status = response.status().as_u16();
-        let body = response.json().await.unwrap_or(Value::Null);
-        (status, body)
+        self.inner
+            .call_as("GET", path, None, token.then_some("token"), None)
+            .await
     }
 }
 

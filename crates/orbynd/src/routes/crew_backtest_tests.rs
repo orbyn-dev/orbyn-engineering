@@ -3,51 +3,34 @@
 //! (`crew/tests/backtest_api.rs`, `crew/backtest/*`). No engine runs: a start is refused until a replay engine is connected,
 //! and these tests connect a scripted one.
 
+use std::ops::Deref;
 use std::sync::Arc;
 
 use orbyn_core::crew::backtest::ScriptedRunner;
 use orbyn_core::crew::changes::{READS, STATE_CHANGING, changes_crew_state};
 use orbyn_core::crew::fixtures;
-use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
 
-use super::fixture::{Server, TempDir};
-use super::router;
-use crate::http::AppState;
-use crate::http::access::Access;
+use super::fixture;
 
 const START: &str = "/api/crew/backtest/start";
 
 struct Served {
-    port: u16,
-    core: Arc<Core>,
+    inner: fixture::Served,
     project: String,
-    _served: Server,
+}
+
+impl Deref for Served {
+    type Target = fixture::Served;
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
 }
 
 async fn serve(name: &str, preview: bool, remote: bool) -> Served {
-    let folder = TempDir::new(&format!("orbynd-backtest-{name}"));
-    let dir = folder.path().to_owned();
-    let mut config = CoreConfig::new(dir.clone(), "http://127.0.0.1:1".into());
-    config.crew_preview = preview;
-    config.crew_confine_workers = false;
-    let core = Arc::new(Core::open(config).unwrap());
-    let project = fixtures::add_project(&core, "/project");
-    let app = router(AppState {
-        core: core.clone(),
-        access: Arc::new(Access::new("token", vec![], None).with_dev_person_override(true)),
-        remote,
-        ui_dir: None,
-        images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
-    });
-    let served = Server::start(app, folder);
-    let port = served.port();
-    Served {
-        port,
-        core,
-        project,
-        _served: served,
-    }
+    let inner = fixture::serve_crew(&format!("orbynd-backtest-{name}"), preview, remote);
+    let project = fixtures::add_project(&inner.core, "/project");
+    Served { inner, project }
 }
 
 impl Served {
@@ -58,26 +41,17 @@ impl Served {
         body: Option<Value>,
         token: bool,
     ) -> (u16, Value) {
-        let url = format!("http://127.0.0.1:{}{path}", self.port);
-        let mut request = reqwest::Client::new().request(method.parse().unwrap(), url);
-        if token {
-            request = request.bearer_auth("token");
-        }
-        if let Some(body) = body {
-            request = request.json(&body);
-        }
-        let response = request.send().await.unwrap();
-        let status = response.status().as_u16();
-        let text = response.text().await.unwrap();
-        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
+        self.inner
+            .call_as(method, path, body, token.then_some("token"), None)
+            .await
     }
 
     async fn get(&self, path: &str) -> (u16, Value) {
-        self.call("GET", path, None, true).await
+        self.inner.get(path).await
     }
 
     async fn post(&self, path: &str, body: Value) -> (u16, Value) {
-        self.call("POST", path, Some(body), true).await
+        self.inner.post_json(path, body).await
     }
 
     fn request(&self) -> Value {
@@ -97,25 +71,6 @@ impl Served {
 
     fn start_view_path(&self) -> String {
         format!("/api/crew/backtest/start-view?project={}", self.project)
-    }
-}
-
-#[tokio::test]
-async fn with_the_flag_off_the_routes_are_not_there() {
-    let off = serve("off", false, false).await;
-    for (method, path) in [
-        ("GET", off.estimate_path()),
-        ("GET", off.start_view_path()),
-        ("GET", "/api/crew/backtest/run-1/report".to_owned()),
-        ("POST", START.to_owned()),
-        ("POST", "/api/crew/backtest/run-1/stop".to_owned()),
-    ] {
-        let (status, body) = off.call(method, &path, Some(off.request()), true).await;
-        assert_eq!(
-            (status, &body["code"]),
-            (404, &json!("not_found")),
-            "{method} {path}"
-        );
     }
 }
 

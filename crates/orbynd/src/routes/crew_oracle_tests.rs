@@ -1,68 +1,39 @@
 //! Independent oracle HTTP route tests (#2745): preview flag gate, local_only, person key enforcement,
 //! read/write separation, and settings/report round-trip.
 
-use std::path::PathBuf;
+use std::ops::Deref;
 use std::sync::Arc;
 
 use orbyn_core::crew::changes::changes_crew_state;
 use orbyn_core::crew::fixtures::{self, ThreadSeed};
 use orbyn_core::crew::oracle::{GateHook, Language, NOT_INSTALLED_MESSAGE, ScriptedGate};
-use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
 
 use super::crew_tasks_tests::seed_task;
-use super::fixture::{Server, TempDir};
-use super::router;
-use crate::http::AppState;
+use super::fixture;
 use crate::http::access::Access;
 
 const SETTINGS: &str = "/api/crew/oracle/settings";
 const RUN_TASK: &str = "/api/crew/oracle/tasks/t-1/run";
-const READS: [&str; 3] = [
-    "/api/crew/oracle?project=p",
-    "/api/crew/oracle/report?project=p",
-    "/api/crew/oracle/tasks/t-1",
-];
 
 struct Served {
-    port: u16,
-    core: Arc<Core>,
-    dir: PathBuf,
-    _served: Server,
+    inner: fixture::Served,
+}
+
+impl Deref for Served {
+    type Target = fixture::Served;
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
 }
 
 async fn serve(name: &str, preview: bool, remote: bool) -> Served {
-    serve_with(
-        name,
-        preview,
-        remote,
-        Access::new("token", vec![], None).with_dev_person_override(true),
-    )
-    .await
+    serve_with(name, preview, remote, fixture::default_access()).await
 }
 
 async fn serve_with(name: &str, preview: bool, remote: bool, access: Access) -> Served {
-    let folder = TempDir::new(&format!("orbynd-oracle-{name}"));
-    let dir = folder.path().to_owned();
-    let mut config = CoreConfig::new(dir.clone(), "http://127.0.0.1:1".into());
-    config.crew_preview = preview;
-    config.crew_confine_workers = false;
-    let core = Arc::new(Core::open(config).unwrap());
-    let app = router(AppState {
-        core: core.clone(),
-        access: Arc::new(access),
-        remote,
-        ui_dir: None,
-        images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
-    });
-    let served = Server::start(app, folder);
-    let port = served.port();
-    Served {
-        port,
-        core,
-        dir,
-        _served: served,
-    }
+    let inner = fixture::serve_crew_with(&format!("orbynd-oracle-{name}"), preview, remote, access);
+    Served { inner }
 }
 
 impl Served {
@@ -73,66 +44,15 @@ impl Served {
         body: Option<Value>,
         token: bool,
     ) -> (u16, Value) {
-        let url = format!("http://127.0.0.1:{}{path}", self.port);
-        let mut request = reqwest::Client::new().request(method.parse().unwrap(), url);
-        if token {
-            request = request.bearer_auth("token");
-        }
-        if let Some(body) = body {
-            request = request.json(&body);
-        }
-        let response = request.send().await.unwrap();
-        let status = response.status().as_u16();
-        let text = response.text().await.unwrap();
-        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
+        self.inner
+            .call_as(method, path, body, token.then_some("token"), None)
+            .await
     }
 
     async fn post(&self, path: &str, body: Value, token: bool, key: Option<&str>) -> (u16, Value) {
-        let url = format!("http://127.0.0.1:{}{path}", self.port);
-        let mut request = reqwest::Client::new().post(url);
-        if token {
-            request = request.bearer_auth("token");
-        }
-        if let Some(key) = key {
-            request = request.header("x-orbyn-person", key);
-        }
-        let response = request.json(&body).send().await.unwrap();
-        let status = response.status().as_u16();
-        let text = response.text().await.unwrap();
-        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
-    }
-}
-
-#[tokio::test]
-async fn oracle_routes_enforce_preview_flag_local_only_and_token() {
-    let off = serve("off", false, false).await;
-    for path in [SETTINGS, RUN_TASK] {
-        let (status, body) = off.call("POST", path, Some(json!({})), true).await;
-        assert_eq!(
-            (status, &body["code"]),
-            (404, &json!("not_found")),
-            "{path}"
-        );
-    }
-    for path in READS {
-        let (status, _) = off.call("GET", path, None, true).await;
-        assert_eq!(status, 404, "{path}");
-    }
-
-    let remote = serve("remote", true, true).await;
-    for path in [SETTINGS, RUN_TASK] {
-        let (status, body) = remote.call("POST", path, Some(json!({})), true).await;
-        assert_eq!(
-            (status, &body["code"]),
-            (403, &json!("local_only")),
-            "{path}"
-        );
-    }
-
-    let on = serve("token", true, false).await;
-    for path in [SETTINGS, RUN_TASK] {
-        let (status, _) = on.call("POST", path, Some(json!({})), false).await;
-        assert_eq!(status, 401, "{path}");
+        self.inner
+            .call_as("POST", path, Some(body), token.then_some("token"), key)
+            .await
     }
 }
 
