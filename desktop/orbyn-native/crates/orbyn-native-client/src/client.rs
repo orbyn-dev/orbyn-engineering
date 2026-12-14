@@ -9,6 +9,7 @@ use orbyn_contracts::{
     CrewDashboard, Project, ProjectCrewProfile, ServerInfo, SessionPlanState, Thread,
 };
 use reqwest::{Client, RequestBuilder, Response};
+use serde::Serialize;
 use serde::de::DeserializeOwned;
 use thiserror::Error;
 use url::Url;
@@ -28,6 +29,8 @@ pub enum ClientError {
     InvalidUrl(#[from] url::ParseError),
     #[error("HTTP transport error: {0}")]
     Http(#[from] reqwest::Error),
+    #[error("failed to decode JSON response: {0}")]
+    Decode(#[from] serde_json::Error),
     #[error("orbynd returned HTTP {status}: {body}")]
     UnexpectedStatus { status: u16, body: String },
     #[error("invalid UTF-8 in SSE stream: {0}")]
@@ -83,11 +86,43 @@ impl OrbyndClient {
         &self.base_url
     }
 
-    fn endpoint(&self, path: &str) -> Result<Url, ClientError> {
-        Ok(self.base_url.join(path.trim_start_matches('/'))?)
+    pub(crate) fn endpoint(&self, path: &str) -> Result<Url, ClientError> {
+        let joined = self.base_url.join(path.trim_start_matches('/'))?;
+        if joined.origin() != self.base_url.origin()
+            || !joined.username().is_empty()
+            || joined.password().is_some()
+        {
+            return Err(ClientError::InvalidOrigin(OriginError::NonLoopbackHost));
+        }
+        Ok(joined)
     }
 
-    fn authed(&self, builder: RequestBuilder) -> RequestBuilder {
+    /// Joins `prefix` with arbitrary path `segments`, percent-encoding each segment and
+    /// rejecting empty or dot-traversal segments (`"."` / `".."`).
+    pub(crate) fn endpoint_segments(
+        &self,
+        prefix: &str,
+        segments: &[&str],
+    ) -> Result<Url, ClientError> {
+        let mut url = self.endpoint(prefix)?;
+        {
+            let mut path_segments = url.path_segments_mut().map_err(|()| {
+                ClientError::InvalidUrl(url::ParseError::RelativeUrlWithCannotBeABaseBase)
+            })?;
+            path_segments.pop_if_empty();
+            for segment in segments {
+                if segment.is_empty() || *segment == "." || *segment == ".." {
+                    return Err(ClientError::InvalidUrl(
+                        url::ParseError::InvalidDomainCharacter,
+                    ));
+                }
+                path_segments.push(segment);
+            }
+        }
+        Ok(url)
+    }
+
+    pub(crate) fn authed(&self, builder: RequestBuilder) -> RequestBuilder {
         let builder = builder.bearer_auth(self.credentials.token());
         if let Some(person_key) = self.credentials.person_key() {
             builder.header(PERSON_KEY_HEADER, person_key)
@@ -96,18 +131,125 @@ impl OrbyndClient {
         }
     }
 
+    pub(crate) async fn send_json<T: DeserializeOwned>(
+        &self,
+        builder: RequestBuilder,
+    ) -> Result<T, ClientError> {
+        let resp = self.authed(builder).send().await?;
+        parse_json(resp).await
+    }
+
+    pub(crate) async fn send_no_content(&self, builder: RequestBuilder) -> Result<(), ClientError> {
+        let resp = self.authed(builder).send().await?;
+        if resp.status().is_success() {
+            Ok(())
+        } else {
+            let status = resp.status().as_u16();
+            let body = resp.text().await.unwrap_or_default();
+            Err(ClientError::UnexpectedStatus { status, body })
+        }
+    }
+
+    pub(crate) async fn get_json<T: DeserializeOwned>(&self, url: Url) -> Result<T, ClientError> {
+        self.send_json(self.http.get(url)).await
+    }
+
+    pub(crate) async fn post_json<B: Serialize + ?Sized, T: DeserializeOwned>(
+        &self,
+        url: Url,
+        body: &B,
+    ) -> Result<T, ClientError> {
+        self.send_json(self.http.post(url).json(body)).await
+    }
+
+    pub(crate) async fn post_empty<T: DeserializeOwned>(&self, url: Url) -> Result<T, ClientError> {
+        self.send_json(self.http.post(url)).await
+    }
+
+    pub(crate) async fn post_json_no_content<B: Serialize + ?Sized>(
+        &self,
+        url: Url,
+        body: &B,
+    ) -> Result<(), ClientError> {
+        self.send_no_content(self.http.post(url).json(body)).await
+    }
+
+    pub(crate) async fn post_no_content(&self, url: Url) -> Result<(), ClientError> {
+        self.send_no_content(self.http.post(url)).await
+    }
+
+    pub(crate) async fn put_json<B: Serialize + ?Sized, T: DeserializeOwned>(
+        &self,
+        url: Url,
+        body: &B,
+    ) -> Result<T, ClientError> {
+        self.send_json(self.http.put(url).json(body)).await
+    }
+
+    pub(crate) async fn patch_json<B: Serialize + ?Sized, T: DeserializeOwned>(
+        &self,
+        url: Url,
+        body: &B,
+    ) -> Result<T, ClientError> {
+        self.send_json(self.http.patch(url).json(body)).await
+    }
+
+    pub(crate) async fn delete_json<T: DeserializeOwned>(
+        &self,
+        url: Url,
+    ) -> Result<T, ClientError> {
+        self.send_json(self.http.delete(url)).await
+    }
+
+    pub(crate) async fn delete_no_content(&self, url: Url) -> Result<(), ClientError> {
+        self.send_no_content(self.http.delete(url)).await
+    }
+
+    pub(crate) async fn get_bytes(
+        &self,
+        url: Url,
+    ) -> Result<(Option<String>, Vec<u8>), ClientError> {
+        let resp = self.authed(self.http.get(url)).send().await?;
+        if resp.status().is_success() {
+            let content_type = resp
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned);
+            let bytes = resp.bytes().await?.to_vec();
+            Ok((content_type, bytes))
+        } else {
+            let status = resp.status().as_u16();
+            let body = resp.text().await.unwrap_or_default();
+            Err(ClientError::UnexpectedStatus { status, body })
+        }
+    }
+
+    pub(crate) async fn post_bytes_json<T: DeserializeOwned>(
+        &self,
+        url: Url,
+        content_type: &str,
+        bytes: Vec<u8>,
+    ) -> Result<T, ClientError> {
+        self.send_json(
+            self.http
+                .post(url)
+                .header(reqwest::header::CONTENT_TYPE, content_type)
+                .body(bytes),
+        )
+        .await
+    }
+
     /// `GET /api/info`
     pub async fn info(&self) -> Result<ServerInfo, ClientError> {
         let url = self.endpoint("/api/info")?;
-        let resp = self.authed(self.http.get(url)).send().await?;
-        parse_json(resp).await
+        self.get_json(url).await
     }
 
     /// `GET /api/projects`
     pub async fn list_projects(&self) -> Result<Vec<Project>, ClientError> {
         let url = self.endpoint("/api/projects")?;
-        let resp = self.authed(self.http.get(url)).send().await?;
-        parse_json(resp).await
+        self.get_json(url).await
     }
 
     /// `GET /api/threads`
@@ -126,47 +268,54 @@ impl OrbyndClient {
                 pairs.append_pair("archived", "true");
             }
         }
-        let resp = self.authed(self.http.get(url)).send().await?;
-        parse_json(resp).await
+        self.get_json(url).await
     }
 
     /// `GET /api/threads/{thread_id}/session-plan`
     pub async fn session_plan(&self, thread_id: &str) -> Result<SessionPlanState, ClientError> {
-        let mut url = self.endpoint("/api/threads")?;
-        if let Ok(mut segments) = url.path_segments_mut() {
-            segments.push(thread_id);
-            segments.push("session-plan");
-        }
-        let resp = self.authed(self.http.get(url)).send().await?;
-        parse_json(resp).await
+        let url = self.endpoint_segments("/api/threads", &[thread_id, "session-plan"])?;
+        self.get_json(url).await
     }
 
-    /// `GET /api/crew/dashboard`
-    pub async fn crew_home(&self) -> Result<CrewDashboard, ClientError> {
-        let url = self.endpoint("/api/crew/dashboard")?;
-        let resp = self.authed(self.http.get(url)).send().await?;
-        parse_json(resp).await
+    /// `GET /api/crew/dashboard?project={project_id}`
+    pub async fn crew_home(&self, project_id: &str) -> Result<CrewDashboard, ClientError> {
+        let mut url = self.endpoint("/api/crew/dashboard")?;
+        url.query_pairs_mut().append_pair("project", project_id);
+        self.get_json(url).await
     }
 
     /// `GET /api/crew/projects/{project_id}/profile`
     pub async fn crew_profile(&self, project_id: &str) -> Result<ProjectCrewProfile, ClientError> {
-        let mut url = self.endpoint("/api/crew/projects")?;
-        if let Ok(mut segments) = url.path_segments_mut() {
-            segments.push(project_id);
-            segments.push("profile");
-        }
-        let resp = self.authed(self.http.get(url)).send().await?;
-        parse_json(resp).await
+        let url = self.endpoint_segments("/api/crew/projects", &[project_id, "profile"])?;
+        self.get_json(url).await
     }
 
     /// `GET /api/stream` — opens the live multiplexed SSE stream.
     pub async fn stream_events(&self) -> Result<SseStream, ClientError> {
-        let url = self.endpoint("/api/stream")?;
-        let resp = self
+        self.stream_sse_path("/api/stream", None).await
+    }
+
+    pub(crate) async fn stream_sse_path(
+        &self,
+        path: &str,
+        last_event_id: Option<&str>,
+    ) -> Result<SseStream, ClientError> {
+        let url = self.endpoint(path)?;
+        self.stream_sse_url(url, last_event_id).await
+    }
+
+    pub(crate) async fn stream_sse_url(
+        &self,
+        url: Url,
+        last_event_id: Option<&str>,
+    ) -> Result<SseStream, ClientError> {
+        let mut req = self
             .authed(self.stream_http.get(url))
-            .header(reqwest::header::ACCEPT, "text/event-stream")
-            .send()
-            .await?;
+            .header(reqwest::header::ACCEPT, "text/event-stream");
+        if let Some(id) = last_event_id {
+            req = req.header("Last-Event-ID", id);
+        }
+        let resp = req.send().await?;
 
         if !resp.status().is_success() {
             let status = resp.status().as_u16();
@@ -254,7 +403,8 @@ impl OrbyndClient {
 
 async fn parse_json<T: DeserializeOwned>(resp: Response) -> Result<T, ClientError> {
     if resp.status().is_success() {
-        Ok(resp.json::<T>().await?)
+        let bytes = resp.bytes().await?;
+        Ok(serde_json::from_slice::<T>(&bytes)?)
     } else {
         let status = resp.status().as_u16();
         let body = resp.text().await.unwrap_or_default();
@@ -263,189 +413,5 @@ async fn parse_json<T: DeserializeOwned>(resp: Response) -> Result<T, ClientErro
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::TcpListener;
-
-    #[tokio::test]
-    async fn sends_bearer_and_person_key_headers_and_parses_server_info() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-        let addr = listener.local_addr().expect("addr");
-
-        let server = tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.expect("accept");
-            let mut buf = [0u8; 4096];
-            let n = socket.read(&mut buf).await.expect("read");
-            let raw = String::from_utf8_lossy(&buf[..n]).to_string();
-
-            let info = ServerInfo {
-                version: "0.1.0-test".into(),
-                remote: false,
-                platform: "macos".into(),
-                environment_label: "Local Mac".into(),
-                environment_theme: None,
-                channel: None,
-                environment_icon: None,
-                database_upgrade: None,
-                crew_preview: Some(true),
-                stream: Some(1),
-            };
-            let body = serde_json::to_string(&info).expect("serialize ServerInfo");
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                body.len(),
-                body
-            );
-            socket
-                .write_all(response.as_bytes())
-                .await
-                .expect("write response");
-            raw
-        });
-
-        let creds = AuthCredentials::new("bearer-tok-99", Some("person-key-77".into()));
-        let client = OrbyndClient::new(&format!("http://{addr}"), creds).expect("client");
-
-        let debug_str = format!("{client:?}");
-        assert!(!debug_str.contains("bearer-tok-99"));
-        assert!(!debug_str.contains("person-key-77"));
-        assert!(debug_str.contains("[redacted]"));
-
-        let info = client.info().await.expect("info");
-        assert_eq!(info.version, "0.1.0-test");
-        assert_eq!(info.environment_label, "Local Mac");
-        assert_eq!(info.stream, Some(1));
-
-        let raw_req = server.await.expect("server");
-        let lower = raw_req.to_ascii_lowercase();
-        assert!(raw_req.starts_with("GET /api/info HTTP/1.1"));
-        assert!(lower.contains("authorization: bearer bearer-tok-99"));
-        assert!(lower.contains("x-orbyn-person: person-key-77"));
-    }
-
-    #[tokio::test]
-    async fn streams_live_sse_events_over_loopback() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-        let addr = listener.local_addr().expect("addr");
-
-        let server = tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.expect("accept");
-            let mut buf = [0u8; 4096];
-            let _ = socket.read(&mut buf).await.expect("read");
-
-            let body = "event: open\nid: 1\ndata: {\"id\":\"conn-1\"}\n\nevent: ping\ndata: ok\n\n";
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                body.len(),
-                body
-            );
-            socket
-                .write_all(response.as_bytes())
-                .await
-                .expect("write sse");
-        });
-
-        let client = OrbyndClient::new(
-            &format!("http://{addr}"),
-            AuthCredentials::new("sse-tok", None),
-        )
-        .expect("client");
-
-        let mut stream = client.stream_events().await.expect("stream");
-        let first = stream.next().await.expect("first item").expect("first ok");
-        assert_eq!(first.event.as_deref(), Some("open"));
-        assert_eq!(first.id.as_deref(), Some("1"));
-        assert_eq!(first.data, "{\"id\":\"conn-1\"}");
-
-        let second = stream
-            .next()
-            .await
-            .expect("second item")
-            .expect("second ok");
-        assert_eq!(second.event.as_deref(), Some("ping"));
-        assert_eq!(second.data, "ok");
-
-        server.await.expect("server");
-    }
-
-    #[tokio::test]
-    async fn session_plan_round_trips_orbyn_contracts_type() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-        let addr = listener.local_addr().expect("addr");
-
-        let server = tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.expect("accept");
-            let mut buf = [0u8; 4096];
-            let n = socket.read(&mut buf).await.expect("read");
-            let raw = String::from_utf8_lossy(&buf[..n]).to_string();
-
-            let payload = r#"{"revision":3,"plan":null}"#;
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                payload.len(),
-                payload
-            );
-            socket
-                .write_all(response.as_bytes())
-                .await
-                .expect("write plan");
-            raw
-        });
-
-        let client =
-            OrbyndClient::new(&format!("http://{addr}"), AuthCredentials::new("tok", None))
-                .expect("client");
-
-        let plan = client.session_plan("thr_123").await.expect("session plan");
-        assert!(plan.plan.is_none());
-        assert_eq!(plan.revision, 3);
-
-        let raw_req = server.await.expect("server");
-        assert!(raw_req.starts_with("GET /api/threads/thr_123/session-plan HTTP/1.1"));
-    }
-
-    #[tokio::test]
-    async fn streams_multibyte_utf8_split_across_http_chunks() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-        let addr = listener.local_addr().expect("addr");
-
-        let server = tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.expect("accept");
-            let mut buf = [0u8; 4096];
-            let _ = socket.read(&mut buf).await.expect("read");
-
-            // "⌘" is 3 UTF-8 bytes: [0xE2, 0x8C, 0x98]. Split it across two chunked frames.
-            let headers = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
-            socket.write_all(headers.as_bytes()).await.expect("headers");
-
-            let part1 = b"data: key=\xE2\x8C";
-            let chunk1_hdr = format!("{:x}\r\n", part1.len());
-            socket.write_all(chunk1_hdr.as_bytes()).await.expect("c1h");
-            socket.write_all(part1).await.expect("c1");
-            socket.write_all(b"\r\n").await.expect("c1end");
-            socket.flush().await.expect("flush1");
-
-            let part2 = b"\x98K\n\n";
-            let chunk2_hdr = format!("{:x}\r\n", part2.len());
-            socket.write_all(chunk2_hdr.as_bytes()).await.expect("c2h");
-            socket.write_all(part2).await.expect("c2");
-            socket.write_all(b"\r\n0\r\n\r\n").await.expect("c2end");
-            socket.flush().await.expect("flush2");
-        });
-
-        let client =
-            OrbyndClient::new(&format!("http://{addr}"), AuthCredentials::new("tok", None))
-                .expect("client");
-
-        let mut stream = client.stream_events().await.expect("stream");
-        let evt = stream
-            .next()
-            .await
-            .expect("event")
-            .expect("utf8 decoded cleanly");
-        assert_eq!(evt.data, "key=⌘K");
-
-        server.await.expect("server");
-    }
-}
+#[path = "client_tests.rs"]
+mod tests;
