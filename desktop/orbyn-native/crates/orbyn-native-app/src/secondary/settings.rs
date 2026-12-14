@@ -1,106 +1,49 @@
-//! Calm Settings secondary view (Appearance, Provider & Engine Accounts,
-//! Worktrees & Guardrails) paired with the 3-step first-run onboarding flow.
+//! Calm Settings secondary view (Appearance, Providers, Workspaces & Guardrails,
+//! Shortcuts) paired with the 3-step first-run onboarding flow.
+
+use std::sync::Arc;
 
 use gpui::{
-    BorrowAppContext, Context, InteractiveElement, IntoElement, ParentElement, Render,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    App, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render,
+    StatefulInteractiveElement, Styled, Window, div, px,
 };
-use orbyn_native_theme::{RgbaColor, ThemeMode};
-use orbyn_native_ui::{OrbynThemeContext, to_gpui_hsla};
+use orbyn_native_theme::ThemeMode;
+use orbyn_native_ui::{OrbynThemeContext, ProviderKind, to_gpui_hsla};
 
 use super::onboarding::render_onboarding_card;
 pub use super::onboarding::{OnboardingState, OnboardingStep};
-use super::{meta_badge, status_pill};
-
-/// Connection status for an AI provider or CLI engine.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ProviderConnectionStatus {
-    Connected,
-    NeedsSignIn,
-    NotInstalled,
-}
-
-impl ProviderConnectionStatus {
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Connected => "Connected",
-            Self::NeedsSignIn => "Needs sign-in",
-            Self::NotInstalled => "Not installed",
-        }
-    }
-
-    pub fn colors(self, theme: &OrbynThemeContext) -> (RgbaColor, RgbaColor, RgbaColor) {
-        let s = theme.tokens.colors.semantic;
-        let c = theme.tokens.colors;
-        match self {
-            Self::Connected => (s.green, s.green_bg, s.green_border),
-            Self::NeedsSignIn => (s.amber, s.amber_bg, s.amber_border),
-            Self::NotInstalled => (c.text.t3, c.surfaces.raise, c.borders.line2),
-        }
-    }
-}
-
-/// Account connection record for an engine or AI provider.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProviderAccount {
-    pub id: String,
-    pub name: String,
-    pub detail: String,
-    pub status: ProviderConnectionStatus,
-}
-
-/// Approval policy for agent tool execution.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum ApprovalMode {
-    #[default]
-    Supervised,
-    Auto,
-}
-
-impl ApprovalMode {
-    pub const ALL: [Self; 2] = [Self::Supervised, Self::Auto];
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Supervised => "Supervised",
-            Self::Auto => "Auto",
-        }
-    }
-
-    pub const fn id(self) -> &'static str {
-        match self {
-            Self::Supervised => "supervised",
-            Self::Auto => "auto",
-        }
-    }
-}
-
-/// Isolation and safety guardrail settings for git worktrees.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WorktreeGuardrails {
-    pub isolated_worktrees: bool,
-    pub auto_cleanup_days: u16,
-    pub approval_mode: ApprovalMode,
-}
-
-impl Default for WorktreeGuardrails {
-    fn default() -> Self {
-        Self {
-            isolated_worktrees: true,
-            auto_cleanup_days: 7,
-            approval_mode: ApprovalMode::Supervised,
-        }
-    }
-}
+pub use super::settings_model::{
+    AUTO_CLEANUP_OPTIONS, ApprovalMode, OnboardingCompleteCallback, ProviderAccount,
+    ProviderChangeCallback, ProviderConnectionStatus, ReduceMotionCallback, SavedWorkspace,
+    SettingsSection, ShortcutBinding, ThemeChangeCallback, WorktreeGuardrails,
+    default_shortcut_bindings, provider_kind_from_id,
+};
+use super::settings_model::{
+    default_provider_accounts, default_saved_workspaces, workspace_display_name,
+};
+use super::settings_sections::render_settings_page;
+use super::tray_popover::ShortcutPlatform;
 
 /// Native GPUI Settings & First-Run Onboarding view.
 pub struct SettingsView {
     theme: ThemeMode,
     reduce_motion: bool,
+    active_section: SettingsSection,
     providers: Vec<ProviderAccount>,
+    default_provider_id: Option<String>,
     guardrails: WorktreeGuardrails,
+    saved_workspaces: Vec<SavedWorkspace>,
+    next_workspace_seq: u64,
+    workspace_input: String,
+    workspace_input_focus: Option<FocusHandle>,
+    shortcut_platform: ShortcutPlatform,
+    tested_shortcut_id: Option<&'static str>,
     onboarding: OnboardingState,
     show_onboarding: bool,
+    on_theme_change: Option<ThemeChangeCallback>,
+    on_reduce_motion_change: Option<ReduceMotionCallback>,
+    on_onboarding_complete: Option<OnboardingCompleteCallback>,
+    on_provider_change: Option<ProviderChangeCallback>,
 }
 
 impl SettingsView {
@@ -108,11 +51,55 @@ impl SettingsView {
         Self {
             theme,
             reduce_motion,
+            active_section: SettingsSection::Appearance,
             providers: default_provider_accounts(),
+            default_provider_id: Some("claude".into()),
             guardrails: WorktreeGuardrails::default(),
+            saved_workspaces: default_saved_workspaces(),
+            next_workspace_seq: 1,
+            workspace_input: String::new(),
+            workspace_input_focus: None,
+            shortcut_platform: ShortcutPlatform::current(),
+            tested_shortcut_id: None,
             onboarding: OnboardingState::new(theme),
             show_onboarding: false,
+            on_theme_change: None,
+            on_reduce_motion_change: None,
+            on_onboarding_complete: None,
+            on_provider_change: None,
         }
+    }
+
+    pub fn with_on_theme_change(
+        mut self,
+        callback: impl Fn(ThemeMode, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_theme_change = Some(Arc::new(callback));
+        self
+    }
+
+    pub fn with_on_reduce_motion_change(
+        mut self,
+        callback: impl Fn(bool, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_reduce_motion_change = Some(Arc::new(callback));
+        self
+    }
+
+    pub fn with_on_onboarding_complete(
+        mut self,
+        callback: impl Fn(&OnboardingState, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_onboarding_complete = Some(Arc::new(callback));
+        self
+    }
+
+    pub fn with_on_provider_change(
+        mut self,
+        callback: impl Fn(&ProviderAccount, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_provider_change = Some(Arc::new(callback));
+        self
     }
 
     pub const fn theme(&self) -> ThemeMode {
@@ -137,8 +124,29 @@ impl SettingsView {
         self.reduce_motion = enabled;
     }
 
+    pub const fn active_section(&self) -> SettingsSection {
+        self.active_section
+    }
+
+    pub fn set_active_section(&mut self, section: SettingsSection) {
+        self.active_section = section;
+    }
+
     pub fn providers(&self) -> &[ProviderAccount] {
         &self.providers
+    }
+
+    pub fn default_provider_id(&self) -> Option<&str> {
+        self.default_provider_id.as_deref()
+    }
+
+    pub fn set_default_provider(&mut self, id: &str) -> bool {
+        if let Some(account) = self.providers.iter().find(|p| p.id == id) {
+            self.default_provider_id = Some(account.id.clone());
+            true
+        } else {
+            false
+        }
     }
 
     pub fn set_provider_status(&mut self, id: &str, status: ProviderConnectionStatus) -> bool {
@@ -148,6 +156,50 @@ impl SettingsView {
         } else {
             false
         }
+    }
+
+    pub fn cycle_provider_status(&mut self, id: &str) -> Option<ProviderConnectionStatus> {
+        let account = self.providers.iter_mut().find(|p| p.id == id)?;
+        account.status = match account.status {
+            ProviderConnectionStatus::NotInstalled => ProviderConnectionStatus::NeedsSignIn,
+            ProviderConnectionStatus::NeedsSignIn => ProviderConnectionStatus::Connected,
+            ProviderConnectionStatus::Connected => ProviderConnectionStatus::NeedsSignIn,
+        };
+        Some(account.status)
+    }
+
+    /// Selects and connects a provider during Onboarding Step 2 (upserting catalog providers like Ollama).
+    pub fn select_onboarding_provider(&mut self, id: &str) -> Option<String> {
+        let trimmed = id.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let target_kind = provider_kind_from_id(trimmed);
+        let canonical_id = if let Some(account) = self.providers.iter_mut().find(|p| {
+            p.id == trimmed
+                || (target_kind != ProviderKind::Custom
+                    && provider_kind_from_id(&p.id) == target_kind)
+        }) {
+            account.status = ProviderConnectionStatus::Connected;
+            account.id.clone()
+        } else {
+            let new_id = target_kind.id().to_owned();
+            let detail = match target_kind {
+                ProviderKind::Ollama => "Local models",
+                _ => "Configured",
+            };
+            self.providers.push(ProviderAccount {
+                id: new_id.clone(),
+                name: target_kind.label().to_owned(),
+                detail: detail.into(),
+                status: ProviderConnectionStatus::Connected,
+            });
+            new_id
+        };
+        self.default_provider_id = Some(canonical_id.clone());
+        self.onboarding
+            .set_connected_provider(Some(canonical_id.clone()));
+        Some(canonical_id)
     }
 
     pub const fn guardrails(&self) -> &WorktreeGuardrails {
@@ -167,6 +219,155 @@ impl SettingsView {
         self.guardrails.approval_mode = mode;
     }
 
+    pub fn saved_workspaces(&self) -> &[SavedWorkspace] {
+        &self.saved_workspaces
+    }
+
+    pub fn active_workspace(&self) -> Option<&SavedWorkspace> {
+        self.saved_workspaces.iter().find(|w| w.active)
+    }
+
+    pub fn activate_workspace(&mut self, id_or_path: &str) -> bool {
+        if !self
+            .saved_workspaces
+            .iter()
+            .any(|w| w.id == id_or_path || w.path == id_or_path)
+        {
+            return false;
+        }
+        for ws in &mut self.saved_workspaces {
+            ws.active = ws.id == id_or_path || ws.path == id_or_path;
+        }
+        true
+    }
+
+    pub fn add_workspace(&mut self, path: impl Into<String>) -> bool {
+        let raw = path.into();
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        if self.saved_workspaces.iter().any(|w| w.path == trimmed) {
+            return self.activate_workspace(trimmed);
+        }
+        for ws in &mut self.saved_workspaces {
+            ws.active = false;
+        }
+        let name = workspace_display_name(trimmed);
+        let id = loop {
+            let seq = self.next_workspace_seq;
+            self.next_workspace_seq += 1;
+            let candidate = format!("ws-custom-{seq}");
+            if !self.saved_workspaces.iter().any(|w| w.id == candidate) {
+                break candidate;
+            }
+        };
+        self.saved_workspaces.push(SavedWorkspace {
+            id,
+            name,
+            path: trimmed.to_owned(),
+            active: true,
+        });
+        true
+    }
+
+    pub fn remove_workspace(&mut self, id: &str) -> bool {
+        let Some(pos) = self.saved_workspaces.iter().position(|w| w.id == id) else {
+            return false;
+        };
+        let was_active = self.saved_workspaces[pos].active;
+        self.saved_workspaces.remove(pos);
+        if was_active && let Some(first) = self.saved_workspaces.first_mut() {
+            first.active = true;
+        }
+        true
+    }
+
+    pub fn workspace_input(&self) -> &str {
+        &self.workspace_input
+    }
+
+    pub fn set_workspace_input(&mut self, value: impl Into<String>) {
+        self.workspace_input = value.into();
+    }
+
+    pub fn select_onboarding_workspace(&mut self, path: impl Into<String>) -> bool {
+        let raw = path.into();
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        self.onboarding.set_project_path(Some(trimmed.to_owned()));
+        self.add_workspace(trimmed)
+    }
+
+    pub(crate) fn handle_workspace_input_key(
+        &mut self,
+        key: &str,
+        key_char: Option<&str>,
+        has_modifiers: bool,
+        for_onboarding: bool,
+    ) -> bool {
+        match key {
+            "backspace" => self.workspace_input.pop().is_some(),
+            "escape" if !self.workspace_input.is_empty() => {
+                self.workspace_input.clear();
+                true
+            }
+            "enter" => {
+                let typed = self.workspace_input.trim().to_owned();
+                if typed.is_empty() {
+                    return false;
+                }
+                let ok = if for_onboarding {
+                    self.select_onboarding_workspace(typed)
+                } else {
+                    self.add_workspace(typed)
+                };
+                if ok {
+                    self.workspace_input.clear();
+                }
+                ok
+            }
+            _ if !has_modifiers => {
+                if let Some(ch) = key_char
+                    && !ch.is_empty()
+                    && !ch.chars().any(char::is_control)
+                {
+                    self.workspace_input.push_str(ch);
+                    true
+                } else if key == "space" {
+                    self.workspace_input.push(' ');
+                    true
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        }
+    }
+
+    pub const fn shortcut_platform(&self) -> ShortcutPlatform {
+        self.shortcut_platform
+    }
+
+    pub fn set_shortcut_platform(&mut self, platform: ShortcutPlatform) {
+        self.shortcut_platform = platform;
+    }
+
+    pub fn tested_shortcut(&self) -> Option<&str> {
+        self.tested_shortcut_id
+    }
+
+    pub fn test_shortcut(&mut self, id: &str) -> bool {
+        if let Some(binding) = default_shortcut_bindings().into_iter().find(|b| b.id == id) {
+            self.tested_shortcut_id = Some(binding.id);
+            true
+        } else {
+            false
+        }
+    }
+
     pub const fn onboarding(&self) -> &OnboardingState {
         &self.onboarding
     }
@@ -179,245 +380,82 @@ impl SettingsView {
         self.show_onboarding = show;
     }
 
+    pub const fn show_onboarding(&self) -> bool {
+        self.show_onboarding
+    }
+
+    pub fn skip_onboarding(&mut self) {
+        self.onboarding.skip();
+        self.show_onboarding = false;
+    }
+
+    pub fn complete_onboarding(&mut self) -> bool {
+        if self.onboarding.advance() && self.onboarding.is_completed() {
+            if let Some(path) = self.onboarding.project_path().map(str::to_owned) {
+                self.add_workspace(path);
+            }
+            self.show_onboarding = false;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn notify_theme_change(&self, mode: ThemeMode, window: &mut Window, cx: &mut App) {
+        if let Some(cb) = &self.on_theme_change {
+            cb(mode, window, cx);
+        }
+    }
+
+    pub(crate) fn notify_reduce_motion_change(
+        &self,
+        enabled: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some(cb) = &self.on_reduce_motion_change {
+            cb(enabled, window, cx);
+        }
+    }
+
+    pub(crate) fn notify_onboarding_complete(&self, window: &mut Window, cx: &mut App) {
+        if let Some(cb) = &self.on_onboarding_complete {
+            cb(&self.onboarding, window, cx);
+        }
+    }
+
+    pub(crate) fn notify_provider_change(&self, id: &str, window: &mut Window, cx: &mut App) {
+        if let Some(cb) = &self.on_provider_change
+            && let Some(account) = self.providers.iter().find(|p| p.id == id)
+        {
+            cb(account, window, cx);
+        }
+    }
+
     pub fn sample() -> Self {
         Self::new(ThemeMode::Dark, false)
     }
-}
-
-fn default_provider_accounts() -> Vec<ProviderAccount> {
-    vec![
-        ProviderAccount {
-            id: "claude".into(),
-            name: "Claude".into(),
-            detail: "Anthropic · Opus 4.6".into(),
-            status: ProviderConnectionStatus::Connected,
-        },
-        ProviderAccount {
-            id: "codex".into(),
-            name: "Codex".into(),
-            detail: "OpenAI · GPT-5.2".into(),
-            status: ProviderConnectionStatus::Connected,
-        },
-        ProviderAccount {
-            id: "opencode".into(),
-            name: "OpenCode".into(),
-            detail: "Local CLI".into(),
-            status: ProviderConnectionStatus::Connected,
-        },
-        ProviderAccount {
-            id: "cursor".into(),
-            name: "Cursor".into(),
-            detail: "Agent Bridge".into(),
-            status: ProviderConnectionStatus::NeedsSignIn,
-        },
-        ProviderAccount {
-            id: "gemini-cli".into(),
-            name: "Gemini CLI".into(),
-            detail: "Google AI".into(),
-            status: ProviderConnectionStatus::NeedsSignIn,
-        },
-        ProviderAccount {
-            id: "deepseek".into(),
-            name: "DeepSeek".into(),
-            detail: "API Key".into(),
-            status: ProviderConnectionStatus::NotInstalled,
-        },
-    ]
 }
 
 impl Render for SettingsView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = OrbynThemeContext::read(cx).clone();
         let c = theme.tokens.colors;
+        let focus = self
+            .workspace_input_focus
+            .get_or_insert_with(|| cx.focus_handle())
+            .clone();
 
         if self.show_onboarding && !self.onboarding.is_completed() {
             return div()
+                .id("onboarding-scroll-root")
                 .size_full()
+                .overflow_y_scroll()
                 .p(px(16.0))
                 .bg(to_gpui_hsla(c.surfaces.bg))
-                .child(render_onboarding_card(self, &theme, cx));
+                .child(render_onboarding_card(self, &focus, &theme, cx));
         }
 
-        let mut theme_row = div().flex().items_center().gap(px(6.0));
-        for mode in ThemeMode::ALL {
-            let active = self.theme == mode;
-            theme_row = theme_row.child(
-                div()
-                    .id(SharedString::from(format!("settings-theme-{}", mode.id())))
-                    .px(px(10.0))
-                    .py(px(4.0))
-                    .rounded(px(theme.tokens.radii.sm))
-                    .bg(to_gpui_hsla(if active {
-                        c.button.btn
-                    } else {
-                        c.surfaces.raise
-                    }))
-                    .text_color(to_gpui_hsla(if active { c.button.btnt } else { c.text.t2 }))
-                    .text_size(px(theme.tokens.typography.meta))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |view, _event, _window, cx| {
-                        view.set_theme(mode);
-                        OrbynThemeContext::update_mode(cx, mode);
-                        cx.notify();
-                    }))
-                    .child(mode.label()),
-            );
-        }
-
-        let mut provider_card = section_card("Provider & Engine Accounts", &theme);
-        for provider in &self.providers {
-            let (fg, bg, bd) = provider.status.colors(&theme);
-            provider_card = provider_card.child(
-                div()
-                    .py(px(6.0))
-                    .border_t_1()
-                    .border_color(to_gpui_hsla(c.borders.line))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(
-                                div()
-                                    .text_size(px(theme.tokens.typography.meta))
-                                    .text_color(to_gpui_hsla(c.text.t1))
-                                    .child(provider.name.clone()),
-                            )
-                            .child(meta_badge(&provider.detail, &theme)),
-                    )
-                    .child(status_pill(provider.status.label(), fg, bg, bd, &theme)),
-            );
-        }
-
-        let mut approval_row = div().flex().items_center().gap(px(6.0));
-        for mode in ApprovalMode::ALL {
-            let active = self.guardrails.approval_mode == mode;
-            approval_row = approval_row.child(
-                div()
-                    .id(SharedString::from(format!(
-                        "settings-approval-{}",
-                        mode.id()
-                    )))
-                    .px(px(10.0))
-                    .py(px(4.0))
-                    .rounded(px(theme.tokens.radii.sm))
-                    .bg(to_gpui_hsla(if active {
-                        c.surfaces.sel
-                    } else {
-                        c.surfaces.raise
-                    }))
-                    .text_color(to_gpui_hsla(if active { c.text.t1 } else { c.text.t3 }))
-                    .text_size(px(theme.tokens.typography.meta))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |view, _event, _window, cx| {
-                        view.set_approval_mode(mode);
-                        cx.notify();
-                    }))
-                    .child(mode.label()),
-            );
-        }
-
-        let appearance_card = section_card("Appearance", &theme)
-            .child(setting_row("Theme", &theme, theme_row))
-            .child(setting_row(
-                "Reduce motion",
-                &theme,
-                div()
-                    .id("settings-reduce-motion-toggle")
-                    .px(px(10.0))
-                    .py(px(4.0))
-                    .rounded(px(theme.tokens.radii.sm))
-                    .bg(to_gpui_hsla(c.surfaces.raise))
-                    .text_size(px(theme.tokens.typography.meta))
-                    .text_color(to_gpui_hsla(c.text.t1))
-                    .cursor_pointer()
-                    .on_click(cx.listener(|view, _event, _window, cx| {
-                        let enabled = view.toggle_reduce_motion();
-                        cx.update_global::<OrbynThemeContext, _>(|theme, _| {
-                            theme.reduce_motion = enabled;
-                        });
-                        cx.notify();
-                    }))
-                    .child(if self.reduce_motion { "On" } else { "Off" }),
-            ));
-
-        let guardrails_card = section_card("Worktrees & Guardrails", &theme)
-            .child(setting_row(
-                &format!(
-                    "Isolated worktrees · Auto-cleanup {}d",
-                    self.guardrails.auto_cleanup_days
-                ),
-                &theme,
-                meta_badge(
-                    if self.guardrails.isolated_worktrees {
-                        "Enabled"
-                    } else {
-                        "Disabled"
-                    },
-                    &theme,
-                ),
-            ))
-            .child(setting_row("Approval mode", &theme, approval_row));
-
-        div()
-            .size_full()
-            .p(px(16.0))
-            .bg(to_gpui_hsla(c.surfaces.bg))
-            .flex()
-            .flex_col()
-            .gap(px(12.0))
-            .child(
-                div()
-                    .text_size(px(theme.tokens.typography.heading))
-                    .text_color(to_gpui_hsla(c.text.t1))
-                    .child("Settings"),
-            )
-            .child(appearance_card)
-            .child(provider_card)
-            .child(guardrails_card)
+        render_settings_page(self, &focus, &theme, cx)
     }
-}
-
-fn section_card(title: &str, theme: &OrbynThemeContext) -> gpui::Div {
-    let c = theme.tokens.colors;
-    div()
-        .p(px(14.0))
-        .rounded(px(theme.tokens.radii.lg))
-        .bg(to_gpui_hsla(c.surfaces.main))
-        .border_1()
-        .border_color(to_gpui_hsla(c.borders.line))
-        .flex()
-        .flex_col()
-        .gap(px(8.0))
-        .child(
-            div()
-                .text_size(px(theme.tokens.typography.body))
-                .text_color(to_gpui_hsla(c.text.t1))
-                .child(title.to_owned()),
-        )
-}
-
-fn setting_row(
-    label: &str,
-    theme: &OrbynThemeContext,
-    control: impl IntoElement,
-) -> impl IntoElement {
-    let c = theme.tokens.colors;
-    div()
-        .pt(px(6.0))
-        .border_t_1()
-        .border_color(to_gpui_hsla(c.borders.line))
-        .flex()
-        .items_center()
-        .justify_between()
-        .child(
-            div()
-                .text_size(px(theme.tokens.typography.meta))
-                .text_color(to_gpui_hsla(c.text.t2))
-                .child(label.to_owned()),
-        )
-        .child(control)
 }

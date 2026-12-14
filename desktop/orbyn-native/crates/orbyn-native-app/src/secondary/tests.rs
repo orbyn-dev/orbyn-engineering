@@ -301,3 +301,221 @@ fn secondary_tab_metadata_covers_all_five_views() {
         assert!(!tab.id().is_empty());
     }
 }
+
+#[test]
+fn onboarding_step2_provider_selection_step3_workspace_input_and_skip() {
+    let mut view = SettingsView::sample()
+        .with_on_theme_change(|_, _, _| {})
+        .with_on_reduce_motion_change(|_, _, _| {})
+        .with_on_onboarding_complete(|_, _, _| {})
+        .with_on_provider_change(|_, _, _| {});
+    view.set_show_onboarding(true);
+    assert!(view.show_onboarding());
+
+    // Step 1 -> Step 2
+    assert!(view.onboarding_mut().advance());
+    assert_eq!(view.onboarding().step(), OnboardingStep::ConnectProvider);
+    assert!(!view.onboarding().can_advance());
+
+    // Empty provider selection is ignored.
+    assert_eq!(view.select_onboarding_provider("   "), None);
+    assert!(!view.onboarding().can_advance());
+
+    // Selecting a NeedsSignIn provider ("gemini" -> "gemini-cli") connects it immediately.
+    assert_eq!(
+        view.select_onboarding_provider("gemini").as_deref(),
+        Some("gemini-cli")
+    );
+    assert_eq!(view.onboarding().connected_provider(), Some("gemini-cli"));
+    assert_eq!(view.default_provider_id(), Some("gemini-cli"));
+    assert!(view.onboarding().can_advance());
+    let gemini_status = view
+        .providers()
+        .iter()
+        .find(|p| p.id == "gemini-cli")
+        .map(|p| p.status);
+    assert_eq!(gemini_status, Some(ProviderConnectionStatus::Connected));
+
+    // Selecting catalog-only Ollama upserts and connects it.
+    assert_eq!(
+        view.select_onboarding_provider("ollama").as_deref(),
+        Some("ollama")
+    );
+    assert_eq!(view.onboarding().connected_provider(), Some("ollama"));
+    assert!(
+        view.providers()
+            .iter()
+            .any(|p| p.id == "ollama" && p.status == ProviderConnectionStatus::Connected)
+    );
+
+    // Step 2 -> Step 3
+    assert!(view.onboarding_mut().advance());
+    assert_eq!(view.onboarding().step(), OnboardingStep::PickProject);
+    assert!(!view.onboarding().can_advance());
+
+    // Keyboard input simulation for custom workspace path.
+    for ch in ["/tmp/my", "x", "-repo"] {
+        assert!(view.handle_workspace_input_key(ch, Some(ch), false, true));
+    }
+    assert!(view.handle_workspace_input_key("backspace", None, false, true));
+    assert_eq!(view.workspace_input(), "/tmp/myx-rep");
+    assert!(view.handle_workspace_input_key("o", Some("o"), false, true));
+    assert!(view.handle_workspace_input_key("enter", None, false, true));
+    assert_eq!(view.workspace_input(), "");
+    assert_eq!(view.onboarding().project_path(), Some("/tmp/myx-repo"));
+    assert!(view.onboarding().can_advance());
+
+    // Complete Step 3 closes onboarding and activates workspace.
+    assert!(view.complete_onboarding());
+    assert!(view.onboarding().is_completed());
+    assert!(!view.onboarding().is_skipped());
+    assert!(!view.show_onboarding());
+    assert_eq!(
+        view.active_workspace().map(|w| w.path.as_str()),
+        Some("/tmp/myx-repo")
+    );
+
+    // Skip flow on a fresh view marks skipped + completed and hides onboarding.
+    let mut skipped_view = SettingsView::sample();
+    skipped_view.set_show_onboarding(true);
+    skipped_view.skip_onboarding();
+    assert!(skipped_view.onboarding().is_skipped());
+    assert!(skipped_view.onboarding().is_completed());
+    assert!(!skipped_view.show_onboarding());
+}
+
+#[test]
+fn settings_sections_providers_workspaces_and_shortcuts_controls() {
+    use orbyn_native_ui::ProviderKind;
+
+    let mut view = SettingsView::sample();
+    assert_eq!(view.active_section(), SettingsSection::Appearance);
+    for section in SettingsSection::ALL {
+        assert!(!section.label().is_empty());
+        assert!(!section.id().is_empty());
+        view.set_active_section(section);
+        assert_eq!(view.active_section(), section);
+    }
+
+    // Provider logo mapping & status cycling + default provider switching.
+    assert_eq!(provider_kind_from_id("claude"), ProviderKind::Claude);
+    assert_eq!(provider_kind_from_id("gemini-cli"), ProviderKind::Gemini);
+    assert_eq!(provider_kind_from_id("ollama"), ProviderKind::Ollama);
+
+    assert_eq!(
+        view.cycle_provider_status("deepseek"),
+        Some(ProviderConnectionStatus::NeedsSignIn)
+    );
+    assert_eq!(
+        view.cycle_provider_status("deepseek"),
+        Some(ProviderConnectionStatus::Connected)
+    );
+    assert_eq!(
+        view.cycle_provider_status("deepseek"),
+        Some(ProviderConnectionStatus::NeedsSignIn)
+    );
+    assert_eq!(view.cycle_provider_status("missing"), None);
+
+    assert!(view.set_default_provider("codex"));
+    assert_eq!(view.default_provider_id(), Some("codex"));
+    assert!(!view.set_default_provider("missing"));
+
+    // Worktrees & Guardrails + Saved workspaces add/activate/remove.
+    assert!(view.guardrails().isolated_worktrees);
+    assert!(!view.toggle_isolated_worktrees());
+    assert!(!view.guardrails().isolated_worktrees);
+    for days in AUTO_CLEANUP_OPTIONS {
+        view.set_auto_cleanup_days(days);
+        assert_eq!(view.guardrails().auto_cleanup_days, days);
+    }
+    view.set_approval_mode(ApprovalMode::Auto);
+    assert_eq!(view.guardrails().approval_mode, ApprovalMode::Auto);
+
+    let initial_ws_count = view.saved_workspaces().len();
+    assert!(!view.add_workspace("   "));
+    assert!(view.add_workspace("~/Workspaces/custom-app"));
+    assert_eq!(view.saved_workspaces().len(), initial_ws_count + 1);
+    assert_eq!(
+        view.active_workspace().map(|w| w.name.as_str()),
+        Some("custom-app")
+    );
+    let added_id = view
+        .active_workspace()
+        .map(|w| w.id.clone())
+        .unwrap_or_default();
+    assert!(!added_id.is_empty());
+    assert!(view.activate_workspace("ws-demo"));
+    assert_eq!(
+        view.active_workspace().map(|w| w.id.as_str()),
+        Some("ws-demo")
+    );
+    assert!(view.remove_workspace(&added_id));
+    assert!(!view.remove_workspace("missing-ws"));
+
+    // Shortcuts platform switching & click-to-test state.
+    view.set_shortcut_platform(ShortcutPlatform::MacOs);
+    assert_eq!(view.shortcut_platform().format_shortcut("K"), "⌘K");
+    view.set_shortcut_platform(ShortcutPlatform::Windows);
+    assert_eq!(view.shortcut_platform().format_shortcut("K"), "Ctrl+K");
+    view.set_shortcut_platform(ShortcutPlatform::Linux);
+    assert_eq!(view.shortcut_platform().format_shortcut("K"), "Ctrl+K");
+
+    assert_eq!(view.tested_shortcut(), None);
+    assert!(view.test_shortcut("command-palette"));
+    assert_eq!(view.tested_shortcut(), Some("command-palette"));
+    assert!(!view.test_shortcut("unknown-shortcut"));
+}
+
+#[test]
+fn workspace_ids_remain_monotonic_across_add_remove_cycles() {
+    use std::collections::HashSet;
+
+    let mut view = SettingsView::sample();
+
+    // Add first custom workspace ("ws-custom-1"), then second ("ws-custom-2").
+    assert!(view.add_workspace("~/Workspaces/alpha"));
+    let first_id = view
+        .active_workspace()
+        .map(|w| w.id.clone())
+        .unwrap_or_default();
+    assert!(view.add_workspace("~/Workspaces/beta"));
+    let second_id = view
+        .active_workspace()
+        .map(|w| w.id.clone())
+        .unwrap_or_default();
+    assert_ne!(first_id, second_id);
+
+    // Remove the first added workspace, then add a third ("ws-custom-3").
+    assert!(view.remove_workspace(&first_id));
+    assert!(view.add_workspace("~/Workspaces/gamma"));
+    let third_id = view
+        .active_workspace()
+        .map(|w| w.id.clone())
+        .unwrap_or_default();
+
+    assert_ne!(third_id, first_id);
+    assert_ne!(third_id, second_id);
+
+    let all_ids: HashSet<&str> = view
+        .saved_workspaces()
+        .iter()
+        .map(|w| w.id.as_str())
+        .collect();
+    assert_eq!(all_ids.len(), view.saved_workspaces().len());
+
+    // Activating and removing by ID targets only the intended workspace.
+    assert!(view.activate_workspace(&second_id));
+    assert_eq!(
+        view.active_workspace().map(|w| w.id.as_str()),
+        Some(second_id.as_str())
+    );
+    assert!(view.remove_workspace(&third_id));
+    assert!(view.saved_workspaces().iter().any(|w| w.id == second_id));
+    assert!(!view.saved_workspaces().iter().any(|w| w.id == third_id));
+
+    // Spacebar key fallback appends a space when key_char is None.
+    assert!(view.handle_workspace_input_key("a", Some("a"), false, false));
+    assert!(view.handle_workspace_input_key("space", None, false, false));
+    assert!(view.handle_workspace_input_key("b", Some("b"), false, false));
+    assert_eq!(view.workspace_input(), "a b");
+}

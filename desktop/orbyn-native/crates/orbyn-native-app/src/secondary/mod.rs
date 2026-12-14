@@ -5,6 +5,9 @@ pub mod onboarding;
 pub mod prs_issues;
 pub mod prs_issues_model;
 pub mod settings;
+pub mod settings_model;
+pub mod settings_sections;
+pub mod settings_workspaces;
 pub mod skills_memory;
 pub mod tray_popover;
 pub mod usage;
@@ -20,8 +23,10 @@ pub use prs_issues::{
     CiStatus, ItemKind, ItemStatus, OpenThreadCallback, PrIssueItem, PrsIssuesFilter, PrsIssuesView,
 };
 pub use settings::{
-    ApprovalMode, OnboardingState, OnboardingStep, ProviderAccount, ProviderConnectionStatus,
-    SettingsView, WorktreeGuardrails,
+    AUTO_CLEANUP_OPTIONS, ApprovalMode, OnboardingCompleteCallback, OnboardingState,
+    OnboardingStep, ProviderAccount, ProviderChangeCallback, ProviderConnectionStatus,
+    ReduceMotionCallback, SavedWorkspace, SettingsSection, SettingsView, ShortcutBinding,
+    ThemeChangeCallback, WorktreeGuardrails, default_shortcut_bindings, provider_kind_from_id,
 };
 pub use skills_memory::{
     MemoryEntry, ScopeTag, SkillEntry, SkillsMemorySelection, SkillsMemoryView,

@@ -260,6 +260,10 @@ pub struct LocalPtyAdapter {
 }
 
 impl LocalPtyAdapter {
+    pub fn spawn_default_shell() -> Result<Self, PtyError> {
+        Self::spawn(None, None, 100, 24)
+    }
+
     pub fn spawn(
         shell: Option<&str>,
         cwd: Option<&Path>,
@@ -378,6 +382,7 @@ pub struct DaemonPtyStreamAdapter {
     tx_queue: Mutex<VecDeque<u8>>,
     rx_queue: Mutex<VecDeque<u8>>,
     last_size: Mutex<(u16, u16)>,
+    echo_mode: bool,
 }
 
 impl Default for DaemonPtyStreamAdapter {
@@ -393,6 +398,14 @@ impl DaemonPtyStreamAdapter {
             tx_queue: Mutex::new(VecDeque::new()),
             rx_queue: Mutex::new(VecDeque::new()),
             last_size: Mutex::new((80, 24)),
+            echo_mode: false,
+        }
+    }
+
+    pub fn new_connected_echo() -> Self {
+        Self {
+            echo_mode: true,
+            ..Self::new()
         }
     }
 
@@ -416,11 +429,19 @@ impl PtyAdapter for DaemonPtyStreamAdapter {
 
     fn write_input(&self, bytes: &[u8]) -> Result<(), PtyError> {
         ensure_connected(self.status())?;
-        let mut tx = self
-            .tx_queue
-            .lock()
-            .map_err(|_| PtyError::Io("tx queue lock poisoned".into()))?;
-        push_bounded(&mut tx, bytes);
+        {
+            let mut tx = self
+                .tx_queue
+                .lock()
+                .map_err(|_| PtyError::Io("tx queue lock poisoned".into()))?;
+            push_bounded(&mut tx, bytes);
+        }
+        if self.echo_mode {
+            let echoed = super::terminal_input::echo_input_bytes(bytes);
+            if !echoed.is_empty() {
+                self.push_remote_output(&echoed);
+            }
+        }
         Ok(())
     }
 

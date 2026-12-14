@@ -1,197 +1,47 @@
 //! Multi-provider thread composer with cross-provider model selector across all 10 providers,
-//! effort segmented control, attachment chips, and streaming-aware Send/Stop action.
+//! effort segmented control, attachment chips, interactive draft input, and Send/Stop action.
 
 use std::rc::Rc;
 
 use gpui::{
-    App, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    App, Div, ElementId, FocusHandle, FontWeight, Hsla, InteractiveElement, IntoElement,
+    KeyDownEvent, MouseButton, ParentElement, RenderOnce, SharedString, StatefulInteractiveElement,
+    Styled, Window, div, px,
 };
 use orbyn_native_theme::ThemeMode;
 use orbyn_native_ui::{
-    ButtonSize, ButtonVariant, NativeSelect, OrbynButton, OrbynThemeContext, ProviderKind,
-    ProviderLogo, SegmentOption, SegmentedControl, SelectOption, to_gpui_hsla,
+    ButtonSize, ButtonVariant, OrbynButton, OrbynThemeContext, ProviderKind, ProviderLogo,
+    SegmentOption, SegmentedControl, semantic_tints, to_gpui_hsla,
+};
+
+use crate::thread::composer_popover::{
+    ModelPopoverProps, PopoverFilterState, render_model_popover, resolve_model_label,
+};
+pub use crate::thread::composer_state::{
+    ComposerAttachment, ComposerState, DraftKeyOutcome, EffortLevel, ModelOption,
+    apply_draft_keystroke, default_multi_provider_catalog, parse_composite_model_value,
 };
 
 pub type ToggleModelMenuHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 pub type SelectModelHandler = Rc<dyn Fn(ProviderKind, &SharedString, &mut Window, &mut App)>;
 pub type SelectEffortHandler = Rc<dyn Fn(EffortLevel, &mut Window, &mut App)>;
 pub type RemoveAttachmentHandler = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+pub type DraftChangeHandler = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 pub type ComposerActionHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// Reasoning effort tier selectable in [`MultiProviderComposer`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum EffortLevel {
-    Low,
-    #[default]
-    Medium,
-    High,
-    Max,
+struct DraftLocalState {
+    focus_handle: FocusHandle,
+    local_draft: String,
+    last_external_draft: String,
 }
 
-impl EffortLevel {
-    pub const ALL: [Self; 4] = [Self::Low, Self::Medium, Self::High, Self::Max];
-
-    pub const fn id(self) -> &'static str {
-        match self {
-            Self::Low => "low",
-            Self::Medium => "medium",
-            Self::High => "high",
-            Self::Max => "max",
-        }
-    }
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Low => "Low",
-            Self::Medium => "Medium",
-            Self::High => "High",
-            Self::Max => "Max",
-        }
-    }
-
-    pub fn from_id(id: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|level| level.id() == id)
-    }
-}
-
-/// Single model entry in the cross-provider composer catalog.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ModelOption {
-    pub provider: ProviderKind,
-    pub model_id: SharedString,
-    pub label: SharedString,
-}
-
-impl ModelOption {
-    pub fn composite_value(&self) -> SharedString {
-        format!("{}:{}", self.provider.id(), self.model_id).into()
-    }
-}
-
-/// Decodes a composite `provider:model_id` value produced by [`ModelOption::composite_value`].
-pub fn parse_composite_model_value(value: &str) -> Option<(ProviderKind, SharedString)> {
-    let (pid, mid) = value.split_once(':')?;
-    if mid.is_empty() {
-        return None;
-    }
-    let provider = ProviderKind::ALL.into_iter().find(|k| k.id() == pid)?;
-    Some((provider, mid.to_owned().into()))
-}
-
-/// Default cross-provider model catalog covering all 10 [`ProviderKind::ALL`] providers.
-pub fn default_multi_provider_catalog() -> Vec<ModelOption> {
-    use ProviderKind as P;
-    [
-        (P::Claude, "claude-sonnet-4-5", "Claude Sonnet 4.5"),
-        (P::Codex, "gpt-5-codex", "GPT-5 Codex"),
-        (P::Gemini, "gemini-2.5-pro", "Gemini 2.5 Pro"),
-        (P::DeepSeek, "deepseek-reasoner", "DeepSeek R1"),
-        (P::Cursor, "cursor-agent", "Cursor Agent"),
-        (P::OpenCode, "opencode-default", "OpenCode"),
-        (P::Ollama, "qwen2.5-coder:32b", "Ollama Qwen 2.5"),
-        (P::LmStudio, "local-model", "LM Studio Local"),
-        (P::OpenRouter, "openrouter/auto", "OpenRouter Auto"),
-        (P::Custom, "custom-endpoint", "Custom Endpoint"),
-    ]
-    .into_iter()
-    .map(|(provider, id, label)| ModelOption {
-        provider,
-        model_id: id.into(),
-        label: label.into(),
-    })
-    .collect()
-}
-
-/// Attachment chip staged in [`ComposerState`] before sending.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ComposerAttachment {
-    pub id: SharedString,
-    pub label: SharedString,
-}
-
-/// Pure state model backing [`MultiProviderComposer`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ComposerState {
-    pub provider: ProviderKind,
-    pub model_id: SharedString,
-    pub effort: EffortLevel,
-    pub draft: SharedString,
-    pub attachments: Vec<ComposerAttachment>,
-    pub streaming: bool,
-    pub model_menu_open: bool,
-    pub catalog: Vec<ModelOption>,
-}
-
-impl Default for ComposerState {
-    fn default() -> Self {
+impl DraftLocalState {
+    fn new(focus_handle: FocusHandle, initial_draft: &str) -> Self {
         Self {
-            provider: ProviderKind::Claude,
-            model_id: "claude-sonnet-4-5".into(),
-            effort: EffortLevel::Medium,
-            draft: SharedString::default(),
-            attachments: Vec::new(),
-            streaming: false,
-            model_menu_open: false,
-            catalog: default_multi_provider_catalog(),
+            focus_handle,
+            local_draft: initial_draft.to_owned(),
+            last_external_draft: initial_draft.to_owned(),
         }
-    }
-}
-
-impl ComposerState {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Atomically updates `provider` + `model_id` and closes the model dropdown.
-    pub fn select_model(&mut self, provider: ProviderKind, model_id: impl Into<SharedString>) {
-        self.provider = provider;
-        self.model_id = model_id.into();
-        self.model_menu_open = false;
-    }
-
-    /// Switches to `provider` and selects its default model from `self.catalog`.
-    pub fn select_provider(&mut self, provider: ProviderKind) {
-        let model = self
-            .catalog
-            .iter()
-            .find(|o| o.provider == provider)
-            .map(|o| o.model_id.clone())
-            .unwrap_or_else(|| provider.id().into());
-        self.select_model(provider, model);
-    }
-
-    pub fn set_effort(&mut self, effort: EffortLevel) {
-        self.effort = effort;
-    }
-
-    pub fn add_attachment(&mut self, att: ComposerAttachment) {
-        if !self.attachments.iter().any(|cur| cur.id == att.id) {
-            self.attachments.push(att);
-        }
-    }
-
-    pub fn remove_attachment(&mut self, id: &str) -> bool {
-        let before = self.attachments.len();
-        self.attachments.retain(|att| att.id.as_ref() != id);
-        self.attachments.len() < before
-    }
-
-    pub fn can_send(&self) -> bool {
-        !self.streaming && (!self.draft.trim().is_empty() || !self.attachments.is_empty())
-    }
-
-    pub fn selected_composite_value(&self) -> SharedString {
-        format!("{}:{}", self.provider.id(), self.model_id).into()
-    }
-
-    pub fn select_options(&self) -> Vec<SelectOption> {
-        self.catalog
-            .iter()
-            .map(|o| {
-                SelectOption::new(o.composite_value(), o.label.clone()).subtitle(o.provider.label())
-            })
-            .collect()
     }
 }
 
@@ -205,6 +55,8 @@ pub struct MultiProviderComposer {
     on_select_model: Option<SelectModelHandler>,
     on_select_effort: Option<SelectEffortHandler>,
     on_remove_attachment: Option<RemoveAttachmentHandler>,
+    on_draft_change: Option<DraftChangeHandler>,
+    on_add_attachment: Option<ComposerActionHandler>,
     on_send: Option<ComposerActionHandler>,
     on_stop: Option<ComposerActionHandler>,
 }
@@ -219,6 +71,8 @@ impl MultiProviderComposer {
             on_select_model: None,
             on_select_effort: None,
             on_remove_attachment: None,
+            on_draft_change: None,
+            on_add_attachment: None,
             on_send: None,
             on_stop: None,
         }
@@ -241,6 +95,14 @@ impl MultiProviderComposer {
     }
     pub fn on_remove_attachment(mut self, handler: RemoveAttachmentHandler) -> Self {
         self.on_remove_attachment = Some(handler);
+        self
+    }
+    pub fn on_draft_change(mut self, handler: DraftChangeHandler) -> Self {
+        self.on_draft_change = Some(handler);
+        self
+    }
+    pub fn on_add_attachment(mut self, handler: ComposerActionHandler) -> Self {
+        self.on_add_attachment = Some(handler);
         self
     }
     pub fn on_send(mut self, handler: ComposerActionHandler) -> Self {
@@ -306,23 +168,61 @@ fn render_chips(
 }
 
 impl RenderOnce for MultiProviderComposer {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx
             .try_global::<OrbynThemeContext>()
             .cloned()
             .unwrap_or_else(|| OrbynThemeContext::new(ThemeMode::Dark));
-        let c = theme.tokens.colors;
-        let t = theme.tokens.typography;
-        let r = theme.tokens.radii;
+        let (c, t, r) = (
+            theme.tokens.colors,
+            theme.tokens.typography,
+            theme.tokens.radii,
+        );
+        let tints = semantic_tints(theme.mode);
+        let hover_bg = to_gpui_hsla(c.hover);
         let s = self.state;
 
+        let draft_entity = window.use_keyed_state((self.id.clone(), "draft"), cx, |_, cx| {
+            DraftLocalState::new(cx.focus_handle(), s.draft.as_ref())
+        });
+        let popover_filter = window.use_keyed_state((self.id.clone(), "popover"), cx, |_, _| {
+            PopoverFilterState::new()
+        });
+
+        let external_draft = s.draft.as_ref();
+        draft_entity.update(cx, |local, _| {
+            if external_draft != local.last_external_draft {
+                local.local_draft = external_draft.to_owned();
+                local.last_external_draft = external_draft.to_owned();
+            }
+        });
+
+        let (focus_handle, effective_draft) = {
+            let local = draft_entity.read(cx);
+            (local.focus_handle.clone(), local.local_draft.clone())
+        };
+        let is_focused = focus_handle.is_focused(window);
+        let effective_can_send =
+            !s.streaming && (!effective_draft.trim().is_empty() || !s.attachments.is_empty());
+
+        let on_toggle_for_root = self.on_toggle_model_menu.clone();
+        let menu_open_for_root = s.model_menu_open;
         let mut root = bordered(to_gpui_hsla(c.surface), to_gpui_hsla(c.border_strong), r.lg)
             .id(self.id)
             .w_full()
             .p(px(12.0))
             .flex()
             .flex_col()
-            .gap(px(10.0));
+            .gap(px(10.0))
+            .on_key_down(move |ev: &KeyDownEvent, window, cx| {
+                if menu_open_for_root && ev.keystroke.key.as_str() == "escape" {
+                    cx.stop_propagation();
+                    if let Some(h) = on_toggle_for_root.as_ref() {
+                        h(false, window, cx);
+                    }
+                }
+            });
+
         if !s.attachments.is_empty() {
             root = root.child(render_chips(
                 &s.attachments,
@@ -331,34 +231,138 @@ impl RenderOnce for MultiProviderComposer {
             ));
         }
 
-        let empty = s.draft.is_empty();
-        let draft = bordered(to_gpui_hsla(c.canvas), to_gpui_hsla(c.border), r.md)
+        let empty = effective_draft.is_empty();
+        let focus_on_click = focus_handle.clone();
+        let draft_for_key = draft_entity.clone();
+        let on_draft_change_for_key = self.on_draft_change.clone();
+        let on_send_for_key = self.on_send.clone();
+        let on_toggle_for_key = self.on_toggle_model_menu.clone();
+        let has_attachments = !s.attachments.is_empty();
+        let streaming = s.streaming;
+        let menu_open_for_key = s.model_menu_open;
+
+        let draft_border = if is_focused {
+            tints.accent
+        } else {
+            to_gpui_hsla(c.border)
+        };
+        let draft = bordered(to_gpui_hsla(c.canvas), draft_border, r.md)
             .id("composer-draft-box")
+            .track_focus(&focus_handle)
+            .tab_index(0)
+            .cursor_text()
             .w_full()
             .min_h(px(44.0))
             .px(px(10.0))
             .py(px(8.0))
             .text_size(px(t.body))
             .text_color(to_gpui_hsla(if empty { c.ink_muted } else { c.ink }))
+            .on_mouse_down(MouseButton::Left, move |_ev, window, cx| {
+                window.focus(&focus_on_click, cx);
+                cx.stop_propagation();
+            })
+            .on_key_down(move |ev: &KeyDownEvent, window, cx| {
+                let mut next = draft_for_key.read(cx).local_draft.clone();
+                match apply_draft_keystroke(&mut next, &ev.keystroke, menu_open_for_key) {
+                    DraftKeyOutcome::Ignored => {}
+                    DraftKeyOutcome::CloseMenu => {
+                        cx.stop_propagation();
+                        if let Some(h) = on_toggle_for_key.as_ref() {
+                            h(false, window, cx);
+                        }
+                    }
+                    DraftKeyOutcome::Edited => {
+                        cx.stop_propagation();
+                        draft_for_key.update(cx, |local, cx| {
+                            local.local_draft = next.clone();
+                            cx.notify();
+                        });
+                        if let Some(h) = on_draft_change_for_key.as_ref() {
+                            h(&next, window, cx);
+                        }
+                    }
+                    DraftKeyOutcome::SendRequested => {
+                        cx.stop_propagation();
+                        let can_send_now =
+                            !streaming && (!next.trim().is_empty() || has_attachments);
+                        if can_send_now {
+                            if let Some(h) = on_send_for_key.as_ref() {
+                                h(window, cx);
+                            }
+                            if on_draft_change_for_key.is_none() {
+                                draft_for_key.update(cx, |local, cx| {
+                                    local.local_draft.clear();
+                                    cx.notify();
+                                });
+                            }
+                        }
+                    }
+                }
+            })
             .child(if empty {
                 self.placeholder
             } else {
-                s.draft.clone()
+                SharedString::from(effective_draft)
             });
 
-        let mut model_select = NativeSelect::new("composer-model-select", s.select_options())
-            .selected(s.selected_composite_value())
-            .open(s.model_menu_open)
-            .width(220.0);
-        if let Some(h) = self.on_toggle_model_menu {
-            model_select = model_select.on_toggle(move |open, _, w, cx| h(open, w, cx));
-        }
-        if let Some(h) = self.on_select_model {
-            model_select = model_select.on_select(move |raw, w, cx| {
-                if let Some((provider, model_id)) = parse_composite_model_value(raw.as_ref()) {
-                    h(provider, &model_id, w, cx);
-                }
+        let selected_label = resolve_model_label(&s.catalog, s.provider, s.model_id.as_ref());
+        let trigger_chevron = if s.model_menu_open { "▴" } else { "▾" };
+        let trigger_border = if s.model_menu_open {
+            tints.accent
+        } else {
+            to_gpui_hsla(c.border_strong)
+        };
+        let mut model_trigger = div()
+            .id("composer-model-trigger")
+            .h(px(30.0))
+            .px(px(10.0))
+            .rounded(px(r.md))
+            .bg(to_gpui_hsla(c.elevated))
+            .border_1()
+            .border_color(trigger_border)
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .cursor_pointer()
+            .hover(move |st| st.bg(hover_bg))
+            .child(ProviderLogo::new(s.provider).size(15.0))
+            .child(
+                div()
+                    .max_w(px(170.0))
+                    .truncate()
+                    .text_size(px(t.meta))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(to_gpui_hsla(c.ink))
+                    .child(selected_label),
+            )
+            .child(
+                div()
+                    .text_size(px(t.caption))
+                    .text_color(to_gpui_hsla(c.ink_muted))
+                    .child(trigger_chevron),
+            );
+        if let Some(h) = self.on_toggle_model_menu.as_ref().map(Rc::clone) {
+            let next_open = !s.model_menu_open;
+            model_trigger = model_trigger.on_click(move |_ev, window, cx| {
+                cx.stop_propagation();
+                h(next_open, window, cx);
             });
+        }
+
+        let mut model_picker = div().relative().child(model_trigger);
+        if s.model_menu_open {
+            model_picker = model_picker.child(render_model_popover(
+                ModelPopoverProps {
+                    catalog: &s.catalog,
+                    selected_provider: s.provider,
+                    selected_model_id: &s.model_id,
+                    filter_state: popover_filter,
+                    on_select_model: self.on_select_model,
+                    on_toggle_model_menu: self.on_toggle_model_menu,
+                },
+                &theme,
+                cx,
+            ));
         }
 
         let opts: Vec<SegmentOption> = EffortLevel::ALL
@@ -375,98 +379,63 @@ impl RenderOnce for MultiProviderComposer {
             });
         }
 
-        let (mut btn, action) = if s.streaming {
-            (
-                OrbynButton::new("composer-stop-btn", "Stop").variant(ButtonVariant::Danger),
-                self.on_stop,
-            )
-        } else {
-            (
-                OrbynButton::new("composer-send-btn", "Send")
-                    .variant(ButtonVariant::Primary)
-                    .disabled(!s.can_send()),
-                self.on_send,
-            )
-        };
-        btn = btn.size(ButtonSize::Sm);
-        if let Some(h) = action {
-            btn = btn.on_click(move |_, w, cx| h(w, cx));
+        let mut attach_btn = div()
+            .id("composer-attach-btn")
+            .h(px(26.0))
+            .px(px(10.0))
+            .rounded(px(r.pill))
+            .bg(to_gpui_hsla(c.elevated))
+            .border_1()
+            .border_color(to_gpui_hsla(c.border))
+            .flex()
+            .items_center()
+            .text_size(px(t.caption))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(to_gpui_hsla(c.ink_muted))
+            .cursor_pointer()
+            .hover(move |st| st.bg(hover_bg))
+            .child("+ Attach");
+        if let Some(h) = self.on_add_attachment {
+            attach_btn = attach_btn.on_click(move |_ev, window, cx| h(window, cx));
         }
 
-        let left = wrap_row(8.0)
-            .child(ProviderLogo::new(s.provider).size(16.0))
-            .child(model_select)
-            .child(effort);
+        let draft_for_send_btn = draft_entity;
+        let on_draft_change_for_btn = self.on_draft_change;
+        let btn = if s.streaming {
+            let mut b = OrbynButton::new("composer-stop-btn", "Stop")
+                .variant(ButtonVariant::Danger)
+                .size(ButtonSize::Sm);
+            if let Some(h) = self.on_stop {
+                b = b.on_click(move |_, w, cx| h(w, cx));
+            }
+            b
+        } else {
+            let mut b = OrbynButton::new("composer-send-btn", "Send")
+                .variant(ButtonVariant::Primary)
+                .size(ButtonSize::Sm)
+                .disabled(!effective_can_send);
+            if let Some(h) = self.on_send {
+                b = b.on_click(move |_, w, cx| {
+                    h(w, cx);
+                    if on_draft_change_for_btn.is_none() {
+                        draft_for_send_btn.update(cx, |local, cx| {
+                            local.local_draft.clear();
+                            cx.notify();
+                        });
+                    }
+                });
+            }
+            b
+        };
+
+        let left = wrap_row(8.0).child(model_picker).child(effort);
+        let right = wrap_row(8.0).child(attach_btn).child(btn);
         root.child(draft).child(
             wrap_row(8.0)
                 .w_full()
                 .justify_between()
                 .child(left)
-                .child(btn),
+                .child(right),
         )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::collections::HashSet;
-
-    #[test]
-    fn default_catalog_covers_all_10_providers_and_roundtrips_composite_keys() {
-        let catalog = default_multi_provider_catalog();
-        let covered: HashSet<ProviderKind> = catalog.iter().map(|m| m.provider).collect();
-        assert_eq!(covered.len(), ProviderKind::ALL.len());
-        for kind in ProviderKind::ALL {
-            assert!(covered.contains(&kind), "missing provider {kind:?}");
-        }
-        for opt in &catalog {
-            let parsed = parse_composite_model_value(opt.composite_value().as_ref());
-            assert_eq!(parsed, Some((opt.provider, opt.model_id.clone())));
-        }
-    }
-
-    #[test]
-    fn select_model_and_select_provider_update_atomically() {
-        let mut s = ComposerState::new();
-        s.model_menu_open = true;
-        s.select_model(ProviderKind::Ollama, "qwen2.5-coder:32b");
-        assert_eq!(s.provider, ProviderKind::Ollama);
-        assert_eq!(s.model_id.as_ref(), "qwen2.5-coder:32b");
-        assert!(!s.model_menu_open);
-        for kind in ProviderKind::ALL {
-            s.model_menu_open = true;
-            s.select_provider(kind);
-            assert_eq!(s.provider, kind);
-            assert!(!s.model_id.is_empty() && !s.model_menu_open);
-        }
-        s.set_effort(EffortLevel::Max);
-        assert_eq!(EffortLevel::from_id(s.effort.id()), Some(EffortLevel::Max));
-    }
-
-    #[test]
-    fn attachments_and_can_send_gate_empty_non_empty_and_streaming() {
-        let mut s = ComposerState::new();
-        assert!(!s.can_send());
-        s.draft = "   ".into();
-        assert!(!s.can_send());
-        s.draft = "Ship Phase 2B".into();
-        assert!(s.can_send());
-        s.streaming = true;
-        assert!(!s.can_send());
-        s.streaming = false;
-        s.draft = SharedString::default();
-        let att = ComposerAttachment {
-            id: "a1".into(),
-            label: "canvas.rs".into(),
-        };
-        s.add_attachment(att.clone());
-        s.add_attachment(att);
-        assert_eq!(s.attachments.len(), 1);
-        assert!(s.can_send());
-        s.streaming = true;
-        assert!(!s.can_send());
-        s.streaming = false;
-        assert!(s.remove_attachment("a1") && !s.remove_attachment("a1") && !s.can_send());
     }
 }

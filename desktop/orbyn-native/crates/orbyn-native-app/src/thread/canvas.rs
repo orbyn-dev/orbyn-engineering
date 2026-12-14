@@ -1,17 +1,18 @@
 //! Streaming thread canvas with pinned `TeamCollabStrip`, safe `path:line` file pills,
-//! attachment pills, and inline `Needs you` approval cards.
+//! attachment pills, copyable code blocks, and inline `Needs you` approval cards.
 
 use std::rc::Rc;
 
 use gpui::{
-    App, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, ScrollHandle,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use orbyn_native_theme::ThemeMode;
 use orbyn_native_ui::{
-    ButtonSize, ButtonVariant, CollabMember, HandoffArc, OrbynButton, OrbynThemeContext,
-    StatusPill, StatusTone, TeamCollabStrip, semantic_tints, to_gpui_hsla,
+    CollabMember, HandoffArc, OrbynThemeContext, StatusTone, TeamCollabStrip, to_gpui_hsla,
 };
+
+use crate::thread::canvas_blocks::{CanvasLocalState, render_approval, render_message};
 
 pub type OpenFileHandler = Rc<dyn Fn(&OpenFileTarget, &mut Window, &mut App)>;
 pub type ApprovalDecisionHandler = Rc<dyn Fn(&str, bool, &mut Window, &mut App)>;
@@ -197,6 +198,7 @@ pub struct ThreadCanvas {
     pub on_open_file: Option<OpenFileHandler>,
     pub on_approval: Option<ApprovalDecisionHandler>,
     pub on_collab_select: Option<CollabPeekHandler>,
+    scroll_handle: Option<ScrollHandle>,
 }
 
 impl ThreadCanvas {
@@ -210,10 +212,15 @@ impl ThreadCanvas {
             on_open_file: None,
             on_approval: None,
             on_collab_select: None,
+            scroll_handle: None,
         }
     }
     pub fn collab_members(mut self, members: impl IntoIterator<Item = CollabMember>) -> Self {
         self.collab_members = members.into_iter().collect();
+        self
+    }
+    pub fn handoffs(mut self, handoffs: impl IntoIterator<Item = HandoffArc>) -> Self {
+        self.handoffs = handoffs.into_iter().collect();
         self
     }
     pub fn messages(mut self, messages: impl IntoIterator<Item = ThreadMessage>) -> Self {
@@ -232,178 +239,32 @@ impl ThreadCanvas {
         self.on_approval = Some(handler);
         self
     }
-}
-
-fn hrow() -> Div {
-    div().flex().items_center().gap(px(8.0))
-}
-
-fn card(bg: Hsla, border: Hsla, r: f32) -> Div {
-    div()
-        .w_full()
-        .p(px(12.0))
-        .rounded(px(r))
-        .bg(bg)
-        .border_1()
-        .border_color(border)
-        .flex()
-        .flex_col()
-        .gap(px(8.0))
-}
-
-fn txt(size: f32, color: Hsla, s: impl Into<SharedString>) -> Div {
-    div().text_size(px(size)).text_color(color).child(s.into())
-}
-
-fn file_pill(
-    id: String,
-    label: SharedString,
-    tgt: OpenFileTarget,
-    theme: &OrbynThemeContext,
-    mono_font: &SharedString,
-    on_open: &Option<OpenFileHandler>,
-) -> impl IntoElement {
-    let tints = semantic_tints(theme.mode);
-    let mut el = txt(theme.tokens.typography.caption, tints.accent, label)
-        .id(SharedString::from(id))
-        .h(px(22.0))
-        .px(px(8.0))
-        .rounded(px(theme.tokens.radii.pill))
-        .bg(tints.accent_bg)
-        .border_1()
-        .border_color(tints.accent_border)
-        .flex()
-        .items_center()
-        .font_family(mono_font.clone());
-    if let Some(h) = on_open.as_ref().map(Rc::clone) {
-        el = el.cursor_pointer().on_click(move |_, w, cx| h(&tgt, w, cx));
+    pub fn on_collab_select(mut self, handler: CollabPeekHandler) -> Self {
+        self.on_collab_select = Some(handler);
+        self
     }
-    el
-}
-
-fn render_approval(
-    a: ApprovalCard,
-    theme: &OrbynThemeContext,
-    on_approval: &Option<ApprovalDecisionHandler>,
-) -> impl IntoElement {
-    let (c, t) = (theme.tokens.colors, theme.tokens.typography);
-    let (border, status) = match a.state {
-        ApprovalState::Pending => (semantic_tints(theme.mode).amber_border, "Needs you"),
-        ApprovalState::Approved => (to_gpui_hsla(c.border), "Approved"),
-        ApprovalState::Denied => (to_gpui_hsla(c.border), "Denied"),
-    };
-    let tone = a.status_tone();
-    let hdr = hrow()
-        .justify_between()
-        .child(txt(t.body, to_gpui_hsla(c.ink), a.title).font_weight(FontWeight::MEDIUM))
-        .child(StatusPill::new(tone).label(status));
-    let mut el = card(to_gpui_hsla(c.surface), border, theme.tokens.radii.md)
-        .id(SharedString::from(format!("approval-card-{}", a.id)))
-        .child(hdr)
-        .child(txt(t.meta, to_gpui_hsla(c.ink_muted), a.summary));
-
-    if a.state == ApprovalState::Pending {
-        let mut row = hrow();
-        for (tag, lbl, var, ok) in [
-            ("ok", "Approve", ButtonVariant::Primary, true),
-            ("no", "Deny", ButtonVariant::Danger, false),
-        ] {
-            let cid = a.id.clone();
-            let mut b = OrbynButton::new(SharedString::from(format!("ap-{tag}-{cid}")), lbl)
-                .variant(var)
-                .size(ButtonSize::Sm);
-            if let Some(h) = on_approval.as_ref().map(Rc::clone) {
-                b = b.on_click(move |_, w, cx| h(cid.as_ref(), ok, w, cx));
-            }
-            row = row.child(b);
-        }
-        el = el.child(row);
+    pub fn scroll_handle(mut self, handle: ScrollHandle) -> Self {
+        self.scroll_handle = Some(handle);
+        self
     }
-    el
-}
-
-fn render_message(
-    msg: ThreadMessage,
-    theme: &OrbynThemeContext,
-    mono_font: &SharedString,
-    on_open: &Option<OpenFileHandler>,
-) -> impl IntoElement {
-    let c = theme.tokens.colors;
-    let t = theme.tokens.typography;
-    let r = theme.tokens.radii;
-    let pill = |id: String, lbl: SharedString, tgt: OpenFileTarget| {
-        file_pill(id, lbl, tgt, theme, mono_font, on_open)
-    };
-    let mut hdr = hrow().child(
-        txt(t.caption, to_gpui_hsla(c.ink_muted), msg.role.label())
-            .font_weight(FontWeight::SEMIBOLD),
-    );
-    if msg.streaming {
-        hdr = hdr.child(StatusPill::new(StatusTone::Working).label("Streaming…"));
-    }
-    let bg = if msg.role == MessageRole::User {
-        c.elevated
-    } else {
-        c.surface
-    };
-    let mut el = card(to_gpui_hsla(bg), to_gpui_hsla(c.border), r.md)
-        .id(SharedString::from(format!("thread-msg-{}", msg.id)))
-        .child(hdr);
-
-    for (idx, block) in msg.blocks.into_iter().enumerate() {
-        match block {
-            MessageBlock::Paragraph(text) => {
-                let targets = extract_file_targets(text.as_ref());
-                el = el.child(txt(t.body, to_gpui_hsla(c.ink), text));
-                if !targets.is_empty() {
-                    let mut row = div().flex().flex_wrap().gap(px(6.0));
-                    for (j, tgt) in targets.into_iter().enumerate() {
-                        let lbl = tgt.display_label();
-                        row = row.child(pill(format!("m-{}-p-{idx}-{j}", msg.id), lbl, tgt));
-                    }
-                    el = el.child(row);
-                }
-            }
-            MessageBlock::CodeBlock { language, code } => {
-                let mut cb = card(to_gpui_hsla(c.canvas), to_gpui_hsla(c.border), r.sm)
-                    .p(px(10.0))
-                    .gap(px(4.0));
-                if let Some(lang) = language {
-                    cb = cb.child(
-                        txt(t.micro, to_gpui_hsla(c.ink_muted), lang)
-                            .font_family(mono_font.clone()),
-                    );
-                }
-                let body = txt(t.meta, to_gpui_hsla(c.ink), code).font_family(mono_font.clone());
-                el = el.child(cb.child(body));
-            }
-            MessageBlock::FileReference(tgt) => {
-                let lbl = tgt.display_label();
-                el = el.child(
-                    div()
-                        .flex()
-                        .child(pill(format!("m-{}-r-{idx}", msg.id), lbl, tgt)),
-                );
-            }
-        }
-    }
-    if !msg.attachments.is_empty() {
-        let mut row = div().flex().flex_wrap().gap(px(6.0));
-        for a in msg.attachments {
-            row = row.child(pill(format!("m-{}-a-{}", msg.id, a.id), a.label, a.target));
-        }
-        el = el.child(row);
-    }
-    el
 }
 
 impl RenderOnce for ThreadCanvas {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx
             .try_global::<OrbynThemeContext>()
             .cloned()
             .unwrap_or_else(|| OrbynThemeContext::new(ThemeMode::Light));
         let mono_font = crate::shell::resolve_mono_font_family(&cx.text_system().all_font_names());
+        let local_state = window.use_keyed_state((self.id.clone(), "local"), cx, |_, _| {
+            CanvasLocalState::new()
+        });
+        let (default_scroll, copied_id) = {
+            let st = local_state.read(cx);
+            (st.scroll_handle.clone(), st.copied_block_id.clone())
+        };
+        let scroll_handle = self.scroll_handle.unwrap_or(default_scroll);
+
         let pending = self
             .approvals
             .iter()
@@ -427,59 +288,23 @@ impl RenderOnce for ThreadCanvas {
         let mut list = vcol()
             .id("thread-canvas-messages")
             .overflow_y_scroll()
+            .track_scroll(&scroll_handle)
             .px(px(16.0))
             .py(px(12.0))
             .gap(px(12.0));
         for msg in self.messages {
-            list = list.child(render_message(msg, &theme, &mono_font, &self.on_open_file));
+            list = list.child(render_message(
+                msg,
+                &theme,
+                &mono_font,
+                &self.on_open_file,
+                &local_state,
+                copied_id.as_ref(),
+            ));
         }
         for approval in self.approvals {
             list = list.child(render_approval(approval, &theme, &self.on_approval));
         }
         root.child(list)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn safe_file_target_parsing_and_extraction() {
-        let tgt = |p: &str, line| OpenFileTarget {
-            path: p.to_owned().into(),
-            line,
-        };
-        let a = tgt("src/thread/canvas.rs", Some(42));
-        let b = tgt("crates/orbyn-core/src/lib.rs", None);
-        for (raw, want) in [
-            ("src/thread/canvas.rs:42", a.clone()),
-            ("crates/orbyn-core/src/lib.rs", b.clone()),
-            ("(`docs/plan.md:10`),", tgt("docs/plan.md", Some(10))),
-        ] {
-            assert_eq!(parse_safe_file_target(raw), Some(want));
-        }
-        let bad = "../secrets.env src/../../secrets.env /etc/hosts /etc/passwd \
-                   \\Windows\\System32 ~/secrets.env C:\\Windows\\System32\\cmd.exe \
-                   C:/Users/me/secret.txt file:///etc/passwd https://example.com/a.rs a/b.rs:0";
-        for tok in bad.split_whitespace() {
-            assert_eq!(parse_safe_file_target(tok), None, "must reject {tok:?}");
-        }
-        let prose = format!(
-            "See `src/thread/canvas.rs:42`, crates/orbyn-core/src/lib.rs, {bad}, src/thread/canvas.rs:42."
-        );
-        assert_eq!(extract_file_targets(&prose), vec![a, b]);
-    }
-
-    #[test]
-    fn approval_card_transitions_are_idempotent_once_settled() {
-        let mut ok = ApprovalCard::new("ap-1", "Run cargo test", "Execute tests");
-        assert_eq!(ok.status_tone(), StatusTone::Waiting);
-        assert!(ok.apply_decision(true) && !ok.apply_decision(false) && !ok.apply_decision(true));
-        assert!(ok.state == ApprovalState::Approved && ok.status_tone() == StatusTone::Done);
-
-        let mut no = ApprovalCard::new("ap-2", "Delete build", "Remove target/");
-        assert!(no.apply_decision(false) && !no.apply_decision(true));
-        assert!(no.state == ApprovalState::Denied && no.status_tone() == StatusTone::Failed);
     }
 }

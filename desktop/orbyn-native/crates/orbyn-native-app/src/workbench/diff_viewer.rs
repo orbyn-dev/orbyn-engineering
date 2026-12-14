@@ -119,7 +119,10 @@ impl DiffViewerView {
             (c.elevated, c.ink, true),
             tokens,
         )
-        .on_click(cx.listener(|v, _, _, _| v.state.open_active_in_editor(None)));
+        .on_click(cx.listener(|v, _, _, cx| {
+            v.state.open_active_in_editor(None);
+            cx.notify();
+        }));
 
         surface_bar(tokens, 10.0)
             .h(px(40.0))
@@ -262,6 +265,8 @@ impl DiffViewerView {
                     card = card.child(
                         div()
                             .w_full()
+                            .min_h(px(22.0))
+                            .overflow_hidden()
                             .flex()
                             .child(l)
                             .child(div().w(px(1.0)).bg(to_gpui_hsla(c.border)))
@@ -285,11 +290,12 @@ impl DiffViewerView {
         let Some(line) = line else {
             let empty = div()
                 .w_full()
+                .min_h(px(22.0))
                 .py(px(1.5))
                 .px(px(8.0))
                 .bg(to_gpui_hsla(c.hover));
             return if split_is_left.is_some() {
-                empty.flex_1().min_w_0()
+                empty.flex_1().min_w_0().overflow_hidden()
             } else {
                 empty
             };
@@ -300,7 +306,10 @@ impl DiffViewerView {
             .id(SharedString::from(gutter_id))
             .text_color(to_gpui_hsla(c.ink_muted))
             .cursor_pointer()
-            .on_click(cx.listener(move |v, _, _, _| v.state.open_active_in_editor(jump_line)));
+            .on_click(cx.listener(move |v, _, _, cx| {
+                v.state.open_active_in_editor(jump_line);
+                cx.notify();
+            }));
 
         match split_is_left {
             None => {
@@ -315,6 +324,7 @@ impl DiffViewerView {
 
         let row = mono_text(tokens, tokens.typography.caption, fg)
             .w_full()
+            .min_h(px(22.0))
             .px(px(8.0))
             .py(px(1.5))
             .bg(to_gpui_hsla(bg))
@@ -325,7 +335,7 @@ impl DiffViewerView {
             .child(div().w(px(12.0)).text_color(to_gpui_hsla(fg)).child(marker))
             .child(trunc_caption(tokens, fg, line.text.clone()));
         if split_is_left.is_some() {
-            row.flex_1().min_w_0()
+            row.flex_1().min_w_0().overflow_hidden()
         } else {
             row
         }
@@ -429,15 +439,17 @@ fn framed_box(bg: RgbaColor, border: RgbaColor, radius: f32) -> Div {
 fn chip_btn(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
-    style: (RgbaColor, RgbaColor, bool),
+    (bg, fg, bordered): (RgbaColor, RgbaColor, bool),
     tokens: &ThemeTokens,
 ) -> Stateful<Div> {
-    let (bg, fg, bordered) = style;
+    let c = tokens.colors;
     let border = if bordered {
-        tokens.colors.border_strong
+        c.border_strong
     } else {
         tint(fg, 0.0)
     };
+    let hover_bg = if bg == c.active { c.active } else { c.hover };
+    let hover_bd = if bordered { c.border_strong } else { c.border };
     framed_box(bg, border, tokens.radii.xs)
         .id(id.into())
         .px(px(8.0))
@@ -447,6 +459,11 @@ fn chip_btn(
         .flex()
         .items_center()
         .cursor_pointer()
+        .hover(move |s| {
+            s.bg(to_gpui_hsla(hover_bg))
+                .border_color(to_gpui_hsla(hover_bd))
+                .text_color(to_gpui_hsla(c.ink))
+        })
         .child(label.into())
 }
 

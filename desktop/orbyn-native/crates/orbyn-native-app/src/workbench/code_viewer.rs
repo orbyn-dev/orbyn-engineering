@@ -1,6 +1,9 @@
 //! Phase 4 GPU Code Viewer state and GPUI view (`#3391`).
 
+use std::collections::HashMap;
+use std::io::Read;
 use std::ops::Range;
+use std::path::{Component, Path};
 use std::sync::Arc;
 
 use gpui::{
@@ -385,4 +388,57 @@ fn token_color(kind: SyntaxTokenKind, c: &ThemeColors) -> RgbaColor {
         SyntaxTokenKind::TypeOrMacro => c.bot.build,
         SyntaxTokenKind::Punctuation => c.ink_muted,
     }
+}
+
+const MAX_WORKSPACE_FILE_BYTES: usize = 256 * 1024;
+
+pub(crate) fn resolve_source_or_placeholder(
+    file_sources: &HashMap<String, String>,
+    path: &str,
+) -> (String, bool) {
+    if let Some(src) = file_sources.get(path).filter(|s| !s.is_empty()) {
+        return (src.clone(), true);
+    }
+    if let Some(disk_src) = read_safe_workspace_file(path) {
+        return (disk_src, true);
+    }
+    let placeholder = format!(
+        "// Source preview unavailable for `{path}`\n// No in-memory buffer or readable workspace file was found.\n"
+    );
+    (placeholder, false)
+}
+
+pub(crate) fn read_safe_workspace_file(path: &str) -> Option<String> {
+    if path.is_empty() || path.contains('\0') {
+        return None;
+    }
+    let rel = Path::new(path);
+    if rel.is_absolute()
+        || rel.components().any(|c| {
+            matches!(
+                c,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        })
+    {
+        return None;
+    }
+    let cwd = std::env::current_dir().ok()?.canonicalize().ok()?;
+    let candidate = cwd.join(rel).canonicalize().ok()?;
+    if !candidate.starts_with(&cwd) {
+        return None;
+    }
+    let meta = std::fs::metadata(&candidate).ok()?;
+    if !meta.is_file() || meta.len() > MAX_WORKSPACE_FILE_BYTES as u64 {
+        return None;
+    }
+    let file = std::fs::File::open(&candidate).ok()?;
+    let mut buf = Vec::with_capacity(meta.len() as usize);
+    file.take((MAX_WORKSPACE_FILE_BYTES + 1) as u64)
+        .read_to_end(&mut buf)
+        .ok()?;
+    if buf.len() > MAX_WORKSPACE_FILE_BYTES {
+        return None;
+    }
+    String::from_utf8(buf).ok()
 }
