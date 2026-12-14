@@ -9,11 +9,12 @@ use orbyn_native_ui::{
 use crate::crew::{BotPeekState, CrewHubState, SessionPlanViewState, TeamSetupState};
 use crate::shell::daemon::ConnectionState;
 use crate::thread::{
-    ApprovalCard, ComposerState, InspectorState, MessageBlock, MessageRole, OpenFileTarget,
+    ApprovalCard, ComposerState, InspectorState, OpenFileTarget, SidebarNavItem, SidebarState,
     ThreadMessage, WorkspaceMode, parse_safe_file_target,
 };
 use crate::workbench::WorkbenchState;
-use crate::workbench::explorer::{ExplorerNode, GitStatusBadge};
+
+pub use super::build_demo_workbench;
 
 /// Top-level navigation routes across the unified Orbyn Native GPUI shell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -44,34 +45,28 @@ impl AppRoute {
         Self::TrayPopover,
     ];
 
+    const fn meta(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Thread => ("thread", "Thread"),
+            Self::Crew => ("crew", "Crew"),
+            Self::Workbench => ("workbench", "Workbench"),
+            Self::PrsIssues => ("prs-issues", "PRs & Issues"),
+            Self::Usage => ("usage", "Usage"),
+            Self::SkillsMemory => ("skills-memory", "Skills & Memory"),
+            Self::Settings => ("settings", "Settings"),
+            Self::Onboarding => ("onboarding", "Onboarding"),
+            Self::TrayPopover => ("tray-popover", "Tray Popover"),
+        }
+    }
+
     /// Stable machine identifier used for command palette IDs and GPUI element IDs.
     pub const fn id(self) -> &'static str {
-        match self {
-            Self::Thread => "thread",
-            Self::Crew => "crew",
-            Self::Workbench => "workbench",
-            Self::PrsIssues => "prs-issues",
-            Self::Usage => "usage",
-            Self::SkillsMemory => "skills-memory",
-            Self::Settings => "settings",
-            Self::Onboarding => "onboarding",
-            Self::TrayPopover => "tray-popover",
-        }
+        self.meta().0
     }
 
     /// Human-readable navigation label.
     pub const fn label(self) -> &'static str {
-        match self {
-            Self::Thread => "Thread",
-            Self::Crew => "Crew",
-            Self::Workbench => "Workbench",
-            Self::PrsIssues => "PRs & Issues",
-            Self::Usage => "Usage",
-            Self::SkillsMemory => "Skills & Memory",
-            Self::Settings => "Settings",
-            Self::Onboarding => "Onboarding",
-            Self::TrayPopover => "Tray Popover",
-        }
+        self.meta().1
     }
 
     /// Resolves an [`AppRoute`] from its stable identifier.
@@ -95,6 +90,11 @@ pub struct OrbynShellState {
     pub workspace_mode: WorkspaceMode,
     pub theme_mode: ThemeMode,
     pub reduce_motion: bool,
+    pub sidebar: SidebarState,
+    pub sidebar_open: bool,
+    pub nav_history: Vec<AppRoute>,
+    pub nav_history_index: usize,
+    pub offline_banner_dismissed: bool,
     pub workbench: WorkbenchState,
     pub crew_hub: CrewHubState,
     pub team_setup: TeamSetupState,
@@ -140,18 +140,25 @@ impl OrbynShellState {
             HandoffArc::new("builder", "reviewer", 0.35),
         ];
 
-        let thread_messages = build_demo_messages();
+        let thread_messages = super::build_demo_messages();
         let thread_approvals = vec![ApprovalCard::new(
             "appr-cargo-test",
             "Run workspace verification",
             "Execute cargo test --workspace inside desktop/orbyn-native before packaging.",
         )];
 
+        let sidebar = super::build_demo_sidebar();
+
         Self {
             route: AppRoute::Thread,
             workspace_mode: WorkspaceMode::Ade,
             theme_mode,
             reduce_motion,
+            sidebar,
+            sidebar_open: true,
+            nav_history: vec![AppRoute::Thread],
+            nav_history_index: 0,
+            offline_banner_dismissed: false,
             workbench,
             crew_hub,
             team_setup,
@@ -174,9 +181,144 @@ impl OrbynShellState {
         }
     }
 
-    /// Navigates to `route`.
+    /// Navigates to `route` and records a history entry when changing routes.
     pub fn navigate(&mut self, route: AppRoute) {
-        self.route = route;
+        if self.route != route {
+            self.nav_history.truncate(self.nav_history_index + 1);
+            self.nav_history.push(route);
+            self.nav_history_index = self.nav_history.len().saturating_sub(1);
+            self.route = route;
+        }
+        self.sync_sidebar_nav_for_route(route);
+    }
+
+    fn sync_sidebar_nav_for_route(&mut self, route: AppRoute) {
+        match route {
+            AppRoute::Thread => self.sidebar.set_nav(SidebarNavItem::Workspace),
+            AppRoute::Crew => self.sidebar.set_nav(SidebarNavItem::Crew),
+            AppRoute::PrsIssues
+                if !matches!(
+                    self.sidebar.active_nav,
+                    SidebarNavItem::PullRequests | SidebarNavItem::Issues
+                ) =>
+            {
+                self.sidebar.set_nav(SidebarNavItem::PullRequests);
+            }
+            _ => {}
+        }
+    }
+
+    /// Toggles left sidebar visibility and returns the new open state.
+    pub fn toggle_sidebar(&mut self) -> bool {
+        self.sidebar_open = !self.sidebar_open;
+        self.sidebar_open
+    }
+
+    /// Returns `true` when there is a previous route in navigation history.
+    pub fn can_go_back(&self) -> bool {
+        self.nav_history_index > 0
+    }
+
+    /// Returns `true` when there is a forward route in navigation history.
+    pub fn can_go_forward(&self) -> bool {
+        self.nav_history_index + 1 < self.nav_history.len()
+    }
+
+    /// Steps backward in navigation history; returns `true` if the route changed.
+    pub fn go_back(&mut self) -> bool {
+        if !self.can_go_back() {
+            return false;
+        }
+        self.nav_history_index -= 1;
+        self.route = self.nav_history[self.nav_history_index];
+        self.sync_sidebar_nav_for_route(self.route);
+        true
+    }
+
+    /// Steps forward in navigation history; returns `true` if the route changed.
+    pub fn go_forward(&mut self) -> bool {
+        if !self.can_go_forward() {
+            return false;
+        }
+        self.nav_history_index += 1;
+        self.route = self.nav_history[self.nav_history_index];
+        self.sync_sidebar_nav_for_route(self.route);
+        true
+    }
+
+    /// Maps a [`SidebarNavItem`] click to its corresponding shell route.
+    pub fn select_sidebar_nav(&mut self, item: SidebarNavItem) {
+        match item {
+            SidebarNavItem::Crew => self.navigate(AppRoute::Crew),
+            SidebarNavItem::PullRequests | SidebarNavItem::Issues => {
+                self.navigate(AppRoute::PrsIssues);
+            }
+            SidebarNavItem::Workspace => {
+                self.set_workspace_mode(WorkspaceMode::Ade);
+                self.navigate(AppRoute::Thread);
+            }
+        }
+        self.sidebar.set_nav(item);
+    }
+
+    /// Selects a thread from the sidebar and activates the ADE Thread workspace.
+    pub fn select_sidebar_thread(&mut self, id: impl Into<SharedString>) {
+        self.sidebar.select_thread(id);
+        self.set_workspace_mode(WorkspaceMode::Ade);
+        self.navigate(AppRoute::Thread);
+    }
+
+    /// Starts a fresh thread in ADE mode and clears any active thread selection.
+    pub fn start_new_thread(&mut self) {
+        self.sidebar.selected_thread_id = None;
+        self.composer.draft = SharedString::default();
+        self.composer.streaming = false;
+        self.set_workspace_mode(WorkspaceMode::Ade);
+        self.navigate(AppRoute::Thread);
+    }
+
+    /// Dismisses the inline offline daemon banner until the next reconnect attempt.
+    pub fn dismiss_offline_banner(&mut self) {
+        self.offline_banner_dismissed = true;
+    }
+
+    /// Returns `(primary, secondary)` titlebar context for the active route and selected thread.
+    pub fn active_titlebar_context(&self) -> (String, String) {
+        match self.route {
+            AppRoute::Thread => {
+                if let Some(selected_id) = self.sidebar.selected_thread_id.as_ref() {
+                    for group in &self.sidebar.projects {
+                        if let Some(thread) = group.threads.iter().find(|t| &t.id == selected_id) {
+                            return (group.name.to_string(), thread.title.to_string());
+                        }
+                    }
+                }
+                let project = self
+                    .sidebar
+                    .projects
+                    .first()
+                    .map(|g| g.name.to_string())
+                    .unwrap_or_else(|| "Workspace".to_owned());
+                (project, "New thread".to_owned())
+            }
+            AppRoute::Crew => ("Crew".to_owned(), "Living team & handoffs".to_owned()),
+            AppRoute::Workbench => (
+                "Workbench".to_owned(),
+                self.workbench
+                    .active_file_path
+                    .as_deref()
+                    .unwrap_or("Code & diff")
+                    .to_owned(),
+            ),
+            AppRoute::PrsIssues => ("PRs & Issues".to_owned(), "Reviews & triage".to_owned()),
+            AppRoute::Usage => ("Usage".to_owned(), "Tokens & sessions".to_owned()),
+            AppRoute::SkillsMemory => {
+                ("Skills & Memory".to_owned(), "Project knowledge".to_owned())
+            }
+            AppRoute::Settings => ("Settings".to_owned(), "Appearance & daemon".to_owned()),
+            AppRoute::Onboarding => ("Onboarding".to_owned(), "Workspace setup".to_owned()),
+            AppRoute::TrayPopover => ("Quick Tray".to_owned(), "Background status".to_owned()),
+        }
     }
 
     /// Switches between [`WorkspaceMode::Ade`] and [`WorkspaceMode::Ide`].
@@ -225,7 +367,7 @@ impl OrbynShellState {
 
         self.workspace_mode = WorkspaceMode::Ide;
         self.inspector.set_mode(WorkspaceMode::Ide);
-        self.route = AppRoute::Workbench;
+        self.navigate(AppRoute::Workbench);
         self.push_toast(
             ToastTone::Info,
             format!("Opened {}", validated.display_label()),
@@ -314,53 +456,32 @@ impl OrbynShellState {
     /// `motion:toggle`, `daemon:reconnect`). Returns `true` if recognized.
     pub fn execute_command(&mut self, id: &str) -> bool {
         let handled = if let Some(route_id) = id.strip_prefix("nav:") {
-            if let Some(route) = AppRoute::from_id(route_id) {
-                self.navigate(route);
-                true
-            } else {
-                false
-            }
+            AppRoute::from_id(route_id)
+                .map(|route| self.navigate(route))
+                .is_some()
         } else {
+            let mut ok = true;
             match id {
-                "mode:ade" => {
-                    self.set_workspace_mode(WorkspaceMode::Ade);
-                    true
-                }
-                "mode:ide" => {
-                    self.set_workspace_mode(WorkspaceMode::Ide);
-                    true
-                }
-                "theme:light" => {
-                    self.set_theme_mode(ThemeMode::Light);
-                    true
-                }
-                "theme:dark" => {
-                    self.set_theme_mode(ThemeMode::Dark);
-                    true
-                }
-                "theme:dim" => {
-                    self.set_theme_mode(ThemeMode::Dim);
-                    true
-                }
+                "mode:ade" => self.set_workspace_mode(WorkspaceMode::Ade),
+                "mode:ide" => self.set_workspace_mode(WorkspaceMode::Ide),
+                "theme:light" => self.set_theme_mode(ThemeMode::Light),
+                "theme:dark" => self.set_theme_mode(ThemeMode::Dark),
+                "theme:dim" => self.set_theme_mode(ThemeMode::Dim),
                 "motion:toggle" => {
-                    let enabled = self.toggle_reduce_motion();
-                    self.push_toast(
-                        ToastTone::Info,
-                        if enabled {
-                            "Reduced motion enabled"
-                        } else {
-                            "Reduced motion disabled"
-                        },
-                    );
-                    true
+                    let msg = if self.toggle_reduce_motion() {
+                        "Reduced motion enabled"
+                    } else {
+                        "Reduced motion disabled"
+                    };
+                    self.push_toast(ToastTone::Info, msg);
                 }
                 "daemon:reconnect" => {
                     self.reconnect_requested = true;
                     self.push_toast(ToastTone::Info, "Reconnecting to orbynd…");
-                    true
                 }
-                _ => false,
+                _ => ok = false,
             }
+            ok
         };
 
         if handled {
@@ -370,116 +491,6 @@ impl OrbynShellState {
         }
         handled
     }
-}
-
-/// Builds a pre-seeded [`WorkbenchState`] with sample files and a unified diff so clicking
-/// `path:line` targets in the Thread canvas opens real code immediately.
-pub fn build_demo_workbench() -> WorkbenchState {
-    let mut wb = WorkbenchState::new();
-
-    let shell_src = "\
-//! Orbyn Native GPUI root application shell.
-use orbyn_native_platform::create_platform_shell;
-use orbyn_native_theme::ThemeMode;
-
-pub fn boot_shell() {
-    let platform = create_platform_shell();
-    let metrics = platform.chrome_metrics();
-    let reduce_motion = platform.reduce_motion();
-    let mode = ThemeMode::Light;
-    tracing::info!(
-        os = ?platform.os_kind(),
-        titlebar = metrics.titlebar_height_px,
-        reduce_motion,
-        ?mode,
-        \"Orbyn Native GPUI shell initialized\"
-    );
-}
-";
-
-    let viewer_src = "\
-//! Virtualized syntax-highlighted code viewer with path:line jump targets.
-pub struct CodeJump {
-    pub path: String,
-    pub line: u32,
-}
-
-impl CodeJump {
-    pub fn new(path: impl Into<String>, line: u32) -> Self {
-        Self {
-            path: path.into(),
-            line,
-        }
-    }
-
-    pub fn is_valid(&self, total_lines: usize) -> bool {
-        self.line > 0 && (self.line as usize) <= total_lines
-    }
-}
-";
-
-    wb.register_file_source("src/shell/mod.rs", shell_src);
-    wb.register_file_source("src/workbench/code_viewer.rs", viewer_src);
-
-    let mut src_folder = ExplorerNode::folder("src", "src").with_children(vec![
-        ExplorerNode::file("src/shell/mod.rs", "mod.rs").with_badge(GitStatusBadge::Modified),
-        ExplorerNode::file("src/workbench/code_viewer.rs", "code_viewer.rs")
-            .with_badge(GitStatusBadge::Added),
-    ]);
-    src_folder.expanded = true;
-    wb.explorer.roots = vec![src_folder];
-
-    let sample_diff = "\
-diff --git a/src/shell/mod.rs b/src/shell/mod.rs
---- a/src/shell/mod.rs
-+++ b/src/shell/mod.rs
-@@ -1,4 +1,6 @@
- //! Orbyn Native GPUI root application shell.
-+use orbyn_native_platform::create_platform_shell;
-+use orbyn_native_theme::ThemeMode;
- 
- pub fn boot_shell() {
-";
-    wb.diff_viewer.set_diff_text(sample_diff);
-    wb.open_file("src/shell/mod.rs", shell_src);
-    wb
-}
-
-fn build_demo_messages() -> Vec<ThreadMessage> {
-    let shell_target = OpenFileTarget {
-        path: "src/shell/mod.rs".into(),
-        line: Some(10),
-    };
-    let viewer_target = OpenFileTarget {
-        path: "src/workbench/code_viewer.rs".into(),
-        line: Some(8),
-    };
-    vec![
-        ThreadMessage {
-            id: "msg-user-1".into(),
-            role: MessageRole::User,
-            blocks: vec![MessageBlock::Paragraph(
-                "Wire all native GPUI modules into the unified shell and verify path:line handoff."
-                    .into(),
-            )],
-            attachments: Vec::new(),
-            streaming: false,
-        },
-        ThreadMessage {
-            id: "msg-asst-1".into(),
-            role: MessageRole::Assistant,
-            blocks: vec![
-                MessageBlock::Paragraph(
-                    "All 9 routes, Command Palette, ToastStack, and Workbench path:line handoffs are wired. Click a reference below to jump straight into the IDE code viewer:"
-                        .into(),
-                ),
-                MessageBlock::FileReference(shell_target),
-                MessageBlock::FileReference(viewer_target),
-            ],
-            attachments: Vec::new(),
-            streaming: false,
-        },
-    ]
 }
 
 fn default_command_items() -> Vec<CommandItem> {
@@ -494,23 +505,54 @@ fn default_command_items() -> Vec<CommandItem> {
             .subtitle(format!("Switch main canvas to {}", route.label()))
         })
         .collect();
-
-    items.extend([
-        CommandItem::new("mode:ade", "Switch to ADE Mode", "Workspace")
-            .subtitle("Agent-first calm thread workspace"),
-        CommandItem::new("mode:ide", "Switch to IDE Mode", "Workspace")
-            .subtitle("Full code explorer, diff viewer, and terminal workbench"),
-        CommandItem::new("theme:light", "Theme: Light", "Appearance")
-            .subtitle("Switch to daylight palette"),
-        CommandItem::new("theme:dark", "Theme: Dark", "Appearance")
-            .subtitle("Switch to high-contrast dark palette"),
-        CommandItem::new("theme:dim", "Theme: Dim", "Appearance")
-            .subtitle("Switch to low-glare slate dim palette"),
-        CommandItem::new("motion:toggle", "Toggle Reduce Motion", "Accessibility")
-            .subtitle("Disable or enable spring animations across views"),
-        CommandItem::new("daemon:reconnect", "Reconnect to orbynd", "Daemon")
-            .subtitle("Re-discover service.json or spawn bundled orbynd"),
-    ]);
-
+    const EXTRAS: [(&str, &str, &str, &str); 7] = [
+        (
+            "mode:ade",
+            "Switch to ADE Mode",
+            "Workspace",
+            "Agent-first calm thread workspace",
+        ),
+        (
+            "mode:ide",
+            "Switch to IDE Mode",
+            "Workspace",
+            "Full code explorer, diff viewer, and terminal workbench",
+        ),
+        (
+            "theme:light",
+            "Theme: Light",
+            "Appearance",
+            "Switch to daylight palette",
+        ),
+        (
+            "theme:dark",
+            "Theme: Dark",
+            "Appearance",
+            "Switch to high-contrast dark palette",
+        ),
+        (
+            "theme:dim",
+            "Theme: Dim",
+            "Appearance",
+            "Switch to low-glare slate dim palette",
+        ),
+        (
+            "motion:toggle",
+            "Toggle Reduce Motion",
+            "Accessibility",
+            "Disable or enable spring animations across views",
+        ),
+        (
+            "daemon:reconnect",
+            "Reconnect to orbynd",
+            "Daemon",
+            "Re-discover service.json or spawn bundled orbynd",
+        ),
+    ];
+    items.extend(
+        EXTRAS
+            .into_iter()
+            .map(|(id, title, cat, sub)| CommandItem::new(id, title, cat).subtitle(sub)),
+    );
     items
 }

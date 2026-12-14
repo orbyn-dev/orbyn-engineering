@@ -7,7 +7,7 @@ use orbyn_native_ui::ToastTone;
 use crate::cli::{CliCommand, parse_cli_args, run_smoke_exit, version_string};
 use crate::shell::daemon::default_service_file_candidates;
 use crate::shell::{AppRoute, OrbynShellState, resolve_mono_font_family, resolve_ui_font_family};
-use crate::thread::{OpenFileTarget, WorkspaceMode};
+use crate::thread::{OpenFileTarget, SidebarNavItem, ThreadFilter, WorkspaceMode};
 
 #[test]
 fn route_navigation_covers_all_nine_routes_and_workspace_mode_toggle() {
@@ -222,4 +222,159 @@ fn runtime_font_resolution_prefers_canonical_fonts_and_falls_back_safely() {
         assert_eq!(ui_fallback.as_ref(), "sans-serif");
         assert_eq!(mono_fallback.as_ref(), "monospace");
     }
+}
+
+#[test]
+fn calm_shell_defaults_to_thread_with_seeded_sidebar_and_toggle() {
+    let mut state = OrbynShellState::demo(ThemeMode::Light, false);
+    assert_eq!(state.route, AppRoute::Thread);
+    assert_ne!(state.route, AppRoute::Onboarding);
+    assert!(state.sidebar_open);
+    assert!(!state.offline_banner_dismissed);
+    assert_eq!(state.sidebar.active_nav, SidebarNavItem::Workspace);
+    assert_eq!(
+        state.sidebar.selected_thread_id.as_deref(),
+        Some("thread-calm-shell")
+    );
+    assert!(!state.sidebar.visible_projects().is_empty());
+    assert!(!state.sidebar.settled_threads().is_empty());
+
+    assert!(!state.toggle_sidebar());
+    assert!(!state.sidebar_open);
+    assert!(state.toggle_sidebar());
+    assert!(state.sidebar_open);
+
+    state.dismiss_offline_banner();
+    assert!(state.offline_banner_dismissed);
+}
+
+#[test]
+fn back_and_forward_navigation_history_tracks_routes_and_truncates_on_branch() {
+    let mut state = OrbynShellState::demo(ThemeMode::Dark, false);
+    assert!(!state.can_go_back());
+    assert!(!state.can_go_forward());
+    assert!(!state.go_back());
+    assert!(!state.go_forward());
+
+    // Navigating to the current route does not duplicate history.
+    state.navigate(AppRoute::Thread);
+    assert_eq!(state.nav_history, vec![AppRoute::Thread]);
+    assert!(!state.can_go_back());
+
+    state.navigate(AppRoute::Crew);
+    state.navigate(AppRoute::PrsIssues);
+    assert_eq!(
+        state.nav_history,
+        vec![AppRoute::Thread, AppRoute::Crew, AppRoute::PrsIssues]
+    );
+    assert!(state.can_go_back());
+    assert!(!state.can_go_forward());
+
+    assert!(state.go_back());
+    assert_eq!(state.route, AppRoute::Crew);
+    assert!(state.can_go_back());
+    assert!(state.can_go_forward());
+
+    assert!(state.go_back());
+    assert_eq!(state.route, AppRoute::Thread);
+    assert!(!state.can_go_back());
+    assert!(state.can_go_forward());
+
+    assert!(state.go_forward());
+    assert_eq!(state.route, AppRoute::Crew);
+
+    // Navigating to a new route truncates forward history.
+    state.navigate(AppRoute::Settings);
+    assert_eq!(
+        state.nav_history,
+        vec![AppRoute::Thread, AppRoute::Crew, AppRoute::Settings]
+    );
+    assert!(!state.can_go_forward());
+    assert!(state.can_go_back());
+}
+
+#[test]
+fn active_titlebar_context_tracks_selected_thread_new_thread_and_routes() {
+    let mut state = OrbynShellState::demo(ThemeMode::Light, false);
+    assert_eq!(
+        state.active_titlebar_context(),
+        (
+            "Orbyn Engineering".to_owned(),
+            "Calm native GPUI workspace shell".to_owned(),
+        )
+    );
+
+    state.select_sidebar_thread("thread-release-notes");
+    assert_eq!(state.route, AppRoute::Thread);
+    assert_eq!(state.workspace_mode, WorkspaceMode::Ade);
+    assert_eq!(
+        state.active_titlebar_context(),
+        (
+            "Orbyn Docs".to_owned(),
+            "Native desktop architecture notes".to_owned(),
+        )
+    );
+
+    state.set_workspace_mode(WorkspaceMode::Ide);
+    state.navigate(AppRoute::Crew);
+    assert_eq!(state.active_titlebar_context().0, "Crew");
+
+    state.start_new_thread();
+    assert_eq!(state.route, AppRoute::Thread);
+    assert_eq!(state.workspace_mode, WorkspaceMode::Ade);
+    assert!(state.sidebar.selected_thread_id.is_none());
+    assert_eq!(
+        state.active_titlebar_context(),
+        ("Orbyn Engineering".to_owned(), "New thread".to_owned())
+    );
+
+    state.navigate(AppRoute::Workbench);
+    assert_eq!(
+        state.active_titlebar_context(),
+        ("Workbench".to_owned(), "src/shell/mod.rs".to_owned())
+    );
+
+    state.navigate(AppRoute::Settings);
+    assert_eq!(state.active_titlebar_context().0, "Settings");
+}
+
+#[test]
+fn sidebar_nav_mapping_routes_cleanly_and_hides_debug_routes() {
+    let mut state = OrbynShellState::demo(ThemeMode::Light, false);
+
+    // SidebarNavItem must never expose Onboarding, TrayPopover, or Workbench.
+    let sidebar_ids: Vec<&str> = SidebarNavItem::ALL.iter().map(|i| i.id()).collect();
+    assert_eq!(
+        sidebar_ids,
+        vec!["crew", "pull-requests", "issues", "workspace"]
+    );
+    for forbidden in [
+        AppRoute::Onboarding.id(),
+        AppRoute::TrayPopover.id(),
+        AppRoute::Workbench.id(),
+    ] {
+        assert!(!sidebar_ids.contains(&forbidden));
+    }
+
+    state.select_sidebar_nav(SidebarNavItem::Crew);
+    assert_eq!(state.route, AppRoute::Crew);
+    assert_eq!(state.sidebar.active_nav, SidebarNavItem::Crew);
+
+    state.select_sidebar_nav(SidebarNavItem::PullRequests);
+    assert_eq!(state.route, AppRoute::PrsIssues);
+    assert_eq!(state.sidebar.active_nav, SidebarNavItem::PullRequests);
+
+    state.select_sidebar_nav(SidebarNavItem::Issues);
+    assert_eq!(state.route, AppRoute::PrsIssues);
+    assert_eq!(state.sidebar.active_nav, SidebarNavItem::Issues);
+
+    state.set_workspace_mode(WorkspaceMode::Ide);
+    state.select_sidebar_nav(SidebarNavItem::Workspace);
+    assert_eq!(state.route, AppRoute::Thread);
+    assert_eq!(state.workspace_mode, WorkspaceMode::Ade);
+    assert_eq!(state.sidebar.active_nav, SidebarNavItem::Workspace);
+
+    state.sidebar.set_filter(ThreadFilter::Active);
+    assert_eq!(state.sidebar.filter, ThreadFilter::Active);
+    assert_eq!(state.sidebar.visible_projects().len(), 1);
 }

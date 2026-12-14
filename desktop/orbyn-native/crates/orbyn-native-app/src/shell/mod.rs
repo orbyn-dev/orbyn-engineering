@@ -15,7 +15,7 @@ use gpui::{
     AppContext, BorrowAppContext, Context, Entity, FocusHandle, KeyDownEvent, SharedString,
 };
 use orbyn_native_client::OrbyndSupervisor;
-use orbyn_native_platform::{PlatformInfo, PlatformShell, WindowChromeMetrics};
+use orbyn_native_platform::{PlatformShell, WindowChromeMetrics};
 use orbyn_native_theme::ThemeMode;
 use orbyn_native_ui::{OrbynThemeContext, ToastTone};
 use tokio::runtime::Runtime;
@@ -26,9 +26,12 @@ use crate::secondary::{
     PrsIssuesView, SettingsView, ShortcutPlatform, SkillsMemoryView, TrayPopoverView, UsageView,
 };
 use crate::shell::daemon::{ShellDaemonEvent, spawn_daemon_worker};
-use crate::shell::state::build_demo_workbench;
-use crate::thread::OpenFileTarget;
-use crate::workbench::WorkbenchView;
+use crate::thread::{
+    MessageBlock, MessageRole, OpenFileTarget, ProjectGroup, SidebarNavItem, SidebarState,
+    SidebarThreadItem, ThreadMessage, ThreadStatus,
+};
+use crate::workbench::explorer::{ExplorerNode, GitStatusBadge};
+use crate::workbench::{WorkbenchState, WorkbenchView};
 
 pub use daemon::ConnectionState;
 pub use state::{AppRoute, OrbynShellState, ShellToast};
@@ -87,7 +90,6 @@ pub struct OrbynShellView {
     pub state: OrbynShellState,
     runtime: Arc<Runtime>,
     supervisor: Arc<Mutex<Option<OrbyndSupervisor>>>,
-    pub(crate) platform_info: PlatformInfo,
     pub(crate) chrome_metrics: WindowChromeMetrics,
     pub(crate) ui_font_family: SharedString,
     pub(crate) focus_handle: FocusHandle,
@@ -119,7 +121,6 @@ impl OrbynShellView {
         platform: Box<dyn PlatformShell>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let platform_info = platform.info();
         let chrome_metrics = platform.chrome_metrics();
         let reduce_motion = platform.reduce_motion();
         let theme_mode = cx
@@ -182,7 +183,6 @@ impl OrbynShellView {
             state,
             runtime,
             supervisor,
-            platform_info,
             chrome_metrics,
             ui_font_family,
             focus_handle: cx.focus_handle(),
@@ -215,6 +215,7 @@ impl OrbynShellView {
         let current_gen = self.generation;
         self.state.connection = ConnectionState::Connecting;
         self.state.reconnect_requested = false;
+        self.state.offline_banner_dismissed = false;
         cx.notify();
 
         let (tx, mut rx) = mpsc::unbounded_channel::<ShellDaemonEvent>();
@@ -236,6 +237,7 @@ impl OrbynShellView {
                                 sse_events: 0,
                                 last_event: None,
                             };
+                            view.state.offline_banner_dismissed = false;
                             view.state.push_toast(
                                 ToastTone::Success,
                                 format!("Connected to orbynd {version}"),
@@ -410,4 +412,162 @@ impl OrbynShellView {
             }
         }
     }
+}
+
+pub(crate) fn build_demo_sidebar() -> SidebarState {
+    let mk = |id: &str, title: &str, status, settled, unread| SidebarThreadItem {
+        id: id.into(),
+        title: title.into(),
+        status,
+        settled,
+        unread,
+    };
+    let projects = vec![
+        ProjectGroup {
+            id: "proj-orbyn-engineering".into(),
+            name: "Orbyn Engineering".into(),
+            threads: vec![
+                mk(
+                    "thread-calm-shell",
+                    "Calm native GPUI workspace shell",
+                    ThreadStatus::Working,
+                    false,
+                    false,
+                ),
+                mk(
+                    "thread-daemon-sse",
+                    "Reconnect orbynd SSE event stream",
+                    ThreadStatus::Waiting,
+                    false,
+                    true,
+                ),
+                mk(
+                    "thread-path-jump",
+                    "Workbench path:line jump confinement",
+                    ThreadStatus::Done,
+                    false,
+                    false,
+                ),
+                mk(
+                    "thread-theme-tokens",
+                    "Daylight, Dark, and Dim token audit",
+                    ThreadStatus::Done,
+                    true,
+                    false,
+                ),
+            ],
+        },
+        ProjectGroup {
+            id: "proj-orbyn-docs".into(),
+            name: "Orbyn Docs".into(),
+            threads: vec![
+                mk(
+                    "thread-release-notes",
+                    "Native desktop architecture notes",
+                    ThreadStatus::Idle,
+                    false,
+                    false,
+                ),
+                mk(
+                    "thread-shortcuts",
+                    "Keyboard shortcut reference",
+                    ThreadStatus::Done,
+                    true,
+                    false,
+                ),
+            ],
+        },
+    ];
+    let mut sidebar = SidebarState::new(projects);
+    sidebar.set_nav(SidebarNavItem::Workspace);
+    sidebar.select_thread("thread-calm-shell");
+    sidebar
+}
+
+/// Builds a pre-seeded [`WorkbenchState`] with sample files and a unified diff so clicking
+/// `path:line` targets in the Thread canvas opens real code immediately.
+pub fn build_demo_workbench() -> WorkbenchState {
+    let mut wb = WorkbenchState::new();
+    let shell_src = concat!(
+        "//! Orbyn Native GPUI root application shell.\n",
+        "use orbyn_native_platform::create_platform_shell;\n",
+        "use orbyn_native_theme::ThemeMode;\n\n",
+        "pub fn boot_shell() {\n",
+        "    let platform = create_platform_shell();\n",
+        "    let metrics = platform.chrome_metrics();\n",
+        "    let reduce_motion = platform.reduce_motion();\n",
+        "    let mode = ThemeMode::Light;\n",
+        "    tracing::info!(?mode, titlebar = metrics.titlebar_height_px, reduce_motion, \"shell ready\");\n",
+        "}\n",
+    );
+    let viewer_src = concat!(
+        "//! Virtualized syntax-highlighted code viewer with path:line jump targets.\n",
+        "pub struct CodeJump { pub path: String, pub line: u32 }\n\n",
+        "impl CodeJump {\n",
+        "    pub fn new(path: impl Into<String>, line: u32) -> Self {\n",
+        "        Self { path: path.into(), line }\n",
+        "    }\n",
+        "    pub fn is_valid(&self, total_lines: usize) -> bool {\n",
+        "        self.line > 0 && (self.line as usize) <= total_lines\n",
+        "    }\n",
+        "}\n",
+    );
+    wb.register_file_source("src/shell/mod.rs", shell_src);
+    wb.register_file_source("src/workbench/code_viewer.rs", viewer_src);
+
+    let mut src_folder = ExplorerNode::folder("src", "src").with_children(vec![
+        ExplorerNode::file("src/shell/mod.rs", "mod.rs").with_badge(GitStatusBadge::Modified),
+        ExplorerNode::file("src/workbench/code_viewer.rs", "code_viewer.rs")
+            .with_badge(GitStatusBadge::Added),
+    ]);
+    src_folder.expanded = true;
+    wb.explorer.roots = vec![src_folder];
+
+    let sample_diff = concat!(
+        "diff --git a/src/shell/mod.rs b/src/shell/mod.rs\n",
+        "--- a/src/shell/mod.rs\n+++ b/src/shell/mod.rs\n@@ -1,4 +1,6 @@\n",
+        " //! Orbyn Native GPUI root application shell.\n",
+        "+use orbyn_native_platform::create_platform_shell;\n",
+        "+use orbyn_native_theme::ThemeMode;\n \n pub fn boot_shell() {\n",
+    );
+    wb.diff_viewer.set_diff_text(sample_diff);
+    wb.open_file("src/shell/mod.rs", shell_src);
+    wb
+}
+
+pub(crate) fn build_demo_messages() -> Vec<ThreadMessage> {
+    let shell_target = OpenFileTarget {
+        path: "src/shell/mod.rs".into(),
+        line: Some(10),
+    };
+    let viewer_target = OpenFileTarget {
+        path: "src/workbench/code_viewer.rs".into(),
+        line: Some(8),
+    };
+    vec![
+        ThreadMessage {
+            id: "msg-user-1".into(),
+            role: MessageRole::User,
+            blocks: vec![MessageBlock::Paragraph(
+                "Wire all native GPUI modules into the unified shell and verify path:line handoff."
+                    .into(),
+            )],
+            attachments: Vec::new(),
+            streaming: false,
+        },
+        ThreadMessage {
+            id: "msg-asst-1".into(),
+            role: MessageRole::Assistant,
+            blocks: vec![
+                MessageBlock::Paragraph(
+                    "All 9 routes, Command Palette, ToastStack, and Workbench path:line handoffs are wired. Click a reference below to jump straight into the IDE code viewer:"
+                        .into(),
+                ),
+                MessageBlock::FileReference(shell_target),
+                MessageBlock::FileReference(viewer_target),
+            ],
+            attachments: Vec::new(),
+            streaming: false,
+        },
+    ]
 }
