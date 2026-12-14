@@ -242,11 +242,11 @@ exists: 98, partial: 68, missing: 60, preview-only: 5.)
 | 132 | `t-skill` | Tools | A skill in detail | `features/skills/SkillsPage.tsx; app/shell/routes.tsx` | built | P4 | |
 | 133 | `t-diagrams` | Tools | Diagrams | `missing` | missing | P4 | |
 | 134 | `t-diagrams-new` | Tools | New diagram | `missing` | missing | P4 | |
-| 135 | `t-audit-start` | Tools | Start a security audit | `missing` | missing | P5 | |
-| 136 | `t-audit` | Tools | Security audit report | `missing` | missing | P5 | |
-| 137 | `t-audit-finding` | Tools | A finding | `missing` | missing | P5 | |
-| 138 | `t-inspect` | Tools | Inspect | `missing` | missing | P5 | |
-| 139 | `t-inspect-empty` | Tools | Inspect: empty and error | `missing` | missing | P5 | |
+| 135 | `t-audit-start` | Tools | Start a security audit | `features/tools/security/SecurityReviewStart.tsx; features/tools/security/SecurityReviewPage.tsx; app/shell/routes.tsx` | built | P5 | Route `#/security-review`; tested in `SecurityReviewPage.test.tsx` |
+| 136 | `t-audit` | Tools | Security audit report | `features/tools/security/SecurityReviewReport.tsx; features/tools/security/SecurityReviewPage.tsx; app/shell/routes.tsx` | built | P5 | Route `#/security-review/{reportId}`; tested in `SecurityReviewPage.test.tsx` |
+| 137 | `t-audit-finding` | Tools | A finding | `features/tools/security/SecurityReviewFinding.tsx; features/tools/security/SecurityReviewPage.tsx; app/shell/routes.tsx` | built | P5 | Route `#/security-review/{reportId}/findings/{findingId}`; tested in `SecurityReviewPage.test.tsx` |
+| 138 | `t-inspect` | Tools | Inspect | `features/tools/inspect/InspectArtifactPage.tsx; app/shell/routes.tsx` | built | P5 | Route `#/inspect`; tested in `InspectArtifactPage.test.tsx` |
+| 139 | `t-inspect-empty` | Tools | Inspect: empty and error | `features/tools/inspect/InspectArtifactPage.tsx; app/shell/routes.tsx` | built | P5 | Route `#/inspect`; tested in `InspectArtifactPage.test.tsx` |
 | 140 | `t-phone` | Tools | Memory and review on a phone | `missing` | missing | P3 | |
 | 141 | `x-diff-empty` | Side panel, every state | Diff: no changes | `features/panels/diff/DiffPanel.tsx:374` | built | P2 | |
 | 142 | `x-diff-loading` | Side panel, every state | Diff: loading | `features/panels/diff/DiffPanel.tsx:365` | built | P2 | |

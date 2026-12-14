@@ -1,4 +1,4 @@
-import { BookOpen, Plug, RefreshCw, Settings } from "lucide-react";
+import { BookOpen, FileSearch, Plug, RefreshCw, Settings, ShieldCheck } from "lucide-react";
 import { useState } from "react";
 import { api } from "./api";
 import { topics } from "../../lib/dataRefresh";
@@ -58,6 +58,23 @@ function SkillsLine({ count }: { count: number }) {
 function OrbynSkills() {
   const skills = useAsync("tools-skills-count", (signal) => api.skills(signal));
   return skills.data ? <SkillsLine count={skills.data.skills.length} /> : null;
+}
+
+/** Quiet entry points to project-scoped inspection and private security review tools. */
+function ProjectToolsSection() {
+  return (
+    <section className="tg-project-tools" aria-label="Project tools">
+      <div className="tg-project-tools-head">Project tools</div>
+      <div className="tg-project-tools-actions">
+        <Button small tone="quiet" icon={<FileSearch size={13} aria-hidden />} onClick={() => navigate({ name: "inspect" })}>
+          Inspect artifact
+        </Button>
+        <Button small tone="quiet" icon={<ShieldCheck size={13} aria-hidden />} onClick={() => navigate({ name: "security-review" })}>
+          Private security review
+        </Button>
+      </div>
+    </section>
+  );
 }
 
 /** What the last good read said, dimmed, so nothing the person knew disappears. Read-only. */
@@ -124,6 +141,7 @@ export function ToolsTab({ threadId, engine }: { threadId: string; engine: strin
           <span>{engineName} doesn’t list its tools to Orbyn, so there is nothing to show here. Orbyn’s own skills are still available.</span>
           <OrbynSkills />
         </div>
+        <ProjectToolsSection />
       </div>
     );
   }
@@ -156,6 +174,7 @@ export function ToolsTab({ threadId, engine }: { threadId: string; engine: strin
           <p className="t3">{engineName} reports its tools when a run starts. They appear here after the next message.</p>
         </Empty>
         {skills ? <ToolsList tools={{ ...data, groups: [skills], not_reported: [] }} engineName={engineName} mode="thread" /> : null}
+        <ProjectToolsSection />
       </div>
     );
   }
@@ -164,6 +183,7 @@ export function ToolsTab({ threadId, engine }: { threadId: string; engine: strin
       <Header engineName={engineName} source={data.source} checkedAt={data.checked_at} busy={checking || tools.refreshing} onRefresh={data.source === "run" ? undefined : () => void checkAgain()} />
       <ToolsList tools={data} engineName={engineName} mode="thread" />
       <CodeRunsList threadId={threadId} />
+      <ProjectToolsSection />
       <button type="button" className="tg-footlink" onClick={() => navigate({ name: "settings", section: "tools" })}>
         Tools and connectors settings
       </button>

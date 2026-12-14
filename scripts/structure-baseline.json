@@ -317,7 +317,7 @@
     "crates/orbynd/src/http/access.rs": 1021,
     "crates/orbynd/src/main.rs": 944,
     "crates/orbynd/src/routes/account_tests.rs": 687,
-    "crates/orbynd/src/routes/classes.rs": 1790,
+    "crates/orbynd/src/routes/classes.rs": 1506,
     "crates/orbynd/src/routes/crew.rs": 1661,
     "crates/orbynd/src/routes/crew_background_tests.rs": 956,
     "crates/orbynd/src/routes/crew_escapes_tests.rs": 966,
@@ -457,7 +457,7 @@
     "web/tools/pr-preview/catalog.mjs": 1654
   },
   "folders": {
-    "crates/orbyn-contracts/src": 65,
+    "crates/orbyn-contracts/src": 64,
     "crates/orbyn-contracts/src/crew": 25,
     "crates/orbyn-core/src/account": 16,
     "crates/orbyn-core/src/agents": 24,

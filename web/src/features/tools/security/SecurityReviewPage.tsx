@@ -1,0 +1,459 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useWorkspace } from "../../../product/state/workspace";
+import {
+  ApiFailure,
+  securityApi,
+  type SecurityFindingDisposition,
+  type SecurityReviewPreview,
+  type SecurityReviewReport as ReportModel,
+  type SecurityReviewSummary,
+} from "./securityApi";
+import { SecurityReviewFinding } from "./SecurityReviewFinding";
+import {
+  SecurityReviewReport,
+  type DispositionFilter,
+  type SeverityFilter,
+} from "./SecurityReviewReport";
+import { SecurityReviewStart, type SecurityProjectOption } from "./SecurityReviewStart";
+import "./securityReview.css";
+
+export interface SecurityReviewPageProps {
+  /** Optional explicit project list (used by tests or standalone hosts); defaults to workspace projects. */
+  projects?: SecurityProjectOption[];
+  initialProjectId?: string;
+}
+
+type ViewMode = "start" | "report" | "finding";
+
+function makeIdempotencyKey(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `psr-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function errorMessage(error: unknown): string {
+  if (error instanceof ApiFailure) return error.message;
+  if (error instanceof Error) return error.message;
+  return "Request failed.";
+}
+
+function isAccessLoss(error: unknown): boolean {
+  return error instanceof ApiFailure && (error.status === 401 || error.status === 403);
+}
+
+export function SecurityReviewPage({
+  projects: explicitProjects,
+  initialProjectId,
+}: SecurityReviewPageProps = {}) {
+  const workspaceProjects = useWorkspace((state) => state.projects.data);
+
+  const projects = useMemo<SecurityProjectOption[]>(() => {
+    if (explicitProjects) return explicitProjects;
+    return (workspaceProjects ?? [])
+      .filter((p) => !p.scratch && !p.library)
+      .map((p) => ({ id: p.id, name: p.name, trusted: p.trusted }));
+  }, [explicitProjects, workspaceProjects]);
+
+  const [selectedProjectId, setSelectedProjectId] = useState<string>(
+    () => initialProjectId ?? projects[0]?.id ?? "",
+  );
+  const [view, setView] = useState<ViewMode>("start");
+  const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
+  const [preview, setPreview] = useState<SecurityReviewPreview | null>(null);
+  const [loadingPreview, setLoadingPreview] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [confirmed, setConfirmed] = useState(false);
+  const [idempotencyKey, setIdempotencyKey] = useState<string>(makeIdempotencyKey);
+  const [submitting, setSubmitting] = useState(false);
+  const [cancelRequested, setCancelRequested] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+
+  const [summaries, setSummaries] = useState<SecurityReviewSummary[]>([]);
+  const [activeReport, setActiveReport] = useState<ReportModel | null>(null);
+  const [activeFindingId, setActiveFindingId] = useState<string | null>(null);
+  const [severityFilter, setSeverityFilter] = useState<SeverityFilter>("all");
+  const [dispositionFilter, setDispositionFilter] = useState<DispositionFilter>("all");
+  const [reportError, setReportError] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [updatingFinding, setUpdatingFinding] = useState(false);
+  const [refreshNonce, setRefreshNonce] = useState(0);
+
+  const previewAbortRef = useRef<AbortController | null>(null);
+  const submitAbortRef = useRef<AbortController | null>(null);
+  const reportAbortRef = useRef<AbortController | null>(null);
+  const submitLockRef = useRef(false);
+
+  // Ensure selectedProjectId stays valid when the project list arrives or shrinks.
+  useEffect(() => {
+    if (projects.length === 0) {
+      if (selectedProjectId !== "") setSelectedProjectId("");
+      return;
+    }
+    if (!projects.some((p) => p.id === selectedProjectId)) {
+      setSelectedProjectId(projects[0]?.id ?? "");
+    }
+  }, [projects, selectedProjectId]);
+
+  const selectedProject = useMemo(
+    () => projects.find((p) => p.id === selectedProjectId) ?? null,
+    [projects, selectedProjectId],
+  );
+
+  const clearPrivateState = useCallback(() => {
+    previewAbortRef.current?.abort();
+    submitAbortRef.current?.abort();
+    reportAbortRef.current?.abort();
+    submitLockRef.current = false;
+    setPreview(null);
+    setSelectedPaths([]);
+    setConfirmed(false);
+    setIdempotencyKey(makeIdempotencyKey());
+    setSubmitting(false);
+    setCancelRequested(false);
+    setPreviewError(null);
+    setSubmitError(null);
+    setSummaries([]);
+    setActiveReport(null);
+    setActiveFindingId(null);
+    setSeverityFilter("all");
+    setDispositionFilter("all");
+    setReportError(null);
+    setView("start");
+  }, []);
+
+  // Clear all private state on project switch or when project trust is revoked.
+  useEffect(() => {
+    clearPrivateState();
+  }, [selectedProjectId, selectedProject?.trusted, clearPrivateState]);
+
+  // Load report history when a trusted project is selected.
+  useEffect(() => {
+    if (!selectedProject || !selectedProject.trusted) return;
+    const controller = new AbortController();
+    securityApi
+      .listReports(selectedProject.id, controller.signal)
+      .then((items) => {
+        if (!controller.signal.aborted) setSummaries(items);
+      })
+      .catch((error) => {
+        if (controller.signal.aborted) return;
+        if (isAccessLoss(error)) {
+          clearPrivateState();
+        }
+      });
+    return () => controller.abort();
+  }, [selectedProject, clearPrivateState]);
+
+  // Fetch exact redacted preview whenever project, selected paths, or manual refresh changes.
+  useEffect(() => {
+    if (!selectedProject || !selectedProject.trusted) return;
+    previewAbortRef.current?.abort();
+    const controller = new AbortController();
+    previewAbortRef.current = controller;
+    setLoadingPreview(true);
+    setPreviewError(null);
+
+    securityApi
+      .previewScope(selectedProject.id, selectedPaths, controller.signal)
+      .then((nextPreview) => {
+        if (controller.signal.aborted) return;
+        setPreview((prev) => {
+          if (
+            !prev ||
+            prev.snapshot_digest !== nextPreview.snapshot_digest ||
+            prev.provider_name !== nextPreview.provider_name ||
+            prev.model_name !== nextPreview.model_name
+          ) {
+            setConfirmed(false);
+            setIdempotencyKey(makeIdempotencyKey());
+          }
+          return nextPreview;
+        });
+      })
+      .catch((error) => {
+        if (controller.signal.aborted) return;
+        if (isAccessLoss(error)) {
+          clearPrivateState();
+          setPreviewError("Access to this project is unavailable.");
+        } else {
+          setPreview(null);
+          setConfirmed(false);
+          setPreviewError(errorMessage(error));
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadingPreview(false);
+      });
+
+    return () => controller.abort();
+  }, [selectedProject, selectedPaths, refreshNonce, clearPrivateState]);
+
+  const handleTogglePath = useCallback((path: string) => {
+    setConfirmed(false);
+    setSubmitError(null);
+    setIdempotencyKey(makeIdempotencyKey());
+    setSelectedPaths((prev) =>
+      prev.includes(path) ? prev.filter((p) => p !== path) : [...prev, path].sort(),
+    );
+  }, []);
+
+  const handleRequestReview = useCallback(async () => {
+    if (!selectedProject || !selectedProject.trusted || !preview || !confirmed) return;
+    if (submitLockRef.current || submitting) return;
+
+    submitLockRef.current = true;
+    setSubmitting(true);
+    setCancelRequested(false);
+    setSubmitError(null);
+
+    const controller = new AbortController();
+    submitAbortRef.current = controller;
+
+    try {
+      const report = await securityApi.startReview(
+        {
+          project_id: selectedProject.id,
+          selected_paths: preview.selected_files.map((f) => f.path),
+          snapshot_digest: preview.snapshot_digest,
+          confirmed: true,
+          idempotency_key: idempotencyKey,
+        },
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      setActiveReport(report);
+      setActiveFindingId(null);
+      setSeverityFilter("all");
+      setDispositionFilter("all");
+      setReportError(null);
+      setConfirmed(false);
+      setIdempotencyKey(makeIdempotencyKey());
+      setView("report");
+      setSummaries((prev) => [
+        {
+          id: report.id,
+          project_id: report.project_id,
+          reviewed_head_sha: report.reviewed_head_sha,
+          status: report.status,
+          created_at: report.created_at,
+          finding_count: report.findings.length,
+          stale: report.stale,
+        },
+        ...prev.filter((item) => item.id !== report.id),
+      ]);
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        setSubmitError(
+          "Cancellation requested locally. No automatic retry was performed; refresh history to verify whether a report was recorded.",
+        );
+      } else if (isAccessLoss(error)) {
+        clearPrivateState();
+        setSubmitError("Access to this project was revoked.");
+      } else {
+        setSubmitError(errorMessage(error));
+        if (error instanceof ApiFailure && error.status === 409) {
+          setConfirmed(false);
+          setIdempotencyKey(makeIdempotencyKey());
+        }
+      }
+    } finally {
+      submitLockRef.current = false;
+      setSubmitting(false);
+      setCancelRequested(false);
+    }
+  }, [selectedProject, preview, confirmed, submitting, idempotencyKey, clearPrivateState]);
+
+  const handleCancelRequest = useCallback(() => {
+    setCancelRequested(true);
+    submitAbortRef.current?.abort();
+  }, []);
+
+  const handleOpenReport = useCallback(
+    async (reportId: string) => {
+      if (!selectedProject || !selectedProject.trusted) return;
+      reportAbortRef.current?.abort();
+      const controller = new AbortController();
+      reportAbortRef.current = controller;
+      setReportError(null);
+
+      try {
+        const report = await securityApi.getReport(selectedProject.id, reportId, controller.signal);
+        if (controller.signal.aborted) return;
+        setActiveReport(report);
+        setActiveFindingId(null);
+        setView("report");
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        if (isAccessLoss(error)) {
+          clearPrivateState();
+        } else {
+          setReportError(errorMessage(error));
+        }
+      }
+    },
+    [selectedProject, clearPrivateState],
+  );
+
+  const handleUpdateDisposition = useCallback(
+    async (disposition: SecurityFindingDisposition) => {
+      if (!selectedProject || !activeReport || !activeFindingId) return;
+      setUpdatingFinding(true);
+      setReportError(null);
+      try {
+        const updated = await securityApi.updateFindingDisposition(
+          selectedProject.id,
+          activeReport.id,
+          activeFindingId,
+          disposition,
+        );
+        setActiveReport((prev) =>
+          prev
+            ? {
+                ...prev,
+                findings: prev.findings.map((f) => (f.id === updated.id ? updated : f)),
+              }
+            : null,
+        );
+      } catch (error) {
+        if (isAccessLoss(error)) {
+          clearPrivateState();
+        } else {
+          setReportError(errorMessage(error));
+        }
+      } finally {
+        setUpdatingFinding(false);
+      }
+    },
+    [selectedProject, activeReport, activeFindingId, clearPrivateState],
+  );
+
+  const handleDeleteReport = useCallback(async () => {
+    if (!selectedProject || !activeReport) return;
+    setDeleting(true);
+    setReportError(null);
+    try {
+      await securityApi.deleteReport(selectedProject.id, activeReport.id);
+      const deletedId = activeReport.id;
+      setSummaries((prev) => prev.filter((item) => item.id !== deletedId));
+      setActiveReport(null);
+      setActiveFindingId(null);
+      setView("start");
+    } catch (error) {
+      if (isAccessLoss(error)) {
+        clearPrivateState();
+      } else {
+        setReportError(errorMessage(error));
+      }
+    } finally {
+      setDeleting(false);
+    }
+  }, [selectedProject, activeReport, clearPrivateState]);
+
+  const activeFinding = useMemo(
+    () => activeReport?.findings.find((f) => f.id === activeFindingId) ?? null,
+    [activeReport, activeFindingId],
+  );
+
+  return (
+    <div className="psr-page">
+      <div className="psr-layout">
+        <div className="psr-main">
+          {view === "start" && (
+            <SecurityReviewStart
+              projects={projects}
+              selectedProjectId={selectedProjectId}
+              selectedProject={selectedProject}
+              preview={preview}
+              selectedPaths={selectedPaths}
+              loadingPreview={loadingPreview}
+              previewError={previewError}
+              confirmed={confirmed}
+              submitting={submitting}
+              cancelRequested={cancelRequested}
+              submitError={submitError}
+              onSelectProject={setSelectedProjectId}
+              onTogglePath={handleTogglePath}
+              onRefreshPreview={() => setRefreshNonce((n) => n + 1)}
+              onConfirmedChange={setConfirmed}
+              onRequestReview={handleRequestReview}
+              onCancelRequest={handleCancelRequest}
+            />
+          )}
+
+          {view === "report" && activeReport && (
+            <SecurityReviewReport
+              report={activeReport}
+              severityFilter={severityFilter}
+              dispositionFilter={dispositionFilter}
+              deleting={deleting}
+              error={reportError}
+              onSeverityFilterChange={setSeverityFilter}
+              onDispositionFilterChange={setDispositionFilter}
+              onSelectFinding={(finding) => {
+                setActiveFindingId(finding.id);
+                setReportError(null);
+                setView("finding");
+              }}
+              onDeleteReport={handleDeleteReport}
+              onStartNewReview={() => {
+                setActiveFindingId(null);
+                setView("start");
+              }}
+            />
+          )}
+
+          {view === "finding" && activeReport && activeFinding && (
+            <SecurityReviewFinding
+              finding={activeFinding}
+              reviewedHeadSha={activeReport.reviewed_head_sha}
+              stale={activeReport.stale}
+              updating={updatingFinding}
+              error={reportError}
+              onBackToReport={() => {
+                setActiveFindingId(null);
+                setReportError(null);
+                setView("report");
+              }}
+              onUpdateDisposition={handleUpdateDisposition}
+            />
+          )}
+        </div>
+
+        <aside className="psr-history" aria-label="Saved private reports">
+          <div className="psr-card">
+            <h3 className="psr-section-title">Private reports</h3>
+            <p className="psr-muted">
+              Owner-only local reports for {selectedProject?.name ?? "this project"}.
+            </p>
+            {summaries.length === 0 ? (
+              <p className="psr-muted">No saved reports yet.</p>
+            ) : (
+              <ul className="psr-history-list">
+                {summaries.map((item) => {
+                  const selected = activeReport?.id === item.id && view !== "start";
+                  return (
+                    <li key={item.id}>
+                      <button
+                        type="button"
+                        className={`psr-history-item${selected ? " is-selected" : ""}`}
+                        onClick={() => handleOpenReport(item.id)}
+                      >
+                        <span className="psr-mono">{item.reviewed_head_sha.slice(0, 10)}</span>
+                        <span className="psr-history-meta">
+                          {item.finding_count}{" "}
+                          {item.finding_count === 1 ? "concern" : "concerns"}
+                          {item.stale ? " · Stale" : ""}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}

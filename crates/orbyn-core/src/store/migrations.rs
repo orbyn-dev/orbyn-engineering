@@ -1,5 +1,4 @@
-//! Ordered, forward-only schema. Each entry applies once inside a transaction
-//! and is recorded in `schema_migrations`. Published entries never change.
+//! Ordered, forward-only schema; each entry applies once in `schema_migrations` and never changes.
 
 use super::crew_schema::{
     CREW_AUTONOMY, CREW_AUTOPILOT, CREW_BACKGROUND, CREW_BACKGROUND_RUN_BUDGET, CREW_BUS,
@@ -134,6 +133,7 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (124, include_str!("crew_plan_steps.sql")),
     (125, include_str!("session_plan_continuations.sql")),
     (126, include_str!("step_watches.sql")),
+    (127, include_str!("sql/private_security_reviews.sql")),
 ];
 
 // What each install, update and removal of an engine did: when, whether it worked, why not, the

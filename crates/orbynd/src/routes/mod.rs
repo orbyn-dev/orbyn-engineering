@@ -62,6 +62,7 @@ pub mod stream_mux;
 mod terminal;
 mod text_generators;
 mod threads;
+mod tools;
 mod ui;
 mod updates;
 pub mod usage;
@@ -222,6 +223,7 @@ pub fn router(state: AppState) -> Router {
         .merge(runs::routes(state.clone()))
         .merge(interactions::routes())
         .merge(skills::routes())
+        .merge(tools::routes())
         .merge(gate::routes())
         .merge(governance::routes())
         .merge(stream::routes())
