@@ -8,7 +8,7 @@ use orbyn_contracts::{
 use crate::app::Core;
 use crate::error::{CoreError, Result};
 use crate::store::{IssueWatchRow, IssueWatchUpdate};
-use crate::util::now;
+use crate::util::{link_scan::extract_forge_links, now};
 
 /// Watching ends after this many wakes in a row that bring only comments.
 pub(crate) const MAX_COMMENT_WAKES: u32 = 10;
@@ -120,7 +120,7 @@ impl Core {
         let _ = self
             .store
             .delete_link_suggestion(thread_id, LinkSuggestionKind::Issue, &canonical);
-        for link in crate::conversation::runs::link_scan::extract_forge_links(&summary.url) {
+        for link in extract_forge_links(&summary.url) {
             if link.kind == LinkSuggestionKind::Issue && link.target_key != canonical {
                 let _ = self.store.delete_link_suggestion(
                     thread_id,

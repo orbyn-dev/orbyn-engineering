@@ -29,8 +29,7 @@ use serde_json::json;
 
 use crate::agents::driver::SteerMessage;
 
-use super::super::guard::{key_needles, refuse_leak, refuse_secret};
-use super::super::leases::internal;
+use super::super::guard::{refuse_leak, refuse_secret};
 use super::{DeliveryClaims, DeliveryKey};
 use crate::app::Core;
 use crate::store::{CrewRun, CrewTask};
@@ -94,24 +93,6 @@ fn announcement(message: &CrewMessage) -> String {
 }
 
 impl Core {
-    /// What the answer keys of a crew's tasks must never share with a worker (H1).
-    pub(crate) fn crew_key_needles(&self, crew_id: &str) -> Result<Vec<String>, CrewError> {
-        let mut needles = Vec::new();
-        for (task, _) in self.store.crew_tasks_in_crew(crew_id).map_err(internal)? {
-            if let Some(key) = self.store.crew_answer_key(&task.id).map_err(internal)? {
-                needles.extend(key_needles(&key));
-            }
-            // A repro the lead used to decide a finding is stored apart from any key, and is as secret as one.
-            for repro in self.store.crew_repros_of(&task.id).map_err(internal)? {
-                if let Ok(check) = serde_json::from_str::<orbyn_contracts::CrewCheck>(&repro.repro)
-                {
-                    needles.extend(crate::crew::guard::check_needles(&[check]));
-                }
-            }
-        }
-        Ok(needles)
-    }
-
     /// The text for a recipient, or a plain notice when the message may not leave the core.
     /// True when it was withheld.
     pub(crate) fn outbound(

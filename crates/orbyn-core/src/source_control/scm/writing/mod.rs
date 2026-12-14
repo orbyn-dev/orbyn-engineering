@@ -231,14 +231,25 @@ impl Core {
         actor: &str,
     ) -> Result<()> {
         let mut action = prepared.action.clone();
-        let model = crate::agents::text_models::text_model_for(
-            &self.store,
-            &self.engines,
+        let global_models = self.preference("text_generation_models", None)?;
+        let project_views = self.preferences(Some(&thread.project_id))?;
+        let per_engine =
+            crate::util::text_models::effective_text_model_map(global_models, &project_views);
+        let legacy_val = self.preference("text_generation_model", Some(&thread.project_id))?;
+        let legacy = legacy_val.as_str().unwrap_or_default();
+        let models = self
+            .engines
+            .models(&thread.engine, false)
+            .await
+            .map(|catalog| catalog.models)
+            .unwrap_or_default();
+        let model = crate::util::text_models::choose(
             &thread.engine,
-            Some(&thread.project_id),
+            &per_engine,
+            legacy,
+            &models,
             thread.model.as_deref(),
         )
-        .await?
         .ok_or_else(|| {
             invalid("Choose a text generation or thread model, or enter text manually.")
         })?

@@ -5,7 +5,7 @@
 //!
 //! Any path under the prefix that is not a listed read counts as a change.
 
-use crate::account::changes::{normalize, paths_with_prefix, pattern_matches};
+use crate::util::path_patterns::{normalize, paths_with_prefix, pattern_matches};
 
 /// Every route under `/api/settings/secrets` that changes state, as `(method, path)`. A `{id}` segment matches any one segment.
 pub const STATE_CHANGING: &[(&str, &str)] = &[

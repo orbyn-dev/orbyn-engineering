@@ -93,9 +93,12 @@ mod worktree;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use flow::scrub::Scrub;
+pub(crate) use crate::redaction::Scrub;
 pub(crate) use workers::worker_refusal;
 
+pub use crate::redaction::{
+    find_secret, key_needles, redact, refuse_leak, refuse_secret, withhold,
+};
 pub use artifact_retention::DEFAULT_ARTIFACT_RETENTION_DAYS;
 pub(crate) use autopilot::GateReview;
 pub use autopilot::{
@@ -120,7 +123,6 @@ pub use classes::{
     classify_paths, read_class_file,
 };
 pub use gather::{LeftOut, Machine};
-pub use guard::{find_secret, key_needles, redact, refuse_leak, refuse_secret, withhold};
 pub(crate) use leases::LeaseGuard;
 pub use leases::{LEASE_RELEASE_TOOL, LEASE_REQUEST_TOOL, LEASE_TOOLS, refuse_protected};
 pub use needs_you::WORKER_STOPPED_TWICE;

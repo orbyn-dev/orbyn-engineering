@@ -12,8 +12,8 @@ use serde_json::json;
 
 use super::*;
 use crate::app::Core;
-use crate::crew::{find_secret, redact, refuse_secret};
 use crate::error::CoreError;
+use crate::redaction::{find_secret, redact, refuse_secret};
 use crate::store::NewProject;
 use crate::testing::TempDir;
 use crate::{CoreConfig, redaction::Surface};

@@ -8,6 +8,8 @@ use serde_json::Value;
 
 use super::merge::{Field, Record, Stamp};
 use super::settings_record::{MAX_VALUE_BYTES, record_bytes};
+pub use crate::util::local_device_name;
+use crate::util::sanitize_text;
 
 pub const ZONE: &str = "engineering.usage";
 pub const RECORD_TYPE: &str = "usage_snapshot";
@@ -94,16 +96,6 @@ pub fn sanitize_device_id(raw: &str) -> String {
     } else {
         final_id.to_owned()
     }
-}
-
-/// Returns the local machine's display name from the OS hostname without leaking paths.
-pub fn local_device_name() -> String {
-    let raw = sysinfo::System::host_name().unwrap_or_default();
-    let cleaned: String = raw
-        .chars()
-        .filter(|c| !c.is_control() && *c != '/' && *c != '\\')
-        .collect();
-    sanitize_text(&cleaned, MAX_DEVICE_NAME_LEN, "Orbyn device")
 }
 
 /// Returns the normalized local OS label.
@@ -441,21 +433,6 @@ fn is_valid_day(day: &str) -> bool {
 
 fn strip_control(text: &str) -> String {
     text.chars().filter(|c| !c.is_control()).collect()
-}
-
-fn sanitize_text(raw: &str, max_chars: usize, fallback: &str) -> String {
-    let cleaned: String = raw
-        .trim()
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(max_chars)
-        .collect();
-    let trimmed = cleaned.trim();
-    if trimmed.is_empty() {
-        fallback.to_owned()
-    } else {
-        trimmed.to_owned()
-    }
 }
 
 #[cfg(test)]

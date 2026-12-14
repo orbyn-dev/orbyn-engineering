@@ -7,6 +7,8 @@
 //! state-changing path is still refused, and a path under `/api/account/` that this module does
 //! not know is treated as changing state until someone lists it as a read.
 
+pub use crate::util::path_patterns::{normalize, paths_with_prefix, pattern_matches};
+
 /// Every route under `/api/account` that changes state, as `(method, path)`. A `{name}` segment matches any one segment.
 pub const STATE_CHANGING: &[(&str, &str)] = &[
     ("DELETE", "/api/account/devices/{id}"),
@@ -45,66 +47,6 @@ pub const READS: &[(&str, &str)] = &[
 
 const PREFIX: &str = "/api/account";
 
-fn segments(path: &str) -> Vec<&str> {
-    path.split('/').filter(|part| !part.is_empty()).collect()
-}
-
-fn matches(pattern: &str, path: &str) -> bool {
-    let (pattern, path) = (segments(pattern), segments(path));
-    pattern.len() == path.len()
-        && pattern
-            .iter()
-            .zip(&path)
-            // A `{name}` segment is a placeholder: the route table spells the same parameter `{id}` and `{thread_id}`.
-            .all(|(want, got)| (want.starts_with('{') && want.ends_with('}')) || want == got)
-}
-
-/// `text` with the percent-encoding of letters, digits and `-._~` undone.
-fn decode_unreserved(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut at = 0;
-    while at < bytes.len() {
-        let pair = (bytes[at] == b'%' && at + 2 < bytes.len())
-            .then(|| std::str::from_utf8(&bytes[at + 1..at + 3]).ok())
-            .flatten()
-            .and_then(|hex| u8::from_str_radix(hex, 16).ok())
-            .filter(|byte| {
-                byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~')
-            });
-        match pair {
-            Some(byte) => {
-                decoded.push(byte);
-                at += 3;
-            }
-            None => {
-                decoded.push(bytes[at]);
-                at += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&decoded).into_owned()
-}
-
-/// The path as the account routes would read it: lowercase, no query or fragment, no `.` or `..`
-/// segment, no repeated slash, and the percent-encoding of letters, digits and `-._~` undone, so
-/// `%61ccount` is `account`. A path that does not start at `/api/account` after that is not one.
-pub fn normalize(path: &str) -> String {
-    let end = path.find(['?', '#']).unwrap_or(path.len());
-    let lower = decode_unreserved(&path[..end]).to_lowercase();
-    let mut kept: Vec<&str> = Vec::new();
-    for part in lower.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                kept.pop();
-            }
-            other => kept.push(other),
-        }
-    }
-    format!("/{}", kept.join("/"))
-}
-
 /// Whether `path` is under the account API at all.
 pub fn is_account_path(path: &str) -> bool {
     let path = normalize(path);
@@ -120,40 +62,14 @@ pub fn changes_account_state(path: &str) -> bool {
     }
     STATE_CHANGING
         .iter()
-        .any(|(_, route)| matches(route, &path))
-        || !READS.iter().any(|(_, route)| matches(route, &path))
+        .any(|(_, route)| pattern_matches(route, &path))
+        || !READS.iter().any(|(_, route)| pattern_matches(route, &path))
 }
 
 /// The account-API paths a piece of text names: each occurrence of `/api/account` up to the end of
 /// its path. A host in front, quotes and a scheme do not matter.
 pub fn account_paths_in(text: &str) -> Vec<String> {
     paths_with_prefix(text, PREFIX)
-}
-
-/// Each occurrence of `prefix` (lowercase, such as `/api/account`) in `text`, up to the end of its path, found
-/// the way `normalize` reads a path: percent-encoded letters undone, case ignored.
-pub fn paths_with_prefix(text: &str, prefix: &str) -> Vec<String> {
-    let text = &decode_unreserved(text);
-    let lower = text.to_ascii_lowercase();
-    let mut found = Vec::new();
-    let mut from = 0;
-    while let Some(at) = lower[from..].find(prefix) {
-        let start = from + at;
-        let rest = &text[start..];
-        let end = rest
-            .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`' | ')' | ',' | ';'))
-            .unwrap_or(rest.len());
-        found.push(rest[..end].to_owned());
-        from = start + prefix.len();
-    }
-    found
-}
-
-/// A `{name}` segment of a route pattern matches any one segment of a path. The crew and redaction route lists are
-/// checked through this matcher too, and the protocol spells the same parameter `{id}` there and `{thread_id}` in the
-/// route table, so the placeholder is the segment's shape, not its name.
-pub fn pattern_matches(pattern: &str, path: &str) -> bool {
-    matches(pattern, path)
 }
 
 #[cfg(test)]
