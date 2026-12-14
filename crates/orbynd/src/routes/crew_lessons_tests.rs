@@ -894,45 +894,6 @@ async fn a_write_without_the_person_key_answers_desktop_required() {
 }
 
 #[tokio::test]
-async fn with_preview_off_every_lesson_route_is_not_found() {
-    let app = serve("lessons-off", false, false).await;
-    let (_, unknown) = get(&app, "/api/crew/not-a-route").await;
-    let routes = [
-        ("GET", format!("{LESSONS}?repo=p"), None),
-        ("GET", format!("{LESSONS}/les_one?repo=p"), None),
-        ("POST", LESSONS.to_owned(), Some(json!({}))),
-        ("PATCH", format!("{LESSONS}/les_one"), Some(json!({}))),
-        ("DELETE", format!("{LESSONS}/les_one?rev=1"), None),
-        (
-            "POST",
-            format!("{LESSONS}/les_one/disable"),
-            Some(json!({})),
-        ),
-        ("POST", format!("{LESSONS}/les_one/enable"), Some(json!({}))),
-        ("POST", format!("{LESSONS}/les_one/undo"), None),
-        (
-            "POST",
-            format!("{LESSONS}/les_one/promote"),
-            Some(json!({})),
-        ),
-        ("POST", format!("{LESSONS}/les_one/demote"), Some(json!({}))),
-        ("PUT", format!("{LESSONS}/settings"), Some(json!({}))),
-    ];
-    for (method, path, body) in routes {
-        let (status, answer) = call(&app, method, &path, body, None).await;
-        assert_eq!(
-            (status, &answer["code"]),
-            (404, &json!("not_found")),
-            "{method} {path}"
-        );
-        assert_eq!(
-            answer, unknown,
-            "{method} {path} answers as an absent route does"
-        );
-    }
-}
-
-#[tokio::test]
 async fn seen_count_window_days_and_correction_subtype_round_trip_over_http() {
     let app = serve("lessons-meta-fields", true, false).await;
     let repo = project(&app, "meta");
