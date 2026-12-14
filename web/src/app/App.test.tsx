@@ -742,7 +742,7 @@ describe("App against the mock API", () => {
     expect(document.body.textContent).not.toMatch(/api key|paste your token/i);
   });
 
-  it("shows the thread details with real data only", async () => {
+  it("shows the thread activity surface with real data only", async () => {
     go("#/threads/t-approval");
     window.matchMedia = ((query: string) => ({
       matches: query.includes("min-width"),
@@ -755,12 +755,12 @@ describe("App against the mock API", () => {
     await user.click(await screen.findByRole("button", { name: "Thread menu" }));
     await user.click(await screen.findByRole("menuitem", { name: "Details" }));
     const context = await screen.findByRole("complementary", { name: "Thread context" });
-    const details = await within(context).findByRole("group", { name: "Thread details" });
     expect(screen.queryByRole("dialog", { name: "Thread details" })).toBeNull();
-    await waitFor(() => expect(details).toHaveTextContent("+42 −3"));
-    expect(within(details).getByText("approval-timeout")).toBeInTheDocument();
-    expect(within(details).queryByText("Commit")).toBeNull();
-    expect(within(details).getByText("Open in an outside editor")).toBeInTheDocument();
+    expect(within(context).getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
+    expect(await within(context).findByRole("combobox", { name: "Activity scope" })).toBeInTheDocument();
+    expect(within(context).getByText("Latest run · Awaiting approval")).toBeInTheDocument();
+    expect(within(context).queryByText("Commit")).toBeNull();
+    expect(within(document.querySelector<HTMLElement>(".topbar")!).getByText("approval-timeout")).toBeInTheDocument();
   });
 
   it("opens the command palette and goes to a result", async () => {
@@ -970,7 +970,7 @@ describe("App against the mock API", () => {
     setViewportWidth(1700);
     useUi.setState({
       panelOpen: true,
-      layouts: { "t-done": { panelTab: "diff", panelTabOrder: ["diff", "browser", "activity", "side", "tools"], panelTabsClosed: ["tools"], terminalOpen: false, panelMaximized: false, panelWidth: null, sideChat: null } },
+      layouts: { "t-done": { panelTab: "diff", panelTabOrder: ["diff", "browser", "activity", "tools"], panelTabsClosed: ["tools"], terminalOpen: false, panelMaximized: false, panelWidth: null, sideChat: null } },
     });
     go("#/threads/t-done");
     render(<App />);

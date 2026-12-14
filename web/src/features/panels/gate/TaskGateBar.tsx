@@ -1,7 +1,6 @@
 import { Check, Loader2, RotateCw, X } from "lucide-react";
 import { useState } from "react";
 import { navigate } from "../../../product/state/route";
-import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Button } from "../../../ui/controls";
 import { BotFace, useCrewFlag, useCrewProfiles } from "../../crew";
@@ -24,7 +23,7 @@ export function TaskGateBar({ threadId }: { threadId: string }) {
 
   if (!gate) return null;
 
-  const openPanel = () => useUi.getState().reopenPanelTab("gate");
+  const openPanel = () => navigate({ name: "gate" });
   const openReviewerSetup = () =>
     navigate({ name: "crew", tab: "setup", ...(projectId ? { repo: projectId } : {}) });
 

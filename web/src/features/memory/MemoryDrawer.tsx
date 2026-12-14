@@ -5,7 +5,7 @@ import type { MemoryStatus } from "../../generated/MemoryStatus";
 import type { UpdateMemoryInput } from "../../generated/UpdateMemoryInput";
 import { relativeTime } from "../../lib/format";
 import { toFailure } from "../../lib/useAsync";
-import { useUi, type ContextTab } from "../../product/state/ui";
+import { navigate } from "../../product/state/route";
 import { Button, Field, IconButton, Pill, type PillTone } from "../../ui/controls";
 import { useEscapeClose } from "../../ui/useEscapeClose";
 
@@ -249,7 +249,7 @@ export function MemoryDrawer({
 }
 
 /**
- * Thread top-bar toggle for the right panel's inline Memory tab.
+ * Thread top-bar button to open the Memory view.
  */
 export function ThreadMemoryButton({
   projectId: _projectId,
@@ -258,15 +258,13 @@ export function ThreadMemoryButton({
   projectId: string;
   projectName?: string | null;
 }) {
-  const pressed = useUi((state) => state.panelOpen && (state.panelTab as string | null) === "memory");
   return (
     <Button
       small
       tone="quiet"
       className="mem-thread-btn"
       icon={<Brain size={15} aria-hidden />}
-      aria-pressed={pressed}
-      onClick={() => useUi.getState().togglePanel("memory" as ContextTab)}
+      onClick={() => navigate({ name: "memory" })}
     >
       Memory
     </Button>

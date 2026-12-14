@@ -23,7 +23,7 @@ beforeEach(() => {
   vi.spyOn(api, "diff").mockResolvedValue([]);
   vi.spyOn(api, "keybindings").mockResolvedValue({ rules: [], issues: [] } as never);
   useConnection.setState({ offline: false, serviceDown: false });
-  useUi.setState({ panelOpen: true, panelTab: "diff", panelMaximized: false, panelTabOrder: ["diff", "browser", "activity", "side", "tools"], panelTabsClosed: [] });
+  useUi.setState({ panelOpen: true, panelTab: "diff", panelMaximized: false, panelTabOrder: ["diff", "browser", "activity", "tools"], panelTabsClosed: [] });
 });
 
 describe("view.reopenClosed (mod+shift+t)", () => {

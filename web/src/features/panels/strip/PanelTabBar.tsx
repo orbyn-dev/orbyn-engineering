@@ -1,5 +1,5 @@
 import { ChevronDown, Plus, X, type LucideIcon } from "lucide-react";
-import type { KeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode, RefObject } from "react";
+import { memo, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import type { RightTab } from "../../../product/state/ui";
 import { slotShift, type TabDrag } from "./tabDrag";
 
@@ -102,7 +102,7 @@ function normalizeProps(props: PanelTabBarProps) {
 }
 
 /** Browser-style 44px tab strip shared by the thread panel and file panel. */
-export function PanelTabBar(props: PanelTabBarProps) {
+export const PanelTabBar = memo(function PanelTabBar(props: PanelTabBarProps) {
   const { stripRef, listRef, drag = null, onStartDrag, wasDrag, folded = false, moreOpen = false, plusRef, plusOpen = false } = props;
   const { items, active, idPrefix, controlsPrefix, onSelect, onClose, onKeyDown, onContextMenu, onToggleMore, onTogglePlus, endControls } = normalizeProps(props);
 
@@ -177,4 +177,4 @@ export function PanelTabBar(props: PanelTabBarProps) {
       <div className="ctx-end">{endControls}</div>
     </header>
   );
-}
+});

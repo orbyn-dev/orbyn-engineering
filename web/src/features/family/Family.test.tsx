@@ -104,7 +104,7 @@ describe("Linked chip", () => {
 
   it("routes Crew subagent worker clicks to the parent thread's native bot:<botId> panel tab instead of navigating to a read-only subagent page", async () => {
     useBotSessionFocus.getState().clear();
-    useUi.setState({ panelOpen: false, panelTab: "details" });
+    useUi.setState({ panelOpen: false, panelTab: "activity" });
     const crewWorker = make("w-rev", "a", "subagent", "Crew @review");
     const crewBuildWorker = make("w-build", "a", "subagent", "Worker custom title");
     useWorkspace.setState({
