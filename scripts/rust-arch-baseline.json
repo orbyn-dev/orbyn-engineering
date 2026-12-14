@@ -42,7 +42,7 @@
     "crates/orbyn-core/src/store/mod.rs": 1592,
     "crates/orbyn-core/src/store/runs.rs": 2370,
     "crates/orbyn-core/src/tools/mcp/tools/tests.rs": 3775,
-    "crates/orbynd/src/routes/classes.rs": 1790,
+    "crates/orbynd/src/routes/classes.rs": 1506,
     "crates/orbynd/src/routes/crew.rs": 1661,
     "crates/orbynd/tests/crew/crew_live_delegation.rs": 2803,
     "crates/orbynd/tests/devices_preview/preview.rs": 1520,

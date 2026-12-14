@@ -413,7 +413,7 @@ tests cover the capability limits.
 
 ### Real-service tests and what stays core-only
 
-`crates/orbynd/tests/code_mode_runs.rs` starts a real `orbynd` with the real Person gate and drives
+`crates/orbynd/tests/engines/code_mode_runs.rs` starts a real `orbynd` with the real Person gate and drives
 runs the way an engine does (the fake engine calls `orbyn_code_run` on the run's own `/mcp/{token}`
 endpoint, the service runs the script in QuickJS, and each run is read back from
 `GET /api/code-runs/{id}`). It covers an Allow and a Deny on a held effect call, the syntax, runtime,
@@ -499,7 +499,7 @@ route below answers `404`.
 
 ### Tested against the real service
 
-`crates/orbynd/tests/code_mode_switch.rs` drives the switch and read routes over HTTP against a real
+`crates/orbynd/tests/engines/code_mode_switch.rs` drives the switch and read routes over HTTP against a real
 `orbynd`: `the_switch_is_off_by_default_for_a_known_engine_and_an_unknown_one`,
 `the_switch_writes_what_it_stored_and_survives_a_restart`, `a_refused_switch_write_is_not_stored`,
 `an_extra_field_is_ignored_by_the_switch_write`,
