@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ApiFailure, request } from "../../api/client";
 import { useAsync } from "../../lib/useAsync";
+import { loadDevMock } from "../../product/devMocks";
 import type { CursorThreadApi, NoticeState } from "./contract";
 
 /**
@@ -31,7 +32,9 @@ const listeners = new Set<() => void>();
 // Dev only: `#/preview/cursor-thread` installs the mock so the screens can be seen before the routes exist. In a production build
 // the flag is false, this branch is dead code and the mock is never emitted.
 if (__ORBYN_PREVIEWS__ && typeof location !== "undefined" && location.hash.startsWith("#/preview/cursor-thread")) {
-  void import("../../../mock/cursorThread").then((module) => setCursorThreadApi(module.createCursorThreadMock({ delayMs: 300 })));
+  void loadDevMock<{ createCursorThreadMock(options: { delayMs: number }): CursorThreadApi }>("cursorThread").then((module) => {
+    if (module) setCursorThreadApi(module.createCursorThreadMock({ delayMs: 300 }));
+  });
 }
 
 export const cursorThreadApi = (): CursorThreadApi => current;

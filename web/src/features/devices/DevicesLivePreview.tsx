@@ -1,11 +1,20 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { loadDevMock } from "../../product/devMocks";
 import { Button, Pill } from "../../ui/controls";
 import { setDevicesApi } from "./api";
-import type { Device } from "./contract";
+import type { Device, DevicesApi, PlatformStatus } from "./contract";
 import { DeviceView } from "./DeviceView";
 import { plain, platformLabel, screenshotSrc, stateLabel } from "./model";
-import { setDevicesPlannedApi, type DevicePoint } from "./planned";
+import { setDevicesPlannedApi, type DevicePoint, type DevicesPlannedApi } from "./planned";
 import "./devices.css";
+
+interface DevicesLiveMockModule {
+  createDevicesMock(options: { devices: Device[]; platforms: PlatformStatus[]; delayMs: number }): DevicesApi;
+  createDevicesPlannedMock(options: {
+    supported: boolean;
+    live: { screen?: string; cursor?: DevicePoint; agent: "off" | "driving" | "paused"; agentName: string } | false;
+  }): DevicesPlannedApi;
+}
 
 /**
  * DEV-ONLY frames for the phase-2 device work (`#/preview/devices?frame=<id>`): the live screen sketch,
@@ -175,8 +184,8 @@ export function DevicesLivePreview({ frame }: { frame: string }) {
 
   useEffect(() => {
     let live = true;
-    void Promise.all([import("../../../mock/devices"), import("../../../mock/deviceScreens")]).then(([m, screens]) => {
-      if (!live) return;
+    void Promise.all([loadDevMock<DevicesLiveMockModule>("devices"), loadDevMock<Screens>("deviceScreens")]).then(([m, screens]) => {
+      if (!live || !m || !screens) return;
       const next = configFor(frame, screens);
       setDevicesApi(m.createDevicesMock({ devices: next.devices, platforms: [{ platform: "android", available: true }, { platform: "ios", available: true }], delayMs: 0 }));
       setDevicesPlannedApi(m.createDevicesPlannedMock({
