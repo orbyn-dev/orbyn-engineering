@@ -57,7 +57,7 @@ use crate::http::{ApiFailure, ApiJson, ApiResult, AppState, QueryMap};
 /// The guard of each state-changing route, as `(method, path, guard)`. The paths are `orbyn_core::crew::changes::STATE_CHANGING`
 /// with `{id}` for the task; the route-table test checks the two agree and that every route is listed there or in `READS`.
 #[cfg(test)]
-pub use super::crew_guards::GUARDS;
+pub use super::classes::crew_guards::GUARDS;
 
 pub fn routes(state: AppState) -> Router<AppState> {
     let writes = Router::new()

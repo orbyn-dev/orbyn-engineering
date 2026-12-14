@@ -68,7 +68,7 @@ pub const FIELD_LEVEL: &[(&str, &str, &str)] = &[
 fn needs_key(method: &str, pattern: &str) -> bool {
     let method = if method == "HEAD" { "GET" } else { method };
     ENFORCED.iter().any(|(m, p)| (*m, *p) == (method, pattern))
-        && PERSON.iter().any(|(m, p, _)| (*m, *p) == (method, pattern))
+        && person::all_routes().any(|(m, p, _)| (*m, *p) == (method, pattern))
 }
 
 /// Refuses an enforced `Person` route without this launch's person key, with 403. Runs after `require_auth`, so a
@@ -99,6 +99,7 @@ pub async fn require_person(
 }
 
 /// `(method, path, why)` for each `Person` route.
+pub mod crew_guards;
 mod person;
 pub use person::PERSON;
 

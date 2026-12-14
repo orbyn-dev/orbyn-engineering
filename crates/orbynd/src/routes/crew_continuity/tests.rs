@@ -9,10 +9,10 @@ use orbyn_core::crew::fixtures;
 use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
 
-use super::fixture::{Server, TempDir};
-use super::router;
 use crate::http::AppState;
 use crate::http::access::Access;
+use crate::routes::fixture::{Server, TempDir};
+use crate::routes::router;
 
 struct Served {
     port: u16,

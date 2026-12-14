@@ -76,3 +76,6 @@ async fn clear_hold(
         state.core.crew_clear_provider_hold(&project, &hold_id)?,
     ))
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,5 +1,6 @@
 //! Guard descriptions for every state-changing Crew route.
 
+#[allow(dead_code)]
 pub const GUARDS: &[(&str, &str, &str)] = &[
     (
         "POST",

@@ -21,21 +21,18 @@ macro_rules! example {
 fn object(text: &str) -> CrewObject {
     CrewObject::parse(&serde_json::from_str::<Value>(text).unwrap()).unwrap()
 }
-
 fn brief() -> Brief {
     match object(example!("brief.valid.basic")) {
         CrewObject::Brief(brief) => brief,
         _ => unreachable!(),
     }
 }
-
 fn key() -> AnswerKey {
     match object(example!("answer-key.valid.basic")) {
         CrewObject::AnswerKey(key) => key,
         _ => unreachable!(),
     }
 }
-
 fn open() -> (TempDir, Store) {
     let dir = TempDir::new();
     let store = Store::open(&dir.path().join("orbyn.sqlite3"), "epoch-a").unwrap();

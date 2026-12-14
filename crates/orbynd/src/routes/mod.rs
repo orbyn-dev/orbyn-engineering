@@ -25,7 +25,6 @@ mod crew_decisions;
 mod crew_dev;
 mod crew_escapes;
 mod crew_futures;
-mod crew_guards;
 mod crew_lessons;
 mod crew_map;
 mod crew_oracle;
@@ -96,8 +95,6 @@ mod crew_capacity_tests;
 mod crew_channel_tests;
 #[cfg(test)]
 mod crew_classes_tests;
-#[cfg(test)]
-mod crew_continuity_tests;
 #[cfg(test)]
 mod crew_dashboard_tests;
 #[cfg(test)]
