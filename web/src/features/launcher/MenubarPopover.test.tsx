@@ -265,3 +265,85 @@ it("refreshes plan usage on menubar://opened and window focus, aborting prior in
   resolvers[2]?.({ pooled: [], unavailable: [], engines: [] });
   await waitFor(() => expect(screen.getByText("Free / local engines")).toBeVisible());
 });
+
+it("renders Plan usage progress meter, reset label, warn/danger tones, and hides meter when local-only", async () => {
+  const resetsAt = new Date(2026, 11, 10, 9, 0, 0).toISOString();
+  const makeLimits = (usedPercent: number): LimitsOverview => ({
+    pooled: [],
+    unavailable: [],
+    engines: [
+      {
+        engine: "codex",
+        checked_at: minsAgo(1),
+        limits: {},
+        plan: "Pro",
+        windows: [{ id: "secondary", label: "Weekly limit", used_percent: usedPercent, window_minutes: 10080, resets_at: resetsAt }],
+      },
+    ],
+  });
+
+  const { rerender } = render(
+    <MenubarPopover platform="macos" shortcutRegistered={true} loadLimits={async () => makeLimits(95)} now={NOW} />,
+  );
+
+  const warnBar = await screen.findByRole("progressbar", { name: "Plan usage" });
+  expect(warnBar).toHaveAttribute("aria-valuenow", "95");
+  expect(warnBar).toHaveAttribute("aria-valuemin", "0");
+  expect(warnBar).toHaveAttribute("aria-valuemax", "100");
+  expect(warnBar).toHaveAttribute("data-tone", "warn");
+  expect(screen.getByText("Pro")).toBeVisible();
+  expect(screen.getByText("Resets Thu 09:00")).toBeVisible();
+
+  rerender(<MenubarPopover platform="macos" shortcutRegistered={true} usageText="Pro · 100% of weekly limit" now={NOW} />);
+  const dangerBar = screen.getByRole("progressbar", { name: "Plan usage" });
+  expect(dangerBar).toHaveAttribute("aria-valuenow", "100");
+  expect(dangerBar).toHaveAttribute("data-tone", "danger");
+
+  rerender(<MenubarPopover platform="macos" shortcutRegistered={true} usageText="Free / local engines" now={NOW} />);
+  expect(screen.queryByRole("progressbar")).toBeNull();
+  expect(screen.getByText("Free / local engines")).toBeVisible();
+});
+
+it("triggers Settings… action via callback or open_settings_quick_launcher command", async () => {
+  const onOpenSettings = vi.fn();
+  const user = userEvent.setup();
+  const { unmount } = render(
+    <MenubarPopover
+      platform="macos"
+      shortcutRegistered={true}
+      usageText="Free / local engines"
+      now={NOW}
+      onOpenSettings={onOpenSettings}
+    />,
+  );
+
+  const settingsBtn = screen.getByRole("button", { name: /Settings…/ });
+  expect(settingsBtn).toHaveTextContent("⌘,");
+  await user.click(settingsBtn);
+  expect(onOpenSettings).toHaveBeenCalledTimes(1);
+  unmount();
+
+  const invoke = vi.fn(async (cmd: string, _args?: Record<string, unknown>) => {
+    if (cmd === "quick_launcher_state") {
+      return {
+        supported: true,
+        platform: "windows",
+        shortcut: DEFAULT_QUICK_LAUNCHER_SHORTCUT,
+        shortcut_registered: true,
+        shortcut_message: null,
+      };
+    }
+    return undefined;
+  });
+  installLauncherTransport({ invoke, listen: async () => () => {} });
+  await useQuickLauncher.getState().start({ configure: false });
+
+  render(<MenubarPopover platform="windows" shortcutRegistered={true} usageText="Free / local engines" now={NOW} />);
+  const winSettingsBtn = screen.getByRole("button", { name: /Settings…/ });
+  expect(winSettingsBtn).toHaveTextContent("Ctrl+,");
+  await user.click(winSettingsBtn);
+
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("menubar_action", { action: { type: "open_settings_quick_launcher" } }),
+  );
+});

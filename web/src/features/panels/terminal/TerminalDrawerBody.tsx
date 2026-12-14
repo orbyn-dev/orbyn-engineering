@@ -1,5 +1,5 @@
 import { useCommand } from "../../../product/shell/shortcuts";
-import { ChevronDown, Columns2, Eye, Maximize2, Minimize2, MessageSquare, Play, Plus, RotateCw, Rows2, SlidersHorizontal, Square, SquareTerminal, X } from "lucide-react";
+import { ChevronDown, Columns2, Eye, Maximize2, Minimize2, MessageSquare, Play, Plus, RotateCw, Rows2, SlidersHorizontal, Square, SquareTerminal, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type RefObject } from "react";
 import { closeTerminal, listTerminals, listThreadScripts, startConsole, startTerminal } from "../api";
 import type { TerminalInfo } from "../../../api/types";
@@ -18,7 +18,7 @@ import { useClearAllBlocks } from "./useClearAllBlocks";
 import { TerminalPanel } from "./TerminalPanel";
 import { TerminalTabTrack } from "./TerminalTabTrack";
 import { TerminalSearch } from "./TerminalSearch";
-import { controlsOf, terminalKey, watchTerminal } from "./terminalControls";
+import { controlsOf, fitAllTerminals, terminalKey, watchTerminal } from "./terminalControls";
 import { captureFocusReturn } from "../../../ui/focusReturn";
 import { addTerminalChip } from "./terminalChip";
 import { formatTerminalCwd } from "./terminalCwd";
@@ -45,6 +45,7 @@ export function TerminalDrawerBody({
   threadId,
   maximized = false,
   embedded = false,
+  paneHeight,
   selection,
   onToggleMaximize = () => undefined,
   onClose,
@@ -52,6 +53,7 @@ export function TerminalDrawerBody({
   threadId: string;
   maximized?: boolean;
   embedded?: boolean;
+  paneHeight?: number;
   /** The side panel keeps the group when the person checks another tool. */
   selection?: RefObject<{ threadId: string; group: string } | null>;
   onToggleMaximize?(): void;
@@ -72,6 +74,12 @@ export function TerminalDrawerBody({
   const [watching, setWatching] = useState(false);
   const [searching, setSearching] = useState(false);
   const [searchFocus, setSearchFocus] = useState(0);
+  const [statusSlot, setStatusSlot] = useState<HTMLSpanElement | null>(null);
+  useEffect(() => {
+    if (paneHeight === undefined) return;
+    const id = requestAnimationFrame(() => fitAllTerminals());
+    return () => cancelAnimationFrame(id);
+  }, [paneHeight]);
   /** The panes a confirmation is about to end: one for a pane or a one-pane tab, every pane for a split tab. */
   const [ending, setEnding] = useState<TerminalInfo[] | null>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -387,10 +395,15 @@ export function TerminalDrawerBody({
           onTabMenu={onTabMenu}
           onTabKey={onTabKey}
         />
+        {hideSingleMainTab ? <span className="term-head-label">Terminal</span> : null}
         <IconButton className="padd" label="New terminal" onClick={() => void open({})}>
           <Plus size={14} aria-hidden />
         </IconButton>
         <span className="terminal-tabs-gap" />
+        <span ref={setStatusSlot} className="term-head-status" />
+        <IconButton label="Clear terminal" onClick={() => keysOf(shown ?? mainGroup).forEach((key) => controlsOf(key)?.clear())}>
+          <Trash2 size={14} aria-hidden />
+        </IconButton>
         <IconButton label="Watch only" pressed={watching} onClick={() => setWatching(!watching)}>
           <Eye size={14} aria-hidden />
         </IconButton>
@@ -489,6 +502,7 @@ export function TerminalDrawerBody({
                   threadId={threadId}
                   observe={watching}
                   autoFocus={terminal.id === focusId}
+                  statusSlot={shown.length > 1 ? null : statusSlot}
                   {...(terminal.id === MAIN ? {} : { terminalId: terminal.id })}
                 />
               </div>
@@ -508,10 +522,10 @@ export function TerminalDrawerBody({
                   interrupt={watching ? undefined : () => controlsOf(terminalKey(threadId, undefined))?.interrupt()}
                 />
               ) : null}
-              <TerminalPanel threadId={threadId} observe={watching} />
+              <TerminalPanel threadId={threadId} observe={watching} statusSlot={statusSlot} />
             </div>
           ) : (
-            <TerminalPanel threadId={threadId} observe={watching} />
+            <TerminalPanel threadId={threadId} observe={watching} statusSlot={statusSlot} />
           )}
         </div>
       )}
