@@ -148,7 +148,10 @@ it("drops open evidence on a rewind and returns to the checkpoint when its butto
 
 it("keeps run errors individually addressable beyond the first batch and refuses a different run at the same sequence", async () => {
   const user = await mark(event(1));
-  const errors = Array.from({ length: 9 }, (_, index) => runError(index + 2, "Invoice error number " + index));
+  const errors = Array.from({ length: 9 }, (_, index) => ({
+    ...runError(index + 2, "Invoice error number " + index),
+    run_id: "r-" + index,
+  }));
   history(event(1), ...errors);
   expect(screen.getAllByRole("button", { name: /Review run error/ })).toHaveLength(8);
   await user.click(review("Show more failures"));

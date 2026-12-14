@@ -31,6 +31,7 @@ it("subagents: draws one chip per subagent with its name and status word, and qu
       <QueuedMessages
         threadId="frame-subagents-thread"
         running
+        canSteer
         items={[queued("q1", "Also check the signup redirect"), queued("q2", "Use the same rule for the OAuth callback")]}
         onChange={() => undefined}
         onEdit={() => undefined}
