@@ -82,10 +82,10 @@ describe("the page title's size", () => {
   });
 
   it("is the shared page-title rule for Settings, which sets none of its own", () => {
-    // settingsDesign.css adds to the shared rules in pages.css without touching them. A settings rule that re-declared
-    // the title's size is what drew Settings' headings smaller than every other page's (#1115).
-    expect(titleSizes([SETTINGS_TITLE], "features/settings/")).toEqual([]);
-    expect(titleSizes([SETTINGS_TITLE]).map(([where]) => where)).toEqual(["styles/pages.css: .settings-title"]);
+    // Settings design stylesheets add to the shared rules in settings-page.css without touching them. A settings rule that
+    // re-declared the title's size is what drew Settings' headings smaller than every other page's (#1115).
+    expect(titleSizes([SETTINGS_TITLE], "features/settings/styles/design-")).toEqual([]);
+    expect(titleSizes([SETTINGS_TITLE]).map(([where]) => where)).toEqual(["features/settings/styles/settings-page.css: .settings-title"]);
   });
 
   it("is the same on a rendered Settings page and a page outside it", async () => {

@@ -357,7 +357,12 @@ it("in All projects, writes a group only while it still reads as rendered", asyn
 });
 
 it("lets each rule row wrap its controls under its name in a narrow window without a container query", () => {
-  const css = readFileSync(join(process.cwd(), "src/features/settings/settingsDesign.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const css = [
+    "src/features/settings/styles/design-layout.css",
+    "src/features/settings/styles/design-controls.css",
+    "src/features/settings/styles/design-sections.css",
+    "src/features/settings/styles/design-pages.css",
+  ].map((file) => readFileSync(join(process.cwd(), file), "utf8").replace(/\/\*[\s\S]*?\*\//g, "")).join("\n");
   expect(css).toMatch(/\.set-tbl\.cleanup \.set-tr\.cleanup-rule\s*\{[^}]*display: flex;[^}]*flex-wrap: wrap;/s);
   expect(css).toMatch(/\.cleanup-rule-name\s*\{[^}]*flex: 1 1 260px;[^}]*min-width: 0;/s);
   expect(css).toMatch(/\.cleanup-rule > \[role="cell"\]:last-child\s*\{[^}]*flex: 0 1 270px;/s);

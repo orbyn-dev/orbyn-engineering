@@ -95,7 +95,7 @@ function ratio(a: Rgba, b: Rgba): number {
 
 /** What the card paints: `color-mix(in srgb, var(<token>) <share>%, transparent)`, premultiplied. */
 const CARD_TINT = matched(
-  declaration(block(styles("thread.css"), ".code-card"), "background"),
+  declaration(block(readFileSync(join(process.cwd(), "src/features/thread/styles/thread-markdown.css"), "utf8"), ".code-card"), "background"),
   /^color-mix\(in srgb, var\((--[A-Za-z-]+)\) ([\d.]+)%, transparent\)$/,
   "the code card's background",
 );
