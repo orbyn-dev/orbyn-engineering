@@ -280,21 +280,22 @@ struct Failure {
 }
 
 impl Failure {
-    fn new(message: impl Into<String>) -> Self {
+    fn with_code(code: u8, message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
-            code: 1,
+            code,
             api_error: None,
         }
     }
 
+    fn new(message: impl Into<String>) -> Self {
+        Self::with_code(1, message)
+    }
+
     /// A separate code, so a script can tell "nothing is running" from "it refused".
     fn not_running(detail: &str) -> Self {
-        Self {
-            message: format!("No Orbyn service is running{detail}. Start one with `orbyn serve`."),
-            code: 2,
-            api_error: None,
-        }
+        let msg = format!("No Orbyn service is running{detail}. Start one with `orbyn serve`.");
+        Self::with_code(2, msg)
     }
 }
 
@@ -846,11 +847,10 @@ fn wait_for(mut command: Process) -> Outcome<()> {
     let status = command
         .status()
         .map_err(|error| Failure::new(format!("orbynd did not start: {error}")))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(Failure::new("The service stopped with an error."))
+    if !status.success() {
+        return Err(Failure::new("The service stopped with an error."));
     }
+    Ok(())
 }
 
 fn run_service(args: &[String], data: Option<&Path>) -> Outcome<()> {
@@ -865,6 +865,7 @@ fn run_service(args: &[String], data: Option<&Path>) -> Outcome<()> {
 fn service_process(args: &[String]) -> Outcome<Process> {
     let program = orbynd_path()?;
     let mut command = Process::new(&program);
+    orbyn_core::host::child_env::for_tool(&mut command);
     command.arg("serve");
     if let Some(folder) = program.parent() {
         let roots = [folder.join("../Resources"), folder.to_path_buf()];
@@ -996,16 +997,16 @@ fn open(target: &str) -> Outcome<()> {
         }
         None => Process::new("xdg-open"),
     };
+    orbyn_core::host::child_env::for_tool(&mut command);
     command
         .arg(target)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    let msg = "Nothing here could open that. The service is still running.";
     match command.status() {
         Ok(status) if status.success() => Ok(()),
-        _ => Err(Failure::new(
-            "Nothing here could open that. The service is still running.",
-        )),
+        _ => Err(Failure::new(msg)),
     }
 }
 
@@ -1056,7 +1057,9 @@ fn user_id(_home: &Path) -> u32 {
 }
 
 fn run_step(step: &cli_service::Step) -> Outcome<std::process::Output> {
-    let output = Process::new(&step.program)
+    let mut command = Process::new(&step.program);
+    orbyn_core::host::child_env::for_tool(&mut command);
+    let output = command
         .args(&step.args)
         .stdin(Stdio::null())
         .output()
@@ -1064,10 +1067,11 @@ fn run_step(step: &cli_service::Step) -> Outcome<std::process::Output> {
     if output.status.success() || step.may_fail {
         return Ok(output);
     }
+    let stderr = String::from_utf8_lossy(&output.stderr);
     Err(Failure::new(format!(
         "{} failed: {}",
         step.program,
-        String::from_utf8_lossy(&output.stderr).trim()
+        stderr.trim()
     )))
 }
 
@@ -1254,11 +1258,10 @@ fn service_command(cli: &Cli, command: &ServiceCommand) -> Outcome<()> {
             step.may_fail = true;
             let output = run_step(&step)?;
             print!("{}", String::from_utf8_lossy(&output.stdout));
-            if output.status.success() {
-                Ok(())
-            } else {
-                Err(Failure::new("The service is not installed."))
+            if !output.status.success() {
+                return Err(Failure::new("The service is not installed."));
             }
+            Ok(())
         }
         ServiceCommand::Run => Ok(()),
     }
@@ -1362,11 +1365,7 @@ fn main() -> ExitCode {
 }
 
 fn usage(message: impl Into<String>) -> Failure {
-    Failure {
-        message: message.into(),
-        code: 2,
-        api_error: None,
-    }
+    Failure::with_code(2, message)
 }
 
 #[tokio::main]

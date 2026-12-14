@@ -1,5 +1,6 @@
 import type { AutopilotMergeQueue } from "../../../../generated/AutopilotMergeQueue";
 import type { AutopilotQueueEntry } from "../../../../generated/AutopilotQueueEntry";
+import { plural } from "../../../../lib/format";
 import type { MergeQueueData, MergeQueueRow, RowState } from "./model";
 
 /**
@@ -22,7 +23,6 @@ const STATUS: Record<string, string> = {
   rejected: "Left the queue",
 };
 
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const count = (value: number) => (Number.isFinite(value) && value > 0 ? Math.floor(value) : 0);
 
 /**

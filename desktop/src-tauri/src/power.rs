@@ -100,7 +100,9 @@ pub fn start(_app: &AppHandle) {}
 /// drained so a talkative command can still finish.
 #[cfg(target_os = "macos")]
 fn run(path: &str, args: &[&str]) -> Option<String> {
-    let mut child = Command::new(path)
+    let mut command = Command::new(path);
+    crate::child_env::for_tool(&mut command);
+    let mut child = command
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

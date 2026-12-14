@@ -2,7 +2,7 @@ import { Search, ChevronDown } from "lucide-react";
 import { parsed } from "../../../../product/timeline/toolTrace";
 import type { ToolItem } from "../../../../product/timeline/types";
 import { useOpenState } from "../../../../ui/openState";
-import { DROPPED_OUTPUT_LABEL, isDroppedOutputNotice, resultRows, ROWS_SHOWN, scalar, pluralize } from "../../toolCalls";
+import { DROPPED_OUTPUT_LABEL, isDroppedOutputNotice, resultRows, ROWS_SHOWN, scalar, pluralize } from "../../tools/toolCalls";
 import { BlockHead, FooterText, MoreBar } from "./BlockParts";
 import { InspectItem } from "./InspectItem";
 

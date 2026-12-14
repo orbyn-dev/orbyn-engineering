@@ -104,7 +104,7 @@ cargo build --release --locked -p orbynd --bin orbynd --bin orbyn
   --port 3000
 ```
 
-`crates/orbynd/src/routes/ui.rs` and `precompressed.rs` negotiate `.br`/`.gz` siblings from `Accept-Encoding` and emit:
+`crates/orbynd/src/routes/system/ui.rs` and `precompressed.rs` negotiate `.br`/`.gz` siblings from `Accept-Encoding` and emit:
 
 - `Content-Security-Policy`: `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`
 - `Cache-Control: public, max-age=31536000, immutable` for `/assets/*` and `no-cache` for `index.html` and other root files
@@ -221,7 +221,7 @@ Desktop bundles are built manually via [`.github/workflows/release.yml`](../.git
 
 ### `orbynd` health and readiness endpoints
 
-Verified against [`crates/orbynd/src/routes/settings.rs`](../crates/orbynd/src/routes/settings.rs), [`crates/orbynd/src/routes/ui.rs`](../crates/orbynd/src/routes/ui.rs), and [`crates/orbynd/tests/routes.json`](../crates/orbynd/tests/routes.json):
+Verified against [`crates/orbynd/src/routes/system/settings.rs`](../crates/orbynd/src/routes/system/settings.rs), [`crates/orbynd/src/routes/system/ui.rs`](../crates/orbynd/src/routes/system/ui.rs), and [`crates/orbynd/tests/routes.json`](../crates/orbynd/tests/routes.json):
 
 - There is **no** unauthenticated `/health` or `/api/health` route.
 - **`GET /`** (unauthenticated when `--ui-dir` is set): returns `200 OK` with `index.html` (or `404 no_ui` if no UI directory is configured).

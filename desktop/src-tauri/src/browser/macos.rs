@@ -78,7 +78,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, mpsc};
+use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::time::Instant;
 
 use block2::{Block, RcBlock};
@@ -103,10 +103,11 @@ use tauri::{AppHandle, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEv
 use super::page_js::{
     INSTALL, MEASURE, READ_CONSOLE, parse_console, parse_measures, parse_probe, wrap_probe,
 };
-use super::{
-    Captured, MAX_PNG_BYTES, Request, TIMEOUT, checked_png, is_loopback, png_size, time_left,
-    window_label,
+use super::policy::{
+    LEFT, MOVED, NO_STATUS, START, checked_capture, http_status, lock_unpoisoned, loopback_text,
+    redirect_allowed, stopped,
 };
+use super::{Captured, MAX_PNG_BYTES, Request, TIMEOUT, time_left, window_label};
 
 /// The longest probe result accepted back from the page, in bytes: the limit the probe text has.
 const MAX_PROBE_RESULT: usize = super::page_js::MAX_PROBE_TEXT_BYTES;
@@ -119,17 +120,6 @@ const NO_MEASURES: &str = "The page could not be measured.";
 
 /// What a job says when the page probe could not run.
 const NO_PROBE: &str = "The page probe could not run.";
-
-/// The document the job's window opens on: no host, no network, and the only navigation that is not
-/// the page's own.
-const START: &str = "about:blank";
-
-/// What a job says when it was stopped because a navigation, or a frame's, left this machine.
-const LEFT: &str = "The page tried to leave this machine.";
-
-/// What a job says when the page navigated again after the load it reports and before its image:
-/// the image would show a document the status does not belong to.
-const MOVED: &str = "The page navigated again before its image could be taken.";
 
 /// What a job says when WebKit could not compile and add the network guard. Nothing is loaded then.
 const NO_GUARD: &str = "The page's network guard could not be prepared.";
@@ -169,9 +159,6 @@ const BLOCK_OFF_MACHINE: &str = r#"[
   }
 ]"#;
 
-/// What a job says when an HTTP response names no usable status.
-const NO_STATUS: &str = "The page's answer had no status.";
-
 /// What a job says when a main-frame response is a download rather than a document.
 const DOWNLOAD: &str = "The page could not be loaded: it was a download, not a page.";
 
@@ -187,33 +174,6 @@ fn failure(code: NSInteger) -> String {
         _ => "the browser stopped the navigation",
     };
     format!("The page could not be loaded: {what}.")
-}
-
-/// The status an HTTP response announces, or the one plain sentence for a response without one.
-fn http_status(code: i64) -> Result<u16, String> {
-    if (100..600).contains(&code) {
-        u16::try_from(code).map_err(|_| NO_STATUS.to_owned())
-    } else {
-        Err(NO_STATUS.to_owned())
-    }
-}
-
-/// True for a URL that is plain HTTP on this machine. The navigation rule, in one place.
-fn loopback_text(text: &str) -> bool {
-    url::Url::parse(text)
-        .map(|url| is_loopback(&url))
-        .unwrap_or(false)
-}
-
-/// Where a redirect points, resolved against the address that answered it. A `Location` that cannot
-/// be read, or cannot be resolved, is no loopback target: the redirect is refused.
-fn redirect_target(from: Option<&str>, location: &str) -> Option<url::Url> {
-    url::Url::parse(from?).ok()?.join(location).ok()
-}
-
-/// True when a redirect from `from` to `location` stays on this machine.
-fn redirect_allowed(from: Option<&str>, location: &str) -> bool {
-    redirect_target(from, location).is_some_and(|target| is_loopback(&target))
 }
 
 /// What one navigation action means for the job.
@@ -429,44 +389,6 @@ enum Event {
     Failed(String),
 }
 
-/// True once the job's answer has gone or its limit has passed: work started now is read by nobody.
-fn stopped(deadline: Instant, ended: &AtomicBool) -> bool {
-    ended.load(Ordering::SeqCst) || time_left(deadline).is_none()
-}
-
-/// The job's progress, however a poisoned lock is met: it holds a state machine of plain numbers
-/// and flags, so a panic elsewhere cannot leave it half-written and there is nothing to distrust.
-fn lock_progress(progress: &Mutex<Progress>) -> MutexGuard<'_, Progress> {
-    progress
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-/// The bytes of the image the job may keep: whole, within the limit, and exactly the viewport the
-/// check named. An empty or oversized image is refused with one sentence, never passed on in part.
-fn checked_capture(png: Vec<u8>, viewport: (u32, u32), limit: usize) -> Result<Vec<u8>, String> {
-    if png.is_empty() {
-        return Err("The page's image could not be read.".to_owned());
-    }
-    let png = checked_png(png, limit)?;
-    let size = png_size(&png);
-    if size != Some(viewport) {
-        return Err(format!(
-            "The page was captured at {}x{} instead of {}x{}.",
-            size.map_or(0, |size| size.0),
-            size.map_or(0, |size| size.1),
-            viewport.0,
-            viewport.1,
-        ));
-    }
-    Ok(png)
-}
-
-/// The image the service may keep, capped at the limit `mod.rs` repeats for the service.
-fn capture_png(png: Vec<u8>, viewport: (u32, u32)) -> Result<Vec<u8>, String> {
-    checked_capture(png, viewport, MAX_PNG_BYTES)
-}
-
 // Every delegate still installed, by job. It is kept on the main thread because that is where the
 // WKWebView calls it, and it keeps the delegate alive: `navigationDelegate` is a weak property.
 thread_local! {
@@ -503,11 +425,11 @@ static TEARDOWNS: Teardowns = Teardowns {
 
 impl Teardowns {
     fn begin(&self) {
-        *self.pending.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+        *lock_unpoisoned(&self.pending) += 1;
     }
 
     fn end(&self) {
-        let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        let mut pending = lock_unpoisoned(&self.pending);
         *pending = pending.saturating_sub(1);
         self.done.notify_all();
     }
@@ -515,7 +437,7 @@ impl Teardowns {
     /// Waits until no window is being destroyed, or until the job's deadline. False means the
     /// deadline came first: the job answers with the timeout sentence and builds nothing.
     fn settle(&self, deadline: Instant) -> bool {
-        let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        let mut pending = lock_unpoisoned(&self.pending);
         while *pending > 0 {
             let Some(left) = time_left(deadline) else {
                 return false;
@@ -639,7 +561,7 @@ define_class!(
             let new_window = target.is_none();
             let download = unsafe { action.shouldPerformDownload() };
             let decision = {
-                let mut progress = lock_progress(&self.ivars().job.progress);
+                let mut progress = lock_unpoisoned(&self.ivars().job.progress);
                 decide_action(
                     url.as_deref(),
                     main_frame,
@@ -692,7 +614,7 @@ define_class!(
                         .contains("attachment")
                 });
             let decision = {
-                let mut progress = lock_progress(&self.ivars().job.progress);
+                let mut progress = lock_unpoisoned(&self.ivars().job.progress);
                 decide_response(
                     main_frame,
                     can_show,
@@ -731,7 +653,7 @@ define_class!(
                 return;
             }
             let (status, generation) = {
-                let mut progress = lock_progress(&self.ivars().job.progress);
+                let mut progress = lock_unpoisoned(&self.ivars().job.progress);
                 let status = progress.status;
                 let generation = progress.generation;
                 if status.is_some() {
@@ -829,7 +751,7 @@ impl PageCheckDelegate {
         if job.stopped() {
             return;
         }
-        let mut progress = lock_progress(&job.progress);
+        let mut progress = lock_unpoisoned(&job.progress);
         if progress.answered {
             return;
         }
@@ -841,7 +763,7 @@ impl PageCheckDelegate {
     /// Records that the page left this machine and stops the load it is showing.
     fn refuse_left(&self, webview: &WKWebView) {
         {
-            let mut progress = lock_progress(&self.ivars().job.progress);
+            let mut progress = lock_unpoisoned(&self.ivars().job.progress);
             progress.left = true;
         }
         self.answer(Event::Left);
@@ -988,7 +910,7 @@ fn start_load(
         open.borrow_mut().insert(job_id, delegate.retain());
     });
     {
-        let mut progress = lock_progress(&job.progress);
+        let mut progress = lock_unpoisoned(&job.progress);
         if progress.requested {
             return Err("The page's address could not be opened.".to_owned());
         }
@@ -1047,7 +969,7 @@ fn snapshot(
         return Err(TIMEOUT.to_owned());
     }
     {
-        let progress = lock_progress(&job.progress);
+        let progress = lock_unpoisoned(&job.progress);
         if let Some(why) = progress.failure(generation) {
             return Err(why);
         }
@@ -1092,7 +1014,7 @@ fn image_png(
     {
         // The page may have moved on while the surface was being rasterised: the image is then of
         // another document than the status, and the job answers with neither.
-        let progress = lock_progress(progress);
+        let progress = lock_unpoisoned(progress);
         if let Some(why) = progress.failure(generation) {
             return Err(why);
         }
@@ -1150,7 +1072,7 @@ fn evaluate(
         return Err(TIMEOUT.to_owned());
     }
     {
-        let progress = lock_progress(&job.progress);
+        let progress = lock_unpoisoned(&job.progress);
         if let Some(why) = progress.failure(generation) {
             return Err(why);
         }
@@ -1183,7 +1105,7 @@ fn script_text(
         return Err(TIMEOUT.to_owned());
     }
     {
-        let progress = lock_progress(progress);
+        let progress = lock_unpoisoned(progress);
         if let Some(why) = progress.failure(generation) {
             return Err(why);
         }
@@ -1374,12 +1296,12 @@ pub(super) fn capture(
             // A frame, or the page, may have tried to leave while the image was being taken; the
             // same state also says whether the document is still the one whose status is reported.
             {
-                let progress = lock_progress(&job.progress);
+                let progress = lock_unpoisoned(&job.progress);
                 if let Some(why) = progress.failure(generation) {
                     return Err(why);
                 }
             }
-            Some(capture_png(png, request.viewport)?)
+            Some(checked_capture(png, request.viewport, MAX_PNG_BYTES)?)
         } else {
             None
         };
@@ -1388,7 +1310,7 @@ pub(super) fn capture(
         // scripts ran is the job's failure, never a read of another document.
         let reads = read_page(&client, request, probe.as_deref(), generation, &job, &heard)?;
         {
-            let progress = lock_progress(&job.progress);
+            let progress = lock_unpoisoned(&job.progress);
             if let Some(why) = progress.failure(generation) {
                 return Err(why);
             }
@@ -1405,677 +1327,5 @@ pub(super) fn capture(
 }
 
 #[cfg(test)]
-mod tests {
-    use std::time::Duration;
-
-    use super::*;
-
-    fn url(text: &str) -> url::Url {
-        url::Url::parse(text).unwrap()
-    }
-
-    fn png(width: u32, height: u32) -> Vec<u8> {
-        let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
-        bytes.extend_from_slice(&13u32.to_be_bytes());
-        bytes.extend_from_slice(b"IHDR");
-        bytes.extend_from_slice(&width.to_be_bytes());
-        bytes.extend_from_slice(&height.to_be_bytes());
-        bytes.push(0);
-        bytes
-    }
-
-    /// A job whose page's address was requested but whose first navigation has not started.
-    fn requested() -> Progress {
-        Progress {
-            requested: true,
-            ..Default::default()
-        }
-    }
-
-    /// A job loading the page's first main-frame navigation.
-    fn page() -> Progress {
-        Progress {
-            requested: true,
-            started: true,
-            generation: 1,
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn only_plain_http_on_this_machine_is_a_navigation() {
-        assert!(loopback_text("http://127.0.0.1:5173/"));
-        assert!(loopback_text("http://127.0.0.1/"));
-        // `is_loopback` accepts the whole 127.0.0.0/8 block, not just one address.
-        assert!(loopback_text("http://127.5.5.5:1/"));
-        assert!(loopback_text("http://localhost:8080/page"));
-        assert!(loopback_text("http://localhost/"));
-        assert!(loopback_text("http://[::1]:9/"));
-        assert!(loopback_text("http://[::1]/"));
-        assert!(!loopback_text("https://127.0.0.1:443/"));
-        assert!(!loopback_text("http://127.0.0.1.example.com/"));
-        // User info before an `@` names a different host, however loopback it looks.
-        assert!(!loopback_text("http://127.0.0.1:80@evil.com/"));
-        assert!(!loopback_text("http://localhost:80@evil.com/"));
-        assert!(!loopback_text("http://localhostx/"));
-        assert!(!loopback_text("https://example.com/"));
-        assert!(!loopback_text("http://10.0.0.1/"));
-        assert!(!loopback_text("file:///etc/passwd"));
-        assert!(!loopback_text("about:blank"));
-        assert!(!loopback_text(""));
-    }
-
-    #[test]
-    fn the_network_guard_blocks_everything_but_loopback() {
-        // WebKit's URL-filter parser rejects disjunction, so the three loopback host families are
-        // three rules, not one alternation. A `|` here would make the whole list fail to compile,
-        // and every job would fail closed.
-        assert!(!BLOCK_OFF_MACHINE.contains('|'));
-        // The JSON is compiled by WebKit, so its shape and order are what the rules are: first a
-        // block for every request, then the loopback and local-blob exceptions that ignore it.
-        // Without the `regex` crate as a dependency the filter's matching itself cannot run here;
-        // the host policy it mirrors is covered by `only_plain_http_on_this_machine_is_a_navigation`.
-        let rules: serde_json::Value = serde_json::from_str(BLOCK_OFF_MACHINE).unwrap();
-        let rules = rules.as_array().unwrap();
-        assert_eq!(rules.len(), 5);
-        assert_eq!(rules[0]["trigger"]["url-filter"], ".*");
-        assert_eq!(rules[0]["action"]["type"], "block");
-        let filters = [
-            r"^https?://127\.[0-9]+\.[0-9]+\.[0-9]+(:[0-9]+)?([/?#].*)?$",
-            r"^https?://localhost(:[0-9]+)?([/?#].*)?$",
-            r"^https?://\[::1\](:[0-9]+)?([/?#].*)?$",
-            r"^blob:",
-        ];
-        for (rule, filter) in rules[1..].iter().zip(filters) {
-            assert_eq!(rule["trigger"]["url-filter"].as_str(), Some(filter));
-            assert_eq!(
-                rule["action"]["type"].as_str(),
-                Some("ignore-previous-rules")
-            );
-        }
-        // Each rule is one trigger and one action, and the block comes before the exceptions.
-        for rule in rules {
-            let rule = rule.as_object().unwrap();
-            assert_eq!(rule.len(), 2);
-            assert!(rule.contains_key("trigger") && rule.contains_key("action"));
-        }
-    }
-
-    #[test]
-    fn a_redirect_is_judged_by_where_it_goes_not_where_it_started() {
-        let from = Some("http://127.0.0.1:5173/start");
-        assert_eq!(
-            redirect_target(from, "/next"),
-            Some(url("http://127.0.0.1:5173/next"))
-        );
-        assert!(redirect_allowed(from, "next"));
-        assert!(redirect_allowed(Some("http://localhost:8080/"), "/x"));
-        // An absolute or protocol-relative redirect off this machine is refused, as is a scheme
-        // the check never loads.
-        assert!(!redirect_allowed(from, "https://example.com/landing"));
-        assert!(!redirect_allowed(from, "//example.com/landing"));
-        assert!(!redirect_allowed(from, "https://127.0.0.1:443/"));
-        assert!(!redirect_allowed(from, "file:///etc/passwd"));
-        // A redirect with nowhere to resolve, or a base that is not a URL, has no allowed target.
-        assert!(!redirect_allowed(None, "/next"));
-        assert!(!redirect_allowed(Some("not a url"), "/next"));
-    }
-
-    #[test]
-    fn the_first_page_navigation_is_the_only_one_the_report_can_use() {
-        let mut progress = Progress::default();
-        // The window's own blank document is allowed, and is not the page.
-        assert_eq!(
-            decide_action(Some(START), true, false, false, &mut progress),
-            ActionDecision::Allow
-        );
-        assert!(!progress.started);
-        assert!(!progress.requested);
-        // The page is requested, and the window's own blank document may still be finishing: it is
-        // allowed and is not counted as the page's navigation.
-        progress.requested = true;
-        assert_eq!(
-            decide_action(Some(START), true, false, false, &mut progress),
-            ActionDecision::Allow
-        );
-        assert!(!progress.started);
-        // The page's first main-frame navigation is allowed.
-        assert_eq!(
-            decide_action(
-                Some("http://127.0.0.1:5173/"),
-                true,
-                false,
-                false,
-                &mut progress
-            ),
-            ActionDecision::Allow
-        );
-        assert!(progress.started);
-        assert_eq!(progress.generation, 1);
-        // The load completes for that generation.
-        progress.status = Some(404);
-        progress.loaded = Some(1);
-        assert_eq!(progress.failure(1), None);
-        // A second main-frame navigation before the image moves the page off that document.
-        assert_eq!(
-            decide_action(
-                Some("http://127.0.0.1:5173/again"),
-                true,
-                false,
-                false,
-                &mut progress
-            ),
-            ActionDecision::Moved
-        );
-        assert!(progress.moved);
-        assert_eq!(progress.generation, 2);
-        assert_eq!(progress.failure(1), Some(MOVED.to_owned()));
-        assert_eq!(progress.failure(2), Some(MOVED.to_owned()));
-    }
-
-    #[test]
-    fn a_server_redirect_of_the_first_navigation_is_the_same_document() {
-        let mut progress = page();
-        // The redirect's 3xx was allowed without a status, so no response was accepted yet.
-        assert_eq!(
-            decide_action(
-                Some("http://127.0.0.1:5173/next"),
-                true,
-                false,
-                false,
-                &mut progress
-            ),
-            ActionDecision::Allow
-        );
-        assert!(progress.started && !progress.moved && !progress.left);
-        assert_eq!(progress.generation, 1);
-        assert_eq!(progress.status, None);
-        // A navigation after a response was accepted is a new document.
-        progress.status = Some(200);
-        assert_eq!(
-            decide_action(
-                Some("http://127.0.0.1:5173/again"),
-                true,
-                false,
-                false,
-                &mut progress
-            ),
-            ActionDecision::Moved
-        );
-        assert!(progress.moved);
-        // A redirect off this machine is still a refusal.
-        let mut progress = page();
-        assert_eq!(
-            decide_action(
-                Some("https://example.com/landing"),
-                true,
-                false,
-                false,
-                &mut progress
-            ),
-            ActionDecision::Left
-        );
-        assert!(progress.left && !progress.moved);
-    }
-
-    #[test]
-    fn an_attachment_is_a_download_and_never_a_page_status() {
-        let mut progress = page();
-        assert_eq!(
-            decide_response(
-                true,
-                true,
-                Some("http://127.0.0.1:5173/report"),
-                Some(200),
-                None,
-                true,
-                &mut progress,
-            ),
-            ResponseDecision::Failed(DOWNLOAD.to_owned())
-        );
-        assert_eq!(progress.status, None);
-        assert_eq!(
-            decide_response(
-                false,
-                true,
-                Some("http://127.0.0.1:5173/report"),
-                Some(200),
-                None,
-                true,
-                &mut progress,
-            ),
-            ResponseDecision::Cancel
-        );
-        // Without the header the same response is the page's answer.
-        assert_eq!(
-            decide_response(
-                true,
-                true,
-                Some("http://127.0.0.1:5173/report"),
-                Some(200),
-                None,
-                false,
-                &mut progress,
-            ),
-            ResponseDecision::Allow
-        );
-        assert_eq!(progress.status, Some(200));
-    }
-
-    #[test]
-    fn a_navigation_off_this_machine_is_refused_for_the_page_and_every_frame() {
-        let mut progress = requested();
-        // The page itself.
-        assert_eq!(
-            decide_action(
-                Some("https://example.com/"),
-                true,
-                false,
-                false,
-                &mut progress
-            ),
-            ActionDecision::Left
-        );
-        assert!(progress.left);
-        // A child frame asks the same question.
-        let mut progress = page();
-        assert_eq!(
-            decide_action(
-                Some("http://127.0.0.1.example.com/frame"),
-                false,
-                false,
-                false,
-                &mut progress
-            ),
-            ActionDecision::Left
-        );
-        assert!(progress.left);
-        // A frame that stays on this machine may load, and does not count as the page's own
-        // navigation.
-        let mut progress = page();
-        assert_eq!(
-            decide_action(
-                Some("http://127.0.0.1:5173/frame"),
-                false,
-                false,
-                false,
-                &mut progress
-            ),
-            ActionDecision::Allow
-        );
-        assert_eq!(progress.generation, 1);
-        // Once the page has started, a move to the window's blank document is no longer the
-        // window's own: it leaves the machine and has no image.
-        let mut progress = page();
-        assert_eq!(
-            decide_action(Some(START), true, false, false, &mut progress),
-            ActionDecision::Left
-        );
-        assert!(progress.left);
-    }
-
-    #[test]
-    fn downloads_and_new_windows_are_cancelled_without_blaming_the_page() {
-        let mut progress = requested();
-        assert_eq!(
-            decide_action(
-                Some("http://127.0.0.1:5173/report.csv"),
-                false,
-                false,
-                true,
-                &mut progress
-            ),
-            ActionDecision::Cancel
-        );
-        assert!(!progress.left && !progress.moved);
-        let mut progress = requested();
-        assert_eq!(
-            decide_action(
-                Some("http://127.0.0.1:5173/"),
-                false,
-                true,
-                false,
-                &mut progress
-            ),
-            ActionDecision::Cancel
-        );
-        assert!(!progress.left && !progress.moved);
-        // A new window that names someone else's host is still a navigation that leaves.
-        let mut progress = requested();
-        assert_eq!(
-            decide_action(
-                Some("https://example.com/"),
-                false,
-                true,
-                false,
-                &mut progress
-            ),
-            ActionDecision::Left
-        );
-    }
-
-    #[test]
-    fn a_refused_page_still_carries_its_status() {
-        let mut progress = page();
-        // 404 is the page's answer: it is allowed, recorded, and the image is still wanted.
-        assert_eq!(
-            decide_response(
-                true,
-                true,
-                Some("http://127.0.0.1:5173/missing"),
-                Some(404),
-                None,
-                false,
-                &mut progress,
-            ),
-            ResponseDecision::Allow
-        );
-        assert_eq!(progress.status, Some(404));
-        // 500 is the same kind of answer.
-        assert_eq!(
-            decide_response(
-                true,
-                true,
-                Some("http://127.0.0.1:5173/error"),
-                Some(500),
-                None,
-                false,
-                &mut progress,
-            ),
-            ResponseDecision::Allow
-        );
-        assert_eq!(progress.status, Some(500));
-    }
-
-    #[test]
-    fn a_status_that_is_not_http_is_a_failure_and_never_a_status() {
-        let mut progress = page();
-        assert_eq!(
-            decide_response(
-                true,
-                true,
-                Some("http://127.0.0.1:5173/"),
-                None,
-                None,
-                false,
-                &mut progress,
-            ),
-            ResponseDecision::Failed(NO_STATUS.to_owned())
-        );
-        assert_eq!(progress.status, None);
-        assert_eq!(
-            decide_response(
-                true,
-                true,
-                Some("http://127.0.0.1:5173/"),
-                Some(0),
-                None,
-                false,
-                &mut progress,
-            ),
-            ResponseDecision::Failed(NO_STATUS.to_owned())
-        );
-        assert_eq!(
-            decide_response(
-                true,
-                true,
-                Some("http://127.0.0.1:5173/"),
-                Some(600),
-                None,
-                false,
-                &mut progress,
-            ),
-            ResponseDecision::Failed(NO_STATUS.to_owned())
-        );
-        assert_eq!(http_status(200), Ok(200));
-        assert_eq!(http_status(404), Ok(404));
-        assert_eq!(http_status(99), Err(NO_STATUS.to_owned()));
-        assert_eq!(http_status(1000), Err(NO_STATUS.to_owned()));
-    }
-
-    #[test]
-    fn a_redirect_off_this_machine_is_refused_in_the_response_decision() {
-        let mut progress = page();
-        // A loopback redirect is allowed, and its 3xx is not the page's answer.
-        assert_eq!(
-            decide_response(
-                true,
-                true,
-                Some("http://127.0.0.1:5173/start"),
-                Some(302),
-                Some("/next"),
-                false,
-                &mut progress,
-            ),
-            ResponseDecision::Allow
-        );
-        assert_eq!(progress.status, None);
-        // The same 302 to another machine is the refusal, not a status.
-        let mut progress = page();
-        assert_eq!(
-            decide_response(
-                true,
-                true,
-                Some("http://127.0.0.1:5173/start"),
-                Some(302),
-                Some("https://example.com/landing"),
-                false,
-                &mut progress,
-            ),
-            ResponseDecision::Left
-        );
-        assert!(progress.left);
-        assert_eq!(progress.failure(1), Some(LEFT.to_owned()));
-        // The redirect rule is decided before a response that cannot be shown: an off-machine
-        // redirect is the refusal, not a download.
-        let mut progress = page();
-        assert_eq!(
-            decide_response(
-                true,
-                false,
-                Some("http://127.0.0.1:5173/start"),
-                Some(302),
-                Some("https://example.com/landing"),
-                false,
-                &mut progress,
-            ),
-            ResponseDecision::Left
-        );
-        assert!(progress.left);
-        // The same response redirecting on this machine is left to the next response, which is
-        // where the page's status and image come from.
-        let mut progress = page();
-        assert_eq!(
-            decide_response(
-                true,
-                false,
-                Some("http://127.0.0.1:5173/start"),
-                Some(302),
-                Some("/next"),
-                false,
-                &mut progress,
-            ),
-            ResponseDecision::Allow
-        );
-        assert_eq!(progress.status, None);
-        // A response whose own address is off this machine is refused even before its redirect.
-        let mut progress = page();
-        assert_eq!(
-            decide_response(
-                true,
-                true,
-                Some("https://example.com/"),
-                Some(200),
-                None,
-                false,
-                &mut progress,
-            ),
-            ResponseDecision::Left
-        );
-        assert!(progress.left);
-    }
-
-    #[test]
-    fn a_frame_response_is_not_the_page_status_and_a_download_is_not_a_page() {
-        let mut progress = Progress {
-            status: Some(200),
-            ..page()
-        };
-        // A child frame's 404 says nothing about the page's own document.
-        assert_eq!(
-            decide_response(
-                false,
-                true,
-                Some("http://127.0.0.1:5173/frame"),
-                Some(404),
-                None,
-                false,
-                &mut progress,
-            ),
-            ResponseDecision::Allow
-        );
-        assert_eq!(progress.status, Some(200));
-        // A main-frame download is cancelled and named, never captured as a page.
-        assert_eq!(
-            decide_response(
-                true,
-                false,
-                Some("http://127.0.0.1:5173/file.zip"),
-                Some(200),
-                None,
-                false,
-                &mut progress,
-            ),
-            ResponseDecision::Failed(DOWNLOAD.to_owned())
-        );
-        // A child frame that cannot be shown is simply cancelled.
-        assert_eq!(
-            decide_response(
-                false,
-                false,
-                Some("http://127.0.0.1:5173/file.zip"),
-                Some(200),
-                None,
-                false,
-                &mut progress,
-            ),
-            ResponseDecision::Cancel
-        );
-    }
-
-    #[test]
-    fn a_page_that_moved_on_has_no_status_or_image_to_report() {
-        let mut progress = Progress {
-            generation: 2,
-            moved: true,
-            status: Some(200),
-            ..page()
-        };
-        assert_eq!(
-            decide_response(
-                true,
-                true,
-                Some("http://127.0.0.1:5173/again"),
-                Some(200),
-                None,
-                false,
-                &mut progress,
-            ),
-            ResponseDecision::Cancel
-        );
-        assert_eq!(progress.failure(1), Some(MOVED.to_owned()));
-        assert_eq!(progress.failure(2), Some(MOVED.to_owned()));
-    }
-
-    #[test]
-    fn a_capture_is_kept_whole_and_only_at_the_viewport() {
-        let image = png(1280, 800);
-        assert_eq!(
-            checked_capture(image.clone(), (1280, 800), image.len()),
-            Ok(image.clone())
-        );
-        // One byte over the cap is refused whole, never handed on in part.
-        assert_eq!(
-            checked_capture(image.clone(), (1280, 800), image.len() - 1),
-            Err("The page's image was larger than the limit.".to_owned())
-        );
-        // An empty or non-PNG capture is not an image.
-        assert_eq!(
-            checked_capture(Vec::new(), (1280, 800), MAX_PNG_BYTES),
-            Err("The page's image could not be read.".to_owned())
-        );
-        assert_eq!(
-            checked_capture(b"not a png".to_vec(), (1280, 800), MAX_PNG_BYTES),
-            Err("The page's image was not a PNG.".to_owned())
-        );
-        // An image of another size is refused rather than kept as evidence for this viewport.
-        assert_eq!(
-            checked_capture(png(640, 400), (1280, 800), MAX_PNG_BYTES),
-            Err("The page was captured at 640x400 instead of 1280x800.".to_owned())
-        );
-    }
-
-    #[test]
-    fn the_snapshot_is_requested_in_points_at_the_window_scale() {
-        // `snapshotWidth` is points; the PNG is pixels. The Retina 2x window is the case that
-        // exposed the difference: half the points give the viewport's own pixels.
-        assert_eq!(snapshot_width(1280, 1.0), 1280.0);
-        assert_eq!(snapshot_width(1280, 2.0), 640.0);
-        assert_eq!(snapshot_width(1280, 3.0), 1280.0 / 3.0);
-        assert_eq!(snapshot_width(1280, 1.5), 1280.0 / 1.5);
-        // No usable scale falls back to 1; the exact-viewport check still refuses a wrong image.
-        for bad in [
-            0.0,
-            -0.0,
-            -1.0,
-            -2.0,
-            f64::NAN,
-            f64::INFINITY,
-            f64::NEG_INFINITY,
-        ] {
-            assert_eq!(snapshot_width(1280, bad), 1280.0, "{bad}");
-        }
-    }
-
-    #[test]
-    fn a_job_that_has_answered_or_run_out_loads_nothing_and_takes_no_image() {
-        // The decision both queued callbacks make for themselves, because the answer is made on
-        // another thread while they wait for the main one.
-        assert!(!stopped(
-            Instant::now() + Duration::from_secs(5),
-            &AtomicBool::new(false)
-        ));
-        assert!(stopped(
-            Instant::now() + Duration::from_secs(5),
-            &AtomicBool::new(true)
-        ));
-        assert!(stopped(
-            Instant::now() - Duration::from_millis(1),
-            &AtomicBool::new(false)
-        ));
-    }
-
-    #[test]
-    fn a_navigation_failure_says_what_happened_without_the_native_error() {
-        assert_eq!(
-            failure(-1004),
-            "The page could not be loaded: nothing answered at that address."
-        );
-        assert_eq!(
-            failure(-1001),
-            "The page could not be loaded: it took too long."
-        );
-        assert_ne!(failure(-1003), failure(-1005));
-        assert_eq!(
-            failure(-999),
-            "The page could not be loaded: the browser stopped the navigation."
-        );
-        // No native domain, code number or error object ever reaches a person.
-        for code in [-1001, -1003, -1004, -1005, -1009, -999, 1, 0] {
-            let why = failure(code);
-            assert!(why.starts_with("The page could not be loaded: "), "{why}");
-            assert!(why.ends_with('.'), "{why}");
-            assert!(!why.contains('-'), "{why}");
-        }
-    }
-}
+#[path = "macos_tests.rs"]
+mod tests;

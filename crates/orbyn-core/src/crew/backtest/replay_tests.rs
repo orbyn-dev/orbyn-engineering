@@ -896,8 +896,8 @@ fn only_a_persons_start_can_reach_the_replay_there_is_no_timer_and_no_other_call
             let declaration = (name.ends_with("/crew/mod.rs")
                 && line == format!("pub mod {word};"))
                 || (name.ends_with("/routes/mod.rs")
-                    && (line == format!("mod crew_{word};")
-                        || line == format!("mod crew_{word}_tests;")))
+                    && (line.starts_with(&format!("mod crew_{word}"))
+                        || line.starts_with(&format!("#[path = \"crew_intel/crew_{word}"))))
                 || (name.ends_with("/orbyn-contracts/src/lib.rs")
                     && line.contains(&format!("crew_{word}")));
             let registration = (name.ends_with("/store/mod.rs")
@@ -909,11 +909,11 @@ fn only_a_persons_start_can_reach_the_replay_there_is_no_timer_and_no_other_call
                 name.ends_with("/orbyn-core/src/app.rs") && line.contains(&format!("crew_{word}"));
             let markers =
                 name.ends_with("/crew/changes.rs") && line.contains(&format!("/api/crew/{word}/"));
-            let route_table = name.ends_with("/routes/crew.rs")
+            let route_table = name.ends_with("/routes/crew/crew.rs")
                 && (line.contains(&format!("/api/crew/{word}/"))
                     || line.contains(&format!("crew_{word}::"))
                     || line.contains(&format!("core crew_{word}_")));
-            let route_file = name.ends_with("/routes/crew_backtest.rs");
+            let route_file = name.ends_with("/routes/crew_intel/crew_backtest.rs");
             let route_classes = name.ends_with("/routes/classes.rs")
                 && (line.contains(&format!("/api/crew/{word}/"))
                     || line.contains(&format!("reviewer {word}")));
@@ -936,7 +936,7 @@ fn only_a_persons_start_can_reach_the_replay_there_is_no_timer_and_no_other_call
             );
         }
         // The start is called by the route file and nowhere else (outside the tests).
-        if !name.ends_with("/routes/crew_backtest.rs") {
+        if !name.ends_with("/routes/crew_intel/crew_backtest.rs") {
             assert!(
                 !text.contains(&format!("crew_{word}_start(")),
                 "{name} calls the start; only the person's route may"
@@ -971,12 +971,9 @@ fn only_a_persons_start_can_reach_the_replay_there_is_no_timer_and_no_other_call
     let end = after.find("pub fn crew_backtest_stop").unwrap();
     assert!(after[..end].contains("begin(&") && after[..end].contains("finish("));
     // The route file reaches the core only through its `crew_backtest_*` methods, never the replay itself.
-    let routes = code_of(
-        &std::fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../orbynd/src/routes/crew_backtest.rs"),
-        )
-        .unwrap(),
-    );
+    let backtest_route = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../orbynd/src/routes/crew_intel/crew_backtest.rs");
+    let routes = code_of(&std::fs::read_to_string(backtest_route).unwrap());
     for word in ["begin(", "finish(", "::run", "run(", "replay", "LaneRunner"] {
         assert!(!routes.contains(word), "the route file mentions {word}");
     }

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { forgetPersonKey, PERSON_HEADER } from "../../api/personKey";
 import { createHttpIssuesApi, createLiveIssuesApi } from "./http";
-import { NO_SUCH_ROUTE } from "./edit";
+import { NO_SUCH_ROUTE } from "./model/edit";
 import type { IssueQuery } from "./contract";
 
 const TOKEN = "glpat-SECRET-0123456789";

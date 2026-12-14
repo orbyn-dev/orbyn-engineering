@@ -179,14 +179,8 @@ pub(crate) fn default_model_id(catalog: Option<&EngineModels>) -> String {
 pub(crate) enum ResolvedBotModel {
     Default,
     ExactId(String),
-    MatchedLabel {
-        id: String,
-        #[allow(dead_code)]
-        label: String,
-    },
-    Unrecognized {
-        configured: String,
-    },
+    MatchedLabel(String),
+    Unrecognized { configured: String },
 }
 
 /// Resolves `raw` against `custom_models` and an optional `catalog` without silently swapping
@@ -215,10 +209,7 @@ pub(crate) fn resolve_bot_model(
         .filter(|m| m.label.trim().eq_ignore_ascii_case(trimmed))
         .collect();
     if matches.len() == 1 {
-        ResolvedBotModel::MatchedLabel {
-            id: matches[0].id.clone(),
-            label: matches[0].label.clone(),
-        }
+        ResolvedBotModel::MatchedLabel(matches[0].id.clone())
     } else {
         ResolvedBotModel::Unrecognized {
             configured: trimmed.to_owned(),
@@ -578,8 +569,7 @@ impl SetupProber {
                                     bot.model =
                                         default_model_id(models_by_engine.get(&bot.provider));
                                 }
-                                ResolvedBotModel::ExactId(id)
-                                | ResolvedBotModel::MatchedLabel { id, .. } => {
+                                ResolvedBotModel::ExactId(id) | ResolvedBotModel::MatchedLabel(id) => {
                                     bot.model = id;
                                 }
                                 ResolvedBotModel::Unrecognized { configured } => {
@@ -834,29 +824,6 @@ impl ProjectCrewStore {
             })
     }
 
-    /// Explicitly transitions a project's profile state atomically, rejecting invalid Region A transitions.
-    pub fn transition_state(
-        &self,
-        project_id: &str,
-        to: ProjectCrewProfileState,
-        actor: &str,
-    ) -> Result<ProjectCrewProfile> {
-        if project_id.trim().is_empty() {
-            return Err(CoreError::Invalid("project_id must not be empty".into()));
-        }
-        self.store
-            .update_project_crew_profile(project_id, actor, |mut profile| {
-                validate_profile_transition(profile.state, to)?;
-                profile.state = to;
-                if to != ProjectCrewProfileState::Stale {
-                    profile.stale_reasons.clear();
-                }
-                profile.max_depth = CREW_MAX_DEPTH;
-                profile.updated_at = rfc3339(unix_now());
-                Ok((profile, true))
-            })
-    }
-
     /// Runs `SetupProber`, transitions atomically through `Probing -> Proposed`, and persists the proposal.
     pub fn probe_and_propose(
         &self,
@@ -992,7 +959,7 @@ impl ProjectCrewStore {
                     .get(&bot.provider)
                     .map(Vec::as_slice)
                     .unwrap_or(&[]);
-                if let ResolvedBotModel::MatchedLabel { id, .. } =
+                if let ResolvedBotModel::MatchedLabel(id) =
                     resolve_bot_model(&bot.model, Some(cat), custom)
                 {
                     bot.model = id;

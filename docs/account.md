@@ -180,7 +180,7 @@ on unchanged, never applied locally. *Required test:* each of the 60 catalog key
 a peer, is not applied (the local value and the outbox are unchanged), and is still kept for the next upload.
 
 **Status over the shell event stream.** The worker publishes status on the existing `GET /api/shell/events` stream
-([stream.rs:151](../crates/orbynd/src/routes/stream.rs)) as `ShellEvent::DataChanged { what }` with `what` set to `account`
+([stream.rs:151](../crates/orbynd/src/routes/threads/stream.rs)) as `ShellEvent::DataChanged { what }` with `what` set to `account`
 (status, devices) or `account:conflicts`. A window then reads `GET /api/account` again. This adds no new event
 variant. The status values follow the client's, plus the app's own: signed out, signing in, online, syncing, offline
 since a time, paused with a reason (the sign-in gate, an `Unauthorized` session, `ProtectionAdvanced`,

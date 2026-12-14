@@ -666,31 +666,30 @@ fn a_withdrawn_check_may_be_proposed_again_and_a_live_one_may_not() {
     );
 }
 
+fn is_constraint(err: &rusqlite::Error) -> bool {
+    matches!(
+        err,
+        rusqlite::Error::SqliteFailure(e, _) if e.code == rusqlite::ErrorCode::ConstraintViolation
+    )
+}
+
 #[test]
 fn the_table_refuses_a_writing_check_with_no_task_and_an_unknown_state_and_follows_its_escape() {
     let (_dir, store, _task, id) = confirmed();
     proposed(&store, &id);
     let writer = store.writer();
-    let no_task = writer.execute(
-        "UPDATE crew_escape_checks SET state = 'writing' WHERE escape_id = ?1",
-        [&id],
-    );
-    assert!(no_task.is_err(), "writing needs a task");
-    let unknown = writer.execute(
-        "UPDATE crew_escape_checks SET state = 'running' WHERE escape_id = ?1",
-        [&id],
-    );
-    assert!(unknown.is_err());
-    let short = writer.execute(
-        "UPDATE crew_escape_checks SET fix_commit = 'abc' WHERE escape_id = ?1",
-        [&id],
-    );
-    assert!(short.is_err(), "a fix commit is a full id");
-    let bad_proof = writer.execute(
-        "UPDATE crew_escape_checks SET proof = 'not json' WHERE escape_id = ?1",
-        [&id],
-    );
-    assert!(bad_proof.is_err());
+    for (col, val) in [
+        ("state", "'writing'"),
+        ("state", "'running'"),
+        ("fix_commit", "'abc'"),
+        ("proof", "'not json'"),
+    ] {
+        let sql = format!("UPDATE crew_escape_checks SET {col} = {val} WHERE escape_id = ?1");
+        assert!(
+            is_constraint(&writer.execute(&sql, [&id]).unwrap_err()),
+            "{col}={val}"
+        );
+    }
     drop(writer);
 
     // Damaged rows fail the read, never a guess.
@@ -1345,7 +1344,7 @@ fn an_event_the_table_refuses_for_another_reason_is_still_an_error() {
         },
         AT + 2,
     );
-    assert!(refused.is_err(), "{refused:?}");
+    assert!(matches!(refused, Err(CoreError::Store(ref e)) if is_constraint(e)));
     assert_eq!(
         store.crew_escape_check(&id).unwrap().unwrap().state,
         EscapeCheckState::Writing,

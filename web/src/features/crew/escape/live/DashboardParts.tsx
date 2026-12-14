@@ -1,10 +1,9 @@
 import { Fragment, useId, type ReactNode } from "react";
 import type { EscapeReport } from "../../../../generated/EscapeReport";
 import type { EscapeReportRow } from "../../../../generated/EscapeReportRow";
+import { pluralWord } from "../../../../lib/format";
 import { count } from "./model";
 import { barShares, mergesOf, rateCell, weekLabel, type Line } from "./report-model";
-
-const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 
 /** One tile: a label, a big figure with its unit, and what sits under it. */
 export function Tile({ label, figure, unit, children, foot, className = "" }: { label: string; figure: string; unit?: string; children?: ReactNode; foot?: ReactNode; className?: string }) {
@@ -69,7 +68,7 @@ export function WeeksCard({ report }: { report: EscapeReport }) {
       ) : null}
       <span className="cx-t10f">
         Bar height is the week’s merges; the dark part is its confirmed escapes. Possible escapes are listed here, not in the bar. A dismissed escape is in no weekly column.
-        {zeros ? " Weeks with no merges are drawn as zeros, as the report sends them." : ""} {count(report.weeks.length)} {plural(report.weeks.length, "week", "weeks")}, each starting on a UTC Monday.
+        {zeros ? " Weeks with no merges are drawn as zeros, as the report sends them." : ""} {count(report.weeks.length)} {pluralWord(report.weeks.length, "week", "weeks")}, each starting on a UTC Monday.
       </span>
     </div>
   );
@@ -99,7 +98,7 @@ export function EscapesCard({ report, low, cut }: { report: EscapeReport; low: b
 export function GapsCard({ report }: { report: EscapeReport }) {
   const { test_gap, tooling_gap, unset } = report.gaps;
   return (
-    <Tile label="Why it got through" figure={count(test_gap)} unit={plural(test_gap, "test gap", "test gaps")} foot="Confirmed escapes only">
+    <Tile label="Why it got through" figure={count(test_gap)} unit={pluralWord(test_gap, "test gap", "test gaps")} foot="Confirmed escapes only">
       <div className="cx-t10e">
         <Pair name="Tooling gap" value={tooling_gap} />
         <Pair name="Not set" value={unset} />
@@ -125,7 +124,7 @@ export function ChecksCard({ report }: { report: EscapeReport }) {
 export function RevertsCard({ report }: { report: EscapeReport }) {
   const all = report.possible + report.confirmed + report.dismissed;
   return (
-    <Tile label="Reverts" figure={count(report.reverted)} unit={`of ${count(all)} ${plural(all, "escape", "escapes")}`} foot="Also counted in their own state above">
+    <Tile label="Reverts" figure={count(report.reverted)} unit={`of ${count(all)} ${pluralWord(all, "escape", "escapes")}`} foot="Also counted in their own state above">
       <span className="cx-t10s">came from a revert, in any state</span>
     </Tile>
   );

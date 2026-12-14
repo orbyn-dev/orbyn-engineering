@@ -20,6 +20,9 @@ use tauri::AppHandle;
 use url::Url;
 
 mod page_js;
+mod policy;
+
+pub use policy::is_loopback;
 
 /// The most one image may weigh: the service's own limit, repeated here so an oversized capture
 /// is refused before it crosses the channel.
@@ -359,20 +362,6 @@ pub fn is_check_window(label: &str) -> bool {
     label.starts_with(CHECK_WINDOW)
 }
 
-/// True for a page the check may load: plain HTTP on this machine, and nothing else. Loopback is
-/// an address, not a name that looks like one: `127.0.0.1.example.com` is someone else's host.
-pub fn is_loopback(url: &Url) -> bool {
-    if url.scheme() != "http" {
-        return false;
-    }
-    match url.host() {
-        Some(url::Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
-        Some(url::Host::Ipv4(address)) => address.is_loopback(),
-        Some(url::Host::Ipv6(address)) => address.is_loopback(),
-        None => false,
-    }
-}
-
 /// The status the page's own document answered, for the job that asks for no image: one plain GET
 /// to the same loopback URL, sent once, following no redirect, so the status read is the one that
 /// address gave. A job that wants an image reads its status from its own capture's navigation
@@ -588,28 +577,6 @@ mod tests {
             Duration::from_millis(1)
         );
         assert_eq!(socket_time(Duration::from_secs(2)), Duration::from_secs(2));
-    }
-
-    #[test]
-    fn only_plain_http_on_this_machine_loads() {
-        assert!(is_loopback(&url("http://127.0.0.1:5173/")));
-        assert!(is_loopback(&url("http://127.5.5.5:1/index.html")));
-        assert!(is_loopback(&url("http://localhost:8080/x?y=1")));
-        assert!(is_loopback(&url("http://[::1]:9/")));
-        // A name that looks loopback is someone else's host, and https is not this check's.
-        assert!(!is_loopback(&url("http://127.0.0.1.evil.com/")));
-        assert!(!is_loopback(&url("http://10.0.0.1:80/")));
-        assert!(!is_loopback(&url("https://127.0.0.1:443/")));
-        assert!(!is_loopback(&url("file:///etc/passwd")));
-        assert!(!is_loopback(&url("about:blank")));
-    }
-
-    #[test]
-    fn a_redirect_that_leaves_this_machine_is_refused() {
-        // The navigation rule, applied to what a page would be redirected to.
-        let landing = url("https://example.com/landing");
-        assert!(!is_loopback(&landing));
-        assert!(is_loopback(&url("http://127.0.0.1:5173/landing")));
     }
 
     #[test]

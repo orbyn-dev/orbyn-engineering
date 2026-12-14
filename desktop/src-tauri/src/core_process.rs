@@ -282,9 +282,9 @@ impl CoreProcess {
         let stderr = std::fs::File::create(&log)
             .map_err(|error| format!("Cannot write the service log: {error}."))?;
         let mut command = Command::new(sidecar_path()?);
+        crate::child_env::for_engine(&mut command);
         command
-            .arg("serve")
-            .arg("--parent-stdin")
+            .args(["serve", "--parent-stdin"])
             .arg("--ui-dir")
             .arg(resources.join("ui"))
             .arg("--library-bundle")

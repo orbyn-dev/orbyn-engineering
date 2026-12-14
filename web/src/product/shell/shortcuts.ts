@@ -247,5 +247,7 @@ export const FALLBACK_RULES: KeybindingRule[] = (
     ["mod+shift+c", "thread.copyReference", "!terminalFocus"],
     ["mod+shift+s", "thread.settle", "!terminalFocus"],
     ["mod+shift+p", "thread.pin", "!terminalFocus"],
+    ["mod+alt+e", "ide.toggleMode", null],
+    ["mod+l", "ide.toggleDock", "!previewFocus"],
   ] as const
 ).map(([key, command, when]) => ({ key, command, when, remove: false }));

@@ -1,50 +1,40 @@
 import { usePullChecks, withCurrentChecks } from "./usePullChecks";
-import { allows, canRequestChanges, hostLink, hostName, PullHost, reviewHead, scopedHost } from "./pullHost";
-import { ProviderNotice } from "./ProviderNotice";
-import { Ellipsis, EllipsisVertical, ExternalLink, GitMerge, MessageSquare, Pencil, X } from "lucide-react";
+import { allows, hostLink, hostName, PullHost, reviewHead, scopedHost } from "./pullHost";
+import { Ellipsis, EllipsisVertical, X } from "lucide-react";
 import "../pulls.css";
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
-import { tabKeys } from "../../../ui/tabKeys";
 import { usePageLabel } from "./pageLabel";
 import type { PullRequestDetail } from "../../../api/types";
 import { agoWords } from "../../../lib/format";
 import { topics } from "../../../lib/dataRefresh";
 import { pullChanged } from "../model/pullTopics";
-import { toFailure, useAsync } from "../../../lib/useAsync";
-import { navigate } from "../../../product/state/route";
+import { useAsync } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
-import { useWorkspace } from "../../../product/state/workspace";
-import { Button, IconButton, Pill } from "../../../ui/controls";
-import { ConfirmDialog } from "../../../ui/Dialog";
-import { Menu } from "../../../ui/Menu";
-import { Presence } from "../../../ui/Presence";
-import { ProofFromCrewCard, RunTab } from "../../crew";
+import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
+import { IconButton, Pill } from "../../../ui/controls";
 import { usePullReview } from "./usePullReview";
 import { PullCode } from "./PullCode";
-import { PullConversation } from "./PullConversation";
 import { PullGuide } from "./PullGuide";
-import { repoPart, useFileList, useFileReader, usePullRepo, usePullRepoName, withRepoMergeHint } from "./pullRepo";
+import { repoPart, useFileList, useFileReader, usePullRepo, usePullRepoName } from "./pullRepo";
 import { pullsApi, pullsIn } from "../api";
 import { checkConnectionNow, useConnectionKind } from "../../../product/state/connection";
 import { numberLabel } from "../../../product/pulls/labels";
-import { useVisibleProjects } from "../../../product/state/workspace";
 import { PullsBanner } from "../list/PullStates";
-import { Loading } from "../../../product/ui/states";
 import { useRunTab } from "./useRunTab";
-import { RequestChangesCard, RequestedChangesEntry } from "./RequestChanges";
-import { MergeDialog } from "./MergeDialog";
-import { rememberDeleteBranch, useMergeOptions } from "../model/mergeOptions";
+import { useMergeOptions } from "../model/mergeOptions";
 import { startMergeMethod, useMergeMethodSetting } from "../model/mergeMethod";
-import { PullWorkItemsCard } from "./PullWorkItemsCard";
-import { ChangeBreakdownCard, LinkedThreadsCard } from "./PullLinkedCards";
 import { fixCheckInThread } from "./fixCheckThread";
-import { ChecksCard, FilesCard, MergeRow, OfflineLine, PullStateBanner, Row } from "./PullDetailBlocks";
-import { approvalWords, baseChangeAllowed, bodyOpensWith, changesNeedYou, conflictWords, mergeGate, ownPull, pageState, requestedByMeHint, reviewAskedOf, reviewWords } from "../model/pullModel";
-import { Checks, Description, PullPeople } from "./PullSummaryCards";
-import { Timeline, TimelineList, type TimelineRead, useTimelineEvents } from "./PullTimeline";
+import { OfflineLine, PullStateBanner } from "./PullDetailBlocks";
+import { approvalWords, baseChangeAllowed, mergeGate, ownPull, pageState, requestedByMeHint, reviewAskedOf } from "../model/pullModel";
+import { Description, PullPeople } from "./PullSummaryCards";
+import { Timeline, type TimelineRead, useTimelineEvents } from "./PullTimeline";
 import { Stack } from "./PullStack";
-import { BaseBranch, PAGE_LABELS, pullDetailError, pullDetailLoading, PullPageHead, TAB_LABELS, TitleForm, pullMenuItems, type Tab } from "./PullDetailParts";
-
+import { BaseBranch, pullDetailError, pullDetailLoading, PullPageHead, TAB_LABELS, TitleForm, pullMenuItems, type Tab } from "./PullDetailParts";
+import { createPullActions } from "./sections/usePullActions";
+import { PullDialogs } from "./sections/PullDialogs";
+import { PullPanelLayout } from "./sections/PullPanelLayout";
+import { PullPageBody } from "./sections/PullPageBody";
+import { PullSideColumn } from "./sections/PullSideColumn";
 
 /** One pull request: Summary, Guide, Timeline and Code, with merge and review. */
 export function PullDetail(props: PullDetailProps) {
@@ -153,47 +143,10 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
   const gate = waitingForChecks ? { enabled: false, hint: checkList.error ? "Check the pull request before merging." : "Loading checks…" }
     : mergeGate(pull, mergeable, { offline, auto, forge: forgeLabel });
   const open = pull.state === "open";
-  const run = async (work: Promise<unknown>, done: string, onFailure?: (failure: unknown) => boolean) => {
-    try {
-      await work;
-      pushToast(done);
-      void detail.reload();
-      // A merge can delete the branch a checkout was on.
-      void useWorkspace.getState().refreshManaged();
-      // What the banner and the tab counts read goes stale with the pull request.
-      if (page) {
-        void extras.reloadNow();
-        void checkList.reload();
-      }
-    } catch (failure) {
-      if (onFailure?.(failure)) return;
-      pushToast(`Couldn't do that. ${toFailure(failure).message}`);
-    }
-  };
-  const update = (change: Parameters<typeof pullsApi.update>[2], done: string) => run(api.update(projectId, number, change), done);
-  const act = (action: string, done: string) => run(api.action(projectId, number, action), done);
-  const engine = engines?.find((entry) => entry.installed)?.id;
-  const work = async () => {
-    if (!engine) {
-      pushToast("Install an engine first.");
-      return;
-    }
-    try {
-      const thread = await api.work(projectId, number, engine);
-      await refreshAll();
-      navigate({ name: "thread", id: thread.id });
-    } catch (failure) {
-      pushToast(`Couldn't start a thread. ${toFailure(failure).message}`);
-    }
-  };
-  const checkout = async (worktree: boolean) => {
-    try {
-      const done = await api.checkout(projectId, number, worktree);
-      pushToast(done.warning ?? `Checked out ${done.branch}`);
-    } catch (failure) {
-      pushToast(`Couldn't check it out. ${toFailure(failure).message}`);
-    }
-  };
+  const { run, update, act, work, checkout } = createPullActions({
+    projectId, number, api, page, engines, pushToast, refreshAll,
+    reloadDetail: detail.reload, reloadExtras: extras.reloadNow, reloadChecks: checkList.reload,
+  });
   const items = pullMenuItems({ page, pull, current, open, forge, connection, setEditing, setConfirm, setChangingBase, work, update, act, checkout });
 
   const titleForm = <TitleForm editing={editing} setEditing={setEditing} update={update} />;
@@ -245,126 +198,40 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
       <PullCode review={review} projectId={projectId} number={number} headBranch={pull.head} head={head} expected={files} onReviewed={detail.reload} onStale={detail.reloadNow} />
     );
   const dialogs = (
-    <>
-      {confirm ? (
-        <ConfirmDialog
-          title={confirm === "close" ? `Close #${number}?` : "Delete the branch?"}
-          confirmLabel={confirm === "close" ? "Close pull request" : "Delete branch"}
-          tone="danger"
-          cancelFocus
-          onClose={() => setConfirm(null)}
-          onConfirm={() => run(api.action(projectId, number, confirm), confirm === "close" ? "Closed" : "Branch deleted")}
-        >
-          <p>{confirm === "close" ? `${pull.title} is closed without merging. It can be reopened.` : `${pull.head} is deleted from the forge.`}</p>
-        </ConfirmDialog>
-      ) : null}
-      {merging ? (
-        <MergeDialog
-          projectId={projectId}
-          initialMethod={method}
-          onStale={() => {
-            void detail.reload();
-            void extras.reloadNow();
-            void checkList.reload();
-            void fileList.reload();
-          }}
-          fixedMethod={page}
-          detail={current}
-          onClose={() => setMerging(false)}
-          onMerged={() => {
-            pushToast("Merged");
-            void detail.reload();
-            if (page) {
-              void extras.reloadNow();
-              void checkList.reload();
-            }
-          }}
-        />
-      ) : null}
-      <Presence>{menu ? <Menu x={menu.x} y={menu.y} label="Pull request actions" items={items} onClose={() => setMenu(null)} /> : null}</Presence>
-    </>
+    <PullDialogs
+      projectId={projectId} number={number} page={page} pull={pull} current={current}
+      confirm={confirm} setConfirm={setConfirm} merging={merging} setMerging={setMerging}
+      method={method} menu={menu} setMenu={setMenu} items={items}
+      onConfirmAction={(action) => run(api.action(projectId, number, action), action === "close" ? "Closed" : "Branch deleted")}
+      onStale={() => {
+        void detail.reload();
+        void extras.reloadNow();
+        void checkList.reload();
+        void fileList.reload();
+      }}
+      onMerged={() => {
+        pushToast("Merged");
+        void detail.reload();
+        if (page) {
+          void extras.reloadNow();
+          void checkList.reload();
+        }
+      }}
+    />
   );
 
   if (!page) {
     return (
-      <PullHost.Provider value={current}><article className="pull-detail" aria-label={pull.title}>
-        <header className="pull-detail-head">
-          <div>
-            {editing !== null ? (
-              titleForm
-            ) : (
-              <h2>
-                {pull.title}{" "}
-                <IconButton label="Edit title" onClick={() => setEditing(pull.title)}>
-                  <Pencil size={12} aria-hidden />
-                </IconButton>
-              </h2>
-            )}
-            <p>
-              <Pill tone={open ? "info" : pull.state === "merged" ? "accent" : "neutral"}>
-                {pull.draft ? "Draft" : pull.state}
-              </Pill>{" "}
-              #{pull.number} · {pull.head} into {baseBranch}
-              {additions !== null ? ` · +${additions} -${deletions ?? 0}, ${files ?? 0} files` : ""}
-              {current.auto_merge ? " · Merges when checks pass" : ""}
-            </p>
-          </div>
-          <span className="pull-detail-actions">
-            {moreActions}
-            {link ? <a className="icon-btn" href={link} target="_blank" rel="noreferrer" aria-label="Open on the forge">
-              <ExternalLink size={14} aria-hidden />
-            </a> : null}
-            {onClose ? (
-              <IconButton label="Close pull request" onClick={onClose}>
-                <X size={14} aria-hidden />
-              </IconButton>
-            ) : null}
-          </span>
-        </header>
-        {reviewNotice}
-        <Stack projectId={projectId} number={number} onOpen={onOpen} />
-        <div className="pull-tabs segment" role="tablist" aria-label="Pull request" onKeyDown={(event) => tabKeys(event, (at) => setTab(order[at] ?? "summary"))}>
-          {tabs}
-        </div>
-        <div className="pull-body" role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-${tab}`}>
-          {tab === "summary" ? (
-            <>
-              {description}
-              {people}
-              <Checks shared={scoped ? checkList : undefined} projectId={projectId} number={number} pull={pull} />
-              <PullConversation review={review} projectId={projectId} number={number} />
-            </>
-          ) : (
-            other
-          )}
-        </div>
-        <footer className="pull-foot">
-          <Button small icon={<MessageSquare size={14} aria-hidden />} onClick={() => void work()}>
-            Work on this
-          </Button>
-          {open ? (
-            <>
-              <Button small onClick={() => setConfirm("close")}>
-                Close
-              </Button>
-              <Button
-                small
-                tone="primary"
-                icon={<GitMerge size={14} aria-hidden />}
-                disabled={!canMerge || (scoped ? !gate.enabled : mergeable === "conflicting")}
-                onClick={openMerge}
-              >
-                Merge
-              </Button>
-            </>
-          ) : pull.state === "closed" ? (
-            <Button small onClick={() => void act("reopen", "Reopened")}>
-              Reopen
-            </Button>
-          ) : null}
-        </footer>
-        {dialogs}
-      </article></PullHost.Provider>
+      <PullPanelLayout
+        projectId={projectId} number={number} current={current} pull={pull} open={open}
+        canMerge={canMerge} scoped={scoped} mergeable={mergeable} gate={gate}
+        additions={additions} deletions={deletions} files={files} link={link}
+        editing={editing} setEditing={setEditing} titleForm={titleForm} baseBranch={baseBranch}
+        moreActions={moreActions} reviewNotice={reviewNotice} onOpen={onOpen} onClose={onClose}
+        tabsId={tabsId} tab={tab} setTab={setTab} order={order} tabs={tabs}
+        description={description} people={people} checkList={checkList} review={review}
+        other={other} work={work} setConfirm={setConfirm} openMerge={openMerge} act={act} dialogs={dialogs}
+      />
     );
   }
 
@@ -396,43 +263,28 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
     code: files === null ? undefined : Number(files),
     checks: scoped ? checkList.data?.length : pull.checks?.total,
   };
-  const pageTabs = pageOrder.map((entry) => (
-    <button
-      key={entry}
-      type="button"
-      role="tab"
-      id={`${tabsId}-${entry}`}
-      aria-controls={`${tabsId}-panel`}
-      aria-selected={tab === entry}
-      tabIndex={tab === entry ? 0 : -1}
-      onClick={() => setTab(entry)}
-    >
-      {PAGE_LABELS[entry]}
-      {counts[entry] !== undefined && counts[entry] !== null ? ` \u00b7 ${counts[entry]}` : ""}
-    </button>
-  ));
   const pillTone = open && !pull.draft ? "info" : pull.state === "merged" ? "accent" : "neutral";
   const statusWord = pull.draft ? "Draft" : pull.state[0]!.toUpperCase() + pull.state.slice(1);
   const failing = pull.checks?.failing ?? 0;
+  const side = (
+    <PullSideColumn
+      projectId={projectId} number={number} current={current} pull={pull} repoName={repoName}
+      statusWord={statusWord} changingBase={changingBase} baseBranch={baseBranch} requested={requested}
+      state={state} viewers={viewers} mineAsked={mineAsked} approvals={approvals} mergeable={mergeable}
+      offline={offline} forges={forges} scoped={scoped} checkList={checkList} tab={tab}
+      waitingForChecks={waitingForChecks} reviewing={reviewing} canMerge={canMerge} open={open}
+      method={method} setMergeMethod={setMergeMethod} auto={auto} setAuto={setAuto}
+      deleteAfter={deleteAfter} setDeleteAfter={setDeleteAfter} gate={gate} askedHint={askedHint}
+      mergeMenu={mergeMenu} setMergeMenu={setMergeMenu} openMerge={openMerge} review={review}
+      own={own} forgeLabel={forgeLabel} card={card} people={people} reloadDetail={detail.reloadNow}
+    />
+  );
 
   return (
     <article className="pull-page" aria-label={pull.title} data-state={state}>
       <PullPageHead
-        actions={
-          <>
-            {forgeLink}
-            {moreActions}
-          </>
-        }
-        title={
-          editing !== null ? (
-            titleForm
-          ) : (
-            <h1 tabIndex={-1} data-page-title>
-              {pull.title}
-            </h1>
-          )
-        }
+        actions={<>{forgeLink}{moreActions}</>}
+        title={editing !== null ? titleForm : <h1 tabIndex={-1} data-page-title>{pull.title}</h1>}
         mark={runMark}
         sub={
           <>
@@ -443,146 +295,44 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
         }
       />
       <PullHost.Provider value={current}>
-      {offline ? (
-        <OfflineLine
-          ago={agoWords(loadedAt ?? Date.now(), Date.now())}
-          onRetry={() => {
-            checkConnectionNow();
-            void detail.reloadNow();
-            void extras.reloadNow();
-          }}
-        />
-      ) : tab === "checks" && failing > 0 ? (
-        <PullsBanner tone="err" icon={<X size={14} aria-hidden />} actions={null}>
-          {failing} {failing === 1 ? "check" : "checks"} failed
-        </PullsBanner>
-      ) : requested !== null ? null : (
-        <PullStateBanner
-          pull={pull}
-          state={state}
-          failed={failedCheck}
-          own={own}
-          reviewing={reviewing}
-          approvalCount={approvals}
-          actions={{
-            reopen: () => void act("reopen", "Reopened"),
-            ready: () => void update({ draft: false }, "Ready for review"),
-            approve: review.head ? submitReview : undefined,
-            requestChanges: () => setReviewing(true),
-            deleteBranch: () => setConfirm("delete_branch"),
-            fix: (check) => void fixCheckInThread({ projectId, repoId, number, pullTitle: pull.title, check, engines, refreshAll, pushToast }),
-          }}
-        />
-      )}
-      {reviewNotice}
-      <Stack projectId={projectId} number={number} onOpen={onOpen} />
-      <div className="pull-page-tabs" role="tablist" aria-label="Pull request" onKeyDown={(event) => tabKeys(event, (at) => setTab(pageOrder[at] ?? "summary"))}>
-        {pageTabs}
-      </div>
-      <div className="pull-page-body" role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-${tab}`}>
-        {tab === "guide" || tab === "code" || tab === "timeline" || tab === "checks" || (tab === "run" && (runTask !== null || runPending)) ? (
-          <div className="pull-cols">
-            <div className="pull-main">
-              {tab === "guide" ? (
-                <PullGuide projectId={projectId} number={number} headSha={current.head_sha} />
-              ) : tab === "code" ? (
-                <PullCode review={review} projectId={projectId} number={number} headBranch={pull.head} head={head} expected={files} shared={fileList} onReviewed={detail.reload} onStale={detail.reloadNow} />
-              ) : tab === "timeline" ? (
-                <>
-                  <PullConversation review={review} projectId={projectId} number={number} />
-                  <TimelineList events={activity as TimelineRead} />
-                </>
-              ) : tab === "run" && runTask !== null ? (
-                <RunTab task={runTask} pull={number} currentHead={current.head_sha} />
-              ) : tab === "run" ? (
-                <Loading label="Opening the run page" />
-              ) : (
-                <Checks shared={scoped ? checkList : undefined} projectId={projectId} number={number} pull={pull} />
-              )}
-            </div>
-            <div className="pull-side">{sideColumn()}</div>
-          </div>
-        ) : (
-          <div className="pull-cols">
-            <div className="pull-main">
-              <div className="pull-card pull-summary">
-                {bodyOpensWith(current.body, "Summary") ? null : <b>Summary</b>}
-                {description}
-              </div>
-              {page && !repoId ? <ProofFromCrewCard taskId={runTask} runResolved={runResolved} currentHead={current.head_sha} onOpenRun={() => setTab("run")} /> : null}
-              {requested !== null ? <RequestedChangesEntry note={requested} /> : null}
-              <ChangeBreakdownCard projectId={projectId} number={number} />
-              {scoped && fileList.error ? <ProviderNotice section="Files" error={fileList.error} retry={fileList.error.code === "pull_head_changed" ? detail.reloadNow : fileList.reloadNow} /> : <FilesCard files={fileList.data ?? []} additions={additions === null ? null : Number(additions)} deletions={deletions === null ? null : Number(deletions)} />}
-            </div>
-            <div className="pull-side">{sideColumn()}</div>
-          </div>
+        {offline ? (
+          <OfflineLine
+            ago={agoWords(loadedAt ?? Date.now(), Date.now())}
+            onRetry={() => {
+              checkConnectionNow();
+              void detail.reloadNow();
+              void extras.reloadNow();
+            }}
+          />
+        ) : tab === "checks" && failing > 0 ? (
+          <PullsBanner tone="err" icon={<X size={14} aria-hidden />} actions={null}>
+            {failing} {failing === 1 ? "check" : "checks"} failed
+          </PullsBanner>
+        ) : requested !== null ? null : (
+          <PullStateBanner
+            pull={pull} state={state} failed={failedCheck} own={own} reviewing={reviewing} approvalCount={approvals}
+            actions={{
+              reopen: () => void act("reopen", "Reopened"),
+              ready: () => void update({ draft: false }, "Ready for review"),
+              approve: review.head ? submitReview : undefined,
+              requestChanges: () => setReviewing(true),
+              deleteBranch: () => setConfirm("delete_branch"),
+              fix: (check) => void fixCheckInThread({ projectId, repoId, number, pullTitle: pull.title, check, engines, refreshAll, pushToast }),
+            }}
+          />
         )}
-      </div>
-      {dialogs}
+        {reviewNotice}
+        <Stack projectId={projectId} number={number} onOpen={onOpen} />
+        <PullPageBody
+          projectId={projectId} number={number} repoId={repoId} page={page} tab={tab} setTab={setTab}
+          tabsId={tabsId} pageOrder={pageOrder} counts={counts} current={current} pull={pull} head={head} files={files}
+          additions={additions} deletions={deletions} scoped={scoped} fileList={fileList}
+          checkList={checkList} review={review} requested={requested} activity={activity as TimelineRead}
+          runTask={runTask} runPending={runPending} runResolved={runResolved} description={description}
+          side={side} reloadDetail={detail.reload} reloadDetailNow={detail.reloadNow}
+        />
+        {dialogs}
       </PullHost.Provider>
     </article>
   );
-
-  /** Status, checks and merge: the same beside every tab. */
-  function sideColumn() {
-    return (
-      <>
-        <div className="pull-card pull-status">
-          {repoName ? <Row name="Repository">{repoName}</Row> : null}
-          <Row name="Status">{statusWord}</Row>
-          <Row name="Branch">
-            <span className="pull-mono" title={changingBase ? undefined : `${pull.head} \u2192 ${pull.base}`}>
-              {pull.head} {"\u2192"} {baseBranch}
-            </span>
-          </Row>
-          {/* Amber only where the person is waited on; a conflict and changes the person asked for stay ink. */}
-          <Row name="Review" tone={requested === null && (state === "review" || (state === "changes" && changesNeedYou(pull, viewers))) ? "warn" : undefined}>
-            {reviewWords(pull, current.reviewers, viewers, mineAsked, approvals)}
-          </Row>
-          <Row name="Conflicts">{conflictWords(mergeable)}</Row>
-        </div>
-        <LinkedThreadsCard projectId={projectId} number={number} />
-        <PullWorkItemsCard projectId={projectId} number={number} offline={offline} refreshPull={detail.reloadNow}
-          account={forges.data?.find((host) => host.id === "azure")} />
-        {scoped && checkList.error ? (
-          tab === "checks" ? null : <ProviderNotice section="Checks" error={checkList.error} retry={checkList.reload} />
-        ) : scoped && !checkList.data?.length ? (
-          <div className="pull-card"><Row name="Checks">{waitingForChecks ? "Loading…" : "No checks"}</Row></div>
-        ) : <ChecksCard pull={pull} checks={checkList.data} collapsed={reviewing} />}
-        {!canMerge && open ? <ProviderNotice message="Open the pull request to merge on the host." /> : null}
-        <MergeRow
-          method={method}
-          onMethod={setMergeMethod}
-          auto={auto}
-          onAuto={setAuto}
-          deleteBranch={deleteAfter}
-          onDeleteBranch={(on) => {
-            setDeleteAfter(on);
-            rememberDeleteBranch(projectId, on);
-          }}
-          gate={withRepoMergeHint(
-            current.auto_merge ? { ...gate, hint: "Merges when checks pass" } : { ...gate, hint: askedHint },
-            repoName,
-          )}
-          menu={mergeMenu}
-          onMenu={setMergeMenu}
-          onMerge={openMerge}
-          hidden={!canMerge || pull.state === "merged"}
-          dim={reviewing}
-        />
-        {reviewing && canRequestChanges(current) ? (
-          <RequestChangesCard
-            review={review}
-            projectId={projectId}
-            number={number}
-            own={own}
-            ownKnown={forges.status === "ready"}
-            forge={forgeLabel}
-            {...card}
-          />
-        ) : null}
-        {people}
-      </>
-    );
-  }
 }
