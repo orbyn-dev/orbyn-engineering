@@ -35,6 +35,7 @@ function Title({ tab }: { tab: FileTabId }) {
 const fileDomId = (id: string) => `f${[...id].reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) >>> 0, 7).toString(36)}`;
 
 export function WithFilePanel({ children }: { children: ReactNode }) {
+  const ideIntegrated = useUi((state) => state.ideIntegrated);
   const open = useUi((state) => state.panelOpen);
   const order = useUi((state) => state.panelTabOrder);
   const chosen = useUi((state) => state.panelTab);
@@ -47,8 +48,8 @@ export function WithFilePanel({ children }: { children: ReactNode }) {
   const files = order.filter(isFileTab);
   // The chosen surface may be one of a thread's the panel cannot show here; the first file stands in.
   const tab = files.find((id) => id === chosen) ?? files[0] ?? null;
-  const shown = open && tab !== null;
-  const sheet = layout === "phone";
+  const shown = !ideIntegrated && open && tab !== null;
+  const sheet = !ideIntegrated && layout === "phone";
   const mode = sheet ? "sheet" : panelOverlays(layout) ? "overlay" : "docked";
   const reading = useUi((state) => state.workspaceLayout === "reading");
   const readingDrawer = reading && mode === "docked";

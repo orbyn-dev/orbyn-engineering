@@ -5,6 +5,7 @@ export { GitActionDialog, PublishDialog, useGitAvailable } from "./diff/GitActio
 export { RestoreFilesDialog } from "./diff/RestoreFilesDialog";
 export { useWorktreeEdits } from "./editor/worktreeEdits";
 export { PanelHost } from "./PanelHost";
+export { FileTab } from "./files/FileTab";
 export { WithFilePanel } from "./FilePanel";
 export { TerminalBar, TerminalDrawerBody } from "./terminal/TerminalDrawerBody";
 export { previewWindowRoute } from "./browser/browserPanels";

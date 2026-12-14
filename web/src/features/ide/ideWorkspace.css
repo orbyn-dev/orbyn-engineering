@@ -1,0 +1,317 @@
+/* Integrated built-in IDE workspace (wide and narrow layouts). */
+.ide-stage[data-ide-active="false"],
+.ide-stage[data-ide-active="false"] > .ide-grid,
+.ide-stage[data-ide-active="false"] .ide-thread-pane {
+  display: contents;
+}
+
+.ide-stage[data-ide-active="true"] {
+  grid-area: 1 / 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  padding-top: var(--titlebar-h);
+  background: var(--color-background);
+  overflow: hidden;
+}
+
+.shell[data-layout="phone"] > .ide-stage[data-ide-active="true"] {
+  grid-area: 2 / 1;
+  padding-top: 0;
+}
+
+:root[data-window-frame="windows"] .shell[data-nav]:not([data-layout="phone"]) > .ide-stage[data-ide-active="true"] {
+  padding-top: 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.ide-toolbar {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  height: 36px;
+  min-width: 0;
+  padding: 0 12px;
+  border-top: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-sidebar);
+  overflow-x: auto;
+}
+
+.ide-toolbar-btn,
+.ide-narrow-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-7);
+  background: transparent;
+  color: var(--color-muted);
+  font-family: var(--font-sans);
+  font-size: var(--text-meta);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io), border-color var(--m-fast) var(--m-io);
+}
+
+.ide-toolbar-btn:hover,
+.ide-narrow-tab:hover {
+  background: var(--color-rowHover);
+  color: var(--color-text);
+}
+
+.ide-toolbar-btn[data-active],
+.ide-narrow-tab[data-active] {
+  background: var(--color-background);
+  border-color: var(--color-borderStrong);
+  color: var(--color-text);
+}
+
+.ide-toolbar-btn:focus-visible,
+.ide-narrow-tab:focus-visible,
+.ide-tab-btn:focus-visible,
+.ide-tab-close:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
+}
+
+.ide-narrow-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  width: 100%;
+  min-width: 0;
+  gap: 4px;
+}
+
+.ide-narrow-tab {
+  min-width: 0;
+  padding: 0 6px;
+}
+
+.ide-grid {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.ide-explorer-pane {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 240px;
+  width: 240px;
+  min-width: 0;
+  min-height: 0;
+  padding-top: 6px;
+  background: var(--color-sidebar);
+  border-right: 1px solid var(--color-border);
+  overflow: hidden;
+}
+
+@media (max-width: 1159px) {
+  .ide-explorer-pane {
+    flex: 0 0 200px;
+    width: 200px;
+  }
+}
+
+.ide-center-pane {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  background: var(--color-background);
+  overflow: hidden;
+}
+
+.ide-editor-pane {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.ide-tabbar {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 2px;
+  height: 34px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-sidebar);
+  overflow-x: auto;
+}
+
+.ide-tab {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  max-width: 220px;
+  height: 26px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-7);
+  background: transparent;
+  color: var(--color-muted);
+}
+
+.ide-tab[data-active] {
+  background: var(--color-background);
+  border-color: var(--color-borderStrong);
+  color: var(--color-text);
+}
+
+.ide-tab-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0 6px 0 8px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-family: var(--font-sans);
+  font-size: var(--text-meta);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.ide-tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-right: 3px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-5);
+  background: transparent;
+  color: var(--color-muted);
+  cursor: pointer;
+}
+
+.ide-tab-close:hover {
+  background: var(--color-rowHover);
+  color: var(--color-text);
+}
+
+.ide-editor-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.ide-terminal-pane {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 220px;
+  min-width: 0;
+  min-height: 120px;
+  max-height: 45%;
+  border-top: 1px solid var(--color-border);
+  background: var(--color-background);
+  overflow: hidden;
+}
+
+.ide-thread-pane {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 clamp(320px, 32vw, 460px);
+  min-width: 0;
+  min-height: 0;
+  border-left: 1px solid var(--color-border);
+  background: var(--color-background);
+  overflow: hidden;
+}
+
+.ide-thread-pane[data-ide-thread-hidden="true"] {
+  display: none;
+}
+
+.ide-stage[data-ide-active="true"] .ide-thread-pane > .main {
+  grid-area: auto;
+  flex: 1 1 0;
+  width: 100%;
+  height: 100%;
+  margin-left: 0;
+  border-left: 0;
+  border-top: 0;
+}
+
+.ide-stage[data-ide-active="true"] .ide-thread-pane .topbar {
+  padding-left: 16px;
+  padding-right: 16px;
+}
+
+.ide-stage[data-ide-active="true"] .ide-thread-pane .context,
+.ide-stage[data-ide-active="true"] .ide-thread-pane .context-scrim {
+  display: none;
+}
+
+.ide-stage[data-ide-active="true"] .ide-thread-pane .thread-layout {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.ide-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  padding: 20px;
+  text-align: center;
+}
+
+.ide-empty-text {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+  line-height: 1.45;
+}
+
+.ide-stage[data-ide-narrow="true"] .ide-explorer-pane,
+.ide-stage[data-ide-narrow="true"] .ide-center-pane,
+.ide-stage[data-ide-narrow="true"] .ide-thread-pane {
+  flex: 1 1 100%;
+  width: 100%;
+  max-width: 100%;
+  border-left: 0;
+  border-right: 0;
+}
+
+.ide-stage[data-ide-narrow="true"] .ide-terminal-pane {
+  flex: 1 1 0;
+  max-height: none;
+  border-top: 0;
+}
+
+/* Integrated IDE mode hides the outer ADE navigation rail without unmounting <main>. */
+.shell[data-ide-integrated="true"] > .sidebar,
+.shell[data-ide-integrated="true"] [data-sidebar-toggle] {
+  display: none;
+}

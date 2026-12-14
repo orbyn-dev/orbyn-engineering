@@ -99,14 +99,14 @@
     transition: none;
   }
 }
-:root[data-workspace="reading"] .shell:not([data-reading-nav="open"]):is([data-layout="medium"], [data-layout="wide"], [data-layout="xwide"]) > .main {
+:root[data-workspace="reading"] .shell:not([data-reading-nav="open"]):is([data-layout="medium"], [data-layout="wide"], [data-layout="xwide"]) .main {
   /* The one row: the title bar floats over the top of the page (see shell.css and shell-chrome.css), so there is no row above it. */
   grid-area: 1 / 1;
   border-top: 0;
   border-left: 0;
   border-top-left-radius: 0;
 }
-:root[data-workspace="reading"] .shell[data-reading-nav="open"]:is([data-layout="medium"], [data-layout="wide"], [data-layout="xwide"]) > .main {
+:root[data-workspace="reading"] .shell[data-reading-nav="open"]:is([data-layout="medium"], [data-layout="wide"], [data-layout="xwide"]) .main {
   grid-area: 1 / 1;
   margin-left: var(--sidebar-w);
   border-top: 0;
