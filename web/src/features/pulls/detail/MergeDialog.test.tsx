@@ -111,6 +111,29 @@ describe("the merge dialog from a row", () => {
     await flush();
     expect(screen.getByRole("button", { name: "Reload" })).toHaveFocus();
   });
+
+  it("pr-detail-merge-dialog-busy: while the merge runs, Merge shows it is busy and nothing in the footer can be pressed twice", async () => {
+    vi.mocked(pullsApi.merge).mockReturnValue(new Promise(() => {}));
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "Merge" }));
+    await flush();
+    expect(screen.getByRole("button", { name: "Merge" })).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByRole("button", { name: "Merge" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    expect(pullsApi.merge).toHaveBeenCalledTimes(1);
+  });
+
+  it("pr-detail-merge-dialog-error: a refused merge says why in the dialog, keeps it open and lets Merge be pressed again", async () => {
+    const why = "Pull request #7 can’t be merged: the base branch policy requires two approvals.";
+    vi.mocked(pullsApi.merge).mockRejectedValue(new ApiFailure("merge_blocked", why, 405));
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "Merge" }));
+    await flush();
+    expect(screen.getByRole("alert")).toHaveTextContent(why);
+    expect(screen.getByRole("dialog", { name: "Merge pull request", hidden: true })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Merge" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
+  });
 });
 
 describe("the method the dialog starts on", () => {

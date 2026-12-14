@@ -535,7 +535,8 @@ mod tests {
 
     #[test]
     fn volta_ownership_is_read_from_the_package_image() {
-        let dir = std::env::temp_dir().join(format!("orbyn-volta-{}", crate::util::new_id()));
+        let tmp = crate::testing::TempDir::new();
+        let dir = tmp.path();
         let bin = dir.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         let shim = bin.join("volta-shim");
@@ -556,7 +557,6 @@ mod tests {
             None,
             "only the shim counts"
         );
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

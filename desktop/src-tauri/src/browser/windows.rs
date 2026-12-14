@@ -1431,12 +1431,8 @@ mod tests {
 
     #[test]
     fn a_folder_goes_and_leaves_the_list_only_once_it_is_deleted() {
-        let dir = std::env::temp_dir().join(format!(
-            "orbyn-page-check-{}-pending-bookkeeping",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let temp = crate::testing::TempDir::new("page-check-pending");
+        let dir = temp.path().to_path_buf();
         remember(&dir);
         // The same folder is remembered once, however often it is reported.
         remember(&dir);
@@ -1451,11 +1447,8 @@ mod tests {
 
     #[test]
     fn a_folder_that_is_not_there_is_already_deleted() {
-        let missing = std::env::temp_dir().join(format!(
-            "orbyn-page-check-{}-never-made",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&missing);
+        let temp = crate::testing::TempDir::new("page-check-missing");
+        let missing = temp.path().join("never-made");
         assert!(gone(&missing));
     }
 

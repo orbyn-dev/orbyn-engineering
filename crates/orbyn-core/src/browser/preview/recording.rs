@@ -658,30 +658,13 @@ fn glyph(letter: u8) -> [u8; 7] {
 mod tests {
     use super::*;
 
+    use crate::testing::TempDir;
+
     fn options() -> PreviewRecordingOptions {
         PreviewRecordingOptions {
             fps: 5,
             show_key_presses: false,
             show_mouse_presses: false,
-        }
-    }
-
-    /// A recording folder that is removed when the test ends, pass or fail.
-    struct Scratch(PathBuf);
-
-    impl Scratch {
-        fn new() -> Self {
-            Self(std::env::temp_dir().join(format!("recording-{}", crate::util::new_id())))
-        }
-
-        fn path(&self) -> PathBuf {
-            self.0.clone()
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
         }
     }
 
@@ -758,9 +741,9 @@ mod tests {
 
     #[tokio::test]
     async fn captured_input_stays_with_its_frame_and_uncertain_focus_cannot_label_keys() {
-        let dir = Scratch::new();
+        let dir = TempDir::new();
         let recording = Recording::start(
-            dir.path(),
+            dir.path().join("recording"),
             PreviewRecordingOptions {
                 show_key_presses: true,
                 show_mouse_presses: true,
@@ -792,9 +775,10 @@ mod tests {
     #[tokio::test]
     async fn pending_focus_veto_never_erases_a_newer_live_key_cue() {
         for veto in ["start", "completion", "unsafe-input"] {
-            let dir = Scratch::new();
+            let dir = TempDir::new();
+            let path = dir.path().join("recording");
             let recording = Recording::start(
-                dir.path(),
+                path.clone(),
                 PreviewRecordingOptions {
                     show_key_presses: true,
                     ..options()
@@ -823,12 +807,8 @@ mod tests {
             };
             owner.frame(frame).await;
             recording.finish(None).await.unwrap();
-            let earlier = image::open(dir.path().join("000000.jpg"))
-                .unwrap()
-                .to_rgb8();
-            let subsequent = image::open(dir.path().join("000001.jpg"))
-                .unwrap()
-                .to_rgb8();
+            let earlier = image::open(path.join("000000.jpg")).unwrap().to_rgb8();
+            let subsequent = image::open(path.join("000001.jpg")).unwrap().to_rgb8();
             assert!(
                 earlier.get_pixel(12, 66)[0] < 70,
                 "{veto} restored a vetoed cue"
@@ -842,8 +822,8 @@ mod tests {
 
     #[tokio::test]
     async fn manifest_write_failure_is_retryable_without_rewriting_frames() {
-        let dir = Scratch::new();
-        let path = dir.path();
+        let dir = TempDir::new();
+        let path = dir.path().join("recording");
         let recording = Recording::start(path.clone(), options()).unwrap();
         recording.frame(recording.capture(black())).await;
         let first = std::fs::read(path.join("000000.jpg")).unwrap();
@@ -876,8 +856,8 @@ mod tests {
 
     #[test]
     fn a_full_artifact_folder_refuses_a_new_recording() {
-        let dir = Scratch::new();
-        let root = dir.path();
+        let dir = TempDir::new();
+        let root = dir.path().join("artifacts");
         assert!(ensure_room(&root, 10).is_ok(), "missing folder is empty");
         let nested = root.join("one");
         std::fs::create_dir_all(&nested).unwrap();
@@ -888,8 +868,8 @@ mod tests {
 
     #[tokio::test]
     async fn readers_never_depend_on_the_writer_lock() {
-        let dir = Scratch::new();
-        let path = dir.path();
+        let dir = TempDir::new();
+        let path = dir.path().join("recording");
         let recording = Recording::start(path, options()).unwrap();
         *lock(&recording.error) = Some("synthetic".into());
         let held = lock(&recording.writer);
@@ -907,8 +887,8 @@ mod tests {
 
     #[tokio::test]
     async fn submit_never_waits_and_keeps_only_the_newest_frame() {
-        let dir = Scratch::new();
-        let path = dir.path();
+        let dir = TempDir::new();
+        let path = dir.path().join("recording");
         let recording = Recording::start(path.clone(), options()).unwrap();
         let held = recording.gate.clone().acquire_owned().await.unwrap();
         for _ in 0..5 {
@@ -928,8 +908,8 @@ mod tests {
 
     #[tokio::test]
     async fn duration_and_byte_quotas_finish_with_an_error() {
-        let (first, second) = (Scratch::new(), Scratch::new());
-        let mut recording = Recording::start(first.path(), options()).unwrap();
+        let (first, second) = (TempDir::new(), TempDir::new());
+        let mut recording = Recording::start(first.path().join("recording"), options()).unwrap();
         Arc::get_mut(&mut recording).unwrap().started = Instant::now() - MAX_DURATION;
         assert!(!recording.due().await);
         assert!(
@@ -941,7 +921,7 @@ mod tests {
                 .unwrap()
                 .contains("duration")
         );
-        let recording = Recording::start(second.path(), options()).unwrap();
+        let recording = Recording::start(second.path().join("recording"), options()).unwrap();
         lock(&recording.writer).bytes = MAX_BYTES;
         recording.frame(recording.capture(black())).await;
         let done = recording.finish(None).await.unwrap();
@@ -951,8 +931,8 @@ mod tests {
 
     #[tokio::test]
     async fn stop_fences_a_frame_waiting_for_the_compositor() {
-        let dir = Scratch::new();
-        let path = dir.path();
+        let dir = TempDir::new();
+        let path = dir.path().join("recording");
         let recording = Recording::start(path.clone(), options()).unwrap();
         let permit = recording.gate.acquire().await.unwrap();
         let pending = recording.clone();
@@ -976,8 +956,8 @@ mod tests {
 
     #[tokio::test]
     async fn cancelling_the_awaiting_caller_keeps_the_actual_writer_and_count_owned() {
-        let dir = Scratch::new();
-        let path = dir.path();
+        let dir = TempDir::new();
+        let path = dir.path().join("recording");
         let recording = Recording::start(path.clone(), options()).unwrap();
         let held = recording.clone();
         let (locked, lock_seen) = tokio::sync::oneshot::channel();
@@ -1022,8 +1002,8 @@ mod tests {
 
     #[tokio::test]
     async fn only_successful_writes_count_and_errors_survive_stop() {
-        let dir = Scratch::new();
-        let path = dir.path();
+        let dir = TempDir::new();
+        let path = dir.path().join("recording");
         let recording = Recording::start(path.clone(), options()).unwrap();
         recording.frame(recording.capture(black())).await;
         assert!(path.join("000000.jpg").exists());
@@ -1045,9 +1025,9 @@ mod tests {
 
     #[tokio::test]
     async fn ten_fps_keeps_its_rate_when_capture_lags_the_pump_tick() {
-        let dir = Scratch::new();
+        let dir = TempDir::new();
         let recording = Recording::start(
-            dir.path(),
+            dir.path().join("recording"),
             PreviewRecordingOptions {
                 fps: 10,
                 ..options()
@@ -1072,8 +1052,8 @@ mod tests {
 
     #[tokio::test]
     async fn quotas_and_off_default_labels_are_enforced_at_the_writer() {
-        let dir = Scratch::new();
-        let recording = Recording::start(dir.path(), options()).unwrap();
+        let dir = TempDir::new();
+        let recording = Recording::start(dir.path().join("recording"), options()).unwrap();
         recording.mouse(20.0, 30.0);
         recording.key("Enter", true);
         assert!(lock(&recording.input).cues.mouse.is_none());
@@ -1089,9 +1069,10 @@ mod tests {
                 .unwrap()
                 .contains("limit")
         );
+        let unused = TempDir::new();
         assert!(
             Recording::start(
-                Scratch::new().path(),
+                unused.path().join("recording"),
                 PreviewRecordingOptions {
                     fps: 100,
                     ..options()

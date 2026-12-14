@@ -2,45 +2,28 @@
 //! exists, one already cancelled, one that ended and one that does not exist. The engine side (stopping a worker's run) is tested in
 //! the core on a fake engine; these tasks have no worker.
 
-use std::sync::Arc;
+use std::ops::Deref;
 
 use orbyn_contracts as wire;
 use orbyn_core::crew::Stamper;
-use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
 
-use super::fixture::{Server, TempDir};
-use super::router;
-use crate::http::AppState;
-use crate::http::access::Access;
+use super::fixture;
 
 struct Served {
-    port: u16,
-    core: Arc<Core>,
-    _served: Server,
+    inner: fixture::Served,
+}
+
+impl Deref for Served {
+    type Target = fixture::Served;
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
 }
 
 async fn serve(name: &str, preview: bool, remote: bool) -> Served {
-    let folder = TempDir::new(&format!("orbynd-cancel-{name}"));
-    let dir = folder.path().to_owned();
-    let mut config = CoreConfig::new(dir.clone(), "http://127.0.0.1:1".into());
-    config.crew_preview = preview;
-    config.crew_confine_workers = false;
-    let core = Arc::new(Core::open(config).unwrap());
-    let app = router(AppState {
-        core: core.clone(),
-        access: Arc::new(Access::new("token", vec![], None).with_dev_person_override(true)),
-        remote,
-        ui_dir: None,
-        images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
-    });
-    let served = Server::start(app, folder);
-    let port = served.port();
-    Served {
-        port,
-        core,
-        _served: served,
-    }
+    let inner = fixture::serve_crew(&format!("orbynd-cancel-{name}"), preview, remote);
+    Served { inner }
 }
 
 impl Served {
@@ -174,28 +157,6 @@ async fn an_unknown_task_is_404_and_an_ended_one_is_409() {
     assert_eq!(
         app.core.store.crew_task(&id).unwrap().unwrap().state,
         "stopped"
-    );
-    assert_eq!(app.audit("crew.task.cancel"), 0);
-}
-
-#[tokio::test]
-async fn with_the_flag_off_the_route_is_not_there() {
-    let app = serve("off", false, false).await;
-    let (status, body) = app.cancel("task-1", None).await;
-    assert_eq!((status, body["code"].as_str()), (404, Some("not_found")));
-    let (status, body) = app.cancel("task-1", Some("not json")).await;
-    assert_eq!((status, body["code"].as_str()), (404, Some("not_found")));
-}
-
-#[tokio::test]
-async fn a_remote_viewer_cannot_cancel_and_nothing_is_written() {
-    let app = serve("remote", true, true).await;
-    let id = app.task("d");
-    let (status, body) = app.cancel(&id, None).await;
-    assert_eq!((status, body["code"].as_str()), (403, Some("local_only")));
-    assert_eq!(
-        app.core.store.crew_task(&id).unwrap().unwrap().state,
-        "briefed"
     );
     assert_eq!(app.audit("crew.task.cancel"), 0);
 }

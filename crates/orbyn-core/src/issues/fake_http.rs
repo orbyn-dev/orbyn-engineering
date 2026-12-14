@@ -3,7 +3,6 @@
 
 use serde_json::Value;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
@@ -181,7 +180,7 @@ impl Server {
                     let reply = handler(&request);
                     match reply.mode {
                         ReplyMode::Hang => {
-                            tokio::time::sleep(Duration::from_secs(30)).await;
+                            std::future::pending::<()>().await;
                             return;
                         }
                         ReplyMode::DropConnection => {

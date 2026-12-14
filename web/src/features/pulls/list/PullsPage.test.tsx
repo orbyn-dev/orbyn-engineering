@@ -224,3 +224,22 @@ it("sends a real read when the person presses Refresh", async () => {
   expect(call[3]).toEqual({ priority: "foreground" });
   expect(call[4]).toBe(true);
 });
+
+it("pr-tb-refreshing: Refresh says Refreshing in the header and marks the button busy while the read runs", async () => {
+  forgetKept();
+  const list = vi.spyOn(pullsApi, "list").mockResolvedValue({ pulls: [entry(1)], failed: [] });
+  render(<PullsPage />);
+  await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+  expect(screen.getByText("Pull 1")).toBeInTheDocument();
+
+  let resolveRefresh!: (next: PullList) => void;
+  list.mockReturnValue(new Promise<PullList>((resolve) => { resolveRefresh = resolve; }));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  expect(screen.getByRole("status")).toHaveTextContent("Refreshing");
+  expect(screen.getByRole("button", { name: "Refresh" })).toHaveAttribute("aria-busy", "true");
+  expect(screen.getByText("Pull 1")).toBeInTheDocument();
+
+  await act(async () => resolveRefresh({ pulls: [entry(1)], failed: [] }));
+  expect(screen.getByRole("status")).toHaveTextContent(/^Updated/);
+  expect(screen.getByRole("button", { name: "Refresh" })).not.toHaveAttribute("aria-busy", "true");
+});

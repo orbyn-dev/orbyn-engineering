@@ -1138,15 +1138,18 @@ mod tests {
 
     #[test]
     fn setup_prober_uses_only_available_providers_and_detects_stack() {
-        let dir = std::env::temp_dir().join(format!("orbyn-probe-test-{}", crate::util::new_id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"demo\"\n").unwrap();
+        let dir = crate::testing::TempDir::new();
         std::fs::write(
-            dir.join("package.json"),
+            dir.path().join("Cargo.toml"),
+            "[package]\nname = \"demo\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("package.json"),
             r#"{"scripts":{"test":"vitest","typecheck":"tsc --noEmit"}}"#,
         )
         .unwrap();
-        std::fs::write(dir.join("tsconfig.json"), "{}").unwrap();
+        std::fs::write(dir.path().join("tsconfig.json"), "{}").unwrap();
 
         let statuses = vec![
             fake_engine("codex", true, AuthState::LoggedIn, true),
@@ -1157,11 +1160,10 @@ mod tests {
 
         let proposal = SetupProber::probe_with_statuses(
             "proj-1",
-            Some(&dir),
+            Some(dir.path()),
             &statuses,
             &CrewGlobalSettings::default(),
         );
-        let _ = std::fs::remove_dir_all(&dir);
 
         assert_eq!(proposal.profile.state, ProjectCrewProfileState::Proposed);
         assert_eq!(proposal.profile.max_depth, 1);
@@ -1237,12 +1239,11 @@ mod tests {
 
     #[test]
     fn store_persists_global_settings_and_project_profile_with_audit() {
-        let dir = std::env::temp_dir().join(format!("orbyn-profile-db-{}", crate::util::new_id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let store = Arc::new(Store::open(&dir.join("state.db"), "test-epoch").unwrap());
+        let dir = crate::testing::TempDir::new();
+        let store = Arc::new(Store::open(&dir.path().join("state.db"), "test-epoch").unwrap());
         let project = store
             .add_project(crate::store::NewProject {
-                path: &dir.to_string_lossy(),
+                path: &dir.path().to_string_lossy(),
                 name: "Demo",
                 is_git: false,
                 managed: false,
@@ -1263,7 +1264,7 @@ mod tests {
 
         let statuses = vec![fake_engine("codex", true, AuthState::LoggedIn, true)];
         let proposal = crew_store
-            .probe_and_propose(&project.id, Some(&dir), &statuses, "person")
+            .probe_and_propose(&project.id, Some(dir.path()), &statuses, "person")
             .unwrap();
         assert_eq!(proposal.profile.state, ProjectCrewProfileState::Proposed);
 
@@ -1283,21 +1284,17 @@ mod tests {
             .unwrap();
         assert_eq!(stale.state, ProjectCrewProfileState::Stale);
         assert!(!stale.stale_reasons.is_empty());
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn reprobe_keeps_saved_work_mode_and_explicit_thread_mode() {
         use orbyn_contracts::CrewThreadMode;
 
-        let dir =
-            std::env::temp_dir().join(format!("orbyn-profile-work-mode-{}", crate::util::new_id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let store = Arc::new(Store::open(&dir.join("state.db"), "test-epoch").unwrap());
+        let dir = crate::testing::TempDir::new();
+        let store = Arc::new(Store::open(&dir.path().join("state.db"), "test-epoch").unwrap());
         let project = store
             .add_project(crate::store::NewProject {
-                path: &dir.to_string_lossy(),
+                path: &dir.path().to_string_lossy(),
                 name: "Demo",
                 is_git: false,
                 managed: false,
@@ -1309,7 +1306,7 @@ mod tests {
         let statuses = vec![fake_engine("codex", true, AuthState::LoggedIn, true)];
 
         let proposal = crew_store
-            .probe_and_propose(&project.id, Some(&dir), &statuses, "person")
+            .probe_and_propose(&project.id, Some(dir.path()), &statuses, "person")
             .unwrap();
         assert_eq!(proposal.profile.default_thread_mode, None);
         let mut defaults = crew_store.global_settings().unwrap();
@@ -1330,7 +1327,7 @@ mod tests {
 
         // The project still starts in Team after the global default changes.
         let reproposed = crew_store
-            .probe_and_propose(&project.id, Some(&dir), &statuses, "person")
+            .probe_and_propose(&project.id, Some(dir.path()), &statuses, "person")
             .unwrap();
         assert_eq!(reproposed.profile.state, ProjectCrewProfileState::Proposed);
         assert_eq!(reproposed.profile.work_mode, CrewWorkMode::Parallel);
@@ -1351,8 +1348,6 @@ mod tests {
             .unwrap();
         assert_eq!(saved_again.work_mode, CrewWorkMode::Parallel);
         assert_eq!(saved_again.default_thread_mode, Some(CrewThreadMode::Team));
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1418,13 +1413,11 @@ mod tests {
 
     #[test]
     fn save_profile_rejects_empty_ready_roster_mismatched_project_id_and_corrupted_json() {
-        let dir =
-            std::env::temp_dir().join(format!("orbyn-profile-hard-{}", crate::util::new_id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let store = Arc::new(Store::open(&dir.join("state.db"), "test-epoch").unwrap());
+        let dir = crate::testing::TempDir::new();
+        let store = Arc::new(Store::open(&dir.path().join("state.db"), "test-epoch").unwrap());
         let project = store
             .add_project(crate::store::NewProject {
-                path: &dir.to_string_lossy(),
+                path: &dir.path().to_string_lossy(),
                 name: "Hard",
                 is_git: false,
                 managed: false,
@@ -1491,8 +1484,6 @@ mod tests {
         assert_eq!(proposal.profile.roster.len(), 1);
         assert_eq!(proposal.profile.roster[0].id, "custom-builder");
         assert_eq!(proposal.profile.roster[0].provider, "codex");
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn fake_catalog(engine: &str, models: Vec<ModelInfo>) -> EngineModels {
@@ -1744,13 +1735,11 @@ mod tests {
     #[test]
     fn save_profile_with_models_refuses_ready_with_unrecognized_model_and_normalizes_unique_label()
     {
-        let dir =
-            std::env::temp_dir().join(format!("orbyn-profile-models-{}", crate::util::new_id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let store = Arc::new(Store::open(&dir.join("state.db"), "test-epoch").unwrap());
+        let dir = crate::testing::TempDir::new();
+        let store = Arc::new(Store::open(&dir.path().join("state.db"), "test-epoch").unwrap());
         let project = store
             .add_project(crate::store::NewProject {
-                path: &dir.to_string_lossy(),
+                path: &dir.path().to_string_lossy(),
                 name: "ModelCheck",
                 is_git: false,
                 managed: false,
@@ -1841,8 +1830,6 @@ mod tests {
             .unwrap();
         assert_eq!(saved_custom.state, ProjectCrewProfileState::Ready);
         assert_eq!(saved_custom.roster[0].model, "gone");
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn fake_option(id: &str, values: &[(&str, bool)]) -> orbyn_contracts::ModelOption {

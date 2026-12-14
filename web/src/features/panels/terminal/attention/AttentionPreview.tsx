@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
+import { loadDevMock } from "../../../../product/devMocks";
 import { useUi } from "../../../../product/state/ui";
-import { setAttentionApi } from "./contract";
+import { setAttentionApi, type AttentionApi } from "./contract";
 import { TerminalAttention } from "./TerminalAttention";
 import { useAttention } from "./store";
 import { useTerminalAttention } from "./useAttention";
@@ -25,8 +26,8 @@ export default function AttentionPreview() {
     let live = true;
     useAttention.getState().reset();
     useUi.setState({ toasts: [] });
-    void import("../../../../../mock/attention").then((module) => {
-      if (!live) return;
+    void loadDevMock<{ createAttentionMock(options: { scenario: (typeof SCENARIOS)[number] }): AttentionApi }>("attention").then((module) => {
+      if (!live || !module) return;
       setAttentionApi(module.createAttentionMock({ scenario }));
       setInstalled(scenario);
     });

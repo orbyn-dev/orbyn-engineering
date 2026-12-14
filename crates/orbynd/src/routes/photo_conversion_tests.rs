@@ -4,6 +4,7 @@
 //! declared length before the body is read, and the stored bytes carry no EXIF location.
 
 use std::io::Cursor;
+use std::ops::Deref;
 use std::sync::Arc;
 
 use image::{DynamicImage, ImageBuffer, Rgb};
@@ -13,16 +14,19 @@ use orbyn_core::store::{NewProject, NewThread};
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use super::fixture::{Server, TempDir};
-use super::router;
-use crate::http::AppState;
+use super::fixture::{self, TempDir};
 use crate::http::access::Access;
 
 struct Served {
-    port: u16,
-    core: Arc<Core>,
+    inner: fixture::Served,
     thread: String,
-    _served: Server,
+}
+
+impl Deref for Served {
+    type Target = fixture::Served;
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
 }
 
 async fn serve(name: &str) -> Served {
@@ -63,20 +67,16 @@ async fn serve(name: &str) -> Served {
             scratch: false,
         })
         .unwrap();
-    let app = router(AppState {
-        core: core.clone(),
-        access: Arc::new(Access::new("token", vec![], None)),
-        remote: false,
-        ui_dir: None,
-        images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
-    });
-    let served = Server::start(app, folder);
-    let port = served.port();
-    Served {
-        port,
+    let inner = fixture::serve_with_core(
         core,
+        folder,
+        Access::new("token", vec![], None),
+        false,
+        "token",
+    );
+    Served {
+        inner,
         thread: thread.id,
-        _served: served,
     }
 }
 

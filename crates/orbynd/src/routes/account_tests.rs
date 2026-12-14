@@ -3,28 +3,27 @@
 //! or prefix, fails here unless it is listed with its reason or refused without the
 //! confirmation. Failures name a route by its place in the sorted list, never by its text.
 
-use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::ops::Deref;
 
+use orbyn_core::CoreConfig;
 use orbyn_core::account::{AccountBackendKind, AccountGate};
-use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
 
 use super::account::{OPEN, READS};
-use super::fixture::{Server, TempDir};
-use super::router;
-use super::tests::registered;
-use crate::http::AppState;
+use super::fixture;
 use crate::http::access::Access;
 
 pub(super) const SECRET: &str = "correct horse battery";
 
 pub(super) struct Served {
-    pub(super) port: u16,
-    routes: BTreeSet<(String, String)>,
-    dir: std::path::PathBuf,
-    token: String,
-    _served: Server,
+    inner: fixture::Served,
+}
+
+impl Deref for Served {
+    type Target = fixture::Served;
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
 }
 
 pub(super) async fn serve(name: &str, gate: AccountGate, remote: bool) -> Served {
@@ -33,29 +32,18 @@ pub(super) async fn serve(name: &str, gate: AccountGate, remote: bool) -> Served
 
 /// As [`serve`], with the service token a test chose, so the test can look for it.
 pub(super) async fn serve_as(name: &str, gate: AccountGate, remote: bool, token: &str) -> Served {
-    let folder = TempDir::new(&format!("orbynd-account-{name}"));
-    let dir = folder.path().to_owned();
-    let mut config = CoreConfig::new(dir.clone(), "http://127.0.0.1:1".into());
-    config.account_gate = gate;
-    config.account_backend = AccountBackendKind::Development;
-    let core = Arc::new(Core::open(config).unwrap());
-    let app = router(AppState {
-        core,
-        access: Arc::new(Access::new(token, vec![], None).with_dev_person_override(true)),
+    let access = Access::new(token, vec![], None).with_dev_person_override(true);
+    let inner = fixture::serve_configured(
+        &format!("orbynd-account-{name}"),
         remote,
-        ui_dir: None,
-        images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
-    });
-    let routes = registered(&app);
-    let served = Server::start(app, folder);
-    let port = served.port();
-    Served {
-        port,
-        routes,
-        dir,
-        token: token.to_owned(),
-        _served: served,
-    }
+        access,
+        token,
+        |_, config| {
+            config.account_gate = gate;
+            config.account_backend = AccountBackendKind::Development;
+        },
+    );
+    Served { inner }
 }
 
 impl Served {
@@ -72,23 +60,14 @@ impl Served {
         body: Value,
         nonce: Option<&str>,
     ) -> (u16, Value) {
-        let url = format!("http://127.0.0.1:{}{path}", self.port);
-        let mut request = reqwest::Client::new()
-            .request(method.parse().unwrap(), url)
-            .bearer_auth(&self.token)
-            .json(&body);
-        if let Some(nonce) = nonce {
-            request = request.header("x-orbyn-confirm", nonce);
-        }
-        let response = request.send().await.unwrap();
-        let status = response.status().as_u16();
-        let text = response.text().await.unwrap();
-        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
+        self.inner
+            .call_with_nonce(method, path, Some(body), nonce)
+            .await
     }
 
     /// The data folder this service runs on.
     pub(super) fn dir(&self) -> &std::path::Path {
-        &self.dir
+        self.inner.dir()
     }
 
     /// Every route under `/api/account`, in sorted order.

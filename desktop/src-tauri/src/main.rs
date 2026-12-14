@@ -21,6 +21,8 @@ mod shell_state;
 mod snap_overlay;
 mod snapshot;
 mod system;
+#[cfg(test)]
+mod testing;
 mod window_actions;
 mod window_frame;
 
@@ -130,6 +132,10 @@ fn show_failure(app: &AppHandle, reason: &str, repeated: bool) {
     navigate(&window, desktop_origin::failed(reason, repeated));
 }
 
+fn service_gen(app: &AppHandle) -> u64 {
+    app.state::<ServiceGeneration>().0.load(Ordering::SeqCst)
+}
+
 /// Replaces any running core, then supplies its address to the stable asset page.
 fn launch_core(app: &AppHandle) {
     let Some(generation) = app_update::prepare_service(app) else {
@@ -151,12 +157,7 @@ fn launch_core(app: &AppHandle) {
     let watcher = app.clone();
     let messages = app.clone();
     let on_message = move |message: ServiceMessage| {
-        if messages
-            .state::<ServiceGeneration>()
-            .0
-            .load(Ordering::SeqCst)
-            != generation
-        {
+        if service_gen(&messages) != generation {
             return;
         }
         match message {
@@ -213,12 +214,7 @@ fn launch_core(app: &AppHandle) {
             } => {
                 // A request from a service this shell no longer runs is answered by nobody: the
                 // next service asks again for the work it still has.
-                if messages
-                    .state::<ServiceGeneration>()
-                    .0
-                    .load(Ordering::SeqCst)
-                    == generation
-                {
+                if service_gen(&messages) == generation {
                     browser::on_request(
                         &messages,
                         browser::Request {
@@ -276,12 +272,7 @@ fn launch_core(app: &AppHandle) {
         {
             let state = watcher.state::<Core>();
             let mut state = state.0.lock().expect("core slot");
-            if watcher
-                .state::<ServiceGeneration>()
-                .0
-                .load(Ordering::SeqCst)
-                != generation + 1
-            {
+            if service_gen(&watcher) != generation + 1 {
                 return;
             }
             state.take();
