@@ -10,7 +10,7 @@
     "crates/orbyn-core/src/conversation/checkpoints.rs": 1709,
     "crates/orbyn-core/src/conversation/runs/tests.rs": 2919,
     "crates/orbyn-core/src/crew/autopilot/hard.rs": 1607,
-    "crates/orbyn-core/src/crew/autopilot/merge/api.rs": 2022,
+    "crates/orbyn-core/src/crew/autopilot/merge/api.rs": 2009,
     "crates/orbyn-core/src/crew/autopilot/review.rs": 3513,
     "crates/orbyn-core/src/crew/bot_drain.rs": 2153,
     "crates/orbyn-core/src/crew/channel_runner.rs": 8088,
