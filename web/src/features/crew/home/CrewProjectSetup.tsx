@@ -281,17 +281,6 @@ function CrewProjectSetupForm({
     }));
   };
 
-  const handleProviderChange = (role: CrewRoleConfig, provider: string) => {
-    const nextModel = defaultModelForProvider(liveModelsFor(provider));
-    const nextEffort = defaultEffortForModel(
-      provider,
-      nextModel,
-      role.effort,
-      byEngine[toWireProvider(provider)],
-    );
-    updateRole(role.id, { provider, model: nextModel, effort: nextEffort });
-  };
-
   const setWorkMode = (workMode: CrewWorkMode) => {
     userEditedRef.current = true;
     setDraft((current) => ({ ...current, workMode }));
@@ -474,7 +463,6 @@ function CrewProjectSetupForm({
                 byEngine={byEngine}
                 animated={animated}
                 liveModelsFor={liveModelsFor}
-                onProviderChange={handleProviderChange}
                 onUpdateRole={updateRole}
                 onRemoveRole={handleRemoveRole}
               />
