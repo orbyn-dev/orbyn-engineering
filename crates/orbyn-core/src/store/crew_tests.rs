@@ -436,6 +436,7 @@ fn a_database_without_crew_tables_gets_them_in_30_to_39() {
             "crew_eval_samples",
             "crew_evidence",
             "crew_facts",
+            "crew_fallback_policies",
             "crew_finding_dismissals",
             "crew_finding_repros",
             "crew_findings",
@@ -466,6 +467,7 @@ fn a_database_without_crew_tables_gets_them_in_30_to_39() {
             "crew_person_commits",
             "crew_plan_steps",
             "crew_provenance_start",
+            "crew_provider_holds",
             "crew_reports",
             "crew_results",
             "crew_review_controls",
@@ -481,7 +483,8 @@ fn a_database_without_crew_tables_gets_them_in_30_to_39() {
             "crew_task_checks",
             "crew_tasks",
             "crew_watch_changes",
-            "crew_watch_state"
+            "crew_watch_state",
+            "crew_worker_checkpoints"
         ]
     );
     let kept: String = store

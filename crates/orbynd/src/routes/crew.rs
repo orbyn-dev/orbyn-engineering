@@ -515,6 +515,26 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/projects/{id}/continuity/policy",
+        "core crew_set_fallback_policy: Preview, person transport, trusted project, strict NoSilentModelSwap default or explicit authorized fallback targets, audited before mutation; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/continuity/checkpoints/{checkpoint_id}/resume",
+        "core crew_resume_worker_checkpoint: Preview, person transport, trusted project, explicit owner confirmation to resume a paused worker checkpoint, audited before mutation; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/continuity/checkpoints/{checkpoint_id}/abandon",
+        "core crew_abandon_worker_checkpoint: Preview, person transport, trusted project, marks a worker checkpoint abandoned, audited before mutation; local only",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/continuity/holds/{hold_id}",
+        "core crew_clear_provider_hold: Preview, person transport, trusted project, clears a persisted provider hold early, audited before mutation; local only",
+    ),
+    (
+        "POST",
         "/api/crew/projects/{id}/decisions",
         "core crew_record_decision: Preview, person transport, trusted project, secret-screened, audited before mutation, idempotent save; local only",
     ),
@@ -627,6 +647,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .merge(super::crew_backtest::writes())
         .merge(super::crew_capacity::writes())
         .merge(super::crew_channel::writes())
+        .merge(super::crew_continuity::writes())
         .merge(super::crew_decisions::routes())
         .merge(super::crew_futures::routes())
         .merge(super::crew_escapes::writes())
@@ -723,6 +744,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .route("/api/crew/settings/engine-tiers", get(engine_tiers))
         .merge(super::crew_capacity::reads())
         .merge(super::crew_channel::reads())
+        .merge(super::crew_continuity::reads())
         .merge(writes)
         .merge(super::crew_backtest::reads())
         .merge(super::crew_tasks::routes())

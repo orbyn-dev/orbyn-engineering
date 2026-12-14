@@ -134,6 +134,19 @@ pub const ENFORCED: &[(&str, &str)] = &[
         "/api/crew/projects/{id}/futures/{experiment}/cancel",
     ),
     ("DELETE", "/api/crew/projects/{id}/futures/{experiment}"),
+    ("POST", "/api/crew/projects/{id}/continuity/policy"),
+    (
+        "POST",
+        "/api/crew/projects/{id}/continuity/checkpoints/{checkpoint_id}/resume",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/continuity/checkpoints/{checkpoint_id}/abandon",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/continuity/holds/{hold_id}",
+    ),
     ("POST", "/api/crew/projects/{id}/decisions"),
     (
         "POST",
@@ -885,6 +898,26 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "DELETE",
         "/api/crew/projects/{id}/futures/{experiment}",
         "Crew Futures: person key, local only, Preview, delete a stopped experiment belonging to this project",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/continuity/policy",
+        "Crew Continuity: person key, local only, Preview, configure strict or explicitly authorized fallback targets for a bot in a trusted project",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/continuity/checkpoints/{checkpoint_id}/resume",
+        "Crew Continuity: person key, local only, Preview, explicitly resume a paused worker checkpoint",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/continuity/checkpoints/{checkpoint_id}/abandon",
+        "Crew Continuity: person key, local only, Preview, abandon a worker checkpoint",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/continuity/holds/{hold_id}",
+        "Crew Continuity: person key, local only, Preview, clear a persisted provider hold early",
     ),
     (
         "POST",

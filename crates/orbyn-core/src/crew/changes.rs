@@ -102,6 +102,19 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
         "/api/crew/projects/{id}/futures/{experiment}/cancel",
     ),
     ("DELETE", "/api/crew/projects/{id}/futures/{experiment}"),
+    ("POST", "/api/crew/projects/{id}/continuity/policy"),
+    (
+        "POST",
+        "/api/crew/projects/{id}/continuity/checkpoints/{checkpoint_id}/resume",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/continuity/checkpoints/{checkpoint_id}/abandon",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/continuity/holds/{hold_id}",
+    ),
     ("POST", "/api/crew/projects/{id}/decisions"),
     (
         "POST",
@@ -200,6 +213,7 @@ pub const READS: &[(&str, &str)] = &[
     ("GET", "/api/crew/settings"),
     ("GET", "/api/crew/projects/{id}/futures"),
     ("GET", "/api/crew/projects/{id}/futures/{experiment}"),
+    ("GET", "/api/crew/projects/{id}/continuity"),
     ("GET", "/api/crew/projects/{id}/decisions"),
     ("GET", "/api/crew/projects/{id}/profile"),
     ("GET", "/api/crew/threads/{id}/bots"),

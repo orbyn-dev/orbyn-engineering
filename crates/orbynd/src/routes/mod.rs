@@ -19,6 +19,7 @@ mod crew_backtest;
 mod crew_board;
 mod crew_capacity;
 mod crew_channel;
+mod crew_continuity;
 mod crew_decisions;
 #[cfg(debug_assertions)]
 mod crew_dev;
@@ -95,6 +96,8 @@ mod crew_capacity_tests;
 mod crew_channel_tests;
 #[cfg(test)]
 mod crew_classes_tests;
+#[cfg(test)]
+mod crew_continuity_tests;
 #[cfg(test)]
 mod crew_dashboard_tests;
 #[cfg(test)]

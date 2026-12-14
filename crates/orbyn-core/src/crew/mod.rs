@@ -25,6 +25,7 @@ mod checks;
 mod classes;
 mod close_lead;
 mod codex_homes;
+pub mod continuity;
 mod dashboard;
 pub mod decisions;
 #[cfg(debug_assertions)]
