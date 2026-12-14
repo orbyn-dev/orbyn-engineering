@@ -1,12 +1,11 @@
 //! Auto Session Plan view model and pure-GPUI checklist synced to `orbyn_contracts`.
 
-use gpui::{
-    Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
-    div, px, relative,
-};
+use gpui::{Context, FontWeight, IntoElement, ParentElement, Styled, div, px, relative, svg};
 use orbyn_contracts::{SessionPlan, SessionPlanState, SessionPlanStep, ShellEvent};
-use orbyn_native_theme::ThemeTokens;
-use orbyn_native_ui::to_gpui_hsla;
+use orbyn_native_theme::{RgbaColor, ThemeTokens};
+use orbyn_native_ui::{
+    ButtonSize, ButtonVariant, OrbynButton, StatusPill, StatusTone, to_gpui_hsla,
+};
 
 use crate::crew::{CrewHubAction, CrewRole, LivingCrewWorkspace};
 
@@ -231,15 +230,14 @@ pub fn render_session_plan(
     let progress = state.progress();
     let fraction = f32::from(progress.percent) / 100.0;
 
-    let (sync_label, sync_fg, sync_bg, sync_border) = if state.sync_pending {
+    let (sync_tone, sync_label) = if state.sync_pending {
         (
+            StatusTone::Waiting,
             format!("Rev {} · Syncing…", state.state.revision),
-            c.semantic.amber,
-            c.semantic.amber_bg,
-            c.semantic.amber_border,
         )
     } else {
         (
+            StatusTone::Done,
             format!(
                 "Rev {} · {}",
                 state.state.revision,
@@ -249,9 +247,6 @@ pub fn render_session_plan(
                     "Manual"
                 }
             ),
-            c.semantic.green,
-            c.semantic.green_bg,
-            c.semantic.green_border,
         )
     };
 
@@ -264,21 +259,11 @@ pub fn render_session_plan(
         .child(
             div()
                 .text_size(px(tokens.typography.body))
+                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(to_gpui_hsla(c.text.t1))
                 .child("Auto Session Plan"),
         )
-        .child(
-            div()
-                .px(px(8.0))
-                .py(px(3.0))
-                .rounded(px(tokens.radii.pill))
-                .bg(to_gpui_hsla(sync_bg))
-                .border_1()
-                .border_color(to_gpui_hsla(sync_border))
-                .text_size(px(tokens.typography.micro))
-                .text_color(to_gpui_hsla(sync_fg))
-                .child(sync_label),
-        );
+        .child(StatusPill::new(sync_tone).label(sync_label));
 
     let progress_section = div()
         .w_full()
@@ -306,46 +291,41 @@ pub fn render_session_plan(
             div()
                 .w_full()
                 .h(px(6.0))
-                .rounded(px(tokens.radii.pill))
+                .rounded_full()
                 .bg(to_gpui_hsla(c.surfaces.raise))
                 .child(
                     div()
                         .h_full()
                         .w(relative(fraction))
-                        .rounded(px(tokens.radii.pill))
+                        .rounded_full()
                         .bg(to_gpui_hsla(c.semantic.green)),
                 ),
         );
 
-    let mut checklist = div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .rounded(px(tokens.radii.md))
-        .bg(to_gpui_hsla(c.surfaces.bg))
-        .border_1()
-        .border_color(to_gpui_hsla(c.borders.line));
+    let mut checklist = div().w_full().flex().flex_col().pt(px(4.0));
 
     if let Some(plan) = &state.state.plan {
         if plan.steps.is_empty() {
             checklist = checklist.child(
                 div()
-                    .p(px(tokens.spacing.md))
+                    .py(px(tokens.spacing.md))
+                    .border_t_1()
+                    .border_color(to_gpui_hsla(c.borders.line))
                     .text_size(px(tokens.typography.meta))
                     .text_color(to_gpui_hsla(c.text.t3))
                     .child("No steps in the active session plan yet."),
             );
         } else {
-            let last_idx = plan.steps.len().saturating_sub(1);
             for (idx, step) in plan.steps.iter().enumerate() {
-                checklist =
-                    checklist.child(render_plan_step_row(idx, step, idx != last_idx, tokens));
+                checklist = checklist.child(render_plan_step_row(idx, step, tokens));
             }
         }
     } else {
         checklist = checklist.child(
             div()
-                .p(px(tokens.spacing.md))
+                .py(px(tokens.spacing.md))
+                .border_t_1()
+                .border_color(to_gpui_hsla(c.borders.line))
                 .text_size(px(tokens.typography.meta))
                 .text_color(to_gpui_hsla(c.text.t3))
                 .child("No session plan attached to this thread."),
@@ -354,11 +334,8 @@ pub fn render_session_plan(
 
     let checkpoint_bar = div()
         .w_full()
-        .px(px(10.0))
-        .py(px(8.0))
-        .rounded(px(tokens.radii.md))
-        .bg(to_gpui_hsla(c.surfaces.raise))
-        .border_1()
+        .pt(px(14.0))
+        .border_t_1()
         .border_color(to_gpui_hsla(c.borders.line))
         .flex()
         .items_center()
@@ -373,6 +350,7 @@ pub fn render_session_plan(
                 .text_size(px(tokens.typography.caption))
                 .child(
                     div()
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(to_gpui_hsla(c.text.t1))
                         .child("Since you left"),
                 )
@@ -382,22 +360,13 @@ pub fn render_session_plan(
                 ))),
         )
         .child(
-            div()
-                .id("session-plan-set-checkpoint")
-                .px(px(8.0))
-                .py(px(4.0))
-                .rounded(px(tokens.radii.sm))
-                .bg(to_gpui_hsla(c.surfaces.main))
-                .border_1()
-                .border_color(to_gpui_hsla(c.borders.line2))
-                .text_size(px(tokens.typography.caption))
-                .text_color(to_gpui_hsla(c.text.t1))
-                .cursor_pointer()
+            OrbynButton::new("session-plan-set-checkpoint", "Set checkpoint")
+                .variant(ButtonVariant::Secondary)
+                .size(ButtonSize::Sm)
                 .on_click(cx.listener(|view, _event, _window, cx| {
                     view.dispatch_action(CrewHubAction::SetCheckpoint);
                     cx.notify();
-                }))
-                .child("Set checkpoint"),
+                })),
         );
 
     div()
@@ -407,8 +376,8 @@ pub fn render_session_plan(
         .flex_col()
         .justify_between()
         .gap(px(tokens.spacing.md))
-        .p(px(tokens.spacing.md))
-        .rounded(px(tokens.radii.lg))
+        .p(px(tokens.spacing.lg))
+        .rounded(px(tokens.radii.xl))
         .bg(to_gpui_hsla(c.surfaces.main))
         .border_1()
         .border_color(to_gpui_hsla(c.borders.line))
@@ -428,7 +397,6 @@ pub fn render_session_plan(
 fn render_plan_step_row(
     idx: usize,
     step: &SessionPlanStep,
-    with_bottom_border: bool,
     tokens: &ThemeTokens,
 ) -> impl IntoElement {
     let c = tokens.colors;
@@ -438,50 +406,68 @@ fn render_plan_step_row(
             .as_deref()
             .unwrap_or(if completed { "completed" } else { "pending" });
 
-    let (icon, icon_fg, icon_bg, status_label) = if completed {
-        ("✓", c.semantic.green, c.semantic.green_bg, "Done")
+    let (icon_path, icon_fg, icon_bg, status_label) = if completed {
+        (
+            "icons/check.svg",
+            c.semantic.green,
+            c.semantic.green_bg,
+            "Done",
+        )
     } else {
         match status_str {
-            "in_progress" => ("●", c.semantic.accent, c.semantic.accent_bg, "Active"),
-            "failed" => ("✕", c.semantic.red, c.semantic.red_bg, "Failed"),
-            "cancelled" => ("–", c.text.t4, c.surfaces.raise, "Cancelled"),
-            _ => ("○", c.text.t4, c.surfaces.main, "Pending"),
+            "in_progress" => (
+                "icons/activity.svg",
+                c.semantic.accent,
+                c.semantic.accent_bg,
+                "Active",
+            ),
+            "failed" => ("icons/x.svg", c.semantic.red, c.semantic.red_bg, "Failed"),
+            "cancelled" => (
+                "icons/circle-dot.svg",
+                c.text.t4,
+                c.surfaces.raise,
+                "Cancelled",
+            ),
+            _ => (
+                "icons/circle-dot.svg",
+                c.text.t4,
+                c.surfaces.raise,
+                "Pending",
+            ),
         }
     };
 
-    let mut row = div()
+    let row = div()
         .w_full()
-        .px(px(10.0))
-        .py(px(7.0))
+        .py(px(9.0))
+        .border_t_1()
+        .border_color(to_gpui_hsla(c.borders.line))
         .flex()
         .items_center()
         .justify_between()
         .gap(px(tokens.spacing.sm));
 
-    if with_bottom_border {
-        row = row.border_b_1().border_color(to_gpui_hsla(c.borders.line));
-    }
-
     let left = div()
         .flex()
         .items_center()
-        .gap(px(8.0))
+        .gap(px(10.0))
         .min_w_0()
         .flex_1()
         .child(
             div()
-                .size(px(18.0))
+                .size(px(20.0))
                 .flex_shrink_0()
-                .rounded(px(tokens.radii.pill))
+                .rounded_full()
                 .bg(to_gpui_hsla(icon_bg))
-                .border_1()
-                .border_color(to_gpui_hsla(c.borders.line2))
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(tokens.typography.micro))
-                .text_color(to_gpui_hsla(icon_fg))
-                .child(icon),
+                .child(
+                    svg()
+                        .path(icon_path)
+                        .size(px(12.0))
+                        .text_color(to_gpui_hsla(icon_fg)),
+                ),
         )
         .child(
             div()
@@ -490,7 +476,7 @@ fn render_plan_step_row(
                 .child(format!("{}. {}", idx + 1, step.title)),
         );
 
-    let mut right = div().flex().items_center().gap(px(6.0)).child(
+    let mut right = div().flex().items_center().gap(px(8.0)).child(
         div()
             .text_size(px(tokens.typography.micro))
             .text_color(to_gpui_hsla(icon_fg))
@@ -499,24 +485,27 @@ fn render_plan_step_row(
 
     if let Some(owner_role) = step_owner_role(step) {
         let role_color = owner_role.color(&c);
+        let role_bg = RgbaColor {
+            a: 0.09,
+            ..role_color
+        };
         right = right.child(
             div()
                 .flex()
                 .items_center()
-                .gap(px(4.0))
-                .px(px(7.0))
+                .gap(px(5.0))
+                .px(px(8.0))
                 .py(px(2.0))
-                .rounded(px(tokens.radii.sm))
-                .bg(to_gpui_hsla(c.surfaces.raise))
-                .border_1()
-                .border_color(to_gpui_hsla(c.borders.line))
+                .rounded_full()
+                .bg(to_gpui_hsla(role_bg))
                 .text_size(px(tokens.typography.micro))
-                .text_color(to_gpui_hsla(c.text.t2))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(to_gpui_hsla(role_color))
                 .child(
                     div()
-                        .size(px(6.0))
+                        .size(px(5.0))
                         .flex_shrink_0()
-                        .rounded(px(tokens.radii.pill))
+                        .rounded_full()
                         .bg(to_gpui_hsla(role_color)),
                 )
                 .child(owner_role.short_label()),

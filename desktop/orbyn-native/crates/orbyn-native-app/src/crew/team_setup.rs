@@ -79,6 +79,20 @@ impl ProviderKind {
             Self::Custom => orbyn_native_ui::ProviderKind::Custom,
         }
     }
+
+    /// Embedded SVG asset path under `assets/providers/` for crisp provider marks.
+    pub const fn svg_path(self) -> &'static str {
+        match self {
+            Self::Claude => "providers/claude.svg",
+            Self::Codex => "providers/codex.svg",
+            Self::Gemini => "providers/gemini.svg",
+            Self::DeepSeek => "providers/deepseek.svg",
+            Self::Cursor => "providers/cursor.svg",
+            Self::OpenCode => "providers/opencode.svg",
+            Self::Ollama => "providers/ollama.svg",
+            Self::Custom => "providers/custom.svg",
+        }
+    }
 }
 
 /// One selectable model entry in [`ProviderCatalog`].

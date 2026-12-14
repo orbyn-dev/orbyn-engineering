@@ -1,37 +1,39 @@
 //! Pure-GPUI rendering for the Live Bot Session Peek card.
 
 use gpui::{
-    Context, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, MouseDownEvent,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, div, px,
+    Context, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, div, px, svg,
 };
 use orbyn_native_theme::ThemeTokens;
-use orbyn_native_ui::{BotFace, to_gpui_hsla};
+use orbyn_native_ui::{BotFace, StatusPill, TextInput, TextInputState, to_gpui_hsla};
 
 use crate::crew::bot_peek::{BotPeekState, ToolTraceStatus};
-use crate::crew::text_input::{TextInputKeyOutcome, handle_draft_key, render_draft_input};
 use crate::crew::{CrewHubAction, LivingCrewWorkspace};
 
-/// Renders the Live Bot Session Peek card with `Pause`/`Resume`, `Steer`, `Close`,
-/// `Streaming thought`, `Active Calls` tool trace list, and steer instruction bar.
+/// Renders the Live Bot Session Peek card with `Pause`/`Resume`, `Close`,
+/// `Streaming thought`, `Active Calls` tool trace list, and native steer `TextInput`.
 pub fn render_bot_peek(
     state: &BotPeekState,
     tokens: &ThemeTokens,
     cx: &mut Context<LivingCrewWorkspace>,
 ) -> impl IntoElement {
-    render_bot_peek_panel(state, None, false, tokens, cx)
+    render_bot_peek_panel(state, None, tokens, cx)
 }
 
 pub(crate) fn render_bot_peek_panel(
     state: &BotPeekState,
-    steer_focus: Option<&FocusHandle>,
-    steer_focused: bool,
+    steer_input: Option<Entity<TextInputState>>,
     tokens: &ThemeTokens,
     cx: &mut Context<LivingCrewWorkspace>,
 ) -> impl IntoElement {
     let c = tokens.colors;
     let role = state.role;
-    let (status_fg, status_bg, status_border) = state.status.badge_colors(&c);
     let pause_label = if state.paused { "Resume" } else { "Pause" };
+    let pause_icon = if state.paused {
+        "icons/play.svg"
+    } else {
+        "icons/pause.svg"
+    };
     let is_paused = state.paused;
 
     let header = div()
@@ -44,12 +46,12 @@ pub(crate) fn render_bot_peek_panel(
             div()
                 .flex()
                 .items_center()
-                .gap(px(8.0))
+                .gap(px(10.0))
                 .min_w_0()
                 .child(
                     BotFace::new(role.bot_role())
                         .expression(state.status.bot_expression())
-                        .size_px(26.0),
+                        .size_px(28.0),
                 )
                 .child(
                     div()
@@ -59,6 +61,7 @@ pub(crate) fn render_bot_peek_panel(
                         .child(
                             div()
                                 .text_size(px(tokens.typography.body))
+                                .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(to_gpui_hsla(c.text.t1))
                                 .child(format!("Live Bot Session Peek · {}", role.short_label())),
                         )
@@ -78,28 +81,22 @@ pub(crate) fn render_bot_peek_panel(
                 .flex()
                 .items_center()
                 .gap(px(6.0))
-                .child(
-                    div()
-                        .px(px(7.0))
-                        .py(px(2.0))
-                        .rounded(px(tokens.radii.pill))
-                        .bg(to_gpui_hsla(status_bg))
-                        .border_1()
-                        .border_color(to_gpui_hsla(status_border))
-                        .text_size(px(tokens.typography.micro))
-                        .text_color(to_gpui_hsla(status_fg))
-                        .child(state.status.label()),
-                )
+                .child(StatusPill::new(state.status.status_tone()).label(state.status.label()))
                 .child(
                     div()
                         .id("bot-peek-pause-btn")
-                        .px(px(8.0))
-                        .py(px(4.0))
-                        .rounded(px(tokens.radii.sm))
-                        .bg(to_gpui_hsla(c.surfaces.raise))
+                        .h(px(26.0))
+                        .px(px(10.0))
+                        .rounded_full()
+                        .bg(to_gpui_hsla(c.surfaces.main))
                         .border_1()
                         .border_color(to_gpui_hsla(c.borders.line2))
+                        .hover(|s| s.bg(to_gpui_hsla(c.surfaces.hover)))
+                        .flex()
+                        .items_center()
+                        .gap(px(5.0))
                         .text_size(px(tokens.typography.caption))
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(to_gpui_hsla(c.text.t1))
                         .cursor_pointer()
                         .on_click(cx.listener(move |view, _event, _window, cx| {
@@ -111,68 +108,50 @@ pub(crate) fn render_bot_peek_panel(
                             }
                             cx.notify();
                         }))
+                        .child(
+                            svg()
+                                .path(pause_icon)
+                                .size(px(11.0))
+                                .text_color(to_gpui_hsla(c.text.t2)),
+                        )
                         .child(pause_label),
                 )
                 .child(
                     div()
-                        .id("bot-peek-steer-btn")
-                        .px(px(9.0))
-                        .py(px(4.0))
-                        .rounded(px(tokens.radii.sm))
-                        .bg(to_gpui_hsla(c.button.btn))
-                        .text_size(px(tokens.typography.caption))
-                        .text_color(to_gpui_hsla(c.button.btnt))
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |view, _event, window, cx| {
-                            cx.stop_propagation();
-                            let draft = view.bot_peek.steer_draft.clone();
-                            if draft.trim().is_empty() {
-                                let handle = view.ensure_steer_focus(cx);
-                                window.focus(&handle, cx);
-                            } else {
-                                view.dispatch_action(CrewHubAction::SteerBot {
-                                    role,
-                                    instruction: draft,
-                                });
-                            }
-                            cx.notify();
-                        }))
-                        .child("Steer"),
-                )
-                .child(
-                    div()
                         .id("bot-peek-close-btn")
-                        .px(px(7.0))
-                        .py(px(4.0))
-                        .rounded(px(tokens.radii.sm))
-                        .bg(to_gpui_hsla(c.surfaces.raise))
-                        .border_1()
-                        .border_color(to_gpui_hsla(c.borders.line2))
-                        .text_size(px(tokens.typography.caption))
-                        .text_color(to_gpui_hsla(c.text.t2))
+                        .size(px(26.0))
+                        .rounded_full()
+                        .hover(|s| s.bg(to_gpui_hsla(c.surfaces.hover)))
+                        .flex()
+                        .items_center()
+                        .justify_center()
                         .cursor_pointer()
                         .on_click(cx.listener(|view, _event, _window, cx| {
                             cx.stop_propagation();
                             view.dispatch_action(CrewHubAction::ClosePeek);
                             cx.notify();
                         }))
-                        .child("×"),
+                        .child(
+                            svg()
+                                .path("icons/x.svg")
+                                .size(px(13.0))
+                                .text_color(to_gpui_hsla(c.text.t3)),
+                        ),
                 ),
         );
 
-    let thought_card = div()
+    let thought_section = div()
         .w_full()
-        .p(px(10.0))
-        .rounded(px(tokens.radii.md))
-        .bg(to_gpui_hsla(c.surfaces.bg))
-        .border_1()
+        .pt(px(14.0))
+        .border_t_1()
         .border_color(to_gpui_hsla(c.borders.line))
         .flex()
         .flex_col()
-        .gap(px(4.0))
+        .gap(px(6.0))
         .child(
             div()
                 .text_size(px(tokens.typography.micro))
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(to_gpui_hsla(c.text.t3))
                 .child("Streaming thought"),
         )
@@ -187,37 +166,84 @@ pub(crate) fn render_bot_peek_panel(
                 }),
         );
 
-    let calls_card = render_calls_card(state, tokens);
+    let calls_section = render_calls_section(state, tokens);
 
-    let steer_bar = render_draft_input(
-        SharedString::from("bot-peek-steer-input"),
-        &state.steer_draft,
-        format!(
-            "Steer {} directly without leaving Chief thread…",
-            role.short_label()
-        ),
-        Some(format!("{} sent", state.steer_history.len())),
-        steer_focus,
-        steer_focused,
-        tokens,
-        cx.listener(|view, _e: &MouseDownEvent, window, cx| {
-            let handle = view.ensure_steer_focus(cx);
-            window.focus(&handle, cx);
-            cx.stop_propagation();
-            cx.notify();
-        }),
-        cx.listener(move |view, ev: &KeyDownEvent, _window, cx| {
-            let outcome = handle_draft_key(&mut view.bot_peek.steer_draft, ev, cx);
-            if outcome == TextInputKeyOutcome::Submit {
-                let draft = view.bot_peek.steer_draft.clone();
-                view.dispatch_action(CrewHubAction::SteerBot {
-                    role,
-                    instruction: draft,
-                });
-                cx.notify();
-            }
-        }),
-    );
+    let steer_input_for_btn = steer_input.clone();
+    let steer_field = if let Some(input) = steer_input {
+        div()
+            .flex_1()
+            .min_w_0()
+            .child(TextInput::new("bot-peek-steer-input", &input))
+    } else {
+        div()
+            .flex_1()
+            .min_w_0()
+            .px(px(10.0))
+            .py(px(6.0))
+            .rounded(px(tokens.radii.md))
+            .bg(to_gpui_hsla(c.surfaces.raise))
+            .text_size(px(tokens.typography.caption))
+            .text_color(to_gpui_hsla(c.text.t3))
+            .child(format!(
+                "Steer {} directly without leaving Chief thread...",
+                role.short_label()
+            ))
+    };
+
+    let steer_row = div()
+        .w_full()
+        .pt(px(14.0))
+        .border_t_1()
+        .border_color(to_gpui_hsla(c.borders.line))
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .child(steer_field)
+        .child(
+            div()
+                .id("bot-peek-steer-btn")
+                .h(px(30.0))
+                .px(px(12.0))
+                .rounded_full()
+                .bg(to_gpui_hsla(c.button.btn))
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(6.0))
+                .text_size(px(tokens.typography.caption))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(to_gpui_hsla(c.button.btnt))
+                .cursor_pointer()
+                .on_click(cx.listener(move |view, _event, window, cx| {
+                    cx.stop_propagation();
+                    let draft = steer_input_for_btn
+                        .as_ref()
+                        .map(|entity| entity.read(cx).text().to_owned())
+                        .unwrap_or_else(|| view.bot_peek.steer_draft.clone());
+                    if draft.trim().is_empty() {
+                        if let Some(entity) = &steer_input_for_btn {
+                            let handle = entity.read(cx).focus_handle().clone();
+                            window.focus(&handle, cx);
+                        }
+                    } else {
+                        view.dispatch_action(CrewHubAction::SteerBot {
+                            role,
+                            instruction: draft,
+                        });
+                        if let Some(entity) = &steer_input_for_btn {
+                            entity.update(cx, |input_state, cx| input_state.clear(cx));
+                        }
+                    }
+                    cx.notify();
+                }))
+                .child(
+                    svg()
+                        .path("icons/send.svg")
+                        .size(px(12.0))
+                        .text_color(to_gpui_hsla(c.button.btnt)),
+                )
+                .child("Send"),
+        );
 
     div()
         .w_full()
@@ -226,8 +252,8 @@ pub(crate) fn render_bot_peek_panel(
         .flex_col()
         .justify_between()
         .gap(px(tokens.spacing.md))
-        .p(px(tokens.spacing.md))
-        .rounded(px(tokens.radii.lg))
+        .p(px(tokens.spacing.lg))
+        .rounded(px(tokens.radii.xl))
         .bg(to_gpui_hsla(c.surfaces.main))
         .border_1()
         .border_color(to_gpui_hsla(c.borders.line))
@@ -236,25 +262,20 @@ pub(crate) fn render_bot_peek_panel(
                 .w_full()
                 .flex()
                 .flex_col()
-                .gap(px(tokens.spacing.md))
+                .gap(px(14.0))
                 .child(header)
-                .child(thought_card)
-                .child(calls_card),
+                .child(thought_section)
+                .child(calls_section),
         )
-        .child(div().w_full().flex().child(steer_bar))
+        .child(steer_row)
 }
 
-fn render_calls_card(state: &BotPeekState, tokens: &ThemeTokens) -> impl IntoElement {
+fn render_calls_section(state: &BotPeekState, tokens: &ThemeTokens) -> impl IntoElement {
     let c = tokens.colors;
-    let mut calls_body = div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(6.0))
-        .p(px(tokens.spacing.sm));
+    let mut calls_list = div().w_full().flex().flex_col().gap(px(8.0));
 
     if state.active_calls.is_empty() {
-        calls_body = calls_body.child(
+        calls_list = calls_list.child(
             div()
                 .text_size(px(tokens.typography.caption))
                 .text_color(to_gpui_hsla(c.text.t3))
@@ -262,12 +283,14 @@ fn render_calls_card(state: &BotPeekState, tokens: &ThemeTokens) -> impl IntoEle
         );
     } else {
         for call in &state.active_calls {
-            let (dot_color, meta_color) = match call.status {
-                ToolTraceStatus::Running => (c.semantic.accent, c.semantic.accent),
-                ToolTraceStatus::Passed => (c.semantic.green, c.text.t3),
-                ToolTraceStatus::Failed => (c.semantic.red, c.semantic.red),
+            let (icon_path, icon_color, meta_color) = match call.status {
+                ToolTraceStatus::Running => {
+                    ("icons/activity.svg", c.semantic.accent, c.semantic.accent)
+                }
+                ToolTraceStatus::Passed => ("icons/check.svg", c.semantic.green, c.text.t3),
+                ToolTraceStatus::Failed => ("icons/x.svg", c.semantic.red, c.semantic.red),
             };
-            calls_body = calls_body.child(
+            calls_list = calls_list.child(
                 div()
                     .w_full()
                     .flex()
@@ -278,14 +301,14 @@ fn render_calls_card(state: &BotPeekState, tokens: &ThemeTokens) -> impl IntoEle
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(7.0))
+                            .gap(px(8.0))
                             .min_w_0()
                             .child(
-                                div()
-                                    .size(px(7.0))
+                                svg()
+                                    .path(icon_path)
+                                    .size(px(12.0))
                                     .flex_shrink_0()
-                                    .rounded(px(tokens.radii.pill))
-                                    .bg(to_gpui_hsla(dot_color)),
+                                    .text_color(to_gpui_hsla(icon_color)),
                             )
                             .child(
                                 div()
@@ -306,38 +329,47 @@ fn render_calls_card(state: &BotPeekState, tokens: &ThemeTokens) -> impl IntoEle
 
     div()
         .w_full()
+        .pt(px(14.0))
+        .border_t_1()
+        .border_color(to_gpui_hsla(c.borders.line))
         .flex()
         .flex_col()
-        .rounded(px(tokens.radii.md))
-        .bg(to_gpui_hsla(c.surfaces.bg))
-        .border_1()
-        .border_color(to_gpui_hsla(c.borders.line))
+        .gap(px(10.0))
         .child(
             div()
                 .w_full()
-                .px(px(10.0))
-                .py(px(6.0))
-                .border_b_1()
-                .border_color(to_gpui_hsla(c.borders.line))
                 .flex()
                 .items_center()
                 .justify_between()
                 .child(
                     div()
-                        .text_size(px(tokens.typography.caption))
-                        .text_color(to_gpui_hsla(c.text.t2))
-                        .child("Active Calls"),
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(
+                            svg()
+                                .path("icons/activity.svg")
+                                .size(px(12.0))
+                                .text_color(to_gpui_hsla(c.text.t3)),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(tokens.typography.micro))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(to_gpui_hsla(c.text.t3))
+                                .child("Active Calls"),
+                        ),
                 )
                 .child(
                     div()
-                        .px(px(6.0))
+                        .px(px(7.0))
                         .py(px(1.0))
-                        .rounded(px(tokens.radii.pill))
+                        .rounded_full()
                         .bg(to_gpui_hsla(c.surfaces.raise))
                         .text_size(px(tokens.typography.micro))
                         .text_color(to_gpui_hsla(c.text.t3))
                         .child(state.active_calls.len().to_string()),
                 ),
         )
-        .child(calls_body)
+        .child(calls_list)
 }

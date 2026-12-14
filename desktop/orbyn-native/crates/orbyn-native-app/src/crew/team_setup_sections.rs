@@ -1,12 +1,12 @@
 //! Sub-sections and reusable pill/chip controls for the Crew Team Setup panel.
 
 use gpui::{
-    ClickEvent, Context, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
+    ClickEvent, Context, FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
     MouseDownEvent, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div,
-    px,
+    px, svg,
 };
 use orbyn_native_theme::ThemeTokens;
-use orbyn_native_ui::{ProviderLogo, to_gpui_hsla};
+use orbyn_native_ui::{ButtonSize, ButtonVariant, OrbynButton, to_gpui_hsla};
 
 use crate::crew::LivingCrewWorkspace;
 use crate::crew::team_setup::{ProviderKind, TeamSetupState};
@@ -30,12 +30,11 @@ pub(crate) fn render_checks_section(
                 .flex()
                 .items_center()
                 .gap(px(6.0))
-                .px(px(8.0))
-                .py(px(3.0))
-                .rounded(px(tokens.radii.pill))
-                .bg(to_gpui_hsla(c.surfaces.bg))
-                .border_1()
-                .border_color(to_gpui_hsla(c.borders.line2))
+                .px(px(10.0))
+                .py(px(4.0))
+                .rounded_full()
+                .bg(to_gpui_hsla(c.surfaces.raise))
+                .hover(|s| s.bg(to_gpui_hsla(c.surfaces.hover)))
                 .text_size(px(tokens.typography.micro))
                 .text_color(to_gpui_hsla(c.text.t2))
                 .cursor_pointer()
@@ -45,7 +44,12 @@ pub(crate) fn render_checks_section(
                     cx.notify();
                 }))
                 .child(check.clone())
-                .child(div().text_color(to_gpui_hsla(c.text.t4)).child("×")),
+                .child(
+                    svg()
+                        .path("icons/x.svg")
+                        .size(px(10.0))
+                        .text_color(to_gpui_hsla(c.text.t4)),
+                ),
         );
     }
 
@@ -53,7 +57,7 @@ pub(crate) fn render_checks_section(
         .w_full()
         .flex()
         .items_center()
-        .gap(px(6.0))
+        .gap(px(8.0))
         .child(render_draft_input(
             SharedString::from("setup-add-check-input"),
             check_draft,
@@ -79,7 +83,6 @@ pub(crate) fn render_checks_section(
         .child(action_btn(
             SharedString::from("setup-add-check-btn"),
             "+ Add check",
-            tokens,
             cx.listener(|view, _e, _w, cx| {
                 cx.stop_propagation();
                 submit_check_draft(view);
@@ -92,10 +95,11 @@ pub(crate) fn render_checks_section(
         .min_w(px(280.0))
         .flex()
         .flex_col()
-        .gap(px(6.0))
+        .gap(px(8.0))
         .child(
             div()
                 .text_size(px(tokens.typography.micro))
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(to_gpui_hsla(c.text.t3))
                 .child("Checks before closing"),
         )
@@ -119,7 +123,7 @@ pub(crate) fn render_parallel_stepper(
     div()
         .flex()
         .items_center()
-        .gap(px(6.0))
+        .gap(px(8.0))
         .child(
             div()
                 .text_size(px(tokens.typography.caption))
@@ -142,6 +146,7 @@ pub(crate) fn render_parallel_stepper(
             div()
                 .px(px(6.0))
                 .text_size(px(tokens.typography.meta))
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(to_gpui_hsla(c.text.t1))
                 .child(value.to_string()),
         )
@@ -162,60 +167,61 @@ pub(crate) fn render_parallel_stepper(
 pub(crate) fn action_btn(
     id: SharedString,
     label: &'static str,
-    tokens: &ThemeTokens,
     handler: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
-    let c = tokens.colors;
-    div()
-        .id(id)
-        .px(px(9.0))
-        .py(px(4.0))
-        .rounded(px(tokens.radii.sm))
-        .bg(to_gpui_hsla(c.surfaces.raise))
-        .border_1()
-        .border_color(to_gpui_hsla(c.borders.line2))
-        .text_size(px(tokens.typography.caption))
-        .text_color(to_gpui_hsla(c.text.t1))
-        .cursor_pointer()
+    OrbynButton::new(id, label)
+        .variant(ButtonVariant::Secondary)
+        .size(ButtonSize::Sm)
         .on_click(handler)
-        .child(label)
 }
 
 pub(crate) fn accent_pill(
     id: SharedString,
     label: String,
-    logo: Option<orbyn_native_ui::ProviderKind>,
+    provider: Option<ProviderKind>,
     active: bool,
     tokens: &ThemeTokens,
     handler: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
     let c = tokens.colors;
-    let (bg, fg, border) = if active {
-        (
-            c.semantic.accent_bg,
-            c.semantic.accent,
-            c.semantic.accent_border,
-        )
+    let (bg, fg) = if active {
+        (c.semantic.accent_bg, c.semantic.accent)
     } else {
-        (c.surfaces.bg, c.text.t2, c.borders.line2)
+        (c.surfaces.raise, c.text.t2)
     };
     let mut el = div()
         .id(id)
         .flex()
         .items_center()
-        .gap(px(5.0))
-        .px(px(9.0))
-        .py(px(4.0))
-        .rounded(px(tokens.radii.sm))
+        .gap(px(6.0))
+        .px(px(10.0))
+        .py(px(5.0))
+        .rounded_full()
         .bg(to_gpui_hsla(bg))
-        .border_1()
-        .border_color(to_gpui_hsla(border))
+        .hover(|s| {
+            s.bg(to_gpui_hsla(if active {
+                c.semantic.accent_bg
+            } else {
+                c.surfaces.hover
+            }))
+        })
         .text_size(px(tokens.typography.caption))
+        .font_weight(if active {
+            FontWeight::MEDIUM
+        } else {
+            FontWeight::NORMAL
+        })
         .text_color(to_gpui_hsla(fg))
         .cursor_pointer()
         .on_click(handler);
-    if let Some(kind) = logo {
-        el = el.child(ProviderLogo::new(kind).size(12.0));
+    if let Some(kind) = provider {
+        el = el.child(
+            svg()
+                .path(kind.svg_path())
+                .size(px(13.0))
+                .flex_shrink_0()
+                .text_color(to_gpui_hsla(fg)),
+        );
     }
     el.child(label)
 }
@@ -228,51 +234,10 @@ pub(crate) fn provider_toggle_chip(
     handler: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
     let c = tokens.colors;
-    let (fg, bg, border) = if enabled {
-        (
-            c.semantic.green,
-            c.semantic.green_bg,
-            c.semantic.green_border,
-        )
+    let (fg, bg) = if enabled {
+        (c.semantic.green, c.semantic.green_bg)
     } else {
-        (c.text.t3, c.surfaces.bg, c.borders.line)
-    };
-
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .gap(px(5.0))
-        .px(px(8.0))
-        .py(px(4.0))
-        .rounded(px(tokens.radii.pill))
-        .bg(to_gpui_hsla(bg))
-        .border_1()
-        .border_color(to_gpui_hsla(border))
-        .text_size(px(tokens.typography.caption))
-        .text_color(to_gpui_hsla(fg))
-        .cursor_pointer()
-        .on_click(handler)
-        .child(ProviderLogo::new(provider.ui_provider()).size(12.0))
-        .child(provider.label())
-}
-
-pub(crate) fn toggle_chip(
-    id: SharedString,
-    label: &str,
-    active: bool,
-    tokens: &ThemeTokens,
-    handler: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
-) -> impl IntoElement {
-    let c = tokens.colors;
-    let (fg, bg, border) = if active {
-        (
-            c.semantic.green,
-            c.semantic.green_bg,
-            c.semantic.green_border,
-        )
-    } else {
-        (c.text.t3, c.surfaces.bg, c.borders.line)
+        (c.text.t3, c.surfaces.raise)
     };
 
     div()
@@ -280,21 +245,25 @@ pub(crate) fn toggle_chip(
         .flex()
         .items_center()
         .gap(px(6.0))
-        .px(px(9.0))
-        .py(px(4.0))
-        .rounded(px(tokens.radii.pill))
+        .px(px(10.0))
+        .py(px(5.0))
+        .rounded_full()
         .bg(to_gpui_hsla(bg))
-        .border_1()
-        .border_color(to_gpui_hsla(border))
         .text_size(px(tokens.typography.caption))
+        .font_weight(if enabled {
+            FontWeight::MEDIUM
+        } else {
+            FontWeight::NORMAL
+        })
         .text_color(to_gpui_hsla(fg))
         .cursor_pointer()
         .on_click(handler)
         .child(
-            div()
-                .size(px(7.0))
-                .rounded(px(tokens.radii.pill))
-                .bg(to_gpui_hsla(fg)),
+            svg()
+                .path(provider.svg_path())
+                .size(px(13.0))
+                .flex_shrink_0()
+                .text_color(to_gpui_hsla(fg)),
         )
-        .child(format!("{label}: {}", if active { "On" } else { "Off" }))
+        .child(provider.label())
 }
