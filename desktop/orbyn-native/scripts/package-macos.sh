@@ -28,6 +28,7 @@ Usage: package-macos.sh [OPTIONS]
 Build, sign, and package Orbyn Engineering (.app + .dmg) for macOS.
 
 Options:
+  --product-name <name>   App bundle & artifact display name (default: "Orbyn Engineering")
   --out-dir <dir>         Output directory (default: desktop/orbyn-native/target/package)
   --version <ver>         Bundle version (default: read from desktop/orbyn-native/Cargo.toml)
   --sign-identity <id>    Codesign identity (default: $APPLE_SIGNING_IDENTITY or "-" ad-hoc)
@@ -69,6 +70,11 @@ read_version_from_cargo_toml() {
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --product-name)
+      [[ $# -ge 2 ]] || die "--product-name requires a value"
+      PRODUCT_NAME="$2"
+      shift 2
+      ;;
     --out-dir)
       [[ $# -ge 2 ]] || die "--out-dir requires a value"
       OUT_DIR="$2"
@@ -112,6 +118,9 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ "$(uname -s)" == "Darwin" ]] || die "package-macos.sh must be run on macOS (Darwin)"
+[[ -n "${PRODUCT_NAME//[[:space:]]/}" ]] || die "--product-name must not be empty or whitespace-only"
+[[ "$PRODUCT_NAME" != */* ]] || die "--product-name must not contain '/' path separators"
+[[ "$PRODUCT_NAME" != *:* ]] || die "--product-name must not contain ':' path separators"
 [[ -f "$NATIVE_MANIFEST" ]] || die "missing Cargo manifest: $NATIVE_MANIFEST"
 [[ -f "$INFO_PLIST_SRC" ]] || die "missing Info.plist: $INFO_PLIST_SRC"
 [[ -f "$ENTITLEMENTS_PLIST" ]] || die "missing entitlements.plist: $ENTITLEMENTS_PLIST"
@@ -177,11 +186,13 @@ chmod 755 "$MACOS_DIR/$APP_BINARY_NAME"
 cp "$INFO_PLIST_SRC" "$CONTENTS_DIR/Info.plist"
 cp "$ICON_ICNS_SRC" "$RESOURCES_DIR/icon.icns"
 
-if [[ -x /usr/libexec/PlistBuddy ]]; then
-  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$CONTENTS_DIR/Info.plist"
-  /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $VERSION" "$CONTENTS_DIR/Info.plist"
+if [[ -x /usr/bin/plutil ]]; then
+  /usr/bin/plutil -replace CFBundleShortVersionString -string "$VERSION" "$CONTENTS_DIR/Info.plist"
+  /usr/bin/plutil -replace CFBundleVersion -string "$VERSION" "$CONTENTS_DIR/Info.plist"
+  /usr/bin/plutil -replace CFBundleName -string "$PRODUCT_NAME" "$CONTENTS_DIR/Info.plist"
+  /usr/bin/plutil -replace CFBundleDisplayName -string "$PRODUCT_NAME" "$CONTENTS_DIR/Info.plist"
 else
-  die "PlistBuddy not found at /usr/libexec/PlistBuddy"
+  die "plutil not found at /usr/bin/plutil"
 fi
 
 BUNDLED_ORBYND=""
@@ -230,12 +241,14 @@ cleanup() {
 trap cleanup EXIT
 
 ARCH="$(uname -m)"
-DMG_PATH="$OUT_DIR/Orbyn-Engineering-${VERSION}-${ARCH}.dmg"
+ARTIFACT_BASE="${PRODUCT_NAME// /-}"
+DMG_PATH="$OUT_DIR/${ARTIFACT_BASE}-${VERSION}-${ARCH}.dmg"
 NOTARIZE_ARTIFACT=""
 
 if [[ "$NO_DMG" -eq 0 ]]; then
   require_tool hdiutil
-  DMG_STAGE="$(mktemp -d "${TMPDIR:-/tmp}/orbyn-dmg-stage.XXXXXX")"
+  TMP_ROOT="${TMPDIR:-/tmp}"
+  DMG_STAGE="$(mktemp -d "${TMP_ROOT%/}/orbyn-dmg-stage.XXXXXX")"
   TMP_DIRS+=("$DMG_STAGE")
 
   cp -R "$APP_BUNDLE" "$DMG_STAGE/"
@@ -260,9 +273,10 @@ fi
 if [[ "$NOTARIZE" -eq 1 ]]; then
   STAPLE_TARGET="$APP_BUNDLE"
   if [[ -z "$NOTARIZE_ARTIFACT" ]]; then
-    ZIP_STAGE="$(mktemp -d "${TMPDIR:-/tmp}/orbyn-notary-zip.XXXXXX")"
+    TMP_ROOT="${TMPDIR:-/tmp}"
+    ZIP_STAGE="$(mktemp -d "${TMP_ROOT%/}/orbyn-notary-zip.XXXXXX")"
     TMP_DIRS+=("$ZIP_STAGE")
-    NOTARIZE_ARTIFACT="$ZIP_STAGE/Orbyn-Engineering-${VERSION}-${ARCH}.zip"
+    NOTARIZE_ARTIFACT="$ZIP_STAGE/${ARTIFACT_BASE}-${VERSION}-${ARCH}.zip"
     ditto -c -k --keepParent "$APP_BUNDLE" "$NOTARIZE_ARTIFACT"
   else
     STAPLE_TARGET="$NOTARIZE_ARTIFACT"
