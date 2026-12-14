@@ -34,6 +34,8 @@
     "crates/orbyn-core/src/conversation/runs/tests.rs": 23,
     "crates/orbyn-core/src/conversation/runs/tests/compact.rs": 2,
     "crates/orbyn-core/src/conversation/runs/tests/update.rs": 2,
+    "crates/orbyn-core/src/crew/channel_runner/tests.rs": 1,
+    "crates/orbyn-core/src/crew/channel_runner/tests/retire.rs": 1,
     "crates/orbyn-core/src/crew/tests/autopilot_enforce.rs": 1,
     "crates/orbyn-core/src/crew/tests/bus.rs": 1,
     "crates/orbyn-core/src/crew/tests/bus_steer.rs": 1,
