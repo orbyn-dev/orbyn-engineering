@@ -50,10 +50,16 @@ fn version_options_and_limits_are_checked_before_launch() {
     let dir = ProbeDir::new().unwrap();
     let mut request = spec("summary");
     request.options.insert("unknown".into(), "on".into());
-    assert!(args(&request, dir.path()).is_err());
+    assert!(matches!(
+        args(&request, dir.path()),
+        Err(crate::error::CoreError::EngineUnavailable(_))
+    ));
     request.options.remove("unknown");
     request.estimated_spend_stop_usd = f64::NAN;
-    assert!(args(&request, dir.path()).is_err());
+    assert!(matches!(
+        args(&request, dir.path()),
+        Err(crate::error::CoreError::EngineUnavailable(_))
+    ));
 }
 
 #[tokio::test]
@@ -182,7 +188,10 @@ fn aliases_require_authoritative_effective_model_and_receipts_remain_exact() {
         let mut request = spec("summary");
         request.model = alias.into();
         let dir = ProbeDir::new().unwrap();
-        assert!(args(&request, dir.path()).is_err());
+        assert!(matches!(
+            args(&request, dir.path()),
+            Err(crate::error::CoreError::EngineUnavailable(_))
+        ));
     }
     assert!(pinned_model("opus", Some("sonnet")).is_none());
     let mut request = spec("summary");

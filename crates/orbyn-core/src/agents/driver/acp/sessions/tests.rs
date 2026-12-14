@@ -346,13 +346,8 @@ async fn only_structured_restore_unknown_session_is_session_lost() {
 async fn replay_wrong_session_and_output_budgets_fail_closed() {
     for scenario in ["wrong", "oversize", "flood"] {
         let f = Fixture::new(scenario);
-        assert!(
-            f.driver
-                .load_native_session(&f.cwd, "native")
-                .await
-                .is_err(),
-            "{scenario}"
-        );
+        let res = f.driver.load_native_session(&f.cwd, "native").await;
+        assert_eq!(res.unwrap_err().code(), "engine_unavailable", "{scenario}");
         assert!(!f.methods().contains(&"session/prompt".into()));
     }
 }
@@ -366,8 +361,12 @@ fn capability_shapes_and_page_bounds_are_independent() {
     let cwd = std::env::temp_dir().to_string_lossy().into_owned();
     let row = json!({"sessionId":"native","cwd":cwd});
     assert!(parse_page(&json!({"sessions":[row.clone()]}), caps.clone()).is_ok());
-    assert!(parse_page(&json!({"sessions":vec![row;257]}), caps.clone()).is_err());
-    assert!(parse_page(&json!({"sessions":[],"nextCursor":"x".repeat(2049)}), caps).is_err());
+    for v in [
+        json!({"sessions":vec![row;257]}),
+        json!({"sessions":[],"nextCursor":"x".repeat(2049)}),
+    ] {
+        assert!(parse_page(&v, caps.clone()).unwrap_err().code() == "engine_unavailable");
+    }
 }
 
 async fn child_gone(pid: u32) {

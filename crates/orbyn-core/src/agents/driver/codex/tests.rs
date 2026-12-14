@@ -15,8 +15,7 @@ use super::turn::{exit_outcome, started_turn, turn_params};
 use crate::agents::driver::{EngineOutcome, RunKind};
 use crate::agents::selection::SERVICE_TIER;
 use crate::governance::approvals::Verdict;
-use orbyn_contracts::ActionKind;
-use orbyn_contracts::{AgUiEvent, ModelInfo, PermissionMode};
+use orbyn_contracts::{ActionKind, AgUiEvent, ModelInfo, PermissionMode};
 #[test]
 fn limits_keep_only_windows_and_the_plan() {
     let kept = super::limit_fields(serde_json::json!({
@@ -540,8 +539,9 @@ fn collaboration_uses_effective_settings_without_inventing_defaults() {
             "model": "returned-model", "reasoning_effort": "medium", "developer_instructions": null,
         }})
     );
-    assert!(collaboration_mode(&spec, &json!({})).is_err());
-    assert!(collaboration_mode(&spec, &json!({ "model": "" })).is_err());
+    for t in [json!({}), json!({ "model": "" })] {
+        assert!(collaboration_mode(&spec, &t).unwrap_err().code() == "engine_unavailable");
+    }
     spec.model = Some("selected-model".into());
     spec.effort = Some("high".into());
     let mode = collaboration_mode(&spec, &thread).unwrap();

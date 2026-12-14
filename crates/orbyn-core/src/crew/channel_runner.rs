@@ -1101,8 +1101,7 @@ impl Core {
                     let custom_models = custom_models_for_engine(&self.store, provider);
                     match resolve_bot_model(&raw_model, catalog.as_ref(), &custom_models) {
                         ResolvedBotModel::Default => None,
-                        ResolvedBotModel::ExactId(id)
-                        | ResolvedBotModel::MatchedLabel { id, .. } => Some(id),
+                        ResolvedBotModel::ExactId(s) | ResolvedBotModel::MatchedLabel(s) => Some(s),
                         ResolvedBotModel::Unrecognized { configured } => {
                             self.fail_acquiring(
                                 &thread_id,
