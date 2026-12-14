@@ -96,34 +96,29 @@ const cancelPendingOutside = () => {
   }
 };
 
-/** Remembers the element focus returns to. Call it as the menu opens, before it takes focus. */
-export function captureFocusReturn(trigger?: HTMLElement | null): FocusReturn {
-  cancelPendingOutside();
-  const origin = (() => {
-    if (trigger) return trigger;
-    // The pointer or key that opened the menu is the best witness of where it was opened from.
-    const event = typeof window !== "undefined" ? window.event : undefined;
-    const target = event && ["contextmenu", "click"].includes(event.type) ? event.target : null;
-    const fromEvent = target instanceof Element ? target.closest<HTMLElement>(FOCUSABLE) : null;
-    if (fromEvent && !fromEvent.closest("[data-menu-root]")) return fromEvent;
-    const active = document.activeElement;
-    return active instanceof HTMLElement && active !== document.body && !active.closest("[data-menu-root]") ? active : null;
-  })();
-  // The neighbours and the list are noted now: once the element is gone they can't be found.
-  const row = origin?.closest<HTMLElement>(ROW) ?? origin;
-  const neighbours = row ? [row.nextElementSibling, row.previousElementSibling] : [];
-  const list = row?.parentElement?.closest<HTMLElement>(LIST) ?? null;
+const weak = (element: Element | null | undefined): WeakRef<HTMLElement> | null =>
+  element instanceof HTMLElement ? new WeakRef(element) : null;
 
+const deref = (ref: WeakRef<HTMLElement> | null | undefined): HTMLElement | null => ref?.deref() ?? null;
+
+function createFocusReturn(
+  originRef: WeakRef<HTMLElement> | null,
+  afterRef: WeakRef<HTMLElement> | null,
+  beforeRef: WeakRef<HTMLElement> | null,
+  listRef: WeakRef<HTMLElement> | null,
+): FocusReturn {
   const restore = () => {
     cancelPendingOutside();
-    if (tryFocus(origin)) return;
-    for (const neighbour of neighbours) if (tryFocus(neighbour as HTMLElement | null)) return;
-    if (focusContainer(list)) return;
+    if (tryFocus(deref(originRef))) return;
+    if (tryFocus(deref(afterRef))) return;
+    if (tryFocus(deref(beforeRef))) return;
+    if (focusContainer(deref(listRef))) return;
     focusContainer(document.querySelector<HTMLElement>(MAIN));
   };
 
   const afterTrigger = () => {
     cancelPendingOutside();
+    const origin = deref(originRef);
     if (!usable(origin)) return restore();
     const nodes = document.querySelectorAll<HTMLElement>(FOCUSABLE);
     for (let i = 0; i < nodes.length; i += 1) {
@@ -144,6 +139,7 @@ export function captureFocusReturn(trigger?: HTMLElement | null): FocusReturn {
 
   const beforeTrigger = () => {
     cancelPendingOutside();
+    const origin = deref(originRef);
     if (!usable(origin)) return restore();
     const nodes = document.querySelectorAll<HTMLElement>(FOCUSABLE);
     for (let i = nodes.length - 1; i >= 0; i -= 1) {
@@ -162,7 +158,7 @@ export function captureFocusReturn(trigger?: HTMLElement | null): FocusReturn {
     restore();
   };
 
-  const toTrigger = () => tryFocus(origin);
+  const toTrigger = () => tryFocus(deref(originRef));
 
   const afterOutsideClick = (target: EventTarget | null) => {
     cancelPendingOutside();
@@ -185,6 +181,29 @@ export function captureFocusReturn(trigger?: HTMLElement | null): FocusReturn {
   return { restore, afterTrigger, beforeTrigger, toTrigger, afterOutsideClick };
 }
 
+/** Remembers the element focus returns to. Call it as the menu opens, before it takes focus. */
+export function captureFocusReturn(trigger?: HTMLElement | null, fallbackActive?: HTMLElement | null): FocusReturn {
+  cancelPendingOutside();
+  const origin = (() => {
+    if (trigger) return trigger;
+    // The pointer or key that opened the menu is the best witness of where it was opened from.
+    const event = typeof window !== "undefined" ? window.event : undefined;
+    const target = event && ["contextmenu", "click"].includes(event.type) ? event.target : null;
+    const fromEvent = target instanceof Element ? target.closest<HTMLElement>(FOCUSABLE) : null;
+    if (fromEvent && !fromEvent.closest("[data-menu-root]")) return fromEvent;
+    const active = fallbackActive !== undefined ? fallbackActive : document.activeElement;
+    return active instanceof HTMLElement && active !== document.body && !active.closest("[data-menu-root]") ? active : null;
+  })();
+  // The neighbours and the list are noted now: once the element is gone they can't be found.
+  const row = origin?.closest<HTMLElement>(ROW) ?? origin;
+  return createFocusReturn(
+    weak(origin),
+    weak(row?.nextElementSibling),
+    weak(row?.previousElementSibling),
+    weak(row?.parentElement?.closest<HTMLElement>(LIST)),
+  );
+}
+
 /** Moves focus for one cause of closing; a key pressed outside or a route change leaves it alone. */
 export function moveFocus(focusReturn: FocusReturn, cause: CloseCause, target?: EventTarget | null): (() => void) | undefined {
   if (cause === "escape" || cause === "select") focusReturn.restore();
@@ -194,30 +213,127 @@ export function moveFocus(focusReturn: FocusReturn, cause: CloseCause, target?: 
   return undefined;
 }
 
+export interface OverlayWatch {
+  inside(target: EventTarget | null): boolean;
+  onOutside(cause: CloseCause, target: EventTarget | null): void;
+  onKeyDown?(event: KeyboardEvent): void;
+}
+
+interface OverlayEntry extends OverlayWatch {
+  active: boolean;
+}
+
+const overlays: OverlayEntry[] = [];
+
+const isNowhereTarget = (target: EventTarget | null) =>
+  target === document.body || target === document.documentElement || target === document;
+
+const trackImmediateStop = (event: Event, run: (isStopped: () => boolean) => void) => {
+  let stopped = false;
+  const orig = event.stopImmediatePropagation;
+  event.stopImmediatePropagation = function stopImmediatePropagationPatched() {
+    stopped = true;
+    orig.call(event);
+  };
+  try {
+    run(() => stopped);
+  } finally {
+    event.stopImmediatePropagation = orig;
+  }
+};
+
+const handleOverlayPointerDown = (event: Event) => {
+  const snapshot = [...overlays];
+  trackImmediateStop(event, (isStopped) => {
+    for (const entry of snapshot) {
+      if (isStopped()) break;
+      if (entry.active && !entry.inside(event.target)) {
+        entry.onOutside("outside", event.target);
+      }
+    }
+  });
+};
+
+const handleOverlayKeyDown = (event: KeyboardEvent) => {
+  const snapshot = [...overlays];
+  const nowhere = isNowhereTarget(event.target);
+  const wasInside = new Map<OverlayEntry, boolean>();
+  for (const entry of snapshot) {
+    if (entry.active) wasInside.set(entry, entry.inside(event.target));
+  }
+  const handled = new Set<OverlayEntry>();
+  let overlayPreventedDefault = false;
+
+  trackImmediateStop(event, (isStopped) => {
+    for (let i = snapshot.length - 1; i >= 0; i -= 1) {
+      if (isStopped()) return;
+      const entry = snapshot[i];
+      if (!entry?.active || !entry.onKeyDown) continue;
+      const prevDefault = event.defaultPrevented;
+      entry.onKeyDown(event);
+      if ((!prevDefault && event.defaultPrevented) || !entry.active) {
+        handled.add(entry);
+        if (!prevDefault && event.defaultPrevented) overlayPreventedDefault = true;
+      }
+    }
+    if (isStopped() || (nowhere && overlayPreventedDefault)) return;
+    for (const entry of snapshot) {
+      if (isStopped()) break;
+      if (!entry.active || handled.has(entry)) continue;
+      if (!wasInside.get(entry)) {
+        entry.onOutside("away", event.target);
+      }
+    }
+  });
+};
+
+const handleOverlayHashChange = () => {
+  const snapshot = [...overlays];
+  for (const entry of snapshot) {
+    if (entry.active) entry.onOutside("away", null);
+  }
+};
+
+const attachOverlayListeners = () => {
+  document.addEventListener("pointerdown", handleOverlayPointerDown, true);
+  document.addEventListener("keydown", handleOverlayKeyDown, true);
+  window.addEventListener("hashchange", handleOverlayHashChange);
+};
+
+const detachOverlayListeners = () => {
+  document.removeEventListener("pointerdown", handleOverlayPointerDown, true);
+  document.removeEventListener("keydown", handleOverlayKeyDown, true);
+  window.removeEventListener("hashchange", handleOverlayHashChange);
+};
+
+/**
+ * Registers an open overlay (menu or popover) on the shared capture-phase document/window listeners.
+ * At most one listener per event type is registered globally, and all are removed when the last
+ * overlay closes.
+ */
+// Known gap, accepted for now: a pointerdown inside the browser panel's webview or an iframe never
+// reaches the app, so an open menu stays open. The fix is a host-side signal that reports a webview
+// pointerdown as an outside click. Do not approximate it with a window blur: a focus() call from a
+// script inside the frame looks the same.
+export function watchOverlay(watch: OverlayWatch): () => void {
+  const entry: OverlayEntry = { ...watch, active: true };
+  overlays.push(entry);
+  if (overlays.length === 1) attachOverlayListeners();
+  return () => {
+    if (!entry.active) return;
+    entry.active = false;
+    const index = overlays.indexOf(entry);
+    if (index >= 0) overlays.splice(index, 1);
+    if (overlays.length === 0) detachOverlayListeners();
+  };
+}
+
 /**
  * Closes on a real user action outside: a pointer press or a key pressed with focus outside, and a
  * route change. A window blur and a programmatic focus change are not user actions and are not
  * heard. Listens in the capture phase so a handler that stops the event can't hide it. Returns the
  * cleanup.
  */
-// Known gap, accepted for now: a pointerdown inside the browser panel's webview or an iframe never
-// reaches the app, so an open menu stays open. The fix is a host-side signal that reports a webview
-// pointerdown as an outside click. Do not approximate it with a window blur: a focus() call from a
-// script inside the frame looks the same.
 export function watchOutside(inside: (target: EventTarget | null) => boolean, onOutside: (cause: CloseCause, target: EventTarget | null) => void) {
-  const pointer = (event: Event) => {
-    if (!inside(event.target)) onOutside("outside", event.target);
-  };
-  const key = (event: Event) => {
-    if (!inside(event.target)) onOutside("away", event.target);
-  };
-  const route = () => onOutside("away", null);
-  document.addEventListener("pointerdown", pointer, true);
-  document.addEventListener("keydown", key, true);
-  window.addEventListener("hashchange", route);
-  return () => {
-    document.removeEventListener("pointerdown", pointer, true);
-    document.removeEventListener("keydown", key, true);
-    window.removeEventListener("hashchange", route);
-  };
+  return watchOverlay({ inside, onOutside });
 }

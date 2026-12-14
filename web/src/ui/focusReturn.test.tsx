@@ -309,3 +309,108 @@ it("cancels submenu hoverTimer on pointer leave and renders shortcut hints as kb
   act(() => void vi.advanceTimersByTime(200));
   expect(screen.queryByRole("menu", { name: "Move to…" })).toBeNull();
 });
+
+it("shares a single global keydown, pointerdown, and hashchange listener across simultaneous overlays and removes them when all close", () => {
+  const addDoc = vi.spyOn(document, "addEventListener");
+  const removeDoc = vi.spyOn(document, "removeEventListener");
+  const addWin = vi.spyOn(window, "addEventListener");
+  const removeWin = vi.spyOn(window, "removeEventListener");
+
+  function MultiOverlay({ openA, openB, openMenu }: { openA: boolean; openB: boolean; openMenu: boolean }) {
+    const rootA = useRef<HTMLDivElement>(null);
+    const rootB = useRef<HTMLDivElement>(null);
+    usePopover({ kind: "fields", root: rootA, active: openA, onClose: () => undefined });
+    usePopover({ kind: "readonly", root: rootB, active: openB, onClose: () => undefined });
+    return (
+      <main>
+        {openA ? <div ref={rootA} role="dialog" aria-label="A"><button type="button">in A</button></div> : null}
+        {openB ? <div ref={rootB} role="dialog" aria-label="B"><button type="button">in B</button></div> : null}
+        {openMenu ? <Menu x={5} y={5} label="Actions" items={items} onClose={() => undefined} /> : null}
+      </main>
+    );
+  }
+
+  try {
+    const view = render(<MultiOverlay openA openB openMenu />);
+    const count = (spy: typeof addDoc, type: string, capture?: boolean) =>
+      spy.mock.calls.filter(([event, , opts]) => event === type && (capture === undefined || opts === capture)).length;
+
+    expect(count(addDoc, "keydown", true)).toBe(1);
+    expect(count(addDoc, "pointerdown", true)).toBe(1);
+    expect(count(addWin, "hashchange")).toBe(1);
+    expect(count(removeDoc, "keydown", true)).toBe(0);
+    expect(count(removeDoc, "pointerdown", true)).toBe(0);
+    expect(count(removeWin, "hashchange")).toBe(0);
+
+    // Closing two of three overlays keeps the shared listeners active.
+    view.rerender(<MultiOverlay openA openB={false} openMenu={false} />);
+    expect(count(removeDoc, "keydown", true)).toBe(0);
+    expect(count(removeDoc, "pointerdown", true)).toBe(0);
+    expect(count(removeWin, "hashchange")).toBe(0);
+
+    // Closing the last overlay removes all shared global listeners.
+    view.rerender(<MultiOverlay openA={false} openB={false} openMenu={false} />);
+    expect(count(removeDoc, "keydown", true)).toBe(1);
+    expect(count(removeDoc, "pointerdown", true)).toBe(1);
+    expect(count(removeWin, "hashchange")).toBe(1);
+    view.unmount();
+  } finally {
+    addDoc.mockRestore();
+    removeDoc.mockRestore();
+    addWin.mockRestore();
+    removeWin.mockRestore();
+  }
+});
+
+it("stores focusReturn targets in WeakRef and falls back cleanly when targets are collected", () => {
+  const OriginalWeakRef = globalThis.WeakRef;
+  const collected = new Set<WeakKey>();
+  const tracked: WeakKey[] = [];
+
+  class FakeWeakRef<T extends WeakKey> {
+    private readonly value: T;
+    constructor(value: T) {
+      this.value = value;
+      tracked.push(value);
+    }
+    deref(): T | undefined {
+      return collected.has(this.value) ? undefined : this.value;
+    }
+  }
+
+  globalThis.WeakRef = FakeWeakRef as unknown as WeakRefConstructor;
+  try {
+    render(
+      <main>
+        <ul>
+          <li tabIndex={0} aria-label="row a"><button type="button">a</button></li>
+          <li tabIndex={0} aria-label="row b"><button type="button">b</button></li>
+          <li tabIndex={0} aria-label="row c"><button type="button">c</button></li>
+        </ul>
+      </main>,
+    );
+    const buttonB = screen.getByRole("button", { name: "b" });
+    const rowA = screen.getByRole("listitem", { name: "row a" });
+    const rowC = screen.getByRole("listitem", { name: "row c" });
+    const list = document.querySelector("ul")!;
+    const main = document.querySelector("main")!;
+
+    const focusReturn = captureFocusReturn(buttonB);
+    expect(tracked).toEqual([buttonB, rowC, rowA, list]);
+
+    // When origin and neighbours are collected, restore falls back to the list.
+    collected.add(buttonB);
+    collected.add(rowC);
+    collected.add(rowA);
+    expect(focusReturn.toTrigger()).toBe(false);
+    focusReturn.restore();
+    expect(document.activeElement).toBe(list);
+
+    // When the list is also collected, restore falls back to main.
+    collected.add(list);
+    focusReturn.afterTrigger();
+    expect(document.activeElement).toBe(main);
+  } finally {
+    globalThis.WeakRef = OriginalWeakRef;
+  }
+});
