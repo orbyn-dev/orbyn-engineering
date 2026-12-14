@@ -390,7 +390,7 @@
     "web/src/features/crew/futures/Futures.test.tsx": 717,
     "web/src/features/crew/home/CrewHome.test.tsx": 1334,
     "web/src/features/crew/home/CrewProjectSetup.test.tsx": 627,
-    "web/src/features/crew/home/crewHome.css": 1392,
+    "web/src/features/crew/home/crewHome.css": 1375,
     "web/src/features/crew/home/crewProfileStore.test.ts": 1059,
     "web/src/features/crew/lessons/card.test.tsx": 766,
     "web/src/features/crew/settings/CrewSettingsPage.test.tsx": 758,

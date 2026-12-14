@@ -4,7 +4,8 @@ import { useModelStore } from "../../../product/state/modelStore";
 import { useUi } from "../../../product/state/ui";
 import { ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { Button } from "../../../ui/controls";
-import { BotFace, BotStatusPill, type BotState } from "../bot-faces";
+import { StatusPill, type StatusPillTone } from "../../../ui/native";
+import { BotFace, type BotState } from "../bot-faces";
 import { BOT_ROLE_LABELS, toCanonicalBotRole } from "./botRole";
 import type { NeedsState } from "../needsyou/useNeedsYou";
 import { TeamRequests, TeamResults, TeamWork } from "./TeamOverview";
@@ -62,6 +63,32 @@ function cardPresence(
     taskLine: role.responsibility,
     sessions: [],
   };
+}
+
+function botStatusTone(state: BotState, label: string, unavailable: boolean): StatusPillTone {
+  const lower = label.toLowerCase();
+  if (lower.includes("refresh")) return "working";
+  if (
+    unavailable ||
+    state === "failed" ||
+    lower.includes("fail") ||
+    lower.includes("error") ||
+    lower.includes("unavailable") ||
+    lower.includes("offline") ||
+    lower.includes("disconnect")
+  ) {
+    return "failed";
+  }
+  if (state === "waiting" || lower.includes("wait") || lower.includes("approval") || lower.includes("paused")) {
+    return "waiting";
+  }
+  if (state === "working" || state === "thinking" || state === "compacting" || lower.includes("running")) {
+    return "working";
+  }
+  if (lower.includes("done") || lower.includes("completed")) {
+    return "done";
+  }
+  return "idle";
 }
 
 export function CrewTeamTab({
@@ -124,45 +151,48 @@ export function CrewTeamTab({
                 aria-label={role.name}
                 data-presence={unavailable ? "unknown" : state}
               >
-                <div className="ch-bot-avatar">
-                  <BotStatusPill
-                    className="ch-bot-floating-pill"
-                    role={canonical}
-                    state={state}
+                <div className="ch-bot-head">
+                  <div className="ch-bot-identity">
+                    <BotFace
+                      role={canonical}
+                      state={state}
+                      size={28}
+                      reaction={team.reactions[canonical]}
+                      halo
+                      animated={animated && !unavailable}
+                      phaseSeed={role.id}
+                    />
+                    <div className="ch-bot-titles">
+                      <h3 className="ch-card-title">{role.name}</h3>
+                      <span className="ch-card-role">{BOT_ROLE_LABELS[role.role]}</span>
+                    </div>
+                  </div>
+                  <StatusPill
+                    tone={botStatusTone(state, label, Boolean(unavailable))}
                     label={label}
-                    animated={animated && !unavailable}
-                    phaseSeed={role.id}
-                  />
-                  <BotFace
-                    role={canonical}
-                    state={state}
-                    size={48}
-                    reaction={team.reactions[canonical]}
-                    halo
-                    animated={animated && !unavailable}
-                    phaseSeed={role.id}
                   />
                 </div>
-                <h3 className="ch-card-title">{role.name}</h3>
-                <p className="ch-card-task">{BOT_ROLE_LABELS[role.role]}</p>
-                {!unavailable ? <div className="ch-card-actions">
-                  <CrewTeamSessionPicker
-                    roleName={role.name}
-                    sessions={card.sessions}
-                    onOpenSession={(threadId) => onOpenSession(role, threadId)}
-                  />
-                </div> : null}
-                <details className="ch-role-details">
-                  <summary>Bot details</summary>
-                  <span className="ch-model-pill">
-                    <ProviderLogo provider={role.provider} size={14} decorative />
-                    <span className="ch-model-pill-text">
-                      {role.provider} · {formatCrewModelLabel(role.model, byEngine[toWireProvider(role.provider)]?.models)}
-                    </span>
+                <span className="ch-model-pill">
+                  <ProviderLogo provider={role.provider} size={14} decorative />
+                  <span className="ch-model-pill-text">
+                    {role.provider} · {formatCrewModelLabel(role.model, byEngine[toWireProvider(role.provider)]?.models)}
                   </span>
-                  <p className="ch-card-task">{team.connection ? role.responsibility : card.taskLine}</p>
-                  <Button tone="quiet" small onClick={() => onEditRole(projectId)}>Edit</Button>
-                </details>
+                </span>
+                <p className="ch-card-resp">
+                  {team.connection ? role.responsibility : card.taskLine}
+                </p>
+                <div className="ch-card-footer">
+                  <Button tone="secondary" small onClick={() => onEditRole(projectId)}>
+                    Edit
+                  </Button>
+                  {!unavailable ? (
+                    <CrewTeamSessionPicker
+                      roleName={role.name}
+                      sessions={card.sessions}
+                      onOpenSession={(threadId) => onOpenSession(role, threadId)}
+                    />
+                  ) : null}
+                </div>
               </article>
             );
           })}

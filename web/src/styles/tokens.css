@@ -230,6 +230,13 @@
   --sem-del: #c22020;
   --sem-del-bg: rgba(239, 68, 68, 0.09);
   --sem-del-bd: rgba(194, 32, 32, 0.24);
+
+  /* Native desktop primitives: popovers, sheets, and pane splitters. */
+  --surface-popover: rgba(255, 255, 255, 0.92);
+  --shadow-popover: 0 10px 28px rgba(0, 0, 0, 0.1), 0 1px 3px rgba(0, 0, 0, 0.06);
+  --shadow-sheet: 0 18px 44px rgba(0, 0, 0, 0.13), 0 2px 6px rgba(0, 0, 0, 0.06);
+  --splitter-active: var(--color-blue);
+  --splitter-active-bg: rgba(29, 78, 216, 0.12);
 }
 
 @media (max-width: 640px), (pointer: coarse) {
@@ -375,6 +382,12 @@
   --sem-del: #f05252;
   --sem-del-bg: rgba(239, 68, 68, 0.13);
   --sem-del-bd: rgba(240, 82, 82, 0.3);
+
+  --surface-popover: rgba(18, 18, 20, 0.92);
+  --shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --shadow-sheet: 0 22px 48px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.07);
+  --splitter-active: var(--color-blue);
+  --splitter-active-bg: rgba(96, 165, 250, 0.15);
 }
 
 /* Dim: a neutral dark preset, set by applyTheme on <html data-preset="dim">. It only
@@ -477,6 +490,12 @@
   --sem-del: hsl(4 82% 67%);
   --sem-del-bg: hsl(4 72% 54% / 15%);
   --sem-del-bd: hsl(4 82% 67% / 32%);
+
+  --surface-popover: rgba(26, 26, 28, 0.94);
+  --shadow-popover: 0 12px 30px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --shadow-sheet: 0 20px 44px rgba(0, 0, 0, 0.56), 0 0 0 1px rgba(255, 255, 255, 0.07);
+  --splitter-active: var(--color-blue);
+  --splitter-active-bg: rgba(147, 197, 253, 0.14);
 }
 
 /* Project palette: Tailwind 4.3.3, the frozen reference's dependency.
