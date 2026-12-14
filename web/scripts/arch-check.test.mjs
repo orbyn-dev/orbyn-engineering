@@ -141,4 +141,42 @@ describe("arch-check", () => {
     const grown = analyze(s.set("lib/long.ts", lines(650)));
     expect(compare(grown, found).fresh[0]).toContain("grew from 601 to 650");
   });
+
+  it("checks engine-host/src/ line counts, .mjs cycles, and clean imports without web layer rules", () => {
+    const clean = new Map([
+      ["engine-host/src/main.mjs", `import { run } from "./host.mjs";\nimport { a } from "./families/a.mjs";\nexport const m = [run, a];\n`],
+      ["engine-host/src/host.mjs", `import { f } from "./frame";\nexport const run = f;\n`],
+      ["engine-host/src/frame.mjs", `export const f = 1;\n`],
+      ["engine-host/src/families/a.mjs", `import { b } from "./sub";\nexport const a = b;\n`],
+      ["engine-host/src/families/sub/index.mjs", `export const b = 2;\n`],
+      ["engine-host/src/families/big.mjs", lines(601)],
+      ["engine-host/src/families/big.test.mjs", lines(900)],
+      // Path segments like ui/features/product inside engine-host/src must not trigger web rules.
+      ["engine-host/src/ui/x.mjs", `import { f } from "../features/a/deep.mjs";\nexport const x = f;\n`],
+      ["engine-host/src/features/a/deep.mjs", `export const f = 1;\n`],
+    ]);
+    const r = analyze(clean);
+    expect(r.direction).toEqual([]);
+    expect(r.tier).toEqual([]);
+    expect(r.deep).toEqual([]);
+    expect(r.featureCycle).toEqual([]);
+    expect(r.cycle).toEqual([]);
+    expect(r.unresolved).toEqual([]);
+    expect(r.lines).toEqual({ "engine-host/src/families/big.mjs": 601 });
+    expect(compare(r, empty).fresh).toEqual([
+      "lines: engine-host/src/families/big.mjs has 601 lines, over the 600 limit",
+    ]);
+    expect(compare(r, r).fresh).toEqual([]);
+
+    const grown = analyze(new Map(clean).set("engine-host/src/families/big.mjs", lines(620)));
+    expect(compare(grown, r).fresh[0]).toContain("grew from 601 to 620");
+
+    const cycled = new Map(clean)
+      .set("engine-host/src/p.mjs", `import "./q.mjs";\n`)
+      .set("engine-host/src/q.mjs", `import "./p.mjs";\n`);
+    expect(analyze(cycled).cycle).toEqual([
+      "engine-host/src/p.mjs -> engine-host/src/q.mjs",
+      "engine-host/src/q.mjs -> engine-host/src/p.mjs",
+    ]);
+  });
 });
