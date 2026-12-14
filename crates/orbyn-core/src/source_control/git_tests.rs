@@ -151,26 +151,22 @@ async fn cancelling_git_stops_its_helper_descendants() {
         )
         .await
     });
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        while !ready.exists() {
-            assert!(
-                !task.is_finished(),
-                "Git fixture exited before its handshake"
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        }
+    crate::testing::poll_until(std::time::Duration::from_secs(5), || {
+        assert!(
+            !task.is_finished(),
+            "Git fixture exited before its handshake"
+        );
+        ready.exists().then_some(())
     })
     .await
     .unwrap();
     task.abort();
     assert!(task.await.unwrap_err().is_cancelled());
-    let escaped = tokio::time::timeout(std::time::Duration::from_secs(2), async {
-        while !escaped.exists() {
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        }
+    let escaped = crate::testing::poll_until(std::time::Duration::from_secs(2), || {
+        escaped.exists().then_some(())
     })
     .await;
-    assert!(escaped.is_err(), "Git's descendant survived cancellation");
+    assert!(escaped.is_none(), "Git's descendant survived cancellation");
 }
 
 /// The name rule must never accept a name real Git refuses to create: a written

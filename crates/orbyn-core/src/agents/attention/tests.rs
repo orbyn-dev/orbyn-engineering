@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use orbyn_contracts::{
     AgUiEvent, PatternScope, ShellEvent, TerminalAttentionClearReason, TerminalAttentionEvent,
@@ -19,7 +19,7 @@ use crate::app::{Core, CoreConfig};
 use crate::host::terminal::{PtySpec, REPAINT_WINDOW, TerminalLabel};
 use crate::redaction::Custom;
 use crate::store::{NewProject, NewThread};
-use crate::testing::TempDir;
+use crate::testing::{TempDir, poll_until};
 
 const T0: i64 = 1_000_000;
 const SINCE: &str = "2026-01-01T00:00:00Z";
@@ -508,23 +508,22 @@ async fn a_quiet_console_with_a_question_appends_the_waiting_event() {
         .unwrap();
     let session = core.terminals.named(&thread_id, "engine-console").unwrap();
     let task = tokio::spawn(run(watch_for(&core, &thread_id, session, None)));
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let event = loop {
-        let events = core.store.events_after(&thread_id, 0, 20).unwrap();
-        if let Some(event) = events.into_iter().find(
-            |event| matches!(&event.event, AgUiEvent::Custom { name, .. } if name == EVENT_NAME),
-        ) {
-            break event;
-        }
-        assert!(
-            Instant::now() < deadline,
+    let event = poll_until(Duration::from_secs(10), || {
+        core.store
+            .events_after(&thread_id, 0, 20)
+            .unwrap()
+            .into_iter()
+            .find(|event| matches!(&event.event, AgUiEvent::Custom { name, .. } if name == EVENT_NAME))
+    })
+    .await
+    .unwrap_or_else(|| {
+        panic!(
             "the quiet question should become an event; scrollback: {:?}",
             core.terminals
                 .named(&thread_id, "engine-console")
                 .map(|session| String::from_utf8_lossy(&session.scrollback()).into_owned())
-        );
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    };
+        )
+    });
     let AgUiEvent::Custom { name, value } = &event.event else {
         panic!("expected a CUSTOM event")
     };
@@ -582,19 +581,12 @@ fn attention_values(core: &Core, thread_id: &str) -> Vec<Value> {
 /// Waits for one attention value whose `op` is `want`.
 #[cfg(windows)]
 async fn wait_for_op(core: &Core, thread_id: &str, want: &str, timeout: Duration) -> Option<Value> {
-    let deadline = Instant::now() + timeout;
-    loop {
-        if let Some(value) = attention_values(core, thread_id)
+    poll_until(timeout, || {
+        attention_values(core, thread_id)
             .into_iter()
             .find(|value| value["op"] == want)
-        {
-            return Some(value);
-        }
-        if Instant::now() >= deadline {
-            return None;
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
+    })
+    .await
 }
 
 /// #2040: a pty redraws the screen it already showed when its pane is resized (ConPTY
@@ -799,14 +791,11 @@ async fn a_conpty_repaint_after_a_resize_leaves_the_item_open() {
     let before = session.scrollback().len();
     let seen_before = *output_rx.borrow_and_update();
     session.resize(80, 6).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while session.scrollback().len() == before {
-        assert!(
-            Instant::now() < deadline,
-            "this host's ConPTY should repaint after a resize; if it no longer does, the case has nothing to pin"
-        );
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    poll_until(Duration::from_secs(5), || {
+        (session.scrollback().len() != before).then_some(())
+    })
+    .await
+    .expect("this host's ConPTY should repaint after a resize; if it no longer does, the case has nothing to pin");
 
     // Nothing was typed and the program printed nothing: the repaint leaves the item alone.
     tokio::time::timeout(
@@ -997,35 +986,37 @@ async fn turning_the_setting_off_stops_new_detection_on_an_open_console() {
         )
         .unwrap();
     let session = core.terminals.named(&thread_id, "engine-console").unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !String::from_utf8_lossy(&session.scrollback()).contains("(y/N)") {
-        assert!(
-            Instant::now() < deadline,
-            "the fake console should print its question"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    poll_until(Duration::from_secs(10), || {
+        String::from_utf8_lossy(&session.scrollback())
+            .contains("(y/N)")
+            .then_some(())
+    })
+    .await
+    .expect("the fake console should print its question");
     // Off before the watcher's first tick could report the question.
     set_enabled(&core, false);
-    let task = tokio::spawn(run(watch_for(&core, &thread_id, session, None)));
-    let off = Instant::now() + Duration::from_secs(3);
-    while Instant::now() < off {
+    tokio::time::pause();
+    let task = tokio::spawn(run(Watch {
+        quiet: Duration::ZERO,
+        ..watch_for(&core, &thread_id, session, None)
+    }));
+    tokio::task::yield_now().await;
+    for _ in 0..3 {
+        tokio::time::advance(TICK).await;
         assert_eq!(
             attention_events(&core, &thread_id),
             0,
             "the setting is off, so no item is reported"
         );
-        tokio::time::sleep(Duration::from_millis(50)).await;
     }
     set_enabled(&core, true);
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while attention_events(&core, &thread_id) == 0 {
-        assert!(
-            Instant::now() < deadline,
-            "with the setting back on the question becomes an item"
-        );
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    tokio::time::advance(TICK + Duration::from_millis(10)).await;
+    tokio::time::resume();
+    poll_until(Duration::from_secs(10), || {
+        (attention_events(&core, &thread_id) > 0).then_some(())
+    })
+    .await
+    .expect("with the setting back on the question becomes an item");
     let _ = core.terminals.close_one(&thread_id, "engine-console");
     task.abort();
     let _ = task.await;

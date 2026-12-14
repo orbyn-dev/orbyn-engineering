@@ -449,6 +449,63 @@ pub async fn assert_process_reaped(pid: u32, how: &str) {
     panic!("a descendant survived {how}");
 }
 
+/// Polls `check` immediately and then with exponential backoff (`1ms -> 2ms -> 4ms -> 8ms -> 15ms` cap)
+/// until it returns `Some` or `timeout` elapses.
+pub async fn poll_until<T, F>(timeout: std::time::Duration, mut check: F) -> Option<T>
+where
+    F: FnMut() -> Option<T>,
+{
+    poll_until_async(timeout, || std::future::ready(check())).await
+}
+
+/// Polls an async `check` immediately and then with exponential backoff (`1ms -> 2ms -> 4ms -> 8ms -> 15ms` cap)
+/// until it returns `Some` or `timeout` elapses.
+pub async fn poll_until_async<T, F, Fut>(timeout: std::time::Duration, mut check: F) -> Option<T>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Option<T>>,
+{
+    let deadline = tokio::time::Instant::now() + timeout;
+    let mut delay = std::time::Duration::from_millis(1);
+    let max_delay = std::time::Duration::from_millis(15);
+    loop {
+        if let Some(value) = check().await {
+            return Some(value);
+        }
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return None;
+        }
+        tokio::time::sleep(delay.min(remaining)).await;
+        delay = (delay * 2).min(max_delay);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn poll_until_checks_immediately_and_respects_timeout() {
+    let start = tokio::time::Instant::now();
+    assert_eq!(
+        poll_until(std::time::Duration::from_millis(100), || Some(42)).await,
+        Some(42)
+    );
+    assert_eq!(start.elapsed(), std::time::Duration::ZERO);
+
+    let mut attempts = 0;
+    let found = poll_until_async(std::time::Duration::from_millis(50), || {
+        attempts += 1;
+        std::future::ready((attempts == 4).then_some("ok"))
+    })
+    .await;
+    assert_eq!(found, Some("ok"));
+    assert_eq!(attempts, 4);
+    assert_eq!(start.elapsed(), std::time::Duration::from_millis(7));
+
+    let before_miss = tokio::time::Instant::now();
+    let missed: Option<()> = poll_until(std::time::Duration::from_millis(20), || None).await;
+    assert_eq!(missed, None);
+    assert_eq!(before_miss.elapsed(), std::time::Duration::from_millis(20));
+}
+
 /// A child that never returns is killed at the deadline and the failure names it, so a wedged git
 /// call fails its test instead of stopping the suite. The child is the platform's own sleeper:
 /// what is under test is the deadline, not git.

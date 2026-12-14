@@ -1045,14 +1045,9 @@ impl World {
     /// shared with other builds can be tens of times slower than an idle one, and a start that takes 20 seconds there is
     /// not a bug in the test. The panic says how long it waited, so a real hang still fails by name.
     pub async fn until(&self, what: &str, mut done: impl FnMut(&World) -> bool) {
-        let give_up = std::time::Instant::now() + WAIT_LIMIT;
-        while !done(self) {
-            assert!(
-                std::time::Instant::now() < give_up,
-                "never happened in {WAIT_LIMIT:?}: {what}"
-            );
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        crate::testing::poll_until(WAIT_LIMIT, || done(self).then_some(()))
+            .await
+            .unwrap_or_else(|| panic!("never happened in {WAIT_LIMIT:?}: {what}"));
     }
 
     pub async fn until_state(&self, id: &str, state: &str) {
@@ -1123,10 +1118,10 @@ impl World {
         // An aborted script drops its hold on the core when the runtime next polls it. That is a
         // scheduling moment, not a product budget: wait on the harness clock, so a loaded runtime
         // polling a moment later cannot fail the restart (#1063, tdd 3.7).
-        let until = std::time::Instant::now() + WAIT_LIMIT;
-        while Arc::strong_count(&core) > 1 && std::time::Instant::now() < until {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        let _ = crate::testing::poll_until(WAIT_LIMIT, || {
+            (Arc::strong_count(&core) <= 1).then_some(())
+        })
+        .await;
         let old = Arc::downgrade(&core);
         drop(core);
         assert!(old.upgrade().is_none(), "the old core is gone");

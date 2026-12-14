@@ -23,13 +23,13 @@ fn pid_env(dir: &TempDir) -> (std::path::PathBuf, Options) {
 /// A freshly built binary can take a moment to exec, so wait for the engine
 /// itself rather than for a fixed delay.
 async fn engine_started(pid_file: &std::path::Path) {
-    for _ in 0..1000 {
-        if std::fs::read_to_string(pid_file).is_ok_and(|text| !text.is_empty()) {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-    panic!("the engine never started");
+    support::poll_until(Duration::from_secs(5), || async {
+        std::fs::read_to_string(pid_file)
+            .is_ok_and(|text| !text.is_empty())
+            .then_some(())
+    })
+    .await
+    .expect("the engine never started");
 }
 
 #[cfg(unix)]
@@ -46,13 +46,19 @@ fn alive(pid: i32) -> bool {
 async fn assert_all_dead(pid_file: &std::path::Path) {
     let text = std::fs::read_to_string(pid_file).unwrap_or_default();
     let pids: Vec<i32> = text.lines().filter_map(|line| line.parse().ok()).collect();
-    for _ in 0..300 {
-        if pids.iter().all(|pid| !alive(*pid)) {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    panic!("engine processes survived: {pids:?}");
+    support::poll_until(Duration::from_secs(3), || async {
+        pids.iter().all(|pid| !alive(*pid)).then_some(())
+    })
+    .await
+    .unwrap_or_else(|| panic!("engine processes survived: {pids:?}"));
+}
+
+async fn wait_running(service: &Service, thread: &str) {
+    support::poll_until(Duration::from_secs(10), || async {
+        (service.run_state(thread).await == "running").then_some(())
+    })
+    .await
+    .expect("the run never reached running");
 }
 
 #[tokio::test]
@@ -275,7 +281,7 @@ async fn codex_cancel_interrupts_and_cleans_up() {
     let (service, thread) = setup(&dir, options, "codex").await;
     let run = service.admit(&thread, "[hang]").await;
     engine_started(&pids).await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    wait_running(&service, &thread).await;
     let (status, _) = service
         .send(&format!("/api/runs/{run}/cancel"), json!({}))
         .await;
@@ -567,15 +573,13 @@ async fn a_message_sent_during_a_codex_hold_ends_it_and_runs_as_the_next_turn() 
         .await;
     assert_eq!(code, 202, "{body}");
     // The held turn ended with its agent stopped, and the message became a run.
-    for _ in 0..2000 {
+    support::poll_until(Duration::from_secs(10), || async {
         let audit = service.audit(&thread).await;
         let admitted = audit.iter().filter(|row| row["action"] == "run.admit");
         let thread_body = service.json(&format!("/api/threads/{thread}")).await;
-        if admitted.count() >= 2 && thread_body["active_run"].is_null() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+        (admitted.count() >= 2 && thread_body["active_run"].is_null()).then_some(())
+    })
+    .await;
     let audit = service.audit(&thread).await;
     assert!(
         audit
@@ -871,7 +875,7 @@ async fn acp_cancel_reaches_the_agent() {
         .thread(projects[0]["id"].as_str().unwrap(), "custom")
         .await;
     let run = service.admit(&thread, "[hang]").await;
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    wait_running(&service, &thread).await;
     service
         .send(&format!("/api/runs/{run}/cancel"), json!({}))
         .await;
@@ -1032,7 +1036,7 @@ async fn an_acp_version_two_cancel_ends_with_the_cancelled_idle_state() {
     let dir = TempDir::new();
     let (service, thread) = acp_v2_async_thread(&dir).await;
     let run = service.admit(&thread, "[hang]").await;
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    wait_running(&service, &thread).await;
     service
         .send(&format!("/api/runs/{run}/cancel"), json!({}))
         .await;
@@ -1184,7 +1188,7 @@ impl Drop for Agent {
     }
 }
 
-fn spawn_agui(dir: &TempDir) -> (Agent, String) {
+async fn agui_thread(dir: &TempDir) -> (Agent, Service, String) {
     let port_file = dir.path().join("agui-port");
     let agent = Agent(
         std::process::Command::new(FAKE)
@@ -1192,27 +1196,27 @@ fn spawn_agui(dir: &TempDir) -> (Agent, String) {
             .spawn()
             .unwrap(),
     );
-    for _ in 0..500 {
-        if let Ok(port) = std::fs::read_to_string(&port_file)
-            && !port.is_empty()
-        {
-            return (agent, format!("http://127.0.0.1:{port}/"));
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    panic!("agui fake did not start");
-}
-
-#[tokio::test]
-async fn agui_agent_streams_and_keeps_unknown_events_visible() {
-    let dir = TempDir::new();
-    let (_agent, url) = spawn_agui(&dir);
-    let (service, _) = setup(&dir, Options::default(), "codex").await;
+    let port = support::poll_until(Duration::from_secs(5), || async {
+        std::fs::read_to_string(&port_file)
+            .ok()
+            .filter(|port| !port.is_empty())
+    })
+    .await
+    .expect("agui fake did not start");
+    let url = format!("http://127.0.0.1:{port}/");
+    let (service, _) = setup(dir, Options::default(), "codex").await;
     custom_engine(&service, "agui", &url, json!([])).await;
     let projects = service.json("/api/projects").await;
     let thread = service
         .thread(projects[0]["id"].as_str().unwrap(), "custom")
         .await;
+    (agent, service, thread)
+}
+
+#[tokio::test]
+async fn agui_agent_streams_and_keeps_unknown_events_visible() {
+    let dir = TempDir::new();
+    let (_agent, service, thread) = agui_thread(&dir).await;
     service.admit(&thread, "say hi").await;
     assert_eq!(service.finished(&thread).await, "completed");
     let events = service.all_events(&thread).await;
@@ -1223,13 +1227,7 @@ async fn agui_agent_streams_and_keeps_unknown_events_visible() {
 #[tokio::test]
 async fn agui_interrupt_becomes_an_approval_and_resumes() {
     let dir = TempDir::new();
-    let (_agent, url) = spawn_agui(&dir);
-    let (service, _) = setup(&dir, Options::default(), "codex").await;
-    custom_engine(&service, "agui", &url, json!([])).await;
-    let projects = service.json("/api/projects").await;
-    let thread = service
-        .thread(projects[0]["id"].as_str().unwrap(), "custom")
-        .await;
+    let (_agent, service, thread) = agui_thread(&dir).await;
     service
         .patch(&thread, json!({ "permission_mode": "supervised" }))
         .await;
@@ -1247,13 +1245,7 @@ async fn agui_interrupt_becomes_an_approval_and_resumes() {
 #[tokio::test]
 async fn an_agui_run_ignores_another_runs_end_frames() {
     let dir = TempDir::new();
-    let (_agent, url) = spawn_agui(&dir);
-    let (service, _) = setup(&dir, Options::default(), "codex").await;
-    custom_engine(&service, "agui", &url, json!([])).await;
-    let projects = service.json("/api/projects").await;
-    let thread = service
-        .thread(projects[0]["id"].as_str().unwrap(), "custom")
-        .await;
+    let (_agent, service, thread) = agui_thread(&dir).await;
     service.admit(&thread, "[stray]").await;
     assert_eq!(service.finished(&thread).await, "completed");
     let events = service.all_events(&thread).await;
@@ -1263,13 +1255,7 @@ async fn an_agui_run_ignores_another_runs_end_frames() {
 #[tokio::test]
 async fn agui_run_error_fails_the_run() {
     let dir = TempDir::new();
-    let (_agent, url) = spawn_agui(&dir);
-    let (service, _) = setup(&dir, Options::default(), "codex").await;
-    custom_engine(&service, "agui", &url, json!([])).await;
-    let projects = service.json("/api/projects").await;
-    let thread = service
-        .thread(projects[0]["id"].as_str().unwrap(), "custom")
-        .await;
+    let (_agent, service, thread) = agui_thread(&dir).await;
     service.admit(&thread, "[fail]").await;
     assert_eq!(service.finished(&thread).await, "failed");
 }
@@ -1336,13 +1322,11 @@ fn claude_run_launches(file: &std::path::Path) -> usize {
 }
 
 async fn claude_launches_reach(file: &std::path::Path, wanted: usize) {
-    for _ in 0..2000 {
-        if claude_run_launches(file) >= wanted {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-    panic!("{} launches, wanted {wanted}", claude_run_launches(file));
+    support::poll_until(Duration::from_secs(10), || async {
+        (claude_run_launches(file) >= wanted).then_some(())
+    })
+    .await
+    .unwrap_or_else(|| panic!("{} launches, wanted {wanted}", claude_run_launches(file)));
 }
 
 /// What the run's own child saw as `CLAUDE_CODE_ENABLE_TODO_TOOLS`, for a service started

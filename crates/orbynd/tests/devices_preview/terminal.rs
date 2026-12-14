@@ -187,18 +187,18 @@ async fn scripts_come_from_the_project_file_and_need_trust() {
     assert_eq!(code, 201, "{info}");
     assert_eq!(info["script"], "Say hi");
     let id = info["id"].as_str().unwrap();
-    let mut found = false;
-    for _ in 0..1600 {
+    support::poll_until(Duration::from_secs(40), || async {
         let back = service
             .json(&format!("/api/threads/{thread}/terminals/{id}/scrollback"))
             .await;
-        if back["text"].as_str().unwrap().contains("script-11") {
-            found = true;
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
-    assert!(found, "the script's output stays readable");
+        back["text"]
+            .as_str()
+            .unwrap()
+            .contains("script-11")
+            .then_some(())
+    })
+    .await
+    .expect("the script's output stays readable");
     let (code, _) = service
         .send(
             &format!("/api/threads/{thread}/scripts"),
@@ -276,12 +276,10 @@ async fn a_settle_script_runs_in_the_threads_own_worktree() {
     let (code, body) = service.patch(id, json!({ "settled": true })).await;
     assert_eq!(code, 200, "{body}");
     let marker = worktree.join("settled-here");
-    for _ in 0..500 {
-        if marker.exists() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    support::poll_until(Duration::from_secs(5), || {
+        std::future::ready(marker.exists().then_some(()))
+    })
+    .await;
     assert!(marker.exists(), "the script ran in the worktree");
     assert!(
         !repo.join("settled-here").exists(),

@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
@@ -74,7 +74,11 @@ describe("the thread header menu", () => {
 
   it("does not read server settings while the menu stays closed", async () => {
     render(<ThreadHeaderMenu thread={base} />);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     expect(api.settings).not.toHaveBeenCalled();
 
     const user = userEvent.setup();

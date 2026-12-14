@@ -1,16 +1,38 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import { useConnection } from "../../../product/state/connection";
 import { installMockFetch } from "../../../test-support";
 import { SidebarNav } from "./SidebarChrome";
 
 let mock: MockApi;
+let pendingFetches = 0;
+let fetchCount = 0;
 beforeEach(() => {
   mock = installMockFetch();
+  pendingFetches = 0;
+  fetchCount = 0;
+  const inner = globalThis.fetch;
+  vi.stubGlobal("fetch", (...args: Parameters<typeof fetch>) => {
+    fetchCount += 1;
+    pendingFetches += 1;
+    return inner(...args).finally(() => {
+      pendingFetches -= 1;
+    });
+  });
   useConnection.setState({ remote: false, crewPreview: false });
   window.location.hash = "";
 });
+
+const waitSettled = async () => {
+  await waitFor(() => expect(fetchCount).toBeGreaterThanOrEqual(2));
+  await waitFor(() => expect(pendingFetches).toBe(0));
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+};
 
 const row = () => screen.getByRole("link", { name: /^Pull requests/ });
 
@@ -32,7 +54,7 @@ describe("the Pull requests row of the left bar", () => {
     mock.reset("pulls-none");
     render(<SidebarNav route={{ name: "home" }} ledger={false} />);
     await screen.findByRole("link", { name: "Pull requests" });
-    await new Promise((done) => setTimeout(done, 100));
+    await waitSettled();
     expect(row().querySelector(".nav-count")).toBeNull();
     expect(row()).toHaveAccessibleName("Pull requests");
   });
@@ -41,7 +63,7 @@ describe("the Pull requests row of the left bar", () => {
     mock.reset("pulls-details-failed");
     render(<SidebarNav route={{ name: "home" }} ledger={false} />);
     await screen.findByRole("link", { name: "Pull requests" });
-    await new Promise((done) => setTimeout(done, 100));
+    await waitSettled();
     expect(row().querySelector(".nav-count")).toBeNull();
   });
 
@@ -49,7 +71,7 @@ describe("the Pull requests row of the left bar", () => {
     mock.reset("pulls-signed-out");
     render(<SidebarNav route={{ name: "home" }} ledger={false} />);
     await screen.findByRole("link", { name: "Pull requests" });
-    await new Promise((done) => setTimeout(done, 100));
+    await waitSettled();
     expect(row().querySelector(".nav-count")).toBeNull();
   });
 });

@@ -35,7 +35,12 @@ const signedIn = { id: "github", name: "GitHub", program: "gh", installed: true,
 
 const toasts = () => useUi.getState().toasts.map((toast) => toast.text);
 
-const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+const settle = () =>
+  act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
 
 beforeEach(() => {
   forgetKept();

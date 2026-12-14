@@ -693,15 +693,13 @@ fn a_failed_lesson_counter_never_refuses_the_task() {
 #[test]
 fn the_brief_read_holds_only_active_visible_lessons_newest_first() {
     let (_dir, store) = open();
-    let a = store
-        .write_crew_lesson(lesson("repo", Some("p1"), "person", "First.", None))
-        .unwrap()
-        .unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(5));
-    let b = store
-        .write_crew_lesson(lesson("repo", Some("p1"), "person", "Second.", None))
-        .unwrap()
-        .unwrap();
+    let write = |text: &str| {
+        store
+            .write_crew_lesson(lesson("repo", Some("p1"), "person", text, None))
+            .unwrap()
+            .unwrap()
+    };
+    let (a, b) = (write("First."), write("Second."));
     store
         .writer()
         .execute(
@@ -709,11 +707,7 @@ fn the_brief_read_holds_only_active_visible_lessons_newest_first() {
             [&a.id],
         )
         .unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(5));
-    let c = store
-        .write_crew_lesson(lesson("repo", Some("p1"), "person", "Third.", None))
-        .unwrap()
-        .unwrap();
+    let c = write("Third.");
     store
         .writer()
         .execute(
@@ -721,10 +715,13 @@ fn the_brief_read_holds_only_active_visible_lessons_newest_first() {
             [&c.id],
         )
         .unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(5));
-    let d = store
-        .write_crew_lesson(lesson("repo", Some("p1"), "person", "Fourth.", None))
-        .unwrap()
+    let d = write("Fourth.");
+    store
+        .writer()
+        .execute(
+            "UPDATE crew_lessons SET created_at = CASE id WHEN ?1 THEN '2026-01-01T00:00:01Z' ELSE '2026-01-01T00:00:02Z' END WHERE id IN (?1, ?2)",
+            [&b.id, &d.id],
+        )
         .unwrap();
     let ids: Vec<String> = store
         .crew_lessons_for_brief("repo", Some("p1"))

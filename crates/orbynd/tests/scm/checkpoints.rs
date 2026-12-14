@@ -6,17 +6,16 @@ use serde_json::{Value, json};
 use support::{Options, Service, TempDir, run_git, setup, text_of};
 
 fn options(dir: &TempDir, launches: bool) -> Options {
-    let mut env = vec![(
-        "ORBYN_FAKE_CHECKOUT".to_owned(),
-        dir.path()
-            .join("library/repo/project")
-            .to_string_lossy()
-            .into_owned(),
-    )];
+    let checkout = dir
+        .path()
+        .join("library/repo/project")
+        .to_string_lossy()
+        .into();
+    let mut env = vec![("ORBYN_FAKE_CHECKOUT".into(), checkout)];
     if launches {
         env.push((
-            "ORBYN_FAKE_LAUNCH_FILE".to_owned(),
-            dir.path().join("launches").to_string_lossy().into_owned(),
+            "ORBYN_FAKE_LAUNCH_FILE".into(),
+            dir.path().join("launches").to_string_lossy().into(),
         ));
     }
     Options {
@@ -31,24 +30,31 @@ async fn run(service: &Service, thread: &str, prompt: &str) -> String {
     id
 }
 
+async fn wait_running(service: &Service, thread: &str) {
+    let path = format!("/api/threads/{thread}");
+    let f =
+        || async { (service.json(&path).await["active_run"]["state"] == "running").then_some(()) };
+    support::poll_until(std::time::Duration::from_secs(5), f).await;
+}
+
 /// A project with one commit, so HEAD exists.
 fn seed(dir: &TempDir) {
     let checkout = dir.path().join("library/repo/project");
-    run_git(&checkout, &["config", "user.email", "t@example.com"]);
-    run_git(&checkout, &["config", "user.name", "T"]);
-    // Bytes are compared below; Git on Windows may convert line endings by default.
-    run_git(&checkout, &["config", "core.autocrlf", "false"]);
+    for args in [
+        &["config", "user.email", "t@example.com"][..],
+        &["config", "user.name", "T"],
+        &["config", "core.autocrlf", "false"],
+    ] {
+        run_git(&checkout, args);
+    }
     std::fs::write(checkout.join("base.txt"), "base\n").unwrap();
     run_git(&checkout, &["add", "."]);
     run_git(&checkout, &["commit", "-q", "-m", "first"]);
 }
 
 fn paths(diff: &Value) -> Vec<String> {
-    diff.as_array()
-        .unwrap()
-        .iter()
-        .map(|file| file["path"].as_str().unwrap().to_owned())
-        .collect()
+    let f = |file: &Value| file["path"].as_str().unwrap().to_owned();
+    diff.as_array().unwrap().iter().map(f).collect()
 }
 
 #[tokio::test]
@@ -111,19 +117,11 @@ async fn branch_comparison_covers_everything_since_the_base() {
     run_git(&checkout, &["add", "."]);
     run_git(&checkout, &["commit", "-q", "-m", "work"]);
     std::fs::write(checkout.join("untracked.txt"), "y").unwrap();
-    let diff = service
-        .json(&format!(
-            "/api/threads/{thread}/diff?scope=branch&base=main"
-        ))
-        .await;
+    let diff_url = format!("/api/threads/{thread}/diff?scope=branch&base=main");
+    let diff = service.json(&diff_url).await;
     assert_eq!(paths(&diff), ["committed.txt", "untracked.txt"]);
-    let bad = service
-        .get(&format!(
-            "/api/threads/{thread}/diff?scope=branch&base=--output=/tmp/x"
-        ))
-        .send()
-        .await
-        .unwrap();
+    let bad_url = format!("/api/threads/{thread}/diff?scope=branch&base=--output=/tmp/x");
+    let bad = service.get(&bad_url).send().await.unwrap();
     assert_eq!(bad.status(), 400);
 }
 
@@ -274,7 +272,7 @@ async fn restore_refuses_a_shared_folder_and_a_busy_thread() {
     let (code, refused) = service.send(&path, body.clone()).await;
     assert_eq!(code, 409);
     assert_eq!(refused["code"], "thread_busy");
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    wait_running(&service, &thread).await;
     service
         .send(&format!("/api/runs/{hanging}/cancel"), json!({}))
         .await;
@@ -592,7 +590,7 @@ async fn switching_engines_hands_off_within_budget_and_refuses_when_busy() {
         .send(&path, json!({ "engine": "codex", "model": null }))
         .await;
     assert_eq!(code, 409);
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    wait_running(&service, &thread).await;
     service
         .send(&format!("/api/runs/{hanging}/cancel"), json!({}))
         .await;

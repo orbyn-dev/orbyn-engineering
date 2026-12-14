@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../mock/api";
 import { ApiFailure, api } from "../api/client";
 import { useWorkspace } from "../product/state/workspace";
@@ -17,6 +17,7 @@ beforeEach(() => {
   useUi.setState({ projectFolders: true });
   useUi.getState().setPrefs({ welcomeDone: true });
 });
+afterEach(() => vi.useRealTimers());
 
 const go = (hash: string) => {
   window.location.hash = hash;
@@ -183,8 +184,8 @@ describe("App against the mock API", () => {
       });
       render(<App />);
       await screen.findByRole("navigation", { name: "Workspace" });
-      // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url) === "/api/updates")).toBe(true));
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
       expect(screen.queryByRole("button", { name: /updates? available/ })).toBeNull();
     });
 
@@ -899,18 +900,17 @@ describe("App against the mock API", () => {
     const row = (await within(nav).findByText("Explain how the event log resumes")).closest("a") as HTMLElement;
     const touch = (type: string, over: Record<string, number> = {}) =>
       fireEvent(row, Object.assign(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 40, clientY: 60, ...over }), { pointerType: "touch" }));
+    vi.useFakeTimers();
     // A short tap opens nothing.
     touch("pointerdown");
     touch("pointerup");
-    // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
-    await new Promise((resolve) => setTimeout(resolve, 650));
+    await act(async () => { await vi.advanceTimersByTimeAsync(650); });
     expect(screen.queryByRole("menu")).toBeNull();
     // (A press that moves is covered by longPress.test.ts, with fake timers.)
     // A long press holds still and opens the menu with the same actions as the strip.
     touch("pointerdown");
-    // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
-    await new Promise((resolve) => setTimeout(resolve, 650));
-    expect(await screen.findByRole("menu")).toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(650); });
+    expect(screen.getByRole("menu")).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: "Settle thread" })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: "Snooze" })).toBeInTheDocument();
     touch("pointerup");
@@ -938,9 +938,9 @@ describe("App against the mock API", () => {
     expect(screen.queryByRole("tooltip")).toBeNull();
     expect(await screen.findByRole("menu")).toBeInTheDocument();
     // The right-click focuses the row afterwards; that must not start the card again.
+    vi.useFakeTimers();
     row.focus();
-    // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
-    await new Promise((resolve) => setTimeout(resolve, 700));
+    await act(async () => { await vi.advanceTimersByTimeAsync(700); });
     expect(screen.queryByRole("tooltip")).toBeNull();
   });
 

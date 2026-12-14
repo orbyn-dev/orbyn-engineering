@@ -5,7 +5,7 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use orbyn_contracts::{
     TerminalAnswerYesNo, TerminalAttentionAnswer, TerminalAttentionEvent, TerminalAttentionKind,
@@ -53,24 +53,24 @@ async fn waiting(
         on_output: None,
     };
     tokio::spawn(run(watch));
-    let deadline = Instant::now() + Duration::from_secs(15);
-    loop {
-        if let Some(TerminalAttentionEvent::Waiting { id, kind, .. }) =
-            core.terminal_attention(thread).unwrap().into_iter().next()
-        {
-            return (id, kind);
-        }
-        assert!(Instant::now() < deadline, "no item appeared");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    crate::testing::poll_until(Duration::from_secs(15), || {
+        core.terminal_attention(thread)
+            .unwrap()
+            .into_iter()
+            .next()
+            .and_then(|event| match event {
+                TerminalAttentionEvent::Waiting { id, kind, .. } => Some((id, kind)),
+                _ => None,
+            })
+    })
+    .await
+    .expect("no item appeared")
 }
 
 async fn until(what: &str, mut done: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(15);
-    while !done() {
-        assert!(Instant::now() < deadline, "{what}");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    crate::testing::poll_until(Duration::from_secs(15), || done().then_some(()))
+        .await
+        .unwrap_or_else(|| panic!("{what}"));
 }
 
 fn text(item: &str, text: &str) -> TerminalAttentionAnswer {

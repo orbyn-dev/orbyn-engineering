@@ -46,7 +46,11 @@ describe("command blocks in the drawer", () => {
 
     await user.click(await screen.findByRole("tab", { name: /npm test/ }));
     await waitFor(() => expect(blockReads()).not.toHaveLength(0));
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
 
     expect(blockReads()[0]?.path).toBe("/api/threads/th/terminals/t2/blocks");
     expect(screen.getByText("Output of t2")).toBeInTheDocument();
@@ -147,7 +151,9 @@ describe("command blocks in the drawer", () => {
     unmount();
     await act(async () => {
       slow.release();
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
     });
     // A wait left by the tab that opened after the drawer went would type as soon as its controls register.
     const stop = registerTerminal(terminalKey("th", "t-new1"), made);

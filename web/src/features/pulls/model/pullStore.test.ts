@@ -17,8 +17,10 @@ afterEach(() => {
   useThreadPulls.setState({ byThread: {} });
 });
 
-// Real wait: one macrotask turn lets already-resolved promises settle; no clock is involved.
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+// Flush pending microtasks without waiting on a real timer.
+const settle = async () => {
+  for (let i = 0; i < 6; i += 1) await Promise.resolve();
+};
 
 describe("pull requests linked to a thread", () => {
   it("reads once per thread for a burst of topics, and reads mergeable states again", async () => {

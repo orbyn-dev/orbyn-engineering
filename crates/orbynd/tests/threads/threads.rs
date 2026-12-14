@@ -12,15 +12,15 @@ use support::{Options, Service, TempDir, setup};
 const LATER: &str = "2999-01-01T00:00:00Z";
 
 async fn list(service: &Service, project: &str, archived: bool) -> Vec<String> {
+    let url = format!("/api/threads?project_id={project}&archived={archived}");
+    let id = |t: &Value| t["id"].as_str().unwrap().to_owned();
     service
-        .json(&format!(
-            "/api/threads?project_id={project}&archived={archived}"
-        ))
+        .json(&url)
         .await
         .as_array()
         .unwrap()
         .iter()
-        .map(|thread| thread["id"].as_str().unwrap().to_owned())
+        .map(id)
         .collect()
 }
 
@@ -98,12 +98,8 @@ async fn archive_hides_blocks_runs_and_restores() {
     );
     assert!(list(&service, &project, false).await.is_empty());
     assert_eq!(listed(&service, &project, true).await, [thread.as_str()]);
-    let (status, body) = service
-        .send(
-            &format!("/api/threads/{thread}/runs"),
-            json!({ "prompt": "x" }),
-        )
-        .await;
+    let run_path = format!("/api/threads/{thread}/runs");
+    let (status, body) = service.send(&run_path, json!({ "prompt": "x" })).await;
     assert_eq!(status, 409);
     assert_eq!(body["code"], "thread_archived");
     assert_eq!(
@@ -119,13 +115,12 @@ async fn busy_threads_refuse_settle_and_archive_and_the_patch_is_all_or_nothing(
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, Options::default(), "codex").await;
     let run = service.admit(&thread, "[hang]").await;
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    let (status, body) = service
-        .patch(
-            &thread,
-            json!({ "pinned": true, "title": "T", "settled": true }),
-        )
-        .await;
+    let tpath = format!("/api/threads/{thread}");
+    let f =
+        || async { (service.json(&tpath).await["active_run"]["state"] == "running").then_some(()) };
+    support::poll_until(Duration::from_secs(5), f).await;
+    let patch_body = json!({ "pinned": true, "title": "T", "settled": true });
+    let (status, body) = service.patch(&thread, patch_body).await;
     assert_eq!(status, 409);
     assert_eq!(body["code"], "thread_busy");
     let current = service.json(&format!("/api/threads/{thread}")).await;
@@ -163,10 +158,14 @@ async fn snooze_needs_a_future_time_and_wake_rules_end_it() {
         .patch(&thread, json!({ "permission_mode": "supervised" }))
         .await;
     for bad in ["2001-01-01T00:00:00Z", "tomorrow"] {
-        let (status, _) = service
-            .patch(&thread, json!({ "snoozed_until": bad }))
-            .await;
-        assert_eq!(status, 400, "{bad}");
+        assert_eq!(
+            service
+                .patch(&thread, json!({ "snoozed_until": bad }))
+                .await
+                .0,
+            400,
+            "{bad}"
+        );
     }
     let snoozed_until = |value: &Value| value["lifecycle"]["snoozed_until"].clone();
     let (_, body) = service
@@ -200,30 +199,26 @@ async fn snooze_needs_a_future_time_and_wake_rules_end_it() {
 async fn delete_takes_descendants_but_refuses_a_busy_family() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, Options::default(), "codex").await;
-    assert_eq!(
-        service.patch(&thread, json!({ "unread": true })).await.1["lifecycle"]["unread"],
-        true
-    );
-    let client = reqwest::Client::new();
-    let response = client
-        .delete(format!("{}/api/threads/{thread}", service.url))
+    let (status, t) = service.patch(&thread, json!({ "unread": true })).await;
+    assert_eq!((status, &t["lifecycle"]["unread"]), (200, &json!(true)));
+    let url = format!("{}/api/threads/{thread}", service.url);
+    let r = reqwest::Client::new()
+        .delete(url)
         .bearer_auth(&service.token)
         .send()
         .await
         .unwrap();
-    assert_eq!(response.status(), 204);
-    let audit = service.json("/api/audit?limit=5").await;
-    assert_eq!(audit[0]["action"], "thread.delete");
+    assert_eq!(r.status(), 204);
+    assert_eq!(
+        service.json("/api/audit?limit=5").await[0]["action"],
+        "thread.delete"
+    );
 }
 
 /// Forks a child from a thread and checks the stored edge.
 async fn fork(service: &Service, parent: &str, side: bool) -> String {
-    let (status, thread) = service
-        .send(
-            &format!("/api/threads/{parent}/fork"),
-            json!({ "side": side }),
-        )
-        .await;
+    let url = format!("/api/threads/{parent}/fork");
+    let (status, thread) = service.send(&url, json!({ "side": side })).await;
     assert_eq!(status, 201, "{thread}");
     assert_eq!(thread["lifecycle"]["parent_thread_id"], parent);
     thread["id"].as_str().unwrap().to_owned()
@@ -264,10 +259,7 @@ async fn a_thread_family_is_the_whole_parent_child_tree_and_leaves_unrelated_thr
         assert_eq!(answer["thread_id"], asked.as_str(), "{answer}");
         assert_eq!(answer["root_thread_id"], root.as_str(), "{answer}");
         let members = answer["threads"].as_array().unwrap();
-        let ids: Vec<&str> = members
-            .iter()
-            .map(|thread| thread["id"].as_str().unwrap())
-            .collect();
+        let ids: Vec<&str> = members.iter().map(|t| t["id"].as_str().unwrap()).collect();
         assert_eq!(
             ids.iter().copied().collect::<BTreeSet<_>>(),
             expected,
@@ -280,13 +272,7 @@ async fn a_thread_family_is_the_whole_parent_child_tree_and_leaves_unrelated_thr
         assert!(position(&side) < position(&child));
         assert!(position(&child) < position(&grandchild));
         // The relation is the store's, not a second lineage.
-        let member = |id: &str| {
-            members
-                .iter()
-                .find(|thread| thread["id"] == id)
-                .unwrap_or_else(|| panic!("{id} is in the family"))
-                .clone()
-        };
+        let member = |id: &str| members.iter().find(|t| t["id"] == id).unwrap().clone();
         assert!(member(&root)["lifecycle"]["parent_thread_id"].is_null());
         assert_eq!(member(&side)["lifecycle"]["relation"], "side");
         assert_eq!(member(&child)["lifecycle"]["relation"], "fork");
@@ -319,39 +305,43 @@ async fn rename_validates_and_audits() {
     let (status, body) = service
         .patch(&thread, json!({ "title": "  Named  " }))
         .await;
-    assert_eq!(status, 200);
-    assert_eq!(body["title"], "Named");
+    assert_eq!((status, body["title"].as_str()), (200, Some("Named")));
     assert!(
         service
             .audit(&thread)
             .await
             .iter()
-            .any(|row| row["action"] == "thread.rename")
+            .any(|r| r["action"] == "thread.rename")
     );
 }
 
 fn title_options(dir: &TempDir) -> (std::path::PathBuf, Options) {
     let record = dir.path().join("one-shot");
-    let options = Options {
-        env: vec![(
-            "ORBYN_FAKE_ONE_SHOT_FILE".into(),
-            record.to_string_lossy().into_owned(),
-        )],
-        ..Options::default()
-    };
-    (record, options)
+    let env = vec![(
+        "ORBYN_FAKE_ONE_SHOT_FILE".into(),
+        record.to_string_lossy().into_owned(),
+    )];
+    (
+        record,
+        Options {
+            env,
+            ..Options::default()
+        },
+    )
 }
 
 async fn set_preference(service: &Service, values: Value) {
-    let response = service
+    let url = format!("{}/api/preferences", service.url);
+    let body = json!({ "values": values });
+    let r = service
         .client
-        .put(format!("{}/api/preferences", service.url))
+        .put(url)
         .bearer_auth(&service.token)
-        .json(&json!({ "values": values }))
+        .json(&body)
         .send()
         .await
         .unwrap();
-    assert!(response.status().is_success());
+    assert!(r.status().is_success());
 }
 
 fn args_file(record: &std::path::Path) -> std::path::PathBuf {
@@ -359,13 +349,11 @@ fn args_file(record: &std::path::Path) -> std::path::PathBuf {
 }
 
 async fn wait_for_title(service: &Service, thread: &str, title: &str) {
-    for _ in 0..200 {
-        if service.json(&format!("/api/threads/{thread}")).await["title"] == title {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
-    panic!("the title never became {title}");
+    let path = format!("/api/threads/{thread}");
+    let check = || async { (service.json(&path).await["title"] == title).then_some(()) };
+    support::poll_until(Duration::from_secs(5), check)
+        .await
+        .unwrap_or_else(|| panic!("the title never became {title}"));
 }
 
 #[tokio::test]
@@ -373,20 +361,21 @@ async fn a_first_message_names_the_thread_once_and_only_then() {
     let dir = TempDir::new();
     let (record, options) = title_options(&dir);
     let (service, thread) = setup(&dir, options, "codex").await;
-    let (status, _) = service
-        .send(&format!("/api/threads/{thread}/title"), json!({}))
-        .await;
-    assert_eq!(status, 400, "an empty thread has nothing to title");
+    let title_path = format!("/api/threads/{thread}/title");
+    assert_eq!(service.send(&title_path, json!({})).await.0, 400);
     service.admit(&thread, "please fix the login bug").await;
     service.finished(&thread).await;
     wait_for_title(&service, &thread, "A fresh title").await;
-    let prompt = std::fs::read_to_string(&record).unwrap();
-    assert!(prompt.contains("please fix the login bug"));
+    assert!(
+        std::fs::read_to_string(&record)
+            .unwrap()
+            .contains("please fix the login bug")
+    );
     let args = std::fs::read_to_string(args_file(&record)).unwrap();
     assert!(args.contains("fake-small"), "the small model: {args}");
     let calls = |rows: Vec<Value>| {
         rows.iter()
-            .filter(|row| row["action"] == "engine.one_shot")
+            .filter(|r| r["action"] == "engine.one_shot")
             .count()
     };
     assert_eq!(calls(service.audit(&thread).await), 1);
@@ -410,13 +399,17 @@ async fn the_titles_setting_turns_the_first_message_call_off() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(!record.exists(), "the setting stops the call");
 
-    let (status, body) = service
-        .send(&format!("/api/threads/{thread}/title"), json!({}))
-        .await;
+    let path = format!("/api/threads/{thread}/title");
+    let (status, body) = service.send(&path, json!({})).await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["title"], "A fresh title");
-    let actions = service.audit(&thread).await;
-    assert!(actions.iter().any(|row| row["action"] == "engine.one_shot"));
+    assert!(
+        service
+            .audit(&thread)
+            .await
+            .iter()
+            .any(|row| row["action"] == "engine.one_shot")
+    );
 }
 
 #[tokio::test]
@@ -534,15 +527,22 @@ async fn the_text_generators_read_lists_models_choices_and_project_scope() {
 #[tokio::test]
 async fn rename_during_title_generation_wins() {
     let dir = TempDir::new();
-    let (_record, options) = title_options(&dir);
+    let (record, options) = title_options(&dir);
     let (service, thread) = setup(&dir, options, "claude").await;
     service.admit(&thread, "[slow-title]").await;
     service.finished(&thread).await;
+    wait_for_title(&service, &thread, "A fresh title").await;
+    std::fs::remove_file(&record).unwrap();
     let path = format!("/api/threads/{thread}/title");
-    let (generated, renamed) = tokio::join!(service.send(&path, json!({})), async {
-        tokio::time::sleep(Duration::from_millis(100)).await;
+    let wait_rec = async {
+        support::poll_until(Duration::from_secs(5), || {
+            std::future::ready(record.exists().then_some(()))
+        })
+        .await
+        .unwrap();
         service.patch(&thread, json!({ "title": "Mine" })).await
-    });
+    };
+    let (generated, renamed) = tokio::join!(service.send(&path, json!({})), wait_rec);
     assert_eq!(renamed.0, 200);
     assert_eq!(generated.1["title"], "Mine");
 }

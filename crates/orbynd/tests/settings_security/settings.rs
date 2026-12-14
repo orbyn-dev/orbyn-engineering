@@ -13,22 +13,25 @@ fn value(views: &Value, key: &str) -> Value {
         .as_array()
         .unwrap()
         .iter()
-        .find(|view| view["key"] == key)
+        .find(|v| v["key"] == key)
         .unwrap()
         .clone()
 }
 
 async fn put(service: &Service, path: &str, body: Value) -> (u16, Value) {
-    let response = service
+    let url = format!("{}{path}", service.url);
+    let res = service
         .client
-        .put(format!("{}{path}", service.url))
+        .put(url)
         .bearer_auth(&service.token)
         .json(&body)
         .send()
         .await
         .unwrap();
-    let code = response.status().as_u16();
-    (code, response.json().await.unwrap_or(Value::Null))
+    (
+        res.status().as_u16(),
+        res.json().await.unwrap_or(Value::Null),
+    )
 }
 
 fn fake_engines() -> Options {
@@ -46,13 +49,16 @@ async fn project_values_win_over_global_ones_and_reset_to_them() {
     let project = body["project_id"].as_str().unwrap();
     let start = service.json("/api/preferences").await;
     assert_eq!(value(&start, "auto_pull")["source"], "default");
-    let (code, _) = put(
-        &service,
-        "/api/preferences",
-        json!({ "values": { "branch_name_prefix": "team" } }),
-    )
-    .await;
-    assert_eq!(code, 200);
+    assert_eq!(
+        put(
+            &service,
+            "/api/preferences",
+            json!({ "values": { "branch_name_prefix": "team" } })
+        )
+        .await
+        .0,
+        200
+    );
     let path = format!("/api/projects/{project}/preferences");
     let (code, views) = put(
         &service,
@@ -73,20 +79,15 @@ async fn project_values_win_over_global_ones_and_reset_to_them() {
     .await;
     assert_eq!(value(&views, "branch_name_prefix")["source"], "global");
     for (target, values) in [
-        ("/api/preferences".to_owned(), json!({ "nope": 1 })),
-        ("/api/preferences".to_owned(), json!({ "auto_pull": "yes" })),
-        (path.clone(), json!({ "observability": {} })),
+        ("/api/preferences", json!({ "nope": 1 })),
+        ("/api/preferences", json!({ "auto_pull": "yes" })),
+        (path.as_str(), json!({ "observability": {} })),
     ] {
-        let (code, _) = put(&service, &target, json!({ "values": values })).await;
+        let (code, _) = put(&service, target, json!({ "values": values })).await;
         assert_eq!(code, 400, "{values}");
     }
-    let (code, _) = put(
-        &service,
-        "/api/preferences",
-        json!({ "values": { "default_theme": "dark", "worktree_submodules": "bad" } }),
-    )
-    .await;
-    assert_eq!(code, 400);
+    let bad = json!({ "values": { "default_theme": "dark", "worktree_submodules": "bad" } });
+    assert_eq!(put(&service, "/api/preferences", bad).await.0, 400);
     let after = service.json("/api/preferences").await;
     assert_eq!(
         value(&after, "default_theme")["source"],
@@ -119,31 +120,17 @@ async fn preference_maps_roll_back_global_writes_after_a_database_failure() {
     let (code, error) = put(&service, "/api/preferences", change.clone()).await;
     assert_eq!(code, 500, "{error}");
     let after = service.json("/api/preferences").await;
-    assert_eq!(
-        value(&after, "auto_pull"),
-        value(&start, "auto_pull"),
-        "the earlier write must roll back"
-    );
-    assert_eq!(
-        value(&after, "default_model"),
-        value(&start, "default_model")
-    );
-    assert_eq!(
-        value(&after, "branch_name_prefix"),
-        value(&start, "branch_name_prefix")
-    );
+    for k in ["auto_pull", "default_model", "branch_name_prefix"] {
+        assert_eq!(value(&after, k), value(&start, k), "rollback {k}");
+    }
     db.execute_batch("DROP TRIGGER fail_later_global_preference;")
         .unwrap();
     let (code, retried) = put(&service, "/api/preferences", change).await;
     assert_eq!(code, 200, "{retried}");
     assert_eq!(value(&retried, "auto_pull")["value"], true);
     assert_eq!(value(&retried, "default_model")["value"], "changed");
-    let (code, reset) = put(
-        &service,
-        "/api/preferences",
-        json!({ "values": { "auto_pull": null, "default_model": null } }),
-    )
-    .await;
+    let clear = json!({ "values": { "auto_pull": null, "default_model": null } });
+    let (code, reset) = put(&service, "/api/preferences", clear).await;
     assert_eq!(code, 200, "{reset}");
     assert_eq!(value(&reset, "auto_pull")["source"], "default");
     assert_eq!(value(&reset, "default_model")["source"], "default");
@@ -214,8 +201,10 @@ async fn preference_maps_roll_back_project_resets_after_a_database_failure() {
 async fn a_project_can_turn_an_engine_off_and_models_can_be_added_or_hidden() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, fake_engines(), "claude").await;
-    let body = service.json(&format!("/api/threads/{thread}")).await;
-    let project = body["project_id"].as_str().unwrap();
+    let project = service.json(&format!("/api/threads/{thread}")).await["project_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     put(
         &service,
         &format!("/api/projects/{project}/preferences"),
@@ -328,13 +317,30 @@ async fn a_removal_rule_posted_to_keybindings_takes_a_default_out_and_persists()
     service.stop().await;
 }
 
+async fn next_ms() {
+    let now = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis()
+    };
+    let prev = now();
+    support::poll_until(Duration::from_secs(1), || {
+        std::future::ready((now() > prev).then_some(()))
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn repair_is_refused_while_a_run_is_active_and_runs_after_it_ends() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, fake_engines(), "claude").await;
     let run = service.admit(&thread, "[hang]").await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(service.json("/api/diagnostics").await["active_runs"], 1);
+    support::poll_until(Duration::from_secs(5), || async {
+        (service.json("/api/diagnostics").await["active_runs"] == 1).then_some(())
+    })
+    .await
+    .expect("active run did not register");
     let (code, body) = service.send("/api/diagnostics/repair", json!({})).await;
     assert_eq!(code, 409, "{body}");
     assert_eq!(body["code"], "runs_active");
@@ -703,7 +709,7 @@ async fn the_environment_theme_streams_to_open_windows() {
     assert!(first_set_at > 0);
 
     // The service stamps milliseconds, so let the clock move before setting it again.
-    tokio::time::sleep(Duration::from_millis(5)).await;
+    next_ms().await;
     let (code, _) = put(
         &service,
         "/api/preferences",
@@ -757,11 +763,12 @@ async fn host_resources_read_this_machine_and_not_the_service_tree() {
         }
     }
     // The whole machine holds far more than the service tree alone.
-    let own: u64 = service.json("/api/diagnostics").await["processes"]
+    let procs = service.json("/api/diagnostics").await;
+    let own: u64 = procs["processes"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|process| process["memory_bytes"].as_u64().unwrap())
+        .map(|p| p["memory_bytes"].as_u64().unwrap())
         .sum();
     assert!(total > own);
     service.stop().await;
@@ -774,25 +781,17 @@ async fn process_history_is_kept_per_process_for_the_service_tree() {
     let pid = service.json("/api/diagnostics").await["pid"]
         .as_u64()
         .unwrap();
-    let mut series = Value::Null;
-    for _ in 0..50 {
+    let series = support::poll_until(Duration::from_secs(5), || async {
         let found = service.json("/api/diagnostics/processes/history").await;
-        series = found["processes"]
+        found["processes"]
             .as_array()
             .unwrap()
             .iter()
             .find(|entry| entry["pid"].as_u64() == Some(pid))
             .cloned()
-            .unwrap_or(Value::Null);
-        if !series.is_null() {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
-    assert!(
-        !series.is_null(),
-        "the service's own process has no history"
-    );
+    })
+    .await
+    .expect("the service's own process has no history");
     assert!(!series["name"].as_str().unwrap().is_empty());
     let samples = series["samples"].as_array().unwrap();
     assert!(!samples.is_empty());
@@ -1009,7 +1008,7 @@ async fn an_unrelated_preference_write_sends_no_theme_frame() {
     );
 
     // The theme itself still arrives on the same open stream.
-    tokio::time::sleep(Duration::from_millis(5)).await;
+    next_ms().await;
     let (code, _) = put(
         &service,
         "/api/preferences",

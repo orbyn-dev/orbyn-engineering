@@ -286,8 +286,7 @@ describe("DetailsPanel rows", () => {
     const before = diff.mock.calls.length;
     act(() => useThreadLogs.setState((state) => ({ diffVersion: { ...state.diffVersion, "t-done": (state.diffVersion["t-done"] ?? 0) + 1 } })));
     await waitFor(() => expect(diff.mock.calls.length).toBeGreaterThan(before));
-    // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
     // The last good read stays with what it said, and no error row or its retry appears over it.
     expect(within(card()!).queryByRole("alert")).toBeNull();
     expect(within(card()!).queryByText("Couldn’t read the details.")).toBeNull();

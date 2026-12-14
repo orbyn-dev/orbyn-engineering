@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
@@ -165,12 +165,17 @@ describe("the thread menu", () => {
 
   it("Find in thread waits for a thread screen that registers chat.find after the click (a lazy route chunk)", async () => {
     const run = vi.fn();
-    menu().items.find((entry) => entry.label === "Find in thread")?.onSelect?.();
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(run).not.toHaveBeenCalled();
-    function LateThread() { useCommand("chat.find", run); return null; }
-    render(<LateThread />);
-    expect(run).toHaveBeenCalledTimes(1);
+    vi.useFakeTimers();
+    try {
+      menu().items.find((entry) => entry.label === "Find in thread")?.onSelect?.();
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(run).not.toHaveBeenCalled();
+      function LateThread() { useCommand("chat.find", run); return null; }
+      render(<LateThread />);
+      expect(run).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("renames the thread and asks the service to regenerate its title", async () => {

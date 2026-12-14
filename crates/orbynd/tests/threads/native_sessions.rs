@@ -32,10 +32,8 @@ async fn cancelled_list_releases_the_engine_for_the_next_request() {
         )
         .await
         .unwrap();
-    timeout(Duration::from_secs(30), async {
-        while launches(&w.launch, "acp-list").is_empty() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+    support::poll_until(Duration::from_secs(30), || {
+        std::future::ready((!launches(&w.launch, "acp-list").is_empty()).then_some(()))
     })
     .await
     .expect("the first list must reach the agent");
@@ -488,7 +486,11 @@ async fn a_running_operation_excludes_changes_to_its_command_and_its_own_runs() 
     let thread = w.service.thread(&w.project, "agent").await;
     let before = w.service.json("/api/preferences").await;
     let rival = async {
-        tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+        support::poll_until(std::time::Duration::from_secs(10), || {
+            std::future::ready((!launches(&w.launch, "acp-list").is_empty()).then_some(()))
+        })
+        .await
+        .expect("the first list must reach the agent");
         let second = w.list("agent", None).await.0;
         let (changed, _) = put_preferences(
             &w.service,
@@ -526,7 +528,7 @@ async fn a_running_operation_excludes_changes_to_its_command_and_its_own_runs() 
 async fn a_list_that_follows_an_abandoned_one_is_admitted_at_once() {
     use tokio::io::AsyncWriteExt;
     use tokio::net::TcpStream;
-    use tokio::time::{Duration, timeout};
+    use tokio::time::Duration;
 
     let gates = TempDir::new();
     let gate = gates.path().join("release");
@@ -546,10 +548,8 @@ async fn a_list_that_follows_an_abandoned_one_is_admitted_at_once() {
             )
             .await
             .unwrap();
-        timeout(Duration::from_secs(30), async {
-            while launches(&w.launch, "acp-list").len() == before {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
+        support::poll_until(Duration::from_secs(30), || {
+            std::future::ready((launches(&w.launch, "acp-list").len() > before).then_some(()))
         })
         .await
         .expect("the list must reach the agent");
@@ -560,17 +560,12 @@ async fn a_list_that_follows_an_abandoned_one_is_admitted_at_once() {
         // The service drops the abandoned request when its task sees the close, which a loaded
         // machine can delay past the next request: wait on that state (the engine freed), not on
         // a fixed time, and fail only if it never frees.
-        let (code, page) = timeout(Duration::from_secs(30), async {
-            loop {
-                let (code, page) = w.list("agent", None).await;
-                if code == 200 {
-                    return (code, page);
-                }
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
+        let (code, page) = support::poll_until(Duration::from_secs(30), || async {
+            let (code, page) = w.list("agent", None).await;
+            (code == 200).then_some((code, page))
         })
         .await
-        .unwrap_or_else(|_| panic!("round {round}: a cancelled list never released the engine"));
+        .unwrap_or_else(|| panic!("round {round}: a cancelled list never released the engine"));
         assert_eq!(code, 200, "round {round}: {page}");
     }
 }

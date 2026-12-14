@@ -23,8 +23,10 @@ function holdFetch() {
   return { pending, fetchMock };
 }
 
-// Real wait: one macrotask turn lets already-resolved promises settle; no clock is involved.
-const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+// Flush pending microtasks without waiting on a real timer.
+const tick = async () => {
+  for (let i = 0; i < 6; i += 1) await Promise.resolve();
+};
 
 const shared = <T>(url: string, signal?: AbortSignal) =>
   request<T>("GET", url, undefined, signal, { share: true });

@@ -62,8 +62,11 @@ describe("useAsync", () => {
     act(() => resolvers.b?.("b result"));
     await waitFor(() => expect(result.current.data).toBe("b result"));
     act(() => resolvers.a?.("a result"));
-    // Real wait: one macrotask turn lets already-resolved promises settle; no clock is involved.
-    await new Promise((resolve) => setTimeout(resolve));
+    // One microtask flush lets already-resolved promises settle; no clock is involved.
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     expect(result.current.data).toBe("b result");
   });
 
@@ -273,8 +276,11 @@ describe("useAsync", () => {
       await waitFor(() => expect(reads).toHaveLength(1));
       unmount();
       await act(async () => { reads[0]?.reject(cancelled()); });
-      // A real turn lets a wrongly started follow-up run and be counted.
-      await new Promise((resolve) => setTimeout(resolve));
+      // A microtask flush lets a wrongly started follow-up run and be counted.
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
       expect(reads).toHaveLength(1);
     });
   });

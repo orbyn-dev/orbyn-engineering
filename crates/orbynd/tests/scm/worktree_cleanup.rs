@@ -784,19 +784,8 @@ async fn all_kinds_due(
     name: &str,
 ) -> (String, PathBuf, PathBuf, PathBuf) {
     let project = project_of(service, base).await;
-    assert_eq!(
-        put(
-            service,
-            None,
-            json!({"storage_cleanup":{
-                "worktree_settled_after_days":0,
-                "logs_after_days":0,
-                "browser_artifacts_after_days":0
-            }})
-        )
-        .await,
-        200
-    );
+    let body = json!({"storage_cleanup":{"worktree_settled_after_days":0,"logs_after_days":0,"browser_artifacts_after_days":0}});
+    assert_eq!(put(service, None, body).await, 200);
     let (_, path) = tree(service, &project, name).await;
     let logs = dir.path().join("data/logs");
     let artifacts = dir.path().join("data/browser-artifacts");
@@ -834,7 +823,17 @@ async fn a_filtered_run_returns_its_report_but_keeps_the_stored_full_report() {
     let (_, path) = tree(&service, &project, "only-trees").await;
     std::fs::write(&log, "x").unwrap();
     std::fs::write(&artifact, "x").unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let secs = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    };
+    let prev = secs();
+    support::poll_until(std::time::Duration::from_secs(2), || {
+        std::future::ready((secs() > prev).then_some(()))
+    })
+    .await;
     let (code, report) = service
         .send("/api/storage/cleanup", json!({"kinds":["worktree"]}))
         .await;
@@ -1036,28 +1035,23 @@ async fn the_scheduled_run_removes_a_settled_worktree_past_its_age_and_records_i
         200
     );
     // No manual run: only the schedule may remove it.
-    let mut waited = 0;
-    while path.exists() {
-        assert!(waited < 100, "the scheduled run never removed {path:?}");
-        waited += 1;
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
+    let wait = std::time::Duration::from_secs(10);
+    support::poll_until(wait, || std::future::ready((!path.exists()).then_some(())))
+        .await
+        .unwrap_or_else(|| panic!("the scheduled run never removed {path:?}"));
     // Git can remove the directory before the pass stores its report, so wait for the report too.
-    let mut report = service.json("/api/storage/cleanup").await;
-    let mut waited = 0;
-    while !report["entries"].as_array().is_some_and(|entries| {
-        entries
-            .iter()
-            .any(|entry| entry["kind"] == "worktree" && entry["removed"] == true)
-    }) {
-        assert!(
-            waited < 100,
-            "the scheduled run keeps a report like a manual one: {report}"
-        );
-        waited += 1;
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        report = service.json("/api/storage/cleanup").await;
-    }
+    support::poll_until(wait, || async {
+        let r = service.json("/api/storage/cleanup").await;
+        r["entries"]
+            .as_array()
+            .is_some_and(|e| {
+                e.iter()
+                    .any(|x| x["kind"] == "worktree" && x["removed"] == true)
+            })
+            .then_some(r)
+    })
+    .await
+    .expect("the scheduled run keeps a report like a manual one");
     service.stop().await;
 }
 

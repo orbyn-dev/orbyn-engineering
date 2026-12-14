@@ -743,6 +743,7 @@ struct SlowDriver {
     reads: Arc<std::sync::atomic::AtomicUsize>,
     generation: Arc<std::sync::atomic::AtomicUsize>,
     failing: Arc<std::sync::atomic::AtomicBool>,
+    gate: tokio::sync::watch::Sender<bool>,
 }
 
 #[async_trait::async_trait]
@@ -773,7 +774,7 @@ impl EngineDriver for SlowDriver {
     async fn models(&self) -> Result<Option<ModelCatalog>> {
         use std::sync::atomic::Ordering::SeqCst;
         self.reads.fetch_add(1, SeqCst);
-        tokio::time::sleep(Duration::from_millis(150)).await;
+        let _ = self.gate.subscribe().wait_for(|open| *open).await;
         if self.failing.load(SeqCst) {
             return Err(CoreError::EngineUnavailable("the engine is gone".into()));
         }
@@ -802,11 +803,32 @@ impl EngineDriver for SlowDriver {
 
 struct Slow {
     engines: Arc<EngineManager>,
-    reads: Arc<std::sync::atomic::AtomicUsize>,
-    generation: Arc<std::sync::atomic::AtomicUsize>,
-    failing: Arc<std::sync::atomic::AtomicBool>,
+    driver: Arc<SlowDriver>,
     heard: Arc<Mutex<Vec<String>>>,
     _dir: TempDir,
+}
+
+impl Slow {
+    fn on(engines: Arc<EngineManager>, dir: TempDir) -> Self {
+        let (gate, _) = tokio::sync::watch::channel(true);
+        let driver = Arc::new(SlowDriver {
+            reads: Arc::default(),
+            generation: Arc::default(),
+            failing: Arc::default(),
+            gate,
+        });
+        engines.register(driver.clone());
+        Self {
+            engines,
+            driver,
+            heard: Arc::default(),
+            _dir: dir,
+        }
+    }
+
+    fn reads(&self) -> usize {
+        self.driver.reads.load(std::sync::atomic::Ordering::SeqCst)
+    }
 }
 
 fn slow_manager() -> Slow {
@@ -821,42 +843,31 @@ fn slow_manager() -> Slow {
         reqwest::Client::new(),
         config,
     ));
-    let slow = Slow {
-        engines: engines.clone(),
-        reads: Arc::default(),
-        generation: Arc::default(),
-        failing: Arc::default(),
-        heard: Arc::default(),
-        _dir: dir,
-    };
-    engines.register(Arc::new(SlowDriver {
-        reads: slow.reads.clone(),
-        generation: slow.generation.clone(),
-        failing: slow.failing.clone(),
-    }));
+    let slow = Slow::on(engines, dir);
     let heard = slow.heard.clone();
     let notify: crate::util::swr::Notify = Arc::new(move |what: &str| {
         heard.lock().unwrap().push(what.to_owned());
     });
-    engines.set_notify(&notify);
+    slow.engines.set_notify(&notify);
     slow
-}
-
-impl Slow {
-    fn reads(&self) -> usize {
-        self.reads.load(std::sync::atomic::Ordering::SeqCst)
-    }
 }
 
 #[tokio::test]
 async fn models_answer_from_memory_and_concurrent_first_calls_share_one_read() {
     let slow = slow_manager();
-    let first = (0..8).map(|_| {
-        let engines = slow.engines.clone();
-        tokio::spawn(async move { engines.models("slow", false).await })
-    });
-    for answer in futures_util::future::join_all(first).await {
-        assert_eq!(answer.unwrap().unwrap().models[0].label, "Slow Model 0");
+    slow.driver.gate.send_replace(false);
+    let (answers, _) = tokio::join!(
+        futures_util::future::join_all((0..8).map(|_| slow.engines.models("slow", false))),
+        async {
+            crate::testing::poll_until(Duration::from_secs(5), || {
+                (slow.reads() == 1).then_some(())
+            })
+            .await;
+            slow.driver.gate.send_replace(true);
+        }
+    );
+    for answer in answers {
+        assert_eq!(answer.unwrap().models[0].label, "Slow Model 0");
     }
     assert_eq!(slow.reads(), 1);
     let started = std::time::Instant::now();
@@ -872,7 +883,7 @@ async fn a_stale_list_answers_at_once_and_the_change_is_announced() {
     use std::sync::atomic::Ordering::SeqCst;
     let slow = slow_manager();
     slow.engines.models("slow", false).await.unwrap();
-    slow.generation.store(1, SeqCst);
+    slow.driver.generation.store(1, SeqCst);
     slow.engines
         .model_reads
         .age_all(MODELS_FRESH + Duration::from_secs(1));
@@ -880,16 +891,17 @@ async fn a_stale_list_answers_at_once_and_the_change_is_announced() {
     for cached in slow.engines.models.lock().await.values_mut() {
         cached.checked -= MODELS_KEY_CHECK + Duration::from_secs(1);
     }
+    slow.driver.gate.send_replace(false);
     let started = std::time::Instant::now();
     let stale = slow.engines.models("slow", false).await.unwrap();
     assert_eq!(stale.models[0].label, "Slow Model 0");
     assert!(started.elapsed() < Duration::from_millis(50));
-    for _ in 0..40 {
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        if !slow.heard.lock().unwrap().is_empty() {
-            break;
-        }
-    }
+    slow.driver.gate.send_replace(true);
+    crate::testing::poll_until(Duration::from_secs(2), || {
+        (!slow.heard.lock().unwrap().is_empty()).then_some(())
+    })
+    .await
+    .expect("model change should be announced");
     assert_eq!(*slow.heard.lock().unwrap(), ["models:slow"]);
     let fresh = slow.engines.models("slow", false).await.unwrap();
     assert_eq!(fresh.models[0].label, "Slow Model 1");
@@ -902,7 +914,7 @@ async fn refresh_reads_again_and_a_failure_keeps_the_last_good_list() {
     slow.engines.models("slow", false).await.unwrap();
     slow.engines.models("slow", true).await.unwrap();
     assert_eq!(slow.reads(), 2);
-    slow.failing.store(true, SeqCst);
+    slow.driver.failing.store(true, SeqCst);
     // A forced read reports the failure as before, with the last list kept under it.
     let failed = slow.engines.models("slow", true).await.unwrap();
     assert!(failed.error.is_some());
@@ -1023,19 +1035,7 @@ async fn provider_checks_off_keeps_the_list_but_a_refresh_still_reads() {
         "http://127.0.0.1:1".into(),
     ))
     .unwrap();
-    let slow = Slow {
-        engines: core.engines.clone(),
-        reads: Arc::default(),
-        generation: Arc::default(),
-        failing: Arc::default(),
-        heard: Arc::default(),
-        _dir: dir,
-    };
-    core.engines.register(Arc::new(SlowDriver {
-        reads: slow.reads.clone(),
-        generation: slow.generation.clone(),
-        failing: slow.failing.clone(),
-    }));
+    let slow = Slow::on(core.engines.clone(), dir);
     slow.engines.models("slow", false).await.unwrap();
     assert_eq!(slow.reads(), 1);
     core.set_preferences(
@@ -1047,7 +1047,7 @@ async fn provider_checks_off_keeps_the_list_but_a_refresh_still_reads() {
     )
     .unwrap();
     // Old enough that the list would be read again, and the engine's key has moved on.
-    slow.generation.store(1, SeqCst);
+    slow.driver.generation.store(1, SeqCst);
     slow.engines
         .model_reads
         .age_all(MODELS_FRESH + Duration::from_secs(1));

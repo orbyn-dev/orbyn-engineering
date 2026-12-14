@@ -5,7 +5,6 @@
 
 use crate::support;
 
-use std::net::TcpListener;
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -13,10 +12,14 @@ use support::{Options, Service, TempDir, run_git};
 
 fn upstream(path: &std::path::Path) {
     std::fs::create_dir_all(path).unwrap();
-    run_git(path, &["init", "-q", "-b", "main"]);
-    run_git(path, &["config", "user.email", "t@example.com"]);
-    run_git(path, &["config", "user.name", "T"]);
-    run_git(path, &["config", "commit.gpgsign", "false"]);
+    for args in [
+        &["init", "-q", "-b", "main"][..],
+        &["config", "user.email", "t@example.com"],
+        &["config", "user.name", "T"],
+        &["config", "commit.gpgsign", "false"],
+    ] {
+        run_git(path, args);
+    }
     std::fs::write(path.join("a.txt"), "a\n").unwrap();
     run_git(path, &["add", "."]);
     run_git(path, &["commit", "-q", "-m", "first"]);
@@ -35,39 +38,34 @@ async fn job(service: &Service, id: &str) -> Value {
 }
 
 async fn until(service: &Service, id: &str, state: &str) -> Value {
-    for _ in 0..400 {
-        let read = job(service, id).await;
-        if read["state"] == state {
-            return read;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    panic!(
-        "the clone never reached {state}: {}",
-        job(service, id).await
-    );
+    let check = || async {
+        let r = job(service, id).await;
+        (r["state"] == state).then_some(r)
+    };
+    let found = support::poll_until(Duration::from_secs(20), check).await;
+    found.unwrap_or_else(|| panic!("the clone never reached {state}"))
 }
 
-/// A remote that takes the request and never answers, so a clone from it stays running.
-fn stalled() -> (
+type Stalled = (
     String,
-    std::thread::JoinHandle<()>,
-    std::sync::mpsc::Sender<()>,
-    std::sync::mpsc::Receiver<()>,
-) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    tokio::task::JoinHandle<()>,
+    tokio::sync::oneshot::Sender<()>,
+    tokio::sync::mpsc::UnboundedReceiver<()>,
+);
+
+/// A remote that takes the request and never answers, so a clone from it stays running.
+async fn stalled() -> Stalled {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    listener.set_nonblocking(true).unwrap();
-    let (stop, stopped) = std::sync::mpsc::channel::<()>();
-    let (accepted, connections) = std::sync::mpsc::channel::<()>();
-    let handle = std::thread::spawn(move || {
+    let (stop, mut stopped) = tokio::sync::oneshot::channel::<()>();
+    let (accepted, connections) = tokio::sync::mpsc::unbounded_channel::<()>();
+    let handle = tokio::spawn(async move {
         let mut held = Vec::new();
-        while stopped.try_recv().is_err() {
-            if let Ok((stream, _)) = listener.accept() {
-                held.push(stream);
-                let _ = accepted.send(());
+        loop {
+            tokio::select! {
+                _ = &mut stopped => break,
+                Ok((stream, _)) = listener.accept() => { held.push(stream); let _ = accepted.send(()); }
             }
-            std::thread::sleep(Duration::from_millis(20));
         }
     });
     (
@@ -131,7 +129,7 @@ async fn a_synchronous_clone_answers_with_its_project_and_refuses_a_bad_url() {
 async fn a_running_clone_is_cancelled_then_retried_and_the_others_are_refused() {
     let dir = TempDir::new();
     let service = Service::start(&dir.path().join("data"), Options::default());
-    let (url, server, stop, connections) = stalled();
+    let (url, server, stop, mut connections) = stalled().await;
     let chosen = dir.path().join("stalled-dest");
 
     let (status, started) = service
@@ -157,9 +155,10 @@ async fn a_running_clone_is_cancelled_then_retried_and_the_others_are_refused() 
     }
 
     // Git connects only after the staging folder exists, so cancelling after this exercises its cleanup.
-    connections
-        .recv_timeout(Duration::from_secs(20))
-        .expect("the clone never reached the remote");
+    tokio::time::timeout(Duration::from_secs(20), connections.recv())
+        .await
+        .unwrap()
+        .unwrap();
     let (status, _) = service
         .send(&format!("/api/clones/{id}/cancel"), json!({}))
         .await;
@@ -198,9 +197,10 @@ async fn a_running_clone_is_cancelled_then_retried_and_the_others_are_refused() 
         1
     );
     // Git connects only after the staging folder exists, so cancelling the retried attempt after this exercises its cleanup.
-    connections
-        .recv_timeout(Duration::from_secs(20))
-        .expect("the clone never reached the remote");
+    tokio::time::timeout(Duration::from_secs(20), connections.recv())
+        .await
+        .unwrap()
+        .unwrap();
     let (status, _) = service
         .send(&format!("/api/clones/{id}/cancel"), json!({}))
         .await;
@@ -208,7 +208,7 @@ async fn a_running_clone_is_cancelled_then_retried_and_the_others_are_refused() 
     until(&service, &id, "cancelled").await;
 
     stop.send(()).unwrap();
-    server.join().unwrap();
+    server.await.unwrap();
     service.stop().await;
 }
 

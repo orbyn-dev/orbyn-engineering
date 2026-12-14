@@ -8,7 +8,7 @@
     "crates/orbyn-core/src/agents/earlier.rs": 1556,
     "crates/orbyn-core/src/agents/engines/tests.rs": 1958,
     "crates/orbyn-core/src/conversation/checkpoints.rs": 1709,
-    "crates/orbyn-core/src/conversation/runs/tests.rs": 2919,
+    "crates/orbyn-core/src/conversation/runs/tests.rs": 2903,
     "crates/orbyn-core/src/crew/autopilot/hard.rs": 1607,
     "crates/orbyn-core/src/crew/autopilot/merge/api.rs": 2009,
     "crates/orbyn-core/src/crew/oracle/api.rs": 1579,
@@ -30,9 +30,8 @@
     "crates/orbyn-host/src/child_env.rs": 1570,
     "crates/orbynd/src/routes/classes.rs": 1506,
     "crates/orbynd/src/routes/crew/crew.rs": 1661,
-    "crates/orbynd/tests/crew/crew_live_delegation.rs": 2803,
-    "crates/orbynd/tests/devices_preview/preview.rs": 1520,
-    "crates/orbynd/tests/engines/drivers.rs": 1518
+    "crates/orbynd/tests/crew/crew_live_delegation.rs": 2794,
+    "crates/orbynd/tests/engines/drivers.rs": 1502
   },
   "orbynd_git_spawns": {},
   "orbynd_store_refs": {},

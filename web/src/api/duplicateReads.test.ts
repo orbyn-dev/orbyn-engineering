@@ -5,7 +5,9 @@ import { api } from "./client";
 import { queryPreferences, readPreferences } from "./preferences";
 import { readShellStatus } from "./shell";
 
-const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+const tick = async () => {
+  for (let i = 0; i < 6; i += 1) await Promise.resolve();
+};
 
 /** A fetch that records every path it is asked for and answers with an empty object. */
 const recordingFetch = () => {

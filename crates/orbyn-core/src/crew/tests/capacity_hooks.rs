@@ -2,7 +2,6 @@
 //! merge row is stored. Real `Core`, fake engines, real git in a temporary repository. Nothing is pushed.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use orbyn_contracts::ErrorCode;
 use serde_json::json;
@@ -126,21 +125,17 @@ async fn with_the_preview_flag_off_the_start_check_does_nothing() {
 /// budget, and a loaded machine must not turn a slow write into a missing one (#1063, tdd 3.7).
 async fn hunks_of(w: &World, task: &str) -> Vec<StoredHunk> {
     let id = w.core.store.crew_merge(task).unwrap().unwrap().id;
-    let give_up = std::time::Instant::now() + super::harness::WAIT_LIMIT;
-    while std::time::Instant::now() < give_up {
+    crate::testing::poll_until(super::harness::WAIT_LIMIT, || {
         let hunks = w.core.store.crew_hunks_of_merge(id).unwrap();
-        if !hunks.is_empty() {
-            return hunks;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    Vec::new()
+        (!hunks.is_empty()).then_some(hunks)
+    })
+    .await
+    .unwrap_or_default()
 }
 
 /// Waits for a `provenance_failed` row on the task on the same test clock.
 async fn failures_of(w: &World, task: &str) -> Vec<AutopilotEvent> {
-    let give_up = std::time::Instant::now() + super::harness::WAIT_LIMIT;
-    while std::time::Instant::now() < give_up {
+    crate::testing::poll_until(super::harness::WAIT_LIMIT, || {
         let rows: Vec<_> = w
             .core
             .store
@@ -149,12 +144,10 @@ async fn failures_of(w: &World, task: &str) -> Vec<AutopilotEvent> {
             .into_iter()
             .filter(|e| e.kind == "provenance_failed")
             .collect();
-        if !rows.is_empty() {
-            return rows;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    Vec::new()
+        (!rows.is_empty()).then_some(rows)
+    })
+    .await
+    .unwrap_or_default()
 }
 
 /// The one row a read returned, unpacked by pattern so a test never reads a place in the list. A read that returns
