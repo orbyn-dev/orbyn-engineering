@@ -105,7 +105,7 @@ async fn open(
         .json_data(json!({
             "stream_id": id,
             "version": VERSION,
-            "epoch": state.core.store.epoch(),
+            "epoch": state.core.store_epoch(),
         }))
         .expect("a hello serializes");
     let frames = stream::unfold((rx, lease, 0u64), |(mut rx, lease, count)| async move {
@@ -249,7 +249,7 @@ async fn start(
 ) -> Result<JoinHandle<()>, CoreError> {
     if epoch
         .as_deref()
-        .is_some_and(|client_epoch| client_epoch != core.store.epoch())
+        .is_some_and(|client_epoch| client_epoch != core.store_epoch())
     {
         return Ok(tokio::spawn(async move {
             put(
@@ -263,8 +263,8 @@ async fn start(
     }
     Ok(match topic {
         Topic::Thread(thread) => {
-            core.store.thread(&thread)?;
-            let newest = core.store.latest_seq(&thread)?;
+            core.thread(&thread)?;
+            let newest = core.thread_latest_seq(&thread)?;
             let mut log = follower(&core, &thread, last);
             tokio::spawn(async move {
                 if last > newest {
@@ -386,7 +386,7 @@ async fn start(
         }
         Topic::Setup(thread) => {
             // A thread nobody has is the topic's refusal; the first frame is the setup as it stands, `null` when it has none.
-            core.store.thread(&thread)?;
+            core.thread(&thread)?;
             let mut changes = core.setup_changes();
             tokio::spawn(async move {
                 let mut last: Option<Value> = None;
@@ -443,7 +443,7 @@ async fn start(
 
 fn ensure_git_projects(core: &Core, pairs: &[(String, String)]) -> Result<(), CoreError> {
     for (project_id, _) in pairs {
-        let project = core.store.project(project_id)?;
+        let project = core.project(project_id)?;
         if !project.is_git {
             return Err(CoreError::Invalid(
                 "That folder is not a Git repository.".into(),

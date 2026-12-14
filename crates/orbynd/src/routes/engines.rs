@@ -536,7 +536,7 @@ async fn add_custom_engine(
     ApiJson(mut engine): ApiJson<CustomEngine>,
 ) -> ApiResult<impl IntoResponse> {
     orbyn_core::agents::engines::known::prepare_custom_engine(&mut engine)?;
-    state.core.store.save_custom_engine(&engine, LOCAL_USER)?;
+    state.core.save_custom_engine(&engine, LOCAL_USER)?;
     state.core.engines.invalidate().await;
     Ok((
         StatusCode::CREATED,

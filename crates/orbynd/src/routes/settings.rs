@@ -66,7 +66,7 @@ async fn info(State(state): State<AppState>) -> Json<ServerInfo> {
         environment_theme: state.core.environment_theme().ok().flatten(),
         channel: Some(orbyn_core::settings::environment::release_channel()),
         environment_icon: state.core.environment_icon().ok().flatten(),
-        database_upgrade: state.core.store.upgrade(),
+        database_upgrade: state.core.database_upgrade(),
         crew_preview: state.core.config.crew_preview.then_some(true),
         stream: Some(super::stream_mux::VERSION),
     })
@@ -124,7 +124,7 @@ async fn set_project_preferences(
     Path(id): Path<String>,
     ApiJson(body): ApiJson<SetPreferences>,
 ) -> ApiResult<impl IntoResponse> {
-    state.core.store.project(&id)?;
+    state.core.project(&id)?;
     state.core.set_preferences(Some(&id), &body.values)?;
     Ok(Json(state.core.preferences(Some(&id))?))
 }
@@ -335,14 +335,14 @@ async fn cleanup_report(State(state): State<AppState>) -> ApiResult<impl IntoRes
 }
 
 async fn get_settings(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.store.settings()?))
+    Ok(Json(state.core.settings()?))
 }
 
 async fn put_settings(
     State(state): State<AppState>,
     ApiJson(settings): ApiJson<ServerSettings>,
 ) -> ApiResult<impl IntoResponse> {
-    state.core.store.save_settings(&settings, LOCAL_USER)?;
+    state.core.save_settings(&settings, LOCAL_USER)?;
     state.core.updates.invalidate_status();
     Ok(Json(settings))
 }

@@ -23,7 +23,6 @@ use orbyn_contracts as wire;
 use orbyn_core::CoreError;
 use orbyn_core::crew::lessons::LessonScope as CoreScope;
 use orbyn_core::crew::lessons_view::{LessonDetailView, LessonFilter, LessonListView, LessonView};
-use orbyn_core::store::CrewLesson;
 use serde::Deserialize;
 
 use crate::http::{ApiFailure, ApiJson, ApiResult, AppState};
@@ -120,7 +119,10 @@ async fn add(
 ) -> ApiResult<impl IntoResponse> {
     let scope = core_scope(body.scope, body.repo)?;
     let written = lesson(state.core.crew_lesson_add(scope, &body.text))?;
-    Ok((StatusCode::CREATED, Json(answer_lesson(&state, &written)?)))
+    Ok((
+        StatusCode::CREATED,
+        Json(answer_lesson(&state, &written.id)?),
+    ))
 }
 
 async fn edit(
@@ -129,7 +131,7 @@ async fn edit(
     ApiJson(body): ApiJson<wire::LessonEdit>,
 ) -> ApiResult<impl IntoResponse> {
     let written = lesson(state.core.crew_lesson_edit(&id, &body.text, body.rev))?;
-    Ok(Json(answer_lesson(&state, &written)?))
+    Ok(Json(answer_lesson(&state, &written.id)?))
 }
 
 async fn disable(
@@ -138,7 +140,7 @@ async fn disable(
     ApiJson(body): ApiJson<wire::LessonRev>,
 ) -> ApiResult<impl IntoResponse> {
     let written = lesson(state.core.crew_lesson_set_enabled(&id, false, body.rev))?;
-    Ok(Json(answer_lesson(&state, &written)?))
+    Ok(Json(answer_lesson(&state, &written.id)?))
 }
 
 async fn enable(
@@ -147,7 +149,7 @@ async fn enable(
     ApiJson(body): ApiJson<wire::LessonRev>,
 ) -> ApiResult<impl IntoResponse> {
     let written = lesson(state.core.crew_lesson_set_enabled(&id, true, body.rev))?;
-    Ok(Json(answer_lesson(&state, &written)?))
+    Ok(Json(answer_lesson(&state, &written.id)?))
 }
 
 async fn promote(
@@ -156,7 +158,7 @@ async fn promote(
     ApiJson(body): ApiJson<wire::LessonRev>,
 ) -> ApiResult<impl IntoResponse> {
     let written = lesson(state.core.crew_lesson_promote(&id, body.rev))?;
-    Ok(Json(answer_lesson(&state, &written)?))
+    Ok(Json(answer_lesson(&state, &written.id)?))
 }
 
 async fn demote(
@@ -165,7 +167,7 @@ async fn demote(
     ApiJson(body): ApiJson<wire::LessonDemote>,
 ) -> ApiResult<impl IntoResponse> {
     let written = lesson(state.core.crew_lesson_demote(&id, &body.repo, body.rev))?;
-    Ok(Json(answer_lesson(&state, &written)?))
+    Ok(Json(answer_lesson(&state, &written.id)?))
 }
 
 /// `DELETE /api/crew/lessons/{id}?rev=N`: the 10 s Undo's first half answers the id and the instant the window ends.
@@ -185,7 +187,7 @@ async fn undo(
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
     let written = lesson(state.core.crew_lesson_undo(&id))?;
-    Ok(Json(answer_lesson(&state, &written)?))
+    Ok(Json(answer_lesson(&state, &written.id)?))
 }
 
 async fn settings(
@@ -225,8 +227,8 @@ fn core_filter(filter: wire::LessonFilter) -> LessonFilter {
 
 /// One written lesson as the contract shows it. A repository lesson's `in_next_brief` is the brief's own choice for its
 /// repository; a global one's needs a repository the write did not name, so it answers false, as a detail without `repo`.
-fn answer_lesson(state: &AppState, written: &CrewLesson) -> ApiResult<wire::Lesson> {
-    let view = lesson(state.core.crew_lesson_detail(&written.id, None))?;
+fn answer_lesson(state: &AppState, id: &str) -> ApiResult<wire::Lesson> {
+    let view = lesson(state.core.crew_lesson_detail(id, None))?;
     Ok(lesson_of(view.lesson))
 }
 

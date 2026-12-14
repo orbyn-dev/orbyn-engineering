@@ -1,0 +1,60 @@
+//! Thin `Core` facade methods over `Store` so `orbynd` stays transport-only
+//! and never reaches through `core.store.*` directly.
+
+mod governance;
+mod threads;
+mod workspace;
+
+use orbyn_contracts::{CustomEngine, DatabaseUpgrade, ServerSettings, SkillProfile, UsageReport};
+
+use crate::Core;
+use crate::error::Result;
+
+impl Core {
+    pub fn setting(&self, key: &str) -> Result<Option<String>> {
+        self.store.setting(key)
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
+        self.store.set_setting(key, value)
+    }
+
+    pub fn settings(&self) -> Result<ServerSettings> {
+        self.store.settings()
+    }
+
+    pub fn save_settings(&self, settings: &ServerSettings, actor: &str) -> Result<()> {
+        self.store.save_settings(settings, actor)
+    }
+
+    pub fn database_upgrade(&self) -> Option<DatabaseUpgrade> {
+        self.store.upgrade()
+    }
+
+    pub fn store_epoch(&self) -> &str {
+        self.store.epoch()
+    }
+
+    pub fn save_custom_engine(&self, engine: &CustomEngine, actor: &str) -> Result<()> {
+        self.store.save_custom_engine(engine, actor)
+    }
+
+    pub fn save_skill_profile(&self, profile: &SkillProfile) -> Result<()> {
+        self.store.save_profile(profile)
+    }
+
+    pub fn delete_skill_profile(&self, id: &str) -> Result<()> {
+        self.store.delete_profile(id)
+    }
+
+    pub async fn usage_report_for_device(
+        &self,
+        settings: &ServerSettings,
+        days: Option<u32>,
+        device: Option<&str>,
+    ) -> Result<UsageReport> {
+        self.usage
+            .report_for_device(Some(&self.store), settings, days, device)
+            .await
+    }
+}

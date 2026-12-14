@@ -37,7 +37,7 @@ fn recorder(
     thread_id: &str,
     terminal_id: &str,
 ) -> ApiResult<Option<Arc<TerminalBlocks>>> {
-    state.core.store.thread(thread_id)?;
+    state.core.thread(thread_id)?;
     let session = state
         .core
         .terminals

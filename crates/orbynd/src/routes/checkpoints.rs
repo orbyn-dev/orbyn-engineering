@@ -61,8 +61,8 @@ async fn checkpoints(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
-    state.core.store.thread(&id)?;
-    Ok(Json(state.core.store.checkpoints(&id)?))
+    state.core.thread(&id)?;
+    Ok(Json(state.core.thread_checkpoints(&id)?))
 }
 
 async fn restore_workspace(
