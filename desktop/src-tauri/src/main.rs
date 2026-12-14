@@ -3,6 +3,7 @@
 mod activity;
 mod app_update;
 mod browser;
+mod child_env;
 mod chrome;
 mod core_process;
 mod desktop_origin;
@@ -44,7 +45,6 @@ struct ServiceGeneration(AtomicU64);
 /// Whether a crashed service is started again by itself, which happens once.
 #[derive(Default)]
 struct Restarts(Mutex<restart_policy::RestartPolicy>);
-
 /// Links that arrived before the service could take them.
 struct WaitingLinks(Mutex<Vec<String>>);
 

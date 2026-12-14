@@ -45,9 +45,7 @@
     "crates/orbynd/src/routes/crew.rs": 1661,
     "crates/orbynd/tests/crew/crew_live_delegation.rs": 2803,
     "crates/orbynd/tests/devices_preview/preview.rs": 1520,
-    "crates/orbynd/tests/engines/drivers.rs": 1518,
-    "desktop/src-tauri/src/browser/macos.rs": 2081,
-    "desktop/src-tauri/src/browser/windows.rs": 1644
+    "crates/orbynd/tests/engines/drivers.rs": 1518
   },
   "orbynd_git_spawns": {},
   "orbynd_store_refs": {
@@ -77,10 +75,6 @@
     "crates/orbyn-core/src/host/child_env.rs": 1,
     "crates/orbynd/src/bin/orbyn.rs": 6,
     "crates/orbynd/src/bin/orbyn_fake_engine/acp.rs": 2,
-    "crates/orbynd/src/bin/orbyn_fake_engine/shared.rs": 1,
-    "desktop/src-tauri/src/activity.rs": 1,
-    "desktop/src-tauri/src/core_process.rs": 1,
-    "desktop/src-tauri/src/power.rs": 1,
-    "desktop/src-tauri/src/snapshot/macos.rs": 1
+    "crates/orbynd/src/bin/orbyn_fake_engine/shared.rs": 1
   }
 }
