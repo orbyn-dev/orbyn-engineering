@@ -1,5 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { api } from "../../api/client";
+import { describe, expect, it, vi } from "vitest";
 import type { Approval, Project, Thread } from "../../api/types";
 import { projects } from "../../../mock/fixtures";
 import { useWorkspace } from "./workspace";
@@ -9,7 +8,51 @@ const thread = (id: string, projectId: string, title = id, scratch = false): Thr
   ({ id, project_id: projectId, title, scratch } as Thread);
 const ready = <T,>(data: T) => ({ data, error: null, loading: false });
 
-afterEach(() => vi.restoreAllMocks());
+type Handler<T> = () => T | Promise<T>;
+interface PollingHandlers {
+  projects?: Handler<Project[]>;
+  allThreads?: Handler<Thread[]>;
+  threads?: (projectId: string) => Thread[] | Promise<Thread[]>;
+  pendingApprovals?: Handler<Approval[]>;
+}
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+function stubPollingFetch(initial: PollingHandlers) {
+  const handlers: PollingHandlers = { ...initial };
+  const counts = { projects: 0, allThreads: 0, threads: 0, pendingApprovals: 0 };
+  const run = async <T,>(fn: () => T | Promise<T>): Promise<Response> => {
+    try {
+      return json(await fn());
+    } catch (err) {
+      return json({ code: "unavailable", message: err instanceof Error ? err.message : "unavailable" }, 503);
+    }
+  };
+  vi.stubGlobal("fetch", async (input: string | URL | Request): Promise<Response> => {
+    const raw = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const url = new URL(raw, "http://localhost");
+    if (url.pathname === "/api/projects") {
+      counts.projects += 1;
+      return handlers.projects ? run(handlers.projects) : json([]);
+    }
+    if (url.pathname === "/api/threads") {
+      const projectId = url.searchParams.get("project_id");
+      if (projectId !== null) {
+        counts.threads += 1;
+        return handlers.threads ? run(() => handlers.threads!(projectId)) : json([]);
+      }
+      counts.allThreads += 1;
+      return handlers.allThreads ? run(handlers.allThreads) : json([]);
+    }
+    if (url.pathname === "/api/approvals" && url.searchParams.get("state") === "pending") {
+      counts.pendingApprovals += 1;
+      return handlers.pendingApprovals ? run(handlers.pendingApprovals) : json([]);
+    }
+    throw new Error(`unexpected fetch ${raw}`);
+  });
+  return { counts, handlers };
+}
 
 describe("consolidated thread polling", () => {
   it("uses one list, preserving project order, empty projects, scratch and stable references", async () => {
@@ -17,14 +60,15 @@ describe("consolidated thread polling", () => {
     const one = thread("one", "a"), two = thread("two", "a"), other = thread("other", "b");
     const scratch = thread("scratch", "hidden", "scratch", true);
     useWorkspace.setState({ projects: ready([a, b, empty]), threadIds: {}, threads: {}, approvals: ready([]) });
-    vi.spyOn(api, "projects").mockResolvedValue([a, b, empty]);
-    vi.spyOn(api, "pendingApprovals").mockResolvedValue([]);
-    const all = vi.spyOn(api, "allThreads").mockResolvedValue([two, other, scratch, one]);
-    const perProject = vi.spyOn(api, "threads");
+    const server = stubPollingFetch({
+      projects: () => [a, b, empty],
+      pendingApprovals: () => [],
+      allThreads: () => [two, other, scratch, one],
+    });
     await useWorkspace.getState().refreshAll({ quick: true });
     let state = useWorkspace.getState();
-    expect(all).toHaveBeenCalledTimes(1);
-    expect(perProject).not.toHaveBeenCalled();
+    expect(server.counts.allThreads).toBe(1);
+    expect(server.counts.threads).toBe(0);
     expect(state.threadIds.a?.data).toEqual(["two", "one"]);
     expect(state.threadIds.b?.data).toEqual(["other"]);
     expect(state.threadIds.empty?.data).toEqual([]);
@@ -40,14 +84,15 @@ describe("consolidated thread polling", () => {
     const a = project("a"), b = project("b");
     const old = thread("old", "b"), scratch = thread("scratch", "hidden", "scratch", true);
     useWorkspace.setState({ projects: ready([a, b]), threadIds: { b: ready(["old"]) }, threads: { old, scratch }, approvals: ready([]) });
-    vi.spyOn(api, "projects").mockResolvedValue([a, b]);
-    vi.spyOn(api, "pendingApprovals").mockResolvedValue([]);
-    vi.spyOn(api, "allThreads").mockRejectedValue(new Error("unavailable"));
-    const perProject = vi.spyOn(api, "threads").mockImplementation((id) => id === "a"
-      ? Promise.resolve([thread("fresh", "a")]) : Promise.reject(new Error("failed")));
+    const server = stubPollingFetch({
+      projects: () => [a, b],
+      pendingApprovals: () => [],
+      allThreads: () => Promise.reject(new Error("unavailable")),
+      threads: (id) => (id === "a" ? [thread("fresh", "a")] : Promise.reject(new Error("failed"))),
+    });
     await useWorkspace.getState().refreshAll({ quick: true });
     const state = useWorkspace.getState();
-    expect(perProject).toHaveBeenCalledTimes(2);
+    expect(server.counts.threads).toBe(2);
     expect(state.threadIds.a?.data).toEqual(["fresh"]);
     expect(state.threadIds.b?.data).toEqual(["old"]);
     expect(state.threadIds.b?.error).not.toBeNull();
@@ -57,14 +102,16 @@ describe("consolidated thread polling", () => {
   it("does not replace a newer project refresh with a late global result", async () => {
     const a = project("a"), b = project("b");
     useWorkspace.setState({ projects: ready([a, b]), threadIds: {}, threads: {}, approvals: ready([]) });
-    vi.spyOn(api, "projects").mockResolvedValue([a, b]);
-    vi.spyOn(api, "pendingApprovals").mockResolvedValue([]);
     let resolve!: (threads: Thread[]) => void;
     const waiting = new Promise<Thread[]>((done) => { resolve = done; });
-    const all = vi.spyOn(api, "allThreads").mockReturnValue(waiting);
-    vi.spyOn(api, "threads").mockResolvedValue([thread("new", "a")]);
+    const server = stubPollingFetch({
+      projects: () => [a, b],
+      pendingApprovals: () => [],
+      allThreads: () => waiting,
+      threads: () => [thread("new", "a")],
+    });
     const poll = useWorkspace.getState().refreshAll({ quick: true });
-    await vi.waitFor(() => expect(all).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(server.counts.allThreads).toBe(1));
     await useWorkspace.getState().refreshThreads("a");
     resolve([thread("old", "a"), thread("other", "b")]);
     await poll;
@@ -85,78 +132,88 @@ describe("idle approval polling", () => {
 
   it("reads one project list and one thread list, and no approvals, with no run to watch", async () => {
     useWorkspace.setState({ projects: ready([a]), threadIds: {}, threads: {}, approvals: ready([]) });
-    const projectsRead = vi.spyOn(api, "projects").mockResolvedValue([a]);
-    const all = vi.spyOn(api, "allThreads").mockResolvedValue([thread("one", "a")]);
-    const perProject = vi.spyOn(api, "threads");
-    const approvals = vi.spyOn(api, "pendingApprovals");
+    const server = stubPollingFetch({
+      projects: () => [a],
+      allThreads: () => [thread("one", "a")],
+    });
     await useWorkspace.getState().refreshAll({ quick: true });
-    expect(projectsRead).toHaveBeenCalledTimes(1);
-    expect(all).toHaveBeenCalledTimes(1);
-    expect(perProject).not.toHaveBeenCalled();
-    expect(approvals).not.toHaveBeenCalled();
+    expect(server.counts.projects).toBe(1);
+    expect(server.counts.allThreads).toBe(1);
+    expect(server.counts.threads).toBe(0);
+    expect(server.counts.pendingApprovals).toBe(0);
   });
 
   it("reads approvals when the thread list fails, since a run elsewhere may be waiting", async () => {
     useWorkspace.setState({ projects: ready([a]), threadIds: {}, threads: {}, approvals: ready([]) });
-    vi.spyOn(api, "projects").mockResolvedValue([a]);
-    vi.spyOn(api, "allThreads").mockRejectedValue(new Error("unavailable"));
-    vi.spyOn(api, "threads").mockResolvedValue([]);
-    const approvals = vi.spyOn(api, "pendingApprovals").mockResolvedValue([{ id: "ap" } as Approval]);
+    const server = stubPollingFetch({
+      projects: () => [a],
+      allThreads: () => Promise.reject(new Error("unavailable")),
+      threads: () => [],
+      pendingApprovals: () => [{ id: "ap" } as Approval],
+    });
     await useWorkspace.getState().refreshAll({ quick: true });
-    expect(approvals).toHaveBeenCalledTimes(1);
+    expect(server.counts.pendingApprovals).toBe(1);
     expect(useWorkspace.getState().approvals.data?.map((entry) => entry.id)).toEqual(["ap"]);
   });
 
   it("reads approvals while the project catalog fails, then idles again once it reads", async () => {
     useWorkspace.setState({ projects: ready([a]), threadIds: {}, threads: {}, approvals: ready([]) });
-    const projectsRead = vi.spyOn(api, "projects").mockRejectedValue(new Error("unavailable"));
-    vi.spyOn(api, "allThreads").mockResolvedValue([thread("one", "a")]);
-    const approvals = vi.spyOn(api, "pendingApprovals").mockResolvedValue([{ id: "ap" } as Approval]);
+    const server = stubPollingFetch({
+      projects: () => Promise.reject(new Error("unavailable")),
+      allThreads: () => [thread("one", "a")],
+      pendingApprovals: () => [{ id: "ap" } as Approval],
+    });
     // The failed read may hide a project added since the last good one, so its waiting run is unseen.
     await useWorkspace.getState().refreshAll({ quick: true });
     expect(useWorkspace.getState().projects.error).not.toBeNull();
-    expect(approvals).toHaveBeenCalledTimes(1);
+    expect(server.counts.pendingApprovals).toBe(1);
     expect(useWorkspace.getState().approvals.data?.map((entry) => entry.id)).toEqual(["ap"]);
     // The catalog reads again and the pending clears, then the idle poll leaves approvals alone.
-    projectsRead.mockResolvedValue([a]);
-    vi.mocked(api.pendingApprovals).mockResolvedValue([]);
+    server.handlers.projects = () => [a];
+    server.handlers.pendingApprovals = () => [];
     await useWorkspace.getState().refreshAll({ quick: true });
     await useWorkspace.getState().refreshAll({ quick: true });
     expect(useWorkspace.getState().projects.error).toBeNull();
-    expect(approvals).toHaveBeenCalledTimes(2);
+    expect(server.counts.pendingApprovals).toBe(2);
   });
 
   it("keeps one approvals read a poll while a run known from the last poll can wait on one", async () => {
     const one = active(thread("one", "a"));
     useWorkspace.setState({ projects: ready([a]), threadIds: {}, threads: { one }, approvals: ready([]) });
-    vi.spyOn(api, "projects").mockResolvedValue([a]);
-    vi.spyOn(api, "allThreads").mockResolvedValue([one]);
-    const approvals = vi.spyOn(api, "pendingApprovals").mockResolvedValue([{ id: "ap" } as Approval]);
+    const server = stubPollingFetch({
+      projects: () => [a],
+      allThreads: () => [one],
+      pendingApprovals: () => [{ id: "ap" } as Approval],
+    });
     await useWorkspace.getState().refreshAll({ quick: true });
-    expect(approvals).toHaveBeenCalledTimes(1);
+    expect(server.counts.pendingApprovals).toBe(1);
     expect(useWorkspace.getState().approvals.data?.map((entry) => entry.id)).toEqual(["ap"]);
   });
 
   it("asks in the same poll that first sees a run that started since the last one", async () => {
     useWorkspace.setState({ projects: ready([a]), threadIds: {}, threads: {}, approvals: ready([]) });
-    vi.spyOn(api, "projects").mockResolvedValue([a]);
-    vi.spyOn(api, "allThreads").mockResolvedValue([active(thread("one", "a"))]);
-    const approvals = vi.spyOn(api, "pendingApprovals").mockResolvedValue([{ id: "ap" } as Approval]);
+    const server = stubPollingFetch({
+      projects: () => [a],
+      allThreads: () => [active(thread("one", "a"))],
+      pendingApprovals: () => [{ id: "ap" } as Approval],
+    });
     await useWorkspace.getState().refreshAll({ quick: true });
-    expect(approvals).toHaveBeenCalledTimes(1);
+    expect(server.counts.pendingApprovals).toBe(1);
     expect(useWorkspace.getState().approvals.data?.map((entry) => entry.id)).toEqual(["ap"]);
   });
 
   it("keeps reading one pending on screen so it clears when its run ends elsewhere", async () => {
     useWorkspace.setState({ projects: ready([a]), threadIds: {}, threads: {}, approvals: ready([{ id: "ap" } as Approval]) });
-    vi.spyOn(api, "projects").mockResolvedValue([a]);
-    vi.spyOn(api, "allThreads").mockResolvedValue([thread("one", "a")]);
-    const approvals = vi.spyOn(api, "pendingApprovals").mockResolvedValue([]);
+    const server = stubPollingFetch({
+      projects: () => [a],
+      allThreads: () => [thread("one", "a")],
+      pendingApprovals: () => [],
+    });
     await useWorkspace.getState().refreshAll({ quick: true });
-    expect(approvals).toHaveBeenCalledTimes(1);
+    expect(server.counts.pendingApprovals).toBe(1);
     expect(useWorkspace.getState().approvals.data).toEqual([]);
     // The list is empty and no run is listed now: the next idle poll leaves it alone.
     await useWorkspace.getState().refreshAll({ quick: true });
-    expect(approvals).toHaveBeenCalledTimes(1);
+    expect(server.counts.pendingApprovals).toBe(1);
   });
 });
