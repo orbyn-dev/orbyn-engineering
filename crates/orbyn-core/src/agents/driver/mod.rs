@@ -832,6 +832,8 @@ pub(crate) fn diff_activity(diff: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn a_probe_dir_is_created_private_and_removed_on_drop() {
@@ -841,7 +843,6 @@ mod tests {
         assert!(path.is_dir());
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
             let mode = std::fs::metadata(&path).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o700);
         }
@@ -856,15 +857,11 @@ mod tests {
         std::fs::create_dir_all(&path).unwrap();
         std::fs::write(path.join("agent-device-token"), "t").unwrap();
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         let dir = ProbeDir::create(path.clone()).unwrap();
         assert!(path.join("agent-device-token").is_file(), "the token stays");
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
             let mode = std::fs::metadata(&path).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o700);
         }
@@ -876,11 +873,13 @@ mod tests {
     #[test]
     fn a_probe_dir_refuses_a_symlink_at_its_path() {
         let root = crate::testing::TempDir::new();
-        let target = root.path().join("elsewhere");
+        let (target, link) = (root.path().join("elsewhere"), root.path().join("warm-3"));
         std::fs::create_dir_all(&target).unwrap();
-        let link = root.path().join("warm-3");
         std::os::unix::fs::symlink(&target, &link).unwrap();
-        assert!(ProbeDir::create(link).is_err());
+        let Err(crate::error::CoreError::Io(e)) = ProbeDir::create(link) else {
+            panic!()
+        };
+        assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists);
         assert!(target.is_dir(), "the link's target is left alone");
     }
 

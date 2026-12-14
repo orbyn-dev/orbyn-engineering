@@ -17,6 +17,10 @@ use orbyn_contracts as wire;
 
 pub(super) const DAY: i64 = 86_400;
 
+fn not_found<T>(res: crate::error::Result<T>) {
+    assert!(res.is_err_and(|e| e.code() == "not_found"));
+}
+
 /// The stored merge row of a task, as the fixture wrote it.
 fn stored_merge(w: &World, task: &str) -> MergeRecord {
     w.core.store.crew_merge(task).unwrap().unwrap()
@@ -582,11 +586,7 @@ async fn areas_are_counted_per_project_and_by_repository() {
         count(&a.w.core.autopilot_trust(NOW, None).unwrap()),
         (10, 1)
     );
-    assert!(
-        a.w.core
-            .autopilot_trust(NOW, Some("no-such-project"))
-            .is_err()
-    );
+    not_found(a.w.core.autopilot_trust(NOW, Some("no-such-project")));
     // A revert in the other project counts there.
     let revert = |task: &str, at: i64| {
         let commit = format!("{:040x}", 0xbeef_u64);
@@ -999,9 +999,9 @@ async fn the_trust_record_requires_ten_solo_merges_and_scans_real_local_non_crew
 async fn the_reads_answer_not_found_with_the_flag_off() {
     let w = world(false, Arc::new(|_, _| Turn::Hang)).await;
     let page = Page::new(None, None).unwrap();
-    assert!(w.core.autopilot_areas("p", page, NOW).is_err());
-    assert!(w.core.autopilot_area_history("p", "src/a").is_err());
-    assert!(w.core.autopilot_thresholds().is_err());
+    not_found(w.core.autopilot_areas("p", page, NOW));
+    not_found(w.core.autopilot_area_history("p", "src/a"));
+    not_found(w.core.autopilot_thresholds());
 }
 
 #[tokio::test]
@@ -1021,13 +1021,11 @@ async fn the_thresholds_are_served_as_proposed() {
         ),
         (30, 10, 1, 30, 10, 30, 10, true)
     );
-    let history =
-        r.w.core
-            .autopilot_area_history(&r.project, "src/a")
-            .unwrap();
+    let hist = |p, a| r.w.core.autopilot_area_history(p, a);
+    let history = hist(&r.project, "src/a").unwrap();
     assert!(history.events.is_empty() && !history.truncated);
-    assert!(r.w.core.autopilot_area_history(&r.project, "").is_err());
-    assert!(r.w.core.autopilot_area_history("../x", "src/a").is_err());
+    assert!(hist(&r.project, "").unwrap_err().code() == "invalid_input");
+    assert!(hist("../x", "src/a").unwrap_err().code() == "invalid_input");
 }
 
 /// Two more merges in the project's area `src/x` on another branch, so the window holds 6: one already reverted.

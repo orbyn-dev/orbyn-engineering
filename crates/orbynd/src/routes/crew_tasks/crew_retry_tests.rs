@@ -207,7 +207,7 @@ async fn a_reassign_needs_the_engine_in_its_body_and_refuses_an_unknown_task_and
         .move_crew_task(&passed, "verifying", None)
         .unwrap();
     let mut value: Value = serde_json::from_str(include_str!(
-        "../../../../docs/crew/protocol/schemas/examples/evidence.valid.test-pass.json"
+        "../../../../../docs/crew/protocol/schemas/examples/evidence.valid.test-pass.json"
     ))
     .unwrap();
     value["crew_id"] = json!(task.crew_id);
