@@ -47,6 +47,9 @@ const STATE_PRIORITY: readonly BotState[] = [
 const MAX_PRESENCE_THREADS = 12;
 const PRESENCE_READ_CONCURRENCY = 4;
 const PRESENCE_POLL_MS = 12_000;
+const PRESENCE_ACTIVE_TTL_MS = 10_000;
+const PRESENCE_IDLE_BASE_TTL_MS = 60_000;
+const PRESENCE_MAX_BACKOFF_TTL_MS = 300_000;
 
 export const ROLE_ACTIVE_LABEL: Record<BotRole, string> = {
   chief_of_staff: "Planning",
@@ -164,12 +167,17 @@ export function presenceTaskLine(
   return `${first.label} · ${title}${suffix}`;
 }
 
+function threadSignature(thread: Thread): string {
+  return `${thread.id}:${thread.updated_at}:${thread.title}:${thread.active_run?.state ?? ""}:${thread.last_run_state ?? ""}:${thread.lifecycle?.limit ? "1" : "0"}`;
+}
+
 function candidateThreads(threadsMap: Readonly<Record<string, Thread>>, projectId: string | null): Thread[] {
   if (!projectId) return [];
   return Object.values(threadsMap)
     .filter(
       (thread) =>
         thread.project_id === projectId &&
+        !thread.project_removed &&
         !thread.scratch &&
         !thread.lifecycle?.archived_at &&
         !thread.lifecycle?.settled_at &&
@@ -184,26 +192,201 @@ function candidateThreads(threadsMap: Readonly<Record<string, Thread>>, projectI
     .slice(0, MAX_PRESENCE_THREADS);
 }
 
+function candidateThreadsKey(threadsMap: Readonly<Record<string, Thread>>, projectId: string | null): string {
+  if (!projectId) return "";
+  return candidateThreads(threadsMap, projectId).map(threadSignature).join("\n");
+}
+
+interface PresenceCacheEntry {
+  stamp: string;
+  status: "ok" | "not_found";
+  bots: DelegatedBotSummary[];
+  goal?: CrewGoal;
+  isLive: boolean;
+  expiresAt: number;
+  backoffStep: number;
+}
+
+type ThreadBotsRead = Awaited<ReturnType<typeof readCrewThreadBotsSafe>>;
+
+interface InFlightPresenceRead {
+  controller: AbortController;
+  promise: Promise<ThreadBotsRead>;
+  activeCallers: number;
+}
+
+/** Per-thread TTL + backoff cache and in-flight deduplicator for presence polling. */
+export class PresenceReadCache {
+  readonly entries = new Map<string, PresenceCacheEntry>();
+  readonly inFlight = new Map<string, InFlightPresenceRead>();
+
+  clear(): void {
+    this.entries.clear();
+    this.inFlight.clear();
+  }
+
+  invalidateLive(): void {
+    for (const [id, entry] of this.entries) {
+      if (entry.isLive) this.entries.delete(id);
+    }
+  }
+
+  prune(activeIds: ReadonlySet<string>): void {
+    for (const id of this.entries.keys()) {
+      if (!activeIds.has(id)) this.entries.delete(id);
+    }
+  }
+}
+
+export interface ReadPresenceOptions {
+  cache?: PresenceReadCache;
+  now?: () => number;
+}
+
+function readThreadWithCache(
+  threadId: string,
+  signal: AbortSignal,
+  cache?: PresenceReadCache,
+): Promise<ThreadBotsRead | null> {
+  if (signal.aborted) return Promise.resolve(null);
+  if (!cache) return readCrewThreadBotsSafe(threadId, signal);
+
+  const existing = cache.inFlight.get(threadId);
+  let entry: InFlightPresenceRead;
+  if (existing && !existing.controller.signal.aborted) {
+    entry = existing;
+  } else {
+    const controller = new AbortController();
+    const promise = readCrewThreadBotsSafe(threadId, controller.signal);
+    entry = { controller, promise, activeCallers: 0 };
+    cache.inFlight.set(threadId, entry);
+    void promise.finally(() => {
+      if (cache.inFlight.get(threadId) === entry) cache.inFlight.delete(threadId);
+    });
+  }
+
+  entry.activeCallers += 1;
+  let released = false;
+  const release = (abortIfLast: boolean) => {
+    if (released) return;
+    released = true;
+    entry.activeCallers -= 1;
+    if (abortIfLast && entry.activeCallers <= 0) {
+      if (cache.inFlight.get(threadId) === entry) cache.inFlight.delete(threadId);
+      entry.controller.abort();
+    }
+  };
+
+  return new Promise<ThreadBotsRead | null>((resolve, reject) => {
+    const onAbort = () => {
+      release(true);
+      resolve(null);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    entry.promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        release(false);
+        resolve(signal.aborted ? null : value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        release(false);
+        if (signal.aborted) resolve(null);
+        else reject(error);
+      },
+    );
+  });
+}
+
+function backoffTtlMs(step: number): number {
+  return Math.min(PRESENCE_IDLE_BASE_TTL_MS * 2 ** step, PRESENCE_MAX_BACKOFF_TTL_MS);
+}
+
 /** A missing channel belongs to that thread. Keep reading the other candidates. */
-export async function readPresenceBots(threads: readonly Thread[], signal: AbortSignal) {
+export async function readPresenceBots(
+  threads: readonly Thread[],
+  signal: AbortSignal,
+  options?: ReadPresenceOptions,
+) {
   const bots: BotRead = {};
   const goals: Record<string, CrewGoal> = {};
   const unavailable = new Set<string>();
+  const cache = options?.cache;
+  const now = (options?.now ?? Date.now)();
+  const seen = new Set<string>();
+  const uniqueThreads = threads.filter((thread) => {
+    if (seen.has(thread.id)) return false;
+    seen.add(thread.id);
+    return true;
+  });
   let cursor = 0;
   const worker = async () => {
-    while (!signal.aborted && cursor < threads.length) {
-      const thread = threads[cursor++]!;
-      const result = await readCrewThreadBotsSafe(thread.id, signal);
-      if (signal.aborted) return;
+    while (!signal.aborted && cursor < uniqueThreads.length) {
+      const thread = uniqueThreads[cursor++]!;
+      const stamp = threadSignature(thread);
+      const cached = cache?.entries.get(thread.id);
+      if (cached && cached.stamp === stamp && now < cached.expiresAt) {
+        if (cached.status === "ok") {
+          bots[thread.id] = cached.bots;
+          if (cached.goal) goals[thread.id] = cached.goal;
+        }
+        continue;
+      }
+
+      const result = await readThreadWithCache(thread.id, signal, cache);
+      if (!result || signal.aborted) return;
       if (result.status === "ok" && result.data.thread_id === thread.id) {
         const matching = result.data.bots.filter((bot) => bot.thread_id === thread.id);
+        const hasMismatch = matching.length !== result.data.bots.length;
         bots[thread.id] = matching;
         if (result.data.goal) goals[thread.id] = result.data.goal;
-        if (matching.length !== result.data.bots.length) unavailable.add(thread.id);
-      } else if (result.status !== "not_found") unavailable.add(thread.id);
+        if (hasMismatch) {
+          unavailable.add(thread.id);
+          cache?.entries.delete(thread.id);
+        } else if (cache) {
+          const isLive =
+            Boolean(thread.active_run) ||
+            matching.some((bot) => bot.state !== "dormant" && bot.state !== "retired");
+          const prevStep =
+            cached && cached.stamp === stamp && cached.status === "ok" && !cached.isLive
+              ? cached.backoffStep + 1
+              : 0;
+          const ttl = isLive ? PRESENCE_ACTIVE_TTL_MS : backoffTtlMs(prevStep);
+          cache.entries.set(thread.id, {
+            stamp,
+            status: "ok",
+            bots: matching,
+            goal: result.data.goal ?? undefined,
+            isLive,
+            expiresAt: now + ttl,
+            backoffStep: isLive ? 0 : prevStep,
+          });
+        }
+      } else if (result.status === "not_found") {
+        if (cache) {
+          const prevStep =
+            cached && cached.stamp === stamp && cached.status === "not_found"
+              ? cached.backoffStep + 1
+              : 0;
+          cache.entries.set(thread.id, {
+            stamp,
+            status: "not_found",
+            bots: [],
+            isLive: false,
+            expiresAt: now + backoffTtlMs(prevStep),
+            backoffStep: prevStep,
+          });
+        }
+      } else {
+        unavailable.add(thread.id);
+        cache?.entries.delete(thread.id);
+      }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(PRESENCE_READ_CONCURRENCY, threads.length) }, worker));
+  await Promise.all(
+    Array.from({ length: Math.min(PRESENCE_READ_CONCURRENCY, uniqueThreads.length) }, worker),
+  );
   return { bots, goals, unavailable };
 }
 
@@ -281,34 +464,27 @@ export type TeamSnapshot = ReturnType<typeof useCrewTeamPresence>;
  * has no Crew channel for a thread.
  */
 export function useCrewTeamPresence(projectId: string | null) {
-  const threadsMap = useWorkspace((state) => state.threads);
+  const threadsKey = useWorkspace((state) => candidateThreadsKey(state.threads, projectId));
   const crewPreview = useConnection((state) => state.crewPreview);
-  const threads = useMemo(() => candidateThreads(threadsMap, projectId), [threadsMap, projectId]);
+  const threads = useMemo(
+    () => (threadsKey ? candidateThreads(useWorkspace.getState().threads, projectId) : []),
+    [projectId, threadsKey],
+  );
   const connection = useConnectionKind();
   const [snapshot, setSnapshot] = useState<PresenceSnapshot>(emptySnapshot);
   const [refresh, setRefresh] = useState(0);
+  const [cache] = useState(() => new PresenceReadCache());
   const previous = useRef<BotRead>({});
+
   useEffect(() => {
     previous.current = {};
-    const clear = () => { previous.current = {}; };
-    document.addEventListener("visibilitychange", clear);
-    return () => document.removeEventListener("visibilitychange", clear);
-  }, [projectId, connection, crewPreview]);
-
-  const threadsKey = useMemo(
-    () =>
-      threads
-        .map(
-          (thread) =>
-            `${thread.id}:${thread.updated_at}:${thread.active_run?.state ?? ""}:${thread.last_run_state ?? ""}:${thread.lifecycle?.limit ? "1" : "0"}`,
-        )
-        .join(","),
-    [threads],
-  );
+    cache.clear();
+  }, [projectId, connection, crewPreview, refresh, cache]);
 
   useEffect(() => {
     if (!crewPreview || !projectId || threads.length === 0) {
       previous.current = {};
+      cache.clear();
       setSnapshot(emptySnapshot);
       return;
     }
@@ -316,38 +492,77 @@ export function useCrewTeamPresence(projectId: string | null) {
       setSnapshot((last) => ({ ...last, reconnecting: true, reactions: {} }));
       return;
     }
+    cache.prune(new Set(threads.map((thread) => thread.id)));
     const controller = new AbortController();
     let loading = false;
-    const load = async () => {
-      if (loading) return;
-      loading = true;
-      const { bots: next, unavailable } = await readPresenceBots(threads, controller.signal);
-      loading = false;
-      if (controller.signal.aborted || document.visibilityState === "hidden") return;
-      const reactions = teamReactions(previous.current, next);
-      previous.current = next;
-      setSnapshot((last) => {
-        const bots = { ...next };
-        const sampled = threads.map((thread) => {
-          if (last.project !== projectId || !unavailable.has(thread.id)) return thread;
-          const prior = last.bots[thread.id];
-          if (prior) bots[thread.id] = prior;
-          return last.threads.find((entry) => entry.id === thread.id) ?? thread;
-        });
-        return { project: projectId, bots, reactions, threads: sampled, unavailable, reconnecting: false };
-      });
+    let timer: number | null = null;
+    const stopPolling = () => {
+      if (timer !== null) {
+        window.clearInterval(timer);
+        timer = null;
+      }
     };
-    void load();
-    const timer = window.setInterval(() => {
-      if (document.visibilityState !== "hidden") void load();
-    }, PRESENCE_POLL_MS);
+    const isHidden = () => document.visibilityState === "hidden";
+    const load = async (bypassLiveCache = false) => {
+      if (loading || controller.signal.aborted || isHidden()) return;
+      loading = true;
+      try {
+        if (bypassLiveCache) cache.invalidateLive();
+        const { bots: next, unavailable } = await readPresenceBots(threads, controller.signal, {
+          cache,
+        });
+        if (controller.signal.aborted || isHidden()) return;
+        const reactions = teamReactions(previous.current, next);
+        previous.current = next;
+        setSnapshot((last) => {
+          const bots = { ...next };
+          const sampled = threads.map((thread) => {
+            if (last.project !== projectId || !unavailable.has(thread.id)) return thread;
+            const prior = last.bots[thread.id];
+            if (prior) bots[thread.id] = prior;
+            return last.threads.find((entry) => entry.id === thread.id) ?? thread;
+          });
+          return {
+            project: projectId,
+            bots,
+            reactions,
+            threads: sampled,
+            unavailable,
+            reconnecting: false,
+          };
+        });
+      } finally {
+        loading = false;
+      }
+    };
+    const startPolling = () => {
+      if (timer !== null || document.visibilityState === "hidden") return;
+      timer = window.setInterval(() => {
+        void load();
+      }, PRESENCE_POLL_MS);
+    };
+    const onVisibilityChange = () => {
+      previous.current = {};
+      if (document.visibilityState === "hidden") {
+        stopPolling();
+      } else {
+        void load(true);
+        startPolling();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    if (document.visibilityState !== "hidden") {
+      void load();
+      startPolling();
+    }
     return () => {
       controller.abort();
-      window.clearInterval(timer);
+      stopPolling();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
     // threads are captured through threadsKey; identity changes every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [crewPreview, projectId, threadsKey, connection, refresh]);
+  }, [crewPreview, projectId, threadsKey, connection, refresh, cache]);
 
   return useMemo(() => {
     const current = snapshot.project === projectId ? snapshot : emptySnapshot;
