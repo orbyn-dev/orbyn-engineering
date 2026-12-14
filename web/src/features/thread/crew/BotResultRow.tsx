@@ -6,7 +6,7 @@ import { botReviewNotice } from "../../../product/timeline/botResult";
 import type { BotResultItem } from "../../../product/timeline/types";
 import { Markdown } from "../../content";
 import { BotFace, useBotSessionFocus } from "../../crew";
-import { TimelineThread, useThreadOfTimeline } from "../timelineThread";
+import { TimelineThread, useThreadOfTimeline } from "../timeline/timelineThread";
 import { botFaceRoleOf } from "./botMapping";
 import { useCrewReplyTargets } from "./useComposerCrew";
 import "./crewThread.css";

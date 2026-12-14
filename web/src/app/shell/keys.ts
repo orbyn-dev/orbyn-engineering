@@ -127,6 +127,14 @@ export function useGlobalKeys(route: Route) {
         event.preventDefault();
         return;
       }
+      if (!rules.some((rule) => rule.command === "ide.toggleMode") && matchesKey("mod+alt+e", event)) {
+        if (runShellCommand("ide.toggleMode", route)) event.preventDefault();
+        return;
+      }
+      if (!rules.some((rule) => rule.command === "ide.toggleDock") && !keyContext(route).previewFocus && matchesKey("mod+l", event)) {
+        if (runShellCommand("ide.toggleDock", route)) event.preventDefault();
+        return;
+      }
       const digit = /^Digit([1-9])$/.exec(event.code);
       if (digit && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey) {
         if (runShellCommand(`thread.jump.${digit[1]}`, route)) event.preventDefault();

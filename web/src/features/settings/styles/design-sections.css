@@ -1,0 +1,368 @@
+/* Confirm dialog card: .card and .kv in the design. */
+.set-dlg-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--color-sunken);
+}
+.set-dlg-kv {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  min-height: 26px;
+  color: var(--color-muted);
+}
+.set-dlg-kv b {
+  min-width: 0;
+  font-weight: 400;
+  color: var(--color-text);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.set-dlg-kv b.mono {
+  font-family: var(--font-mono);
+}
+/* The Danger row's action reads as red text, not a button. */
+.set-red-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-danger);
+  font: inherit;
+  cursor: pointer;
+}
+.set-red-link:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.set-red-link:hover:not(:disabled) {
+  text-decoration: underline;
+}
+/* Checkouts: a column of folders, right-aligned, under a top-aligned label (s-x-projects-general). */
+.setting-line:has(.set-checkouts) {
+  align-items: flex-start;
+}
+.set-checkouts {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  max-width: 100%;
+  font-size: 13px;
+  color: var(--color-muted);
+}
+.set-checkouts .mono {
+  color: var(--color-text);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.settings-page .setting-line-control input.set-name-input {
+  width: 200px;
+  max-width: 100%;
+}
+
+/* A table cell holding the inheritance icon and a switch, ten pixels apart. */
+.set-inline-control {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+}
+.settings-page .setting-line-control .mono {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+/* Banner and empty state, as the settings frames draw them. */
+.set-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin: 10px 0;
+  padding: 10px 14px;
+  border-radius: var(--radius-14);
+  background: var(--color-sunken);
+  color: var(--color-text);
+  font-size: var(--text-nav);
+}
+.set-banner.err {
+  background: var(--color-dangerSoft);
+}
+.set-banner.info {
+  background: var(--color-blueSoft);
+}
+.set-banner > svg {
+  flex: none;
+}
+.set-banner > div {
+  min-width: 0;
+  flex: 1 1 180px;
+}
+.set-banner-end {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+.set-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 0;
+}
+.set-empty h3 {
+  margin: 0;
+  font-size: var(--text-section);
+  font-weight: 500;
+  color: var(--color-text);
+}
+.set-empty p {
+  margin: 0;
+  color: var(--color-muted);
+}
+/* A grey card of facts, one per line, label left and value right (.card, .kv). */
+.set-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--color-sunken);
+}
+.set-facts > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px 16px;
+  min-height: 26px;
+  color: var(--color-muted);
+}
+.set-facts b {
+  min-width: 0;
+  font-weight: 400;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+.set-time {
+  color: var(--color-muted);
+}
+.set-checking {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-muted);
+}
+/* The updater's 11px ring follows the published Maintenance state frames. */
+.set-update-spinner {
+  display: inline-block;
+  flex: none;
+  width: 11px;
+  height: 11px;
+  border: 1.6px solid var(--color-borderStrong);
+  border-top-color: var(--color-textSoft);
+  border-radius: 50%;
+}
+
+/* OpenTelemetry endpoints: mono, 300px; a failed check outlines red and says so (s-x-maint-otel). */
+.settings-page .setting-line-control input.set-endpoint-input {
+  width: 300px;
+  max-width: 100%;
+  font-family: var(--font-mono);
+}
+.settings-page .setting-line-control input.set-endpoint-input[aria-invalid="true"] {
+  border-color: var(--color-danger);
+}
+.settings-page .setting-line:has(.set-endpoint-input[aria-invalid="true"]) .setting-line-desc {
+  color: var(--color-danger);
+}
+.set-muted {
+  color: var(--color-muted);
+}
+/* A custom model's arrows sit together, then Remove, then its switch (s-x-provider-detail). */
+.set-model-moves {
+  display: inline-flex;
+  gap: 2px;
+  margin-left: 2px;
+}
+.setting-line-control:has(> .set-model-moves, > * > .set-model-moves) {
+  gap: 10px;
+}
+.set-grp .set-pill {
+  margin-left: 8px;
+}
+/* The model id field under a fallback model's Other… (s-x-projects-fallback-other). */
+.set-fallback {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  max-width: 100%;
+}
+.set-fallback-id {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  max-width: 100%;
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+}
+.settings-page .setting-line-control .set-fallback-id input {
+  width: 240px;
+  max-width: 100%;
+}
+.set-facts-head {
+  margin-bottom: 4px;
+}
+.set-facts-head > b {
+  flex: 1;
+  font-weight: 500;
+}
+.set-facts-foot {
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-border);
+}
+.set-prog {
+  display: inline-block;
+  width: 140px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--color-sunken);
+  overflow: hidden;
+}
+.set-prog > i {
+  display: block;
+  height: 100%;
+  background: var(--color-text);
+}
+.set-pct {
+  min-width: 32px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+/* Task page: header buttons, prompt summary and the in-page tab bar. */
+.set-task-actions {
+  display: inline-flex;
+  gap: 6px;
+}
+.set-task-prompt {
+  max-width: 420px;
+  color: var(--color-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.set-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  max-width: 100%;
+  gap: 4px;
+  margin: 14px 0 8px;
+}
+.set-tabs [role="tab"] {
+  padding: 4px 12px;
+  border: 0;
+  border-radius: var(--radius-10);
+  background: none;
+  color: var(--color-muted);
+  font: inherit;
+  cursor: pointer;
+}
+.set-tabs [role="tab"][aria-selected="true"] {
+  background: var(--color-sunken);
+  color: var(--color-text);
+}
+
+/* Update all: the confirmation's commands, then one row per engine while it runs (updateall-*). */
+.set-update-cmds {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-9);
+  background: var(--color-sunken);
+  font-size: var(--text-meta);
+}
+.set-update-cmds b {
+  font-family: var(--font-mono);
+  font-weight: 500;
+}
+.set-update-cmds code {
+  display: block;
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.set-update-row {
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  min-height: 48px;
+}
+.set-update-row .sub.mono {
+  font-size: var(--text-meta);
+}
+.set-update-fail {
+  color: var(--color-danger);
+}
+.set-update-end {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.set-pill.good {
+  background: var(--color-greenSoft);
+  color: var(--color-green);
+}
+
+/* Update track: two option cards, the chosen one ringed, the other dimmed (update-tracks). */
+.set-tracks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.set-track {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-borderStrong);
+  border-radius: var(--radius-lg);
+}
+.set-track.on {
+  box-shadow: inset 0 0 0 1.5px var(--color-text);
+}
+.set-track.off {
+  opacity: 0.55;
+}
+.set-track:not(.off) {
+  cursor: pointer;
+}
+.set-track b {
+  display: block;
+  font-weight: 500;
+}
+.set-track small {
+  display: block;
+  margin-top: 2px;
+  color: var(--color-muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.set-track .set-pill {
+  margin-left: auto;
+}

@@ -184,9 +184,14 @@ async fn a_run_that_is_not_a_crew_workers_is_never_killed() {
     let pid_file = dir.path().join("person.pid");
     let process = leftover_process(&pid_file);
     crate::crew::worker_process::track("thread-person", "run-1", false, process.tree());
+    assert_eq!(
+        std::sync::Arc::weak_count(&process.tree()),
+        0,
+        "a person's thread is never recorded"
+    );
     let pid = crate::testing::sleeper_pid(&pid_file).await;
     crate::crew::worker_process::kill_left_behind("thread-person", "run-1");
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    tokio::task::yield_now().await;
     assert!(
         crate::testing::process_alive(pid),
         "a person's thread keeps its processes"

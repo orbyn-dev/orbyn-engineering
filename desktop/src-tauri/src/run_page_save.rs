@@ -242,14 +242,7 @@ pub async fn reveal_saved_run_page(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn fresh_dir(label: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("orbyn-run-page-{label}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
+    use crate::testing::TempDir;
 
     #[test]
     fn the_suggested_name_is_a_plain_file_name_ending_in_html() {
@@ -370,13 +363,13 @@ mod tests {
 
     #[test]
     fn a_page_is_written_whole_and_replaces_an_older_file() {
-        let dir = fresh_dir("write");
-        let path = dir.join("page.html");
+        let dir = TempDir::new("run-page-write");
+        let path = dir.path().join("page.html");
         write_page(&path, "<p>é one</p>").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "<p>é one</p>");
         write_page(&path, "<p>two</p>").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "<p>two</p>");
-        let names: Vec<_> = std::fs::read_dir(&dir)
+        let names: Vec<_> = std::fs::read_dir(dir.path())
             .unwrap()
             .map(|e| e.unwrap().file_name())
             .collect();
@@ -385,39 +378,49 @@ mod tests {
             [std::ffi::OsString::from("page.html")],
             "no temporary file is left"
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_missing_folder_fails_and_reports_nothing_of_the_path() {
-        let dir = fresh_dir("missing");
-        let path = dir.join("no-such-folder").join("page.html");
+        let dir = TempDir::new("run-page-missing");
+        let path = dir.path().join("no-such-folder").join("page.html");
         let error = write_page(&path, "x").unwrap_err();
         assert!(!path.exists());
         let reason = redacted_reason(&error, &path);
         assert!(!reason.is_empty());
-        assert!(!reason.contains(dir.to_string_lossy().as_ref()), "{reason}");
+        assert!(
+            !reason.contains(dir.path().to_string_lossy().as_ref()),
+            "{reason}"
+        );
         assert!(!reason.contains("no-such-folder"), "{reason}");
         assert!(!reason.contains("page.html"), "{reason}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(unix)]
     #[test]
     fn a_read_only_folder_fails_cleanly_and_leaves_an_existing_file_alone() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = fresh_dir("readonly");
-        let path = dir.join("page.html");
+
+        struct RestorePermissions<'a>(&'a Path);
+        impl Drop for RestorePermissions<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::set_permissions(self.0, std::fs::Permissions::from_mode(0o755));
+            }
+        }
+
+        let dir = TempDir::new("run-page-readonly");
+        let path = dir.path().join("page.html");
         std::fs::write(&path, "old").unwrap();
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let _restore = RestorePermissions(dir.path());
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
         // A superuser ignores the mode, so the check only holds where the mode is honoured.
-        let honoured = std::fs::File::create(dir.join("probe")).is_err();
+        let honoured = std::fs::File::create(dir.path().join("probe")).is_err();
         let result = write_page(&path, "new");
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
         if honoured {
             let error = result.unwrap_err();
             assert_eq!(std::fs::read_to_string(&path).unwrap(), "old");
-            let names: Vec<_> = std::fs::read_dir(&dir)
+            let names: Vec<_> = std::fs::read_dir(dir.path())
                 .unwrap()
                 .map(|e| e.unwrap().file_name())
                 .collect();
@@ -428,9 +431,11 @@ mod tests {
             );
             let reason = redacted_reason(&error, &path);
             assert!(reason.contains("denied"), "{reason}");
-            assert!(!reason.contains(dir.to_string_lossy().as_ref()), "{reason}");
+            assert!(
+                !reason.contains(dir.path().to_string_lossy().as_ref()),
+                "{reason}"
+            );
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

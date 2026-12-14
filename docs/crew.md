@@ -2517,7 +2517,7 @@ Open `#/preview/crew/bot-faces` and choose **Replay reactions** to see sample ex
 
 ### Chief-of-Staff thread UI (`#3072`)
 
-- **Thread and composer (`web/src/features/thread/crew/`, `web/src/features/thread/ThreadView.tsx`, `web/src/features/thread/composer/`):** `useThreadCrewChannel`, `ThreadBotStrip`, `ThreadDelegationCard`, `BotSessionDrawer` (`Sub-workers (max depth 1)`, `Stop`, `View diff`, `Escape` focus restore), `ThreadModeToggle` (`Team | Solo`), `SetupTeamBanner`, and `useComposerCrew` (`crewBotSuggestions` in `web/src/features/thread/composer/suggestions.ts` for `@Bot` / `@everyone` in `Composer.tsx`).
+- **Thread and composer (`web/src/features/thread/crew/`, `web/src/features/thread/ThreadView.tsx`, `web/src/features/thread/composer/`):** `useThreadCrewChannel`, `ThreadBotStrip`, `ThreadDelegationCard`, `BotSessionDrawer` (`Sub-workers (max depth 1)`, `Stop`, `View diff`, `Escape` focus restore), `ThreadModeToggle` (`Team | Solo`), `SetupTeamBanner`, and `useComposerCrew` (`crewBotSuggestions` in `web/src/features/thread/composer/input/suggestions.ts` for `@Bot` / `@everyone` in `Composer.tsx`).
 
 ### Known gaps and limits
 

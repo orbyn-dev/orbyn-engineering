@@ -127,12 +127,12 @@ async fn the_checks_wait_for_the_workers_turn_to_end() {
     let (answer, _) = w.start(brief(json!({})), key()).await;
     let id = answer["task"].as_str().unwrap().to_owned();
     w.until_state(&id, "verifying").await;
-    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    for _ in 0..4 {
+        tokio::task::yield_now().await;
+    }
     assert_eq!(w.task(&id).state, "verifying");
-    assert!(
-        w.core.store.crew_evidence(&id).unwrap().is_empty(),
-        "nothing was checked while the turn was open"
-    );
+    let evidence = w.core.store.crew_evidence(&id).unwrap();
+    assert!(evidence.is_empty(), "nothing checked while turn was open");
     // The worker goes on working after its report, then its turn ends.
     std::fs::create_dir_all(w.repo.join("docs")).unwrap();
     std::fs::write(w.repo.join("docs/late.txt"), "late\n").unwrap();

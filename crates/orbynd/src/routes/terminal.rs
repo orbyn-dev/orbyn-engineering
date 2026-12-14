@@ -76,8 +76,8 @@ pub async fn terminal(
     Path(thread_id): Path<String>,
     upgrade: WebSocketUpgrade,
 ) -> ApiResult<Response> {
-    let thread = state.core.store.thread(&thread_id)?;
-    let project = state.core.store.project(&thread.project_id)?;
+    let thread = state.core.thread(&thread_id)?;
+    let project = state.core.project(&thread.project_id)?;
     if !project.trusted {
         return Err(CoreError::FolderUntrusted.into());
     }
@@ -119,8 +119,8 @@ pub async fn terminal(
 }
 
 fn trusted_thread(state: &AppState, id: &str) -> ApiResult<orbyn_contracts::Thread> {
-    let thread = state.core.store.thread(id)?;
-    if !state.core.store.project(&thread.project_id)?.trusted {
+    let thread = state.core.thread(id)?;
+    if !state.core.project(&thread.project_id)?.trusted {
         return Err(CoreError::FolderUntrusted.into());
     }
     Ok(thread)
@@ -152,7 +152,7 @@ pub async fn list(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
-    state.core.store.thread(&id)?;
+    state.core.thread(&id)?;
     Ok(Json(state.core.terminals.list(&id)))
 }
 
@@ -291,7 +291,7 @@ pub async fn output_events(
     State(state): State<AppState>,
     Path((thread_id, terminal)): Path<(String, String)>,
 ) -> ApiResult<Sse<impl Stream<Item = Result<Event, Infallible>>>> {
-    state.core.store.thread(&thread_id)?;
+    state.core.thread(&thread_id)?;
     let session = state
         .core
         .terminals
@@ -532,7 +532,6 @@ async fn reap_if_idle(state: AppState, thread_id: String, session: Arc<PtySessio
     let attached = session.attached_clients();
     let running = state
         .core
-        .store
         .thread(&thread_id)
         .is_ok_and(|thread| thread.active_run.is_some());
     if attached == 0 && !running {

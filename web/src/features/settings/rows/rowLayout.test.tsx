@@ -7,8 +7,16 @@ import { SettingRow } from "./SettingRow";
 
 /** jsdom has no layout, so the stylesheet is read: a row must wrap or stack, never clip or cover its control. */
 const read = (path: string) => readFileSync(join(process.cwd(), path), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-const settings = read("src/features/settings/settingsDesign.css");
-const pages = read("src/styles/pages.css");
+const settings = [
+  "src/features/settings/styles/design-layout.css",
+  "src/features/settings/styles/design-controls.css",
+  "src/features/settings/styles/design-sections.css",
+  "src/features/settings/styles/design-pages.css",
+].map(read).join("\n");
+const pages = [
+  "src/features/settings/styles/settings-page.css",
+  "src/styles/pages.css",
+].map(read).join("\n");
 const rule = (css: string, selector: string) => {
   for (const [, found = "", body = ""] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) if (found.trim() === selector) return body;
   return "";

@@ -26,16 +26,15 @@
 //! Allowing it answers with six random digits that the stand-in keeps under the rule in
 //! [`super::digits`]: three tries, single use, ten minutes.
 
-use std::sync::{Arc, Mutex};
+#[cfg(test)]
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use orbyn_contracts::AccountDevice;
 
-use super::api::{
-    AccountApi, ApprovalDigits, ApprovalStatus, Backend, IncomingApproval, Password,
-    PendingApproval, SessionInfo, SignInOutcome,
-};
+use super::api::*;
 use super::device_api::DeviceError;
 use super::digits::{Check, Issued};
 use super::fake::FakeDeviceApi;
@@ -73,9 +72,13 @@ struct Mine {
     /// When the new device made the request. Its digits die with the request, so their clock starts
     /// here rather than when a trusted device answers.
     asked: Instant,
+    #[cfg(test)]
+    asked_extra: Duration,
     answer: Option<Answer>,
     /// The digits the trusted device showed, once it allowed the request.
     issued: Option<Issued>,
+    #[cfg(test)]
+    issued_life: Option<(Instant, Duration, Duration)>,
     /// A canned answer that arrives by itself, for a developer driving the screens by hand.
     auto: Option<(Instant, Answer)>,
 }
@@ -133,30 +136,22 @@ pub struct DevAccount {
     zones: Arc<FakeDeviceApi>,
     /// How many times the account was told to destroy its keys.
     #[cfg(test)]
-    wipes: std::sync::atomic::AtomicUsize,
+    wipes: AtomicUsize,
 }
 
 /// The backend, and the stand-in itself so a test can play the trusted device.
 pub fn handle() -> (Backend, Arc<DevAccount>) {
-    let accounts = [
-        "dev@example.com",
-        "two@example.com",
-        "slow@example.com",
-        "down@example.com",
-        "delete@example.com",
-        "approve@example.com",
-        "deny@example.com",
-        "late@example.com",
-        BLIP_EMAIL,
-    ]
-    .map(|email| Account {
-        email: email.to_owned(),
-        password: PASSWORD.to_owned(),
-    });
+    let accounts: Vec<Account> = "dev two slow down delete approve deny late blip"
+        .split_whitespace()
+        .map(|user| Account {
+            email: format!("{user}@example.com"),
+            password: PASSWORD.to_owned(),
+        })
+        .collect();
     let zones = Arc::new(FakeDeviceApi::new());
     let account = Arc::new(DevAccount {
         state: Mutex::new(State {
-            accounts: accounts.into(),
+            accounts,
             incoming: vec![(
                 IncomingApproval {
                     id: "req-ipad".to_owned(),
@@ -176,7 +171,7 @@ pub fn handle() -> (Backend, Arc<DevAccount>) {
         #[cfg(test)]
         zones: zones.clone(),
         #[cfg(test)]
-        wipes: std::sync::atomic::AtomicUsize::new(0),
+        wipes: AtomicUsize::new(0),
     });
     (
         Backend {
@@ -193,8 +188,16 @@ pub fn handle() -> (Backend, Arc<DevAccount>) {
 fn decide(mine: &mut Mine, answer: Answer, life: Duration) {
     mine.answer = Some(answer);
     if answer == Answer::Allow && mine.issued.is_none() {
-        let left = life.saturating_sub(mine.asked.elapsed());
+        #[cfg(test)]
+        let elapsed = mine.asked.elapsed().saturating_add(mine.asked_extra);
+        #[cfg(not(test))]
+        let elapsed = mine.asked.elapsed();
+        let left = life.saturating_sub(elapsed);
         mine.issued = Some(Issued::new(DEV_DIGITS.to_owned(), left));
+        #[cfg(test)]
+        {
+            mine.issued_life = Some((Instant::now(), left, Duration::ZERO));
+        }
     }
 }
 
@@ -206,23 +209,10 @@ fn session(email: &str) -> SessionInfo {
     }
 }
 
-fn device(
-    id: &str,
-    name: &str,
-    platform: &str,
-    app: &str,
-    since: &str,
-    current: bool,
-) -> AccountDevice {
-    AccountDevice {
-        id: id.into(),
-        name: name.into(),
-        platform: platform.into(),
-        app: app.into(),
-        trusted_since: since.into(),
-        current,
-    }
-}
+const CANNED_DEVICES: &str = "\
+dev-this|This computer|macOS 15|engineering|2026-07-12T09:00:00Z|1
+dev-phone|iPhone|iOS 18|planner|2026-08-08T09:00:00Z|0
+dev-mini|Mac mini|macOS 15|engineering|2026-09-26T09:00:00Z|0";
 
 impl DevAccount {
     /// Makes a request from another device last only this long.
@@ -249,7 +239,7 @@ impl DevAccount {
     /// How many times the account was told to destroy its keys.
     #[cfg(test)]
     pub fn wipes(&self) -> usize {
-        self.wipes.load(std::sync::atomic::Ordering::SeqCst)
+        self.wipes.load(Ordering::SeqCst)
     }
 
     /// Whether the stand-in still holds a session for this device.
@@ -298,12 +288,7 @@ impl DevAccount {
     /// Plays a server that never locks: the digits of this device's request get their tries back.
     #[cfg(test)]
     pub fn refresh_digit_tries(&self) {
-        if let Some(mine) = self.lock().mine.as_mut()
-            && let Some(old) = mine.issued.take()
-        {
-            let digits = old.shown().map(str::to_owned).unwrap_or_default();
-            mine.issued = Some(Issued::new(digits, super::digits::LIFETIME));
-        }
+        self.reissue_digits(super::digits::LIFETIME);
     }
 
     /// Whether the digits of this device's request have run out, on the life it was made with.
@@ -320,11 +305,36 @@ impl DevAccount {
     /// than wrong, so the new device has to close the request as expired.
     #[cfg(test)]
     pub fn expire_digits(&self) {
+        self.reissue_digits(Duration::ZERO);
+    }
+
+    #[cfg(test)]
+    fn reissue_digits(&self, life: Duration) {
         if let Some(mine) = self.lock().mine.as_mut()
             && let Some(old) = mine.issued.take()
         {
-            let digits = old.shown().map(str::to_owned).unwrap_or_default();
-            mine.issued = Some(Issued::new(digits, Duration::ZERO));
+            mine.issued = Some(Issued::new(
+                old.shown().map(str::to_owned).unwrap_or_default(),
+                life,
+            ));
+        }
+    }
+
+    /// Advances the test clock for the active sign-in request and any digits already issued for it.
+    #[cfg(test)]
+    pub fn advance_clock(&self, by: Duration) {
+        if let Some(mine) = self.lock().mine.as_mut() {
+            mine.asked_extra = mine.asked_extra.saturating_add(by);
+            if let (Some(old), Some((at, life, extra))) =
+                (mine.issued.take(), mine.issued_life.as_mut())
+            {
+                *extra = extra.saturating_add(by);
+                let remaining = life.saturating_sub(at.elapsed().saturating_add(*extra));
+                mine.issued = Some(Issued::new(
+                    old.shown().map(str::to_owned).unwrap_or_default(),
+                    remaining,
+                ));
+            }
         }
     }
 
@@ -387,13 +397,12 @@ impl DevAccount {
         if let Some((request, _)) = state.incoming.iter_mut().find(|(r, _)| r.id == id) {
             request.allowed = true;
         }
-        let left = life.saturating_sub(
-            state
-                .incoming
-                .iter()
-                .find(|(request, _)| request.id == id)
-                .map_or(Duration::ZERO, |(_, asked)| asked.elapsed()),
-        );
+        let elapsed = state
+            .incoming
+            .iter()
+            .find(|(request, _)| request.id == id)
+            .map_or(Duration::ZERO, |(_, asked)| asked.elapsed());
+        let left = life.saturating_sub(elapsed);
         state
             .shown
             .push((id.to_owned(), Issued::new(digits.clone(), left)));
@@ -417,7 +426,7 @@ impl DevAccount {
         Ok(())
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+    fn lock(&self) -> MutexGuard<'_, State> {
         self.state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -432,7 +441,7 @@ impl DevAccount {
 impl AccountApi for DevAccount {
     #[cfg(test)]
     async fn wipe_keys(&self) {
-        self.wipes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.wipes.fetch_add(1, Ordering::SeqCst);
     }
 
     fn invite_required(&self) -> bool {
@@ -574,8 +583,12 @@ impl AccountApi for DevAccount {
                 id: "req-mine".to_owned(),
                 email: email.to_owned(),
                 asked: Instant::now(),
+                #[cfg(test)]
+                asked_extra: Duration::ZERO,
                 answer: None,
                 issued: None,
+                #[cfg(test)]
+                issued_life: None,
                 auto: canned.map(|answer| (Instant::now() + delay, answer)),
             });
             return Ok(SignInOutcome::AwaitingApproval(PendingApproval {
@@ -726,37 +739,22 @@ impl AccountApi for DevAccount {
     async fn devices(&self) -> Result<Vec<AccountDevice>, DeviceError> {
         self.email()?;
         let removed = self.lock().removed.clone();
-        let mut list = vec![device(
-            "dev-this",
-            "This computer",
-            "macOS 15",
-            "engineering",
-            "2026-07-12T09:00:00Z",
-            true,
-        )];
-        for other in [
-            device(
-                "dev-phone",
-                "iPhone",
-                "iOS 18",
-                "planner",
-                "2026-08-08T09:00:00Z",
-                false,
-            ),
-            device(
-                "dev-mini",
-                "Mac mini",
-                "macOS 15",
-                "engineering",
-                "2026-09-26T09:00:00Z",
-                false,
-            ),
-        ] {
-            if !removed.contains(&other.id) {
-                list.push(other);
-            }
-        }
-        Ok(list)
+        Ok(CANNED_DEVICES
+            .lines()
+            .filter_map(|line| {
+                let [id, name, os, app, since, cur] =
+                    line.split('|').collect::<Vec<_>>().try_into().ok()?;
+                let current = cur == "1";
+                (current || !removed.iter().any(|r| r == id)).then(|| AccountDevice {
+                    id: id.into(),
+                    name: name.into(),
+                    platform: os.into(),
+                    app: app.into(),
+                    trusted_since: since.into(),
+                    current,
+                })
+            })
+            .collect())
     }
 
     async fn remove_device(&self, id: &str) -> Result<(), DeviceError> {

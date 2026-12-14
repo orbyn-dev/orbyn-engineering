@@ -1,4 +1,7 @@
 // Front door: the only module other features import from workspace.
+import "./palette/styles/palette.css";
+import "./sidebar/styles/sidebar-layout.css";
+import "./sidebar/styles/sidebar-groups.css";
 export { AddProjectPalette } from "./palette/AddProjectPalette";
 export { GitHubStarPrompt, recordUserPrompt } from "./app-chrome/GitHubStarPrompt";
 export { threadRunState } from "./sidebar/RunState";

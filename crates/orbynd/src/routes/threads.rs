@@ -124,7 +124,7 @@ async fn list_threads(
     State(state): State<AppState>,
     Query(query): Query<ThreadsQuery>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.store.list_threads(
+    Ok(Json(state.core.list_threads(
         query.project_id.as_deref(),
         query.archived.unwrap_or(false),
     )?))
@@ -144,7 +144,7 @@ async fn get_thread(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.store.thread(&id)?))
+    Ok(Json(state.core.thread(&id)?))
 }
 
 /// A thread's whole family: the topmost thread and everything below it.
@@ -152,7 +152,7 @@ async fn thread_family(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.store.thread_family(&id)?))
+    Ok(Json(state.core.thread_family(&id)?))
 }
 
 async fn delete_thread(
@@ -187,7 +187,7 @@ async fn reorder_threads(
     State(state): State<AppState>,
     ApiJson(body): ApiJson<ReorderThreads>,
 ) -> ApiResult<StatusCode> {
-    state.core.store.reorder_threads(&body.ids)?;
+    state.core.reorder_threads(&body.ids)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -195,22 +195,22 @@ async fn list_items(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
-    state.core.store.thread(&id)?;
-    Ok(Json(state.core.store.items(&id, 500)?))
+    state.core.thread(&id)?;
+    Ok(Json(state.core.thread_items(&id, 500)?))
 }
 
 async fn get_item(
     State(state): State<AppState>,
     Path((id, item)): Path<(String, String)>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.store.item(&id, &item)?))
+    Ok(Json(state.core.thread_item(&id, &item)?))
 }
 
 async fn session_plan(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.store.session_plan(&id)?))
+    Ok(Json(state.core.session_plan(&id)?))
 }
 
 async fn session_plan_assignments(
@@ -218,7 +218,7 @@ async fn session_plan_assignments(
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
     state.core.crew_preview_state()?;
-    Ok(Json(state.core.store.session_plan_assignments(&id)?))
+    Ok(Json(state.core.session_plan_assignments(&id)?))
 }
 
 async fn continue_session_plan(
@@ -233,14 +233,14 @@ async fn session_plan_continuations(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.store.session_plan_continuations(&id)?))
+    Ok(Json(state.core.session_plan_continuations(&id)?))
 }
 
 async fn session_plan_history(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.store.session_plan_history(&id)?))
+    Ok(Json(state.core.session_plan_history(&id)?))
 }
 
 async fn update_session_plan(
@@ -248,14 +248,14 @@ async fn update_session_plan(
     Path(id): Path<String>,
     ApiJson(body): ApiJson<UpdateSessionPlan>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.store.update_session_plan(&id, &body)?))
+    Ok(Json(state.core.update_session_plan(&id, &body)?))
 }
 
 async fn thread_usage(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.store.usage(&id)?))
+    Ok(Json(state.core.thread_usage(&id)?))
 }
 
 async fn delegate(
@@ -300,7 +300,6 @@ async fn preparation_retry(
     Ok(Json(
         state
             .core
-            .store
             .preparation_retry_run(&id)?
             .map(|run_id| RetryPreparation { run_id }),
     ))
@@ -342,9 +341,7 @@ async fn search_messages(
     State(state): State<AppState>,
     Query(query): Query<MessageSearchQuery>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(
-        state.core.store.search_messages(&query.q, &query.scope())?,
-    ))
+    Ok(Json(state.core.search_messages(&query.q, &query.scope())?))
 }
 
 /// The matches of one search, newest first, sent while the read runs: the same order
@@ -380,7 +377,7 @@ impl SearchFrames {
                     truncated: self.cursor.truncated(),
                 });
             }
-            match self.core.store.search_messages_page(
+            match self.core.search_messages_page(
                 &self.query,
                 &self.scope,
                 &mut self.cursor,
@@ -415,11 +412,9 @@ async fn search_messages_stream(
     let mut cursor = SearchCursor::default();
     // The first page is read here, so a query the whole read refuses is a `400` rather
     // than a stream that opens and fails.
-    let first =
-        state
-            .core
-            .store
-            .search_messages_page(&query.q, &scope, &mut cursor, SEARCH_PAGE)?;
+    let first = state
+        .core
+        .search_messages_page(&query.q, &scope, &mut cursor, SEARCH_PAGE)?;
     let frames = SearchFrames {
         core: state.core.clone(),
         query: query.q,
@@ -453,7 +448,7 @@ async fn thread_messages(
     Query(query): Query<MessagesQuery>,
 ) -> ApiResult<impl IntoResponse> {
     let limit = query.limit.unwrap_or(200);
-    Ok(Json(state.core.store.thread_messages(&id, limit)?))
+    Ok(Json(state.core.thread_messages(&id, limit)?))
 }
 
 async fn fork_thread(

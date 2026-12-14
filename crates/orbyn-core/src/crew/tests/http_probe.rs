@@ -124,10 +124,9 @@ async fn a_probe_that_never_answers_times_out_as_an_error() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/probe", listener.local_addr().unwrap());
     tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
+        let (_stream, _) = listener.accept().await.unwrap();
         // Held without an answer: the probe's own budget is what ends the wait.
-        tokio::time::sleep(Duration::from_secs(30)).await;
-        drop(stream);
+        std::future::pending::<()>().await;
     });
     let params = match check(&url, 200).typed_params().unwrap() {
         CheckParams::HttpProbe(params) => params,

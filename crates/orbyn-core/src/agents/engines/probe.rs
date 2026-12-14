@@ -614,14 +614,11 @@ mod tests {
 
     #[tokio::test]
     async fn a_path_that_is_missing_relative_or_a_folder_is_not_run() {
-        let missing = probe_binary(
-            &std::env::temp_dir()
-                .join("orbyn-no-such-program")
-                .to_string_lossy(),
-        )
-        .await;
+        let dir = crate::testing::TempDir::new();
+        let missing =
+            probe_binary(&dir.path().join("orbyn-no-such-program").to_string_lossy()).await;
         assert!(!missing.exists && missing.problem.is_none());
-        let folder = probe_binary(&std::env::temp_dir().to_string_lossy()).await;
+        let folder = probe_binary(&dir.path().to_string_lossy()).await;
         assert!(!folder.exists);
         let relative = probe_binary("cargo").await;
         assert!(!relative.exists && relative.problem.is_some());

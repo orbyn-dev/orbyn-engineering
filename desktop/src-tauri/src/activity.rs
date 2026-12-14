@@ -82,7 +82,9 @@ struct Hold(std::process::Child);
 #[cfg(target_os = "macos")]
 impl Hold {
     fn start() -> Option<Self> {
-        std::process::Command::new("/usr/bin/caffeinate")
+        let mut command = std::process::Command::new("/usr/bin/caffeinate");
+        crate::child_env::for_tool(&mut command);
+        command
             .args(["-i", "-w", &std::process::id().to_string()])
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())

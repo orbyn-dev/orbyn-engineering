@@ -83,8 +83,8 @@ async fn list_queue(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
-    state.core.store.thread(&id)?;
-    Ok(Json(state.core.store.list_queue(&id)?))
+    state.core.thread(&id)?;
+    Ok(Json(state.core.list_queue(&id)?))
 }
 
 async fn enqueue(
@@ -111,14 +111,14 @@ async fn edit_queued(
     ApiJson(body): ApiJson<EditQueuedMessage>,
 ) -> ApiResult<impl IntoResponse> {
     orbyn_core::conversation::composer::check_prompt(&body.prompt)?;
-    Ok(Json(state.core.store.edit_queued(&id, &body.prompt)?))
+    Ok(Json(state.core.edit_queued(&id, &body.prompt)?))
 }
 
 async fn remove_queued(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult<StatusCode> {
-    state.core.store.remove_queued(&id)?;
+    state.core.remove_queued(&id)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -241,10 +241,9 @@ async fn list_attachments(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
-    state.core.store.thread(&id)?;
+    state.core.thread(&id)?;
     let attachments: Vec<_> = state
         .core
-        .store
         .list_attachments(&id)?
         .into_iter()
         .map(|(attachment, _)| attachment)
@@ -274,7 +273,7 @@ async fn attachment_content(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult<Response> {
-    let (attachment, path) = state.core.store.attachment(&id)?;
+    let (attachment, path) = state.core.attachment(&id)?;
     let bytes = tokio::fs::read(&path).await.map_err(|_| {
         ApiFailure::new(
             StatusCode::NOT_FOUND,

@@ -1432,34 +1432,7 @@ EOF"#;
 #[cfg(test)]
 mod n4_detail_tests {
     use super::*;
-
-    struct TempDir(PathBuf);
-
-    impl TempDir {
-        fn new(name: &str) -> Self {
-            let unique = format!(
-                "orbyn-n4-{name}-{}-{}",
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos()
-            );
-            let path = std::env::temp_dir().join(unique);
-            std::fs::create_dir_all(&path).unwrap();
-            Self(path)
-        }
-
-        fn path(&self) -> &Path {
-            &self.0
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
+    use crate::testing::TempDir;
 
     fn scene(worktree: &Path) -> Scene<'_> {
         Scene {
@@ -1474,7 +1447,7 @@ mod n4_detail_tests {
 
     #[test]
     fn n4_redirect_names_redirect_resolved_path_cwd_and_worktree() {
-        let dir = TempDir::new("redirect");
+        let dir = TempDir::new();
         let wt = dir.path().join("wt");
         std::fs::create_dir_all(&wt).unwrap();
         let outside = dir.path().join("out.log");
@@ -1508,7 +1481,7 @@ mod n4_detail_tests {
 
     #[test]
     fn n4_cd_and_rm_names_command_word_resolved_path_effective_cwd_and_worktree() {
-        let dir = TempDir::new("cd-rm");
+        let dir = TempDir::new();
         let wt = dir.path().join("wt");
         let subdir = wt.join("subdir");
         std::fs::create_dir_all(&subdir).unwrap();
@@ -1543,7 +1516,7 @@ mod n4_detail_tests {
 
     #[test]
     fn n4_file_change_names_path_resolved_path_cwd_and_worktree() {
-        let dir = TempDir::new("file-change");
+        let dir = TempDir::new();
         let wt = dir.path().join("wt");
         std::fs::create_dir_all(&wt).unwrap();
         let paths = vec!["../outside.txt".to_owned()];
@@ -1578,7 +1551,7 @@ mod n4_detail_tests {
 
     #[test]
     fn n4_detail_never_leaks_inline_env_secrets_or_secret_shaped_paths() {
-        let dir = TempDir::new("secret-safety");
+        let dir = TempDir::new();
         let wt = dir.path().join("wt");
         std::fs::create_dir_all(&wt).unwrap();
         let sc = scene(&wt);

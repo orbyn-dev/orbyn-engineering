@@ -611,12 +611,11 @@ mod tests {
     use super::*;
     use crate::testing::{TempDir, run_git};
 
-    fn repo(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("orbyn-scratch-{name}-{}", new_id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        run_git(&dir, &["init", "-q"]);
+    fn repo() -> TempDir {
+        let dir = TempDir::new();
+        run_git(dir.path(), &["init", "-q"]);
         run_git(
-            &dir,
+            dir.path(),
             &[
                 "-c",
                 "user.name=t",
@@ -698,13 +697,14 @@ mod tests {
     /// unconditionally. The verifier and the merge queue both read this one function.
     #[tokio::test]
     async fn a_declared_check_condition_is_refused_rather_than_ignored() {
-        let repo = repo("when");
+        let repo_dir = repo();
+        let repo = repo_dir.path();
         let rules = |text: &str| {
             std::fs::create_dir_all(repo.join(".orbyn")).unwrap();
             std::fs::write(repo.join(".orbyn/crew.json"), text).unwrap();
-            run_git(&repo, &["add", ".orbyn/crew.json"]);
+            run_git(repo, &["add", ".orbyn/crew.json"]);
             run_git(
-                &repo,
+                repo,
                 &[
                     "-c",
                     "user.name=t",
@@ -718,39 +718,36 @@ mod tests {
             );
         };
         rules(r#"{"checks":[{"run":"exit 0"}]}"#);
-        let head = rev(&repo, "HEAD").await.unwrap();
-        assert_eq!(repo_checks(&repo, &head).await.unwrap(), ["exit 0"]);
+        let head = rev(repo, "HEAD").await.unwrap();
+        assert_eq!(repo_checks(repo, &head).await.unwrap(), ["exit 0"]);
         // A condition is refused, with the reason a person can act on.
         rules(r#"{"checks":[{"run":"exit 0","when":{"paths":["src/**"]}}]}"#);
-        let head = rev(&repo, "HEAD").await.unwrap();
-        let why = repo_checks(&repo, &head)
-            .await
-            .unwrap_err()
-            .public_message();
+        let head = rev(repo, "HEAD").await.unwrap();
+        let why = repo_checks(repo, &head).await.unwrap_err().public_message();
         assert!(why.contains("checks[].when"), "{why}");
         assert!(why.contains("not implemented"), "{why}");
         // An explicit null is a declared condition too; an absent one is fine.
         rules(r#"{"checks":[{"run":"exit 0","when":null}]}"#);
-        let head = rev(&repo, "HEAD").await.unwrap();
-        assert!(repo_checks(&repo, &head).await.is_err());
+        let head = rev(repo, "HEAD").await.unwrap();
+        assert!(repo_checks(repo, &head).await.is_err());
         // Any other field of a check is refused too: it is not silently read as a check with no condition.
         rules(r#"{"checks":[{"run":"exit 0","branch":"main"}]}"#);
-        let head = rev(&repo, "HEAD").await.unwrap();
-        assert!(repo_checks(&repo, &head).await.is_err());
-        let _ = std::fs::remove_dir_all(&repo);
+        let head = rev(repo, "HEAD").await.unwrap();
+        assert!(repo_checks(repo, &head).await.is_err());
     }
 
     #[tokio::test]
     async fn a_scratch_checkout_is_removed_by_finish_and_when_its_owner_panics() {
-        let repo = repo("drop");
+        let repo_dir = repo();
+        let repo = repo_dir.path();
         let root = repo.join("scratch-root");
-        let scratch = Scratch::at(&repo, &root, "HEAD").await.unwrap();
+        let scratch = Scratch::at(repo, &root, "HEAD").await.unwrap();
         let dir = scratch.dir.clone();
         assert!(dir.exists());
         scratch.finish().await;
         assert!(!dir.exists());
         // An owner that panics, as a task that is torn down would.
-        let (r, root2) = (repo.clone(), root.clone());
+        let (r, root2) = (repo.to_path_buf(), root.clone());
         let held = tokio::spawn(async move {
             let scratch = Scratch::at(&r, &root2, "HEAD").await.unwrap();
             let dir = scratch.dir.clone();
@@ -764,12 +761,11 @@ mod tests {
         let held_dir = std::fs::read_to_string(root.join("held")).unwrap();
         assert!(!Path::new(&held_dir).exists(), "the panic left no checkout");
         let listing = text(
-            &git(&repo, &["worktree", "list", "--porcelain"])
+            &git(repo, &["worktree", "list", "--porcelain"])
                 .await
                 .unwrap(),
         );
         assert!(!listing.contains(&held_dir), "git forgot it");
-        let _ = std::fs::remove_dir_all(&repo);
     }
 
     /// A crash inside `worktree add` leaves a checkout git locked as `initializing` and its record without a HEAD. Git
@@ -777,9 +773,10 @@ mod tests {
     /// the record is then what the prune it runs anyway removes, which is also what a sweep stopped at that point leaves.
     #[tokio::test]
     async fn a_checkout_a_crash_locked_while_initializing_is_removed_with_its_record() {
-        let repo = repo("locked");
+        let repo_dir = repo();
+        let repo = repo_dir.path();
         let root = repo.join("scratch-root");
-        let scratch = Scratch::at(&repo, &root, "HEAD").await.unwrap();
+        let scratch = Scratch::at(repo, &root, "HEAD").await.unwrap();
         let dir = scratch.dir.clone();
         // The owner is gone without its `finish`, as a killed task leaves it.
         scratch.retain();
@@ -801,24 +798,24 @@ mod tests {
         assert!(!dir.exists(), "the folder a crash left is gone");
         assert!(!record.exists(), "and so is the record git kept for it");
         let listing = text(
-            &git(&repo, &["worktree", "list", "--porcelain"])
+            &git(repo, &["worktree", "list", "--porcelain"])
                 .await
                 .unwrap(),
         );
         assert!(!listing.contains("scratch-root"), "git forgot it");
-        let _ = std::fs::remove_dir_all(&repo);
     }
 
     #[tokio::test]
     async fn a_merge_or_revert_is_refused_where_a_custom_merge_driver_is_configured() {
-        let repo = repo("driver");
+        let repo_dir = repo();
+        let repo = repo_dir.path();
         let root = repo.join("scratch-root");
-        let base = rev(&repo, "HEAD").await.unwrap();
-        run_git(&repo, &["checkout", "-q", "-b", "candidate"]);
+        let base = rev(repo, "HEAD").await.unwrap();
+        run_git(repo, &["checkout", "-q", "-b", "candidate"]);
         std::fs::write(repo.join("feature.txt"), "candidate\n").unwrap();
-        run_git(&repo, &["add", "feature.txt"]);
+        run_git(repo, &["add", "feature.txt"]);
         run_git(
-            &repo,
+            repo,
             &[
                 "-c",
                 "user.name=t",
@@ -830,16 +827,16 @@ mod tests {
                 "candidate",
             ],
         );
-        let candidate = rev(&repo, "HEAD").await.unwrap();
+        let candidate = rev(repo, "HEAD").await.unwrap();
         // The repository names a driver for every path, as the issue's reproduction does.
-        run_git(&repo, &["config", "merge.custom.driver", "true"]);
+        run_git(repo, &["config", "merge.custom.driver", "true"]);
         std::fs::write(
             repo.join(".git").join("info").join("attributes"),
             "* merge=custom\n",
         )
         .unwrap();
         // Without the refusal this fast-forward would succeed, so the refusal is what the test checks.
-        let scratch = Scratch::at(&repo, &root, &base).await.unwrap();
+        let scratch = Scratch::at(repo, &root, &base).await.unwrap();
         assert!(
             matches!(
                 merge(&scratch, &candidate, "merge candidate").await,
@@ -857,7 +854,6 @@ mod tests {
             "a revert runs no driver"
         );
         scratch.finish().await;
-        let _ = std::fs::remove_dir_all(&repo);
     }
 
     #[test]

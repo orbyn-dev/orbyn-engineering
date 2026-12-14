@@ -29,7 +29,7 @@ still missing; rows still marked open or partial keep a claim the code did not s
 | B42 | partial | Thread chips: `@` lookup, on-demand read by the agent | a prompt link is implemented; the referenced thread chip is not |
 | B43 | partial | Drag threads to composer: multi-select, cross-environment transcript file | a local thread link is implemented; transcript-file drag is not established |
 | B47 | partial | Question attachments: files in custom answers, kept per question |  |
-| B61 | partial | Steer delivery states: each mid-turn message reports pending, delivered or failed by id; a failed one returns to the queue; engines with no mid-turn input hold it for the next turn | the per-message marks are built: `web/src/product/state/steerMarks.ts` keeps pending, delivered and failed per id and `web/src/features/thread/SteerMark.test.tsx` covers the rows (`web/e2e/real/steer-marks.spec.ts`); a real engine's mid-turn message is not recorded |
+| B61 | partial | Steer delivery states: each mid-turn message reports pending, delivered or failed by id; a failed one returns to the queue; engines with no mid-turn input hold it for the next turn | the per-message marks are built: `web/src/product/state/steerMarks.ts` keeps pending, delivered and failed per id and `web/src/features/thread/messages/SteerMark.test.tsx` covers the rows (`web/e2e/real/steer-marks.spec.ts`); a real engine's mid-turn message is not recorded |
 
 ### C. Timeline and rendered output (6)
 
@@ -230,7 +230,7 @@ still missing; rows still marked open or partial keep a claim the code did not s
 The list below is a 2026-11-11 snapshot. [design-inventory.md](../design-inventory.md) was recounted on 2026-11-20 and finds 44 of its 231 Phase 0 screens still unimplemented (38 missing, 4 preview-only, 2 unverified), so this appendix over-counts: check the row there before starting.
 
 Re-checked on 2026-12-09: 84 of the 176 rows below name a state that the code, or the recount's own cited file, contradicts
-(for example `conn-service-down` is drawn in `web/src/features/thread/ConnectionStatus.tsx:30`, and `t-skills` in
+(for example `conn-service-down` is drawn in `web/src/features/thread/banners/ConnectionStatus.tsx:30`, and `t-skills` in
 `web/src/features/skills/SkillsPage.tsx`); the states stay as the 2026-11-11 snapshot, so read [design-inventory.md](../design-inventory.md)
 before quoting one.
 
