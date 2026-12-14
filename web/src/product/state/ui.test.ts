@@ -412,4 +412,19 @@ describe("panel tab row", () => {
     expect(ui().panelTabsClosed).not.toContain(id);
     expect(ui().panelTab).not.toBe(id);
   });
+
+  it("round-trips attachment file tabs and rejects malformed attachment tab ids", () => {
+    const target = { kind: "attachment", id: "att-1", name: "report.md", mime: "text/markdown" } as const;
+    const id = fileTabId(target);
+    expect(parseFileTab(id)).toEqual(target);
+    expect(parseFileTab(fileTabId({ kind: "attachment", id: "att-2", name: "raw", mime: "" }))).toEqual({
+      kind: "attachment",
+      id: "att-2",
+      name: "raw",
+      mime: "",
+    });
+    expect(parseFileTab(`file:${encodeURIComponent(JSON.stringify(["a", "", "name", "text/plain"]))}`)).toBeNull();
+    expect(parseFileTab(`file:${encodeURIComponent(JSON.stringify(["a", "att-1", "", "text/plain"]))}`)).toBeNull();
+    expect(parseFileTab(`file:${encodeURIComponent(JSON.stringify(["a", "att-1", "name"]))}`)).toBeNull();
+  });
 });

@@ -26,15 +26,69 @@
   height: auto;
 }
 .md-file-link {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  max-width: 100%;
   padding: 0;
   border: 0;
   background: transparent;
   color: var(--color-primary);
   font: inherit;
+  text-align: left;
+  vertical-align: baseline;
   cursor: pointer;
 }
 .md-file-link:hover {
   text-decoration: underline;
+}
+.md-file-icon {
+  flex: none;
+  align-self: center;
+}
+.md-file-icon[data-file-kind="markdown"] {
+  color: var(--tint-1);
+}
+.md-file-icon[data-file-kind="rust"] {
+  color: var(--color-warn);
+}
+.md-file-icon[data-file-kind="script"] {
+  color: var(--tint-5);
+}
+.md-file-icon[data-file-kind="style"] {
+  color: var(--tint-4);
+}
+.md-file-icon[data-file-kind="json"] {
+  color: var(--tint-2);
+}
+.md-file-icon[data-file-kind="image"] {
+  color: var(--tint-3);
+}
+.md-file-icon[data-file-kind="code"] {
+  color: var(--tint-1);
+}
+.md-file-icon[data-file-kind="text"],
+.md-file-icon[data-file-kind="file"] {
+  color: var(--color-muted);
+}
+.md-file-link-code {
+  padding: 0.1em 0.4em;
+  border-radius: var(--radius-xs);
+  background: var(--color-chip);
+  color: var(--color-text);
+}
+.md-file-link-code:hover {
+  background: var(--color-hover);
+  text-decoration: none;
+}
+.md-file-link-code:hover code {
+  text-decoration: underline;
+}
+.md-file-link-code code {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
 }
 .md-image {
   display: block;
