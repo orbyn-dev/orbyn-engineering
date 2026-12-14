@@ -111,7 +111,7 @@ pub const fn bot_face_spec(state: BotFaceState) -> BotFaceSpec {
             animation: "amber-breathe",
             duration_ms: 2600,
             gpu_properties: GPU_TRANSFORM_OPACITY,
-            ring_token: "semantic.amberBorder",
+            ring_token: "semantic.amber",
             accent_token: "semantic.amber",
         },
         BotFaceState::Done => BotFaceSpec {
@@ -121,7 +121,7 @@ pub const fn bot_face_spec(state: BotFaceState) -> BotFaceSpec {
             animation: "spring-settle",
             duration_ms: 900,
             gpu_properties: GPU_TRANSFORM_OPACITY,
-            ring_token: "semantic.greenBorder",
+            ring_token: "semantic.green",
             accent_token: "semantic.green",
         },
         BotFaceState::Failed => BotFaceSpec {
@@ -131,7 +131,7 @@ pub const fn bot_face_spec(state: BotFaceState) -> BotFaceSpec {
             animation: "calm-alert",
             duration_ms: 1800,
             gpu_properties: GPU_TRANSFORM_OPACITY,
-            ring_token: "semantic.redBorder",
+            ring_token: "semantic.red",
             accent_token: "semantic.red",
         },
     }

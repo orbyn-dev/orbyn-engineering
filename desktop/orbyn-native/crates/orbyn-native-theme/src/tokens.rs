@@ -94,12 +94,35 @@ impl Default for TypographyTokens {
     }
 }
 
+/// Canonical icon stroke and style contract (`meta.iconContract` in `native-tokens.json`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct IconContract {
+    pub stroke_width_px: f32,
+    pub style: &'static str,
+}
+
+impl IconContract {
+    /// Canonical Orbyn icon contract synced with `meta.iconContract` in `native-tokens.json`.
+    pub const DEFAULT: Self = Self {
+        stroke_width_px: 1.0,
+        style: "crisp-hairline",
+    };
+}
+
+impl Default for IconContract {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
 /// Complete Orbyn theme token bundle.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct ThemeTokens {
     pub mode: ThemeMode,
     pub colors: ThemeColors,
     pub typography: TypographyTokens,
+    pub pill_style: &'static str,
+    pub icon_contract: IconContract,
     pub spacing: SpacingScale,
     pub radii: RadiusScale,
     pub pane_sizes: PaneSizes,
@@ -108,6 +131,9 @@ pub struct ThemeTokens {
 }
 
 impl ThemeTokens {
+    /// Canonical pill surface treatment (`meta.pillStyle` in `native-tokens.json`).
+    pub const DEFAULT_PILL_STYLE: &'static str = "borderless-soft-fill";
+
     /// Builds the full token set for `mode`.
     pub fn for_mode(mode: ThemeMode) -> Self {
         let layout = LayoutTokens::default();
@@ -115,6 +141,8 @@ impl ThemeTokens {
             mode,
             colors: ThemeColors::for_mode(mode),
             typography: TypographyTokens::default(),
+            pill_style: Self::DEFAULT_PILL_STYLE,
+            icon_contract: IconContract::default(),
             spacing: layout.spacing,
             radii: layout.radii,
             pane_sizes: layout.pane_sizes,

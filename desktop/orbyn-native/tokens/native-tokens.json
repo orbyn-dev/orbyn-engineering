@@ -13,27 +13,32 @@
       "ui": "Geist",
       "mono": "JetBrains Mono",
       "monoLigatures": false
+    },
+    "pillStyle": "borderless-soft-fill",
+    "iconContract": {
+      "strokeWidthPx": 1,
+      "style": "crisp-hairline"
     }
   },
   "themes": {
     "light": {
       "surfaces": {
-        "bg": "#f6f6f6",
+        "bg": "#f9f9fa",
         "main": "#ffffff",
-        "raise": "rgba(0, 0, 0, 0.035)",
-        "popover": "rgba(255, 255, 255, 0.94)",
-        "sel": "rgba(0, 0, 0, 0.065)",
-        "hover": "rgba(0, 0, 0, 0.045)"
+        "raise": "rgba(0, 0, 0, 0.032)",
+        "popover": "rgba(255, 255, 255, 0.96)",
+        "sel": "rgba(0, 0, 0, 0.06)",
+        "hover": "rgba(0, 0, 0, 0.04)"
       },
       "borders": {
-        "line": "rgba(0, 0, 0, 0.07)",
-        "line2": "rgba(0, 0, 0, 0.12)"
+        "line": "rgba(0, 0, 0, 0.065)",
+        "line2": "rgba(0, 0, 0, 0.11)"
       },
       "text": {
         "t1": "rgba(0, 0, 0, 0.92)",
         "t2": "rgba(0, 0, 0, 0.74)",
-        "t3": "rgba(0, 0, 0, 0.60)",
-        "t4": "rgba(0, 0, 0, 0.44)"
+        "t3": "rgba(0, 0, 0, 0.58)",
+        "t4": "rgba(0, 0, 0, 0.42)"
       },
       "button": {
         "btn": "#111111",
@@ -41,18 +46,14 @@
       },
       "semantic": {
         "accent": "#1d4ed8",
-        "accentBg": "rgba(59, 130, 246, 0.09)",
-        "accentBorder": "rgba(29, 78, 216, 0.24)",
+        "accentBg": "rgba(37, 99, 235, 0.10)",
         "green": "#046c4e",
-        "greenBg": "rgba(16, 185, 129, 0.09)",
-        "greenBorder": "rgba(4, 108, 78, 0.24)",
+        "greenBg": "rgba(16, 185, 129, 0.11)",
         "amber": "#8f5004",
-        "amberBg": "rgba(245, 158, 11, 0.07)",
-        "amberBorder": "rgba(217, 119, 6, 0.32)",
+        "amberBg": "rgba(245, 158, 11, 0.12)",
         "red": "#c22020",
-        "redBg": "rgba(239, 68, 68, 0.07)",
-        "redBorder": "rgba(194, 32, 32, 0.28)",
-        "purple": "#7c3aed",
+        "redBg": "rgba(239, 68, 68, 0.10)",
+        "purple": "#6d28d9",
         "purpleBg": "rgba(124, 58, 237, 0.10)"
       },
       "roles": {
@@ -62,9 +63,9 @@
         "researcher": "#7c3aed"
       },
       "shadows": {
-        "popover": "0 10px 28px rgba(0, 0, 0, 0.10), 0 1px 3px rgba(0, 0, 0, 0.06)",
-        "sheet": "0 18px 44px rgba(0, 0, 0, 0.13), 0 2px 6px rgba(0, 0, 0, 0.06)",
-        "card": "0 1px 2px rgba(0, 0, 0, 0.04)"
+        "popover": "0 10px 28px rgba(0, 0, 0, 0.09), 0 1px 3px rgba(0, 0, 0, 0.05)",
+        "sheet": "0 18px 44px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.05)",
+        "card": "0 1px 2px rgba(0, 0, 0, 0.035)"
       }
     },
     "dark": {
@@ -92,19 +93,15 @@
       },
       "semantic": {
         "accent": "#60a5fa",
-        "accentBg": "rgba(59, 130, 246, 0.13)",
-        "accentBorder": "rgba(96, 165, 250, 0.32)",
+        "accentBg": "rgba(59, 130, 246, 0.16)",
         "green": "#34d399",
-        "greenBg": "rgba(16, 185, 129, 0.12)",
-        "greenBorder": "rgba(52, 211, 153, 0.28)",
+        "greenBg": "rgba(16, 185, 129, 0.15)",
         "amber": "#fbbf24",
-        "amberBg": "rgba(245, 158, 11, 0.08)",
-        "amberBorder": "rgba(251, 191, 36, 0.30)",
-        "red": "#f05252",
-        "redBg": "rgba(239, 68, 68, 0.10)",
-        "redBorder": "rgba(240, 82, 82, 0.34)",
-        "purple": "#a78bfa",
-        "purpleBg": "rgba(139, 92, 246, 0.14)"
+        "amberBg": "rgba(245, 158, 11, 0.14)",
+        "red": "#f87171",
+        "redBg": "rgba(239, 68, 68, 0.15)",
+        "purple": "#c4b5fd",
+        "purpleBg": "rgba(139, 92, 246, 0.16)"
       },
       "roles": {
         "chief": "#fbbf24",
@@ -143,19 +140,15 @@
       },
       "semantic": {
         "accent": "#93c5fd",
-        "accentBg": "rgba(59, 130, 246, 0.13)",
-        "accentBorder": "rgba(147, 197, 253, 0.32)",
+        "accentBg": "rgba(59, 130, 246, 0.16)",
         "green": "#6ee7b7",
-        "greenBg": "rgba(16, 185, 129, 0.12)",
-        "greenBorder": "rgba(110, 231, 183, 0.28)",
-        "amber": "#eab34b",
-        "amberBg": "rgba(219, 162, 36, 0.10)",
-        "amberBorder": "rgba(217, 165, 59, 0.32)",
-        "red": "#f16860",
-        "redBg": "rgba(222, 68, 59, 0.14)",
-        "redBorder": "rgba(248, 113, 113, 0.32)",
+        "greenBg": "rgba(16, 185, 129, 0.15)",
+        "amber": "#fbbf24",
+        "amberBg": "rgba(245, 158, 11, 0.14)",
+        "red": "#fca5a5",
+        "redBg": "rgba(239, 68, 68, 0.16)",
         "purple": "#c4b5fd",
-        "purpleBg": "rgba(139, 92, 246, 0.14)"
+        "purpleBg": "rgba(139, 92, 246, 0.16)"
       },
       "roles": {
         "chief": "#fbbf24",
@@ -185,7 +178,11 @@
     }
   },
   "layout": {
-    "radii": [4, 6, 8, 10, 12, 14, 999],
+    "radii": [4, 6, 8, 10, 12, 14, 20, 999],
+    "composerRadius": 20,
+    "menuRadius": 14,
+    "cardRadius": 14,
+    "pillRadius": 999,
     "spacing": {
       "base": 4,
       "xs": 4,
@@ -270,7 +267,7 @@
       "animation": "amber-breathe",
       "durationMs": 2600,
       "gpuProperties": ["transform", "opacity"],
-      "ringToken": "semantic.amberBorder",
+      "ringToken": "semantic.amber",
       "accentToken": "semantic.amber"
     },
     "done": {
@@ -279,7 +276,7 @@
       "animation": "spring-settle",
       "durationMs": 900,
       "gpuProperties": ["transform", "opacity"],
-      "ringToken": "semantic.greenBorder",
+      "ringToken": "semantic.green",
       "accentToken": "semantic.green"
     },
     "failed": {
@@ -288,7 +285,7 @@
       "animation": "calm-alert",
       "durationMs": 1800,
       "gpuProperties": ["transform", "opacity"],
-      "ringToken": "semantic.redBorder",
+      "ringToken": "semantic.red",
       "accentToken": "semantic.red"
     }
   }
