@@ -4,8 +4,8 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::common::{CrewError, Verdict, count, envelope, within};
-use super::text::{CrewAddressee, CrewHash, CrewId, CrewLongText};
+use crate::crew::common::{CrewError, Verdict, count, envelope, within};
+use crate::crew::text::{CrewAddressee, CrewHash, CrewId, CrewLongText};
 
 wire_enum! {
 pub enum MessageKind {

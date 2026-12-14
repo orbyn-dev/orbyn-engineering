@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::{NeedsYouKind, StopDetail};
+use crate::crew::{NeedsYouKind, StopDetail};
 
 wire_enum! {
 /// The seven columns, in the order work moves through them.

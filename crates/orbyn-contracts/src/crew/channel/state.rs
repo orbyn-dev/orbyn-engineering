@@ -4,8 +4,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::bot_drain::BotSessionState;
-use super::flow_map::{FlowSubagentRow, FlowSubagents};
-use super::profile::{BotFaceShape, CrewBotRole, CrewThreadMode};
+use crate::crew::profile::{BotFaceShape, CrewBotRole, CrewThreadMode};
+use crate::crew::{FlowSubagentRow, FlowSubagents};
 
 wire_enum! {
 /// Region B state of a Chief of Staff thread channel.
