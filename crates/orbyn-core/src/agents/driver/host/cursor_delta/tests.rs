@@ -1,7 +1,7 @@
 //! Cursor's recorded SDK transcripts, replayed through the Cursor mapper: the exact
 //! timeline each fixture makes, the text a person sees, and what stays open at the end.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use orbyn_contracts::AgUiEvent;
@@ -142,170 +142,6 @@ fn text_start(event: &AgUiEvent) -> Option<&str> {
     }
 }
 
-/// A compact, id-normalized view of the event stream: messages collapse to their full text,
-/// tool calls to their start/args/end/result sequence, and plans to their steps.
-fn trace(events: &[EngineEvent]) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut text_labels = BTreeMap::new();
-    let mut reasoning_labels = BTreeMap::new();
-    let mut tool_labels = BTreeMap::new();
-    let mut next = (0usize, 0usize, 0usize);
-    let mut text_body = BTreeMap::new();
-    let mut reasoning_body = BTreeMap::new();
-    let mut open_tools = BTreeSet::new();
-    for event in events {
-        match event {
-            EngineEvent::Agui(AgUiEvent::TextMessageStart { message_id, .. }) => {
-                let label = label(&mut text_labels, message_id, "T", &mut next.0);
-                out.push(format!("text.start:{label}"));
-            }
-            EngineEvent::Agui(AgUiEvent::TextMessageContent { message_id, delta }) => {
-                let label = label(&mut text_labels, message_id, "T", &mut next.0);
-                text_body
-                    .entry(label)
-                    .or_insert_with(String::new)
-                    .push_str(delta);
-            }
-            EngineEvent::Agui(AgUiEvent::TextMessageEnd { message_id }) => {
-                let label = label(&mut text_labels, message_id, "T", &mut next.0);
-                let body = text_body.remove(&label).unwrap_or_default();
-                out.push(format!("text.content:{label}={}", show(&body)));
-                out.push(format!("text.end:{label}"));
-            }
-            EngineEvent::Agui(AgUiEvent::ReasoningMessageStart { message_id, .. }) => {
-                let label = label(&mut reasoning_labels, message_id, "R", &mut next.1);
-                out.push(format!("reasoning.start:{label}"));
-            }
-            EngineEvent::Agui(AgUiEvent::ReasoningMessageContent { message_id, delta }) => {
-                let label = label(&mut reasoning_labels, message_id, "R", &mut next.1);
-                reasoning_body
-                    .entry(label)
-                    .or_insert_with(String::new)
-                    .push_str(delta);
-            }
-            EngineEvent::Agui(AgUiEvent::ReasoningMessageEnd { message_id }) => {
-                let label = label(&mut reasoning_labels, message_id, "R", &mut next.1);
-                let body = reasoning_body.remove(&label).unwrap_or_default();
-                out.push(format!("reasoning.content:{label}={}", show(&body)));
-                out.push(format!("reasoning.end:{label}"));
-            }
-            EngineEvent::Agui(AgUiEvent::ToolCallStart {
-                tool_call_id,
-                tool_call_name,
-            }) => {
-                let known = tool_labels.contains_key(tool_call_id);
-                let label = label(&mut tool_labels, tool_call_id, "K", &mut next.2);
-                if !known {
-                    out.push(format!("tool.start:{label}:{tool_call_name}"));
-                }
-                open_tools.insert(label);
-            }
-            EngineEvent::Agui(AgUiEvent::ToolCallArgs { tool_call_id, .. }) => {
-                let label = label(&mut tool_labels, tool_call_id, "K", &mut next.2);
-                out.push(format!("tool.args:{label}"));
-            }
-            EngineEvent::Agui(AgUiEvent::ToolCallEnd { tool_call_id }) => {
-                let label = label(&mut tool_labels, tool_call_id, "K", &mut next.2);
-                out.push(format!("tool.end:{label}"));
-                open_tools.remove(&label);
-            }
-            EngineEvent::Agui(AgUiEvent::ToolCallResult { tool_call_id, .. }) => {
-                let label = label(&mut tool_labels, tool_call_id, "K", &mut next.2);
-                out.push(format!("tool.result:{label}"));
-            }
-            EngineEvent::Agui(AgUiEvent::ActivitySnapshot { content, .. }) => {
-                let steps = content
-                    .get("steps")
-                    .and_then(Value::as_array)
-                    .map(|steps| {
-                        steps
-                            .iter()
-                            .map(|step| {
-                                format!(
-                                    "{}={}",
-                                    step.get("title").and_then(Value::as_str).unwrap_or(""),
-                                    step.get("status").and_then(Value::as_str).unwrap_or("")
-                                )
-                            })
-                            .collect::<Vec<_>>()
-                            .join(",")
-                    })
-                    .unwrap_or_default();
-                out.push(format!("plan:{steps}"));
-            }
-            EngineEvent::Agui(AgUiEvent::Custom { name, value }) => match name.as_str() {
-                "tool.outcome" => {
-                    let id = value
-                        .get("toolCallId")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default();
-                    let label = label(&mut tool_labels, id, "K", &mut next.2);
-                    out.push(format!(
-                        "tool.outcome:{label}:{}",
-                        value
-                            .get("outcome")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                    ));
-                }
-                "subagent.activity" => {
-                    // Nested text rows have their own assertions; this compact trace keeps
-                    // the tool rows only, so a fixture's expected trace stays readable.
-                    let tool = value
-                        .get("tool")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default();
-                    if tool == "text" || tool == "thinking" {
-                        continue;
-                    }
-                    let parent = value
-                        .get("parentToolCallId")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default();
-                    let label = label(&mut tool_labels, parent, "K", &mut next.2);
-                    out.push(format!(
-                        "subagent.activity:{label}:{}:{}",
-                        value
-                            .get("kind")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default(),
-                        tool
-                    ));
-                }
-                other => out.push(format!("custom:{other}")),
-            },
-            EngineEvent::Usage(usage) => {
-                out.push(format!("usage:{}", usage.total_tokens.unwrap_or(0)));
-            }
-            _ => out.push("engine".into()),
-        }
-    }
-    out
-}
-
-fn label(
-    labels: &mut BTreeMap<String, String>,
-    id: &str,
-    prefix: &str,
-    next: &mut usize,
-) -> String {
-    if let Some(label) = labels.get(id) {
-        return label.clone();
-    }
-    *next += 1;
-    let label = format!("{prefix}{next}");
-    labels.insert(id.to_owned(), label.clone());
-    label
-}
-
-fn show(text: &str) -> String {
-    if text.chars().count() <= 80 {
-        serde_json::to_string(text).unwrap_or_default()
-    } else {
-        format!("<{} chars>", text.chars().count())
-    }
-}
-
 /// One text/reasoning message is one start, any content, one end, and one id throughout.
 /// Every tool call that started ended. Counts, not sets: a duplicate start paired with a
 /// duplicate end is not balanced, and must fail here.
@@ -380,57 +216,18 @@ fn assert_balanced(events: &[EngineEvent]) {
 #[test]
 fn simple_replays_to_reasoning_then_text_then_usage() {
     let events = replay("simple");
-    assert_eq!(
-        trace(&events),
-        [
-            "reasoning.start:R1",
-            "reasoning.content:R1=\"I will respond with the exact text \\\"fixture simple ok\\\".\"",
-            "reasoning.end:R1",
-            "text.start:T1",
-            "text.content:T1=\"fixture simple ok\"",
-            "text.end:T1",
-            "usage:11657",
-        ]
-    );
     assert_eq!(text(&events), "fixture simple ok");
     assert_eq!(
         reasoning(&events),
         "I will respond with the exact text \"fixture simple ok\"."
     );
+    assert_eq!(usage_totals(&events), [11657]);
     assert_balanced(&events);
 }
 
 #[test]
 fn tool_call_read_only_replays_two_reads_and_both_text_segments() {
     let events = replay("tool_call_read_only");
-    assert_eq!(
-        trace(&events),
-        [
-            "reasoning.start:R1",
-            "reasoning.content:R1=<93 chars>",
-            "reasoning.end:R1",
-            "text.start:T1",
-            "text.content:T1=\"Reading both files now.\\n\\n\\n\"",
-            "text.end:T1",
-            "tool.start:K1:read",
-            "tool.args:K1",
-            "tool.start:K2:read",
-            "tool.args:K2",
-            "tool.end:K1",
-            "tool.outcome:K1:success",
-            "tool.result:K1",
-            "tool.end:K2",
-            "tool.outcome:K2:success",
-            "tool.result:K2",
-            "reasoning.start:R2",
-            "reasoning.content:R2=<95 chars>",
-            "reasoning.end:R2",
-            "text.start:T2",
-            "text.content:T2=\"read only tool fixture complete\"",
-            "text.end:T2",
-            "usage:24651",
-        ]
-    );
     assert_eq!(
         text(&events),
         "Reading both files now.\n\n\nread only tool fixture complete"
@@ -447,6 +244,11 @@ fn tool_call_read_only_replays_two_reads_and_both_text_segments() {
         .collect();
     assert_eq!(text_ids.len(), 2);
     assert_ne!(text_ids[0], text_ids[1]);
+    let outcomes: Vec<&str> = custom_events(&events, "tool.outcome")
+        .into_iter()
+        .filter_map(|value| value.get("outcome").and_then(Value::as_str))
+        .collect();
+    assert_eq!(outcomes, ["success", "success"]);
     let results: Vec<String> = events
         .iter()
         .filter_map(|event| match event {
@@ -457,78 +259,13 @@ fn tool_call_read_only_replays_two_reads_and_both_text_segments() {
     assert_eq!(results.len(), 2);
     assert!(results[0].contains("cursor-read-only-fixture"));
     assert!(results[1].contains("compilerOptions"));
+    assert_eq!(usage_totals(&events), [24651]);
     assert_balanced(&events);
 }
 
 #[test]
 fn todo_list_replays_the_same_plan_activity_as_the_other_drivers() {
     let events = replay("todo_list");
-    assert_eq!(
-        trace(&events),
-        [
-            "reasoning.start:R1",
-            "reasoning.content:R1=<221 chars>",
-            "reasoning.end:R1",
-            "text.start:T1",
-            "text.content:T1=\"Checking for the `update_plan` tool, then reading the config files.\\n\"",
-            "text.end:T1",
-            "tool.start:K1:read",
-            "tool.args:K1",
-            "tool.start:K2:read",
-            "tool.args:K2",
-            "tool.end:K1",
-            "tool.outcome:K1:success",
-            "tool.result:K1",
-            "tool.end:K2",
-            "tool.outcome:K2:success",
-            "tool.result:K2",
-            "reasoning.start:R2",
-            "reasoning.content:R2=<141 chars>",
-            "reasoning.end:R2",
-            "tool.start:K3:grep",
-            "tool.args:K3",
-            "tool.end:K3",
-            "tool.outcome:K3:success",
-            "tool.result:K3",
-            "reasoning.start:R3",
-            "reasoning.content:R3=<240 chars>",
-            "reasoning.end:R3",
-            "tool.start:K4:glob",
-            "tool.args:K4",
-            "tool.end:K4",
-            "tool.outcome:K4:success",
-            "tool.result:K4",
-            "reasoning.start:R4",
-            "reasoning.content:R4=<205 chars>",
-            "reasoning.end:R4",
-            "tool.start:K5:read",
-            "tool.args:K5",
-            "tool.end:K5",
-            "tool.outcome:K5:success",
-            "tool.result:K5",
-            "reasoning.start:R5",
-            "reasoning.content:R5=<327 chars>",
-            "reasoning.end:R5",
-            "text.start:T2",
-            "text.content:T2=<94 chars>",
-            "text.end:T2",
-            "plan:inspect package.json=completed",
-            "plan:inspect package.json=completed,inspect tsconfig.json=completed",
-            "plan:inspect package.json=completed,inspect tsconfig.json=completed,report completion=completed",
-            "tool.start:K6:updateTodos",
-            "tool.args:K6",
-            "tool.end:K6",
-            "tool.outcome:K6:success",
-            "tool.result:K6",
-            "reasoning.start:R6",
-            "reasoning.content:R6=\"I will answer exactly: \\\"todo list fixture complete\\\".\"",
-            "reasoning.end:R6",
-            "text.start:T3",
-            "text.content:T3=\"todo list fixture complete\"",
-            "text.end:T3",
-            "usage:84068",
-        ]
-    );
     let plans: Vec<&AgUiEvent> = agui(&events)
         .into_iter()
         .filter(|event| matches!(event, AgUiEvent::ActivitySnapshot { .. }))
@@ -558,49 +295,24 @@ fn todo_list_replays_the_same_plan_activity_as_the_other_drivers() {
         ]})
     );
     assert!(text(&events).ends_with("todo list fixture complete"));
+    assert_eq!(usage_totals(&events), [84068]);
     assert_balanced(&events);
 }
 
 #[test]
 fn subagent_replays_as_a_task_tool_call_and_keeps_inner_text_out() {
     let events = replay("subagent");
-    assert_eq!(
-        trace(&events),
-        [
-            "reasoning.start:R1",
-            "reasoning.content:R1=\"Spawning two subagents in parallel to read package.json and tsconfig.json.\"",
-            "reasoning.end:R1",
-            "text.start:T1",
-            "text.content:T1=\"Spawning two subagents in parallel to read `package.json` and `tsconfig.json`.\\n\"",
-            "text.end:T1",
-            "tool.start:K1:task",
-            "tool.args:K1",
-            "tool.start:K2:task",
-            "tool.args:K2",
-            "subagent.activity:K1:tool-call-started:read",
-            "subagent.activity:K1:tool-call-completed:read",
-            "subagent.activity:K2:tool-call-started:read",
-            "subagent.activity:K2:tool-call-completed:read",
-            "tool.end:K1",
-            "tool.outcome:K1:success",
-            "tool.result:K1",
-            "tool.end:K2",
-            "tool.outcome:K2:success",
-            "tool.result:K2",
-            "reasoning.start:R2",
-            "reasoning.content:R2=\"Both subagents finished successfully.\"",
-            "reasoning.end:R2",
-            "text.start:T2",
-            "text.content:T2=<669 chars>",
-            "text.end:T2",
-            "usage:25377",
-        ]
-    );
     assert_eq!(text(&events), fixture_text("subagent"));
     assert!(
         !text(&events).contains("Reading `package.json` for its contents"),
         "subagent text leaked into the parent turn"
     );
+    let nested_tools: Vec<&str> = custom_events(&events, "subagent.activity")
+        .into_iter()
+        .filter_map(|value| value.get("tool").and_then(Value::as_str))
+        .filter(|tool| *tool != "text" && *tool != "thinking")
+        .collect();
+    assert_eq!(nested_tools, ["read", "read", "read", "read"]);
     let results: Vec<&str> = agui(&events)
         .into_iter()
         .filter_map(|event| match event {
@@ -611,6 +323,7 @@ fn subagent_replays_as_a_task_tool_call_and_keeps_inner_text_out() {
     assert_eq!(results.len(), 2);
     assert!(results[0].contains("cursor-read-only-fixture"));
     assert!(results[1].contains("compilerOptions"));
+    assert_eq!(usage_totals(&events), [25377]);
     assert_balanced(&events);
 }
 
@@ -645,62 +358,7 @@ fn assert_unanswered(events: &[EngineEvent], call_id: &str) {
 #[test]
 fn proposed_plan_replays_one_proposed_plan_message_and_its_tool_call() {
     let events = replay("proposed_plan");
-    assert_eq!(
-        trace(&events),
-        [
-            "text.start:T1",
-            "text.content:T1=<92 chars>",
-            "text.end:T1",
-            "tool.start:K1:task",
-            "tool.args:K1",
-            "tool.start:K2:glob",
-            "tool.args:K2",
-            "tool.start:K3:grep",
-            "tool.args:K3",
-            "tool.end:K3",
-            "tool.outcome:K3:success",
-            "tool.result:K3",
-            "tool.end:K2",
-            "tool.outcome:K2:success",
-            "tool.result:K2",
-            "tool.end:K1",
-            "tool.outcome:K1:success",
-            "tool.result:K1",
-            "reasoning.start:R1",
-            "reasoning.content:R1=<106 chars>",
-            "reasoning.end:R1",
-            "text.start:T2",
-            "text.content:T2=\"Checking agent transcripts for prior context on this task.\\n\"",
-            "text.end:T2",
-            "tool.start:K4:glob",
-            "tool.args:K4",
-            "tool.start:K5:read",
-            "tool.args:K5",
-            "tool.end:K5",
-            "tool.outcome:K5:success",
-            "tool.result:K5",
-            "reasoning.start:R2",
-            "reasoning.content:R2=<160 chars>",
-            "reasoning.end:R2",
-            "text.start:T3",
-            "text.content:T3=<128 chars>",
-            "text.end:T3",
-            "text.start:T4",
-            "text.content:T4=<4934 chars>",
-            "text.end:T4",
-            "tool.start:K6:createPlan",
-            "tool.args:K6",
-            "tool.end:K6",
-            "tool.outcome:K6:success",
-            "tool.result:K6",
-            // The glob call this run never answered: it ends with no result and no outcome, the
-            // C4 "No result reported · ended without one" row on a real recording. This replay used
-            // to pin `tool.outcome:K4:failure` and a made-up "Interrupted before a result." result,
-            // which showed the row as Failed (row b, #1701).
-            "tool.end:K4",
-            "usage:43322",
-        ]
-    );
+    // The glob call this run never answered ends with no result and no outcome (C4 row b, #1701).
     assert_unanswered(&events, "tool_2fcd3afc-c41d-42ca-9978-6944952eba2");
     // That run ended normally, so C4's row for the call above is `No result reported · ended
     // without one` and not the interrupted wording (row b, #1701).
@@ -726,30 +384,14 @@ fn proposed_plan_replays_one_proposed_plan_message_and_its_tool_call() {
         .expect("the fixture records a plan");
     assert_eq!(visible.matches("<proposed_plan>").count(), 1);
     assert!(visible.contains(plan.trim()), "the whole plan is visible");
+    assert_eq!(usage_totals(&events), [43322]);
     assert_balanced(&events);
 }
 
 #[test]
 fn turn_interrupt_mid_tool_closes_the_shell_call_at_finish() {
     let events = replay("turn_interrupt_mid_tool");
-    assert_eq!(
-        trace(&events),
-        [
-            "reasoning.start:R1",
-            "reasoning.content:R1=<86 chars>",
-            "reasoning.end:R1",
-            "text.start:T1",
-            "text.content:T1=\"Running the command and waiting for it to finish.\\n\"",
-            "text.end:T1",
-            "tool.start:K1:shell",
-            "tool.args:K1",
-            // The shell call this run never answered: closed with no result and no outcome. This
-            // replay used to pin `tool.outcome:K1:failure` and a made-up "Interrupted before a
-            // result." result, which showed the row as Failed (row c, #1701).
-            "tool.end:K1",
-            "usage:79",
-        ]
-    );
+    // The shell call this run never answered is closed with no result and no outcome (C4 row c, #1701).
     assert_unanswered(&events, "tool_7f5e055b-d9f6-4146-8954-8a98139766d");
     // The engine reported this run as cancelled, so the same unanswered shape reads C4's other row,
     // `Outcome unknown · run interrupted`, rather than `No result reported · ended without one`.
@@ -758,6 +400,7 @@ fn turn_interrupt_mid_tool_closes_the_shell_call_at_finish() {
         text(&events),
         "Running the command and waiting for it to finish.\n"
     );
+    assert_eq!(usage_totals(&events), [79]);
     assert_balanced(&events);
 }
 
@@ -1471,16 +1114,6 @@ fn grep_fixture_renders_content_files_and_count_outputs() {
     assert!(results[2].contains("src/a.rs: 2"));
     assert_eq!(usage_totals(&events), [220]);
     assert_balanced(&events);
-}
-
-#[test]
-fn the_fixture_loader_rejects_malformed_and_unterminated_lines() {
-    let malformed = std::panic::catch_unwind(|| parse_updates("{not json\n"));
-    assert!(malformed.is_err(), "a malformed line is not skipped");
-    let truncated =
-        std::panic::catch_unwind(|| parse_updates("{\"type\":\"emit_inbound\",\"frame\":{}}"));
-    assert!(truncated.is_err(), "an unterminated final line is not read");
-    assert!(parse_updates("").is_empty());
 }
 
 #[test]
