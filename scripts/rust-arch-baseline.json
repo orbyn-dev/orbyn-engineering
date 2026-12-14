@@ -44,9 +44,9 @@
     "crates/orbyn-core/src/tools/mcp/tools/tests.rs": 3775,
     "crates/orbynd/src/routes/classes.rs": 1790,
     "crates/orbynd/src/routes/crew.rs": 1661,
-    "crates/orbynd/tests/crew_live_delegation.rs": 2803,
-    "crates/orbynd/tests/drivers.rs": 1518,
-    "crates/orbynd/tests/preview.rs": 1520,
+    "crates/orbynd/tests/crew/crew_live_delegation.rs": 2803,
+    "crates/orbynd/tests/devices_preview/preview.rs": 1520,
+    "crates/orbynd/tests/engines/drivers.rs": 1518,
     "desktop/src-tauri/src/browser/macos.rs": 2081,
     "desktop/src-tauri/src/browser/windows.rs": 1651
   },
