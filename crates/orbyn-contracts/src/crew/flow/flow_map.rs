@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::flow_board::FlowWorking;
-use super::message::MessageKind;
+use crate::crew::MessageKind;
 
 wire_enum! {
 pub enum FlowRole {

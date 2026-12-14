@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::profile::BotEffort;
+use crate::crew::profile::BotEffort;
 
 wire_enum! {
 /// Region D execution session state for one `(thread_id, bot_id)` pair.

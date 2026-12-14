@@ -4,9 +4,11 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::common::{Verdict, count, envelope, text, unique, within};
-use super::lease::LeaseMode;
-use super::text::{CrewHash, CrewLongText, CrewPath, CrewPathPattern, CrewShortText, CrewToken};
+use crate::crew::common::{Verdict, count, envelope, text, unique, within};
+use crate::crew::lease::LeaseMode;
+use crate::crew::text::{
+    CrewHash, CrewLongText, CrewPath, CrewPathPattern, CrewShortText, CrewToken,
+};
 
 wire_enum! {
 pub enum BriefKind {

@@ -7,12 +7,6 @@
   "files": {
     "crates/orbyn-code-sandbox/src/quickjs.rs": 696,
     "crates/orbyn-code-sandbox/tests/sandbox.rs": 601,
-    "crates/orbyn-contracts/src/autopilot.rs": 1272,
-    "crates/orbyn-contracts/src/devices.rs": 1286,
-    "crates/orbyn-contracts/src/engines.rs": 608,
-    "crates/orbyn-contracts/src/issues.rs": 722,
-    "crates/orbyn-contracts/src/pulls.rs": 881,
-    "crates/orbyn-contracts/src/threads.rs": 630,
     "crates/orbyn-contracts/tests/crew_protocol/model.rs": 773,
     "crates/orbyn-core/src/account/dev.rs": 789,
     "crates/orbyn-core/src/account/flow.rs": 695,
@@ -453,8 +447,6 @@
     "web/tools/pr-preview/catalog.mjs": 1654
   },
   "folders": {
-    "crates/orbyn-contracts/src": 64,
-    "crates/orbyn-contracts/src/crew": 25,
     "crates/orbyn-core/src/account": 16,
     "crates/orbyn-core/src/agents": 24,
     "crates/orbyn-core/src/agents/driver/host": 27,
