@@ -182,7 +182,7 @@ route appears.
 ## Decisions
 
 The service side of #974 is built in `crates/orbyn-core/src/host/blocks/` (parser, store, text) and
-`crates/orbynd/src/routes/blocks.rs`, with module tests and a service test in `crates/orbynd/tests/engines/command_blocks.rs`. The web reads
+`crates/orbynd/src/routes/threads/blocks.rs`, with module tests and a service test in `crates/orbynd/tests/engines/command_blocks.rs`. The web reads
 them through the production client above.
 
 1. **Routes stay as written.** `GET /api/threads/{id}/terminals/{terminal}/blocks?before=&limit=` and
