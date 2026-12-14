@@ -13,6 +13,7 @@ import { BotFace, useBotSessionFocus } from "../bot-faces";
 import { useFlowCrews } from "../flow/live/useFlow";
 import { runWrite, useWrites } from "../writes/store";
 import { StepWatchHistory } from "../stepWatch/StepWatches";
+import { ProjectReturnBriefing } from "../nextgen";
 import { CrewGoalActivity } from "./CrewGoalActivity";
 import { RunDiagramAction } from "./RunDiagram";
 import { CrewTaskDetailDrawer } from "./CrewTaskDetailDrawer";
@@ -278,6 +279,7 @@ function CrewActivityContent({
         <button type="button" className="ch-filter-pill" aria-pressed={filter === "reviewer"} onClick={() => pickFilter("reviewer")}>Reviewer</button>
       </div>
 
+      {project?.trusted && filter === "all" && !remote && <ProjectReturnBriefing key={`briefing-${project.id}`} projectId={project.id} />}
       {project?.is_git && filter === "all" && !remote && <StepWatchHistory key={project.id} project={project.id} />}
       {filter === "all" && project && (
         <CrewGoalActivity

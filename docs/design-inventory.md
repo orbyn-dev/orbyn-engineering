@@ -85,6 +85,21 @@ Implementation lives in [crew/futures](../web/src/features/crew/futures/) with
 [interaction tests](../web/src/features/crew/futures/Futures.test.tsx).
 The real-service spec captures app screenshots separately from the design gallery.
 
+## Crew Next-Gen Harness Surfaces · Planned · Pass 614
+
+[Orbyn Designs](https://github.com/orbyn-dev/orbyn-designs/pull/1023) (`9dc94b54`) defines these five surfaces inside the existing 3-tab Crew home (**Team | Activity | Inbox**) with zero new tabs, dashboards, or toggles, pairing wide (1440 px) and narrow (390 px) parity across Light, Dark, and Dim themes.
+
+| Frame ID | App surface | Verification |
+| --- | --- | --- |
+| `crew-continuity-fallback` | Continuity pause (`PauseForOwner`), `Strict (NoSilentModelSwap)` default vs opt-in `Authorized fallback`, persisted hold reset, `Resume` / `Abandon`, and provider hold clearing | NoSilentModelSwap remains default; external actions always pause for owner |
+| `crew-workspaces-takeover` | Role-scoped workspaces strip, expiring role grants (`Read`, `Write`, `Deploy preview`, `Revoke`), and epoch-gated `Take control` / `Release control` bar with `SecretGuard active` | Grants revoke cleanly; browser control is epoch-gated with SecretGuard notice |
+| `crew-reality-compare` | Side-by-side Parallel Reality Testing candidate matrix (shared base revision, fixture digest, hard gates, p95 latency, memory, trade-off summary) and `No winner` / `Inconclusive` state | Zero AI-preference badges; owner decides from objective measurements |
+| `crew-return-briefing` | Deterministic, LLM-free `Return Briefing` card (verified outcomes, unresolved blockers, challenged decisions, paused checkpoints, regressions) and conditional routine approval pause | Zero generative text; ledger-only deterministic summary |
+| `crew-feature-health` | Continuous Feature Maintenance text badges (`Verified`, `At risk`, `Invalidated`, `Restored`), bound decisions/checks, bounded repair action, and reversible `Pause watcher` toggle | Never color-only; pausing watcher preserves all bound decisions and evidence |
+
+Implementation lives in [crew/nextgen](../web/src/features/crew/nextgen/) with
+[unit tests](../web/src/features/crew/nextgen/NextGenCards.test.tsx).
+
 ## Screens (231)
 
 **Tools update.** The [route registry](../web/src/product/state/route.ts) and
