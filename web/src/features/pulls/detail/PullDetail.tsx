@@ -2,6 +2,7 @@ import { usePullChecks, withCurrentChecks } from "./usePullChecks";
 import { allows, hostLink, hostName, PullHost, reviewHead, scopedHost } from "./pullHost";
 import { Ellipsis, EllipsisVertical, X } from "lucide-react";
 import "../pulls.css";
+import "../pullsWorkspace.css";
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { usePageLabel } from "./pageLabel";
 import type { PullRequestDetail } from "../../../api/types";
@@ -11,7 +12,8 @@ import { pullChanged } from "../model/pullTopics";
 import { useAsync } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
-import { IconButton, Pill } from "../../../ui/controls";
+import { IconButton } from "../../../ui/controls";
+import { StatusPill, type StatusPillTone } from "../../../ui/native";
 import { usePullReview } from "./usePullReview";
 import { PullCode } from "./PullCode";
 import { PullGuide } from "./PullGuide";
@@ -263,8 +265,8 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
     code: files === null ? undefined : Number(files),
     checks: scoped ? checkList.data?.length : pull.checks?.total,
   };
-  const pillTone = open && !pull.draft ? "info" : pull.state === "merged" ? "accent" : "neutral";
-  const statusWord = pull.draft ? "Draft" : pull.state[0]!.toUpperCase() + pull.state.slice(1);
+  const statusTone: StatusPillTone = open && !pull.draft ? "working" : pull.state === "merged" ? "done" : "idle";
+  const statusWord = open && pull.draft ? "Draft" : pull.state[0]!.toUpperCase() + pull.state.slice(1);
   const failing = pull.checks?.failing ?? 0;
   const side = (
     <PullSideColumn
@@ -289,7 +291,7 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
         sub={
           <>
             {numberLabel(pull)} {"\u00b7"} {subTitle}
-            <Pill tone={pillTone}>{statusWord}</Pill>
+            <StatusPill tone={statusTone} label={statusWord} />
             {requested !== null ? <span className="pull-changes-label">Changes requested</span> : null}
           </>
         }

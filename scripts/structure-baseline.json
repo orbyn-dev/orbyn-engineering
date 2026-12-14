@@ -407,7 +407,7 @@
     "web/src/features/panels/terminal/blocks/CommandBlocks.test.tsx": 682,
     "web/src/features/pulls/detail/PullCode.test.tsx": 678,
     "web/src/features/pulls/detail/PullDetail.test.tsx": 1119,
-    "web/src/features/pulls/pulls.css": 1499,
+    "web/src/features/pulls/pulls.css": 1450,
     "web/src/features/pulls/pullsToolbar.css": 763,
     "web/src/features/thread/Transcript.test.tsx": 970,
     "web/src/features/thread/crew/BotSessionDrawer.test.tsx": 1249,
