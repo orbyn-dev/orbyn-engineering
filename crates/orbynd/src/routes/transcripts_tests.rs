@@ -2,31 +2,32 @@
 //! value; the import is a `Person` route that reads an untrusted file with limits, drops and reports bad entries, writes nothing
 //! outside the new thread and marks the thread.
 
-use std::sync::Arc;
+use std::ops::Deref;
 
 use orbyn_contracts::{
     AgUiEvent, PatternKind, PatternScope, RedactionPatternInput, TRANSCRIPT_FILE_ENDING,
     TRANSCRIPT_MEDIA_TYPE,
 };
+use orbyn_core::CoreConfig;
 use orbyn_core::store::{NewProject, NewThread};
-use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
 
-use super::fixture::{Server, TempDir};
-use super::router;
-use crate::http::AppState;
-use crate::http::access::Access;
+use super::fixture;
 
 const KEY: &str = "the-person-key-5521";
 
 struct Served {
-    port: u16,
-    core: Arc<Core>,
+    inner: fixture::Served,
     project: String,
     thread: String,
     work: std::path::PathBuf,
-    dir: std::path::PathBuf,
-    _served: Server,
+}
+
+impl Deref for Served {
+    type Target = fixture::Served;
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
 }
 
 fn github_token() -> String {
@@ -34,18 +35,19 @@ fn github_token() -> String {
 }
 
 async fn serve(name: &str) -> Served {
-    let folder = TempDir::new(&format!("orbynd-transcript-{name}"));
-    let dir = folder.path().to_owned();
-    let work = dir.join("work");
-    std::fs::create_dir_all(&work).unwrap();
-    let core = Arc::new(
-        Core::open(CoreConfig::new(
-            dir.join("data"),
-            "http://127.0.0.1:1".into(),
-        ))
-        .unwrap(),
+    let inner = fixture::serve_configured(
+        &format!("orbynd-transcript-{name}"),
+        false,
+        fixture::person_access(KEY),
+        "token",
+        |dir, config| {
+            *config = CoreConfig::new(dir.join("data"), "http://127.0.0.1:1".into());
+        },
     );
-    let project = core
+    let work = inner.dir.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let project = inner
+        .core
         .store
         .add_project(NewProject {
             path: &work.to_string_lossy(),
@@ -55,8 +57,9 @@ async fn serve(name: &str) -> Served {
             scratch: false,
         })
         .unwrap();
-    core.store.trust_project(&project.id, "user").unwrap();
-    let thread = core
+    inner.core.store.trust_project(&project.id, "user").unwrap();
+    let thread = inner
+        .core
         .store
         .create_thread(NewThread {
             project_id: project.id.clone(),
@@ -71,23 +74,11 @@ async fn serve(name: &str) -> Served {
             scratch: false,
         })
         .unwrap();
-    let app = router(AppState {
-        core: core.clone(),
-        access: Arc::new(Access::new("token", vec![], None).with_person_key(Some(KEY))),
-        remote: false,
-        ui_dir: None,
-        images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
-    });
-    let served = Server::start(app, folder);
-    let port = served.port();
     Served {
-        port,
-        core,
+        inner,
         project: project.id,
         thread: thread.id,
         work,
-        dir,
-        _served: served,
     }
 }
 

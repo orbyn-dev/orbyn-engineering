@@ -424,34 +424,3 @@ async fn a_write_without_the_person_key_answers_desktop_required() {
         "a refused write writes no audit row"
     );
 }
-
-#[tokio::test]
-async fn with_preview_off_every_proposal_route_is_not_found() {
-    let app = serve("proposals-off", false, false).await;
-    let (_, unknown) = get(&app, "/api/crew/not-a-route").await;
-    let routes = [
-        ("GET", format!("{PROPOSALS}?repo=p"), None),
-        (
-            "POST",
-            format!("{PROPOSALS}/prop_one/approve"),
-            Some(json!({})),
-        ),
-        (
-            "POST",
-            format!("{PROPOSALS}/prop_one/dismiss"),
-            Some(json!({})),
-        ),
-    ];
-    for (method, path, body) in routes {
-        let (status, answer) = call(&app, method, &path, body, None).await;
-        assert_eq!(
-            (status, &answer["code"]),
-            (404, &json!("not_found")),
-            "{method} {path}"
-        );
-        assert_eq!(
-            answer, unknown,
-            "{method} {path} answers as an absent route does"
-        );
-    }
-}

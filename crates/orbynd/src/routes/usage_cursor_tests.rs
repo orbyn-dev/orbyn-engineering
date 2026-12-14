@@ -16,9 +16,7 @@ use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use zeroize::Zeroizing;
 
-use super::fixture::{Server, TempDir};
-use super::router;
-use crate::http::AppState;
+use super::fixture::{self, Served, TempDir};
 use crate::http::access::Access;
 
 const API_KEY: &str = "cursor-API-KEY-never-in-an-answer";
@@ -92,12 +90,6 @@ async fn fake_dashboard(billed_ms: u64) -> (String, Seen) {
     (base, seen)
 }
 
-struct Served {
-    port: u16,
-    core: Arc<Core>,
-    _served: Server,
-}
-
 async fn serve(name: &str, base: &str) -> Served {
     let folder = TempDir::new(&format!("orbynd-cursor-usage-{name}"));
     let dir = folder.path().to_owned();
@@ -108,21 +100,13 @@ async fn serve(name: &str, base: &str) -> Served {
         .unwrap()
         .with_credentials(Credentials::new(Arc::new(Memory::default()), DEV_SERVICE));
     core.usage = Arc::new(UsageCenter::new(&dir).unwrap().with_cursor_endpoint(base));
-    let core = Arc::new(core);
-    let app = router(AppState {
-        core: core.clone(),
-        access: Arc::new(Access::new("token", vec![], None)),
-        remote: false,
-        ui_dir: None,
-        images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
-    });
-    let served = Server::start(app, folder);
-    let port = served.port();
-    Served {
-        port,
-        core,
-        _served: served,
-    }
+    fixture::serve_with_core(
+        Arc::new(core),
+        folder,
+        Access::new("token", vec![], None),
+        false,
+        "token",
+    )
 }
 
 async fn call(port: u16, method: &str, path: &str) -> (u16, String) {

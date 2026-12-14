@@ -1,45 +1,31 @@
 //! HTTP transport tests for Living Engineering Memory (`/api/crew/projects/{id}/decisions`).
 
-use std::sync::Arc;
+use std::ops::Deref;
 
 use orbyn_core::crew::fixtures;
-use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
 
-use super::fixture::{Server, TempDir};
-use super::router;
-use crate::http::AppState;
-use crate::http::access::Access;
+use super::fixture;
 
 struct Served {
-    port: u16,
-    core: Arc<Core>,
-    dir: std::path::PathBuf,
-    _served: Server,
+    inner: fixture::Served,
+}
+
+impl Deref for Served {
+    type Target = fixture::Served;
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
 }
 
 async fn serve() -> Served {
-    let folder = TempDir::new("orbynd-crew-decisions");
-    let dir = folder.path().to_owned();
-    let mut config = CoreConfig::new(dir.clone(), "http://127.0.0.1:1".into());
-    config.crew_preview = true;
-    config.crew_confine_workers = false;
-    let core = Arc::new(Core::open(config).unwrap());
-    let app = router(AppState {
-        core: core.clone(),
-        access: Arc::new(Access::new("token", vec![], None).with_person_key(Some("person-key"))),
-        remote: false,
-        ui_dir: None,
-        images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
-    });
-    let served = Server::start(app, folder);
-    let port = served.port();
-    Served {
-        port,
-        core,
-        dir,
-        _served: served,
-    }
+    let inner = fixture::serve_crew_with(
+        "orbynd-crew-decisions",
+        true,
+        false,
+        fixture::person_access("person-key"),
+    );
+    Served { inner }
 }
 
 impl Served {
@@ -50,20 +36,15 @@ impl Served {
         body: Option<Value>,
         person: bool,
     ) -> (u16, Value) {
-        let url = format!("http://127.0.0.1:{}{path}", self.port);
-        let mut req = reqwest::Client::new()
-            .request(method.parse().unwrap(), url)
-            .bearer_auth("token");
-        if person {
-            req = req.header("x-orbyn-person", "person-key");
-        }
-        if let Some(body) = body {
-            req = req.json(&body);
-        }
-        let resp = req.send().await.unwrap();
-        let status = resp.status().as_u16();
-        let text = resp.text().await.unwrap();
-        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
+        self.inner
+            .call_as(
+                method,
+                path,
+                body,
+                Some("token"),
+                person.then_some("person-key"),
+            )
+            .await
     }
 }
 

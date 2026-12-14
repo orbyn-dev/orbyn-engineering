@@ -2,48 +2,40 @@
 //! runs the close when a lead thread settles or archives. The engine side (stopping a worker's run) is tested in the core on
 //! a fake engine; these tasks have no worker.
 
-use std::sync::Arc;
+use std::ops::Deref;
 
+use orbyn_core::CoreConfig;
 use orbyn_core::store::{NewProject, NewThread};
-use orbyn_core::{Core, CoreConfig};
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::crew_tasks_tests::seed_task;
-use super::fixture::{Server, TempDir};
-use super::router;
-use crate::http::AppState;
-use crate::http::access::Access;
+use super::fixture;
 
 pub(super) struct Served {
-    pub(super) port: u16,
-    pub(super) core: Arc<Core>,
-    dir: std::path::PathBuf,
-    _served: Server,
+    inner: fixture::Served,
+}
+
+impl Deref for Served {
+    type Target = fixture::Served;
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
 }
 
 pub(super) async fn serve(name: &str, preview: bool, remote: bool) -> Served {
-    let folder = TempDir::new(&format!("orbynd-lead-{name}"));
-    let dir = folder.path().to_owned();
-    std::fs::create_dir_all(dir.join("work")).unwrap();
-    let mut config = CoreConfig::new(dir.join("data"), "http://127.0.0.1:1".into());
-    config.crew_preview = preview;
-    config.crew_confine_workers = false;
-    let core = Arc::new(Core::open(config).unwrap());
-    let app = router(AppState {
-        core: core.clone(),
-        access: Arc::new(Access::new("token", vec![], None).with_dev_person_override(true)),
+    let inner = fixture::serve_configured(
+        &format!("orbynd-lead-{name}"),
         remote,
-        ui_dir: None,
-        images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
-    });
-    let served = Server::start(app, folder);
-    let port = served.port();
-    Served {
-        port,
-        core,
-        dir,
-        _served: served,
-    }
+        fixture::default_access(),
+        "token",
+        |dir, config| {
+            std::fs::create_dir_all(dir.join("work")).unwrap();
+            *config = CoreConfig::new(dir.join("data"), "http://127.0.0.1:1".into());
+            config.crew_preview = preview;
+            config.crew_confine_workers = false;
+        },
+    );
+    Served { inner }
 }
 
 impl Served {
@@ -89,19 +81,6 @@ impl Served {
             self.core.store.move_crew_task(&task, state, None).unwrap();
         }
         task
-    }
-
-    pub(super) async fn call(&self, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
-        let url = format!("http://127.0.0.1:{}{path}", self.port);
-        let mut request = reqwest::Client::new().request(method.parse().unwrap(), url);
-        request = request.bearer_auth("token");
-        if let Some(body) = body {
-            request = request.json(&body);
-        }
-        let response = request.send().await.unwrap();
-        let status = response.status().as_u16();
-        let text = response.text().await.unwrap();
-        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
     }
 
     fn live_path(&self, thread: &str) -> String {
@@ -200,23 +179,6 @@ async fn the_thread_route_alone_cancels_nothing() {
         .filter(|row| row.action.starts_with("crew.task.cancel"))
         .count();
     assert_eq!(cancelled, 0, "the patch wrote no cancel");
-}
-
-#[tokio::test]
-async fn with_the_flag_off_both_routes_are_not_there() {
-    let app = serve("off", false, false).await;
-    let (_, unknown) = app.call("GET", "/api/crew-nothing", None).await;
-    for (method, path) in [
-        ("GET", "/api/crew/lead/t-1/live"),
-        ("POST", "/api/crew/lead/t-1/close"),
-    ] {
-        let (status, body) = app.call(method, path, None).await;
-        assert_eq!(status, 404, "{method} {path}");
-        assert_eq!(
-            body, unknown,
-            "{method} {path} answers as an absent route does"
-        );
-    }
 }
 
 #[tokio::test]

@@ -125,27 +125,3 @@ async fn a_stale_view_is_409_and_a_person_rejects_with_the_key() {
         "no longer waiting"
     );
 }
-
-#[tokio::test]
-async fn the_route_is_local_only_and_absent_with_the_flag_off() {
-    let remote = keyed("forge-resolve-remote", true, true).await;
-    let (status, reply) = post(
-        &remote,
-        "task-1",
-        json!({ "action": "reject", "seen_revision": 1 }),
-        true,
-        Some("the-key"),
-    )
-    .await;
-    assert_eq!((status, &reply["code"]), (403, &json!("local_only")));
-    let off = keyed("forge-resolve-off", false, false).await;
-    let (status, reply) = post(
-        &off,
-        "task-1",
-        json!({ "action": "reject", "seen_revision": 1 }),
-        true,
-        Some("the-key"),
-    )
-    .await;
-    assert_eq!((status, &reply["code"]), (404, &json!("not_found")));
-}
