@@ -2,15 +2,9 @@
   "_note": "Recorded Rust architecture debt (docs/refactor.md). Only shrink it.",
   "max_lines": 1500,
   "long_files": {
-    "crates/orbyn-core/src/agents/driver/acp/tests.rs": 1995,
-    "crates/orbyn-core/src/agents/driver/claude/tests.rs": 1798,
-    "crates/orbyn-core/src/agents/driver/codex/tests.rs": 1685,
-    "crates/orbyn-core/src/agents/earlier.rs": 1556,
-    "crates/orbyn-core/src/agents/engines/tests.rs": 1958,
     "crates/orbyn-core/src/crew/autopilot/hard.rs": 1607,
     "crates/orbyn-core/src/crew/autopilot/merge/api.rs": 2009,
-    "crates/orbyn-core/src/crew/oracle/api.rs": 1579,
-    "crates/orbyn-core/src/devices/tool_settings_tests.rs": 1580
+    "crates/orbyn-core/src/crew/oracle/api.rs": 1579
   },
   "orbynd_git_spawns": {},
   "orbynd_store_refs": {},
