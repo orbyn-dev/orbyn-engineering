@@ -35,6 +35,7 @@ import "./styles/review.css";
 import "./styles/explorer.css";
 import "./styles/editor.css";
 import "./styles/pages.css";
+import { registerDevMocks } from "./product/devMocks";
 import "./styles/layouts.css";
 import "./styles/selection.css";
 import "./styles/windowsSize.css";
@@ -42,6 +43,12 @@ import "./styles/windowsSize.css";
 captureToken();
 applyTheme(useUi.getState().theme);
 trackInputModality();
+
+if (__ORBYN_PREVIEWS__) {
+  void import("../mock/dev/registerDevMocks")
+    .then((module) => module.registerAllDevMocks())
+    .catch(() => registerDevMocks({}));
+}
 
 const root = document.getElementById("root");
 if (root) {

@@ -7,6 +7,7 @@
  */
 
 import { TRANSCRIPT_EXTENSION, TRANSCRIPT_TYPE } from "../../../lib/transcript";
+import { loadDevMock } from "../../../product/devMocks";
 import type { TranscriptsApi } from "./transcriptContract";
 import { realTranscriptsApi } from "./transcriptsClient";
 
@@ -43,5 +44,7 @@ export function setTranscriptsApi(next: TranscriptsApi | null): void {
 }
 
 if (__ORBYN_PREVIEWS__ && typeof location !== "undefined" && location.hash.startsWith("#/preview/attachments")) {
-  void import("../../../../mock/attachments").then((module) => setTranscriptsApi(module.createTranscriptsMock({ delayMs: 800 })));
+  void loadDevMock<{ createTranscriptsMock(options: { delayMs: number }): TranscriptsApi }>("attachments").then((module) => {
+    if (module) setTranscriptsApi(module.createTranscriptsMock({ delayMs: 800 }));
+  });
 }
