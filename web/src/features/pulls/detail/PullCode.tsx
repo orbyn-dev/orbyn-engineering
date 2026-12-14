@@ -432,8 +432,11 @@ export function PullCode({
             {canMark && !partial && files.data.length > 0 ? <progress aria-label="Review progress" value={viewed} max={files.data.length} /> : null}
           </p>
         )}
+        {!revision && !partial && canMark && files.data.length > 0 && nextFile >= 0 ? (
+          <Button small tone="primary" onClick={jump}>{viewed ? "Continue review" : "Start review"}</Button>
+        ) : null}
       </div>
-      {!revision && (canMark || partial || !files.data.length) ? (
+      {!revision && (partial || files.data.length === 0 || (canMark && (nextFile < 0 || query))) ? (
         <div className="pull-resume">
           {partial ? (
             <>
@@ -443,10 +446,7 @@ export function PullCode({
           ) : files.data.length === 0 ? (
             <span>No changed files</span>
           ) : nextFile >= 0 ? (
-            <>
-              <Button small tone="primary" onClick={jump}>{viewed ? "Continue review" : "Start review"}</Button>
-              {query ? <span>{viewed} of {files.data.length} files viewed</span> : null}
-            </>
+            <span>{viewed} of {files.data.length} files viewed</span>
           ) : viewed === files.data.length ? (
             <span>All files viewed</span>
           ) : (

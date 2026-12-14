@@ -1,15 +1,15 @@
 import { RefreshCw, Search, X } from "lucide-react";
 import "../pulls.css";
-import { useEffect, useMemo, useRef, useState } from "react";
-import type { PullList } from "../../../api/types";
+import "../pullsWorkspace.css";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { agoWords, relativeTime } from "../../../lib/format";
 import { useQueuePlace, useQueueReturn, type QueueBookmark } from "../../../lib/useQueueReturn";
 import { useWaited } from "../../../lib/motion";
 import { deriveProjectIdentity } from "../../../product/projects/projectIdentity";
 import { ApiFailure } from "../api";
 import { topics } from "../../../lib/dataRefresh";
-import { toFailure, useAsync, type LoadContext } from "../../../lib/useAsync";
-import { useLayoutWidth } from "../../../lib/useLayout";
+import { toFailure, useAsync } from "../../../lib/useAsync";
+import { isWide, useLayoutWidth } from "../../../lib/useLayout";
 import { navigate, useRoute } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useVisibleProjects } from "../../../product/state/workspace";
@@ -24,6 +24,7 @@ import { PullRepoScope } from "../detail/pullRepo";
 import { RowMergeDialog } from "../detail/MergeDialog";
 import { PullsToolbar } from "./PullsToolbar";
 import type { ToolbarRepository } from "./toolbarTypes";
+import { PullListRail } from "../rail/PullListRail";
 import { PullRows, PullsHead, PullsSkeleton } from "./PullRows";
 import { DetailsBanner, NoPulls, NoRepoPulls, OfflineBanner, RateLimitBanner, RepoReadFailedBanner, SignedOut, Unreachable } from "./PullStates";
 import { useProjectRepoPulls } from "./useProjectRepoPulls";
@@ -48,21 +49,7 @@ import {
   emptyColumns,
 } from "../model/pullModel";
 import { pullsApi } from "../api";
-/** One request per state the service is asked for, merged into one list. */
-async function loadPulls(states: readonly string[], query: string, signal: AbortSignal, how: LoadContext): Promise<PullList> {
-  // The shown list is the visible screen's own read; one an event started is background work.
-  const options = how.background ? undefined : { priority: "foreground" as const };
-  const lists = await Promise.all(states.map((state) => pullsApi.list(state, query, signal, options, how.force)));
-  const seen = new Set<string>();
-  const pulls = lists.flatMap((list) => list.pulls).filter((entry) => {
-    const key = `${entry.project_id}:${entry.pull.number}`;
-    return seen.has(key) ? false : (seen.add(key), true);
-  });
-  const failed = lists.flatMap((list) => list.failed).filter((one, at, all) => all.findIndex((other) => other.project_id === one.project_id) === at);
-  return { pulls, failed };
-}
-
-const sentence = (parts: string[]) => (parts.length < 2 ? (parts[0] ?? "") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`);
+import { joinSentence, loadPulls } from "../rail/loadPulls";
 
 interface PullPlace {
   row: { current: QueueBookmark | null };
@@ -92,7 +79,9 @@ export function PullsPage() {
   const [repoByProject, setRepoByProject] = useState<Record<string, string | null>>(place.query?.repoByProject ?? {});
   const pushToast = useUi((state) => state.pushToast);
   const projects = useVisibleProjects();
-  const phone = useLayoutWidth() === "phone";
+  const layoutWidth = useLayoutWidth();
+  const phone = layoutWidth === "phone";
+  const threeCol = isWide(layoutWidth);
   const connection = useConnectionKind();
   const asked = useMemo(() => statesToAsk(filters.states), [filters.states]);
   const projectReposRead = useAsync(
@@ -218,9 +207,12 @@ export function PullsPage() {
   const loadedAt = repoPulls.active ? repoPulls.loadedAt : listLoadedAt;
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(timer);
-  }, []);
+    if (open) return;
+    const tick = () => { if (!document.hidden) setNow(Date.now()); };
+    const timer = setInterval(tick, 30_000);
+    document.addEventListener("visibilitychange", tick);
+    return () => { clearInterval(timer); document.removeEventListener("visibilitychange", tick); };
+  }, [open]);
   const quick = (work: Promise<unknown>, done: string) => {
     work.then(
       () => {
@@ -255,7 +247,7 @@ export function PullsPage() {
       pushToast(`Couldn't close those. ${toFailure(failure).message}`);
     }
   };
-  const nameOf = (id: string) => projects?.find((project) => project.id === id)?.name ?? "";
+  const nameOf = useCallback((id: string) => projects?.find((project) => project.id === id)?.name ?? "", [projects]);
   const count = (test: (pull: PullRowEntry["pull"]) => boolean) => all.filter(({ pull }) => test(pull)).length;
   const toolbarRepositories = useMemo<ToolbarRepository[] | undefined>(
     () =>
@@ -335,17 +327,32 @@ export function PullsPage() {
     );
   }
   if (selected) {
+    const detailPane = (
+      <PullRepoScope repoId={selected.repo} key={`${selected.project}:${selected.repo ?? ""}:${selected.number}`}>
+        <PullDetail
+          layout="page"
+          projectId={selected.project}
+          number={selected.number}
+          initialTab={openOnRun ? "run" : undefined}
+          onOpen={(number) => setSelected({ project: selected.project, number, repo: selected.repo })}
+        />
+      </PullRepoScope>
+    );
+    if (!threeCol) return <div className="pulls-page">{detailPane}</div>;
     return (
-      <div className="pulls-page">
-        <PullRepoScope repoId={selected.repo} key={`${selected.project}:${selected.repo ?? ""}:${selected.number}`}>
-          <PullDetail
-            layout="page"
-            projectId={selected.project}
-            number={selected.number}
-            initialTab={openOnRun ? "run" : undefined}
-            onOpen={(number) => setSelected({ project: selected.project, number, repo: selected.repo })}
-          />
-        </PullRepoScope>
+      <div className="pulls-page pulls-workspace" data-layout="three-column">
+        <PullListRail
+          rows={rows}
+          selected={selected}
+          filters={filters}
+          onFilters={setFilters}
+          openCount={count((pull) => pull.state === "open")}
+          draftCount={count((pull) => pull.state === "open" && pull.draft)}
+          loading={loading}
+          projectName={nameOf}
+          onSelect={(entry) => openRow(entry)}
+        />
+        <div className="pulls-workspace-detail">{detailPane}</div>
       </div>
     );
   }
@@ -510,7 +517,7 @@ export function PullsPage() {
                 <p>
                   {filters.project
                     ? `No pull requests in ${activeRepo ? activeRepo.name : nameOf(filters.project)} match these filters.`
-                    : `Nothing in ${sentence(filters.states.map((state) => state[0]!.toUpperCase() + state.slice(1)))} matches ${sentence(criteria)}.`}
+                    : `Nothing in ${joinSentence(filters.states.map((state) => state[0]!.toUpperCase() + state.slice(1)))} matches ${joinSentence(criteria)}.`}
                 </p>
                 <Button icon={<X size={14} aria-hidden />} tone="primary" onClick={clearAll}>
                   Clear filters
@@ -568,24 +575,10 @@ export function PullsPage() {
         if (!repoPulls.active) return nameOf(entry.project_id);
         return effectiveRepoId !== null ? null : (entry.repo_name ?? nameOf(entry.project_id));
       },
-      onPick: (entry: PullRowEntry) =>
-        setPicked(
-          picked.some(
-            (one) =>
-              one.project_id === entry.project_id &&
-              one.pull.number === entry.pull.number &&
-              (one.repo_id ?? null) === (entry.repo_id ?? null),
-          )
-            ? picked.filter(
-                (one) =>
-                  !(
-                    one.project_id === entry.project_id &&
-                    one.pull.number === entry.pull.number &&
-                    (one.repo_id ?? null) === (entry.repo_id ?? null)
-                  ),
-              )
-            : [...picked, entry],
-        ),
+      onPick: (entry: PullRowEntry) => {
+        const same = (one: PullRowEntry) => one.project_id === entry.project_id && one.pull.number === entry.pull.number && (one.repo_id ?? null) === (entry.repo_id ?? null);
+        setPicked(picked.some(same) ? picked.filter((one) => !same(one)) : [...picked, entry]);
+      },
       onOpen: (entry: PullRowEntry) => openRow(entry),
       onOpenRun: (entry: PullRowEntry) => openRow(entry, true),
       onReopen: (entry: PullRowEntry) =>

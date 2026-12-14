@@ -393,7 +393,7 @@
   white-space: pre;
 }
 .pull-patch-row[data-kind="add"] {
-  background: var(--color-diffAdd);
+  background: var(--sem-add-bg, color-mix(in srgb, var(--color-green, #16a34a) 12%, transparent));
 }
 .pull-patch-row[data-kind="del"] {
   background: var(--color-diffDel);

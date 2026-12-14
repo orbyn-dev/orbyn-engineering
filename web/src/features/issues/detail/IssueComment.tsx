@@ -26,6 +26,8 @@ export function CommentBox({ issue, write, writing }: { issue: IssueDetail; writ
   const field = useId();
   const bytes = byteLength(draft);
   const problem = commentProblem(draft);
+  const over = bytes > COMMENT_MAX;
+  const near = !over && bytes >= COMMENT_MAX * 0.9;
   // An untouched box is not a mistake: the empty comment is said only once something was typed and taken back.
   const shown = draft === "" ? null : problem;
   const save = async () => {
@@ -72,7 +74,7 @@ export function CommentBox({ issue, write, writing }: { issue: IssueDetail; writ
         onChange={(event) => setDraft(event.target.value)}
       />
       <div className="iss-edit-foot">
-        <span className={problem ? "iss-edit-count iss-edit-over" : "iss-edit-count iss-quiet"}>{Math.ceil(bytes / 1024)} of {COMMENT_MAX / 1024} KiB</span>
+        <span className={over ? "iss-edit-count iss-edit-over" : near ? "iss-edit-count iss-edit-warn" : "iss-edit-count iss-quiet"}>{Math.ceil(bytes / 1024)} of {COMMENT_MAX / 1024} KiB</span>
         <Button small tone="primary" type="submit" busy={writing} disabled={problem !== null}>Comment</Button>
       </div>
       {shown ? <p className="iss-edit-error" role="alert">{shown}</p> : null}
