@@ -1,3 +1,4 @@
+import { useContext } from "react";
 import { PullHost } from "./pullHost";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -36,9 +37,15 @@ const files = () => [
   }),
 ];
 
-function Shared({ load, onReviewed = vi.fn() }: { load: () => Promise<PullFile[]>; onReviewed?: () => void }) {
+function Shared({ load, onReviewed = vi.fn(), reviewHead }: {
+  load: () => Promise<PullFile[]>;
+  onReviewed?: () => void;
+  reviewHead?: string;
+}) {
+  const host = useContext(PullHost);
+  const head = reviewHead ?? host?.head_sha ?? "abc";
   const read = useAsync("pull-code-test-files", load);
-  return <PullCode review={{ head: "abc", reject: () => false }} projectId="p" number={7} shared={read} onReviewed={onReviewed} />;
+  return <PullCode review={{ head, reject: () => false }} projectId="p" number={7} shared={read} onReviewed={onReviewed} />;
 }
 
 const flush = () => act(async () => void (await Promise.resolve()));
@@ -516,10 +523,10 @@ describe("eng2-pr-detail", () => {
   });
 });
 
-const inlineReview = (head: string) => (
+const inlineReview = (head: string, reviewHead?: string) => (
   <PullHost.Provider value={{ forge: "azure", capabilities: ["review"], head_sha: head,
     pull: { number: 7, url: "https://dev.azure.com/acme/tools/_git/app/pullrequest/7" } } as PullRequestDetail}>
-    <Shared load={async () => files()} />
+    <Shared load={async () => files()} reviewHead={reviewHead} />
   </PullHost.Provider>
 );
 
@@ -529,6 +536,17 @@ async function draftComment() {
   await user.type(screen.getByRole("textbox", { name: "Comment for line 1" }), "Needs a guard.");
   await user.click(screen.getByRole("button", { name: "Add to review" }));
 }
+
+it("blocks all inline review actions when the reviewed revision differs from the displayed host commit", async () => {
+  render(inlineReview("displayed", "earlier"));
+  await draftComment();
+  for (const name of ["Submit comments", "Approve", "Request changes"]) {
+    const action = screen.getByRole("button", { name });
+    expect(action).toBeDisabled();
+    fireEvent.click(action);
+  }
+  expect(pullsApi.review).not.toHaveBeenCalled();
+});
 
 it("does not submit inline drafts against a newer commit after refresh", async () => {
   const view = render(inlineReview("old"));
@@ -549,6 +567,67 @@ it("pins the displayed commit and blocks replay after a partially delivered revi
   expect(screen.getByRole("link", { name: "Open in Azure DevOps" })).toHaveAttribute("href", "https://dev.azure.com/acme/tools/_git/app/pullrequest/7");
   expect(screen.queryByRole("button", { name: "Submit comments" })).toBeNull();
   expect(screen.getByText(/Needs a guard/)).toBeVisible();
+});
+
+function gitLabCode(capabilities = ["review"], forge = "gitlab", reviewHead = "seen") {
+  const host = {
+    ...(forge ? { forge } : {}), capabilities, head_sha: "seen",
+    pull: { number: 7, url: "https://code.example.org/team/repo/-/merge_requests/7" },
+  } as PullRequestDetail;
+  return <PullHost.Provider value={host}>
+    <Shared load={async () => files()} reviewHead={reviewHead} />
+  </PullHost.Provider>;
+}
+
+it("pins a GitLab inline approval to the matching head and omits Request changes", async () => {
+  render(gitLabCode());
+  await draftComment();
+  expect(screen.queryByRole("button", { name: "Request changes" })).toBeNull();
+  await userEvent.setup().click(screen.getByRole("button", { name: "Approve" }));
+  expect(pullsApi.review).toHaveBeenCalledTimes(1);
+  expect(pullsApi.review).toHaveBeenCalledWith("p", 7, "approve", "", [
+    { path: "auth/login.ts", line: 1, body: "Needs a guard." },
+  ], undefined, "seen");
+  expect(screen.queryByRole("region", { name: "Review" })).toBeNull();
+});
+
+it("blocks GitLab inline approval and comments against a different displayed head", async () => {
+  render(gitLabCode(["review"], "gitlab", "older"));
+  await draftComment();
+  for (const name of ["Approve", "Submit comments"]) {
+    const action = screen.getByRole("button", { name });
+    expect(action).toBeDisabled();
+    fireEvent.click(action);
+  }
+  expect(pullsApi.review).not.toHaveBeenCalled();
+});
+
+it("keeps GitLab files readable without allowing inline reviews when only comments are allowed", async () => {
+  render(gitLabCode(["comment"]));
+  expect(await screen.findByRole("table", { name: "Changes in auth/login.ts" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Comment on line/ })).toBeNull();
+  expect(pullsApi.review).not.toHaveBeenCalled();
+});
+
+it.each(["gitlab", ""])("locks a partial GitLab inline review against replay with forge '%s'", async (forge) => {
+  vi.mocked(pullsApi.review).mockRejectedValueOnce(new ApiFailure("review_incomplete", "Check the discussion.", 409));
+  const view = render(gitLabCode(["review"], forge));
+  const user = userEvent.setup();
+  await draftComment();
+  expect(screen.queryByRole("button", { name: "Request changes" })).toBeNull();
+  await user.type(screen.getByRole("textbox", { name: "Review summary" }), "One change.");
+  await user.click(screen.getByRole("button", { name: "Submit comments" }));
+  expect(await screen.findByText(/Some comments may already be on the host/)).toBeVisible();
+  view.rerender(gitLabCode(["review"], forge));
+  expect(screen.getByText(/Needs a guard/)).toBeVisible();
+  expect(screen.getByText("One change.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /^(Submit comments|Approve|Request changes)$/ })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Discard local review" }));
+  expect(screen.queryByRole("region", { name: "Review" })).toBeNull();
+  expect(pullsApi.review).toHaveBeenCalledTimes(1);
+  expect(pullsApi.review).toHaveBeenCalledWith("p", 7, "comment", "One change.", [
+    { path: "auth/login.ts", line: 1, body: "Needs a guard." },
+  ], undefined, "seen");
 });
 
 describe.each(["azure", "forgejo"] as const)("%s file marks", (forge) => {

@@ -1,5 +1,5 @@
 import { usePullChecks, withCurrentChecks } from "./usePullChecks";
-import { allows, hostLink, hostName, PullHost, reviewHead, scopedHost } from "./pullHost";
+import { allows, canRequestChanges, hostLink, hostName, PullHost, reviewHead, scopedHost } from "./pullHost";
 import { ProviderNotice } from "./ProviderNotice";
 import { Ellipsis, EllipsisVertical, ExternalLink, GitMerge, MessageSquare, Pencil, X } from "lucide-react";
 import "../pulls.css";
@@ -35,6 +35,7 @@ import { RequestChangesCard, RequestedChangesEntry } from "./RequestChanges";
 import { MergeDialog } from "./MergeDialog";
 import { rememberDeleteBranch, useMergeOptions } from "../model/mergeOptions";
 import { startMergeMethod, useMergeMethodSetting } from "../model/mergeMethod";
+import { PullWorkItemsCard } from "./PullWorkItemsCard";
 import { ChangeBreakdownCard, LinkedThreadsCard } from "./PullLinkedCards";
 import { fixCheckInThread } from "./fixCheckThread";
 import { ChecksCard, FilesCard, MergeRow, OfflineLine, PullStateBanner, Row } from "./PullDetailBlocks";
@@ -381,9 +382,7 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
   const mineAsked = requested !== null || mine?.viewer_review_state === "changes_requested";
   const askedHint = requestedByMeHint(gate.hint, mineAsked) ?? mergeHint;
   const submitReview = () => {
-    const expectedHead = review.head ?? reviewHead(current);
-    if (!expectedHead) return;
-    void run(pullsIn(repoId, expectedHead).review(projectId, number, "approve", "", [], undefined, expectedHead), "Approved", review.reject);
+    if (review.head && allows(current, "review")) void run(api.review(projectId, number, "approve", "", [], undefined, review.head), "Approved", review.reject);
   };
   const forgeLink = link && (
     <a className="btn btn-secondary btn-small pull-forge" href={link} target="_blank" rel="noreferrer" aria-disabled={offline || undefined} tabIndex={offline ? -1 : undefined} onClick={(event) => offline && event.preventDefault()}>
@@ -543,6 +542,8 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
           <Row name="Conflicts">{conflictWords(mergeable)}</Row>
         </div>
         <LinkedThreadsCard projectId={projectId} number={number} />
+        <PullWorkItemsCard projectId={projectId} number={number} offline={offline} refreshPull={detail.reloadNow}
+          account={forges.data?.find((host) => host.id === "azure")} />
         {scoped && checkList.error ? (
           tab === "checks" ? null : <ProviderNotice section="Checks" error={checkList.error} retry={checkList.reload} />
         ) : scoped && !checkList.data?.length ? (
@@ -569,7 +570,7 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
           hidden={!canMerge || pull.state === "merged"}
           dim={reviewing}
         />
-        {reviewing ? (
+        {reviewing && canRequestChanges(current) ? (
           <RequestChangesCard
             review={review}
             projectId={projectId}

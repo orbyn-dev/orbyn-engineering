@@ -1,0 +1,398 @@
+//! Per-turn advice for a ready Team lead or its active worker. Only fixed checks
+//! and bounded model observations enter engine context. Nothing here approves work.
+use std::collections::{BTreeSet, HashSet};
+
+use orbyn_contracts::{CrewBotRole, FuturesFixture, FuturesOperation, Thread};
+
+use crate::app::Core;
+use crate::crew::decisions::{DecisionResolutionInput, format_decision_context};
+use crate::crew::futures::{changed_obligations, obligations, paradox, scenarios};
+
+impl Core {
+    pub(crate) fn crew_turn_context(
+        &self,
+        thread: &Thread,
+        prompt: &str,
+        selected: &[String],
+    ) -> Option<String> {
+        let mut context = self.chief_of_staff_context(thread);
+        if !self.crew_enabled() || prompt.trim_start().starts_with("<crew-") {
+            return context;
+        }
+        // The registry is populated before a new or reused child starts. Never use
+        // a persisted child's previous assignment or infer a role from its title.
+        let (role, paths, task) = if context.is_some() {
+            (None, Vec::new(), prompt)
+        } else {
+            let runs = self
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let run = runs.active_by_child.get(&thread.id)?;
+            if run.project_id != thread.project_id {
+                return None;
+            }
+            let paths = run.owned_paths.iter().take(32).cloned().collect();
+            let (_, task) = prompt.split_once("\n\nTask:\n")?;
+            (Some(run.role), paths, task)
+        };
+        if self
+            .store
+            .project(&thread.project_id)
+            .is_ok_and(|p| p.trusted)
+        {
+            let mut seen_versions = HashSet::new();
+            let input = DecisionResolutionInput {
+                project_id: &thread.project_id,
+                task_text: task,
+                owned_paths: &paths,
+                current_revision: None,
+            };
+            match self.resolve_decisions_for_task(&input, &mut seen_versions) {
+                Ok(resolution) => {
+                    if let Some(section) = format_decision_context(&resolution, None) {
+                        let text = context.get_or_insert_with(String::new);
+                        text.push('\n');
+                        text.push_str(&section);
+                    }
+                }
+                Err(_) => {
+                    let text = context.get_or_insert_with(String::new);
+                    text.push_str(
+                        "\n<crew-decision trust=\"data\">\nEvidence unavailable: could not read project decisions.\n</crew-decision>\n",
+                    );
+                }
+            }
+            if let Some(advice) = advice(task, role, &paths, selected) {
+                let text = context.get_or_insert_with(String::new);
+                text.push('\n');
+                text.push_str(&advice);
+            }
+        }
+        context
+    }
+}
+
+// A skill can contribute different checks for the file, the model and the role.
+type Checks = BTreeSet<(&'static str, &'static str)>;
+
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+}
+
+fn domain(term: &str) -> Option<FuturesFixture> {
+    match term {
+        "theme" => Some(FuturesFixture::Theme),
+        "notification" | "notifications" => Some(FuturesFixture::Notifications),
+        "permission" | "permissions" => Some(FuturesFixture::Permissions),
+        _ => None,
+    }
+}
+
+fn negated(terms: &[&str]) -> bool {
+    terms.iter().any(|term| {
+        matches!(
+            *term,
+            "not" | "never" | "without" | "avoid" | "ignore" | "don" | "no"
+        )
+    })
+}
+
+/// A setting alone (for example a theme color) doesn't imply a persistence decision.
+fn fixture(text: &str, paths: &[String]) -> Option<FuturesFixture> {
+    let mut requested = Vec::new();
+    let mut excluded = Vec::new();
+    for clause in text.split(['.', '!', '?', '\n', ';']) {
+        let terms: Vec<_> = words(clause).collect();
+        if negated(&terms) {
+            excluded.extend(terms.into_iter().filter_map(domain));
+        } else if substantive(&terms)
+            && terms.iter().any(|term| {
+                matches!(
+                    *term,
+                    "default" | "defaults" | "override" | "policy" | "persist" | "inherit"
+                )
+            })
+        {
+            requested.extend(terms.into_iter().filter_map(domain));
+        }
+    }
+    // Owned paths can identify the model even for a non-English task.
+    for path in paths {
+        let path = path.to_ascii_lowercase();
+        if words(&path).any(|w| matches!(w, "preferences" | "settings" | "defaults" | "policy")) {
+            requested.extend(words(&path).filter_map(domain));
+        }
+    }
+    let mut candidates = requested
+        .into_iter()
+        .filter(|item| !excluded.contains(item));
+    let first = candidates.next()?;
+    candidates.all(|item| item == first).then_some(first)
+}
+
+fn substantive(terms: &[&str]) -> bool {
+    terms.iter().any(|term| {
+        matches!(
+            *term,
+            "add"
+                | "build"
+                | "change"
+                | "compare"
+                | "create"
+                | "design"
+                | "fix"
+                | "implement"
+                | "migrate"
+                | "plan"
+                | "preserve"
+                | "refactor"
+                | "restore"
+                | "review"
+                | "save"
+                | "support"
+                | "update"
+                | "verify"
+                | "test"
+        )
+    })
+}
+
+fn replay(fixture: FuturesFixture, offline: bool, checks: &mut Checks) -> String {
+    let comparison = FuturesOperation::Rehearse { fixture };
+    checks.extend(obligations(&FuturesOperation::Paradox { fixture }));
+    checks.extend(obligations(&comparison));
+    let report = paradox::run(&scenarios::model(fixture));
+    let mut text = format!(
+        "Synthetic {fixture:?} model only. {} histories. {}\n",
+        report.histories_examined, report.reason
+    );
+    if let Ok(result) = scenarios::run(&comparison)
+        && result["outcome"] == "completed"
+        && let Some(candidates) = result["candidates"].as_array()
+    {
+        text.push_str("Restored the explicit choice after lock, restart and unlock:");
+        for candidate in candidates {
+            let verdict = match candidate["restoredChoice"].as_bool() {
+                Some(true) => "yes",
+                Some(false) => "no",
+                None => "unknown",
+            };
+            let name = candidate["name"].as_str().unwrap_or("unknown");
+            text.push_str(&format!(" {name} = {verdict}."));
+        }
+        text.push('\n');
+    } else {
+        text.push_str("Storage comparison inconclusive.\n");
+    }
+    if offline {
+        let probe = FuturesOperation::Stress { fixture };
+        checks.extend(obligations(&probe));
+        if let Ok(result) = scenarios::run(&probe)
+            && let Some(reason) = result["reason"].as_str()
+        {
+            text.push_str(&format!(
+                "Offline restart under an immediate policy change. {reason}\n"
+            ));
+        }
+    }
+    text.push_str("Check the actual implementation and agreed policy. This model supplies no project evidence or authority.\n");
+    text
+}
+
+fn advice(
+    task: &str,
+    role: Option<CrewBotRole>,
+    paths: &[String],
+    selected: &[String],
+) -> Option<String> {
+    let task = if role.is_some() {
+        let brief = task.split("\n\nGoal step ").next().unwrap_or(task);
+        brief
+            .split("\n\nIndependentReviewGate:")
+            .next()
+            .unwrap_or(brief)
+    } else {
+        task
+    };
+    let text = task
+        .chars()
+        .take(4096)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    let mut checks: Checks = changed_obligations(paths).into_iter().collect();
+    let mut result = String::new();
+    if let Some(model) = fixture(&text, paths) {
+        result = replay(model, words(&text).any(|w| w == "offline"), &mut checks);
+    }
+    if let Some((skill, check)) = match role {
+        Some(CrewBotRole::Builder) => Some((
+            "language-best-practices",
+            "Check changed contracts and callers",
+        )),
+        Some(CrewBotRole::Reviewer) => Some((
+            "how",
+            "Trace the integrated diff for conflicting assumptions",
+        )),
+        Some(CrewBotRole::Tester) => Some(("tdd", "Verify acceptance on the integrated revision")),
+        Some(CrewBotRole::Architect) => Some((
+            "architect",
+            "Compare alternatives on the same future change",
+        )),
+        Some(CrewBotRole::Designer) => {
+            Some(("orbyn-ui-design", "Verify states against the design source"))
+        }
+        Some(CrewBotRole::Researcher) => {
+            Some(("orbyn-research", "Separate evidence from assumptions"))
+        }
+        _ => None,
+    } {
+        checks.insert((skill, check));
+    }
+    for clause in text.split(['.', '!', '?', '\n', ';']) {
+        let terms: Vec<_> = words(clause).collect();
+        if negated(&terms)
+            || (role.is_none() && !text.starts_with("run as a crew goal\n") && !substantive(&terms))
+        {
+            continue;
+        }
+        for term in terms {
+            match term {
+                "api" | "backend" | "database" => {
+                    checks.insert((
+                        "orbyn-backend-design",
+                        "Check API contracts at both boundaries",
+                    ));
+                }
+                "ui" | "frontend" => {
+                    checks.insert((
+                        "orbyn-ui-design",
+                        "Check visible states and keyboard access",
+                    ));
+                }
+                "migration" | "migrations" => {
+                    checks.insert(("orbyn-data-migration", "Verify upgrade and rollback"));
+                }
+                _ => {}
+            }
+        }
+    }
+    if !checks.is_empty() {
+        result.push_str("Use relevant available skills within the assignment. Verify these checks even if a skill is unavailable.\n");
+        for (skill, check) in checks {
+            result.push_str("- ");
+            if selected.iter().any(|name| name == skill) {
+                result.push_str(skill);
+                result.push_str(" — ");
+            }
+            result.push_str(check);
+            result.push('\n');
+        }
+    }
+    (!result.is_empty()).then_some(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replay_shows_computed_outcomes_and_only_names_allowed_skills() {
+        let text = advice(
+            "Run as a Crew goal\nObjective: Change the notification default while offline\nAcceptance: Preserve user intent\nDelivery: patch",
+            None,
+            &[],
+            &["architect".into(), "unrelated-skill".into()],
+        ).unwrap();
+        assert!(text.contains("Synthetic Notifications model only. 13 histories"));
+        assert!(text.contains("Separate override = yes. Source flag = no."));
+        assert!(text.contains("Two fresh trials returned the same stale value"));
+        assert!(text.contains("architect — Compare both candidates"));
+        assert!(text.contains("Check whether older records retain intent"));
+        assert!(text.contains("Check restoration after removing a lock"));
+        assert_eq!(text.matches("Identify the policy decision").count(), 1);
+        assert!(!text.contains("orbyn-data-migration"));
+        assert!(!text.contains("unrelated-skill"));
+        assert!(!text.contains("Delivery:"));
+        assert!(text.len() < 2048);
+    }
+
+    #[test]
+    fn skip_unrelated_negated_ambiguous_and_out_of_budget_requests() {
+        for text in [
+            "What is the default theme?",
+            "What is an API?",
+            "Fix a settings label",
+            "Do NOT change the default permissions",
+            "Don't change the notification policy",
+            "Update the default URL. Show the theme picker",
+            "Change default theme and notification settings",
+            "Compare default themes for documentation",
+        ] {
+            assert_eq!(advice(text, None, &[], &[]), None, "{text}");
+        }
+        let long = format!("{} change default theme", "界".repeat(4100));
+        assert_eq!(advice(&long, None, &[], &[]), None);
+    }
+
+    #[test]
+    fn owned_paths_supply_context_even_when_task_is_not_in_english() {
+        let paths = ["src/settings/permissions.rs".into(), "web/view.tsx".into()];
+        let text = advice(
+            "更新默认设置",
+            Some(CrewBotRole::Builder),
+            &paths,
+            &["language-best-practices".into(), "orbyn-ui-design".into()],
+        )
+        .unwrap();
+        assert!(text.contains("Synthetic Permissions model only"));
+        assert!(text.contains("language-best-practices — Check changed contracts"));
+        assert!(text.contains("orbyn-ui-design — Check the visible result"));
+        assert!(text.contains("orbyn-ui-design — Compare the two visible outcomes"));
+        assert!(text.contains("language-best-practices — Check the serialized setting"));
+        assert!(!text.contains("web/view.tsx"));
+        assert!(!text.contains("Offline restart"));
+    }
+
+    #[test]
+    fn assignment_scoping_is_independent_of_goal_and_review_restrictions() {
+        let task = "Change the theme default. Do not deploy.";
+        let review = super::super::verification::instructions("batch");
+        for suffix in [
+            "",
+            "\n\nGoal step work. Do not publish, merge or delegate. Report evidence.",
+            review.as_str(),
+        ] {
+            let prompt = format!("{task}{suffix}");
+            let text = advice(&prompt, Some(CrewBotRole::Reviewer), &[], &[]).unwrap();
+            assert!(text.contains("Synthetic Theme model only"));
+        }
+        assert_eq!(
+            fixture(
+                "do not change the theme default",
+                &["settings/theme.ts".into()]
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn a_lead_can_route_cross_stack_work_without_a_settings_simulation() {
+        let text = advice(
+            "Implement a new backend API, migration and UI",
+            None,
+            &[],
+            &[
+                "orbyn-backend-design".into(),
+                "orbyn-data-migration".into(),
+                "orbyn-ui-design".into(),
+            ],
+        )
+        .unwrap();
+        assert!(text.contains("orbyn-backend-design — Check API"));
+        assert!(text.contains("orbyn-data-migration — Verify upgrade"));
+        assert!(text.contains("orbyn-ui-design — Check visible"));
+        assert!(!text.contains("Synthetic"));
+    }
+}

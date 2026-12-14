@@ -5,3 +5,4 @@ export { reloadHeldPulls, useThreadPullEntry, useThreadPulls } from "./model/pul
 export { mergeableKey, orderRows, PRIMARY_REPO, repoKey, rowKey, type PullRepo, type PullRow } from "./model/pullRows";
 export { PullsPage } from "./list/PullsPage";
 export { PullsCount } from "./list/PullsCount";
+export { allows as allowsPullAction, canRequestChanges, hostLink as pullHostLink } from "./detail/pullHost";

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { pullsApi } from "../../api/pulls";
 import { toFailure, useAsync } from "../../lib/useAsync";
 import { Button, Field } from "../../ui/controls";
+import { allowsPullAction, canRequestChanges, pullHostLink } from "../pulls";
 import { ActionDialog } from "./ActionDialog";
 
 /** What a dialog needs to act on ONE repository's pull request: the thread, the number and the `repo_id` (absent for the primary). */
@@ -20,41 +21,62 @@ const REVIEWS = [
 ];
 
 /** A review of the repository's pull request. Approve needs no note; a comment or requested changes need one. One click, one write. */
-export function RepoReviewDialog({ projectId, pull, onClose, onDone }: { projectId?: string; pull: RepoPull; onClose(): void; onDone(): void }) {
+interface ReviewProps { projectId?: string; pull: RepoPull; onClose(): void; onDone(): void }
+
+export function RepoReviewDialog(props: ReviewProps) {
+  const { threadId, repoId, number } = props.pull;
+  return <RepoReview key={JSON.stringify([props.projectId, threadId, repoId, number])} {...props} />;
+}
+
+function RepoReview({ projectId, pull, onClose, onDone }: ReviewProps) {
   const [event, setEvent] = useState("approve");
   const [note, setNote] = useState("");
   const [stale, setStale] = useState<string>();
+  const [incomplete, setIncomplete] = useState(false);
   const detail = useAsync(
     JSON.stringify(["repo-review", projectId, pull.repoId, pull.number]),
     (signal) => pullsApi.detail(projectId!, pull.number, signal, undefined, true, pull.repoId),
-    { enabled: Boolean(projectId), keep: true },
+    { enabled: Boolean(projectId), fresh: true },
   );
   const head = detail.data?.head_sha;
-  const ready = Boolean(head && !stale && !detail.refreshing && detail.status === "ready");
+  const link = pullHostLink(detail.data);
+  const denied = detail.status === "ready" && !allowsPullAction(detail.data, "review");
+  const choices = detail.data && !denied ? REVIEWS.filter((one) =>
+    one.value !== "request_changes" || canRequestChanges(detail.data)) : [];
+  const ready = Boolean(head && !stale && !incomplete && !detail.refreshing && detail.status === "ready"
+    && choices.some((one) => one.value === event));
   return (
     <ActionDialog title={`Review pull request #${pull.number} in ${pull.name}`} confirmLabel="Submit review" disabled={!ready || (event !== "approve" && note.trim() === "")} onClose={onClose}
       onFailure={(failure) => {
-        if (toFailure(failure).code !== "pull_head_changed" || !head) return false;
+        const { code } = toFailure(failure);
+        if (code === "review_incomplete") {
+          setIncomplete(true);
+          return true;
+        }
+        if (code !== "pull_head_changed" || !head) return false;
         setStale(head);
         void detail.reloadNow();
         return true;
       }}
       onConfirm={async () => { await pullsApi.threadReview(pull.threadId, pull.number, event, note.trim(), pull.repoId, head!); onDone(); }}>
-      {detail.data ? <a href={detail.data.pull.url} target="_blank" rel="noreferrer">Review on the forge {head?.slice(0, 8)}</a> : null}
+      {link ? <a href={link} target="_blank" rel="noreferrer">Review on the forge {head?.slice(0, 8)}</a> : null}
+      {incomplete ? <p role="alert">This review may already be on the host. Check the discussion before starting a new review.</p> : null}
+      {denied ? <p role="alert">Reviews aren’t available for this pull request.</p> : null}
       {stale ? <p role="alert">This pull request changed. Review the updated diff and checks before submitting again.</p> : null}
-      {stale && head && head !== stale ? (
+      {denied || incomplete ? null : stale && head && head !== stale ? (
         <Button small onClick={() => setStale(undefined)}>I reviewed {head.slice(0, 8)}</Button>
-      ) : !ready && !detail.refreshing && detail.status !== "loading" ? (
+      ) : (!head || !!stale) && !detail.refreshing && detail.status !== "loading" ? (
         <p role="alert">Current commit unavailable. {projectId ? <Button small onClick={() => void detail.reloadNow()}>Refresh review</Button> : null}</p>
       ) : null}
-      <Field label="Review">
+      {choices.length > 0 && <Field label="Review">
         {(field) => (
-          <select {...field} data-dialog-focus value={event} onChange={(change) => setEvent(change.target.value)}>
-            {REVIEWS.map((one) => <option key={one.value} value={one.value}>{one.label}</option>)}
+          <select {...field} data-dialog-focus disabled={incomplete} value={event} onChange={(change) => setEvent(change.target.value)}>
+            {!choices.some((one) => one.value === event) && <option value={event} disabled>Choose another review</option>}
+            {choices.map((one) => <option key={one.value} value={one.value}>{one.label}</option>)}
           </select>
         )}
-      </Field>
-      <Field label="Note">{(field) => <textarea {...field} rows={3} value={note} onChange={(change) => setNote(change.target.value)} />}</Field>
+      </Field>}
+      <Field label="Note">{(field) => <textarea {...field} rows={3} readOnly={denied || incomplete} value={note} onChange={(change) => setNote(change.target.value)} />}</Field>
       <p className="field-hint">Reviews pull request #{pull.number} in {pull.name} only.</p>
     </ActionDialog>
   );

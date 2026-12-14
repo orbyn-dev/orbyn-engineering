@@ -367,18 +367,34 @@ pub async fn submit_review(
             .await?;
         }
         Forge::GitLab => {
-            for comment in &review.comments {
-                let request = AddPullComment {
-                    expected_head: None,
-                    body: comment.body.clone(),
-                    path: Some(comment.path.clone()),
-                    line: Some(comment.line),
-                    reply_to: None,
-                };
-                add_comment_at(forge, cwd, number, &request, expected).await?;
-            }
-            match event {
-                "approve" => {
+            // GitLab posts each discussion separately. A later failure cannot undo it.
+            let mut posted = false;
+            let result = async {
+                for comment in &review.comments {
+                    let request = AddPullComment {
+                        expected_head: None,
+                        body: comment.body.clone(),
+                        path: Some(comment.path.clone()),
+                        line: Some(comment.line),
+                        reply_to: None,
+                    };
+                    add_comment_at(forge, cwd, number, &request, expected).await?;
+                    posted = true;
+                }
+                if (event == "approve" && !review.body.trim().is_empty())
+                    || (event == "comment" && !review.body.is_empty())
+                {
+                    // The initial preflight covers the first write only.
+                    if posted {
+                        verify_review_head(forge, cwd, number, expected).await?;
+                    }
+                    call(forge, cwd, &["mr", "note", &id, "--message", &review.body]).await?;
+                    posted = true;
+                }
+                if event == "approve" {
+                    if posted {
+                        verify_review_head(forge, cwd, number, expected).await?;
+                    }
                     if let Some(sha) = expected {
                         let path = format!("projects/:id/merge_requests/{id}/approve");
                         call(
@@ -392,17 +408,16 @@ pub async fn submit_review(
                         call(forge, cwd, &["mr", "approve", &id]).await?;
                     }
                 }
-                "comment" if !review.body.is_empty() => {
-                    verify_review_head(forge, cwd, number, expected).await?;
-                    call(forge, cwd, &["mr", "note", &id, "--message", &review.body]).await?;
-                }
-                "comment" => {}
-                _ => {
-                    return Err(CoreError::Invalid(
-                        "That review action is not available.".into(),
-                    ));
-                }
+                Ok(())
             }
+            .await;
+            return result.map_err(|err| {
+                if posted {
+                    CoreError::ReviewIncomplete
+                } else {
+                    err
+                }
+            });
         }
         Forge::Azure => return azure::submit_review(cwd, number, review).await,
         Forge::Forgejo if use_gt() => return forgejo::submit_review(cwd, number, review).await,

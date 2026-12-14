@@ -1118,3 +1118,8 @@ it("omits Review on the forge in the review revision notice when a scoped host l
   const notice = screen.getByRole("region", { name: "Review revision" });
   expect(within(notice).queryByRole("link", { name: "Review on the forge" })).toBeNull();
 });
+
+it.each(["azure", "forgejo", "github", "gitlab"])("shows native Azure Boards only for Azure PRs (%s)", async (forge) => {
+  await show({ ...detail(), forge });
+  expect(!!screen.queryByRole("button", { name: "Azure Boards" })).toBe(forge === "azure");
+});

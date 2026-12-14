@@ -1,4 +1,4 @@
-import { allows, PullHost, scopedHost } from "./pullHost";
+import { allows, canRequestChanges, PullHost, scopedHost } from "./pullHost";
 import { useContext } from "react";
 import { ChevronDown, CircleCheck, Clock, CloudOff, FileDiff, GitPullRequest, Lock, RefreshCw, SquareCheck, Trash2, TriangleAlert, X } from "lucide-react";
 import type { ReactNode } from "react";
@@ -42,9 +42,9 @@ export function PullStateBanner({
             <Button small tone="quiet" disabled icon={<SquareCheck size={14} aria-hidden />}>
               Approve
             </Button>
-            <Button small tone="quiet" aria-pressed={reviewing} data-pressed={reviewing || undefined} onClick={actions.requestChanges}>
+            {canRequestChanges(detail) && <Button small tone="quiet" aria-pressed={reviewing} data-pressed={reviewing || undefined} onClick={actions.requestChanges}>
               Request changes
-            </Button>
+            </Button>}
           </>
         }
       >
@@ -138,9 +138,9 @@ export function PullStateBanner({
               <Button small tone="primary" disabled={own || !actions.approve} icon={<SquareCheck size={14} aria-hidden />} onClick={actions.approve}>
                 Approve
               </Button>
-              <Button small aria-pressed={reviewing} data-pressed={reviewing || undefined} onClick={actions.requestChanges}>
+              {canRequestChanges(detail) && <Button small aria-pressed={reviewing} data-pressed={reviewing || undefined} onClick={actions.requestChanges}>
                 Request changes
-              </Button>
+              </Button>}
             </>
           }
         >

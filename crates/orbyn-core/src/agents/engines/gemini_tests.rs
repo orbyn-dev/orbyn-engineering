@@ -80,9 +80,8 @@ fn gemini_provider_list_row_is_own_row_openable_and_has_acp_note() {
             sandbox: false,
             managed: true,
             skill_delivery: Vec::new(),
-            goal_control: false,
-            decline_feedback: false,
             permission_modes: offered("gemini"),
+            ..Default::default()
         },
         "installed": true,
         "path": "/usr/local/bin/gemini",

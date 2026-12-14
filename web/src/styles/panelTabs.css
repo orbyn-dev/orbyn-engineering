@@ -274,10 +274,63 @@
   flex: none;
   align-items: center;
   gap: 6px;
+  min-width: 0;
   padding: 4px 12px 0;
   color: var(--color-muted);
   font-family: var(--font-mono);
   font-size: var(--text-meta);
+}
+.term-view-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-textSoft);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.term-view-cwd {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0 5px;
+  border-radius: var(--radius-sm);
+  background: var(--color-chip);
+  color: var(--color-muted);
+  font-size: var(--text-label);
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.term-end-cwd {
+  margin: 8px 0 0;
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-meta);
+  overflow-wrap: anywhere;
+}
+.term-end-cwds {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+}
+.term-end-cwds li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.term-end-cwds code {
+  min-width: 0;
+  color: var(--color-textSoft);
+  font-family: var(--font-mono);
+  font-size: var(--text-label);
+  overflow-wrap: anywhere;
 }
 /* Under the output: what is running, how a command ended, what can be done with it. */
 .term-dock {
@@ -412,6 +465,7 @@
 }
 /* A pane's own close sits at the end of its title row. */
 .term-view-title .term-view-close {
+  flex: none;
   margin-left: auto;
   margin-right: -8px;
 }

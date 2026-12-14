@@ -17,8 +17,8 @@ use std::path::Path;
 
 pub(super) use actions::{job_log, rerun_job};
 pub(super) use reads::{
-    conversation, fetch_pull, list_pulls, pull_checks, pull_detail, pull_files, pull_revisions,
-    revision_files, scoped_files, timeline,
+    conversation, fetch_pull, list_pulls, open_dependencies, pull_checks, pull_detail, pull_files,
+    pull_revisions, revision_files, scoped_files, timeline,
 };
 pub(super) use review::{
     add_comment, edit_comment, label_candidates, react, reply_to_thread, reviewer_candidates,

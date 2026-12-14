@@ -365,7 +365,9 @@ function CrewActivityContent({
                   {op?.phase === "failed" ? <p className="ch-error" role="alert">{op.message}</p> : null}
                 </div>
                 <div className="ch-pv-actions">
-                  <RunDiagramAction key={item.taskId} item={item} />
+                  <RunDiagramAction item={item} projectId={project?.trusted && !remote && flowCrews.status === "ready"
+                    && flowCrews.data.some((crew) => crew.id === item.flowCrewId)
+                    ? project.id : undefined} />
                   {item.threadId ? (
                     <Button tone="quiet" small onClick={() => navigate({ name: "thread", id: item.threadId! })}>Open thread</Button>
                   ) : null}

@@ -9,15 +9,7 @@ use crate::util::now;
 
 const MAX_EXPERIMENTS: i64 = 100;
 
-fn enabled(conn: &Connection, project: &str) -> Result<bool> {
-    Ok(conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM crew_futures_settings WHERE project_id = ?1 AND enabled = 1)",
-        [project],
-        |row| row.get(0),
-    )?)
-}
-
-fn check(tx: &Transaction<'_>, project: &str, require_enabled: bool) -> Result<()> {
+fn check(tx: &Transaction<'_>, project: &str) -> Result<()> {
     let owner = tx
         .query_row("SELECT * FROM projects WHERE id=?1", [project], project_row)
         .optional()?
@@ -26,15 +18,10 @@ fn check(tx: &Transaction<'_>, project: &str, require_enabled: bool) -> Result<(
     if !owner.trusted {
         return Err(CoreError::FolderUntrusted);
     }
-    if require_enabled && !enabled(tx, project)? {
-        return Err(CoreError::PolicyDenied(
-            "Enable Futures for this project first.".into(),
-        ));
-    }
     Ok(())
 }
 
-fn audit(tx: &Transaction<'_>, project: &str, action: &str, id: Option<&str>) -> Result<()> {
+fn audit(tx: &Transaction<'_>, project: &str, action: &str, id: &str) -> Result<()> {
     insert_audit(
         tx,
         &AuditRecord {
@@ -74,43 +61,20 @@ impl Store {
             experiments.push(serde_json::from_str(&record?)?);
         }
         Ok(FuturesProject {
-            enabled: enabled(&conn, project)?,
+            // Keep the wire shape for older clients. Legacy settings no longer gate access.
+            enabled: true,
             experiments,
         })
-    }
-
-    pub(crate) fn futures_enabled(&self, project: &str) -> Result<bool> {
-        enabled(&self.reader(), project)
     }
 
     pub(crate) fn futures_get(&self, project: &str, id: &str) -> Result<Experiment> {
         get(&self.reader(), project, id)
     }
 
-    pub(crate) fn futures_configure(&self, project: &str, enable: bool) -> Result<()> {
-        self.commit(|tx, _| {
-            check(tx, project, false)?;
-            tx.execute(
-                "INSERT INTO crew_futures_settings(project_id, enabled) VALUES (?1, ?2)
-                 ON CONFLICT(project_id) DO UPDATE SET enabled = excluded.enabled",
-                params![project, enable],
-            )?;
-            if !enable {
-                tx.execute(
-                    "UPDATE crew_futures_experiments
-                     SET record = json_set(record, '$.status', 'cancelled', '$.updatedAt', ?2)
-                     WHERE project_id = ?1 AND json_extract(record, '$.status') IN ('proposed','running')",
-                    params![project, now()],
-                )?;
-            }
-            audit(tx, project, if enable { "enable" } else { "disable" }, None)
-        })
-    }
-
     pub(crate) fn futures_insert(&self, experiment: &Experiment) -> Result<()> {
         self.commit(|tx, _| {
             let project = &experiment.project_id;
-            check(tx, project, true)?;
+            check(tx, project)?;
             let count: i64 = tx.query_row(
                 "SELECT count(*) FROM crew_futures_experiments WHERE project_id = ?1",
                 [project],
@@ -125,11 +89,11 @@ impl Store {
                 "INSERT INTO crew_futures_experiments(id, project_id, record) VALUES (?1, ?2, ?3)",
                 params![experiment.id, project, serde_json::to_string(experiment)?],
             )?;
-            audit(tx, project, "preview", Some(&experiment.id))
+            audit(tx, project, "preview", &experiment.id)
         })
     }
 
-    /// A competing cancel, delete, disable or decision must win over a late result.
+    /// A competing cancel, delete or decision must win over a late result.
     pub(crate) fn futures_transition(
         &self,
         project: &str,
@@ -137,18 +101,31 @@ impl Store {
         action: &str,
         change: impl FnOnce(&mut Experiment) -> Result<()>,
     ) -> Result<Experiment> {
+        self.futures_transition_in_tx(project, id, action, |_, record| change(record))
+    }
+
+    /// Same checked transition as [`Self::futures_transition`], exposing the open transaction so
+    /// atomic side effects (such as promoting a Futures decision into a binding project rule)
+    /// share one commit boundary.
+    pub(crate) fn futures_transition_in_tx(
+        &self,
+        project: &str,
+        id: &str,
+        action: &str,
+        change: impl FnOnce(&Transaction<'_>, &mut Experiment) -> Result<()>,
+    ) -> Result<Experiment> {
         self.commit(|tx, _| {
-            check(tx, project, action != "cancel")?;
+            check(tx, project)?;
             let mut record = get(tx, project, id)?;
             let before = record.clone();
-            change(&mut record)?;
+            change(tx, &mut record)?;
             if record != before {
                 record.updated_at = now();
+                audit(tx, project, action, id)?;
                 tx.execute(
                     "UPDATE crew_futures_experiments SET record = ?3 WHERE project_id = ?1 AND id = ?2",
                     params![project, id, serde_json::to_string(&record)?],
                 )?;
-                audit(tx, project, action, Some(id))?;
             }
             Ok(record)
         })
@@ -166,7 +143,7 @@ impl Store {
                 params![project, id, now()],
             )?;
             if changed != 0 {
-                audit(tx, project, "interrupt", Some(id))?;
+                audit(tx, project, "interrupt", id)?;
             }
             Ok(())
         })
@@ -174,7 +151,7 @@ impl Store {
 
     pub(crate) fn futures_delete(&self, project: &str, id: &str) -> Result<()> {
         self.commit(|tx, _| {
-            check(tx, project, false)?;
+            check(tx, project)?;
             if get(tx, project, id)?.status == Status::Running {
                 return Err(CoreError::Stale(
                     "Cancel the experiment before deleting it.".into(),
@@ -184,7 +161,7 @@ impl Store {
                 "DELETE FROM crew_futures_experiments WHERE project_id = ?1 AND id = ?2",
                 params![project, id],
             )?;
-            audit(tx, project, "delete", Some(id))
+            audit(tx, project, "delete", id)
         })
     }
 }

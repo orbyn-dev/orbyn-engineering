@@ -3,17 +3,9 @@ import { useMemo } from "react";
 import { create } from "zustand";
 import { ApiFailure, api } from "../../api/client";
 import { asBackground } from "../../api/lanes";
-import type {
-  ApplyAllResult,
-  Approval,
-  EngineStatus,
-  Project,
-  Thread,
-  UpdateStatus,
-  WorkspaceStatus,
-} from "../../api/types";
+import type { ApplyAllResult, Approval, EngineStatus, Project, Thread, UpdateStatus, WorkspaceStatus } from "../../api/types";
 import { toFailure } from "../../lib/useAsync";
-import { reuseThreads, sameData } from "./workspaceThreadMerge";
+import { acceptPolledThreads, beginThreadPoll, claimThread, reuseThreads, sameData, touchThread } from "./workspaceThreadMerge";
 
 export interface Loadable<T> {
   data: T | null;
@@ -321,6 +313,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   },
   async refreshThreads(projectId) {
     const current = claim(`threads:${projectId}`);
+    const pollGen = beginThreadPoll();
     if (!get().threadIds[projectId]?.data) {
       set((state) => ({
         threadIds: {
@@ -337,7 +330,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       const ids = list.map((t) => t.id);
       const orderChanged =
         !known?.data || known.data.length !== ids.length || known.data.some((id, at) => id !== ids[at]);
-      const merged = reuseThreads(state.threads, list);
+      const merged = reuseThreads(state.threads, acceptPolledThreads(list, pollGen));
       const entryChanged = orderChanged || !known || known.loading || known.error;
       if (!merged.changed && !entryChanged) return;
       set({
@@ -369,6 +362,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   async refreshPolledThreads(projectIds) {
     const current = new Map(projectIds.map((id) => [id, claim(`threads:${id}`)]));
     const scratchCurrent = claim("scratch");
+    const pollGen = beginThreadPoll();
     set((state) => {
       let threadIds = state.threadIds;
       for (const id of projectIds) {
@@ -393,7 +387,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       const projectThreads = list.filter((thread) => thread.project_id === id);
       const ids = projectThreads.map((thread) => thread.id);
       const orderChanged = !known?.data || known.data.length !== ids.length || known.data.some((value, at) => value !== ids[at]);
-      const merged = reuseThreads(state.threads, projectThreads);
+      const merged = reuseThreads(state.threads, acceptPolledThreads(projectThreads, pollGen));
       const entryChanged = orderChanged || !known || known.loading || known.error;
       if (merged.changed || entryChanged) set({
         ...(merged.changed ? { threads: merged.threads } : {}),
@@ -402,14 +396,14 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     }
     if (scratchCurrent()) {
       const scratch = list.filter((thread) => thread.scratch && (!current.has(thread.project_id) || current.get(thread.project_id)?.()));
-      const merged = reuseThreads(get().threads, scratch);
+      const merged = reuseThreads(get().threads, acceptPolledThreads(scratch, pollGen));
       if (merged.changed) set({ threads: merged.threads });
     }
     return true;
   },
 
   async refreshThread(id) {
-    const current = claim(`thread:${id}`);
+    const current = claimThread(id);
     try {
       const thread = await api.thread(id);
       if (!current()) return;
@@ -531,6 +525,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   },
 
   putThread(thread) {
+    touchThread(thread.id);
     set((state) => {
       const known = state.threadIds[thread.project_id] ?? idle<string[]>();
       const ids = known.data ?? [];
@@ -548,6 +543,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   },
 
   dropThread(thread) {
+    touchThread(thread.id);
     set((state) => {
       const { [thread.id]: _gone, ...threads } = state.threads;
       const known = state.threadIds[thread.project_id];

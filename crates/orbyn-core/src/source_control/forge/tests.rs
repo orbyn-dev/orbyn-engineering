@@ -567,6 +567,144 @@ fn a_review_with_lines_keeps_every_line() {
     assert_eq!(payload["comments"][0]["side"], "RIGHT");
 }
 
+#[tokio::test]
+async fn gitlab_review_preserves_first_error_but_blocks_replay_after_a_discussion() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let dir = crate::testing::TempDir::new();
+    for (event, lines, fail_at) in [
+        ("comment", 2, 1),
+        ("comment", 2, 2),
+        ("comment", 1, 2),
+        ("approve", 1, 2),
+    ] {
+        let review = orbyn_contracts::SubmitReview {
+            expected_head: Some("seen".into()),
+            event: event.into(),
+            body: if event == "approve" {
+                String::new()
+            } else {
+                "Summary".into()
+            },
+            comments: (1..=lines)
+                .map(|line| ReviewLineComment {
+                    path: "a.rs".into(),
+                    line,
+                    body: "Check this.".into(),
+                })
+                .collect(),
+        };
+        let writes = Arc::new(AtomicUsize::new(0));
+        let attempts = writes.clone();
+        let error = super::process::with_crew_fixture(
+            Arc::new(move |forge, _, args| {
+                assert_eq!(forge, Forge::GitLab);
+                if args.starts_with(&["mr", "view"]) {
+                    return Ok(
+                        json!({"iid":7,"sha":"seen","diff_refs":{"base_sha":"base"}}).to_string(),
+                    );
+                }
+                let attempt = attempts.fetch_add(1, Ordering::SeqCst) + 1;
+                if attempt <= lines as usize {
+                    assert!(args.contains(&"projects/:id/merge_requests/7/discussions"));
+                } else if event == "approve" {
+                    assert!(args.contains(&"projects/:id/merge_requests/7/approve"));
+                    assert!(args.contains(&"sha=seen"));
+                } else {
+                    assert!(args.starts_with(&["mr", "note"]));
+                }
+                if attempt == fail_at {
+                    Err(CoreError::Git("refused".into()))
+                } else {
+                    Ok("{}".into())
+                }
+            }),
+            submit_review(Forge::GitLab, dir.path(), 7, &review),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(writes.load(Ordering::SeqCst), fail_at);
+        if fail_at == 1 {
+            assert!(matches!(error, CoreError::Git(message) if message == "refused"));
+        } else {
+            assert!(matches!(error, CoreError::ReviewIncomplete));
+        }
+    }
+}
+
+#[tokio::test]
+async fn gitlab_approval_posts_only_explicit_notes_and_rechecks_before_voting() {
+    use std::sync::{Arc, Mutex};
+
+    let dir = crate::testing::TempDir::new();
+    for (body, failure) in [
+        ("", ""),
+        ("   ", ""),
+        ("Ship it.", ""),
+        ("Ship it.", "note"),
+        ("Ship it.", "moved"),
+        ("Ship it.", "vote"),
+    ] {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let trace = calls.clone();
+        let review = orbyn_contracts::SubmitReview {
+            expected_head: Some("seen".into()),
+            event: "approve".into(),
+            body: body.into(),
+            comments: vec![],
+        };
+        let result = super::process::with_crew_fixture(
+            Arc::new(move |forge, _, args| {
+                assert_eq!(forge, Forge::GitLab);
+                let mut log = trace.lock().unwrap();
+                if args.starts_with(&["mr", "view"]) {
+                    let moved = failure == "moved" && log.last() == Some(&"note");
+                    log.push("head");
+                    return Ok(json!({"sha": if moved { "new" } else { "seen" }}).to_string());
+                }
+                if args.starts_with(&["mr", "note"]) {
+                    assert_eq!(args, &["mr", "note", "7", "--message", "Ship it."]);
+                    log.push("note");
+                } else {
+                    assert!(args.contains(&"projects/:id/merge_requests/7/approve"));
+                    assert!(args.contains(&"sha=seen"));
+                    log.push("vote");
+                }
+                if log.last() == Some(&failure) {
+                    return Err(CoreError::Git("refused".into()));
+                }
+                Ok("{}".into())
+            }),
+            submit_review(Forge::GitLab, dir.path(), 7, &review),
+        )
+        .await;
+        let expected = match failure {
+            "note" => {
+                assert!(matches!(result, Err(CoreError::Git(_))));
+                vec!["head", "note"]
+            }
+            "moved" | "vote" => {
+                assert!(matches!(result, Err(CoreError::ReviewIncomplete)));
+                let mut sequence = vec!["head", "note", "head"];
+                if failure == "vote" {
+                    sequence.push("vote");
+                }
+                sequence
+            }
+            _ => {
+                result.unwrap();
+                if body.trim().is_empty() {
+                    vec!["head", "vote"]
+                } else {
+                    vec!["head", "note", "head", "vote"]
+                }
+            }
+        };
+        assert_eq!(*calls.lock().unwrap(), expected);
+    }
+}
+
 #[test]
 fn gitlab_discussions_split_into_comments_and_threads() {
     let discussions = vec![

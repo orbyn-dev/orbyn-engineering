@@ -73,7 +73,7 @@ pub enum CoreError {
     #[error("This pull request changed. Refresh it and review the latest revision.")]
     PullHeadChanged,
     #[error(
-        "Azure may have posted part of this review. Refresh and check the discussion and vote before submitting anything else."
+        "Part of this review may have been posted. Refresh and check the discussion and review status before submitting again."
     )]
     ReviewIncomplete,
     #[error("{0}")]

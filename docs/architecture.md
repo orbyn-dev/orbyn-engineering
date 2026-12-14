@@ -746,6 +746,20 @@ prevents combining it with the old draft.
 `GET /api/threads/{id}/session-plan/history` reads revisions newest first.
 Attaching a plan never starts a run, grants permissions or writes a project file.
 
+**Crew decisions in Activity.** The assignment drawing connects a task to
+the bots that reported it. Those links imply no execution order. For a
+workspace Flow task the decision view reads the existing
+`GET /api/crew/flow/tasks/{id}/gates` response on demand. Match both the
+crew and task to the selected row. The project selected in Activity does
+not establish ownership of a workspace task.
+
+Order decisions by recorded time. Keep ties together and undated records
+separate. The decider identifies a category, never a specific person or
+bot. A passed gate alone says nothing about a merge. Mark partial histories
+and keep gate reasons out of the drawing, Mermaid source and SVG. Editing a
+label changes only the local drawing. It cannot change evidence or approve
+a gate.
+
 **Saving a decision from chat.** In a trusted local session, a person can
 open an editable memory proposal from a finished user or assistant message.
 The proposal starts with that message’s text only. Attachments, neighboring
@@ -857,21 +871,22 @@ The Session plan summary counts each step once. Active Crew assignments take pri
 | `POST /api/threads/{id}/session-plan/continue` | Person only. `ContinueSessionPlan` takes `plan_id` and `expected_revision`. Returns a `SessionPlanContinuation` containing the source thread, plan and revision, target thread and plan, and creation time. |
 | `GET /api/threads/{id}/session-plan/continuations` | Local. Lists inbound and outbound checkpoints newest first. Links include only identifiers and time, scoped to both endpoints in the same trusted project. |
 
-**Upgrade from the session preview.** Crew goals, Crew Futures and parent
-run attribution retain their shipped migrations 119, 120 and 121. Plan
-revisions, Crew handoffs and linked continuations use 122, 123 and 124.
-Earlier previews began that sequence at 119, 120 or 121. On open, the store
-checks the version ledger and the schema for each installed prefix, including
-the parent run column and index. An unrecognized combination stops the upgrade.
+**Upgrade from the session preview.** Crew goals, Crew Futures, parent
+run attribution and Crew decisions retain their shipped migrations 119,
+120, 121 and 122. Plan revisions, Crew handoffs and linked continuations
+use 123, 124 and 125. Earlier previews began that sequence at 119, 120,
+121 or 122. On open, the store checks the version ledger and the schema
+for each installed prefix, including the parent run column and index. An
+unrecognized combination stops the upgrade.
 
 Inside one immediate SQLite transaction, the store moves only the preview
 version markers, highest first, and installs the missing migrations. Existing
 rows and application times stay intact. A failure rolls back the entire
-119–125 window. Reopen with the same compatible build after correcting the
+119–126 window. Reopen with the same compatible build after correcting the
 failure. A completed upgrade makes no further ledger changes on reopen.
 An older build refuses a database newer than its supported version.
 
-Migration 124 records one destination for each source thread and revision. An immediate transaction checks the saved revision, plan identity, engine, project and trust before inserting the new thread, revision 1 under a new plan ID, and the checkpoint together. A repeat returns the same link while the source remains current and eligible. A changed or detached source returns `409 session_plan_conflict`. Moving either endpoint revokes the link. Deleting the target consumes that checkpoint permanently, so a retry cannot recreate it. Deleting the source removes the link. Neither operation deletes the other session. Later edits and detachments are independent.
+Migration 125 records one destination for each source thread and revision. An immediate transaction checks the saved revision, plan identity, engine, project and trust before inserting the new thread, revision 1 under a new plan ID, and the checkpoint together. A repeat returns the same link while the source remains current and eligible. A changed or detached source returns `409 session_plan_conflict`. Moving either endpoint revokes the link. Deleting the target consumes that checkpoint permanently, so a retry cannot recreate it. Deleting the source removes the link. Neither operation deletes the other session. Later edits and detachments are independent.
 
 Only active root project sessions qualify. Scratch, archived, Crew worker, removed, untrusted and terminal-only sources are excluded. The engine must be registered and enabled. The new Supervised session opens in the project root using the source engine. It receives no worktree, branch, transcript, engine session, model options, profile, approvals, assignments or queued work. Creation starts no turn or setup script and leaves an active source run untouched. The creating client refreshes the project’s thread list. Opening a link rechecks its scope before navigation.
 
@@ -1201,10 +1216,11 @@ current evidence can authorize opening the review flow, and starting a task
 still requires a separate human action. Closing the main window leaves the
 service running. A sleeping or stopped host cannot observe intermediate changes.
 
-Migration 125 stores a pending card and its observation together. Earlier
+Migration 126 stores a pending card and its observation together. Earlier
 watch previews used 121 after plan revisions and handoffs, 123 after goals,
-plan revisions, handoffs and continuations, and 124 after Futures. All upgrades
-preserve watch rows and timestamps while installing missing migrations. A local read
+plan revisions, handoffs and continuations, 124 after Futures, and 125 after
+thread parent attribution. All upgrades preserve watch rows and timestamps while
+installing missing migrations. A local read
 publishes pending snapshots by card ID under the SQLite writer lock. A restart
 can repeat delivery without duplicating a card. A newer head supersedes the old
 card. On the same head, outstanding failures remain until matching passes cover
@@ -3375,13 +3391,27 @@ for every required check at the reviewed commit.
 A missing reviewer, free-form response or completed tester turn supplies
 no approval. An unverified result conveys no merge authority.
 
-**Explore consequences.** In a local Team thread, a person may opt a trusted
-project into Futures. The service owns the opt-in, previews, runs, cancellation,
-decisions and deletion under `/api/crew/projects/{id}/futures`. Reads are local
-and writes require a person. The project starts disabled. Disabling cancels
-proposed and running work while preserving the local history. Migration 120
-adds a settings row and at most 100 experiment records per project. A person
-can delete a stopped record. Restart marks interrupted runs inconclusive.
+**Team planning.** The coordinator and its active workers use the masked
+task, worker role and assigned paths to select checks. The current skill
+profile determines which skills Crew can name. Missing skills leave the
+underlying checks in place. For supported changes to theme, notification
+or permission defaults, Crew replays two histories and compares storage
+designs through a policy change, restart and unlock. Offline scenarios can
+also test a missed update. Automatic comparisons stay in memory and add
+advice to the turn. They create no experiment records, start no extra
+engine and never satisfy the independent review gate. Write leases still
+prevent overlapping assignments.
+
+**Explore consequences.** In a local Team thread, a person can open a
+trusted project's experiments directly. The service owns previews, runs,
+cancellation, decisions and deletion under `/api/crew/projects/{id}/futures`.
+Reads are local and writes require a person. Migration 120 retains up to
+100 experiment records per project. Existing records remain available
+regardless of the old project switch. For older clients, the service
+reports `enabled: true` and accepts enabling as a no-op. Disabling is
+unsupported. Cancel an individual pending or running experiment to stop it.
+A person can delete a stopped record. Restart marks interrupted runs
+inconclusive.
 
 Each preview freezes a synthetic setting, operation, optional thread and
 declarative settings model, revision, budget and guidance inventory. A Git
@@ -3401,6 +3431,34 @@ the application or infer lost intent from old records. Skill selection
 reflects the active profile and available thread change records. A skill
 digest establishes content identity only. Copying a brief or recording a
 rule never dispatches work or grants permission.
+
+**Decision continuity and skill read-proof.** A trusted project can store
+versioned engineering decisions in SQLite (migration 122: `crew_decisions`,
+`crew_decision_versions`, `crew_decision_scopes`, `crew_decision_evidence`,
+and `crew_run_skill_ledger`), exposed under
+`/api/crew/projects/{id}/decisions`. Reads are local; recording, superseding,
+attaching revision-bound evidence and hard deletion are `Person` routes that
+check project trust and write an append-only audit row (`crew.decisions.*`)
+before mutating. Recording an identical `(project_id, domain, setting_key,
+choice_kind, rule_summary, source_ref_id)` is idempotent. Supersession
+atomically marks the predecessor `superseded`, inserts `version_num + 1`
+without rewriting old evidence, and advances `current_version_id`. Evidence
+binds `(decision_version_id, check_id, tested_revision, config_digest,
+result)`; a pass revalidates only for `tested_revision`, a fail transitions
+to `contradicted`, and `unknown` stays `challenged`. A Futures decision with
+`save_kind: project_rule` and choice `preserve`, `policy` or `custom`
+atomically promotes into a binding project rule; `example`, `defer` and
+`dismiss` never do. During Team turn planning (`channel_runner/planning`),
+deterministic zero-LLM lookup (`resolve_for_task`) matches active rules by
+setting key, repo path, path glob, semantic symbol, design frame, dependency
+or explicit decision ID, deduplicates once per `(task, version)`, surfaces
+both sides of any incompatible conflict without silent tie-breaking, treats
+evidence from a different revision as `unknown`, and wraps injected facts in
+`<crew-decision trust="data">` so stored prose never executes commands or
+grants permissions. Successful MCP `skill_load` calls record a `verified_mcp`
+entry with the `SKILL.md` SHA-256 in `crew_run_skill_ledger`, surfaced in the
+guidance inventory (`dna.rs`) and `Core::run_skill_reads` instead of
+hardcoding `"unknown"`.
 
 A run writes only inside its selected checkout. The gate denies a file change
 outside it before policy runs, comparing canonical absolute paths after resolving
@@ -4928,8 +4986,9 @@ every method, path and which routes need a credential.
 | `GET, POST .../pulls/:number/comments` | `PullConversation`; `AddPullComment` with optional `path`, `line`, `reply_to`. Azure and Forgejo require `expected_head` for inline comments |
 | `PATCH .../comments/:comment`, `POST .../comments/:comment/react` | `EditPullComment`; `ReactPullComment` |
 | `POST .../pulls/:number/threads/:thread/resolve` | `ResolvePullThread` |
+| `GET, POST .../pulls/:number/work-items` | Azure Boards links for the selected repository. GET returns `PullWorkItems`. POST (Person) accepts `SetPullWorkItem` with the displayed head and scope. The service checks the project and PR before changing the relation and reads back the links. Azure CLI cannot atomically condition a link on the PR head. Refresh after an uncertain result before trying again. Unlinking preserves the work item. |
 | `POST .../pulls/:number/viewed` (`Person`) | `SetFilesViewed` (`204`). Azure and Forgejo through `gt` require `expected_head` and the returned `viewed_scope`. Missing or stale proof returns `409 pull_head_changed`. On GitHub the mark runs its own mutation as the person, and a mark GitHub refuses is kept here with `502 viewed_unsynced` |
-| `POST .../pulls/:number/review` | `SubmitReview`, with line comments. Project and thread review forms supply the displayed SHA; Azure and Forgejo require `expected_head`. A stale or missing required head stops submission with `409 pull_head_changed`. GitHub binds reviews with `commit_id` (an older commit can still receive a review during a race). GitLab pins approvals by SHA and inline discussions by diff refs; GitLab notes only get a last-moment read, and separate GitLab calls may partly succeed. Azure writes comments and votes separately (`409 review_incomplete`). Refresh and reconcile existing comments or votes before retrying; no automatic retry. |
+| `POST .../pulls/:number/review` | `SubmitReview` includes line comments. Project and thread forms send the displayed SHA as `expected_head`. Azure and Forgejo require it. Legacy GitHub and GitLab callers may omit it. A mismatch returns `409 pull_head_changed`. GitHub binds reviews to `commit_id`, so a race can still leave a review on an older commit. GitLab pins approvals by SHA and inline discussions by diff refs. GitLab notes have only a preflight read. GitLab submits each inline discussion separately and posts a nonblank approval note before the vote. Azure writes comments and votes separately. If a later write fails after a confirmed post, both return `409 review_incomplete`. Refresh and reconcile the discussion and review status. Check for existing comments before resubmitting. Never retry automatically. |
 | `POST .../pulls/:number/reviewers`, `/labels` | `SetPullPeople` |
 | `POST .../pulls/:number/merge` | `MergePull`: method, `auto`, `delete_branch`, `subject`, `body`, `strip_credits`, `expected_head`. A head that moved is `409 pull_head_changed`. Azure and Forgejo via `gt` send the reviewed SHA in the merge request, disable policy bypass or force merge, and read back the result. GitHub and GitLab merges also use server-side head guards except for GitLab rebase. Guarded Forgejo merges cannot fall back to legacy `tea`. A GitLab rebase relies on a preflight read, leaving a race before the operation |
 | `POST .../pulls/:number/action` | `PullAction`: close, reopen, revert, update_branch, rebase, delete_branch |

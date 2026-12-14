@@ -3,7 +3,7 @@ import type { ReviewLineComment } from "./ReviewLineComment";
 
 export type SubmitReview = { 
 /**
- * Displayed PR head. Required for Azure and Forgejo reviews and inline comments.
+ * Head commit reviewed. Required for Azure and Forgejo, optional for legacy GitHub and GitLab callers.
  */
 expected_head?: string, 
 /**

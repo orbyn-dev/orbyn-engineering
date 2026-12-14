@@ -296,8 +296,8 @@ it("keeps review summaries read-only and links unsupported thread actions to the
   expect(screen.getByRole("textbox", { name: "Leave a comment" })).toBeVisible();
 });
 
-it("posts comments and approval against the displayed Azure head", async () => {
-  const host = { forge: "azure", head_sha: "seen", capabilities: ["comment", "review"] } as PullRequestDetail;
+it.each(["azure", "forgejo"])("posts comments and approval against the displayed %s head", async (forge) => {
+  const host = { forge, head_sha: "seen", capabilities: ["comment", "review"] } as PullRequestDetail;
   render(<PullHost.Provider value={host}><PullConversation projectId="p" number={7} /></PullHost.Provider>);
   const user = userEvent.setup();
   await user.type(screen.getByRole("textbox", { name: "Leave a comment" }), "Looks good.");
@@ -305,4 +305,27 @@ it("posts comments and approval against the displayed Azure head", async () => {
   expect(pullsApi.comment).toHaveBeenCalledWith("p", 7, "Looks good.", undefined, undefined, "seen");
   await user.click(screen.getByRole("button", { name: "Approve" }));
   expect(pullsApi.review).toHaveBeenCalledWith("p", 7, "approve", "", undefined, undefined, "seen");
+});
+
+it.each(["github", "gitlab", "azure", "forgejo"])("pins %s approval to the reviewed commit", async (forge) => {
+  const host = { forge, head_sha: "seen", capabilities: ["comment", "review"],
+    pull: { number: 7, url: "https://example.org/project/7" } } as PullRequestDetail;
+  const view = (head: string | undefined) => (
+    <PullHost.Provider value={host}>
+      <PullConversation projectId="p" number={7} review={{ head, reject: () => false }} />
+    </PullHost.Provider>
+  );
+  const { rerender } = render(view(undefined));
+  const user = userEvent.setup();
+  await user.type(screen.getByRole("textbox", { name: "Leave a comment" }), "Please check.");
+  for (const head of [undefined, "earlier"]) {
+    rerender(view(head));
+    expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
+    if (forge === "gitlab") expect(screen.queryByRole("button", { name: "Request changes" })).toBeNull();
+    else expect(screen.getByRole("button", { name: "Request changes" })).toBeDisabled();
+    expect(pullsApi.review).not.toHaveBeenCalled();
+  }
+  rerender(view("seen"));
+  await user.click(screen.getByRole("button", { name: "Approve" }));
+  expect(pullsApi.review).toHaveBeenCalledWith("p", 7, "approve", "Please check.", [], undefined, "seen");
 });

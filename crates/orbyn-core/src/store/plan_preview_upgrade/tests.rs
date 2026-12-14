@@ -58,6 +58,15 @@ fn shipped(conn: &Connection, latest: i64) {
         )
         .unwrap();
     }
+    if latest >= 122 {
+        apply(conn, 122, include_str!("../crew_decisions.sql"));
+        conn.execute_batch(
+            "INSERT INTO crew_decisions
+             (id, project_id, domain, setting_key, title, current_version_id, created_at, updated_at)
+             VALUES ('dec-1', 'p', 'architecture', NULL, 'Use SQLite', NULL, 't', 't');",
+        )
+        .unwrap();
+    }
 }
 
 fn preview(conn: &Connection, first: i64, latest: i64) {
@@ -94,9 +103,9 @@ fn check_schema(conn: &mut Connection) {
     assert_eq!(
         number(
             conn,
-            "SELECT COUNT(*) FROM schema_migrations WHERE version BETWEEN 119 AND 125"
+            "SELECT COUNT(*) FROM schema_migrations WHERE version BETWEEN 119 AND 126"
         ),
-        7
+        8
     );
     assert_eq!(
         number(conn, "SELECT COUNT(*) FROM pragma_table_xinfo('threads')
@@ -116,6 +125,11 @@ fn check_schema(conn: &mut Connection) {
         "crew_goal_candidates",
         "crew_futures_settings",
         "crew_futures_experiments",
+        "crew_decisions",
+        "crew_decision_versions",
+        "crew_decision_scopes",
+        "crew_decision_evidence",
+        "crew_run_skill_ledger",
         "session_plan_revisions",
         "crew_plan_steps",
         "session_plan_continuations",
@@ -134,7 +148,7 @@ fn check_shipped(conn: &Connection, latest: i64) {
         number(
             conn,
             "SELECT COUNT(*) FROM schema_migrations
-        WHERE version BETWEEN 119 AND 121 AND applied_at='original-'||version"
+        WHERE version BETWEEN 119 AND 122 AND applied_at='original-'||version"
         ),
         latest - 118
     );
@@ -167,6 +181,14 @@ fn check_shipped(conn: &Connection, latest: i64) {
     ] {
         assert_eq!(number(conn, sql), i64::from(latest >= 120));
     }
+    assert_eq!(
+        number(
+            conn,
+            "SELECT COUNT(*) FROM crew_decisions
+             WHERE id='dec-1' AND project_id='p' AND domain='architecture' AND title='Use SQLite'"
+        ),
+        i64::from(latest >= 122)
+    );
 }
 
 fn check_preview(conn: &Connection, first: i64, latest: i64) {
@@ -211,7 +233,7 @@ fn check_preview(conn: &Connection, first: i64, latest: i64) {
         let timestamp: String = conn
             .query_row(
                 "SELECT applied_at FROM schema_migrations WHERE version=?1",
-                [version + (122 - first)],
+                [version + (123 - first)],
                 |row| row.get(0),
             )
             .unwrap();
@@ -232,11 +254,11 @@ fn snapshot(conn: &Connection) -> Vec<(String, String)> {
 }
 
 #[test]
-fn fresh_and_shipped_goals_futures_and_parent_runs_keep_their_own_versions() {
+fn fresh_and_shipped_goals_futures_parent_runs_and_decisions_keep_their_own_versions() {
     let mut fresh = Connection::open_in_memory().unwrap();
     assert!(migrate(&mut fresh).unwrap().is_none());
     check_schema(&mut fresh);
-    for latest in [119, 120, 121] {
+    for latest in [119, 120, 121, 122] {
         let mut conn = Connection::open_in_memory().unwrap();
         shipped(&conn, latest);
         let upgraded = migrate(&mut conn).unwrap().unwrap();
@@ -251,7 +273,7 @@ fn fresh_and_shipped_goals_futures_and_parent_runs_keep_their_own_versions() {
 
 #[test]
 fn preview_history_claims_and_revoked_links_survive_upgrade_and_reopen() {
-    for first in 119..=122 {
+    for first in 119..=123 {
         for latest in first..=first + 2 {
             let dir = crate::testing::TempDir::new();
             let path = dir.path().join("preview.db");
@@ -270,7 +292,7 @@ fn preview_history_claims_and_revoked_links_survive_upgrade_and_reopen() {
 
 #[test]
 fn inconsistent_preview_leaves_ledger_untouched() {
-    for first in 119..=122 {
+    for first in 119..=123 {
         for anomaly in [
             "DROP INDEX crew_plan_steps_by_source",
             "DELETE FROM schema_migrations WHERE version=120",
@@ -279,7 +301,8 @@ fn inconsistent_preview_leaves_ledger_untouched() {
                 119 => "CREATE INDEX crew_goals_by_thread ON threads(id)",
                 120 => "CREATE TABLE crew_futures_settings(project_id TEXT)",
                 121 => "DROP INDEX crew_futures_by_project",
-                _ => "DROP INDEX threads_by_parent_run",
+                122 => "DROP INDEX threads_by_parent_run",
+                _ => "DROP INDEX crew_decisions_by_project",
             },
         ] {
             let mut conn = Connection::open_in_memory().unwrap();
@@ -298,7 +321,7 @@ fn inconsistent_preview_leaves_ledger_untouched() {
 
 #[test]
 fn concurrent_openers_share_one_preview_upgrade() {
-    for (first, latest) in [(119, 120), (120, 122), (121, 123)] {
+    for (first, latest) in [(119, 120), (120, 122), (121, 123), (122, 124)] {
         concurrent_upgrade(first, latest);
     }
 }
@@ -354,7 +377,7 @@ fn preview_ddl_can_cross_checkouts_without_accepting_schema_drift() {
 
 #[test]
 fn a_failure_after_renumbering_restores_each_preview_ledger() {
-    for first in [119, 120, 121] {
+    for first in [119, 120, 121, 122] {
         let mut conn = Connection::open_in_memory().unwrap();
         let latest = first + 2;
         preview(&conn, first, latest);
@@ -362,7 +385,7 @@ fn a_failure_after_renumbering_restores_each_preview_ledger() {
         conn.execute_batch(&format!(
             "CREATE TRIGGER fail_record BEFORE INSERT ON schema_migrations
              WHEN NEW.version={first} AND EXISTS(
-             SELECT 1 FROM schema_migrations WHERE version=124 AND applied_at='original-{latest}')
+             SELECT 1 FROM schema_migrations WHERE version=125 AND applied_at='original-{latest}')
              BEGIN SELECT RAISE(ABORT, 'injected failure after renumbering'); END;"
         ))
         .unwrap();
@@ -396,7 +419,7 @@ fn a_failure_after_renumbering_restores_each_preview_ledger() {
 }
 
 #[test]
-fn a_failure_recording_125_rolls_back_the_whole_window_and_retries_after_reopen() {
+fn a_failure_recording_126_rolls_back_the_whole_window_and_retries_after_reopen() {
     for (first, initial) in [
         (119, 118),
         (119, 119),
@@ -405,7 +428,9 @@ fn a_failure_recording_125_rolls_back_the_whole_window_and_retries_after_reopen(
         (121, 122),
         (122, 121),
         (122, 123),
-        (122, 124),
+        (123, 122),
+        (123, 124),
+        (123, 125),
     ] {
         let dir = crate::testing::TempDir::new();
         let path = dir.path().join("late.db");
@@ -417,13 +442,13 @@ fn a_failure_recording_125_rolls_back_the_whole_window_and_retries_after_reopen(
         }
         conn.execute_batch(
             "CREATE TRIGGER fail_last_record BEFORE INSERT ON schema_migrations
-             WHEN NEW.version=125
-             BEGIN SELECT RAISE(ABORT, 'injected failure at 125'); END;",
+             WHEN NEW.version=126
+             BEGIN SELECT RAISE(ABORT, 'injected failure at 126'); END;",
         )
         .unwrap();
         let before = snapshot(&conn);
         let error = migrate(&mut conn).unwrap_err();
-        assert!(error.to_string().contains("injected failure at 125"));
+        assert!(error.to_string().contains("injected failure at 126"));
         drop(conn);
         let mut conn = Connection::open(&path).unwrap();
         assert_eq!(snapshot(&conn), before);
@@ -451,6 +476,7 @@ fn complete_objects_in_an_unrecognized_order_do_not_claim_preview_versions() {
     for ddl in [
         include_str!("../crew_futures.sql"),
         include_str!("../thread_parent_run.sql"),
+        include_str!("../crew_decisions.sql"),
         PLAN_SQL[1],
         PLAN_SQL[2],
         include_str!("../step_watches.sql"),
@@ -466,12 +492,12 @@ fn complete_objects_in_an_unrecognized_order_do_not_claim_preview_versions() {
 
 #[test]
 fn later_versions_may_extend_the_schema_but_never_authorize_shifting_a_partial_ledger() {
-    for missing in std::iter::once(None).chain((119..=125).map(Some)) {
+    for missing in std::iter::once(None).chain((119..=126).map(Some)) {
         let mut conn = Connection::open_in_memory().unwrap();
-        watch_preview(&conn, 122, 125);
+        watch_preview(&conn, 123, 126);
         apply(
             &conn,
-            126,
+            127,
             "ALTER TABLE session_plan_revisions ADD COLUMN later_change TEXT;",
         );
         if let Some(version) = missing {
@@ -513,17 +539,17 @@ fn check_watch(conn: &Connection) {
 
 #[test]
 fn watch_previews_preserve_pending_delivery_and_claims_across_rollback_and_reopen() {
-    for (first, latest) in [(119, 121), (120, 123), (121, 124)] {
+    for (first, latest) in [(119, 121), (120, 123), (121, 124), (122, 125)] {
         let dir = crate::testing::TempDir::new();
         let path = dir.path().join("watch.db");
         let mut conn = Connection::open(&path).unwrap();
         watch_preview(&conn, first, latest);
-        // Thread parent attribution is absent in all three previews. Fail its
-        // insertion only after the original Watch timestamp has moved to 125.
+        // Crew decisions is absent in all four previews. Fail its insertion
+        // only after the original Watch timestamp has moved to 126.
         conn.execute_batch(&format!(
-            "CREATE TRIGGER fail_parent_run BEFORE INSERT ON schema_migrations
-             WHEN NEW.version=121 AND EXISTS (
-                 SELECT 1 FROM schema_migrations WHERE version=125 AND applied_at='original-{latest}')
+            "CREATE TRIGGER fail_decisions BEFORE INSERT ON schema_migrations
+             WHEN NEW.version=122 AND EXISTS (
+                 SELECT 1 FROM schema_migrations WHERE version=126 AND applied_at='original-{latest}')
              BEGIN SELECT RAISE(ABORT, 'after watch remap'); END;"
         ))
         .unwrap();
@@ -534,7 +560,7 @@ fn watch_previews_preserve_pending_delivery_and_claims_across_rollback_and_reope
         let mut conn = Connection::open(&path).unwrap();
         assert_eq!(snapshot(&conn), before);
         check_watch(&conn);
-        conn.execute_batch("DROP TRIGGER fail_parent_run").unwrap();
+        conn.execute_batch("DROP TRIGGER fail_decisions").unwrap();
         let upgrade = migrate(&mut conn).unwrap().unwrap();
         assert_eq!(
             (upgrade.from, upgrade.to),
@@ -547,7 +573,7 @@ fn watch_previews_preserve_pending_delivery_and_claims_across_rollback_and_reope
         check_watch(&conn);
         let timestamp: String = conn
             .query_row(
-                "SELECT applied_at FROM schema_migrations WHERE version=125",
+                "SELECT applied_at FROM schema_migrations WHERE version=126",
                 [],
                 |row| row.get(0),
             )
@@ -558,7 +584,7 @@ fn watch_previews_preserve_pending_delivery_and_claims_across_rollback_and_reope
 
 #[test]
 fn mixed_or_modified_watch_previews_are_rejected_before_remapping() {
-    for (first, latest) in [(119, 121), (120, 123), (121, 124)] {
+    for (first, latest) in [(119, 121), (120, 123), (121, 124), (122, 125)] {
         for drift in [
             "ALTER TABLE step_watches ADD COLUMN extra TEXT",
             "DROP INDEX step_watch_project",
@@ -593,7 +619,15 @@ fn mixed_or_modified_watch_previews_are_rejected_before_remapping() {
 fn a_contiguous_ledger_cannot_authorize_an_unreleased_watch_combination() {
     // Each has a complete set of independently valid DDL objects and one
     // marker per object group, but the Watch release never followed this prefix.
-    for (first, latest) in [(119, 122), (120, 122), (121, 123), (122, 123), (122, 124)] {
+    for (first, latest) in [
+        (119, 122),
+        (120, 122),
+        (121, 123),
+        (122, 123),
+        (122, 124),
+        (123, 124),
+        (123, 125),
+    ] {
         let mut conn = Connection::open_in_memory().unwrap();
         watch_preview(&conn, first, latest);
         let before = snapshot(&conn);

@@ -18,8 +18,8 @@ import { SseParser } from "./sseParser";
 export type HubStatus = "connecting" | "live" | "down";
 
 export interface HubSink {
-  /** The payloads that arrived in one network chunk, in order. */
-  frames(payloads: unknown[]): void;
+  /** The payloads that arrived in one network chunk, in order, with optional per-frame seq numbers. */
+  frames(payloads: unknown[], seqs?: readonly (number | null)[]): void;
   status(status: HubStatus): void;
   /** The service ended this follow for good (`not_found`, `forbidden`, `refused`), or temporarily (`unavailable`), or the stream is not given (`unauthorized`, `forbidden`, `rate_limited`). */
   closed(reason: string): void;
@@ -69,6 +69,10 @@ class Hub {
   private readonly topics = new Map<string, Topic>();
   private controller: AbortController | null = null;
   private streamId: string | null = null;
+  /** The daemon/store epoch this client's held state belongs to. */
+  private epoch: string | null = null;
+  /** The epoch advertised by the current stream's `hello` frame. */
+  private streamEpoch: string | null = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private stable: ReturnType<typeof setTimeout> | undefined;
   private limited: ReturnType<typeof setTimeout> | undefined;
@@ -226,11 +230,14 @@ class Hub {
     const id = this.streamId;
     if (id === null || topic.sent) return;
     topic.sent = true;
+    const fromStart = topic.fromStart;
     const lastSeq = this.fromSeq(topic);
     topic.fromStart = false;
+    const epoch = fromStart || lastSeq === 0 ? this.streamEpoch : this.epoch;
     this.enqueue(topic.topic, async () => {
       if (this.streamId !== id || this.topics.get(topic.topic) !== topic) return;
-      const answer = await this.post(`/api/stream/${encodeURIComponent(id)}/subscribe`, { topic: topic.topic, last_seq: lastSeq });
+      const body = epoch ? { topic: topic.topic, last_seq: lastSeq, epoch } : { topic: topic.topic, last_seq: lastSeq };
+      const answer = await this.post(`/api/stream/${encodeURIComponent(id)}/subscribe`, body);
       if (this.streamId !== id || this.topics.get(topic.topic) !== topic) return;
       this.answered(topic, answer);
     });
@@ -371,10 +378,10 @@ class Hub {
       if (!items || !topic || controller.signal.aborted) return;
       topic.sinks.forEach((sink) => {
         const held = sink.lastSeq?.();
-        const payloads = items.filter((item) => held === undefined || item.seq === null || item.seq > held).map((item) => item.event);
-        if (payloads.length === 0) return;
+        const fresh = items.filter((item) => held === undefined || item.seq === null || item.seq > held);
+        if (fresh.length === 0) return;
         sink.status("live");
-        sink.frames(payloads);
+        sink.frames(fresh.map((item) => item.event), fresh.map((item) => item.seq));
       });
     };
     for (const data of datas) {
@@ -389,6 +396,9 @@ class Hub {
       if (typeof record["stream_id"] === "string") {
         if (this.support === "unknown") this.settle("yes");
         this.streamId = record["stream_id"];
+        const nextEpoch = typeof record["epoch"] === "string" ? record["epoch"] : null;
+        this.streamEpoch = nextEpoch;
+        if (this.epoch === null) this.epoch = nextEpoch;
         if (this.stable !== undefined) clearTimeout(this.stable);
         this.stable = setTimeout(() => {
           this.attempt = 0;
@@ -403,6 +413,7 @@ class Hub {
       if (control === "resync") {
         // The replay point is gone: each follow forgets what it holds, and the topic starts again from 0.
         topic.fromStart = true;
+        if (this.streamEpoch !== null) this.epoch = this.streamEpoch;
         topic.sinks.forEach((sink) => sink.resync?.());
         topic.sent = false;
         this.subscribe(topic);
@@ -425,6 +436,8 @@ class Hub {
     this.close();
     this.topics.clear();
     this.support = "unknown";
+    this.epoch = null;
+    this.streamEpoch = null;
     this.failed = null;
     this.waiting.clear();
     this.chains.clear();

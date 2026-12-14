@@ -147,6 +147,11 @@ impl EngineDriver for ClaudeDriver {
                 goal_control: false,
                 decline_feedback: true,
                 permission_modes: orbyn_contracts::PermissionMode::ALL.to_vec(),
+                background_tasks: true,
+                stop_task: true,
+                steer: true,
+                fork: false,
+                revert: false,
             },
         }
     }
@@ -571,3 +576,20 @@ fn parse_auth_account(stdout: &str) -> Option<String> {
 mod tests;
 #[cfg(test)]
 mod tools_tests;
+
+#[cfg(test)]
+mod capability_tests {
+    use super::*;
+
+    #[test]
+    fn claude_driver_declares_explicit_capabilities() {
+        let caps = ClaudeDriver::new("claude".into(), Duration::from_secs(60))
+            .descriptor()
+            .capabilities;
+        assert!(caps.background_tasks);
+        assert!(caps.stop_task);
+        assert!(caps.steer);
+        assert!(!caps.fork);
+        assert!(!caps.revert);
+    }
+}

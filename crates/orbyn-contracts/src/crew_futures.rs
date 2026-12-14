@@ -144,6 +144,9 @@ pub struct FuturesDecision {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub rule: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub save_kind: Option<crate::DecisionSaveKind>,
 }
 }
 

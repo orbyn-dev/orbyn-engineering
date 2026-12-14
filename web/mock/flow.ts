@@ -151,6 +151,19 @@ function invoiceAssignment(): Sample {
   };
 }
 
+/** The service can return a partial order. Do not infer chronology from the array position. */
+function invoiceDecisions(): Sample {
+  const sample = invoiceAssignment();
+  sample.row.created_at = "2026-11-07T13:20:00Z";
+  sample.detail.gates = [
+    { stage: "review", decision: "pass", decided_by: "code", lane: "Docs", at: "2026-11-07T13:29:00Z" },
+    { stage: "checks", decision: "fail", decided_by: "person", at: "" },
+    { stage: "checks", decision: "pass", decided_by: "code", at: "2026-11-07T13:25:00Z" },
+    { stage: "review", decision: "fail", decided_by: "confirmed_finding", lane: "Correctness", at: "2026-11-07T13:29:00Z" },
+  ];
+  return sample;
+}
+
 function samples(): Sample[] {
   return [
     {
@@ -462,6 +475,7 @@ export function createFlowMock(lookupTaskState?: (scenario: string, id: string) 
     handle(scenario: string, method: string, path: string, query: URLSearchParams, body?: unknown): MockResponse | null {
       if (!path.startsWith("/api/crew/flow/") || !(scenario === "crew" || scenario.startsWith("crew-"))) return null;
       const baseAll = scenario === "crew-invoice" ? [invoiceAssignment()]
+        : scenario === "crew-decisions" ? [invoiceDecisions()]
         : scenario === "crew-flow-many" ? many() : scenario === "crew-flow-empty" ? [] : samples();
       if (method === "POST") {
         const addLaneId = /^\/api\/crew\/flow\/tasks\/([^/]+)\/lanes$/.exec(path)?.[1];

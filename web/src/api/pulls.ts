@@ -24,6 +24,8 @@ import type {
   UpdatePull,
   Thread,
 } from "./types";
+import type { PullWorkItems } from "../generated/PullWorkItems";
+import type { SetPullWorkItem } from "../generated/SetPullWorkItem";
 import type { SubmitReview } from "../generated/SubmitReview";
 import type { AddPullComment } from "../generated/AddPullComment";
 import type { Wired } from "./types";
@@ -91,6 +93,10 @@ export const pullsApi = {
   /** The files by change kind, with the lines added and deleted. */
   breakdown: (projectId: string, number: number, signal?: AbortSignal, repoId?: string) =>
     request<PullChangeBreakdown>("GET", withQuery(`${base(projectId, number)}/breakdown`, repoId), undefined, signal),
+  workItems: (projectId: string, number: number, signal?: AbortSignal, repoId?: string) =>
+    request<PullWorkItems>("GET", withQuery(`${base(projectId, number)}/work-items`, repoId), undefined, signal),
+  setWorkItem: (projectId: string, number: number, body: SetPullWorkItem, repoId?: string) =>
+    request<PullWorkItems>("POST", withQuery(`${base(projectId, number)}/work-items`, repoId), body),
   /** Every thread of the project that links this pull request. */
   linkedThreads: (projectId: string, number: number, signal?: AbortSignal, repoId?: string) =>
     request<Thread[]>("GET", withQuery(`${base(projectId, number)}/linked-threads`, repoId), undefined, signal),
@@ -224,15 +230,17 @@ export const pullsIn = (repoId?: string, expectedHead?: string): typeof pullsApi
     timeline: (project, number, signal) => a.timeline(project, number, signal, repoId),
     files: (project, number, signal, _repo, force, ...options) => a.files(project, number, signal, repoId, force, ...options),
     breakdown: (project, number, signal) => a.breakdown(project, number, signal, repoId),
+    workItems: (project, number, signal) => a.workItems(project, number, signal, repoId),
+    setWorkItem: (project, number, body) => a.setWorkItem(project, number, body, repoId),
     linkedThreads: (project, number, signal) => a.linkedThreads(project, number, signal, repoId),
     revisions: (project, number, signal) => a.revisions(project, number, signal, repoId),
     commitFiles: (project, sha, signal) => a.commitFiles(project, sha, signal, repoId),
     conversation: (project, number, signal) => a.conversation(project, number, signal, repoId),
-    comment: (project, number, body, replyTo) => a.comment(project, number, body, replyTo, repoId, expectedHead),
+    comment: (project, number, body, replyTo, _repo, displayedHead) => a.comment(project, number, body, replyTo, repoId, expectedHead ?? displayedHead),
     editComment: (project, number, comment, kind, body) => a.editComment(project, number, comment, kind, body, repoId),
     react: (project, number, comment, kind, content) => a.react(project, number, comment, kind, content, repoId),
     resolve: (project, number, thread, resolved) => a.resolve(project, number, thread, resolved, repoId),
-    review: (project, number, event, body, comments, _repo, head = expectedHead) => a.review(project, number, event, body, comments, repoId, head),
+    review: (project, number, event, body, comments, _repo, displayedHead) => a.review(project, number, event, body, comments, repoId, expectedHead ?? displayedHead),
     update: (project, number, change) => a.update(project, number, change, repoId),
     merge: (project, number, options) => a.merge(project, number, options, repoId),
     action: (project, number, action) => a.action(project, number, action, repoId),

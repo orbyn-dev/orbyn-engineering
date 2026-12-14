@@ -155,7 +155,44 @@ pub struct EngineCapabilities {
     /// Supervised and is shown that way.
     #[serde(default = "every_permission_mode")]
     pub permission_modes: Vec<PermissionMode>,
+    /// Reports background or child tasks alongside the turn.
+    #[serde(default)]
+    pub background_tasks: bool,
+    /// Can stop an individual background task or workflow without cancelling the turn.
+    #[serde(default)]
+    pub stop_task: bool,
+    /// Accepts mid-turn steering messages while a run is active.
+    #[serde(default)]
+    pub steer: bool,
+    /// Supports native session fork.
+    #[serde(default)]
+    pub fork: bool,
+    /// Supports native session revert / rollback.
+    #[serde(default)]
+    pub revert: bool,
 }
+}
+
+impl Default for EngineCapabilities {
+    fn default() -> Self {
+        Self {
+            streaming: false,
+            approvals: false,
+            resume: false,
+            mcp: false,
+            sandbox: false,
+            managed: false,
+            skill_delivery: Vec::new(),
+            goal_control: false,
+            decline_feedback: false,
+            permission_modes: every_permission_mode(),
+            background_tasks: false,
+            stop_task: false,
+            steer: false,
+            fork: false,
+            revert: false,
+        }
+    }
 }
 
 wire_enum! {

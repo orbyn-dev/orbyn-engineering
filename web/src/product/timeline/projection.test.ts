@@ -135,19 +135,44 @@ describe("applyEvents", () => {
 
   it("shows run errors and cancellation as notices", () => {
     const log = applyEvents("t", emptyLog, [
-      ev(1, { type: "RUN_ERROR", message: "Engine exited", code: "engine_exit" }),
-      ev(2, {
-        type: "RUN_FINISHED",
-        threadId: "t",
-        runId: "r",
-        outcome: { type: "cancelled" },
-      }),
+      { ...ev(1, { type: "RUN_ERROR", message: "Engine exited", code: "engine_exit" }), run_id: "r1" },
+      {
+        ...ev(2, {
+          type: "RUN_FINISHED",
+          threadId: "t",
+          runId: "r2",
+          outcome: { type: "cancelled" },
+        }),
+        run_id: "r2",
+      },
     ]);
     expect(log.items.map((item) => item.kind === "notice" && item.text)).toEqual([
       "Engine exited",
       "Stopped",
     ]);
     expect(log.timeline.at(0)).toMatchObject({ tone: "error" });
+  });
+
+  it("ignores late or duplicate events for a closed run_id", () => {
+    const closed = applyEvents("t", emptyLog, [
+      { ...ev(1, { type: "RUN_STARTED", threadId: "t", runId: "r1" }), run_id: "r1", ts: "2026-01-01T00:00:01Z" },
+      { ...ev(2, { type: "TEXT_MESSAGE_START", messageId: "m1", role: "assistant" }), run_id: "r1", ts: "2026-01-01T00:00:02Z" },
+      { ...ev(3, { type: "TEXT_MESSAGE_CONTENT", messageId: "m1", delta: "Done." }), run_id: "r1", ts: "2026-01-01T00:00:03Z" },
+      { ...ev(4, { type: "RUN_FINISHED", threadId: "t", runId: "r1", outcome: { type: "cancelled" } }), run_id: "r1", ts: "2026-01-01T00:00:04Z" },
+    ]);
+    const afterLate = applyEvents("t", closed, [
+      { ...ev(5, { type: "RUN_STARTED", threadId: "t", runId: "r1" }), run_id: "r1", ts: "2026-01-01T00:00:05Z" },
+      { ...ev(6, { type: "TEXT_MESSAGE_CONTENT", messageId: "m1", delta: " zombie" }), run_id: "r1", ts: "2026-01-01T00:00:06Z" },
+      { ...ev(7, { type: "TOOL_CALL_START", toolCallId: "tc1", toolCallName: "Bash" }), run_id: "r1", ts: "2026-01-01T00:00:07Z" },
+    ]);
+    expect(afterLate.runs.r1).toEqual({
+      startedAt: "2026-01-01T00:00:01Z",
+      endedAt: "2026-01-01T00:00:04Z",
+      outcome: "cancelled",
+    });
+    const msg = afterLate.items.find((item) => item.kind === "message");
+    expect(msg?.kind === "message" ? msg.text : null).toBe("Done.");
+    expect(afterLate.items.some((item) => item.kind === "tool")).toBe(false);
   });
 
   it("keeps a reused activity id separate per run", () => {

@@ -1,6 +1,6 @@
 import type { ReviewRevision } from "./reviewRevision";
 import { ProviderNotice } from "./ProviderNotice";
-import { PullHost, reviewHead } from "./pullHost";
+import { canRequestChanges, matchedReviewHead, PullHost, reviewHead } from "./pullHost";
 import { Lock, RefreshCw, TriangleAlert } from "lucide-react";
 import { useContext, useState } from "react";
 import { pullsIn } from "../api";
@@ -42,7 +42,9 @@ export function RequestChangesCard({
   /** The forge did not answer: the review may have gone through, so the page reads its reviews again. */
   onUnknown(): void;
 }) {
-  const currentHead = reviewHead(useContext(PullHost));
+  const detail = useContext(PullHost);
+  const allowed = canRequestChanges(detail) && !!matchedReviewHead(detail, review.head);
+  const currentHead = reviewHead(detail);
   const [originalHead] = useState(currentHead);
   const stale = originalHead !== currentHead;
   const repoId = usePullRepo(), api = pullsIn(repoId, originalHead);
@@ -51,7 +53,7 @@ export function RequestChangesCard({
   const [incomplete, setIncomplete] = useState(false);
   const [discarding, setDiscarding] = useState(false);
   const send = async () => {
-    if (!review.head) return;
+    if (!review.head || !allowed || stale || incomplete || busy || own || !ownKnown || !note.trim()) return;
     setBusy(true);
     setError(null);
     try {
@@ -127,7 +129,7 @@ export function RequestChangesCard({
           small
           tone="primary"
           busy={busy}
-          disabled={incomplete || stale || !review.head || own || !ownKnown || !note.trim()}
+          disabled={!review.head || !allowed || incomplete || stale || own || !ownKnown || !note.trim()}
           icon={error && !busy ? <RefreshCw size={14} aria-hidden /> : undefined}
           onClick={() => void send()}
         >

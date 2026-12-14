@@ -1,6 +1,6 @@
-import type { ReviewRevision } from "./reviewRevision";
+import { useSubmissionState, type ReviewRevision } from "./reviewRevision";
 import { ProviderNotice } from "./ProviderNotice";
-import { allows, PullHost, reviewHead, scopedHost } from "./pullHost";
+import { allows, canRequestChanges, matchedReviewHead, PullHost, reviewHead, scopedHost } from "./pullHost";
 import { FileDiff, MessageSquarePlus, Search, SquarePen, X } from "lucide-react";
 import { useContext, useRef, useState } from "react";
 import type { PullFile, ReviewLineComment } from "../../../api/types";
@@ -251,8 +251,10 @@ export function PullCode({
   const detail = useContext(PullHost);
   const canReview = allows(detail, "review");
   const currentHead = reviewHead(detail);
-  const [draftHead, setDraftHead] = useState<string>();
-  const [uncertain, setUncertain] = useState(false);
+  const localState = useSubmissionState();
+  const state = review?.drafts?.codeState ?? localState;
+  const [draftHead, setDraftHead] = state.head;
+  const [uncertain, setUncertain] = state.incomplete;
   const stale = !!draftHead && draftHead !== currentHead;
   const revisions = useAsync(`pull-revisions:${projectId}${repoPart(repoId)}:${number}`, (signal) => api.revisions(projectId, number, signal), { refreshOn: changed });
   const readFiles = useFileReader(projectId, number, head, currentHead);
@@ -269,7 +271,7 @@ export function PullCode({
   const [find, setFind] = useState("");
   const root = useRef<HTMLDivElement>(null);
   const [layout, setLayout] = useState<"unified" | "split">("unified");
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = state.busy;
   const pushToast = useUi((state) => state.pushToast);
   const projects = useWorkspace((state) => state.projects.data);
   const scopedRepo = repoId && repoId !== projectId ? repoId : undefined;
@@ -348,7 +350,8 @@ export function PullCode({
     const patch = files.data.find((file) => file.path === draft.path)?.patch;
     return !patch || !numberedPatch(patch).some((row) => row.line === draft.line);
   });
-  const blocked = busy || (review ? !review.head : false) || stale || uncertain || !canReview || Boolean(revision) || missing.length > 0;
+  const reviewedHead = matchedReviewHead(detail, review?.head);
+  const blocked = busy || !reviewedHead || Boolean(revision) || missing.length > 0;
   const discard = () => {
     setDrafts([]);
     setBody("");
@@ -357,11 +360,11 @@ export function PullCode({
     setUnconfirmed(false);
   };
   const submit = async (event: string) => {
-    const submitHead = draftHead ?? review?.head;
-    if (blocked || !submitHead) return;
+    if (event === "request_changes" && !canRequestChanges(detail)) return;
+    if (stale || uncertain || !canReview || blocked || !review || !reviewedHead) return;
     setBusy(true);
     try {
-      await pullsIn(repoId, submitHead).review(projectId, number, event, body, drafts, undefined, submitHead);
+      await api.review(projectId, number, event, body, drafts, undefined, reviewedHead);
       discard();
       pushToast("Review submitted");
       onReviewed();
@@ -369,9 +372,10 @@ export function PullCode({
       setUnconfirmed(true);
       // Several host requests can make up one review. Never replay a partially delivered batch.
       const problem = toFailure(failure);
-      if (draftHead && (problem.code === "review_incomplete" || problem.code === "pull_head_changed"
-        || !problem.status || problem.status === 408 || problem.status >= 500)) setUncertain(true);
-      if (review?.reject(failure)) return;
+      if (problem.code === "review_incomplete" || (draftHead && (problem.code === "pull_head_changed"
+        || !problem.status || problem.status === 408 || problem.status >= 500))) setUncertain(true);
+      setUnconfirmed(true);
+      if (review.reject(failure)) return;
       pushToast(`Couldn't submit the review. ${toFailure(failure).message}`);
     } finally {
       setBusy(false);
@@ -483,30 +487,30 @@ export function PullCode({
                 : "The pull request changed. Review the latest changes before starting a new review."} />
               {drafts.map((draft) => <p key={draft.path + ":" + draft.line}>{draft.path}:{draft.line} · {draft.body}</p>)}
               {body ? <p>{body}</p> : null}
-              <Button small onClick={discard}>Discard local review</Button>
+              <Button small disabled={busy} onClick={discard}>Discard local review</Button>
             </>
           ) : <>
-          {unconfirmed ? <p role="alert">Check the conversation before retrying. Some comments may already be posted.</p> : null}
-          {revision ? <p>Choose All changes to submit your review.</p> : null}
-          {missing.map((draft) => (
-            <div key={JSON.stringify([draft.path, draft.line])}>
-              <p role="alert">{draft.path}:{draft.line} is no longer in the diff. Copy your note to a current line before removing it.</p>
-              <p>{draft.body}</p>
-              <Button small onClick={() => setDrafts(drafts.filter((item) => item !== draft))}>Remove outdated note</Button>
+            {unconfirmed ? <p role="alert">Check the conversation before retrying. Some comments may already be posted.</p> : null}
+            {revision ? <p>Choose All changes to submit your review.</p> : null}
+            {missing.map((draft) => (
+              <div key={JSON.stringify([draft.path, draft.line])}>
+                <p role="alert">{draft.path}:{draft.line} is no longer in the diff. Copy your note to a current line before removing it.</p>
+                <p>{draft.body}</p>
+                <Button small onClick={() => setDrafts(drafts.filter((item) => item !== draft))}>Remove outdated note</Button>
+              </div>
+            ))}
+            <textarea disabled={busy} aria-label="Review summary" placeholder="Summary" rows={2} value={body} onChange={(event) => setBody(event.target.value)} />
+            <div className="pull-form-actions">
+              <Button small disabled={blocked} onClick={() => void submit("comment")}>
+                Submit comments
+              </Button>
+              <Button small disabled={blocked} onClick={() => void submit("approve")}>
+                Approve
+              </Button>
+              {canRequestChanges(detail) && <Button small disabled={blocked} onClick={() => void submit("request_changes")}>
+                Request changes
+              </Button>}
             </div>
-          ))}
-          <textarea disabled={busy} aria-label="Review summary" placeholder="Summary" rows={2} value={body} onChange={(event) => setBody(event.target.value)} />
-          <div className="pull-form-actions">
-            <Button small disabled={blocked} onClick={() => void submit("comment")}>
-              Submit comments
-            </Button>
-            <Button small disabled={blocked} onClick={() => void submit("approve")}>
-              Approve
-            </Button>
-            <Button small disabled={blocked} onClick={() => void submit("request_changes")}>
-              Request changes
-            </Button>
-          </div>
           </>}
         </section>
       ) : null}

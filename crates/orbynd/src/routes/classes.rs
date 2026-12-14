@@ -134,6 +134,16 @@ pub const ENFORCED: &[(&str, &str)] = &[
         "/api/crew/projects/{id}/futures/{experiment}/cancel",
     ),
     ("DELETE", "/api/crew/projects/{id}/futures/{experiment}"),
+    ("POST", "/api/crew/projects/{id}/decisions"),
+    (
+        "POST",
+        "/api/crew/projects/{id}/decisions/{decision_id}/supersede",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/decisions/{decision_id}/evidence",
+    ),
+    ("DELETE", "/api/crew/projects/{id}/decisions/{decision_id}"),
     ("PUT", "/api/crew/projects/{id}/profile"),
     ("DELETE", "/api/crew/projects/{id}/profile"),
     ("POST", "/api/crew/projects/{id}/profile/probe"),
@@ -250,6 +260,7 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/projects/{id}/pulls/{number}/merge"),
     ("POST", "/api/projects/{id}/pulls/{number}/review"),
     ("POST", "/api/projects/{id}/pulls/{number}/viewed"),
+    ("POST", "/api/projects/{id}/pulls/{number}/work-items"),
     ("POST", "/api/projects/{id}/trust"),
     ("POST", "/api/projects/{id}/workflows/{run}/approve"),
     ("DELETE", "/api/projects/{id}/worktrees/{worktree}"),
@@ -836,7 +847,7 @@ pub const PERSON: &[(&str, &str, &str)] = &[
     (
         "PUT",
         "/api/crew/projects/{id}/futures",
-        "Crew Futures: person key, local only, Preview, change the project opt-in and cancel active experiments on disable",
+        "Crew Futures: person key, local only, Preview, acknowledge legacy enable requests and reject disable requests",
     ),
     (
         "POST",
@@ -862,6 +873,26 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "DELETE",
         "/api/crew/projects/{id}/futures/{experiment}",
         "Crew Futures: person key, local only, Preview, delete a stopped experiment belonging to this project",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/decisions",
+        "Crew Decisions: person key, local only, Preview, record a versioned project decision in a trusted project",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/decisions/{decision_id}/supersede",
+        "Crew Decisions: person key, local only, Preview, supersede an active decision version atomically",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/decisions/{decision_id}/evidence",
+        "Crew Decisions: person key, local only, Preview, attach revision-bound verification evidence to a decision",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/decisions/{decision_id}",
+        "Crew Decisions: person key, local only, Preview, hard-delete a project decision and cascade derived rows",
     ),
     (
         "PUT",
@@ -1182,6 +1213,11 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/projects/{id}/pulls/{number}/viewed",
         "marks a file viewed or unviewed on the forge as the person",
+    ),
+    (
+        "POST",
+        "/api/projects/{id}/pulls/{number}/work-items",
+        "links or unlinks an Azure Boards work item on the forge as the person",
     ),
     (
         "POST",

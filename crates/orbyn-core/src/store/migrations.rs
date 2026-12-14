@@ -129,10 +129,11 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (119, include_str!("crew_goals.sql")),
     (120, include_str!("crew_futures.sql")),
     (121, include_str!("thread_parent_run.sql")),
-    (122, include_str!("session_plan_revisions.sql")),
-    (123, include_str!("crew_plan_steps.sql")),
-    (124, include_str!("session_plan_continuations.sql")),
-    (125, include_str!("step_watches.sql")),
+    (122, include_str!("crew_decisions.sql")),
+    (123, include_str!("session_plan_revisions.sql")),
+    (124, include_str!("crew_plan_steps.sql")),
+    (125, include_str!("session_plan_continuations.sql")),
+    (126, include_str!("step_watches.sql")),
 ];
 
 // What each install, update and removal of an engine did: when, whether it worked, why not, the

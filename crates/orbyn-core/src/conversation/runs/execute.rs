@@ -450,9 +450,8 @@ mod coordinator_mode_tests {
                     sandbox: true,
                     managed: true,
                     skill_delivery: Vec::new(),
-                    goal_control: false,
-                    decline_feedback: false,
                     permission_modes: self.modes.clone(),
+                    ..Default::default()
                 },
             }
         }

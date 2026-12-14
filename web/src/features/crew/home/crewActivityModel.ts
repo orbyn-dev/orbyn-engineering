@@ -27,6 +27,7 @@ export type ActivityFilter = "all" | "reviewer";
 export type ActivityOutcome = "running" | "finished" | "blocked" | "attention" | "cancelled";
 
 export interface BuildActivityOptions {
+  unavailableFlowCrews?: ReadonlySet<string>;
   flowTasksByCrew?: Record<string, readonly FlowTaskRow[]>;
   threadBots?: Record<string, readonly DelegatedBotSummary[]>;
   threadTitles?: Record<string, string>;
@@ -47,6 +48,7 @@ export interface ActivityBot {
 }
 
 export interface ActivityItem {
+  flowCrewId?: string;
   bots?: ActivityBot[];
   id: string;
   taskId: string | null;
@@ -161,6 +163,13 @@ export function buildActivityItems(
   const byTask = new Map<string, ActivityBot[]>();
   const byThread = new Map<string, ActivityBot[]>();
   const seenTaskIds = new Set<string>();
+  const taskCrews = new Map<string, string | undefined>();
+  for (const crew of flowCrews ?? []) {
+    for (const task of opts?.flowTasksByCrew?.[crew.id] ?? []) {
+      const ambiguous = taskCrews.has(task.id) && taskCrews.get(task.id) !== crew.id;
+      taskCrews.set(task.id, ambiguous ? undefined : crew.id);
+    }
+  }
   const channels = Object.entries(opts?.threadBots ?? {}).map(([threadId, bots]) =>
     [threadId, bots.filter((bot) => bot.thread_id === threadId)] as const);
 
@@ -196,6 +205,7 @@ export function buildActivityItems(
         items.push({
           id: `task:${task.id}`,
           taskId: task.id,
+          flowCrewId: opts?.unavailableFlowCrews?.has(crew.id) ? undefined : taskCrews.get(task.id),
           threadId: bots.length && bots.every((bot) => bot.threadId === bots[0]?.threadId) ? bots[0]!.threadId : null,
           bots,
           role,

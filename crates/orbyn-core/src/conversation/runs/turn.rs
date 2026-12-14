@@ -797,9 +797,12 @@ impl RunManager {
         // own folder; the person's file stays as uploaded (docs/attachments-transcripts.md).
         let files = self.masked_attachment_copies(&thread.project_id, &files, run_dir)?;
         let crew = self.crew.get().and_then(std::sync::Weak::upgrade);
-        let crew_coordinator = if injects_crew_coordinator(&kind) {
+        // What the engine reads is masked once, here, for every engine; the person's own
+        // message, the queue and the timeline keep the text as typed. A `/goal` is kept as typed.
+        let sent_prompt = self.mask_for_engine(&thread.project_id, &prompt)?;
+        let crew_context = if injects_crew_coordinator(&kind) {
             crew.as_ref()
-                .and_then(|core| core.chief_of_staff_context(thread))
+                .and_then(|core| core.crew_turn_context(thread, &sent_prompt, &route.selection))
         } else {
             None
         };
@@ -818,11 +821,8 @@ impl RunManager {
             coauthor_attribution: self.coauthor_attribution_for(&thread.project_id),
             files: &files,
             handoff: handoff.as_deref(),
-            crew_coordinator: crew_coordinator.as_deref(),
+            crew_coordinator: crew_context.as_deref(),
         });
-        // What the engine reads is masked once, here, for every engine; the person's own
-        // message, the queue and the timeline keep the text as typed. A `/goal` is kept as typed.
-        let sent_prompt = self.mask_for_engine(&thread.project_id, &prompt)?;
         let sent_kind = if sent_prompt == prompt {
             kind.clone()
         } else {

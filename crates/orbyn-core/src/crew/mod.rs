@@ -26,6 +26,7 @@ mod classes;
 mod close_lead;
 mod codex_homes;
 mod dashboard;
+pub mod decisions;
 #[cfg(debug_assertions)]
 pub mod dev_seed;
 #[cfg(debug_assertions)]
