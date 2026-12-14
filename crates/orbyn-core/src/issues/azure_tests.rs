@@ -642,7 +642,7 @@ async fn a_port_on_a_cloud_host_is_refused_before_anything_is_sent() {
             ),
             "{bad:?} was accepted"
         );
-        assert!(check_connect_host(bad).is_err(), "{bad:?} at connect");
+        assert!(check_connect_host(bad).unwrap_err().code() == "invalid_input");
     }
     assert!(check_connect_host("https://dev.azure.com").is_ok());
     assert!(check_connect_host("https://dev.azure.com/org").is_ok());
@@ -665,7 +665,7 @@ fn another_https_host_is_not_an_azure_devops_host() {
 async fn the_real_client_will_not_speak_plain_http() {
     let server = Server::start(|_| Reply::json(&json!({ "workItems": [] }))).await;
     let client = build_client(true).unwrap();
-    assert!(client.get(&server.base).send().await.is_err());
+    assert!(matches!(client.get(&server.base).send().await, Err(e) if e.is_builder()));
     assert!(server.seen().is_empty(), "nothing reached the server");
 }
 
