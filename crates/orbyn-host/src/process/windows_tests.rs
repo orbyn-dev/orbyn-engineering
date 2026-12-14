@@ -1,3 +1,6 @@
+use std::path::{Path, PathBuf};
+
+use super::resolve::{find_on_path, shim_target};
 use super::*;
 
 const FIXTURE: &str = "ORBYN_RELATIVE_PATH_FIXTURE";
