@@ -6,6 +6,7 @@ use orbyn_native_ui::ToastTone;
 
 use crate::cli::{CliCommand, parse_cli_args, run_smoke_exit, version_string};
 use crate::shell::daemon::default_service_file_candidates;
+use crate::shell::render::synced_sidebar_state;
 use crate::shell::{AppRoute, OrbynShellState, resolve_mono_font_family, resolve_ui_font_family};
 use crate::thread::{OpenFileTarget, SidebarNavItem, ThreadFilter, WorkspaceMode};
 
@@ -377,4 +378,51 @@ fn sidebar_nav_mapping_routes_cleanly_and_hides_debug_routes() {
     state.sidebar.set_filter(ThreadFilter::Active);
     assert_eq!(state.sidebar.filter, ThreadFilter::Active);
     assert_eq!(state.sidebar.visible_projects().len(), 1);
+}
+
+#[test]
+fn synced_sidebar_state_tracks_active_route_and_clears_stale_highlights_on_settings() {
+    let mut state = OrbynShellState::demo(ThemeMode::Light, false);
+
+    // Default Thread route keeps Workspace nav and the selected thread.
+    let thread_sidebar = synced_sidebar_state(&state);
+    assert_eq!(thread_sidebar.active_nav, SidebarNavItem::Workspace);
+    assert_eq!(
+        thread_sidebar.selected_thread_id.as_deref(),
+        Some("thread-calm-shell")
+    );
+
+    // Navigating to Crew highlights Crew.
+    state.select_sidebar_nav(SidebarNavItem::Crew);
+    assert_eq!(state.route, AppRoute::Crew);
+    let crew_sidebar = synced_sidebar_state(&state);
+    assert_eq!(crew_sidebar.active_nav, SidebarNavItem::Crew);
+
+    // Navigating to Settings clears the stale Crew highlight and thread selection.
+    state.navigate(AppRoute::Settings);
+    assert_eq!(state.route, AppRoute::Settings);
+    let settings_sidebar = synced_sidebar_state(&state);
+    assert_eq!(settings_sidebar.active_nav, SidebarNavItem::Workspace);
+    assert!(settings_sidebar.selected_thread_id.is_none());
+
+    // Returning to Thread restores Workspace and the preserved thread selection.
+    state.navigate(AppRoute::Thread);
+    let restored_sidebar = synced_sidebar_state(&state);
+    assert_eq!(restored_sidebar.active_nav, SidebarNavItem::Workspace);
+    assert_eq!(
+        restored_sidebar.selected_thread_id.as_deref(),
+        Some("thread-calm-shell")
+    );
+
+    // PrsIssues preserves Issues when selected and defaults to PullRequests otherwise.
+    state.select_sidebar_nav(SidebarNavItem::Issues);
+    assert_eq!(
+        synced_sidebar_state(&state).active_nav,
+        SidebarNavItem::Issues
+    );
+    state.sidebar.active_nav = SidebarNavItem::Crew;
+    assert_eq!(
+        synced_sidebar_state(&state).active_nav,
+        SidebarNavItem::PullRequests
+    );
 }

@@ -55,7 +55,7 @@ pub(crate) fn render_crew_hub_with_state(
         .w_full()
         .flex()
         .flex_col()
-        .gap(px(tokens.spacing.lg))
+        .gap(px(12.0))
         .child(cards_row)
         .child(render_collaboration_strip(
             state,
@@ -143,78 +143,6 @@ fn render_crew_card(
         )
         .child(format!("{} · {}", card.provider_label, card.model_label));
 
-    let chevron_path = if card.details_expanded {
-        "icons/chevron-down.svg"
-    } else {
-        "icons/chevron-right.svg"
-    };
-    let mut details = div().w_full().flex().flex_col().gap(px(6.0)).child(
-        div()
-            .id(SharedString::from(format!("hub-details-btn-{idx}")))
-            .w_full()
-            .flex()
-            .items_center()
-            .justify_between()
-            .py(px(2.0))
-            .cursor_pointer()
-            .text_size(px(tokens.typography.caption))
-            .text_color(to_gpui_hsla(c.text.t3))
-            .hover(|s| s.text_color(to_gpui_hsla(c.text.t1)))
-            .on_click(cx.listener(move |view, _event, _window, cx| {
-                cx.stop_propagation();
-                view.hub.toggle_details(role);
-                cx.notify();
-            }))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(5.0))
-                    .child(
-                        svg()
-                            .path(chevron_path)
-                            .size(px(12.0))
-                            .flex_shrink_0()
-                            .text_color(to_gpui_hsla(c.text.t3)),
-                    )
-                    .child("Bot details"),
-            )
-            .child(
-                div()
-                    .text_size(px(tokens.typography.micro))
-                    .text_color(to_gpui_hsla(c.text.t4))
-                    .child(if card.details_expanded {
-                        "Hide"
-                    } else {
-                        "Show"
-                    }),
-            ),
-    );
-
-    if card.details_expanded {
-        let wt = if card.worktree_enabled {
-            "Isolated worktree"
-        } else {
-            "Shared workspace"
-        };
-        details = details.child(
-            div()
-                .w_full()
-                .pt(px(4.0))
-                .pl(px(17.0))
-                .flex()
-                .flex_col()
-                .gap(px(5.0))
-                .child(detail_kv_row("Worktree", wt, tokens))
-                .child(detail_kv_row(
-                    "Threads",
-                    &format!("{} active", card.active_threads),
-                    tokens,
-                ))
-                .child(detail_kv_row("Tools", &card.tools_summary, tokens)),
-        );
-    }
-
     let actions = div()
         .w_full()
         .flex()
@@ -262,7 +190,8 @@ fn render_crew_card(
         .flex()
         .flex_col()
         .justify_between()
-        .p(px(tokens.spacing.lg))
+        .px(px(14.0))
+        .py(px(12.0))
         .rounded(px(tokens.radii.xl))
         .bg(to_gpui_hsla(c.surfaces.main))
         .border_1()
@@ -272,7 +201,7 @@ fn render_crew_card(
                 .w_full()
                 .flex()
                 .flex_col()
-                .gap(px(10.0))
+                .gap(px(8.0))
                 .child(header)
                 .child(provider_meta)
                 .child(
@@ -280,19 +209,18 @@ fn render_crew_card(
                         .text_size(px(tokens.typography.meta))
                         .text_color(to_gpui_hsla(c.text.t2))
                         .child(card.description.clone()),
-                )
-                .child(details),
+                ),
         )
         .child(
             div()
                 .w_full()
-                .pt(px(12.0))
-                .mt(px(12.0))
+                .pt(px(10.0))
+                .mt(px(10.0))
                 .border_t_1()
                 .border_color(to_gpui_hsla(c.borders.line))
                 .flex()
                 .flex_col()
-                .gap(px(8.0))
+                .gap(px(6.0))
                 .child(
                     div()
                         .text_size(px(tokens.typography.micro))
@@ -300,27 +228,6 @@ fn render_crew_card(
                         .child(card.activity_summary.clone()),
                 )
                 .child(actions),
-        )
-}
-
-fn detail_kv_row(label: &str, value: &str, tokens: &ThemeTokens) -> impl IntoElement {
-    let c = tokens.colors;
-    div()
-        .w_full()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(px(tokens.spacing.sm))
-        .text_size(px(tokens.typography.micro))
-        .child(
-            div()
-                .text_color(to_gpui_hsla(c.text.t3))
-                .child(label.to_owned()),
-        )
-        .child(
-            div()
-                .text_color(to_gpui_hsla(c.text.t1))
-                .child(value.to_owned()),
         )
 }
 
@@ -341,6 +248,7 @@ fn render_collaboration_strip(
 
     for node in &state.handoff_nodes {
         let role = node.role;
+        let card_status = state.card(role).status;
         let is_selected = peek_open && state.selected_peek_role == Some(role);
         let node_bg = if is_selected {
             c.surfaces.sel
@@ -355,9 +263,9 @@ fn render_collaboration_strip(
                 .min_w_0()
                 .flex()
                 .items_center()
-                .gap(px(10.0))
+                .gap(px(8.0))
                 .px(px(10.0))
-                .py(px(8.0))
+                .py(px(6.0))
                 .rounded(px(tokens.radii.md))
                 .bg(to_gpui_hsla(node_bg))
                 .hover(|s| s.bg(to_gpui_hsla(c.surfaces.hover)))
@@ -368,11 +276,9 @@ fn render_collaboration_strip(
                     cx.notify();
                 }))
                 .child(
-                    div()
-                        .size(px(8.0))
-                        .flex_shrink_0()
-                        .rounded_full()
-                        .bg(to_gpui_hsla(role.color(&c))),
+                    BotFace::new(role.bot_role())
+                        .expression(card_status.bot_expression())
+                        .size_px(20.0),
                 )
                 .child(
                     div()
@@ -427,8 +333,8 @@ fn render_collaboration_strip(
         .w_full()
         .flex()
         .flex_col()
-        .gap(px(12.0))
-        .p(px(tokens.spacing.lg))
+        .gap(px(8.0))
+        .p(px(12.0))
         .rounded(px(tokens.radii.xl))
         .bg(to_gpui_hsla(c.surfaces.main))
         .border_1()

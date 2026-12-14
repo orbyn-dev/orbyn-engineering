@@ -13,9 +13,41 @@ use orbyn_native_ui::{
 };
 
 use crate::shell::{
-    AppRoute, ConnectionState, DismissOverlay, OrbynShellView, ToggleCommandPalette,
+    AppRoute, ConnectionState, DismissOverlay, OrbynShellState, OrbynShellView,
+    ToggleCommandPalette,
 };
-use crate::thread::{SidebarView, WorkspaceMode};
+use crate::thread::{SidebarNavItem, SidebarState, SidebarView, WorkspaceMode};
+
+/// Returns a [`SidebarState`] synchronized with the active [`AppRoute`] so secondary routes
+/// never leave `Crew` or a thread row falsely highlighted.
+pub(crate) fn synced_sidebar_state(state: &OrbynShellState) -> SidebarState {
+    let mut sidebar = state.sidebar.clone();
+    match state.route {
+        AppRoute::Crew => {
+            sidebar.active_nav = SidebarNavItem::Crew;
+        }
+        AppRoute::PrsIssues => {
+            if !matches!(
+                sidebar.active_nav,
+                SidebarNavItem::PullRequests | SidebarNavItem::Issues
+            ) {
+                sidebar.active_nav = SidebarNavItem::PullRequests;
+            }
+        }
+        AppRoute::Settings
+        | AppRoute::Onboarding
+        | AppRoute::Usage
+        | AppRoute::SkillsMemory
+        | AppRoute::TrayPopover => {
+            sidebar.active_nav = SidebarNavItem::Workspace;
+            sidebar.selected_thread_id = None;
+        }
+        AppRoute::Thread | AppRoute::Workbench => {
+            sidebar.active_nav = SidebarNavItem::Workspace;
+        }
+    }
+    sidebar
+}
 
 fn titlebar_control(
     id: impl Into<SharedString>,
@@ -61,11 +93,7 @@ fn titlebar_control(
 impl OrbynShellView {
     fn render_titlebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = OrbynThemeContext::read(cx).clone();
-        let (c, t, r) = (
-            theme.tokens.colors,
-            theme.tokens.typography,
-            theme.tokens.radii,
-        );
+        let (c, t) = (theme.tokens.colors, theme.tokens.typography);
 
         let mode_options: Vec<SegmentOption> = WorkspaceMode::ALL
             .into_iter()
@@ -123,30 +151,6 @@ impl OrbynShellView {
                 cx.notify();
             }
         }));
-
-        let hover_bg = to_gpui_hsla(c.hover);
-        let new_thread_btn = div()
-            .id("titlebar-new-thread")
-            .h(px(24.0))
-            .px(px(8.0))
-            .flex()
-            .items_center()
-            .flex_shrink_0()
-            .rounded(px(r.sm))
-            .border_1()
-            .border_color(to_gpui_hsla(c.border))
-            .bg(to_gpui_hsla(c.elevated))
-            .hover(move |s| s.bg(hover_bg))
-            .text_size(px(t.caption))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(to_gpui_hsla(c.ink))
-            .cursor_pointer()
-            .on_click(cx.listener(|view, _ev, window, cx| {
-                view.state.start_new_thread();
-                window.focus(&view.focus_handle, cx);
-                cx.notify();
-            }))
-            .child("+ New Thread");
 
         let (context_primary, context_secondary) = self.state.active_titlebar_context();
         let breadcrumb = div()
@@ -208,7 +212,6 @@ impl OrbynShellView {
                     .child(sidebar_btn)
                     .child(back_btn)
                     .child(forward_btn)
-                    .child(new_thread_btn)
                     .child(breadcrumb),
             )
             .child(
@@ -222,18 +225,26 @@ impl OrbynShellView {
 
     fn render_sidebar(&self, cx: &mut Context<Self>) -> SidebarView {
         let entity_qj = cx.entity().downgrade();
+        let entity_new_thread = cx.entity().downgrade();
         let entity_nav = cx.entity().downgrade();
         let entity_filter = cx.entity().downgrade();
         let entity_thread = cx.entity().downgrade();
         let entity_settled = cx.entity().downgrade();
         let entity_settings = cx.entity().downgrade();
 
-        SidebarView::new(self.state.sidebar.clone())
+        SidebarView::new(synced_sidebar_state(&self.state))
             .on_quick_jump(move |_ev, window, app: &mut App| {
                 let _ = entity_qj.update(app, |view, cx| {
                     view.state.command_palette_open = true;
                     view.state.command_query.clear();
                     view.state.command_selected_index = 0;
+                    window.focus(&view.focus_handle, cx);
+                    cx.notify();
+                });
+            })
+            .on_new_thread(move |_ev, window, app: &mut App| {
+                let _ = entity_new_thread.update(app, |view, cx| {
+                    view.state.start_new_thread();
                     window.focus(&view.focus_handle, cx);
                     cx.notify();
                 });
