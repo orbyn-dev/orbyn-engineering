@@ -1,71 +1,27 @@
-//! Skills & Memory secondary view: installed skills inspector and local
-//! project memory viewer with live search, scope tags, and detail preview.
+//! Skills & Memory secondary view: calm 2-column inspector with real `TextInput` search,
+//! scope `SegmentedControl`, `ToggleSwitch` skill toggles, SVG icons, and hairline detail pane.
 
 use gpui::{
-    Context, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    AppContext, Context, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    Render, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
-use orbyn_native_ui::{OrbynThemeContext, to_gpui_hsla};
+use orbyn_native_theme::RgbaColor;
+use orbyn_native_ui::{
+    OrbynThemeContext, SegmentOption, SegmentedControl, StatusPill, StatusTone, TextInput,
+    TextInputEvent, TextInputState, ToggleSwitch, to_gpui_hsla,
+};
 
-use super::{meta_badge, status_pill};
-
-/// Scope ownership tag for installed skills and memory files.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ScopeTag {
-    Global,
-    Project,
-}
-
-impl ScopeTag {
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Global => "Global",
-            Self::Project => "Project",
-        }
-    }
-
-    pub const fn id(self) -> &'static str {
-        match self {
-            Self::Global => "global",
-            Self::Project => "project",
-        }
-    }
-}
-
-/// Metadata for an installed Orbyn skill.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SkillEntry {
-    pub id: String,
-    pub name: String,
-    pub scope: ScopeTag,
-    pub source: String,
-    pub enabled: bool,
-    pub description: String,
-}
-
-/// Metadata and content preview for a local memory document.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MemoryEntry {
-    pub id: String,
-    pub title: String,
-    pub scope: ScopeTag,
-    pub path: String,
-    pub updated_ago: String,
-    pub content: String,
-}
-
-/// Currently inspected item in the Skills & Memory detail pane.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SkillsMemorySelection {
-    Skill(String),
-    Memory(String),
-}
+pub use super::skills_memory_model::{MemoryEntry, ScopeTag, SkillEntry, SkillsMemorySelection};
+use super::skills_memory_model::{sample_memories, sample_skills};
+use super::{meta_badge, svg_icon, text_line};
 
 /// Native GPUI Skills & Memory view.
 pub struct SkillsMemoryView {
     skills: Vec<SkillEntry>,
     memories: Vec<MemoryEntry>,
     query: String,
+    query_dirty: bool,
+    search_input: Option<Entity<TextInputState>>,
     scope_filter: Option<ScopeTag>,
     selected: Option<SkillsMemorySelection>,
 }
@@ -84,6 +40,8 @@ impl SkillsMemoryView {
             skills,
             memories,
             query: String::new(),
+            query_dirty: false,
+            search_input: None,
             scope_filter: None,
             selected,
         }
@@ -91,6 +49,7 @@ impl SkillsMemoryView {
 
     pub fn set_query(&mut self, query: impl Into<String>) {
         self.query = query.into();
+        self.query_dirty = true;
     }
 
     pub fn query(&self) -> &str {
@@ -183,104 +142,123 @@ impl SkillsMemoryView {
 
     /// Representative sample data matching `#ng-secondary-mobile`.
     pub fn sample() -> Self {
-        Self::new(
-            vec![
-                SkillEntry {
-                    id: "skill-ui-design".into(),
-                    name: "orbyn-ui-design".into(),
-                    scope: ScopeTag::Global,
-                    source: "orbyn-engineering/.agents/skills".into(),
-                    enabled: true,
-                    description: "Design, implement, and review calm native & web product UI."
-                        .into(),
-                },
-                SkillEntry {
-                    id: "skill-rust-gpui".into(),
-                    name: "rust-gpui".into(),
-                    scope: ScopeTag::Project,
-                    source: "desktop/orbyn-native/.skills".into(),
-                    enabled: true,
-                    description: "GPUI 0.3 layout, theme token mapping, and 120fps motion rules."
-                        .into(),
-                },
-                SkillEntry {
-                    id: "skill-tdd".into(),
-                    name: "tdd".into(),
-                    scope: ScopeTag::Global,
-                    source: "orbyn-engineering/.agents/skills".into(),
-                    enabled: false,
-                    description: "Black-box edge testing and regression verification discipline."
-                        .into(),
-                },
-            ],
-            vec![
-                MemoryEntry {
-                    id: "mem-tokens".into(),
-                    title: "Unified Native Design Tokens".into(),
-                    scope: ScopeTag::Project,
-                    path: "desktop/orbyn-native/tokens/native-tokens.json".into(),
-                    updated_ago: "12m ago".into(),
-                    content: "tokens/native-tokens.json drives GPUI, Web/PWA, iOS SwiftUI, and Android Compose palettes and motion springs.".into(),
-                },
-                MemoryEntry {
-                    id: "mem-prefs".into(),
-                    title: "Workspace Preferences".into(),
-                    scope: ScopeTag::Global,
-                    path: "~/.orbyn/memory/preferences.md".into(),
-                    updated_ago: "2d ago".into(),
-                    content: "Prefer isolated worktrees and supervised approval mode for shell commands.".into(),
-                },
-            ],
-        )
+        Self::new(sample_skills(), sample_memories())
     }
 
-    fn render_detail(&self, theme: &OrbynThemeContext) -> impl IntoElement {
+    fn ensure_search_input(&mut self, cx: &mut Context<Self>) -> Entity<TextInputState> {
+        if let Some(input) = &self.search_input {
+            if self.query_dirty {
+                let q = self.query.clone();
+                self.query_dirty = false;
+                input.update(cx, |state, cx| {
+                    if state.text() != q {
+                        state.set_text(q, cx);
+                    }
+                });
+            }
+            return input.clone();
+        }
+        let initial = self.query.clone();
+        self.query_dirty = false;
+        let input = cx
+            .new(|cx| TextInputState::single_line(cx, "Search skills & memory...").value(initial));
+        cx.subscribe(&input, |this, _, event: &TextInputEvent, cx| {
+            let (TextInputEvent::Change(q) | TextInputEvent::Submit(q)) = event;
+            if this.query != *q {
+                this.query = q.clone();
+                this.query_dirty = false;
+                cx.notify();
+            }
+        })
+        .detach();
+        self.search_input = Some(input.clone());
+        input
+    }
+
+    fn render_detail(
+        &self,
+        theme: &OrbynThemeContext,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let c = theme.tokens.colors;
-        let s = c.semantic;
 
         match self.resolved_selection().as_ref() {
             Some(SkillsMemorySelection::Skill(id)) => {
                 if let Some(skill) = self.skills.iter().find(|item| item.id == *id) {
-                    let (fg, bg, bd, state_label) = if skill.enabled {
-                        (s.green, s.green_bg, s.green_border, "Enabled")
+                    let skill_id = skill.id.clone();
+                    let entity = cx.entity().clone();
+                    let pill = StatusPill::new(if skill.enabled {
+                        StatusTone::Done
                     } else {
-                        (c.text.t3, c.surfaces.raise, c.borders.line2, "Disabled")
-                    };
+                        StatusTone::Idle
+                    })
+                    .label(if skill.enabled { "Enabled" } else { "Disabled" });
+
                     return div()
+                        .id("skills-detail-scroll")
                         .flex_1()
-                        .p(px(16.0))
-                        .rounded(px(theme.tokens.radii.lg))
-                        .bg(to_gpui_hsla(c.surfaces.main))
-                        .border_1()
-                        .border_color(to_gpui_hsla(c.borders.line))
+                        .h_full()
+                        .overflow_y_scroll()
+                        .px(px(28.0))
+                        .py(px(24.0))
                         .flex()
                         .flex_col()
-                        .gap(px(10.0))
+                        .gap(px(16.0))
                         .child(
                             div()
+                                .pb(px(14.0))
+                                .border_b_1()
+                                .border_color(to_gpui_hsla(c.borders.line))
                                 .flex()
                                 .items_center()
                                 .justify_between()
+                                .gap(px(12.0))
                                 .child(
                                     div()
-                                        .text_size(px(theme.tokens.typography.title))
-                                        .text_color(to_gpui_hsla(c.text.t1))
-                                        .child(skill.name.clone()),
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(10.0))
+                                        .child(svg_icon("sparkles", 16.0, c.semantic.accent))
+                                        .child(
+                                            div()
+                                                .text_size(px(17.0))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(to_gpui_hsla(c.text.t1))
+                                                .child(skill.name.clone()),
+                                        ),
                                 )
-                                .child(status_pill(state_label, fg, bg, bd, theme)),
+                                .child(
+                                    div().flex().items_center().gap(px(10.0)).child(pill).child(
+                                        ToggleSwitch::new(
+                                            SharedString::from(format!(
+                                                "skill-detail-toggle-{}",
+                                                skill.id
+                                            )),
+                                            skill.enabled,
+                                        )
+                                        .on_change(
+                                            move |_, _ev, _w, cx| {
+                                                entity.update(cx, |view, cx| {
+                                                    view.toggle_skill(&skill_id);
+                                                    cx.notify();
+                                                });
+                                            },
+                                        ),
+                                    ),
+                                ),
                         )
                         .child(
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(px(6.0))
+                                .gap(px(8.0))
                                 .child(meta_badge(skill.scope.label(), theme))
-                                .child(meta_badge(&skill.source, theme)),
+                                .child(text_line(skill.source.clone(), 12.0, c.text.t3)),
                         )
                         .child(
                             div()
-                                .text_size(px(theme.tokens.typography.body))
-                                .text_color(to_gpui_hsla(c.text.t2))
+                                .text_size(px(13.5))
+                                .text_color(to_gpui_hsla(c.text.t1))
                                 .child(skill.description.clone()),
                         );
                 }
@@ -288,39 +266,59 @@ impl SkillsMemoryView {
             Some(SkillsMemorySelection::Memory(id)) => {
                 if let Some(mem) = self.memories.iter().find(|item| item.id == *id) {
                     return div()
+                        .id("skills-detail-scroll")
                         .flex_1()
-                        .p(px(16.0))
-                        .rounded(px(theme.tokens.radii.lg))
-                        .bg(to_gpui_hsla(c.surfaces.main))
-                        .border_1()
-                        .border_color(to_gpui_hsla(c.borders.line))
+                        .h_full()
+                        .overflow_y_scroll()
+                        .px(px(28.0))
+                        .py(px(24.0))
                         .flex()
                         .flex_col()
-                        .gap(px(10.0))
+                        .gap(px(16.0))
                         .child(
                             div()
-                                .text_size(px(theme.tokens.typography.title))
-                                .text_color(to_gpui_hsla(c.text.t1))
-                                .child(mem.title.clone()),
+                                .pb(px(14.0))
+                                .border_b_1()
+                                .border_color(to_gpui_hsla(c.borders.line))
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(12.0))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(10.0))
+                                        .child(svg_icon("book-open", 16.0, c.text.t2))
+                                        .child(
+                                            div()
+                                                .text_size(px(17.0))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(to_gpui_hsla(c.text.t1))
+                                                .child(mem.title.clone()),
+                                        ),
+                                )
+                                .child(meta_badge(mem.scope.label(), theme)),
                         )
                         .child(
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(px(6.0))
-                                .child(meta_badge(mem.scope.label(), theme))
-                                .child(meta_badge(&mem.path, theme))
-                                .child(meta_badge(&mem.updated_ago, theme)),
+                                .gap(px(10.0))
+                                .child(text_line(mem.path.clone(), 12.0, c.text.t3))
+                                .child(text_line(
+                                    format!("Updated {}", mem.updated_ago),
+                                    12.0,
+                                    c.text.t4,
+                                )),
                         )
                         .child(
                             div()
-                                .p(px(10.0))
-                                .rounded(px(theme.tokens.radii.md))
+                                .p(px(14.0))
+                                .rounded(px(10.0))
                                 .bg(to_gpui_hsla(c.surfaces.bg))
-                                .border_1()
-                                .border_color(to_gpui_hsla(c.borders.line))
-                                .text_size(px(theme.tokens.typography.body))
-                                .text_color(to_gpui_hsla(c.text.t2))
+                                .text_size(px(13.5))
+                                .text_color(to_gpui_hsla(c.text.t1))
                                 .child(mem.content.clone()),
                         );
                 }
@@ -329,15 +327,16 @@ impl SkillsMemoryView {
         }
 
         div()
+            .id("skills-detail-empty")
             .flex_1()
-            .p(px(16.0))
-            .rounded(px(theme.tokens.radii.lg))
-            .bg(to_gpui_hsla(c.surfaces.main))
-            .border_1()
-            .border_color(to_gpui_hsla(c.borders.line))
-            .text_size(px(theme.tokens.typography.body))
-            .text_color(to_gpui_hsla(c.text.t3))
-            .child("Select a skill or memory entry to inspect its details.")
+            .h_full()
+            .px(px(28.0))
+            .py(px(24.0))
+            .child(text_line(
+                "Select a skill or memory entry to inspect its details.",
+                13.0,
+                c.text.t3,
+            ))
     }
 }
 
@@ -345,106 +344,153 @@ impl Render for SkillsMemoryView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = OrbynThemeContext::read(cx).clone();
         let c = theme.tokens.colors;
-        let s = c.semantic;
+        let hover_bg = to_gpui_hsla(c.surfaces.hover);
+        let search_state = self.ensure_search_input(cx);
 
-        let scope_options: [(Option<ScopeTag>, &str, &str); 3] = [
-            (None, "All scopes", "all"),
-            (Some(ScopeTag::Global), "Global", "global"),
-            (Some(ScopeTag::Project), "Project", "project"),
-        ];
-        let mut scope_bar = div().flex().items_center().gap(px(6.0));
-        for (scope, label, id_suffix) in scope_options {
-            let active = self.scope_filter == scope;
-            scope_bar = scope_bar.child(
+        let selected_scope_id = match self.scope_filter {
+            None => "all",
+            Some(ScopeTag::Global) => "global",
+            Some(ScopeTag::Project) => "project",
+        };
+        let entity_scope = cx.entity().clone();
+        let scope_seg = SegmentedControl::new(
+            "skills-scope-seg",
+            vec![
+                SegmentOption::new("all", "All"),
+                SegmentOption::new("global", "Global"),
+                SegmentOption::new("project", "Project"),
+            ],
+            selected_scope_id,
+        )
+        .pill(true)
+        .on_select(move |id, _window, cx| {
+            let scope = match id.as_ref() {
+                "global" => Some(ScopeTag::Global),
+                "project" => Some(ScopeTag::Project),
+                _ => None,
+            };
+            entity_scope.update(cx, |view, cx| {
+                view.set_scope_filter(scope);
+                cx.notify();
+            });
+        });
+
+        let search_bar = div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(svg_icon("search", 14.0, c.text.t3))
+            .child(
                 div()
-                    .id(SharedString::from(format!("skills-scope-{id_suffix}")))
-                    .px(px(10.0))
-                    .py(px(4.0))
-                    .rounded(px(theme.tokens.radii.sm))
-                    .bg(to_gpui_hsla(if active {
-                        c.surfaces.sel
-                    } else {
-                        c.surfaces.raise
-                    }))
-                    .border_1()
-                    .border_color(to_gpui_hsla(if active {
-                        c.borders.line2
-                    } else {
-                        c.borders.line
-                    }))
-                    .text_size(px(theme.tokens.typography.meta))
-                    .text_color(to_gpui_hsla(if active { c.text.t1 } else { c.text.t3 }))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |view, _event, _window, cx| {
-                        view.set_scope_filter(scope);
-                        cx.notify();
-                    }))
-                    .child(label),
+                    .flex_1()
+                    .child(TextInput::new("skills-search-input", &search_state).min_height(30.0)),
             );
-        }
 
         let skills: Vec<SkillEntry> = self.filtered_skills().into_iter().cloned().collect();
         let memories: Vec<MemoryEntry> = self.filtered_memories().into_iter().cloned().collect();
         let active_selection = self.resolved_selection();
 
-        let mut left_col = div().w(px(360.0)).flex().flex_col().gap(px(10.0)).child(
-            div()
-                .text_size(px(theme.tokens.typography.meta))
-                .text_color(to_gpui_hsla(c.text.t3))
-                .child(format!("Installed Skills ({})", skills.len())),
-        );
+        let mut list = div()
+            .id("skills-list-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .px(px(14.0))
+                    .py(px(8.0))
+                    .border_b_1()
+                    .border_color(to_gpui_hsla(c.borders.line))
+                    .text_size(px(11.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(to_gpui_hsla(c.text.t3))
+                    .child(format!("Installed Skills ({})", skills.len())),
+            );
 
         for skill in skills {
             let is_sel =
                 active_selection.as_ref() == Some(&SkillsMemorySelection::Skill(skill.id.clone()));
-            let (fg, bg, bd, label) = if skill.enabled {
-                (s.green, s.green_bg, s.green_border, "Enabled")
-            } else {
-                (c.text.t3, c.surfaces.raise, c.borders.line2, "Disabled")
-            };
-            let skill_id = skill.id.clone();
-            left_col = left_col.child(
+            let skill_id_click = skill.id.clone();
+            let skill_id_toggle = skill.id.clone();
+            let entity_toggle = cx.entity().clone();
+
+            list = list.child(
                 div()
                     .id(SharedString::from(format!("skill-row-{}", skill.id)))
-                    .p(px(10.0))
-                    .rounded(px(theme.tokens.radii.md))
+                    .px(px(14.0))
+                    .py(px(10.0))
+                    .border_b_1()
+                    .border_color(to_gpui_hsla(c.borders.line))
                     .bg(to_gpui_hsla(if is_sel {
                         c.surfaces.sel
                     } else {
-                        c.surfaces.main
+                        RgbaColor::from_hex_alpha(0x00_00_00, 0.0)
                     }))
-                    .border_1()
-                    .border_color(to_gpui_hsla(c.borders.line))
+                    .hover(move |s| s.bg(hover_bg))
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(8.0))
+                    .gap(px(10.0))
                     .cursor_pointer()
                     .on_click(cx.listener(move |view, _event, _window, cx| {
-                        view.select(SkillsMemorySelection::Skill(skill_id.clone()));
+                        view.select(SkillsMemorySelection::Skill(skill_id_click.clone()));
                         cx.notify();
                     }))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(6.0))
+                            .gap(px(9.0))
+                            .child(svg_icon(
+                                "sparkles",
+                                14.0,
+                                if skill.enabled {
+                                    c.semantic.accent
+                                } else {
+                                    c.text.t4
+                                },
+                            ))
                             .child(
                                 div()
-                                    .text_size(px(theme.tokens.typography.body))
-                                    .text_color(to_gpui_hsla(c.text.t1))
-                                    .child(skill.name),
-                            )
-                            .child(meta_badge(skill.scope.label(), &theme)),
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(1.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(13.0))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(to_gpui_hsla(c.text.t1))
+                                            .child(skill.name),
+                                    )
+                                    .child(text_line(skill.scope.label(), 11.0, c.text.t3)),
+                            ),
                     )
-                    .child(status_pill(label, fg, bg, bd, &theme)),
+                    .child(
+                        ToggleSwitch::new(
+                            SharedString::from(format!("skill-toggle-{}", skill.id)),
+                            skill.enabled,
+                        )
+                        .on_change(move |_, _ev, _w, cx| {
+                            entity_toggle.update(cx, |view, cx| {
+                                view.toggle_skill(&skill_id_toggle);
+                                cx.notify();
+                            });
+                        }),
+                    ),
             );
         }
 
-        left_col = left_col.child(
+        list = list.child(
             div()
-                .pt(px(6.0))
-                .text_size(px(theme.tokens.typography.meta))
+                .px(px(14.0))
+                .pt(px(14.0))
+                .pb(px(8.0))
+                .border_b_1()
+                .border_color(to_gpui_hsla(c.borders.line))
+                .text_size(px(11.5))
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(to_gpui_hsla(c.text.t3))
                 .child(format!("Local Memory ({})", memories.len())),
         );
@@ -453,22 +499,24 @@ impl Render for SkillsMemoryView {
             let is_sel =
                 active_selection.as_ref() == Some(&SkillsMemorySelection::Memory(mem.id.clone()));
             let mem_id = mem.id.clone();
-            left_col = left_col.child(
+
+            list = list.child(
                 div()
                     .id(SharedString::from(format!("memory-row-{}", mem.id)))
-                    .p(px(10.0))
-                    .rounded(px(theme.tokens.radii.md))
+                    .px(px(14.0))
+                    .py(px(10.0))
+                    .border_b_1()
+                    .border_color(to_gpui_hsla(c.borders.line))
                     .bg(to_gpui_hsla(if is_sel {
                         c.surfaces.sel
                     } else {
-                        c.surfaces.main
+                        RgbaColor::from_hex_alpha(0x00_00_00, 0.0)
                     }))
-                    .border_1()
-                    .border_color(to_gpui_hsla(c.borders.line))
+                    .hover(move |s| s.bg(hover_bg))
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(8.0))
+                    .gap(px(10.0))
                     .cursor_pointer()
                     .on_click(cx.listener(move |view, _event, _window, cx| {
                         view.select(SkillsMemorySelection::Memory(mem_id.clone()));
@@ -476,35 +524,63 @@ impl Render for SkillsMemoryView {
                     }))
                     .child(
                         div()
-                            .text_size(px(theme.tokens.typography.body))
-                            .text_color(to_gpui_hsla(c.text.t1))
-                            .child(mem.title),
+                            .flex()
+                            .items_center()
+                            .gap(px(9.0))
+                            .child(svg_icon("book-open", 14.0, c.text.t3))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(1.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(13.0))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(to_gpui_hsla(c.text.t1))
+                                            .child(mem.title),
+                                    )
+                                    .child(text_line(mem.updated_ago, 11.0, c.text.t3)),
+                            ),
                     )
                     .child(meta_badge(mem.scope.label(), &theme)),
             );
         }
 
-        div()
-            .size_full()
-            .p(px(16.0))
+        let left_col = div()
+            .w(px(330.0))
+            .h_full()
+            .flex_shrink_0()
             .bg(to_gpui_hsla(c.surfaces.bg))
+            .border_r_1()
+            .border_color(to_gpui_hsla(c.borders.line))
             .flex()
             .flex_col()
-            .gap(px(12.0))
             .child(
                 div()
-                    .text_size(px(theme.tokens.typography.heading))
-                    .text_color(to_gpui_hsla(c.text.t1))
-                    .child("Skills & Project Memory"),
-            )
-            .child(scope_bar)
-            .child(
-                div()
-                    .flex_1()
+                    .p(px(14.0))
+                    .border_b_1()
+                    .border_color(to_gpui_hsla(c.borders.line))
                     .flex()
-                    .gap(px(12.0))
-                    .child(left_col)
-                    .child(self.render_detail(&theme)),
+                    .flex_col()
+                    .gap(px(10.0))
+                    .child(
+                        div()
+                            .text_size(px(15.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(to_gpui_hsla(c.text.t1))
+                            .child("Skills & Memory"),
+                    )
+                    .child(scope_seg)
+                    .child(search_bar),
             )
+            .child(list);
+
+        div()
+            .size_full()
+            .bg(to_gpui_hsla(c.surfaces.main))
+            .flex()
+            .child(left_col)
+            .child(self.render_detail(&theme, cx))
     }
 }

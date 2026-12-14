@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use gpui::{
     App, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    StatefulInteractiveElement, Styled, Window, div,
 };
 use orbyn_native_theme::ThemeMode;
 use orbyn_native_ui::{OrbynThemeContext, ProviderKind, to_gpui_hsla};
@@ -32,6 +32,7 @@ pub struct SettingsView {
     providers: Vec<ProviderAccount>,
     default_provider_id: Option<String>,
     guardrails: WorktreeGuardrails,
+    auto_cleanup_enabled: bool,
     saved_workspaces: Vec<SavedWorkspace>,
     next_workspace_seq: u64,
     workspace_input: String,
@@ -55,6 +56,7 @@ impl SettingsView {
             providers: default_provider_accounts(),
             default_provider_id: Some("claude".into()),
             guardrails: WorktreeGuardrails::default(),
+            auto_cleanup_enabled: true,
             saved_workspaces: default_saved_workspaces(),
             next_workspace_seq: 1,
             workspace_input: String::new(),
@@ -209,6 +211,15 @@ impl SettingsView {
     pub fn toggle_isolated_worktrees(&mut self) -> bool {
         self.guardrails.isolated_worktrees = !self.guardrails.isolated_worktrees;
         self.guardrails.isolated_worktrees
+    }
+
+    pub const fn auto_cleanup_enabled(&self) -> bool {
+        self.auto_cleanup_enabled
+    }
+
+    pub fn toggle_auto_cleanup(&mut self) -> bool {
+        self.auto_cleanup_enabled = !self.auto_cleanup_enabled;
+        self.auto_cleanup_enabled
     }
 
     pub fn set_auto_cleanup_days(&mut self, days: u16) {
@@ -377,6 +388,12 @@ impl SettingsView {
     }
 
     pub fn set_show_onboarding(&mut self, show: bool) {
+        if show && self.onboarding.is_completed() {
+            let mut fresh = OnboardingState::new(self.theme);
+            fresh.set_connected_provider(self.default_provider_id.clone());
+            fresh.set_project_path(self.active_workspace().map(|w| w.path.clone()));
+            self.onboarding = fresh;
+        }
         self.show_onboarding = show;
     }
 
@@ -451,8 +468,7 @@ impl Render for SettingsView {
                 .id("onboarding-scroll-root")
                 .size_full()
                 .overflow_y_scroll()
-                .p(px(16.0))
-                .bg(to_gpui_hsla(c.surfaces.bg))
+                .bg(to_gpui_hsla(c.surfaces.main))
                 .child(render_onboarding_card(self, &focus, &theme, cx));
         }
 

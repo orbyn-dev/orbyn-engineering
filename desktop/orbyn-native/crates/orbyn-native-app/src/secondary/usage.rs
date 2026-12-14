@@ -1,17 +1,52 @@
-//! Usage & Budgets secondary view: semantic plan usage meters, per-provider
-//! token/cost breakdown rows, and live desktop performance budget readout.
+//! Usage & Budgets secondary view: calm borderless KPI strip, period `SegmentedControl`,
+//! `UsageMeter` quotas, per-provider breakdown with SVG logos, and desktop budget readout.
 
-use gpui::{Context, IntoElement, ParentElement, Render, Styled, Window, div, px};
+use gpui::{
+    Context, FontWeight, InteractiveElement, IntoElement, ParentElement, Render,
+    StatefulInteractiveElement, Styled, Window, div, px,
+};
 use orbyn_native_theme::RgbaColor;
-use orbyn_native_ui::{OrbynThemeContext, to_gpui_hsla};
+use orbyn_native_ui::{
+    MeterTone, OrbynThemeContext, SegmentOption, SegmentedControl, StatusPill, StatusTone,
+    UsageMeter, to_gpui_hsla,
+};
 
-use super::{meta_badge, progress_meter, status_pill};
+use super::{provider_svg, text_line};
 
 /// Maximum idle memory budget for Orbyn Native desktop (`< 100 MiB`).
 pub const RAM_BUDGET_MIB: f32 = 100.0;
 
 /// Maximum cold launch latency budget for Orbyn Native desktop (`< 250 ms`).
 pub const COLD_LAUNCH_BUDGET_MS: u32 = 250;
+
+/// Reporting period selector for `UsageView`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum UsagePeriod {
+    #[default]
+    SevenDays,
+    ThirtyDays,
+    AllTime,
+}
+
+impl UsagePeriod {
+    pub const ALL: [Self; 3] = [Self::SevenDays, Self::ThirtyDays, Self::AllTime];
+
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::SevenDays => "7d",
+            Self::ThirtyDays => "30d",
+            Self::AllTime => "all",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::SevenDays => "7 days",
+            Self::ThirtyDays => "30 days",
+            Self::AllTime => "All time",
+        }
+    }
+}
 
 /// Semantic threshold band for usage meters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -27,6 +62,14 @@ impl BudgetLevel {
             Self::Healthy => "Healthy",
             Self::Warning => "High",
             Self::Critical => "Near limit",
+        }
+    }
+
+    pub const fn status_tone(self) -> StatusTone {
+        match self {
+            Self::Healthy => StatusTone::Done,
+            Self::Warning => StatusTone::Waiting,
+            Self::Critical => StatusTone::Failed,
         }
     }
 
@@ -59,7 +102,7 @@ pub fn usage_percent(used: f64, limit: f64) -> f32 {
 
 /// Maps a usage percentage to semantic green/amber/red budget thresholds.
 pub fn budget_status(percent: f32) -> BudgetLevel {
-    if percent < 75.0 {
+    if !percent.is_finite() || percent < 75.0 {
         BudgetLevel::Healthy
     } else if percent < 90.0 {
         BudgetLevel::Warning
@@ -141,6 +184,7 @@ impl ProviderUsageRow {
 
 /// Native GPUI Usage & Performance Budgets view.
 pub struct UsageView {
+    period: UsagePeriod,
     meters: Vec<PlanMeter>,
     providers: Vec<ProviderUsageRow>,
     desktop_budget: DesktopBudgetReadout,
@@ -153,10 +197,19 @@ impl UsageView {
         desktop_budget: DesktopBudgetReadout,
     ) -> Self {
         Self {
+            period: UsagePeriod::SevenDays,
             meters,
             providers,
             desktop_budget,
         }
+    }
+
+    pub const fn period(&self) -> UsagePeriod {
+        self.period
+    }
+
+    pub fn set_period(&mut self, period: UsagePeriod) {
+        self.period = period;
     }
 
     pub fn meters(&self) -> &[PlanMeter] {
@@ -250,137 +303,67 @@ impl UsageView {
         )
     }
 
-    fn render_meter_card(&self, meter: &PlanMeter, theme: &OrbynThemeContext) -> impl IntoElement {
+    fn render_kpi_strip(&self, theme: &OrbynThemeContext) -> impl IntoElement {
         let c = theme.tokens.colors;
-        let pct = meter.percent();
-        let status = meter.status();
-        let (fg, bg, bd) = status.pill_colors(theme);
-
-        div()
-            .p(px(14.0))
-            .rounded(px(theme.tokens.radii.lg))
-            .bg(to_gpui_hsla(c.surfaces.main))
-            .border_1()
-            .border_color(to_gpui_hsla(c.borders.line))
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(
-                                div()
-                                    .text_size(px(theme.tokens.typography.body))
-                                    .text_color(to_gpui_hsla(c.text.t1))
-                                    .child(meter.label.clone()),
-                            )
-                            .child(meta_badge(&meter.plan_tier, theme)),
-                    )
-                    .child(status_pill(status.label(), fg, bg, bd, theme)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .text_size(px(theme.tokens.typography.caption))
-                    .child(
-                        div()
-                            .text_color(to_gpui_hsla(c.text.t2))
-                            .child(format!("{pct:.0}% of quota")),
-                    )
-                    .child(
-                        div()
-                            .text_color(to_gpui_hsla(c.text.t3))
-                            .child(meter.resets_label.clone()),
-                    ),
-            )
-            .child(progress_meter(pct, status.fill_color(theme), theme))
-    }
-
-    fn render_desktop_budget_card(&self, theme: &OrbynThemeContext) -> impl IntoElement {
-        let c = theme.tokens.colors;
-        let s = c.semantic;
-        let pass = self.desktop_budgets_pass();
-        let (pill_label, fg, bg, bd) = if pass {
-            ("Budgets passing", s.green, s.green_bg, s.green_border)
+        let ram_val = if self.desktop_budget.idle_ram_mib.is_finite() {
+            format!("{:.0} MiB", self.desktop_budget.idle_ram_mib)
         } else {
-            ("Budget warning", s.amber, s.amber_bg, s.amber_border)
+            "—".into()
         };
-        let ram_ok = self.desktop_budget.idle_ram_mib.is_finite()
-            && self.desktop_budget.idle_ram_mib >= 0.0
-            && self.desktop_budget.idle_ram_mib < RAM_BUDGET_MIB;
-        let launch_ok = self.desktop_budget.cold_launch_ms < COLD_LAUNCH_BUDGET_MS;
+
+        let kpi_cell = |label: &'static str, value: String, sub: String, right_border: bool| {
+            let mut cell = div()
+                .flex_1()
+                .py(px(14.0))
+                .px(px(14.0))
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .child(text_line(label, 11.5, c.text.t3))
+                .child(
+                    div()
+                        .text_size(px(22.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(to_gpui_hsla(c.text.t1))
+                        .child(value),
+                )
+                .child(text_line(sub, 11.0, c.text.t4));
+            if right_border {
+                cell = cell.border_r_1().border_color(to_gpui_hsla(c.borders.line));
+            }
+            cell
+        };
 
         div()
-            .p(px(14.0))
-            .rounded(px(theme.tokens.radii.lg))
-            .bg(to_gpui_hsla(c.surfaces.main))
-            .border_1()
+            .border_t_1()
+            .border_b_1()
             .border_color(to_gpui_hsla(c.borders.line))
             .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_size(px(theme.tokens.typography.body))
-                            .text_color(to_gpui_hsla(c.text.t1))
-                            .child("Desktop Performance Budgets"),
-                    )
-                    .child(status_pill(pill_label, fg, bg, bd, theme)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .text_size(px(theme.tokens.typography.meta))
-                    .child(
-                        div()
-                            .text_color(to_gpui_hsla(c.text.t3))
-                            .child("Idle Memory"),
-                    )
-                    .child(
-                        div()
-                            .text_color(to_gpui_hsla(if ram_ok { s.green } else { s.amber }))
-                            .child(format!(
-                                "{:.0} MiB (< {:.0} MiB)",
-                                self.desktop_budget.idle_ram_mib, RAM_BUDGET_MIB
-                            )),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .text_size(px(theme.tokens.typography.meta))
-                    .child(
-                        div()
-                            .text_color(to_gpui_hsla(c.text.t3))
-                            .child("Cold Launch"),
-                    )
-                    .child(
-                        div()
-                            .text_color(to_gpui_hsla(if launch_ok { s.green } else { s.amber }))
-                            .child(format!(
-                                "{} ms (< {} ms)",
-                                self.desktop_budget.cold_launch_ms, COLD_LAUNCH_BUDGET_MS
-                            )),
-                    ),
-            )
+            .items_stretch()
+            .child(kpi_cell(
+                "Total Spend",
+                format_usd(self.total_cost_usd()),
+                self.period.label().into(),
+                true,
+            ))
+            .child(kpi_cell(
+                "Total Tokens",
+                format_tokens(self.total_tokens()),
+                format!("{} providers", self.providers.len()),
+                true,
+            ))
+            .child(kpi_cell(
+                "Idle Memory",
+                ram_val,
+                format!("Budget < {:.0} MiB", RAM_BUDGET_MIB),
+                true,
+            ))
+            .child(kpi_cell(
+                "Cold Launch",
+                format!("{} ms", self.desktop_budget.cold_launch_ms),
+                format!("Budget < {COLD_LAUNCH_BUDGET_MS} ms"),
+                false,
+            ))
     }
 }
 
@@ -389,76 +372,165 @@ impl Render for UsageView {
         let theme = OrbynThemeContext::read(cx).clone();
         let c = theme.tokens.colors;
 
-        let mut meter_list = div().flex().flex_col().gap(px(10.0));
-        for meter in &self.meters {
-            meter_list = meter_list.child(self.render_meter_card(meter, &theme));
-        }
+        let entity_period = cx.entity().clone();
+        let period_seg = SegmentedControl::new(
+            "usage-period-seg",
+            UsagePeriod::ALL
+                .iter()
+                .map(|p| SegmentOption::new(p.id(), p.label()))
+                .collect(),
+            self.period.id(),
+        )
+        .pill(true)
+        .on_select(move |id, _window, cx| {
+            let next = match id.as_ref() {
+                "30d" => UsagePeriod::ThirtyDays,
+                "all" => UsagePeriod::AllTime,
+                _ => UsagePeriod::SevenDays,
+            };
+            entity_period.update(cx, |view, cx| {
+                view.set_period(next);
+                cx.notify();
+            });
+        });
 
-        let mut provider_rows = div()
-            .p(px(14.0))
-            .rounded(px(theme.tokens.radii.lg))
-            .bg(to_gpui_hsla(c.surfaces.main))
-            .border_1()
-            .border_color(to_gpui_hsla(c.borders.line))
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .child(
+        let mut quotas_section = div().flex().flex_col().gap(px(12.0)).child(
+            div()
+                .pb(px(8.0))
+                .border_b_1()
+                .border_color(to_gpui_hsla(c.borders.line))
+                .text_size(px(14.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(to_gpui_hsla(c.text.t1))
+                .child("Plan Quotas"),
+        );
+
+        for meter in &self.meters {
+            let pct = meter.percent();
+            let status = meter.status();
+            quotas_section = quotas_section.child(
                 div()
+                    .py(px(8.0))
+                    .border_b_1()
+                    .border_color(to_gpui_hsla(c.borders.line))
                     .flex()
-                    .items_center()
-                    .justify_between()
+                    .flex_col()
+                    .gap(px(8.0))
                     .child(
                         div()
-                            .text_size(px(theme.tokens.typography.body))
-                            .text_color(to_gpui_hsla(c.text.t1))
-                            .child("Provider Breakdown"),
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(13.0))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(to_gpui_hsla(c.text.t1))
+                                            .child(meter.label.clone()),
+                                    )
+                                    .child(text_line(meter.plan_tier.clone(), 12.0, c.text.t3)),
+                            )
+                            .child(StatusPill::new(status.status_tone()).label(status.label())),
                     )
-                    .child(meta_badge(
-                        &format!(
-                            "{} tokens · {}",
-                            format_tokens(self.total_tokens()),
-                            format_usd(self.total_cost_usd())
-                        ),
-                        &theme,
-                    )),
+                    .child(
+                        UsageMeter::new(pct)
+                            .tone(match status {
+                                BudgetLevel::Healthy => MeterTone::Normal,
+                                BudgetLevel::Warning => MeterTone::Warn,
+                                BudgetLevel::Critical => MeterTone::Danger,
+                            })
+                            .label(format!("{pct:.0}% used"))
+                            .value_label(meter.resets_label.clone()),
+                    ),
             );
+        }
+
+        let total_tok = self.total_tokens().max(1) as f64;
+        let mut providers_section = div().flex().flex_col().child(
+            div()
+                .pb(px(8.0))
+                .border_b_1()
+                .border_color(to_gpui_hsla(c.borders.line))
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_size(px(14.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(to_gpui_hsla(c.text.t1))
+                        .child("Provider & Model Breakdown"),
+                )
+                .child(text_line(
+                    format!(
+                        "{} tokens · {}",
+                        format_tokens(self.total_tokens()),
+                        format_usd(self.total_cost_usd())
+                    ),
+                    12.0,
+                    c.text.t3,
+                )),
+        );
 
         for row in &self.providers {
-            provider_rows = provider_rows.child(
+            let share_pct = usage_percent(row.total_tokens() as f64, total_tok);
+            providers_section = providers_section.child(
                 div()
-                    .py(px(6.0))
-                    .border_t_1()
+                    .py(px(11.0))
+                    .border_b_1()
                     .border_color(to_gpui_hsla(c.borders.line))
                     .flex()
                     .items_center()
                     .justify_between()
+                    .gap(px(16.0))
                     .child(
                         div()
+                            .w(px(210.0))
                             .flex()
                             .items_center()
-                            .gap(px(8.0))
+                            .gap(px(10.0))
+                            .child(provider_svg(&row.provider, 16.0, c.text.t1))
                             .child(
                                 div()
-                                    .text_size(px(theme.tokens.typography.meta))
-                                    .text_color(to_gpui_hsla(c.text.t1))
-                                    .child(row.provider.clone()),
-                            )
-                            .child(meta_badge(&row.model, &theme)),
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(1.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(13.0))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(to_gpui_hsla(c.text.t1))
+                                            .child(row.provider.clone()),
+                                    )
+                                    .child(text_line(row.model.clone(), 11.5, c.text.t3)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .max_w(px(180.0))
+                            .child(UsageMeter::new(share_pct)),
                     )
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(12.0))
-                            .text_size(px(theme.tokens.typography.meta))
+                            .gap(px(14.0))
+                            .child(text_line(
+                                format!("{} tok", format_tokens(row.total_tokens())),
+                                12.0,
+                                c.text.t3,
+                            ))
                             .child(
                                 div()
-                                    .text_color(to_gpui_hsla(c.text.t3))
-                                    .child(format!("{} tok", format_tokens(row.total_tokens()))),
-                            )
-                            .child(
-                                div()
+                                    .w(px(62.0))
+                                    .text_size(px(13.0))
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(to_gpui_hsla(c.text.t1))
                                     .child(format_usd(row.cost_usd)),
                             ),
@@ -466,21 +538,57 @@ impl Render for UsageView {
             );
         }
 
-        div()
-            .size_full()
-            .p(px(16.0))
-            .bg(to_gpui_hsla(c.surfaces.bg))
+        let (budget_tone, budget_label) = if self.desktop_budgets_pass() {
+            (StatusTone::Done, "Budgets passing")
+        } else {
+            (StatusTone::Waiting, "Budget warning")
+        };
+        let budget_footer = div()
+            .pt(px(10.0))
             .flex()
-            .flex_col()
-            .gap(px(12.0))
+            .items_center()
+            .justify_between()
+            .child(text_line(
+                "Desktop performance budgets verified continuously",
+                12.0,
+                c.text.t3,
+            ))
+            .child(StatusPill::new(budget_tone).label(budget_label));
+
+        div()
+            .id("usage-scroll-root")
+            .size_full()
+            .overflow_y_scroll()
+            .bg(to_gpui_hsla(c.surfaces.main))
             .child(
                 div()
-                    .text_size(px(theme.tokens.typography.heading))
-                    .text_color(to_gpui_hsla(c.text.t1))
-                    .child("Usage & Performance Budgets"),
+                    .w_full()
+                    .max_w(px(760.0))
+                    .mx_auto()
+                    .px(px(28.0))
+                    .py(px(24.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(24.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(12.0))
+                            .child(
+                                div()
+                                    .text_size(px(18.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(to_gpui_hsla(c.text.t1))
+                                    .child("Usage & Budgets"),
+                            )
+                            .child(period_seg),
+                    )
+                    .child(self.render_kpi_strip(&theme))
+                    .child(quotas_section)
+                    .child(providers_section)
+                    .child(budget_footer),
             )
-            .child(meter_list)
-            .child(provider_rows)
-            .child(self.render_desktop_budget_card(&theme))
     }
 }

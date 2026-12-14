@@ -1,21 +1,26 @@
-//! Section renderers and shared UI helpers for Calm Settings (`SettingsView`).
+//! Calm 2-column Settings layout and section renderers for `SettingsView`.
 
 use gpui::{
-    BorrowAppContext, Context, Div, FocusHandle, InteractiveElement, IntoElement, ParentElement,
+    Context, Div, FocusHandle, FontWeight, InteractiveElement, IntoElement, ParentElement,
     SharedString, Stateful, StatefulInteractiveElement, Styled, div, px,
 };
-use orbyn_native_theme::ThemeMode;
-use orbyn_native_ui::{OrbynThemeContext, ProviderLogo, to_gpui_hsla};
+use orbyn_native_theme::RgbaColor;
+use orbyn_native_ui::{
+    ButtonSize, ButtonVariant, OrbynButton, OrbynThemeContext, SegmentOption, SegmentedControl,
+    StatusPill, StatusTone, to_gpui_hsla,
+};
 
 use super::settings::{
     ProviderConnectionStatus, SettingsSection, SettingsView, default_shortcut_bindings,
-    provider_kind_from_id,
 };
-use super::settings_workspaces::render_workspaces_section;
+pub(crate) use super::settings_appearance::{
+    render_about_section, render_appearance_section, render_theme_thumbnails,
+};
+use super::settings_workspaces::{render_guardrails_section, render_workspaces_section};
 use super::tray_popover::ShortcutPlatform;
-use super::{meta_badge, status_pill};
+use super::{meta_badge, provider_svg, svg_icon};
 
-/// Renders the full Settings shell with header, section tabs, and scrollable body.
+/// Renders the calm 2-column Settings page: left category rail + centered single-column content.
 pub(crate) fn render_settings_page(
     view: &SettingsView,
     focus: &FocusHandle,
@@ -23,131 +28,144 @@ pub(crate) fn render_settings_page(
     cx: &mut Context<SettingsView>,
 ) -> Stateful<Div> {
     let c = theme.tokens.colors;
-    let tabs = render_section_tabs(view, theme, cx);
-    let body: gpui::AnyElement = match view.active_section() {
+    let rail = render_category_rail(view, theme, cx);
+
+    let mut content = div()
+        .w_full()
+        .max_w(px(680.0))
+        .mx_auto()
+        .px(px(28.0))
+        .py(px(24.0))
+        .flex()
+        .flex_col()
+        .gap(px(28.0));
+
+    match view.active_section() {
         SettingsSection::Appearance => {
-            render_appearance_section(view, theme, cx).into_any_element()
+            content = content
+                .child(render_appearance_section(view, theme, cx))
+                .child(render_providers_section(view, theme, cx))
+                .child(render_guardrails_section(view, theme, cx));
         }
-        SettingsSection::Providers => render_providers_section(view, theme, cx).into_any_element(),
+        SettingsSection::Providers => {
+            content = content.child(render_providers_section(view, theme, cx));
+        }
         SettingsSection::Workspaces => {
-            render_workspaces_section(view, focus, theme, cx).into_any_element()
+            content = content.child(render_workspaces_section(view, focus, theme, cx));
         }
-        SettingsSection::Shortcuts => render_shortcuts_section(view, theme, cx).into_any_element(),
-    };
+        SettingsSection::Shortcuts => {
+            content = content.child(render_shortcuts_section(view, theme, cx));
+        }
+        SettingsSection::About => {
+            content = content.child(render_about_section(view, theme, cx));
+        }
+    }
 
     div()
         .id("settings-root")
         .size_full()
-        .p(px(16.0))
-        .bg(to_gpui_hsla(c.surfaces.bg))
+        .bg(to_gpui_hsla(c.surfaces.main))
         .flex()
-        .flex_col()
-        .gap(px(12.0))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(12.0))
-                .child(
-                    div()
-                        .text_size(px(theme.tokens.typography.heading))
-                        .text_color(to_gpui_hsla(c.text.t1))
-                        .child("Settings"),
-                )
-                .child(tabs),
-        )
+        .child(rail)
         .child(
             div()
                 .id("settings-scroll-body")
                 .flex_1()
+                .h_full()
                 .min_h_0()
                 .overflow_y_scroll()
-                .flex()
-                .flex_col()
-                .gap(px(12.0))
-                .child(body),
+                .bg(to_gpui_hsla(c.surfaces.main))
+                .child(content),
         )
 }
 
-/// Renders the top-level Settings section switcher (`Appearance`, `Providers`, `Workspaces`, `Shortcuts`).
-pub(crate) fn render_section_tabs(
+/// Renders the calm 196px left category rail with crisp 14px SVG icons.
+fn render_category_rail(
     view: &SettingsView,
     theme: &OrbynThemeContext,
     cx: &mut Context<SettingsView>,
 ) -> impl IntoElement + use<> {
-    let mut tabs = div().flex().items_center().gap(px(6.0));
+    let c = theme.tokens.colors;
+    let hover_bg = to_gpui_hsla(c.surfaces.hover);
+
+    let mut rail = div()
+        .w(px(196.0))
+        .h_full()
+        .flex_shrink_0()
+        .bg(to_gpui_hsla(c.surfaces.bg))
+        .border_r_1()
+        .border_color(to_gpui_hsla(c.borders.line))
+        .px(px(12.0))
+        .py(px(20.0))
+        .flex()
+        .flex_col()
+        .gap(px(2.0))
+        .child(
+            div()
+                .px(px(10.0))
+                .pb(px(10.0))
+                .text_size(px(12.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(to_gpui_hsla(c.text.t3))
+                .child("Settings"),
+        );
+
     for section in SettingsSection::ALL {
         let active = view.active_section() == section;
         let id = SharedString::from(format!("settings-section-{}", section.id()));
-        tabs = tabs.child(
-            chip_button(id, section.label(), active, theme)
-                .px(px(11.0))
-                .py(px(5.0))
-                .on_click(cx.listener(move |view, _event, _window, cx| {
-                    view.set_active_section(section);
-                    cx.notify();
-                })),
-        );
-    }
-    tabs
-}
+        let icon_color = if active { c.text.t1 } else { c.text.t3 };
+        let text_color = if active { c.text.t1 } else { c.text.t2 };
 
-/// Renders the Appearance section (Theme mode + Reduce motion toggle).
-pub(crate) fn render_appearance_section(
-    view: &SettingsView,
-    theme: &OrbynThemeContext,
-    cx: &mut Context<SettingsView>,
-) -> impl IntoElement {
-    let mut theme_row = div().flex().items_center().gap(px(6.0));
-    for mode in ThemeMode::ALL {
-        let active = view.theme() == mode;
-        let id = SharedString::from(format!("settings-theme-{}", mode.id()));
-        theme_row = theme_row.child(
-            primary_chip_button(id, mode.label(), active, theme).on_click(cx.listener(
-                move |view, _event, window, cx| {
-                    view.set_theme(mode);
-                    OrbynThemeContext::update_mode(cx, mode);
-                    view.notify_theme_change(mode, window, cx);
-                    cx.notify();
-                },
-            )),
-        );
-    }
-
-    let motion_btn =
-        motion_toggle_button("settings-reduce-motion-toggle", view.reduce_motion(), theme)
-            .on_click(cx.listener(|view, _event, window, cx| {
-                let enabled = view.toggle_reduce_motion();
-                cx.update_global::<OrbynThemeContext, _>(|theme, _| {
-                    theme.reduce_motion = enabled;
-                });
-                view.notify_reduce_motion_change(enabled, window, cx);
+        let mut row = div()
+            .id(id)
+            .px(px(10.0))
+            .py(px(7.0))
+            .rounded(px(8.0))
+            .flex()
+            .items_center()
+            .gap(px(9.0))
+            .cursor_pointer()
+            .text_size(px(13.0))
+            .text_color(to_gpui_hsla(text_color))
+            .on_click(cx.listener(move |view, _event, _window, cx| {
+                view.set_active_section(section);
                 cx.notify();
-            }));
+            }))
+            .child(svg_icon(section.icon_name(), 14.0, icon_color))
+            .child(section.label());
 
-    section_card("Appearance", theme)
-        .child(setting_row("Theme", theme, theme_row))
-        .child(setting_row("Reduce motion", theme, motion_btn))
+        row = if active {
+            row.bg(to_gpui_hsla(c.surfaces.sel))
+                .font_weight(FontWeight::MEDIUM)
+        } else {
+            row.hover(move |style| style.bg(hover_bg))
+        };
+
+        rail = rail.child(row);
+    }
+
+    rail
 }
 
-/// Renders the Providers section with vector logos, status pills, default badge, and actions.
+/// Renders the Providers section with embedded provider SVGs, plain subtitles, and borderless StatusPills.
 pub(crate) fn render_providers_section(
     view: &SettingsView,
     theme: &OrbynThemeContext,
     cx: &mut Context<SettingsView>,
-) -> impl IntoElement {
+) -> impl IntoElement + use<> {
     let c = theme.tokens.colors;
     let default_id = view.default_provider_id();
-    let mut card = section_card("Provider & Engine Accounts", theme);
+    let mut section = section_container(
+        "Providers",
+        "Connected AI models and local CLI engines.",
+        theme,
+    );
 
     for provider in view.providers() {
-        let kind = provider_kind_from_id(&provider.id);
-        let (fg, bg, bd) = provider.status.colors(theme);
         let is_default = default_id == Some(provider.id.as_str());
+        let connected = provider.status == ProviderConnectionStatus::Connected;
         let id_action = provider.id.clone();
         let id_default = provider.id.clone();
-        let connected = provider.status == ProviderConnectionStatus::Connected;
 
         let action_label = match provider.status {
             ProviderConnectionStatus::Connected => "Disconnect",
@@ -160,138 +178,156 @@ pub(crate) fn render_providers_section(
             ProviderConnectionStatus::Connected
         };
 
-        let mut controls = div().flex().items_center().gap(px(6.0));
+        let mut controls = div().flex().items_center().gap(px(8.0));
         if is_default {
-            controls = controls.child(status_pill(
-                "Default",
-                c.semantic.accent,
-                c.semantic.accent_bg,
-                c.semantic.accent_border,
-                theme,
-            ));
+            controls = controls.child(StatusPill::new(StatusTone::Working).label("Default"));
         } else if connected {
-            let def_id = SharedString::from(format!("provider-default-{}", provider.id));
+            let entity = cx.entity().clone();
             controls = controls.child(
-                chip_button(def_id, "Set default", false, theme)
-                    .px(px(8.0))
-                    .py(px(3.0))
-                    .text_size(px(theme.tokens.typography.caption))
-                    .text_color(to_gpui_hsla(c.text.t2))
-                    .on_click(cx.listener(move |view, _event, window, cx| {
+                OrbynButton::new(
+                    SharedString::from(format!("provider-default-{}", provider.id)),
+                    "Set default",
+                )
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Sm)
+                .on_click(move |_event, window, cx| {
+                    entity.update(cx, |view, cx| {
                         if view.set_default_provider(&id_default) {
                             view.notify_provider_change(&id_default, window, cx);
                             cx.notify();
                         }
-                    })),
+                    });
+                }),
             );
         }
 
-        let act_id = SharedString::from(format!("provider-action-{}", provider.id));
+        let entity_act = cx.entity().clone();
         controls = controls
-            .child(status_pill(provider.status.label(), fg, bg, bd, theme))
+            .child(StatusPill::new(provider.status.status_tone()).label(provider.status.label()))
             .child(
-                primary_chip_button(act_id, action_label, !connected, theme)
-                    .px(px(9.0))
-                    .py(px(3.0))
-                    .text_size(px(theme.tokens.typography.caption))
-                    .on_click(cx.listener(move |view, _event, window, cx| {
+                OrbynButton::new(
+                    SharedString::from(format!("provider-action-{}", provider.id)),
+                    action_label,
+                )
+                .variant(if connected {
+                    ButtonVariant::Ghost
+                } else {
+                    ButtonVariant::Secondary
+                })
+                .size(ButtonSize::Sm)
+                .on_click(move |_event, window, cx| {
+                    entity_act.update(cx, |view, cx| {
                         if view.set_provider_status(&id_action, next_status) {
                             view.notify_provider_change(&id_action, window, cx);
                             cx.notify();
                         }
-                    })),
+                    });
+                }),
             );
 
-        card = card.child(
+        section = section.child(
             div()
-                .py(px(7.0))
-                .border_t_1()
+                .py(px(10.0))
+                .border_b_1()
                 .border_color(to_gpui_hsla(c.borders.line))
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(8.0))
+                .gap(px(12.0))
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(8.0))
-                        .child(ProviderLogo::new(kind).size(18.0))
+                        .gap(px(10.0))
+                        .child(provider_svg(&provider.id, 16.0, c.text.t1))
                         .child(
                             div()
-                                .text_size(px(theme.tokens.typography.meta))
-                                .text_color(to_gpui_hsla(c.text.t1))
-                                .child(provider.name.clone()),
-                        )
-                        .child(meta_badge(&provider.detail, theme)),
+                                .flex()
+                                .flex_col()
+                                .gap(px(1.0))
+                                .child(
+                                    div()
+                                        .text_size(px(13.0))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(to_gpui_hsla(c.text.t1))
+                                        .child(provider.name.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.5))
+                                        .text_color(to_gpui_hsla(c.text.t3))
+                                        .child(provider.detail.clone()),
+                                ),
+                        ),
                 )
                 .child(controls),
         );
     }
 
-    card
+    section
 }
 
-/// Renders the Shortcuts section with platform switcher and click-to-test keybindings.
+/// Renders the Shortcuts section with platform SegmentedControl and calm hairline rows.
 pub(crate) fn render_shortcuts_section(
     view: &SettingsView,
     theme: &OrbynThemeContext,
     cx: &mut Context<SettingsView>,
-) -> impl IntoElement {
+) -> impl IntoElement + use<> {
     let c = theme.tokens.colors;
     let platform = view.shortcut_platform();
-    let is_macos = platform == ShortcutPlatform::MacOs;
+    let selected_id = if platform == ShortcutPlatform::MacOs {
+        "macos"
+    } else {
+        "win-linux"
+    };
+    let entity = cx.entity().clone();
+    let switcher = SegmentedControl::new(
+        "settings-shortcut-platform",
+        vec![
+            SegmentOption::new("macos", "macOS"),
+            SegmentOption::new("win-linux", "Windows / Linux"),
+        ],
+        selected_id,
+    )
+    .pill(true)
+    .on_select(move |id, _window, cx| {
+        let next = if id.as_ref() == "macos" {
+            ShortcutPlatform::MacOs
+        } else {
+            ShortcutPlatform::Windows
+        };
+        entity.update(cx, |view, cx| {
+            view.set_shortcut_platform(next);
+            cx.notify();
+        });
+    });
 
-    let switcher = div()
-        .flex()
-        .items_center()
-        .gap(px(6.0))
-        .child(
-            primary_chip_button("settings-shortcut-macos", "macOS", is_macos, theme).on_click(
-                cx.listener(|view, _event, _window, cx| {
-                    view.set_shortcut_platform(ShortcutPlatform::MacOs);
-                    cx.notify();
-                }),
-            ),
-        )
-        .child(
-            primary_chip_button(
-                "settings-shortcut-win-linux",
-                "Windows / Linux",
-                !is_macos,
-                theme,
-            )
-            .on_click(cx.listener(|view, _event, _window, cx| {
-                view.set_shortcut_platform(ShortcutPlatform::Windows);
-                cx.notify();
-            })),
-        );
-
-    let mut card = section_card("Keyboard Shortcuts", theme).child(setting_row(
-        "Platform notation",
+    let hover_bg = to_gpui_hsla(c.surfaces.hover);
+    let mut section = section_container(
+        "Shortcuts",
+        "Click any binding to verify its active platform notation.",
         theme,
-        switcher,
-    ));
+    )
+    .child(setting_row("Platform notation", None, theme, switcher));
 
     for binding in default_shortcut_bindings() {
         let tested = view.tested_shortcut() == Some(binding.id);
         let combo = platform.format_shortcut(binding.key);
         let id = binding.id;
-        let (bg, bd) = if tested {
-            (c.semantic.accent_bg, c.semantic.accent_border)
-        } else {
-            (c.surfaces.raise, c.borders.line)
-        };
 
-        card = card.child(
+        section = section.child(
             div()
                 .id(SharedString::from(format!("settings-shortcut-row-{id}")))
-                .px(px(10.0))
-                .py(px(7.0))
-                .rounded(px(theme.tokens.radii.sm))
-                .bg(to_gpui_hsla(bg))
-                .border_1()
-                .border_color(to_gpui_hsla(bd))
+                .py(px(10.0))
+                .px(px(6.0))
+                .border_b_1()
+                .border_color(to_gpui_hsla(c.borders.line))
+                .bg(to_gpui_hsla(if tested {
+                    c.surfaces.sel
+                } else {
+                    RgbaColor::from_hex_alpha(0x00_00_00, 0.0)
+                }))
+                .hover(move |s| s.bg(hover_bg))
                 .flex()
                 .items_center()
                 .justify_between()
@@ -304,19 +340,24 @@ pub(crate) fn render_shortcuts_section(
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(1.0))
+                        .gap(px(2.0))
                         .child(
                             div()
-                                .text_size(px(theme.tokens.typography.meta))
+                                .text_size(px(13.0))
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(to_gpui_hsla(c.text.t1))
                                 .child(binding.label),
                         )
                         .child(
                             div()
-                                .text_size(px(theme.tokens.typography.caption))
-                                .text_color(to_gpui_hsla(c.text.t3))
+                                .text_size(px(11.5))
+                                .text_color(to_gpui_hsla(if tested {
+                                    c.semantic.accent
+                                } else {
+                                    c.text.t3
+                                }))
                                 .child(if tested {
-                                    format!("Shortcut tested: {combo}")
+                                    format!("Verified binding: {combo}")
                                 } else {
                                     binding.description.to_owned()
                                 }),
@@ -326,153 +367,69 @@ pub(crate) fn render_shortcuts_section(
         );
     }
 
-    card
+    section
 }
 
-pub(crate) fn primary_chip_button(
-    id: impl Into<SharedString>,
-    label: impl Into<SharedString>,
-    active: bool,
-    theme: &OrbynThemeContext,
-) -> Stateful<Div> {
+/// Borderless calm section container with title, optional subtitle, and whisper bottom hairline header.
+pub(crate) fn section_container(title: &str, subtitle: &str, theme: &OrbynThemeContext) -> Div {
     let c = theme.tokens.colors;
-    let (bg, bd, fg) = if active {
-        (c.button.btn, c.button.btn, c.button.btnt)
-    } else {
-        (c.surfaces.raise, c.borders.line, c.text.t2)
-    };
-    div()
-        .id(id.into())
-        .px(px(10.0))
-        .py(px(4.0))
-        .rounded(px(theme.tokens.radii.sm))
-        .bg(to_gpui_hsla(bg))
-        .border_1()
-        .border_color(to_gpui_hsla(bd))
-        .text_size(px(theme.tokens.typography.meta))
-        .text_color(to_gpui_hsla(fg))
-        .cursor_pointer()
-        .child(label.into())
+    div().flex().flex_col().child(
+        div()
+            .pb(px(12.0))
+            .mb(px(4.0))
+            .border_b_1()
+            .border_color(to_gpui_hsla(c.borders.line))
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .child(
+                div()
+                    .text_size(px(15.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(to_gpui_hsla(c.text.t1))
+                    .child(title.to_owned()),
+            )
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(to_gpui_hsla(c.text.t3))
+                    .child(subtitle.to_owned()),
+            ),
+    )
 }
 
-pub(crate) fn chip_button(
-    id: impl Into<SharedString>,
-    label: impl Into<SharedString>,
-    active: bool,
-    theme: &OrbynThemeContext,
-) -> Stateful<Div> {
-    let c = theme.tokens.colors;
-    let (bg, bd, fg) = if active {
-        (c.surfaces.sel, c.semantic.accent_border, c.text.t1)
-    } else {
-        (c.surfaces.raise, c.borders.line, c.text.t3)
-    };
-    div()
-        .id(id.into())
-        .px(px(10.0))
-        .py(px(4.0))
-        .rounded(px(theme.tokens.radii.sm))
-        .bg(to_gpui_hsla(bg))
-        .border_1()
-        .border_color(to_gpui_hsla(bd))
-        .text_size(px(theme.tokens.typography.meta))
-        .text_color(to_gpui_hsla(fg))
-        .cursor_pointer()
-        .child(label.into())
-}
-
-pub(crate) fn motion_toggle_button(
-    id: &'static str,
-    enabled: bool,
-    theme: &OrbynThemeContext,
-) -> Stateful<Div> {
-    let c = theme.tokens.colors;
-    let (bg, bd, fg) = if enabled {
-        (
-            c.semantic.accent_bg,
-            c.semantic.accent_border,
-            c.semantic.accent,
-        )
-    } else {
-        (c.surfaces.raise, c.borders.line, c.text.t1)
-    };
-    div()
-        .id(id)
-        .px(px(10.0))
-        .py(px(4.0))
-        .rounded(px(theme.tokens.radii.sm))
-        .bg(to_gpui_hsla(bg))
-        .border_1()
-        .border_color(to_gpui_hsla(bd))
-        .text_size(px(theme.tokens.typography.meta))
-        .text_color(to_gpui_hsla(fg))
-        .cursor_pointer()
-        .child(if enabled { "Enabled" } else { "Disabled" })
-}
-
-pub(crate) fn selection_row_style(
-    id: impl Into<SharedString>,
-    selected: bool,
-    theme: &OrbynThemeContext,
-) -> Stateful<Div> {
-    let c = theme.tokens.colors;
-    let (bg, bd) = if selected {
-        (c.surfaces.sel, c.semantic.accent_border)
-    } else {
-        (c.surfaces.raise, c.borders.line)
-    };
-    div()
-        .id(id.into())
-        .px(px(10.0))
-        .py(px(7.0))
-        .rounded(px(theme.tokens.radii.sm))
-        .bg(to_gpui_hsla(bg))
-        .border_1()
-        .border_color(to_gpui_hsla(bd))
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(px(8.0))
-}
-
-pub(crate) fn section_card(title: &str, theme: &OrbynThemeContext) -> Div {
-    let c = theme.tokens.colors;
-    div()
-        .p(px(14.0))
-        .rounded(px(theme.tokens.radii.lg))
-        .bg(to_gpui_hsla(c.surfaces.main))
-        .border_1()
-        .border_color(to_gpui_hsla(c.borders.line))
-        .flex()
-        .flex_col()
-        .gap(px(8.0))
-        .child(
-            div()
-                .text_size(px(theme.tokens.typography.body))
-                .text_color(to_gpui_hsla(c.text.t1))
-                .child(title.to_owned()),
-        )
-}
-
+/// Borderless whisper-hairline setting row with label, optional description, and trailing control.
 pub(crate) fn setting_row(
     label: &str,
+    description: Option<&str>,
     theme: &OrbynThemeContext,
     control: impl IntoElement,
 ) -> impl IntoElement {
     let c = theme.tokens.colors;
+    let mut left = div().flex().flex_col().gap(px(2.0)).child(
+        div()
+            .text_size(px(13.0))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(to_gpui_hsla(c.text.t1))
+            .child(label.to_owned()),
+    );
+    if let Some(desc) = description {
+        left = left.child(
+            div()
+                .text_size(px(11.5))
+                .text_color(to_gpui_hsla(c.text.t3))
+                .child(desc.to_owned()),
+        );
+    }
+
     div()
-        .pt(px(6.0))
-        .border_t_1()
+        .py(px(12.0))
+        .border_b_1()
         .border_color(to_gpui_hsla(c.borders.line))
         .flex()
         .items_center()
         .justify_between()
-        .gap(px(8.0))
-        .child(
-            div()
-                .text_size(px(theme.tokens.typography.meta))
-                .text_color(to_gpui_hsla(c.text.t2))
-                .child(label.to_owned()),
-        )
+        .gap(px(16.0))
+        .child(left)
         .child(control)
 }

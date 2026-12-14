@@ -1,20 +1,21 @@
 //! Calm 3-step first-run onboarding GPUI renderer.
 
 use gpui::{
-    BorrowAppContext, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, div, px,
+    BorrowAppContext, Context, FocusHandle, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, div, px,
 };
-use orbyn_native_theme::ThemeMode;
-use orbyn_native_ui::{OrbynThemeContext, ProviderKind, ProviderLogo, to_gpui_hsla};
+use orbyn_native_theme::RgbaColor;
+use orbyn_native_ui::{
+    ButtonSize, ButtonVariant, OrbynButton, OrbynThemeContext, ProviderKind, StatusPill,
+    StatusTone, ToggleSwitch, to_gpui_hsla,
+};
 
 use super::settings::SettingsView;
 pub use super::settings_model::{ONBOARDING_PROVIDERS, OnboardingState, OnboardingStep};
 use super::settings_model::{ProviderConnectionStatus, provider_kind_from_id};
-use super::settings_sections::{
-    motion_toggle_button, primary_chip_button, selection_row_style, setting_row,
-};
+use super::settings_sections::{render_theme_thumbnails, setting_row};
 use super::settings_workspaces::workspace_input_box;
-use super::{meta_badge, status_pill};
+use super::{provider_svg, svg_icon};
 
 struct WorkspacePreset {
     id: String,
@@ -69,53 +70,116 @@ fn provider_status_for_kind(view: &SettingsView, kind: ProviderKind) -> Provider
         .unwrap_or(ProviderConnectionStatus::NotInstalled)
 }
 
+fn render_step_indicator(step: OnboardingStep, theme: &OrbynThemeContext) -> impl IntoElement {
+    let c = theme.tokens.colors;
+    let steps = [
+        (OnboardingStep::WelcomeAppearance, "Appearance"),
+        (OnboardingStep::ConnectProvider, "Provider"),
+        (OnboardingStep::PickProject, "Workspace"),
+    ];
+    let current_num = step.number();
+
+    let mut bar = div().flex().items_center().gap(px(10.0)).pb(px(8.0));
+    for (idx, (s, label)) in steps.into_iter().enumerate() {
+        let num = s.number();
+        let done = num < current_num;
+        let active = num == current_num;
+
+        let badge = if done {
+            div()
+                .size(px(20.0))
+                .rounded_full()
+                .bg(to_gpui_hsla(c.semantic.green_bg))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(svg_icon("check", 11.0, c.semantic.green))
+        } else if active {
+            div()
+                .size(px(20.0))
+                .rounded_full()
+                .bg(to_gpui_hsla(c.semantic.accent_bg))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(11.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(to_gpui_hsla(c.semantic.accent))
+                .child(num.to_string())
+        } else {
+            div()
+                .size(px(20.0))
+                .rounded_full()
+                .bg(to_gpui_hsla(c.surfaces.raise))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(11.0))
+                .text_color(to_gpui_hsla(c.text.t3))
+                .child(num.to_string())
+        };
+
+        bar = bar.child(
+            div().flex().items_center().gap(px(6.0)).child(badge).child(
+                div()
+                    .text_size(px(12.0))
+                    .font_weight(if active {
+                        FontWeight::MEDIUM
+                    } else {
+                        FontWeight::NORMAL
+                    })
+                    .text_color(to_gpui_hsla(if active || done {
+                        c.text.t1
+                    } else {
+                        c.text.t3
+                    }))
+                    .child(label),
+            ),
+        );
+
+        if idx < 2 {
+            bar = bar.child(div().flex_1().h(px(1.0)).bg(to_gpui_hsla(c.borders.line)));
+        }
+    }
+    bar
+}
+
 fn render_step_appearance(
     view: &SettingsView,
     theme: &OrbynThemeContext,
     cx: &mut Context<SettingsView>,
 ) -> impl IntoElement {
     let c = theme.tokens.colors;
-    let mut btns = div().flex().items_center().gap(px(8.0));
-    for mode in ThemeMode::ALL {
-        let active = view.theme() == mode;
-        let id = SharedString::from(format!("onboard-theme-{}", mode.id()));
-        btns = btns.child(
-            primary_chip_button(id, mode.label(), active, theme)
-                .px(px(14.0))
-                .py(px(7.0))
-                .on_click(cx.listener(move |view, _event, window, cx| {
-                    view.set_theme(mode);
-                    OrbynThemeContext::update_mode(cx, mode);
-                    view.notify_theme_change(mode, window, cx);
-                    cx.notify();
-                })),
-        );
-    }
-
-    let motion_btn =
-        motion_toggle_button("onboard-reduce-motion-toggle", view.reduce_motion(), theme).on_click(
-            cx.listener(|view, _event, window, cx| {
-                let enabled = view.toggle_reduce_motion();
+    let entity = cx.entity().clone();
+    let motion_switch = ToggleSwitch::new("onboard-reduce-motion-toggle", view.reduce_motion())
+        .on_change(move |enabled, _event, window, cx| {
+            entity.update(cx, |view, cx| {
+                view.set_reduce_motion(enabled);
                 cx.update_global::<OrbynThemeContext, _>(|theme, _| {
                     theme.reduce_motion = enabled;
                 });
                 view.notify_reduce_motion_change(enabled, window, cx);
                 cx.notify();
-            }),
-        );
+            });
+        });
 
     div()
         .flex()
         .flex_col()
-        .gap(px(10.0))
+        .gap(px(16.0))
         .child(
             div()
-                .text_size(px(theme.tokens.typography.body))
-                .text_color(to_gpui_hsla(c.text.t2))
+                .text_size(px(13.0))
+                .text_color(to_gpui_hsla(c.text.t3))
                 .child("Choose your calm workspace appearance."),
         )
-        .child(btns)
-        .child(setting_row("Reduce motion", theme, motion_btn))
+        .child(render_theme_thumbnails(view, "onboard-theme", theme, cx))
+        .child(setting_row(
+            "Reduce motion",
+            Some("Use gentle opacity fades instead of spring physics"),
+            theme,
+            motion_switch,
+        ))
 }
 
 fn render_step_providers(
@@ -124,18 +188,45 @@ fn render_step_providers(
     cx: &mut Context<SettingsView>,
 ) -> impl IntoElement {
     let c = theme.tokens.colors;
+    let hover_bg = to_gpui_hsla(c.surfaces.hover);
     let selected = view.onboarding().connected_provider();
-    let mut list = div().flex().flex_col().gap(px(6.0));
+    let mut list = div()
+        .flex()
+        .flex_col()
+        .border_t_1()
+        .border_color(to_gpui_hsla(c.borders.line));
 
     for kind in ONBOARDING_PROVIDERS {
         let status = provider_status_for_kind(view, kind);
         let is_selected = selected.is_some_and(|s| provider_kind_from_id(s) == kind);
-        let (fg, bg, bd) = status.colors(theme);
         let provider_id = kind.id();
         let row_id = SharedString::from(format!("onboard-provider-{provider_id}"));
 
+        let mut trailing = div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(StatusPill::new(status.status_tone()).label(status.label()));
+        if is_selected {
+            trailing = trailing.child(svg_icon("check", 14.0, c.semantic.accent));
+        }
+
         list = list.child(
-            selection_row_style(row_id, is_selected, theme)
+            div()
+                .id(row_id)
+                .py(px(10.0))
+                .px(px(8.0))
+                .border_b_1()
+                .border_color(to_gpui_hsla(c.borders.line))
+                .bg(to_gpui_hsla(if is_selected {
+                    c.surfaces.sel
+                } else {
+                    RgbaColor::from_hex_alpha(0x00_00_00, 0.0)
+                }))
+                .hover(move |s| s.bg(hover_bg))
+                .flex()
+                .items_center()
+                .justify_between()
                 .cursor_pointer()
                 .on_click(cx.listener(move |view, _event, window, cx| {
                     if let Some(canonical_id) = view.select_onboarding_provider(provider_id) {
@@ -148,27 +239,28 @@ fn render_step_providers(
                         .flex()
                         .items_center()
                         .gap(px(10.0))
-                        .child(ProviderLogo::new(kind).size(18.0))
+                        .child(provider_svg(provider_id, 16.0, c.text.t1))
                         .child(
                             div()
-                                .text_size(px(theme.tokens.typography.meta))
+                                .text_size(px(13.0))
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(to_gpui_hsla(c.text.t1))
                                 .child(kind.label()),
                         ),
                 )
-                .child(status_pill(status.label(), fg, bg, bd, theme)),
+                .child(trailing),
         );
     }
 
     div()
         .flex()
         .flex_col()
-        .gap(px(8.0))
+        .gap(px(12.0))
         .child(
             div()
-                .text_size(px(theme.tokens.typography.body))
-                .text_color(to_gpui_hsla(c.text.t2))
-                .child("Pick a provider or local engine to connect right away."),
+                .text_size(px(13.0))
+                .text_color(to_gpui_hsla(c.text.t3))
+                .child("Pick a provider or local CLI engine to connect right away."),
         )
         .child(list)
 }
@@ -180,24 +272,37 @@ fn render_step_project(
     cx: &mut Context<SettingsView>,
 ) -> impl IntoElement {
     let c = theme.tokens.colors;
+    let hover_bg = to_gpui_hsla(c.surfaces.hover);
     let active_path = view.onboarding().project_path();
-    let mut cards = div().flex().flex_col().gap(px(6.0));
+    let mut rows = div()
+        .flex()
+        .flex_col()
+        .border_t_1()
+        .border_color(to_gpui_hsla(c.borders.line));
 
     for preset in onboarding_workspace_presets(view) {
         let selected = active_path == Some(preset.path.as_str());
         let path_click = preset.path.clone();
         let row_id = SharedString::from(format!("onboard-workspace-{}", preset.id));
-        let badge = selected.then(|| {
-            status_pill(
-                "Selected",
-                c.semantic.green,
-                c.semantic.green_bg,
-                c.semantic.green_border,
-                theme,
-            )
-        });
-        cards = cards.child(
-            selection_row_style(row_id, selected, theme)
+        let badge = selected.then(|| StatusPill::new(StatusTone::Done).label("Selected"));
+
+        rows = rows.child(
+            div()
+                .id(row_id)
+                .py(px(10.0))
+                .px(px(8.0))
+                .border_b_1()
+                .border_color(to_gpui_hsla(c.borders.line))
+                .bg(to_gpui_hsla(if selected {
+                    c.surfaces.sel
+                } else {
+                    RgbaColor::from_hex_alpha(0x00_00_00, 0.0)
+                }))
+                .hover(move |s| s.bg(hover_bg))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(10.0))
                 .cursor_pointer()
                 .on_click(cx.listener(move |view, _event, _window, cx| {
                     view.select_onboarding_workspace(&path_click);
@@ -206,44 +311,66 @@ fn render_step_project(
                 .child(
                     div()
                         .flex()
-                        .flex_col()
-                        .gap(px(1.0))
+                        .items_center()
+                        .gap(px(10.0))
+                        .child(svg_icon(
+                            if selected { "folder-open" } else { "folder" },
+                            15.0,
+                            if selected { c.text.t1 } else { c.text.t3 },
+                        ))
                         .child(
                             div()
-                                .text_size(px(theme.tokens.typography.meta))
-                                .text_color(to_gpui_hsla(c.text.t1))
-                                .child(preset.label),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(theme.tokens.typography.caption))
-                                .text_color(to_gpui_hsla(c.text.t3))
-                                .child(preset.path),
+                                .flex()
+                                .flex_col()
+                                .gap(px(1.0))
+                                .child(
+                                    div()
+                                        .text_size(px(13.0))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(to_gpui_hsla(c.text.t1))
+                                        .child(preset.label),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.5))
+                                        .text_color(to_gpui_hsla(c.text.t3))
+                                        .child(preset.path),
+                                ),
                         ),
                 )
                 .children(badge),
         );
     }
 
+    let entity_cur = cx.entity().clone();
+    let entity_demo = cx.entity().clone();
+    let entity_apply = cx.entity().clone();
+
     let quick_actions = div()
         .flex()
         .items_center()
         .gap(px(8.0))
         .child(
-            quick_action_btn("onboard-use-current-repo", "Use current repo", theme).on_click(
-                cx.listener(|view, _event, _window, cx| {
-                    view.select_onboarding_workspace(current_repo_preset_path());
-                    cx.notify();
+            OrbynButton::new("onboard-use-current-repo", "Use current repo")
+                .variant(ButtonVariant::Secondary)
+                .size(ButtonSize::Sm)
+                .on_click(move |_event, _window, cx| {
+                    entity_cur.update(cx, |view, cx| {
+                        view.select_onboarding_workspace(current_repo_preset_path());
+                        cx.notify();
+                    });
                 }),
-            ),
         )
         .child(
-            quick_action_btn("onboard-use-demo-workspace", "Use demo workspace", theme).on_click(
-                cx.listener(|view, _event, _window, cx| {
-                    view.select_onboarding_workspace("~/Workspaces/orbyn-demo");
-                    cx.notify();
+            OrbynButton::new("onboard-use-demo-workspace", "Use demo workspace")
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Sm)
+                .on_click(move |_event, _window, cx| {
+                    entity_demo.update(cx, |view, cx| {
+                        view.select_onboarding_workspace("~/Workspaces/orbyn-demo");
+                        cx.notify();
+                    });
                 }),
-            ),
         );
 
     let custom_entry = div()
@@ -260,56 +387,39 @@ fn render_step_project(
             cx,
         ))
         .child(
-            quick_action_btn("onboarding-workspace-apply-btn", "Use path", theme).on_click(
-                cx.listener(|view, _event, _window, cx| {
-                    let typed = view.workspace_input().trim().to_owned();
-                    if view.select_onboarding_workspace(typed) {
-                        view.set_workspace_input("");
-                        cx.notify();
-                    }
+            OrbynButton::new("onboarding-workspace-apply-btn", "Use path")
+                .variant(ButtonVariant::Secondary)
+                .size(ButtonSize::Md)
+                .on_click(move |_event, _window, cx| {
+                    entity_apply.update(cx, |view, cx| {
+                        let typed = view.workspace_input().trim().to_owned();
+                        if view.select_onboarding_workspace(typed) {
+                            view.set_workspace_input("");
+                            cx.notify();
+                        }
+                    });
                 }),
-            ),
         );
 
     div()
         .flex()
         .flex_col()
-        .gap(px(10.0))
+        .gap(px(12.0))
         .child(
             div()
-                .text_size(px(theme.tokens.typography.body))
-                .text_color(to_gpui_hsla(c.text.t2))
+                .text_size(px(13.0))
+                .text_color(to_gpui_hsla(c.text.t3))
                 .child(format!(
                     "Workspace folder: {}",
                     active_path.unwrap_or("Not chosen yet")
                 )),
         )
-        .child(cards)
+        .child(rows)
         .child(quick_actions)
         .child(custom_entry)
 }
 
-fn quick_action_btn(
-    id: &'static str,
-    label: &'static str,
-    theme: &OrbynThemeContext,
-) -> gpui::Stateful<gpui::Div> {
-    let c = theme.tokens.colors;
-    div()
-        .id(id)
-        .px(px(10.0))
-        .py(px(5.0))
-        .rounded(px(theme.tokens.radii.sm))
-        .bg(to_gpui_hsla(c.surfaces.raise))
-        .border_1()
-        .border_color(to_gpui_hsla(c.borders.line2))
-        .text_size(px(theme.tokens.typography.caption))
-        .text_color(to_gpui_hsla(c.text.t1))
-        .cursor_pointer()
-        .child(label)
-}
-
-/// Renders the calm 3-step onboarding card inside `SettingsView`.
+/// Renders the calm centered single-column 3-step onboarding flow inside `SettingsView`.
 pub(crate) fn render_onboarding_card(
     view: &SettingsView,
     focus: &FocusHandle,
@@ -334,101 +444,73 @@ pub(crate) fn render_onboarding_card(
         }
     };
 
-    let mut back_btn = footer_btn(
-        "onboarding-back-btn",
-        "Back",
-        c.surfaces.raise,
-        if can_back {
-            c.borders.line2
-        } else {
-            c.borders.line
-        },
-        if can_back { c.text.t2 } else { c.text.t4 },
-        theme,
-    );
-    back_btn = if can_back {
-        back_btn
-            .cursor_pointer()
-            .on_click(cx.listener(|view, _event, _window, cx| {
+    let entity_back = cx.entity().clone();
+    let back_btn = OrbynButton::new("onboarding-back-btn", "Back")
+        .variant(ButtonVariant::Ghost)
+        .size(ButtonSize::Md)
+        .disabled(!can_back)
+        .on_click(move |_event, _window, cx| {
+            entity_back.update(cx, |view, cx| {
                 view.onboarding_mut().back();
                 cx.notify();
-            }))
-    } else {
-        back_btn.cursor_default()
-    };
+            });
+        });
 
-    let skip_btn = footer_btn(
-        "onboarding-skip-btn",
-        "Skip setup",
-        c.surfaces.raise,
-        c.borders.line,
-        c.text.t3,
-        theme,
-    )
-    .cursor_pointer()
-    .on_click(cx.listener(|view, _event, window, cx| {
-        view.skip_onboarding();
-        view.notify_onboarding_complete(window, cx);
-        cx.notify();
-    }));
+    let entity_skip = cx.entity().clone();
+    let skip_btn = OrbynButton::new("onboarding-skip-btn", "Skip setup")
+        .variant(ButtonVariant::Ghost)
+        .size(ButtonSize::Md)
+        .on_click(move |_event, window, cx| {
+            entity_skip.update(cx, |view, cx| {
+                view.skip_onboarding();
+                view.notify_onboarding_complete(window, cx);
+                cx.notify();
+            });
+        });
 
-    let (next_bg, next_bd, next_fg) = if can_advance {
-        (c.button.btn, c.button.btn, c.button.btnt)
-    } else {
-        (c.surfaces.raise, c.borders.line, c.text.t4)
-    };
     let next_label = if step == OnboardingStep::PickProject {
-        "Start Orbyn"
+        "Launch"
     } else {
         "Continue"
     };
-    let mut next_btn = footer_btn(
-        "onboarding-next-btn",
-        next_label,
-        next_bg,
-        next_bd,
-        next_fg,
-        theme,
-    );
-    next_btn = if can_advance {
-        next_btn
-            .cursor_pointer()
-            .on_click(cx.listener(|view, _event, window, cx| {
+    let entity_next = cx.entity().clone();
+    let next_btn = OrbynButton::new("onboarding-next-btn", next_label)
+        .variant(ButtonVariant::Primary)
+        .size(ButtonSize::Md)
+        .disabled(!can_advance)
+        .on_click(move |_event, window, cx| {
+            entity_next.update(cx, |view, cx| {
                 if view.complete_onboarding() {
                     view.notify_onboarding_complete(window, cx);
                 }
                 cx.notify();
-            }))
-    } else {
-        next_btn.cursor_default()
-    };
+            });
+        });
 
     div()
-        .p(px(18.0))
-        .rounded(px(theme.tokens.radii.lg))
-        .bg(to_gpui_hsla(c.surfaces.main))
-        .border_1()
-        .border_color(to_gpui_hsla(c.borders.line2))
+        .w_full()
+        .max_w(px(560.0))
+        .mx_auto()
+        .px(px(24.0))
+        .py(px(32.0))
         .flex()
         .flex_col()
-        .gap(px(14.0))
+        .gap(px(20.0))
+        .child(render_step_indicator(step, theme))
         .child(
             div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .text_size(px(theme.tokens.typography.title))
-                        .text_color(to_gpui_hsla(c.text.t1))
-                        .child(step.title()),
-                )
-                .child(meta_badge(&format!("Step {} of 3", step.number()), theme)),
+                .pb(px(12.0))
+                .border_b_1()
+                .border_color(to_gpui_hsla(c.borders.line))
+                .text_size(px(20.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(to_gpui_hsla(c.text.t1))
+                .child(step.title()),
         )
         .child(body)
         .child(
             div()
-                .pt(px(6.0))
+                .pt(px(16.0))
                 .border_t_1()
                 .border_color(to_gpui_hsla(c.borders.line))
                 .flex()
@@ -444,25 +526,4 @@ pub(crate) fn render_onboarding_card(
                         .child(next_btn),
                 ),
         )
-}
-
-fn footer_btn(
-    id: &'static str,
-    label: &'static str,
-    bg: orbyn_native_theme::RgbaColor,
-    bd: orbyn_native_theme::RgbaColor,
-    fg: orbyn_native_theme::RgbaColor,
-    theme: &OrbynThemeContext,
-) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .px(px(12.0))
-        .py(px(6.0))
-        .rounded(px(theme.tokens.radii.md))
-        .bg(to_gpui_hsla(bg))
-        .border_1()
-        .border_color(to_gpui_hsla(bd))
-        .text_size(px(theme.tokens.typography.meta))
-        .text_color(to_gpui_hsla(fg))
-        .child(label)
 }

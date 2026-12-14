@@ -1,26 +1,36 @@
-//! Unified PRs & Issues secondary view with status/CI pills, filtering, search,
-//! detail preview, and `Open thread` callback.
+//! Unified PRs & Issues 3-column secondary view with real `TextInput` search,
+//! borderless `StatusPill`s, `SegmentedControl` tabs, and CI Checks & Labels rail.
 
 use std::sync::Arc;
 
 use gpui::{
-    Context, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    AppContext, Context, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    Render, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
-use orbyn_native_ui::{OrbynThemeContext, to_gpui_hsla};
+use orbyn_native_theme::RgbaColor;
+use orbyn_native_ui::{
+    OrbynThemeContext, SegmentOption, SegmentedControl, TextInput, TextInputEvent, TextInputState,
+    to_gpui_hsla,
+};
 
-pub use super::prs_issues_model::{CiStatus, ItemKind, ItemStatus, PrIssueItem, PrsIssuesFilter};
-use super::{meta_badge, status_pill, text_line};
+use super::prs_issues_detail::{render_checks_rail, render_detail};
+pub use super::prs_issues_model::{
+    CiStatus, ItemKind, ItemStatus, PrDetailTab, PrIssueItem, PrsIssuesFilter,
+};
+use super::{svg_icon, text_line};
 
-/// Callback invoked when the user activates `Open thread` for an item.
+/// Callback invoked when the user activates `Open thread` / `Review` for an item.
 pub type OpenThreadCallback = Arc<dyn Fn(&PrIssueItem) + Send + Sync>;
 
-/// Native GPUI PRs & Issues view with list, filters, search, and detail panel.
+/// Native GPUI 3-column PRs & Issues view.
 pub struct PrsIssuesView {
     items: Vec<PrIssueItem>,
     filter: PrsIssuesFilter,
     query: String,
+    query_dirty: bool,
+    search_input: Option<Entity<TextInputState>>,
     selected_id: Option<String>,
+    detail_tab: PrDetailTab,
     on_open_thread: Option<OpenThreadCallback>,
 }
 
@@ -32,12 +42,15 @@ impl PrsIssuesView {
             items,
             filter: PrsIssuesFilter::All,
             query: String::new(),
+            query_dirty: false,
+            search_input: None,
             selected_id,
+            detail_tab: PrDetailTab::Summary,
             on_open_thread: None,
         }
     }
 
-    /// Attaches a callback invoked when `Open thread` is activated.
+    /// Attaches a callback invoked when `Review` / `Open thread` is activated.
     pub fn with_open_thread_callback(
         mut self,
         callback: impl Fn(&PrIssueItem) + Send + Sync + 'static,
@@ -59,11 +72,22 @@ impl PrsIssuesView {
     /// Updates the live search query string.
     pub fn set_query(&mut self, query: impl Into<String>) {
         self.query = query.into();
+        self.query_dirty = true;
     }
 
     /// Returns the active search query.
     pub fn query(&self) -> &str {
         &self.query
+    }
+
+    /// Returns the active center detail tab (`Summary` or `Changes`).
+    pub const fn detail_tab(&self) -> PrDetailTab {
+        self.detail_tab
+    }
+
+    /// Switches the center detail tab (`Summary` or `Changes`).
+    pub fn set_detail_tab(&mut self, tab: PrDetailTab) {
+        self.detail_tab = tab;
     }
 
     /// Selects an item by ID. Returns `true` if the ID exists in the list.
@@ -75,6 +99,21 @@ impl PrsIssuesView {
         } else {
             false
         }
+    }
+
+    /// Marks an open PR as `Merged` (or closes an open issue).
+    pub fn approve_or_merge_item(&mut self, id: &str) -> bool {
+        let Some(item) = self.items.iter_mut().find(|item| item.id == id) else {
+            return false;
+        };
+        if !item.status.is_open() {
+            return false;
+        }
+        item.status = match item.kind {
+            ItemKind::PullRequest => ItemStatus::Merged,
+            ItemKind::Issue => ItemStatus::Closed,
+        };
+        true
     }
 
     /// Returns all items matching both the active filter and case-insensitive search query.
@@ -187,48 +226,73 @@ impl PrsIssuesView {
         ])
     }
 
+    fn ensure_search_input(&mut self, cx: &mut Context<Self>) -> Entity<TextInputState> {
+        if let Some(input) = &self.search_input {
+            if self.query_dirty {
+                let q = self.query.clone();
+                self.query_dirty = false;
+                input.update(cx, |state, cx| {
+                    if state.text() != q {
+                        state.set_text(q, cx);
+                    }
+                });
+            }
+            return input.clone();
+        }
+        let initial = self.query.clone();
+        self.query_dirty = false;
+        let input =
+            cx.new(|cx| TextInputState::single_line(cx, "Filter PRs & issues...").value(initial));
+        cx.subscribe(&input, |this, _, event: &TextInputEvent, cx| {
+            let (TextInputEvent::Change(q) | TextInputEvent::Submit(q)) = event;
+            if this.query != *q {
+                this.query = q.clone();
+                this.query_dirty = false;
+                cx.notify();
+            }
+        })
+        .detach();
+        self.search_input = Some(input.clone());
+        input
+    }
+
     fn render_list_row(
         &self,
         item: &PrIssueItem,
         is_selected: bool,
         theme: &OrbynThemeContext,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> impl IntoElement + use<> {
         let c = theme.tokens.colors;
-        let t = theme.tokens.typography;
-        let (st_fg, st_bg, st_bd) = item.status.colors(theme);
+        let (st_fg, _, _) = item.status.colors(theme);
+        let hover_bg = to_gpui_hsla(c.surfaces.hover);
         let item_id = item.id.clone();
 
-        let mut badges = div().flex().items_center().gap(px(6.0)).child(status_pill(
-            item.status.label(),
-            st_fg,
-            st_bg,
-            st_bd,
-            theme,
-        ));
-        if let Some(ci) = item.ci {
-            let (ci_fg, ci_bg, ci_bd) = ci.colors(theme);
-            badges = badges.child(status_pill(ci.label(), ci_fg, ci_bg, ci_bd, theme));
-        }
+        let diff_el = item.diff_stats().map(|(add, del)| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.0))
+                .text_size(px(11.0))
+                .child(text_line(format!("+{add}"), 11.0, c.semantic.green))
+                .child(text_line(format!("-{del}"), 11.0, c.semantic.red))
+        });
 
         div()
             .id(SharedString::from(format!("pr-issue-row-{}", item.id)))
-            .p(px(10.0))
-            .rounded(px(theme.tokens.radii.md))
+            .px(px(14.0))
+            .py(px(10.0))
+            .border_b_1()
+            .border_color(to_gpui_hsla(c.borders.line))
             .bg(to_gpui_hsla(if is_selected {
                 c.surfaces.sel
             } else {
-                c.surfaces.main
+                RgbaColor::from_hex_alpha(0x00_00_00, 0.0)
             }))
-            .border_1()
-            .border_color(to_gpui_hsla(if is_selected {
-                c.borders.line2
-            } else {
-                c.borders.line
-            }))
+            .hover(move |s| s.bg(hover_bg))
             .flex()
             .flex_col()
-            .gap(px(6.0))
+            .gap(px(4.0))
             .cursor_pointer()
             .on_click(cx.listener(move |view, _event, _window, cx| {
                 view.select_item(item_id.clone());
@@ -238,114 +302,44 @@ impl PrsIssuesView {
                 div()
                     .flex()
                     .items_center()
+                    .gap(px(7.0))
+                    .child(
+                        div()
+                            .size(px(6.5))
+                            .rounded_full()
+                            .bg(to_gpui_hsla(st_fg))
+                            .flex_shrink_0(),
+                    )
+                    .child(text_line(format!("#{}", item.number), 11.5, c.text.t3))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_size(px(13.0))
+                            .font_weight(if is_selected {
+                                FontWeight::MEDIUM
+                            } else {
+                                FontWeight::NORMAL
+                            })
+                            .text_color(to_gpui_hsla(c.text.t1))
+                            .child(item.title.clone()),
+                    ),
+            )
+            .child(
+                div()
+                    .pl(px(13.5))
+                    .flex()
+                    .items_center()
                     .justify_between()
                     .gap(px(8.0))
                     .child(text_line(
-                        format!("#{} {}", item.number, item.title),
-                        t.body,
-                        c.text.t1,
-                    ))
-                    .child(text_line(item.updated_ago.clone(), t.caption, c.text.t4)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(6.0))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .child(meta_badge(item.kind.label(), theme))
-                            .child(text_line(item.repo.clone(), t.caption, c.text.t3)),
-                    )
-                    .child(badges),
-            )
-    }
-
-    fn render_detail(&self, theme: &OrbynThemeContext, cx: &mut Context<Self>) -> impl IntoElement {
-        let c = theme.tokens.colors;
-        let t = theme.tokens.typography;
-        let Some(item) = self.selected_item() else {
-            return div()
-                .flex_1()
-                .p(px(16.0))
-                .rounded(px(theme.tokens.radii.lg))
-                .bg(to_gpui_hsla(c.surfaces.main))
-                .border_1()
-                .border_color(to_gpui_hsla(c.borders.line))
-                .child(text_line(
-                    "No pull requests or issues match the current filter.",
-                    t.body,
-                    c.text.t3,
-                ));
-        };
-
-        let (st_fg, st_bg, st_bd) = item.status.colors(theme);
-        let open_id = item.id.clone();
-
-        let mut meta_row = div()
-            .flex()
-            .items_center()
-            .gap(px(6.0))
-            .child(status_pill(item.status.label(), st_fg, st_bg, st_bd, theme))
-            .child(meta_badge(item.kind.label(), theme))
-            .child(meta_badge(&item.repo, theme));
-        if let Some(branch) = &item.branch {
-            meta_row = meta_row.child(meta_badge(branch, theme));
-        }
-        if let Some(ci) = item.ci {
-            let (ci_fg, ci_bg, ci_bd) = ci.colors(theme);
-            meta_row = meta_row.child(status_pill(ci.label(), ci_fg, ci_bg, ci_bd, theme));
-        }
-
-        div()
-            .flex_1()
-            .p(px(16.0))
-            .rounded(px(theme.tokens.radii.lg))
-            .bg(to_gpui_hsla(c.surfaces.main))
-            .border_1()
-            .border_color(to_gpui_hsla(c.borders.line))
-            .flex()
-            .flex_col()
-            .gap(px(12.0))
-            .child(text_line(
-                format!("#{} {}", item.number, item.title),
-                t.title,
-                c.text.t1,
-            ))
-            .child(meta_row)
-            .child(text_line(item.summary.clone(), t.body, c.text.t2))
-            .child(
-                div()
-                    .pt(px(8.0))
-                    .border_t_1()
-                    .border_color(to_gpui_hsla(c.borders.line))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(text_line(
-                        format!("Author: {} · Updated {}", item.author, item.updated_ago),
-                        t.caption,
+                        format!("{} · {}", item.author, item.updated_ago),
+                        11.5,
                         c.text.t3,
                     ))
-                    .child(
-                        div()
-                            .id("prs-issues-open-thread-btn")
-                            .px(px(12.0))
-                            .py(px(6.0))
-                            .rounded(px(theme.tokens.radii.md))
-                            .bg(to_gpui_hsla(c.button.btn))
-                            .text_color(to_gpui_hsla(c.button.btnt))
-                            .text_size(px(t.meta))
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |view, _event, _window, _cx| {
-                                view.trigger_open_thread(&open_id);
-                            }))
-                            .child("Open thread"),
-                    ),
+                    .children(diff_el),
             )
     }
 }
@@ -354,29 +348,59 @@ impl Render for PrsIssuesView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = OrbynThemeContext::read(cx).clone();
         let c = theme.tokens.colors;
-        let (open_prs, open_issues) = self.open_counts();
+        let search_state = self.ensure_search_input(cx);
 
-        let mut filter_bar = div().flex().items_center().gap(px(6.0));
-        for preset in PrsIssuesFilter::ALL {
+        let kind_selected = match self.filter {
+            PrsIssuesFilter::Prs => "prs",
+            PrsIssuesFilter::Issues => "issues",
+            _ => "",
+        };
+        let entity_kind = cx.entity().clone();
+        let kind_seg = SegmentedControl::new(
+            "prs-kind-seg",
+            vec![
+                SegmentOption::new("prs", "PRs"),
+                SegmentOption::new("issues", "Issues"),
+            ],
+            kind_selected,
+        )
+        .pill(true)
+        .on_select(move |id, _window, cx| {
+            let next = if id.as_ref() == "issues" {
+                PrsIssuesFilter::Issues
+            } else {
+                PrsIssuesFilter::Prs
+            };
+            entity_kind.update(cx, |view, cx| {
+                view.set_filter(next);
+                cx.notify();
+            });
+        });
+
+        let mut filter_pills = div().flex().items_center().gap(px(6.0));
+        for preset in [
+            PrsIssuesFilter::All,
+            PrsIssuesFilter::Open,
+            PrsIssuesFilter::ClosedOrMerged,
+        ] {
             let active = self.filter == preset;
-            filter_bar = filter_bar.child(
+            filter_pills = filter_pills.child(
                 div()
                     .id(SharedString::from(format!("pr-filter-{}", preset.id())))
-                    .px(px(10.0))
-                    .py(px(4.0))
-                    .rounded(px(theme.tokens.radii.sm))
+                    .px(px(9.0))
+                    .py(px(3.0))
+                    .rounded_full()
                     .bg(to_gpui_hsla(if active {
                         c.surfaces.sel
                     } else {
                         c.surfaces.raise
                     }))
-                    .border_1()
-                    .border_color(to_gpui_hsla(if active {
-                        c.borders.line2
+                    .text_size(px(11.5))
+                    .font_weight(if active {
+                        FontWeight::MEDIUM
                     } else {
-                        c.borders.line
-                    }))
-                    .text_size(px(theme.tokens.typography.meta))
+                        FontWeight::NORMAL
+                    })
                     .text_color(to_gpui_hsla(if active { c.text.t1 } else { c.text.t3 }))
                     .cursor_pointer()
                     .on_click(cx.listener(move |view, _event, _window, cx| {
@@ -387,45 +411,62 @@ impl Render for PrsIssuesView {
             );
         }
 
-        let selected_id = self.selected_item().map(|item| item.id.clone());
-        let rows: Vec<PrIssueItem> = self.filtered_items().into_iter().cloned().collect();
-        let mut list = div().w(px(360.0)).flex().flex_col().gap(px(8.0));
-        for item in &rows {
-            let is_selected = selected_id.as_deref() == Some(item.id.as_str());
-            list = list.child(self.render_list_row(item, is_selected, &theme, cx));
-        }
-
-        div()
-            .size_full()
-            .p(px(16.0))
-            .bg(to_gpui_hsla(c.surfaces.bg))
+        let search_bar = div()
             .flex()
-            .flex_col()
-            .gap(px(12.0))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_size(px(theme.tokens.typography.heading))
-                            .text_color(to_gpui_hsla(c.text.t1))
-                            .child("PRs & Issues"),
-                    )
-                    .child(meta_badge(
-                        &format!("{open_prs} open PRs · {open_issues} open issues"),
-                        &theme,
-                    )),
-            )
-            .child(filter_bar)
+            .items_center()
+            .gap(px(8.0))
+            .child(svg_icon("search", 14.0, c.text.t3))
             .child(
                 div()
                     .flex_1()
+                    .child(TextInput::new("prs-search-input", &search_state).min_height(30.0)),
+            );
+
+        let selected = self.selected_item().cloned();
+        let selected_id = selected.as_ref().map(|item| item.id.clone());
+        let rows: Vec<PrIssueItem> = self.filtered_items().into_iter().cloned().collect();
+
+        let mut list = div()
+            .id("prs-list-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col();
+        for item in &rows {
+            let is_sel = selected_id.as_deref() == Some(item.id.as_str());
+            list = list.child(self.render_list_row(item, is_sel, &theme, cx));
+        }
+
+        let left_col = div()
+            .w(px(300.0))
+            .h_full()
+            .flex_shrink_0()
+            .bg(to_gpui_hsla(c.surfaces.bg))
+            .border_r_1()
+            .border_color(to_gpui_hsla(c.borders.line))
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .p(px(14.0))
+                    .border_b_1()
+                    .border_color(to_gpui_hsla(c.borders.line))
                     .flex()
-                    .gap(px(12.0))
-                    .child(list)
-                    .child(self.render_detail(&theme, cx)),
+                    .flex_col()
+                    .gap(px(10.0))
+                    .child(kind_seg)
+                    .child(search_bar)
+                    .child(filter_pills),
             )
+            .child(list);
+
+        div()
+            .size_full()
+            .bg(to_gpui_hsla(c.surfaces.main))
+            .flex()
+            .child(left_col)
+            .child(render_detail(self, selected.as_ref(), &theme, cx))
+            .child(render_checks_rail(selected.as_ref(), &theme))
     }
 }
