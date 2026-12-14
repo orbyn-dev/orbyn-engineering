@@ -4,6 +4,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -24,6 +25,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
@@ -31,7 +33,9 @@ import androidx.compose.ui.unit.dp
 import dev.orbyn.mobile.model.OrbynBotRole
 import dev.orbyn.mobile.model.OrbynBotShape
 import dev.orbyn.mobile.model.OrbynBotState
+import dev.orbyn.mobile.theme.OrbynMotion
 import dev.orbyn.mobile.theme.OrbynTheme
+import dev.orbyn.mobile.theme.botFaceSpec
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -48,7 +52,9 @@ fun BotFace(
     contentDescriptionText: String? = null
 ) {
     val palette = OrbynTheme.palette
-    val motionEnabled = animated && !OrbynTheme.reducedMotion
+    val reducedMotion = OrbynTheme.reducedMotion
+    val motionEnabled = animated && !reducedMotion
+    val stateSpec = palette.botFaceSpec(state)
     val headColor = colorOverride ?: palette.botRoleColor(role)
     val eyeColor = if (colorOverride != null) palette.botEyeLight else palette.botRoleEye(role)
     val haloColor = when (state) {
@@ -58,15 +64,25 @@ fun BotFace(
         else -> if (colorOverride != null) colorOverride.copy(alpha = 0.15f) else palette.botRoleHalo(role)
     }
 
+    val reducedFadeAlpha by animateFloatAsState(
+        targetValue = if (state == OrbynBotState.Idle) 0.94f else 1f,
+        animationSpec = tween(
+            durationMillis = OrbynMotion.REDUCE_MOTION_DURATION_MS,
+            easing = LinearEasing
+        ),
+        label = "reducedMotionFade"
+    )
+
     val pulse: Float
     val sweepAngle: Float
     if (motionEnabled && state != OrbynBotState.Idle && state != OrbynBotState.Done) {
         val transition = rememberInfiniteTransition(label = "botFaceMotion")
+        val cycleMs = stateSpec.durationMs
         val animatedPulse by transition.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
+                animation = tween(durationMillis = cycleMs / 2, easing = FastOutSlowInEasing),
                 repeatMode = RepeatMode.Reverse
             ),
             label = "pulse"
@@ -75,7 +91,7 @@ fun BotFace(
             initialValue = 0f,
             targetValue = 360f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 2000, easing = LinearEasing),
+                animation = tween(durationMillis = cycleMs, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart
             ),
             label = "sweep"
@@ -89,10 +105,13 @@ fun BotFace(
 
     val paths = remember(shape) { buildShapePaths(shape) }
     val eyeSpec = remember(shape) { eyeSpecFor(shape) }
+    val baseModifier = modifier
+        .size(size)
+        .graphicsLayer { alpha = if (motionEnabled) 1f else reducedFadeAlpha }
     val canvasModifier = if (contentDescriptionText != null) {
-        modifier.size(size).semantics { contentDescription = contentDescriptionText }
+        baseModifier.semantics { contentDescription = contentDescriptionText }
     } else {
-        modifier.size(size)
+        baseModifier
     }
 
     Canvas(modifier = canvasModifier) {
@@ -108,31 +127,19 @@ fun BotFace(
                     radius = 30.5f,
                     center = Offset(32f, 32f)
                 )
-                if (state == OrbynBotState.Waiting) {
+                if (state == OrbynBotState.Waiting || state == OrbynBotState.Done || state == OrbynBotState.Failed) {
                     drawCircle(
-                        color = palette.warnBorder,
+                        color = stateSpec.ringColor,
                         radius = 30f,
                         center = Offset(32f, 32f),
-                        style = Stroke(width = 1.4f + 0.6f * pulse)
-                    )
-                } else if (state == OrbynBotState.Failed) {
-                    drawCircle(
-                        color = palette.dangerBorder,
-                        radius = 30f,
-                        center = Offset(32f, 32f),
-                        style = Stroke(width = 1.5f)
+                        style = Stroke(width = if (state == OrbynBotState.Waiting) 1.4f + 0.6f * pulse else 1.5f)
                     )
                 }
             }
 
             if (state == OrbynBotState.Coding || state == OrbynBotState.Thinking || state == OrbynBotState.Reviewing) {
-                val ringColor = when (state) {
-                    OrbynBotState.Reviewing -> palette.green
-                    OrbynBotState.Thinking -> headColor.copy(alpha = 0.72f)
-                    else -> headColor
-                }
                 drawArc(
-                    color = ringColor,
+                    color = stateSpec.accentColor,
                     startAngle = sweepAngle - 90f,
                     sweepAngle = if (state == OrbynBotState.Thinking) 90f else 135f,
                     useCenter = false,
@@ -142,17 +149,21 @@ fun BotFace(
                 )
             }
 
-            val bobY = when (state) {
-                OrbynBotState.Coding -> -1.4f * sin(pulse * PI).toFloat()
-                OrbynBotState.Thinking -> -0.9f * pulse
-                else -> 0f
+            val bobY = if (!motionEnabled && OrbynMotion.REDUCE_MOTION_DISABLE_TRANSLATION) {
+                0f
+            } else {
+                when (state) {
+                    OrbynBotState.Coding -> -1.4f * sin(pulse * PI).toFloat()
+                    OrbynBotState.Thinking -> -0.9f * pulse
+                    else -> 0f
+                }
             }
 
             translate(left = 0f, top = bobY) {
                 drawHead(shape, paths, headColor, eyeColor)
                 drawEyes(state, eyeSpec, eyeColor, pulse)
                 if (state == OrbynBotState.Done) {
-                    drawDoneOverlay(shape, eyeColor, palette.green)
+                    drawDoneOverlay(shape, eyeColor, stateSpec.accentColor)
                 }
             }
         }

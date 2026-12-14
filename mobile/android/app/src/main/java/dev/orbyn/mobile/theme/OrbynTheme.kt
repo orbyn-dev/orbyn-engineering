@@ -3,8 +3,6 @@ package dev.orbyn.mobile.theme
 import android.content.Context
 import android.provider.Settings
 import androidx.compose.animation.core.AnimationSpec
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -36,6 +34,9 @@ data class OrbynPalette(
     val surface: Color,
     val sidebar: Color,
     val sunken: Color,
+    val popover: Color,
+    val sel: Color,
+    val hover: Color,
     val border: Color,
     val borderStrong: Color,
     val text: Color,
@@ -53,8 +54,12 @@ data class OrbynPalette(
     val dangerBorder: Color,
     val green: Color,
     val greenSoft: Color,
+    val greenBorder: Color,
     val blue: Color,
     val blueSoft: Color,
+    val accentBorder: Color,
+    val purple: Color,
+    val purpleBg: Color,
     val diffAdd: Color,
     val diffAddText: Color,
     val diffDel: Color,
@@ -77,6 +82,27 @@ data class OrbynPalette(
     val botPillBg: Color,
     val botPillBorder: Color
 ) {
+    val bg: Color get() = sidebar
+    val main: Color get() = background
+    val raise: Color get() = sunken
+    val line: Color get() = border
+    val line2: Color get() = borderStrong
+    val t1: Color get() = text
+    val t2: Color get() = textSoft
+    val t3: Color get() = muted
+    val t4: Color get() = faint
+    val btn: Color get() = primary
+    val btnt: Color get() = onAccent
+    val accent: Color get() = blue
+    val accentBg: Color get() = blueSoft
+    val greenBg: Color get() = greenSoft
+    val amber: Color get() = warn
+    val amberBg: Color get() = warnSoft
+    val amberBorder: Color get() = warnBorder
+    val red: Color get() = danger
+    val redBg: Color get() = dangerSoft
+    val redBorder: Color get() = dangerBorder
+
     fun botRoleColor(role: OrbynBotRole): Color = when (role) {
         OrbynBotRole.ChiefOfStaff -> botChief
         OrbynBotRole.Builder -> botBuilder
@@ -112,6 +138,9 @@ private val LightPalette = OrbynPalette(
     surface = Color(0xFFFFFFFF),
     sidebar = Color(0xFFF6F6F6),
     sunken = Color(0x09000000),
+    popover = Color(0xF0FFFFFF),
+    sel = Color(0x11000000),
+    hover = Color(0x0B000000),
     border = Color(0x12000000),
     borderStrong = Color(0x1F000000),
     text = Color(0xEB000000),
@@ -120,17 +149,21 @@ private val LightPalette = OrbynPalette(
     faint = Color(0x70000000),
     primary = Color(0xFF111111),
     onAccent = Color(0xFFFFFFFF),
-    warn = Color(0xFFC2710A),
+    warn = Color(0xFF8F5004),
     warnSoft = Color(0x12F59E0B),
     warnBorder = Color(0x52D97706),
     danger = Color(0xFFC22020),
     onDanger = Color(0xFFFFFFFF),
     dangerSoft = Color(0x12EF4444),
-    dangerBorder = Color(0x40DC2626),
+    dangerBorder = Color(0x47C22020),
     green = Color(0xFF046C4E),
     greenSoft = Color(0x1710B981),
+    greenBorder = Color(0x3D046C4E),
     blue = Color(0xFF1D4ED8),
     blueSoft = Color(0x173B82F6),
+    accentBorder = Color(0x3D1D4ED8),
+    purple = Color(0xFF7C3AED),
+    purpleBg = Color(0x1A7C3AED),
     diffAdd = Color(0x12000000),
     diffAddText = Color(0xFF171717),
     diffDel = Color(0x14DC2626),
@@ -161,6 +194,9 @@ private val DarkPalette = OrbynPalette(
     surface = Color(0xFF0A0A0A),
     sidebar = Color(0xFF000000),
     sunken = Color(0x0DFFFFFF),
+    popover = Color(0xF0141416),
+    sel = Color(0x16FFFFFF),
+    hover = Color(0x0FFFFFFF),
     border = Color(0x13FFFFFF),
     borderStrong = Color(0x24FFFFFF),
     text = Color(0xF0FFFFFF),
@@ -175,11 +211,15 @@ private val DarkPalette = OrbynPalette(
     danger = Color(0xFFF05252),
     onDanger = Color(0xFFFFFFFF),
     dangerSoft = Color(0x1AEF4444),
-    dangerBorder = Color(0x52EF4444),
+    dangerBorder = Color(0x57F05252),
     green = Color(0xFF34D399),
     greenSoft = Color(0x1F10B981),
+    greenBorder = Color(0x4734D399),
     blue = Color(0xFF60A5FA),
     blueSoft = Color(0x213B82F6),
+    accentBorder = Color(0x5260A5FA),
+    purple = Color(0xFFA78BFA),
+    purpleBg = Color(0x248B5CF6),
     diffAdd = Color(0x17FFFFFF),
     diffAddText = Color(0xFFF2F2F2),
     diffDel = Color(0x24EF4444),
@@ -209,24 +249,34 @@ private val DimPalette = DarkPalette.copy(
     surface = Color(0xFF161616),
     sidebar = Color(0xFF101010),
     sunken = Color(0x0AFFFFFF),
+    popover = Color(0xF21C1C20),
+    sel = Color(0x14FFFFFF),
+    hover = Color(0x0EFFFFFF),
     border = Color(0x14FFFFFF),
+    borderStrong = Color(0x24FFFFFF),
     text = Color(0xEBFFFFFF),
     textSoft = Color(0xC7FFFFFF),
     muted = Color(0xA3FFFFFF),
     faint = Color(0x7AFFFFFF),
     primary = Color(0xFFF2F2F2),
     onAccent = Color(0xFF101010),
-    warn = Color(0xFFE8B44B),
-    warnSoft = Color(0x1ADBA124),
-    warnBorder = Color(0x52D9A23B),
-    danger = Color(0xFFEB6B63),
-    dangerSoft = Color(0x24DF4337),
-    dangerBorder = Color(0x57DF5950),
+    warn = Color(0xFFEAB34B),
+    warnSoft = Color(0x1ADBA224),
+    warnBorder = Color(0x52D9A53B),
+    danger = Color(0xFFF16860),
+    dangerSoft = Color(0x24DE443B),
+    dangerBorder = Color(0x52F87171),
     green = Color(0xFF6EE7B7),
+    greenSoft = Color(0x1F10B981),
+    greenBorder = Color(0x476EE7B7),
     blue = Color(0xFF93C5FD),
+    blueSoft = Color(0x213B82F6),
+    accentBorder = Color(0x5293C5FD),
+    purple = Color(0xFFC4B5FD),
+    purpleBg = Color(0x248B5CF6),
     diffAdd = Color(0x14FFFFFF),
     diffAddText = Color(0xEBFFFFFF),
-    diffDel = Color(0x24DF4337),
+    diffDel = Color(0x24DE443B),
     diffDelText = Color(0xFFF07B75),
     botChiefHalo = Color(0x26FBBF24),
     botBuilderHalo = Color(0x263B82F6),
@@ -243,10 +293,7 @@ fun orbynPalette(appearance: OrbynAppearance): OrbynPalette = when (appearance) 
     OrbynAppearance.Dim -> DimPalette
 }
 
-/** Geist-aligned sans stack; replace with bundled Geist FontFamily when font TTFs are added. */
 val GeistFontFamily: FontFamily = FontFamily.SansSerif
-
-/** JetBrains Mono-aligned monospace stack; replace with bundled JetBrains Mono TTFs when added. */
 val JetBrainsMonoFontFamily: FontFamily = FontFamily.Monospace
 
 val TextStyle.tabularNums: TextStyle
@@ -302,7 +349,7 @@ fun isSystemReduceMotionEnabled(context: Context): Boolean = try {
 }
 
 fun <T> orbynSpringSpec(reducedMotion: Boolean): AnimationSpec<T> =
-    if (reducedMotion) snap() else spring(dampingRatio = 0.82f, stiffness = 420f)
+    OrbynMotion.springSpec(OrbynSpringPreset.Snappy, reducedMotion)
 
 val LocalOrbynPalette = staticCompositionLocalOf { DarkPalette }
 val LocalOrbynReducedMotion = staticCompositionLocalOf { false }

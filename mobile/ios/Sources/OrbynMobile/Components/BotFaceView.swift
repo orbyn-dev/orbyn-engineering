@@ -133,6 +133,14 @@ public struct BotFaceView: View {
         theme.botPalette(for: role)
     }
 
+    private var statePalette: OrbynBotStatePalette {
+        theme.botStatePalette(for: state)
+    }
+
+    private var stateSpec: OrbynBotStateSpec {
+        OrbynBotStateSpec.forState(state)
+    }
+
     private var outerSize: CGFloat {
         showHalo ? size * 1.32 : size
     }
@@ -148,7 +156,7 @@ public struct BotFaceView: View {
                     .fill(palette.fill.color)
                     .frame(width: size, height: size)
 
-                if state == .reviewing {
+                if state == .reviewing && !reduceMotion {
                     scanOverlay
                 }
 
@@ -160,8 +168,9 @@ public struct BotFaceView: View {
             stateBadge
         }
         .frame(width: outerSize, height: outerSize)
+        .opacity(reduceMotion && pulse ? 0.88 : 1.0)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(role.roleLabel), \(state.displayLabel)")
+        .accessibilityLabel("\(role.roleLabel), \(stateSpec.label)")
         .task(id: "\(state.rawValue)-\(reduceMotion)") {
             await runStateAnimation()
         }
@@ -172,20 +181,28 @@ public struct BotFaceView: View {
         let haloFill: Color = switch state {
         case .waiting: theme.warnSoft
         case .failed: theme.dangerSoft
+        case .done: theme.greenSoft
         default: palette.halo.color
         }
+        let strokeWidth = max(1.2, size * 0.04)
         Circle()
             .fill(haloFill)
             .overlay {
-                if state == .waiting {
-                    Circle().strokeBorder(theme.warn.color, lineWidth: max(1.2, size * 0.04))
-                } else if state == .failed {
-                    Circle().strokeBorder(theme.danger.color.opacity(0.6), lineWidth: max(1, size * 0.03))
-                } else if state == .thinking {
+                switch state {
+                case .waiting, .done, .failed:
+                    Circle().strokeBorder(statePalette.ring.color, lineWidth: strokeWidth)
+                case .thinking:
                     Circle()
                         .trim(from: 0.08, to: 0.36)
-                        .stroke(palette.fill.opacity(0.75), style: StrokeStyle(lineWidth: max(1.5, size * 0.045), lineCap: .round))
-                        .rotationEffect(.degrees(orbitRotation))
+                        .stroke(
+                            statePalette.accent.opacity(0.85),
+                            style: StrokeStyle(lineWidth: max(1.5, size * 0.045), lineCap: .round)
+                        )
+                        .rotationEffect(.degrees(reduceMotion ? 0 : orbitRotation))
+                case .coding, .reviewing:
+                    Circle().strokeBorder(statePalette.ring.opacity(0.45), lineWidth: max(1.0, size * 0.03))
+                case .idle:
+                    EmptyView()
                 }
             }
             .scaleEffect(state == .coding && pulse && !reduceMotion ? 1.07 : 1.0)
@@ -255,7 +272,7 @@ public struct BotFaceView: View {
     private var stateBadge: some View {
         if state == .done || state == .failed {
             let badgeSize = max(12, size * 0.34)
-            let bg = state == .done ? theme.green.color : theme.danger.color
+            let bg = statePalette.accent.color
             let symbol = state == .done ? "checkmark" : "exclamationmark"
             Image(systemName: symbol)
                 .font(.system(size: badgeSize * 0.56, weight: .bold))
@@ -282,34 +299,51 @@ public struct BotFaceView: View {
         blink = false
         orbitRotation = 0
         scanOffset = -0.35
-        guard !reduceMotion else { return }
 
+        if reduceMotion {
+            withAnimation(OrbynMotion.reduceMotionFade) {
+                pulse = state != .idle
+            }
+            return
+        }
+
+        let duration = stateSpec.durationSeconds
         switch state {
         case .idle:
-            withAnimation(OrbynMotion.botPulse.repeatForever(autoreverses: true)) {
+            withAnimation(.easeInOut(duration: duration / 2.0).repeatForever(autoreverses: true)) {
                 pulse = true
             }
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(3.2))
+                try? await Task.sleep(for: .seconds(duration))
                 guard !Task.isCancelled else { break }
                 withAnimation(.easeInOut(duration: 0.1)) { blink = true }
                 try? await Task.sleep(for: .milliseconds(130))
                 withAnimation(.easeInOut(duration: 0.12)) { blink = false }
             }
         case .thinking:
-            withAnimation(.linear(duration: 1.4).repeatForever(autoreverses: false)) {
+            withAnimation(.linear(duration: duration).repeatForever(autoreverses: false)) {
                 orbitRotation = 360
             }
         case .coding:
-            withAnimation(OrbynMotion.fast.repeatForever(autoreverses: true)) {
+            withAnimation(.easeInOut(duration: duration / 2.0).repeatForever(autoreverses: true)) {
                 pulse = true
             }
         case .reviewing:
-            withAnimation(.easeInOut(duration: 1.35).repeatForever(autoreverses: true)) {
+            withAnimation(.easeInOut(duration: duration / 2.0).repeatForever(autoreverses: true)) {
                 scanOffset = 0.35
             }
-        case .waiting, .done, .failed:
-            break
+        case .waiting:
+            withAnimation(.easeInOut(duration: duration / 2.0).repeatForever(autoreverses: true)) {
+                pulse = true
+            }
+        case .done:
+            withAnimation(OrbynMotion.snappy) {
+                pulse = true
+            }
+        case .failed:
+            withAnimation(.easeInOut(duration: duration / 2.0).repeatForever(autoreverses: true)) {
+                pulse = true
+            }
         }
     }
 }
