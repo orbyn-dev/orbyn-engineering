@@ -5,11 +5,19 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+visual-capture = ["gpui/test-support", "gpui_platform/test-support", "dep:image"]
+
+[[test]]
+name = "visual_snapshots"
+harness = false
+
 [dependencies]
 alacritty_terminal.workspace = true
 futures-util.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
+image = { version = "0.25.10", default-features = false, features = ["png"], optional = true }
 orbyn-contracts.workspace = true
 orbyn-native-client.workspace = true
 orbyn-native-platform.workspace = true
