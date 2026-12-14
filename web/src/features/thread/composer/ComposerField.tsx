@@ -1,6 +1,6 @@
 import type { ClipboardEvent, KeyboardEvent, RefObject } from "react";
 import type { EngineStatus, Thread } from "../../../api/types";
-import type { composerMarkup } from "./composerMarkup";
+import type { composerMarkup } from "./input/composerMarkup";
 
 /** The text area over its styled mirror. */
 export function ComposerField({

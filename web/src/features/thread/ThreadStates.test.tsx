@@ -1,8 +1,8 @@
 import { act, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Thread } from "../../api/types";
-import { LimitBanner } from "./ThreadBanners";
-import { TimelineRow } from "./items";
+import { LimitBanner } from "./banners/ThreadBanners";
+import { TimelineRow } from "./timeline/items";
 import type { StoppedItem, ThreadItem } from "../../product/timeline/types";
 import { emptyLog } from "../../product/timeline/projection";
 import { ArchivedBanner, CompactingStep, useCompacting, useThreadChip } from "./ThreadStates";

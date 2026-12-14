@@ -1,6 +1,7 @@
 import type { EscapeReport } from "../../../../generated/EscapeReport";
 import type { EscapeReportList } from "../../../../generated/EscapeReportList";
 import type { EscapeReportRow } from "../../../../generated/EscapeReportRow";
+import { pluralWord } from "../../../../lib/format";
 import { count } from "./model";
 
 /** The only windows the report answers. A person picks one of these; 60 is the service's own default. */
@@ -18,8 +19,7 @@ export const weekLabel = (unix: number): string => {
 /** A rate is confirmed escapes over merges, as a fraction. Shown to one decimal, so 0 reads 0.0%, which is not a missing rate. */
 export const percent = (rate: number): string => `${(rate * 100).toFixed(1)}%`;
 
-const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
-export const mergesOf = (n: number): string => `${count(n)} ${plural(n, "merge", "merges")}`;
+export const mergesOf = (n: number): string => `${count(n)} ${pluralWord(n, "merge", "merges")}`;
 
 /** What a row reads in its Rate cell: a figure, Not enough merges yet with how many it has, or Not measured where merges are not recorded. */
 export type RateCell = { kind: "rate"; text: string } | { kind: "low"; have: string; need: number } | { kind: "none" };

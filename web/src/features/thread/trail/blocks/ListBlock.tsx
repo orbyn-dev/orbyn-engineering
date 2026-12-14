@@ -1,7 +1,7 @@
 import { FileText, Folder, FolderOpen, ChevronDown } from "lucide-react";
 import type { ToolItem } from "../../../../product/timeline/types";
 import { useOpenState } from "../../../../ui/openState";
-import { DROPPED_OUTPUT_LABEL, ENTRIES_SHOWN, isDroppedOutputNotice, pluralize } from "../../toolCalls";
+import { DROPPED_OUTPUT_LABEL, ENTRIES_SHOWN, isDroppedOutputNotice, pluralize } from "../../tools/toolCalls";
 import { BlockHead, Dot, FooterText, MoreBar } from "./BlockParts";
 import { InspectItem } from "./InspectItem";
 

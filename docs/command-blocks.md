@@ -166,7 +166,7 @@ case-insensitive plain-text line filter and match finder), `CommandBlocks.tsx` a
 find bars of `block-filter` and `block-find`, and their header controls), `HiddenMark.tsx` (the hidden-values line under a finished
 block's output and the compact piece in a collapsed or running header), `CommandBlocksPreview.tsx` (the dev-only screen). The hidden
 count's words are `web/src/product/composer/hiddenValues.ts`; the terminal chip's mark is
-`web/src/features/thread/composer/ChipHidden.tsx` (display only: `chipLabel` and the prompt are unchanged). The crew brief action is
+`web/src/features/thread/composer/chips/ChipHidden.tsx` (display only: `chipLabel` and the prompt are unchanged). The crew brief action is
 `web/src/features/crew/brief/` (`StartCrewDialog.tsx`, its words and failure mapping in `model.ts`, and `useCrewBrief.ts`, the
 one crews read the drawer makes), wired through `CommandBlocks.tsx` and `BlockCard.tsx`. Filter and
 Find run in the web over the text `readBlockOutput` already returned: they call no route, draw matches as text nodes and `<mark>`
