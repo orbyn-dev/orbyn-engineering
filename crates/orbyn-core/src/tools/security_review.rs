@@ -417,7 +417,9 @@ fn canonical_project_root(project: &Project) -> Result<PathBuf> {
 }
 
 fn run_git(cwd: &Path, args: &[&str]) -> Result<std::process::Output> {
-    Command::new("git")
+    let mut command = Command::new("git");
+    crate::host::child_env::for_tool(&mut command);
+    command
         .args(SAFE_GIT_CONFIG)
         .args(args)
         .current_dir(cwd)

@@ -11,6 +11,7 @@ mod automations;
 mod blocks;
 mod checkpoints;
 mod classes;
+mod classes_enforced;
 mod code_mode;
 mod composer;
 mod crew;
