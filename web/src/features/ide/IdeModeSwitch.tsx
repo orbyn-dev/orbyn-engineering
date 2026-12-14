@@ -1,4 +1,5 @@
 import { Maximize2 } from "lucide-react";
+import { NativeButton } from "../../ui/native";
 import { effectiveMode, useIdeMode } from "./ideModeStore";
 import "./ideMode.css";
 
@@ -15,20 +16,22 @@ export function IdeModeSwitch() {
   return (
     <>
       {nativeDocked ? (
-        <button
-          type="button"
+        <NativeButton
+          variant="secondary"
+          size="sm"
           className="ide-expand-btn"
+          icon={<Maximize2 size={12} aria-hidden />}
           title="Expand to ADE"
           disabled={busy}
           onClick={() => void setMode("ade")}
         >
-          <Maximize2 size={12} aria-hidden />
-          <span>Expand to ADE</span>
-        </button>
+          Expand to ADE
+        </NativeButton>
       ) : null}
       <div className="ide-mode-switch" role="group" aria-label="Workspace mode">
-        <button
-          type="button"
+        <NativeButton
+          variant="ghost"
+          size="sm"
           className="ide-mode-btn"
           aria-pressed={!inIde}
           data-active={!inIde || undefined}
@@ -37,9 +40,10 @@ export function IdeModeSwitch() {
           onClick={() => void setMode("ade")}
         >
           ADE
-        </button>
-        <button
-          type="button"
+        </NativeButton>
+        <NativeButton
+          variant="ghost"
+          size="sm"
           className="ide-mode-btn"
           aria-pressed={inIde}
           data-active={inIde || undefined}
@@ -48,7 +52,7 @@ export function IdeModeSwitch() {
           onClick={() => void setMode("ide")}
         >
           IDE
-        </button>
+        </NativeButton>
       </div>
     </>
   );

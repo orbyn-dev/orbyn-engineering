@@ -325,7 +325,7 @@ it("shows server 400 branch-already-used error inline in the Branch name field, 
   expect(alert).toHaveTextContent("orbyn-planner already has a branch named feat/login-fix.");
   expect(within(dialog).getAllByRole("alert")).toHaveLength(1);
   expect(branchInput).toHaveAttribute("aria-invalid", "true");
-  expect(baseSelect).toHaveValue("develop");
+  expect(baseSelect).toHaveTextContent("develop");
   expect(branchInput).toHaveValue("feat/login-fix");
   expect(messageInput).toHaveValue("Fix redirect");
   expect(window.location.hash).not.toMatch(/^#\/threads\//);

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useWorkspace } from "../../product/state/workspace";
-import { Button } from "../../ui/controls";
+import { NativeButton } from "../../ui/native";
 import { useThreadRepos } from "./api";
 import { plain } from "./model";
 import { TrustRepo } from "./TrustRepo";
@@ -22,7 +22,7 @@ export function TrustOffer({ threadId, repoId, message, onDone }: { threadId: st
   return (
     <>
       <span>{capped(message)}</span>
-      {projectId ? <Button small onClick={() => setTrusting(true)}>Trust repository…</Button> : null}
+      {projectId ? <NativeButton size="sm" onClick={() => setTrusting(true)}>Trust repository…</NativeButton> : null}
       {trusting && projectId ? <TrustRepo projectId={projectId} repoId={repoId} name={name} onClose={() => setTrusting(false)} onDone={() => { setTrusting(false); onDone?.(); }} /> : null}
     </>
   );

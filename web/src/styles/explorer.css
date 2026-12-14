@@ -38,22 +38,42 @@
   white-space: nowrap;
   cursor: pointer;
 }
-.lbsw .lbt[aria-selected="true"] {
+.lbsw .lbt[aria-selected="true"],
+.lbsw .lbt[aria-selected="true"]:hover:not(:disabled) {
   background: var(--color-raised);
   color: var(--color-text);
   box-shadow: 0 0 0 1px var(--color-border);
 }
-.lbsw .lbt:hover:not([aria-selected="true"]) {
+.lbsw .lbt:hover:not([aria-selected="true"]):not(:disabled) {
   background: var(--color-rowHover);
   color: var(--color-text);
 }
 .lbsw .lbt:focus-visible {
-  outline: 2px solid var(--color-text);
+  outline: 1px solid var(--color-focus);
   outline-offset: 1px;
 }
 .lbsw[data-narrow] .lbt {
   width: auto;
   padding: 0;
+}
+.side-label .x2-tool-btn,
+.explorer-embedded-tools .x2-tool-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--color-muted);
+}
+.side-label .x2-tool-btn:hover:not(:disabled),
+.explorer-embedded-tools .x2-tool-btn:hover:not(:disabled) {
+  background: var(--color-rowHover);
+  color: var(--color-text);
+}
+.side-label .x2-tool-btn:focus-visible,
+.explorer-embedded-tools .x2-tool-btn:focus-visible {
+  outline: 1px solid var(--color-focus);
+  outline-offset: 1px;
 }
 .x2scroll {
   padding: 0 4px 4px;
@@ -78,8 +98,16 @@
   min-width: 0;
   padding: 0 8px 4px;
 }
-.x2filter .flf {
-  margin-bottom: 0;
+.x2filter .x2filter-pill {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--color-border);
+  background: var(--color-sunken);
+}
+.x2filter .x2filter-pill:focus-within {
+  border-color: var(--color-focus);
+  background: var(--color-surface);
 }
 .x2nomatch {
   display: flex;
@@ -110,6 +138,21 @@
   cursor: default;
   user-select: none;
 }
+.x2r::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 8px;
+  width: calc(var(--d, 0) * 13px);
+  pointer-events: none;
+  background-image: repeating-linear-gradient(
+    to right,
+    transparent 0 5px,
+    var(--color-border) 5px 6px,
+    transparent 6px 13px
+  );
+}
 .x2r:hover,
 .x2r.mopen {
   background: var(--color-rowHover);
@@ -119,11 +162,11 @@
 }
 .x2r.on {
   background: var(--color-selected);
-  color: var(--color-text);
+  color: var(--color-selectedText);
 }
 .x2r:focus-visible {
   outline: none;
-  box-shadow: inset 0 0 0 2px var(--color-text);
+  box-shadow: inset 0 0 0 1px var(--color-focus);
 }
 .x2r .nm {
   flex: 1;
@@ -170,11 +213,19 @@
 .x2r.on .n.amber {
   color: var(--color-warnText);
 }
-.x2r .x2ro {
+.x2r .x2ro,
+.x2r .x2failed {
+  margin-left: auto;
+  height: 18px;
+  padding: 0 6px;
   font-size: var(--text-caption);
 }
-.x2r .x2failed {
-  color: var(--color-danger);
+.x2r .x2-inline-btn,
+.x2banner .x2-inline-btn {
+  height: 20px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-meta);
 }
 .x2t {
   padding-left: calc(32px + (var(--d) - 2) * 13px);
@@ -199,6 +250,7 @@
   flex: none;
   color: var(--color-muted);
   font-family: var(--font-mono);
+  font-variant-ligatures: none;
   font-size: var(--text-kbd);
   text-align: center;
 }
@@ -223,12 +275,13 @@
   background: var(--color-selected);
 }
 /* A worktree's own menu button shows on hover or when its row has focus. */
-.x2more-btn {
+.x2r .x2more-btn {
   display: none;
   align-items: center;
   justify-content: center;
   width: 20px;
   height: 20px;
+  min-width: 20px;
   margin-left: auto;
   padding: 0;
   border: 0;
@@ -242,8 +295,9 @@
 .x2r.mopen .x2more-btn {
   display: inline-flex;
 }
-.x2more-btn:hover {
-  background: var(--color-selected);
+.x2more-btn:hover,
+.x2r .x2more-btn:hover:not(:disabled) {
+  background: var(--color-rowHover);
   color: var(--color-text);
 }
 /* One compact error row where a folder's files would be; nothing else in the bar changes. */
@@ -310,6 +364,7 @@
   overflow: auto;
   padding: 8px 0;
   font-family: var(--font-mono);
+  font-variant-ligatures: none;
   font-size: var(--text-meta);
   line-height: 19px;
 }
@@ -326,6 +381,7 @@
 }
 .x2code .l code {
   font: inherit;
+  font-variant-ligatures: none;
   white-space: pre;
 }
 .ctx-sub {
@@ -339,13 +395,13 @@
   font-weight: 700;
 }
 .x2r.xg-c {
-  background: linear-gradient(var(--color-textSoft), var(--color-textSoft)) left center / 2px 100% no-repeat, var(--color-rowHover);
+  background: linear-gradient(var(--color-border), var(--color-border)) left center / 1px 100% no-repeat, var(--color-rowHover);
 }
 .x2r.xg-c .nm {
   color: var(--color-text);
 }
 .x2r.xg-c.on {
-  background: linear-gradient(var(--color-textSoft), var(--color-textSoft)) left center / 2px 100% no-repeat, var(--color-selected);
+  background: linear-gradient(var(--color-border), var(--color-border)) left center / 1px 100% no-repeat, var(--color-selected);
 }
 .x2r.xg-d .nm {
   color: var(--color-muted);

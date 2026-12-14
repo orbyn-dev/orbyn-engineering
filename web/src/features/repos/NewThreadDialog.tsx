@@ -4,7 +4,8 @@ import { navigate } from "../../product/state/route";
 import { useThreadLogs } from "../../product/state/threadLogs";
 import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
-import { Button, Field, Pill } from "../../ui/controls";
+import { Field } from "../../ui/controls";
+import { NativeButton, StatusPill } from "../../ui/native";
 import { ActionDialog } from "./ActionDialog";
 import { reposApi, useRepos } from "./api";
 import type { RepoRow, StartThreadInput } from "./contract";
@@ -43,11 +44,18 @@ function Choice({ row, ticked, branch, disabled, limitReached, onTick, onBranch 
         <span className="repos-name">{plain(row.name)}</span>
         <code className="repos-path">{plain(row.path)}</code>
       </label>
-      <select aria-label={`Branch in ${plain(row.name)}`} className="repos-branch-pick" value={branch} disabled={disabled || !joinable || row.branches.length === 0}
-        onChange={(event) => onBranch(event.target.value)}>
-        {(row.branches.length === 0 ? [row.branch ?? ""] : row.branches).map((name) => <option key={name} value={name}>{plain(name)}</option>)}
+      <select
+        aria-label={`Branch in ${plain(row.name)}`}
+        className="repos-branch-pick"
+        value={branch}
+        disabled={disabled || !joinable || row.branches.length === 0}
+        onChange={(event) => onBranch(event.target.value)}
+      >
+        {(row.branches.length === 0 ? [row.branch ?? ""] : row.branches).map((name) => (
+          <option key={name} value={name}>{plain(name)}</option>
+        ))}
       </select>
-      <Pill tone={state === "trusted" ? "accent" : "warn"}>{STATE_LABEL[state]}</Pill>
+      <StatusPill tone={state === "trusted" ? "done" : "waiting"} label={STATE_LABEL[state]} />
     </li>
   );
 }
@@ -141,7 +149,7 @@ export function NewThreadDialog({ projectId, projectName, start, engineControl, 
   const crewBlocked = Boolean(crew?.crewEnabled && messageText.trim() !== "" && crew.isBlockedFor(messageText.trim()));
   return (
     <>
-    <ActionDialog title={<>New thread in {plain(projectName)} <Pill tone="info">Beta</Pill></>} confirmLabel={startLabel(ticked.length)} disabled={needsTwo || ticked.length > limit || !view || branchBad || crewBlocked} className="repos-new-thread"
+    <ActionDialog title={<>New thread in {plain(projectName)} <StatusPill tone="preview" label="Beta" /></>} confirmLabel={startLabel(ticked.length)} disabled={needsTwo || ticked.length > limit || !view || branchBad || crewBlocked} className="repos-new-thread"
       onClose={onClose}
       onFailure={(failure) => {
         if (!isBranchFailure(failure)) return false;
@@ -199,8 +207,8 @@ export function NewThreadDialog({ projectId, projectName, start, engineControl, 
             <div className="repos-picks-head">
               <span id={listLabelId} className="repos-start-label">Repositories</span>
               <span className="repos-picks-actions" role="group" aria-label="Repository selection">
-                <Button small tone="quiet" disabled={allSelected} onClick={selectAll}>Select all</Button>
-                <Button small tone="quiet" disabled={ticked.length === 0} onClick={selectNone}>Select none</Button>
+                <NativeButton size="sm" variant="ghost" disabled={allSelected} onClick={selectAll}>Select all</NativeButton>
+                <NativeButton size="sm" variant="ghost" disabled={ticked.length === 0} onClick={selectNone}>Select none</NativeButton>
               </span>
             </div>
           ) : null}
@@ -231,7 +239,7 @@ export function NewThreadDialog({ projectId, projectName, start, engineControl, 
       {needsTwo && view ? <p className="field-hint" role="note">Choose two or more repositories. A thread in one repository starts from the normal New thread.</p> : null}
       {untrusted.length > 0 ? (
         <div className="repos-start-trust">
-          {untrusted.map((row) => <Button key={row.id} small onClick={() => setTrusting(row)}>Trust {plain(row.name)}…</Button>)}
+          {untrusted.map((row) => <NativeButton key={row.id} size="sm" onClick={() => setTrusting(row)}>Trust {plain(row.name)}…</NativeButton>)}
         </div>
       ) : null}
     </ActionDialog>

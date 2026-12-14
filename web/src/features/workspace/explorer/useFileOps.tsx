@@ -7,8 +7,7 @@ import { toFailure } from "../../../lib/useAsync";
 import { noteFilesChanged } from "../../../product/state/fileTabRefresh";
 import { fileName, useUi, type FileTarget } from "../../../product/state/ui";
 import { copyText } from "../../../product/ui/copyText";
-import { Menu, type MenuItem } from "../../../ui/Menu";
-import { Presence } from "../../../ui/Presence";
+import { ContextMenu, type ContextMenuItem, type ContextMenuSection } from "../../../ui/native";
 import { FileOpCreateRow } from "./FileOpField";
 import { CannotDeleteFolderDialog, DeleteFileDialog, type CannotDeleteState, type DeleteDialogState } from "./FileOpDialogs";
 import {
@@ -74,8 +73,8 @@ interface RenameState {
 export interface FileOps {
   /** Whether the thread's own checkout can be changed here: the header's + is offered only then. */
   offered: boolean;
-  /** The create/rename/delete items a row's menu adds; none for a row of another checkout. */
-  menuFor(row: Row): MenuItem[];
+  /** The create/rename/delete sections a row's menu adds; none for a row of another checkout. */
+  menuFor(row: Row): ContextMenuSection[];
   /** Where the header's menu is open, and how it opens and closes. */
   newMenu: { x: number; y: number } | null;
   openNewMenu(x: number, y: number): void;
@@ -319,39 +318,57 @@ export function useFileOps({
   const newTarget = (): FolderPlace | null => focusedPlace() ?? currentRootPlace(rows, thread, checkout, worktrees);
   const offered = canWrite && newTarget() !== null;
 
-  const newFile = (place: FolderPlace): MenuItem => ({ label: "New file", onSelect: () => beginCreate(place, "file") });
-  const newFolder = (place: FolderPlace): MenuItem => ({ label: "New folder", onSelect: () => beginCreate(place, "folder") });
-  const renameItem = (row: Row): MenuItem => ({ label: "Rename", shortcut: "F2", onSelect: () => startRename(row) });
-  const deleteItem = (row: Row): MenuItem => ({ label: "Delete…", destructive: true, separatorBefore: true, onSelect: () => requestDelete(row) });
+  const newFile = (place: FolderPlace): ContextMenuItem => ({ id: "new-file", label: "New file", onSelect: () => beginCreate(place, "file") });
+  const newFolder = (place: FolderPlace): ContextMenuItem => ({ id: "new-folder", label: "New folder", onSelect: () => beginCreate(place, "folder") });
+  const renameItem = (row: Row): ContextMenuItem => ({ id: "rename", label: "Rename", shortcut: "F2", onSelect: () => startRename(row) });
+  const deleteItem = (row: Row): ContextMenuItem => ({ id: "delete", label: "Delete…", destructive: true, onSelect: () => requestDelete(row) });
 
-  const menuFor = (row: Row): MenuItem[] => {
-    const items: MenuItem[] = [];
+  const menuFor = (row: Row): ContextMenuSection[] => {
+    const sections: ContextMenuSection[] = [];
     if (canWrite && thread) {
       if (row.kind === "file") {
-        if (filePlaceOf(row, thread)) items.push(renameItem(row), deleteItem(row));
+        if (filePlaceOf(row, thread)) {
+          sections.push(
+            { id: "ops-edit", items: [renameItem(row)] },
+            { id: "ops-danger", items: [deleteItem(row)] },
+          );
+        }
       } else if (row.kind === "dir") {
         const place = folderPlaceOf(row, thread);
-        if (place) items.push(newFile(place), newFolder(place), renameItem(row), deleteItem(row));
+        if (place) {
+          sections.push(
+            { id: "ops-create", items: [newFile(place), newFolder(place), renameItem(row)] },
+            { id: "ops-danger", items: [deleteItem(row)] },
+          );
+        }
       } else if (row.kind === "worktree") {
         const place = worktreeRootPlace(row, thread);
-        if (place) items.push(newFile(place), newFolder(place));
+        if (place) sections.push({ id: "ops-create", items: [newFile(place), newFolder(place)] });
       }
     }
     if (row.kind === "dir" && row.path !== undefined) {
       const relative = row.path;
       const absolute = folderDiskPath(row, thread);
-      items.push(
-        { label: "Copy path", separatorBefore: true, onSelect: () => void copyText(absolute, "Path copied") },
-        { label: "Copy relative path", onSelect: () => void copyText(relative, "Path copied") },
-      );
+      sections.push({
+        id: "ops-copy",
+        items: [
+          { id: "copy-path", label: "Copy path", onSelect: () => void copyText(absolute, "Path copied") },
+          { id: "copy-relative-path", label: "Copy relative path", onSelect: () => void copyText(relative, "Path copied") },
+        ],
+      });
     }
-    return items;
+    return sections;
   };
 
-  const newItems: MenuItem[] = offered
+  const newSections: ContextMenuSection[] = offered
     ? [
-        { label: "New file", onSelect: () => { const place = newTarget(); if (place) beginCreate(place, "file"); } },
-        { label: "New folder", onSelect: () => { const place = newTarget(); if (place) beginCreate(place, "folder"); } },
+        {
+          id: "new",
+          items: [
+            { id: "new-file", label: "New file", onSelect: () => { const place = newTarget(); if (place) beginCreate(place, "file"); } },
+            { id: "new-folder", label: "New folder", onSelect: () => { const place = newTarget(); if (place) beginCreate(place, "folder"); } },
+          ],
+        },
       ]
     : [];
 
@@ -384,11 +401,13 @@ export function useFileOps({
 
   const layer = (
     <>
-      {newMenu ? (
-        <Presence>
-          <Menu x={newMenu.x} y={newMenu.y} label="New" items={newItems} onClose={() => setNewMenu(null)} />
-        </Presence>
-      ) : null}
+      <ContextMenu
+        open={newMenu !== null}
+        position={newMenu}
+        ariaLabel="New"
+        sections={newSections}
+        onClose={() => setNewMenu(null)}
+      />
       {deleting ? <DeleteFileDialog state={deleting} /> : null}
       {cannotDelete ? <CannotDeleteFolderDialog state={cannotDelete} /> : null}
     </>

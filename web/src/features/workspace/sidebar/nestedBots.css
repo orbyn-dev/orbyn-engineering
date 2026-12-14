@@ -81,7 +81,7 @@ li[data-has-bots="true"][data-jump-hint]::after {
   top: 2px;
   bottom: 2px;
   width: 1px;
-  background: var(--color-borderStrong);
+  background: var(--color-border);
 }
 
 .sb-nbot-item {

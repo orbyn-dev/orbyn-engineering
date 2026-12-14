@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { pullsApi } from "../../api/pulls";
 import { toFailure, useAsync } from "../../lib/useAsync";
-import { Button, Field } from "../../ui/controls";
+import { Field } from "../../ui/controls";
+import { NativeButton } from "../../ui/native";
 import { allowsPullAction, canRequestChanges, pullHostLink } from "../pulls";
 import { ActionDialog } from "./ActionDialog";
 
@@ -64,9 +65,9 @@ function RepoReview({ projectId, pull, onClose, onDone }: ReviewProps) {
       {denied ? <p role="alert">Reviews aren’t available for this pull request.</p> : null}
       {stale ? <p role="alert">This pull request changed. Review the updated diff and checks before submitting again.</p> : null}
       {denied || incomplete ? null : stale && head && head !== stale ? (
-        <Button small onClick={() => setStale(undefined)}>I reviewed {head.slice(0, 8)}</Button>
+        <NativeButton size="sm" onClick={() => setStale(undefined)}>I reviewed {head.slice(0, 8)}</NativeButton>
       ) : (!head || !!stale) && !detail.refreshing && detail.status !== "loading" ? (
-        <p role="alert">Current commit unavailable. {projectId ? <Button small onClick={() => void detail.reloadNow()}>Refresh review</Button> : null}</p>
+        <p role="alert">Current commit unavailable. {projectId ? <NativeButton size="sm" onClick={() => void detail.reloadNow()}>Refresh review</NativeButton> : null}</p>
       ) : null}
       {choices.length > 0 && <Field label="Review">
         {(field) => (

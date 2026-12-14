@@ -1,6 +1,6 @@
 import { X } from "lucide-react";
 import { useUi } from "../../../product/state/ui";
-import { Button, IconButton } from "../../../ui/controls";
+import { NativeButton } from "../../../ui/native";
 import { useToastSwipe } from "./useToastSwipe";
 
 /** Shown once to people whose saved sidebar settings moved to project folders. */
@@ -15,14 +15,20 @@ export function FoldersNotice() {
         <strong>Threads are now grouped by project.</strong>
         <p>Change this any time in Settings › Threads.</p>
         <div className="star-prompt-actions">
-          <Button small tone="quiet" onClick={() => close(true)}>
+          <NativeButton size="sm" variant="ghost" onClick={() => close(true)}>
             Turn off
-          </Button>
+          </NativeButton>
         </div>
       </div>
-      <IconButton label="Dismiss notification" onClick={() => close(false)}>
-        <X size={14} aria-hidden />
-      </IconButton>
+      <NativeButton
+        variant="ghost"
+        size="sm"
+        className="icon-btn"
+        aria-label="Dismiss notification"
+        title="Dismiss notification"
+        onClick={() => close(false)}
+        icon={<X size={14} aria-hidden />}
+      />
     </div>
   );
 }

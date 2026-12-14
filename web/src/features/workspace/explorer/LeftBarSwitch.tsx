@@ -2,6 +2,7 @@ import { Folder, MessageSquare } from "lucide-react";
 import type { KeyboardEvent } from "react";
 import { useLayoutWidth } from "../../../lib/useLayout";
 import { useUi, type LeftBarView } from "../../../product/state/ui";
+import { NativeButton } from "../../../ui/native";
 
 /** Below this sidebar width the switch is two icons with the same two states. */
 const NARROW_SWITCH = 204;
@@ -27,9 +28,10 @@ export function LeftBarSwitch() {
   return (
     <div className="lbsw" data-narrow={narrow || undefined} role="tablist" aria-label="Left bar view" onKeyDown={onKey}>
       {VIEWS.map(({ id, label }) => (
-        <button
+        <NativeButton
           key={id}
-          type="button"
+          variant="ghost"
+          size="sm"
           className="lbt"
           role="tab"
           data-view={id}
@@ -37,10 +39,17 @@ export function LeftBarSwitch() {
           aria-label={label}
           title={label}
           tabIndex={view === id ? 0 : -1}
+          icon={
+            narrow
+              ? id === "threads"
+                ? <MessageSquare size={14} strokeWidth={1.25} aria-hidden />
+                : <Folder size={14} strokeWidth={1.25} aria-hidden />
+              : undefined
+          }
           onClick={() => setPrefs({ leftBarView: id })}
         >
-          {narrow ? id === "threads" ? <MessageSquare size={14} aria-hidden /> : <Folder size={14} aria-hidden /> : label}
-        </button>
+          {narrow ? undefined : label}
+        </NativeButton>
       ))}
     </div>
   );

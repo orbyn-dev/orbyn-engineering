@@ -4,6 +4,7 @@ import type { IdeDockState } from "../../api/types";
 import { useLayoutWidth } from "../../lib/useLayout";
 import type { Route } from "../../product/state/route";
 import { fileName, isFileTab, issueTabLabel, parseFileTab, useUi, type FileTabId } from "../../product/state/ui";
+import { NativeButton } from "../../ui/native";
 import { FileTab, TerminalDrawerBody } from "../panels";
 import { Explorer } from "../workspace";
 import {
@@ -121,57 +122,63 @@ export function IdeWorkspace({ active, route, dock, onToggleDock, children }: Id
             <div className="ide-narrow-tabs" role="tablist" aria-label="IDE panes">
               {NARROW_TABS.map((pane) => {
                 const selected = narrowPane === pane.id;
+                const icon =
+                  pane.id === "explorer" ? <FolderTree size={14} aria-hidden />
+                  : pane.id === "editor" ? <FileCode2 size={14} aria-hidden />
+                  : pane.id === "terminal" ? <SquareTerminal size={14} aria-hidden />
+                  : <MessageSquare size={14} aria-hidden />;
                 return (
-                  <button
+                  <NativeButton
                     key={pane.id}
-                    type="button"
+                    variant="ghost"
+                    size="sm"
                     role="tab"
                     className="ide-narrow-tab"
+                    icon={icon}
                     aria-selected={selected}
                     data-active={selected || undefined}
                     onClick={() => setNarrowPane(pane.id)}
                   >
-                    {pane.id === "explorer" ? <FolderTree size={14} aria-hidden /> : null}
-                    {pane.id === "editor" ? <FileCode2 size={14} aria-hidden /> : null}
-                    {pane.id === "terminal" ? <SquareTerminal size={14} aria-hidden /> : null}
-                    {pane.id === "thread" ? <MessageSquare size={14} aria-hidden /> : null}
-                    <span>{pane.label}</span>
-                  </button>
+                    {pane.label}
+                  </NativeButton>
                 );
               })}
             </div>
           ) : (
             <>
-              <button
-                type="button"
+              <NativeButton
+                variant="ghost"
+                size="sm"
                 className="ide-toolbar-btn"
+                icon={<FolderTree size={14} aria-hidden />}
                 aria-pressed={explorerOpen}
                 data-active={explorerOpen || undefined}
                 onClick={() => setExplorerOpen((open) => !open)}
               >
-                <FolderTree size={14} aria-hidden />
-                <span>Explorer</span>
-              </button>
-              <button
-                type="button"
+                Explorer
+              </NativeButton>
+              <NativeButton
+                variant="ghost"
+                size="sm"
                 className="ide-toolbar-btn"
+                icon={<SquareTerminal size={14} aria-hidden />}
                 aria-pressed={terminalOpen}
                 data-active={terminalOpen || undefined}
                 onClick={() => setTerminalOpen((open) => !open)}
               >
-                <SquareTerminal size={14} aria-hidden />
-                <span>Terminal</span>
-              </button>
-              <button
-                type="button"
+                Terminal
+              </NativeButton>
+              <NativeButton
+                variant="ghost"
+                size="sm"
                 className="ide-toolbar-btn"
+                icon={<MessageSquare size={14} aria-hidden />}
                 aria-pressed={dock === "docked"}
                 data-active={dock === "docked" || undefined}
                 onClick={onToggleDock}
               >
-                <MessageSquare size={14} aria-hidden />
-                <span>Thread</span>
-              </button>
+                Thread
+              </NativeButton>
             </>
           )}
         </div>
