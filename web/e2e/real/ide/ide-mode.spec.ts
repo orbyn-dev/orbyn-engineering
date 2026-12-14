@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { send, settled, startProject, threadIdOf, type Service } from "./service";
+import { send, settled, startProject, threadIdOf, type Service } from "../service";
 
 test.describe("ADE <-> IDE mode (unavailable by default)", () => {
   let service: Service;

@@ -1,9 +1,9 @@
 import { create } from "zustand";
-import { ideApi } from "../../api/ide";
+import { ideApi } from "./api";
 import type { IdeDockState, IdeMode, IdeOpenFileRequest, IdeSelectionHandoff, IdeStatus, ShellEvent } from "../../api/types";
-import { chipId, languageForPath, type FileChip } from "../composer/composerContext";
-import { useComposerChips } from "./composerChipStore";
-import { parseRoute } from "./route";
+import { chipId, languageForPath, type FileChip } from "../../product/composer/composerContext";
+import { useComposerChips } from "../../product/state/composerChipStore";
+import { parseRoute } from "../../product/state/route";
 
 interface IdeModeState {
   status: IdeStatus | null;

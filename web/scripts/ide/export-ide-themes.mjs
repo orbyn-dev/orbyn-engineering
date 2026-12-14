@@ -335,7 +335,7 @@ export function buildOrbynIdeThemes(tokensCss) {
 }
 
 function main() {
-  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
   const tokensPath = path.join(root, "src", "styles", "tokens.css");
   const outIdx = process.argv.indexOf("--out");
   const outDir = outIdx !== -1 && process.argv[outIdx + 1]

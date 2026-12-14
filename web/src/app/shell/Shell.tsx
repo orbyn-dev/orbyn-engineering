@@ -10,7 +10,7 @@ import { usePanelMotionRoot } from "../../product/panels/panelAnimations";
 import { useTaskRunNotifications } from "../taskNotifications";
 import { useLayoutWidth } from "../../lib/useLayout";
 import { closeSettings, goToHash, routeHref, useRoute } from "../../product/state/route";
-import { useIdeMode } from "../../product/state/ideMode";
+import { useIdeMode } from "../../features/ide";
 import { DRAFT_LAYOUT, useUi } from "../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../product/state/workspace";
 import { TitleBar } from "../TitleBar";

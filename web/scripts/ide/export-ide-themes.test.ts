@@ -7,7 +7,7 @@ const COLOR_RE = /^(?:#(?:[0-9a-f]{6}|[0-9a-f]{8})|rgba?\([^)]+\))$/i;
 
 describe("export-ide-themes", () => {
   it("generates Orbyn Light, Dark, and Dim themes from tokens.css with valid resolved colors", () => {
-    const tokensPath = path.resolve(import.meta.dirname, "../src/styles/tokens.css");
+    const tokensPath = path.resolve(import.meta.dirname, "../../src/styles/tokens.css");
     const tokensCss = readFileSync(tokensPath, "utf8");
     const themes = buildOrbynIdeThemes(tokensCss);
 

@@ -1,7 +1,7 @@
 import { dataChanged, shellChanged, threadNotice } from "../../api/shell";
 import type { ShellEvent } from "../../api/types";
 import { goToHash, parseRoute } from "../../product/state/route";
-import { useIdeMode } from "../../product/state/ideMode";
+import { useIdeMode } from "../../features/ide";
 import { useUi } from "../../product/state/ui";
 import { runHandlers } from "../../product/shell/shortcuts";
 import { runShellCommand } from "./commands";

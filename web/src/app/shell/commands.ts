@@ -4,7 +4,7 @@ import { arrangeThreads, copyReference, pinThreads, settleThreads, threadsFlat, 
 import { toFailure } from "../../lib/useAsync";
 import { layoutForWidth } from "../../lib/useLayout";
 import { navigate, type Route } from "../../product/state/route";
-import { useIdeMode } from "../../product/state/ideMode";
+import { useIdeMode } from "../../features/ide";
 import { useUi, type ContextTab, type ThemeChoice } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
 import { togglePhoneSidebar, toggleSidebarDrawer } from "../../product/shell/sidebarDrawer";

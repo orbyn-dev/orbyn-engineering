@@ -1,5 +1,5 @@
 import { Maximize2 } from "lucide-react";
-import { useIdeMode } from "../../product/state/ideMode";
+import { useIdeMode } from "./ideModeStore";
 import "./ideMode.css";
 
 const DEFAULT_UNAVAILABLE_NOTICE =

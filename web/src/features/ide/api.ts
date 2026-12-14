@@ -1,5 +1,5 @@
-import { request } from "./client";
-import type { IdeOpenFileRequest, IdeSelectionHandoff, IdeStatus, SetIdeMode } from "./types";
+import { request } from "../../api/client";
+import type { IdeOpenFileRequest, IdeSelectionHandoff, IdeStatus, SetIdeMode } from "../../api/types";
 
 /** ADE ↔ IDE mode status, mode switching, file open and selection handoff API. */
 export const ideApi = {

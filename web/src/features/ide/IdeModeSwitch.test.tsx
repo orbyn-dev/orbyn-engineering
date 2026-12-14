@@ -1,9 +1,9 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ideApi } from "../../api/ide";
+import { ideApi } from "./api";
 import type { IdeStatus } from "../../api/types";
 import { useComposerChips } from "../../product/state/composerChipStore";
-import { useIdeMode } from "../../product/state/ideMode";
+import { useIdeMode } from "./ideModeStore";
 import { IdeModeSwitch } from "./IdeModeSwitch";
 
 const UNAVAILABLE_STATUS: IdeStatus = {
