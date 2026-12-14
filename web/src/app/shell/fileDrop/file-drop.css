@@ -1,0 +1,131 @@
+/* A file held over the window: the page dims under a dashed inset frame and a card saying where the file will go.
+   The layer never takes the pointer, so every target under it still gets its own drag and drop. */
+.file-drop {
+  position: fixed;
+  inset: 0;
+  z-index: 65;
+  padding: 12px;
+  background: var(--color-backdrop);
+  pointer-events: none;
+  transition: opacity var(--m-base) var(--m-out);
+}
+.file-drop-frame {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  border: 2px dashed var(--color-primary);
+  border-radius: var(--radius-xl);
+  transition: scale var(--m-base) var(--m-out);
+}
+.file-drop-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  max-width: min(360px, calc(100% - 32px));
+  padding: 20px 28px;
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+  color: var(--color-text);
+  box-shadow:
+    inset 0 0 0 1px var(--color-outline),
+    0 18px 44px -18px var(--color-shadow);
+  font-size: var(--text-meta);
+  text-align: center;
+}
+.file-drop-icon {
+  animation: file-drop-bob 900ms var(--m-io) 3;
+}
+.file-drop-title {
+  max-width: 100%;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-drop-count {
+  color: var(--color-muted);
+}
+@keyframes file-drop-bob {
+  50% {
+    translate: 0 -5px;
+  }
+}
+@starting-style {
+  .file-drop {
+    opacity: 0;
+  }
+  .file-drop-frame {
+    scale: 0.98;
+  }
+}
+.file-drop[data-closing] {
+  opacity: 0;
+  transition: opacity var(--m-base-out) var(--m-io);
+}
+.file-drop[data-closing] .file-drop-frame {
+  scale: 0.98;
+  transition: scale var(--m-base-out) var(--m-io);
+}
+
+/* A chip pops in as its file is added, which ends the dropped file's flight. */
+.attachment-strip li {
+  transition:
+    opacity var(--m-base) var(--m-out),
+    scale var(--m-base) var(--m-out);
+}
+@starting-style {
+  .attachment-strip li {
+    opacity: 0;
+    scale: 0.9;
+  }
+}
+
+/* The dropped file on its way from the pointer to the message box. */
+.file-drop-flight {
+  position: fixed;
+  z-index: 65;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 240px;
+  padding: 6px 10px;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  box-shadow:
+    inset 0 0 0 1px var(--color-outline),
+    0 12px 28px -12px var(--color-shadow);
+  font-size: var(--text-meta);
+  white-space: nowrap;
+  pointer-events: none;
+  translate: -50% -50%;
+  animation: file-drop-fly var(--m-slow) var(--m-io) forwards;
+}
+@keyframes file-drop-fly {
+  to {
+    translate: calc(var(--fly-x) - 50%) calc(var(--fly-y) - 50%);
+    scale: 0.6;
+    opacity: 0;
+  }
+}
+
+/* The frame only appears and disappears: no bob, scale, fade or flight. */
+@media (prefers-reduced-motion: reduce) {
+  .attachment-strip li,
+  .file-drop,
+  .file-drop-frame,
+  .file-drop[data-closing],
+  .file-drop[data-closing] .file-drop-frame {
+    transition: none;
+    scale: none;
+  }
+  .file-drop-icon {
+    animation: none;
+  }
+  .file-drop-flight {
+    display: none;
+  }
+}

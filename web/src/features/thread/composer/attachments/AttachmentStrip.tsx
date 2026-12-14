@@ -1,4 +1,4 @@
-import { Image as ImageIcon, RotateCcw, X } from "lucide-react";
+import { Image as ImageIcon, Loader2, RotateCcw, X } from "lucide-react";
 import type { Dispatch, SetStateAction } from "react";
 import type { ConversionKind } from "./photoConversion";
 import { SnapshotDraftChip, useSnapshot, type SnapShotSource } from "../../../snapshot";
@@ -133,9 +133,12 @@ export function AttachmentStrip({
                 </button>
               </>
             ) : file.id === null ? (
-              <span className="sr-only" role="status">
-                Uploading
-              </span>
+              <>
+                <Loader2 size={12} className="spin" aria-hidden />
+                <span className="sr-only" role="status">
+                  Uploading
+                </span>
+              </>
             ) : null}
             <button type="button" aria-label={`Remove ${file.name}`} onClick={() => remove(file.key)}>
               <X size={12} aria-hidden />
