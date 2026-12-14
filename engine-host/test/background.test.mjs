@@ -1,42 +1,12 @@
 import assert from "node:assert/strict";
-import { PassThrough } from "node:stream";
-import { createInterface } from "node:readline";
 import { test } from "node:test";
-import { runHost } from "../src/host.mjs";
 import { opencodeFamily } from "../src/families/opencode.mjs";
 import { claudeFamily } from "../src/families/claude.mjs";
 import { codexFamily } from "../src/families/codex.mjs";
 import { cursorFamily } from "../src/families/cursor.mjs";
 import { piFamily } from "../src/families/pi.mjs";
 import { acpFamily } from "../src/families/acp.mjs";
-
-function startHost(family) {
-  const input = new PassThrough();
-  const output = new PassThrough();
-  const frames = [];
-  const waiters = [];
-  createInterface({ input: output }).on("line", (line) => {
-    frames.push(JSON.parse(line));
-    for (const w of [...waiters]) w();
-  });
-  runHost({ family, input, output });
-  const next = (pred) =>
-    new Promise((resolve) => {
-      const check = () => {
-        const i = frames.findIndex(pred);
-        if (i < 0) return false;
-        const [f] = frames.splice(i, 1);
-        waiters.splice(waiters.indexOf(check), 1);
-        resolve(f);
-        return true;
-      };
-      waiters.push(check);
-      check();
-    });
-  const send = (f) => input.write(`${JSON.stringify(f)}\n`);
-  const close = () => input.end();
-  return { next, send, close, frames };
-}
+import { bootHost as startHost } from "./support/harness.mjs";
 
 test("6-family background capability matrix is declared honestly", async () => {
   const families = [

@@ -438,6 +438,32 @@ describe("the profile writes of docs/execution-profiles-and-library.md", () => {
   });
 });
 
+describe("Inspect artifact and private security review routes", () => {
+  it("send the key on all 7 Person routes and on no mismatched method or path", () => {
+    for (const [method, path] of [
+      ["POST", "/api/tools/inspect-artifact"],
+      ["POST", "/api/projects/p1/security-reviews/preview"],
+      ["GET", "/api/projects/p1/security-reviews"],
+      ["POST", "/api/projects/p1/security-reviews"],
+      ["GET", "/api/projects/p1/security-reviews/r1"],
+      ["DELETE", "/api/projects/p1/security-reviews/r1"],
+      ["PATCH", "/api/projects/p1/security-reviews/r1/findings/f1"],
+    ] as const) {
+      expect(sendsPersonKey(method, path), `${method} ${path}`).toBe(true);
+    }
+    for (const [method, path] of [
+      ["GET", "/api/tools/inspect-artifact"],
+      ["POST", "/api/tools/inspect-artifact/extra"],
+      ["GET", "/api/projects/p1/security-reviews/preview/extra"],
+      ["PUT", "/api/projects/p1/security-reviews/r1"],
+      ["GET", "/api/projects/p1/security-reviews/r1/findings/f1"],
+      ["PATCH", "/api/projects/p1/security-reviews/r1/findings/f1/extra"],
+    ] as const) {
+      expect(sendsPersonKey(method, path), `${method} ${path}`).toBe(false);
+    }
+  });
+});
+
 describe("which pages may send the key", () => {
   it("is true in the desktop app, whose shell has the bridge to ask", () => {
     shell(vi.fn(async () => "shell-key"));

@@ -1,32 +1,19 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { PassThrough } from "node:stream";
-import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { opencodeFamily, SDK_VERSION } from "../src/families/opencode.mjs";
-import { runHost } from "../src/host.mjs";
 import { AsyncQueue } from "../src/asyncQueue.mjs";
 import { replayOpenCode } from "./replayOpenCode.mjs";
+import { bootHost, handshake, settle } from "./support/harness.mjs";
 
 const fixture = (n) => fileURLToPath(new URL(`./fixtures/opencode/${n}.ndjson`, import.meta.url));
 
 function boot({ client, launch, grace = 25 }) {
   const launches = [];
-  const input = new PassThrough();
-  const output = new PassThrough();
-  const frames = [];
-  const all = [];
-  const waiters = [];
-  createInterface({ input: output }).on("line", (line) => {
-    const f = JSON.parse(line);
-    all.push(f);
-    frames.push(f);
-    for (const w of [...waiters]) w();
-  });
   const stops = { count: 0 };
-  runHost({
-    family: opencodeFamily({
+  const h = bootHost(
+    opencodeFamily({
       wakeGraceMs: grace,
       loadSdk: async () => ({ OpenCode: { make: (opts) => { launches.at(-1).make = opts; return client; } } }),
       launch: launch ?? (async (spec) => {
@@ -34,29 +21,8 @@ function boot({ client, launch, grace = 25 }) {
         return { url: "http://127.0.0.1:1", password: "pw", exited: new Promise(() => {}), stop: () => stops.count++ };
       }),
     }),
-    input,
-    output,
-  });
-  const next = (pred) =>
-    new Promise((resolve) => {
-      const check = () => {
-        const i = frames.findIndex(pred);
-        if (i < 0) return false;
-        resolve(frames.splice(i, 1)[0]);
-        const w = waiters.indexOf(check);
-        if (w >= 0) waiters.splice(w, 1);
-        return true;
-      };
-      if (!check()) waiters.push(check);
-    });
-  const send = (f) => input.write(`${JSON.stringify(f)}\n`);
-  return { next, send, all, launches, stops, input };
-}
-
-async function handshake(h) {
-  await h.next((f) => f.type === "hello");
-  h.send({ id: 1, type: "init", protocol: 1 });
-  await h.next((f) => f.id === 1);
+  );
+  return { ...h, launches, stops };
 }
 
 async function open(h, extra = {}, id = 2, sessionId = "s") {
@@ -72,7 +38,6 @@ const replayHost = (name) => {
   return { replay, h };
 };
 const runs = (h, sendId) => h.all.filter((f) => f.type === "runDone" && f.sendId === sendId);
-const settle = () => new Promise((r) => setTimeout(r, 30));
 
 test("hello names the family and the pinned SDK version", async () => {
   const { h } = replayHost("permission");

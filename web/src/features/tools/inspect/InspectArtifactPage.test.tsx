@@ -1,0 +1,266 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiFailure } from "../../../api/client";
+import * as inspectApi from "./inspectApi";
+import type { ArtifactInspection } from "./inspectApi";
+import { InspectArtifactPage } from "./InspectArtifactPage";
+
+const DEFAULT_LIMITS = {
+  max_bytes: 2 * 1024 * 1024 * 1024,
+  read_cap_bytes: 256 * 1024,
+};
+
+function makeInspection(overrides: Partial<ArtifactInspection> = {}): ArtifactInspection {
+  return {
+    basename: "OrbynBuild",
+    size_bytes: 40_055_603,
+    format: "Mach-O",
+    format_source: "Mach-O header",
+    architectures: ["arm64"],
+    signing: {
+      status: "present_unverified",
+      label: "Signature present · verification unavailable",
+      signer: "Developer ID · Orbyn",
+      source: "Mach-O LC_CODE_SIGNATURE load command",
+    },
+    limits: DEFAULT_LIMITS,
+    warnings: [],
+    ...overrides,
+  };
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("InspectArtifactPage", () => {
+  it("I1: shows size, arm64 architecture, unverified signing label, and offers no launch action", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(inspectApi, "inspectArtifact").mockResolvedValueOnce(makeInspection());
+
+    render(<InspectArtifactPage />);
+
+    expect(screen.getByRole("heading", { name: "Inspect artifact" })).toBeInTheDocument();
+    expect(
+      screen.getByText("Choose one local build. Orbyn reads its metadata on this device."),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Mach-O, ELF, PE, ZIP packages/)).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText("Local file path"), "/Users/dev/builds/OrbynBuild");
+    await user.click(screen.getByRole("button", { name: "Inspect file" }));
+
+    const overview = await screen.findByRole("region", { name: "Overview" });
+    expect(within(overview).getByText("OrbynBuild")).toBeInTheDocument();
+    expect(within(overview).queryByText("/Users/dev/builds/OrbynBuild")).toBeNull();
+    expect(within(overview).getByText(/38\.2 MiB/)).toBeInTheDocument();
+    expect(within(overview).getByText("Mach-O")).toBeInTheDocument();
+    expect(within(overview).getByText("arm64")).toBeInTheDocument();
+    expect(
+      within(overview).getByText("Signature present · verification unavailable"),
+    ).toBeInTheDocument();
+    expect(
+      within(overview).getByText(
+        "Signing metadata is unverified and does not imply that this file is trusted or safe.",
+      ),
+    ).toBeInTheDocument();
+
+    // No launch, run, open, or execute buttons exist anywhere on the screen.
+    expect(screen.queryByRole("button", { name: /run|launch|execute|open app/i })).toBeNull();
+  });
+
+  it("I2: distinguishes unsigned, unknown signing, and unsupported formats", async () => {
+    const user = userEvent.setup();
+    const spy = vi
+      .spyOn(inspectApi, "inspectArtifact")
+      .mockResolvedValueOnce(
+        makeInspection({
+          basename: "unsigned-cli",
+          architectures: ["x86_64"],
+          signing: {
+            status: "not_found",
+            label: "No signature found",
+            signer: null,
+            source: "Mach-O load commands",
+          },
+        }),
+      )
+      .mockResolvedValueOnce(
+        makeInspection({
+          basename: "truncated.bin",
+          signing: {
+            status: "unknown",
+            label: "Couldn’t determine signing status",
+            signer: null,
+            source: "Mach-O load commands (truncated)",
+          },
+          warnings: [
+            "Mach-O load commands were truncated before finishing; signing status could not be determined.",
+          ],
+        }),
+      )
+      .mockResolvedValueOnce(
+        makeInspection({
+          basename: "notes.txt",
+          size_bytes: 512,
+          format: "Unsupported format",
+          format_source: "File header",
+          architectures: [],
+          signing: {
+            status: "unknown",
+            label: "Couldn’t determine signing status",
+            signer: null,
+            source: "Unsupported format",
+          },
+          warnings: ["Unsupported format. Showing only reliably available file facts."],
+        }),
+      );
+
+    render(<InspectArtifactPage />);
+
+    // 1. Unsigned
+    await user.type(screen.getByLabelText("Local file path"), "/tmp/unsigned-cli");
+    await user.click(screen.getByRole("button", { name: "Inspect file" }));
+    expect(await screen.findByText("No signature found")).toBeInTheDocument();
+    expect(screen.queryByText("Couldn’t determine signing status")).toBeNull();
+
+    // 2. Unknown signing (never appears as unsigned)
+    await user.click(screen.getByRole("button", { name: "Choose another file" }));
+    await user.type(screen.getByLabelText("Local file path"), "/tmp/truncated.bin");
+    await user.click(screen.getByRole("button", { name: "Inspect file" }));
+    expect(await screen.findByText("Couldn’t determine signing status")).toBeInTheDocument();
+    expect(screen.queryByText("No signature found")).toBeNull();
+    expect(screen.getByText(/Mach-O load commands were truncated/)).toBeInTheDocument();
+
+    // 3. Unsupported format retains basename + byte size + warning
+    await user.click(screen.getByRole("button", { name: "Choose another file" }));
+    await user.type(screen.getByLabelText("Local file path"), "/tmp/notes.txt");
+    await user.click(screen.getByRole("button", { name: "Inspect file" }));
+    expect(await screen.findByText("notes.txt")).toBeInTheDocument();
+    expect(screen.getByText("512 bytes")).toBeInTheDocument();
+    expect(screen.getByText("Unsupported format")).toBeInTheDocument();
+    expect(
+      screen.getByText("Unsupported format. Showing only reliably available file facts."),
+    ).toBeInTheDocument();
+    expect(spy).toHaveBeenCalledTimes(3);
+  });
+
+  it("I3 & I5: shows specific errors for oversized, remote desktop_required, and multi-file drops without leaking paths or upload fallbacks", async () => {
+    const user = userEvent.setup();
+    const spy = vi
+      .spyOn(inspectApi, "inspectArtifact")
+      .mockRejectedValueOnce(
+        new ApiFailure(
+          "file_too_large",
+          "This file is too large to open here: 3000000000 bytes, over the 2147483648 byte limit.",
+          413,
+        ),
+      )
+      .mockRejectedValueOnce(
+        new ApiFailure("desktop_required", "Desktop app required.", 403),
+      )
+      .mockResolvedValueOnce(makeInspection({ basename: "recovered.bin" }));
+
+    render(<InspectArtifactPage />);
+
+    // Oversized file error without leaking secret directory path
+    await user.type(screen.getByLabelText("Local file path"), "/private/secret-dir/huge.bin");
+    await user.click(screen.getByRole("button", { name: "Inspect file" }));
+    const oversizeAlert = await screen.findByRole("alert");
+    expect(within(oversizeAlert).getByText("File exceeds inspection limit")).toBeInTheDocument();
+    expect(oversizeAlert.textContent).not.toContain("secret-dir");
+
+    // Remote client (desktop_required) shows Requires local desktop access with NO file upload input
+    await user.clear(screen.getByLabelText("Local file path"));
+    await user.type(screen.getByLabelText("Local file path"), "/private/secret-dir/app.bin");
+    await user.click(screen.getByRole("button", { name: "Inspect file" }));
+    const desktopAlert = await screen.findByRole("alert");
+    expect(within(desktopAlert).getByText("Requires local desktop access")).toBeInTheDocument();
+    expect(within(desktopAlert).getByText(/No upload fallback is available/)).toBeInTheDocument();
+    expect(document.querySelector('input[type="file"]')).toBeNull();
+
+    // Multiple dropped files rejected cleanly
+    const dropzone = screen.getByLabelText("Drop one local build here");
+    fireEvent.drop(dropzone, {
+      dataTransfer: {
+        files: [new File(["a"], "a.bin"), new File(["b"], "b.bin")],
+        items: [],
+      },
+    });
+    expect(screen.getByText("Choose one file at a time")).toBeInTheDocument();
+
+    // A subsequent valid selection still works
+    await user.clear(screen.getByLabelText("Local file path"));
+    await user.type(screen.getByLabelText("Local file path"), "/tmp/recovered.bin");
+    await user.click(screen.getByRole("button", { name: "Inspect file" }));
+    expect(await screen.findByText("recovered.bin")).toBeInTheDocument();
+    expect(spy).toHaveBeenCalledTimes(3);
+  });
+
+  it("I4: supports Cancel during read, discards late responses on replacement, and clears prior filename on Close", async () => {
+    const user = userEvent.setup();
+    let resolveFirst!: (value: ArtifactInspection) => void;
+    let firstSignal: AbortSignal | undefined;
+    let resolveSecond!: (value: ArtifactInspection) => void;
+
+    const spy = vi
+      .spyOn(inspectApi, "inspectArtifact")
+      .mockImplementationOnce((_path, signal) => {
+        firstSignal = signal;
+        return new Promise<ArtifactInspection>((resolve) => {
+          resolveFirst = resolve;
+        });
+      })
+      .mockImplementationOnce((_path, signal) => {
+        firstSignal = signal;
+        return new Promise<ArtifactInspection>((resolve) => {
+          resolveFirst = resolve;
+        });
+      })
+      .mockImplementationOnce(() => {
+        return new Promise<ArtifactInspection>((resolve) => {
+          resolveSecond = resolve;
+        });
+      });
+
+    render(<InspectArtifactPage />);
+
+    // 1. Cancel during read aborts request and returns to empty state
+    await user.type(screen.getByLabelText("Local file path"), "/tmp/slow-first.bin");
+    await user.click(screen.getByRole("button", { name: "Inspect file" }));
+    expect(screen.getByLabelText("Reading metadata")).toHaveTextContent("Reading metadata…");
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(firstSignal?.aborted).toBe(true);
+    expect(screen.queryByLabelText("Reading metadata")).toBeNull();
+
+    // 2. Replace during read: start a read, replace it before it finishes, resolve the stale first read late
+    await user.clear(screen.getByLabelText("Local file path"));
+    await user.type(screen.getByLabelText("Local file path"), "/tmp/stale-first.bin");
+    await user.click(screen.getByRole("button", { name: "Inspect file" }));
+    expect(screen.getByLabelText("Reading metadata")).toHaveTextContent("Reading metadata…");
+    const staleResolve = resolveFirst;
+    const staleSignal = firstSignal;
+
+    await user.clear(screen.getByLabelText("Local file path"));
+    await user.type(screen.getByLabelText("Local file path"), "/tmp/fresh-second.bin");
+    await user.click(screen.getByRole("button", { name: "Inspect file" }));
+    expect(staleSignal?.aborted).toBe(true);
+
+    // Late resolution from the replaced first request must be discarded
+    staleResolve(makeInspection({ basename: "stale-first.bin" }));
+    await waitFor(() => expect(screen.getByLabelText("Reading metadata")).toHaveTextContent("Reading metadata…"));
+    expect(screen.queryByText("stale-first.bin")).toBeNull();
+
+    // Now the replacement resolves and is shown
+    resolveSecond(makeInspection({ basename: "fresh-second.bin" }));
+    expect(await screen.findByText("fresh-second.bin")).toBeInTheDocument();
+    expect(screen.queryByText("stale-first.bin")).toBeNull();
+
+    // 3. Close clears the in-memory result so no prior filename appears
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByText("fresh-second.bin")).toBeNull();
+    expect(screen.getByLabelText("Local file path")).toHaveValue("");
+    expect(spy).toHaveBeenCalledTimes(3);
+  });
+});

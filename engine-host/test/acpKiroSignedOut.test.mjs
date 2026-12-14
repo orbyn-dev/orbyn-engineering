@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
-import { PassThrough } from "node:stream";
-import { createInterface } from "node:readline";
 import { test } from "node:test";
-import { runHost } from "../src/host.mjs";
 import { acpFamily } from "../src/families/acp.mjs";
+import { bootHost, handshake } from "./support/harness.mjs";
 
 // What a real kiro-cli 3.8.2 answered when launched signed out with a throwaway HOME as
 // `kiro-cli acp --agent-engine=v3 --auth-method=cli` (2026-12-05, official macOS build, sha256
@@ -66,35 +64,9 @@ function signedOutKiro() {
   return { spawn, state };
 }
 
-function boot(spawn) {
-  const input = new PassThrough();
-  const output = new PassThrough();
-  const frames = [];
-  const waiters = [];
-  createInterface({ input: output }).on("line", (text) => {
-    frames.push(JSON.parse(text));
-    for (const waiter of [...waiters]) waiter();
-  });
-  runHost({ family: acpFamily({ spawn }), input, output });
-  const next = (predicate) =>
-    new Promise((resolve) => {
-      const check = () => {
-        const index = frames.findIndex(predicate);
-        if (index < 0) return false;
-        resolve(frames.splice(index, 1)[0]);
-        waiters.splice(waiters.indexOf(check), 1);
-        return true;
-      };
-      if (!check()) waiters.push(check);
-    });
-  return { next, send: (frame) => input.write(`${JSON.stringify(frame)}\n`) };
-}
-
 async function ready(spawn) {
-  const h = boot(spawn);
-  await h.next((frame) => frame.type === "hello");
-  h.send({ id: 1, type: "init", protocol: 1 });
-  await h.next((frame) => frame.id === 1);
+  const h = bootHost(acpFamily({ spawn }));
+  await handshake(h);
   return h;
 }
 

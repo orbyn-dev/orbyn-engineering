@@ -6,12 +6,6 @@
   },
   "direction": [],
   "tier": [],
-  "lines": {
-    "engine-host/src/families/acp.mjs": 2433,
-    "engine-host/src/families/codex.mjs": 1620,
-    "engine-host/src/families/muse.mjs": 702,
-    "engine-host/src/families/opencode.mjs": 897,
-    "engine-host/src/families/pi.mjs": 1258
-  },
+  "lines": {},
   "css": {}
 }

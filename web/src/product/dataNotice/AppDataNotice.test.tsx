@@ -16,8 +16,10 @@ function Host({ panel = true }: { panel?: boolean }) {
 }
 
 describe("the app data-handling notice", () => {
-  it("carries a dated version and records the owner's approval", () => {
+  it("carries a dated version and records the prior owner approval", () => {
+    expect(APP_DATA_NOTICE).toContain("Version 2026-12-14");
     expect(APP_DATA_NOTICE).toContain("Version 2026-12-05");
+    expect(APP_DATA_NOTICE).toContain("for that version alone");
     expect(APP_DATA_NOTICE).toContain("APPROVED AS AN APP DATA-HANDLING NOTICE");
   });
 
@@ -50,6 +52,32 @@ describe("the app data-handling notice", () => {
     expect(APP_DATA_NOTICE).toContain("not removed by Maintenance");
   });
 
+  it("discloses session continuity, Inspect artifact, and Private security review handling", () => {
+    for (const phrase of [
+      "Session plans and continuity",
+      "Crew step assignments",
+      "linked continuations",
+      "Solo plan receipts",
+      "request body rather than the URL",
+      "Evidence notes stay in local history only",
+      "plaintext draft file",
+      "Since you left",
+      "no message text",
+      "first-send recovery",
+      "no file contents",
+      "Inspect artifact",
+      "headers in memory only",
+      "no execution or network transfer",
+      "Private security review",
+      "explicit person confirmation",
+      "30 days",
+      "Delete report",
+      "shared Activity, Memory",
+    ]) {
+      expect(APP_DATA_NOTICE).toContain(phrase);
+    }
+  });
+
   it("offers a named control that says whether the document below is open", async () => {
     const user = userEvent.setup();
     render(<Host />);
@@ -67,7 +95,7 @@ describe("the app data-handling notice", () => {
     screen.getByRole("button", { name: "Read the app data notice" }).focus();
     await user.keyboard("{Enter}");
     expect(screen.getByRole("button", { name: "Hide the app data notice" })).toBeVisible();
-    expect(screen.getByText(/Version 2026-12-05/)).toBeVisible();
+    expect(screen.getByText(/Version 2026-12-14/)).toBeVisible();
   });
 
   it("draws the document itself, not a summary of it", () => {

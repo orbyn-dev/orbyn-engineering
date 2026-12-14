@@ -7,52 +7,16 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { codexFamily, codexLaunch, codexLimits, codexModels, mapCodexError, SDK_VERSION } from "../src/families/codex.mjs";
-import { runHost } from "../src/host.mjs";
 import { replayCodex } from "./replayCodex.mjs";
+import { bootHost, handshake, settle } from "./support/harness.mjs";
 
 const fixture = (name) => fileURLToPath(new URL(`./fixtures/codex/${name}.ndjson`, import.meta.url));
 
-function boot({ spawn, ...familyOptions }) {
-  const input = new PassThrough();
-  const output = new PassThrough();
-  const frames = [];
-  const all = [];
-  const waiters = [];
-  createInterface({ input: output }).on("line", (line) => {
-    const frame = JSON.parse(line);
-    all.push(frame);
-    frames.push(frame);
-    for (const wait of [...waiters]) wait();
-  });
-  runHost({ family: codexFamily({ spawn, ...familyOptions }), input, output });
-  const next = (pred) =>
-    new Promise((resolve) => {
-      const check = () => {
-        const i = frames.findIndex(pred);
-        if (i < 0) return false;
-        resolve(frames.splice(i, 1)[0]);
-        const w = waiters.indexOf(check);
-        if (w >= 0) waiters.splice(w, 1);
-        return true;
-      };
-      if (!check()) waiters.push(check);
-    });
-  const send = (frame) => input.write(`${JSON.stringify(frame)}\n`);
-  return { next, send, all, input };
-}
-
-const settle = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms));
+const boot = ({ spawn, ...familyOptions }) => bootHost(codexFamily({ spawn, ...familyOptions }));
 const runs = (h, sendId) => h.all.filter((frame) => frame.type === "runDone" && frame.sendId === sendId);
-
-async function handshake(h) {
-  await h.next((frame) => frame.type === "hello");
-  h.send({ id: 1, type: "init", protocol: 1 });
-  await h.next((frame) => frame.id === 1);
-}
 
 async function open(h, { options = {}, ...extra } = {}, id = 2, sessionId = "s") {
   h.send({ id, type: "open", operation: "create", sessionId, cwd: "/work", options, ...extra });

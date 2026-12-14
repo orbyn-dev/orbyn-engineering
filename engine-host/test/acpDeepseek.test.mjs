@@ -1,8 +1,5 @@
 import assert from "node:assert/strict";
-import { PassThrough } from "node:stream";
-import { createInterface } from "node:readline";
 import { test } from "node:test";
-import { runHost } from "../src/host.mjs";
 import { acpAgentArgs, acpFamily, acpModelCatalog } from "../src/families/acp.mjs";
 import {
   ACP_AGENTS,
@@ -12,58 +9,12 @@ import {
   DEEPSEEK_EFFORT_CONFIG_ID,
   DEEPSEEK_MODEL_CONFIG_ID,
 } from "../src/families/acpAgents.mjs";
+import { bootHost, handshake, settle } from "./support/harness.mjs";
 
 const WORKSPACE = "/work";
-const settle = (ms = 40) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function boot({ spawn, ...familyOptions } = {}) {
-  const input = new PassThrough();
-  const output = new PassThrough();
-  const frames = [];
-  const all = [];
-  const waiters = [];
-  createInterface({ input: output }).on("line", (line) => {
-    const frame = JSON.parse(line);
-    all.push(frame);
-    frames.push(frame);
-    for (const waiter of [...waiters]) waiter();
-  });
-  runHost({ family: acpFamily({ spawn, ...familyOptions }), input, output });
-  const next = (predicate, timeoutMs = 15_000) =>
-    new Promise((resolve, reject) => {
-      let deadline = null;
-      function stop() {
-        if (deadline !== null) {
-          clearTimeout(deadline);
-          deadline = null;
-        }
-        const indexOfCheck = waiters.indexOf(check);
-        if (indexOfCheck >= 0) waiters.splice(indexOfCheck, 1);
-      }
-      function check() {
-        const index = frames.findIndex(predicate);
-        if (index < 0) return false;
-        stop();
-        resolve(frames.splice(index, 1)[0]);
-        return true;
-      }
-      if (!check()) {
-        deadline = setTimeout(() => {
-          stop();
-          reject(new Error(`timed out after ${timeoutMs}ms waiting for expected frame`));
-        }, timeoutMs);
-        waiters.push(check);
-      }
-    });
-  const send = (frame) => input.write(`${JSON.stringify(frame)}\n`);
-  return { next, send, all, input };
-}
-
-async function handshake(h) {
-  await h.next((frame) => frame.type === "hello");
-  h.send({ id: 1, type: "init", protocol: 1 });
-  await h.next((frame) => frame.id === 1);
-}
+const boot = ({ spawn, ...familyOptions } = {}) =>
+  bootHost(acpFamily({ spawn, ...familyOptions }), { timeoutMs: 15_000 });
 
 function scripted({ onRequest } = {}) {
   const state = { spawned: 0, closed: 0, written: [], options: undefined, spawns: [] };

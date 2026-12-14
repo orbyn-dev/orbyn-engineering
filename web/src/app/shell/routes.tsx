@@ -31,6 +31,8 @@ const ThreadView = lazy(() => import("../../features/thread").then((module) => (
 const UsagePage = lazy(() => import("../../features/usage").then((module) => ({ default: module.UsagePage })));
 const MemoryPage = lazy(() => import("../../features/memory").then((module) => ({ default: module.MemoryPage })));
 const GateHistoryPage = lazy(() => import("../../features/panels").then((module) => ({ default: module.GateHistoryPage })));
+const InspectArtifactPage = lazy(() => import("../../features/tools").then((module) => ({ default: module.InspectArtifactPage })));
+const SecurityReviewPage = lazy(() => import("../../features/tools").then((module) => ({ default: module.SecurityReviewPage })));
 
 function GateRouteScreen() {
   const crewPreview = useConnection((state) => state.crewPreview);
@@ -115,6 +117,10 @@ function PageScreen({ route, needsProject }: { route: PageRoute; needsProject: b
       return <MemoryPage />;
     case "gate":
       return <GateRouteScreen />;
+    case "inspect":
+      return <InspectArtifactPage />;
+    case "security-review":
+      return <SecurityReviewPage />;
     case "crew":
       return <CrewSurface key={`${route.tab}:${route.task ?? ""}`} tab={route.tab} task={route.task} />;
     case "thread":
