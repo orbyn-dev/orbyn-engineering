@@ -8,6 +8,7 @@ pub mod diff_viewer;
 pub mod explorer;
 pub mod explorer_view;
 pub mod terminal;
+pub(crate) mod terminal_input;
 pub mod terminal_palette;
 pub mod terminal_pty;
 pub mod terminal_view;
@@ -19,7 +20,6 @@ mod tests_terminal;
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::mpsc::{self, Receiver};
 
 use gpui::{
     AppContext, Context, Div, Entity, FontFeatures, FontWeight, InteractiveElement, IntoElement,
@@ -29,9 +29,12 @@ use gpui::{
 pub use orbyn_native_theme::ThemeMode;
 use orbyn_native_theme::ThemeTokens;
 use orbyn_native_ui::{OrbynThemeContext, to_gpui_hsla};
+use tokio::sync::mpsc;
 
 use code_syntax::{JumpTarget, parse_jump_target};
-use code_viewer::{CodeViewerState, CodeViewerView};
+#[cfg(test)]
+pub(crate) use code_viewer::read_safe_workspace_file;
+use code_viewer::{CodeViewerState, CodeViewerView, resolve_source_or_placeholder};
 use diff_viewer::{DiffViewerState, DiffViewerView};
 use explorer::ExplorerState;
 use explorer_view::ExplorerView;
@@ -91,12 +94,17 @@ impl WorkbenchState {
 
     /// Opens `path` with `source` in the code viewer, syncs explorer/diff selection, and switches to Code mode.
     pub fn open_file(&mut self, path: &str, source: &str) {
-        if !source.is_empty() {
-            self.file_sources.insert(path.to_owned(), source.to_owned());
+        let (resolved, cache) = if source.is_empty() {
+            resolve_source_or_placeholder(&self.file_sources, path)
+        } else {
+            (source.to_owned(), true)
+        };
+        if cache && !resolved.is_empty() {
+            self.file_sources.insert(path.to_owned(), resolved.clone());
         }
         self.explorer.selected_path = Some(path.to_owned());
         self.active_file_path = Some(path.to_owned());
-        self.code_viewer.open_source(path, source);
+        self.code_viewer.open_source(path, &resolved);
         let pos = self
             .diff_viewer
             .files
@@ -142,6 +150,7 @@ impl WorkbenchState {
 enum WorkbenchAction {
     OpenFile(String),
     OpenInEditor(String, Option<u32>),
+    StageHunk(String, usize, bool),
     AddSelection(String),
 }
 
@@ -156,13 +165,12 @@ pub struct WorkbenchView {
     pub diff_viewer: Entity<DiffViewerView>,
     pub code_viewer: Entity<CodeViewerView>,
     pub terminal: Entity<TerminalDockView>,
-    action_rx: Receiver<WorkbenchAction>,
 }
 
 impl WorkbenchView {
     /// Builds child GPUI view entities from `state` and wires child action callbacks.
     pub fn new(mut state: WorkbenchState, cx: &mut Context<Self>) -> Self {
-        let (tx, action_rx) = mpsc::channel::<WorkbenchAction>();
+        let (tx, mut rx) = mpsc::unbounded_channel::<WorkbenchAction>();
         let prev_open = state.explorer.on_open_file.take();
         state.explorer.on_open_file = Some(wrap_str_cb(prev_open, tx.clone(), |s| {
             WorkbenchAction::OpenFile(s.to_owned())
@@ -175,21 +183,43 @@ impl WorkbenchView {
             }
             let _ = tx_editor.send(WorkbenchAction::OpenInEditor(path.to_owned(), line));
         }));
+        let prev_stage = state.diff_viewer.on_stage_hunk.take();
+        let tx_stage = tx.clone();
+        state.diff_viewer.on_stage_hunk = Some(Arc::new(move |path, id, staged| {
+            if let Some(cb) = &prev_stage {
+                cb(path, id, staged);
+            }
+            let _ = tx_stage.send(WorkbenchAction::StageHunk(path.to_owned(), id, staged));
+        }));
         let prev_sel = state.terminal.on_add_selection.take();
         state.terminal.on_add_selection = Some(wrap_str_cb(prev_sel, tx, |s| {
             WorkbenchAction::AddSelection(s.to_owned())
         }));
+        if state.terminal.adapter.is_none() {
+            state.terminal.attach_default_pty();
+        }
+        cx.spawn(async move |this, cx| {
+            while let Some(action) = rx.recv().await {
+                let ok = this.update(cx, |view, cx| {
+                    view.apply_action(action, cx);
+                    cx.notify();
+                });
+                if ok.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         Self {
             pane_mode: state.pane_mode,
             active_file_path: state.active_file_path,
             file_sources: state.file_sources,
             composer_draft_selections: state.composer_draft_selections,
             event_log: state.event_log,
-            explorer: cx.new(|_| ExplorerView::new(state.explorer)),
+            explorer: cx.new(|cx| ExplorerView::new(state.explorer, cx)),
             diff_viewer: cx.new(|_| DiffViewerView::new(state.diff_viewer)),
             code_viewer: cx.new(|_| CodeViewerView::new(state.code_viewer)),
             terminal: cx.new(|cx| TerminalDockView::new(state.terminal, cx)),
-            action_rx,
         }
     }
 
@@ -198,34 +228,31 @@ impl WorkbenchView {
         self.file_sources.insert(path.into(), source.into());
     }
 
-    /// Drains queued actions emitted by child view callbacks and updates workbench state.
-    pub fn drain_pending_actions(&mut self, cx: &mut Context<Self>) -> usize {
-        let mut count = 0usize;
-        while let Ok(action) = self.action_rx.try_recv() {
-            count += 1;
-            match action {
-                WorkbenchAction::OpenFile(path) => {
-                    let source = self.file_sources.get(&path).cloned().unwrap_or_default();
-                    self.open_file(&path, &source, cx);
-                }
-                WorkbenchAction::OpenInEditor(path, line) => {
-                    let source = self.file_sources.get(&path).cloned().unwrap_or_default();
-                    self.open_file(&path, &source, cx);
-                    if let Some(ln) =
-                        line.filter(|&n| n > 0 && (n as usize) <= source.lines().count())
-                    {
-                        let target = JumpTarget {
-                            path,
-                            line: ln,
-                            column: None,
-                        };
-                        self.jump_in_code_viewer(target, cx);
-                    }
-                }
-                WorkbenchAction::AddSelection(text) => self.push_terminal_selection(&text),
+    fn apply_action(&mut self, action: WorkbenchAction, cx: &mut Context<Self>) {
+        match action {
+            WorkbenchAction::OpenFile(path) => {
+                let (source, cache) = resolve_source_or_placeholder(&self.file_sources, &path);
+                self.open_file_resolved(&path, &source, cache, cx);
             }
+            WorkbenchAction::OpenInEditor(path, line) => {
+                let (source, cache) = resolve_source_or_placeholder(&self.file_sources, &path);
+                self.open_file_resolved(&path, &source, cache, cx);
+                if let Some(ln) = line.filter(|&n| n > 0 && (n as usize) <= source.lines().count())
+                {
+                    let target = JumpTarget {
+                        path,
+                        line: ln,
+                        column: None,
+                    };
+                    self.jump_in_code_viewer(target, cx);
+                }
+            }
+            WorkbenchAction::StageHunk(path, id, staged) => {
+                self.event_log
+                    .push(format!("stage_hunk:{path}:{id}:{staged}"));
+            }
+            WorkbenchAction::AddSelection(text) => self.push_terminal_selection(&text),
         }
-        count
     }
 
     fn jump_in_code_viewer(&mut self, target: JumpTarget, cx: &mut Context<Self>) -> bool {
@@ -252,7 +279,22 @@ impl WorkbenchView {
 
     /// Opens `path` with `source` in the child code viewer and syncs explorer/diff entities.
     pub fn open_file(&mut self, path: &str, source: &str, cx: &mut Context<Self>) {
-        if !source.is_empty() {
+        let (resolved, cache) = if source.is_empty() {
+            resolve_source_or_placeholder(&self.file_sources, path)
+        } else {
+            (source.to_owned(), true)
+        };
+        self.open_file_resolved(path, &resolved, cache, cx);
+    }
+
+    fn open_file_resolved(
+        &mut self,
+        path: &str,
+        source: &str,
+        cache: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if cache && !source.is_empty() {
             self.file_sources.insert(path.to_owned(), source.to_owned());
         }
         self.active_file_path = Some(path.to_owned());
@@ -392,7 +434,6 @@ impl WorkbenchView {
 
 impl Render for WorkbenchView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.drain_pending_actions(cx);
         let tokens = OrbynThemeContext::read(cx).tokens;
         let (term_visible, term_max) = {
             let t = &self.terminal.read(cx).state;
@@ -455,7 +496,7 @@ type StrCallback = Arc<dyn Fn(&str) + Send + Sync>;
 
 fn wrap_str_cb(
     prev: Option<StrCallback>,
-    tx: mpsc::Sender<WorkbenchAction>,
+    tx: mpsc::UnboundedSender<WorkbenchAction>,
     make: fn(&str) -> WorkbenchAction,
 ) -> StrCallback {
     Arc::new(move |value| {

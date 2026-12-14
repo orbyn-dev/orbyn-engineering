@@ -324,3 +324,193 @@ fn workbench_state_registers_sources_preserves_child_callbacks_and_validates_jum
         })
     );
 }
+
+fn ks(
+    key: &str,
+    key_char: Option<&str>,
+    control: bool,
+    alt: bool,
+    shift: bool,
+    platform: bool,
+) -> gpui::Keystroke {
+    gpui::Keystroke {
+        modifiers: gpui::Modifiers {
+            control,
+            alt,
+            shift,
+            platform,
+            ..Default::default()
+        },
+        key: key.to_owned(),
+        key_char: key_char.map(str::to_owned),
+    }
+}
+
+#[test]
+fn extended_keystroke_to_pty_bytes_covers_navigation_alt_and_space_fallbacks() {
+    use terminal_input::keystroke_to_pty_bytes;
+
+    let cases: [(&str, &[u8]); 10] = [
+        ("delete", b"\x1b[3~"),
+        ("home", b"\x1b[H"),
+        ("end", b"\x1b[F"),
+        ("pageup", b"\x1b[5~"),
+        ("pagedown", b"\x1b[6~"),
+        ("insert", b"\x1b[2~"),
+        ("f1", b"\x1bOP"),
+        ("f5", b"\x1b[15~"),
+        ("f12", b"\x1b[24~"),
+        ("escape", b"\x1b"),
+    ];
+    for (name, expected) in cases {
+        assert_eq!(
+            keystroke_to_pty_bytes(&ks(name, None, false, false, false, false)).as_deref(),
+            Some(expected),
+            "key={name}"
+        );
+    }
+
+    assert_eq!(
+        keystroke_to_pty_bytes(&ks("x", Some("≈"), false, true, false, false)).as_deref(),
+        Some(b"\x1bx".as_slice())
+    );
+    assert_eq!(
+        keystroke_to_pty_bytes(&ks("space", None, false, false, false, false)).as_deref(),
+        Some(b" ".as_slice())
+    );
+    assert_eq!(
+        keystroke_to_pty_bytes(&ks("unknown", Some(" "), false, false, false, false)).as_deref(),
+        Some(b" ".as_slice())
+    );
+    assert_eq!(
+        keystroke_to_pty_bytes(&ks("q", None, false, false, false, false)).as_deref(),
+        Some(b"q".as_slice())
+    );
+    assert_eq!(
+        keystroke_to_pty_bytes(&ks("q", None, false, false, true, false)).as_deref(),
+        Some(b"Q".as_slice())
+    );
+    assert_eq!(
+        keystroke_to_pty_bytes(&ks("c", None, true, false, false, false)).as_deref(),
+        Some(b"\x03".as_slice())
+    );
+    assert!(keystroke_to_pty_bytes(&ks("k", None, false, false, false, true)).is_none());
+}
+
+#[test]
+fn footer_command_editing_clear_and_submit_across_modes() {
+    use terminal_input::handle_footer_key;
+
+    let mut dock = TerminalDockState::new(800.0);
+    assert!(handle_footer_key(
+        &mut dock,
+        &ks("l", None, false, false, false, false)
+    ));
+    assert!(handle_footer_key(
+        &mut dock,
+        &ks("s", Some("s"), false, false, false, false)
+    ));
+    assert!(handle_footer_key(
+        &mut dock,
+        &ks("space", None, false, false, false, false)
+    ));
+    assert!(handle_footer_key(
+        &mut dock,
+        &ks("a", None, false, false, true, false)
+    ));
+    assert_eq!(dock.input_buffer, "ls A");
+    assert!(handle_footer_key(
+        &mut dock,
+        &ks("backspace", None, false, false, false, false)
+    ));
+    assert_eq!(dock.input_buffer, "ls ");
+    assert!(handle_footer_key(
+        &mut dock,
+        &ks("escape", None, false, false, false, false)
+    ));
+    assert!(dock.input_buffer.is_empty());
+
+    dock.mode = TerminalCommandMode::Shell;
+    dock.input_buffer = "pwd".to_owned();
+    assert!(handle_footer_key(
+        &mut dock,
+        &ks("enter", None, false, false, false, false)
+    ));
+    assert!(
+        dock.active_tab()
+            .expect("tab")
+            .emulator
+            .copy_visible_text()
+            .contains("[disconnected]")
+    );
+
+    assert!(handle_footer_key(
+        &mut dock,
+        &ks("l", None, true, false, false, false)
+    ));
+    assert_eq!(
+        dock.active_tab().expect("tab").emulator.copy_visible_text(),
+        ""
+    );
+
+    dock.mode = TerminalCommandMode::Suggest;
+    dock.input_buffer = "cargo test".to_owned();
+    assert!(handle_footer_key(
+        &mut dock,
+        &ks("enter", None, false, false, false, false)
+    ));
+    assert!(
+        dock.active_tab()
+            .expect("tab")
+            .emulator
+            .copy_visible_text()
+            .contains("[suggest] cargo test")
+    );
+    assert!(handle_footer_key(
+        &mut dock,
+        &ks("k", None, false, false, false, true)
+    ));
+    assert_eq!(
+        dock.active_tab().expect("tab").emulator.copy_visible_text(),
+        ""
+    );
+}
+
+#[test]
+fn interactive_fallback_adapter_round_trip_keyboard_to_emulator() {
+    use terminal_input::handle_body_key;
+
+    let mut dock = TerminalDockState::new(800.0);
+    dock.attach_interactive_fallback();
+    assert_eq!(dock.pty_status, PtyConnectionStatus::Connected);
+
+    for stroke in [
+        ks("l", None, false, false, false, false),
+        ks("s", Some("s"), false, false, false, false),
+        ks("backspace", None, false, false, false, false),
+        ks("a", Some("a"), false, false, false, false),
+        ks("enter", None, false, false, false, false),
+    ] {
+        assert!(handle_body_key(&mut dock, &stroke));
+    }
+
+    let visible = dock.active_tab().expect("tab").emulator.copy_visible_text();
+    assert!(
+        visible.contains("la"),
+        "expected echoed 'la' in:\n{visible}"
+    );
+
+    dock.select_line_range(0, 0, 12);
+    assert!(dock.selected_text().is_some_and(|s| s.contains("la")));
+
+    assert!(dock.toggle_split());
+    assert!(dock.active_tab().expect("tab").split_emulator.is_some());
+    assert!(handle_body_key(
+        &mut dock,
+        &ks("k", None, false, false, false, true)
+    ));
+    assert_eq!(
+        dock.active_tab().expect("tab").emulator.copy_visible_text(),
+        ""
+    );
+}

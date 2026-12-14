@@ -2,8 +2,9 @@
 //! GPUI view for the virtualized IDE explorer (`#3391`).
 
 use gpui::{
-    Context, Div, FontFeatures, FontWeight, InteractiveElement, IntoElement, ParentElement, Render,
-    ScrollEvent, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    Context, Div, FocusHandle, FontFeatures, FontWeight, InteractiveElement, IntoElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, Render, ScrollEvent, ScrollHandle,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use orbyn_native_theme::ThemeTokens;
 use orbyn_native_ui::{OrbynThemeContext, to_gpui_hsla};
@@ -14,14 +15,16 @@ use super::explorer::{ExplorerRow, ExplorerRowKind, ExplorerState, GitStatusBadg
 pub struct ExplorerView {
     state: ExplorerState,
     scroll_handle: ScrollHandle,
+    filter_focus: FocusHandle,
 }
 
 impl ExplorerView {
     /// Creates an [`ExplorerView`] wrapping `state`.
-    pub fn new(state: ExplorerState) -> Self {
+    pub fn new(state: ExplorerState, cx: &mut Context<Self>) -> Self {
         Self {
             state,
             scroll_handle: ScrollHandle::new(),
+            filter_focus: cx.focus_handle(),
         }
     }
 
@@ -103,7 +106,6 @@ impl ExplorerView {
                         .text_color(to_gpui_hsla(c.ink_muted))
                         .child(chevron),
                 )
-                .child(div().text_color(to_gpui_hsla(c.ink_muted)).child("▸"))
                 .child(div().min_w_0().flex_1().text_ellipsis().child(row.label))
             }
             ExplorerRowKind::File { badge } => {
@@ -160,28 +162,51 @@ impl ExplorerView {
             )
     }
 
-    fn render_filter_bar(&self, tokens: ThemeTokens, cx: &mut Context<Self>) -> Div {
+    fn render_filter_bar(
+        &self,
+        tokens: ThemeTokens,
+        focused: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let c = tokens.colors;
-        let has_filter = !self.state.filter_query.trim().is_empty();
+        let has_filter = !self.state.filter_query.is_empty();
         let filter_label = if has_filter {
             self.state.filter_query.clone()
         } else {
             "Filter files...".to_string()
         };
         let filter_fg = if has_filter { c.ink } else { c.ink_muted };
+        let border_col = if focused { c.accent } else { c.border };
 
         let mut bar = div()
+            .id("explorer-filter-bar")
             .h(px(30.0))
             .w_full()
             .px(px(9.0))
             .rounded(px(tokens.radii.md))
             .bg(to_gpui_hsla(c.hover))
             .border_1()
-            .border_color(to_gpui_hsla(c.border))
+            .border_color(to_gpui_hsla(border_col))
             .flex()
             .items_center()
             .gap(px(7.0))
             .text_size(px(12.0))
+            .cursor_text()
+            .track_focus(&self.filter_focus)
+            .tab_index(0)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|view, _event: &MouseDownEvent, window, cx| {
+                    window.focus(&view.filter_focus, cx);
+                    cx.notify();
+                }),
+            )
+            .on_key_down(cx.listener(|view, event: &KeyDownEvent, _window, cx| {
+                if handle_filter_key(&mut view.state, &event.keystroke) {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
             .child(div().text_color(to_gpui_hsla(c.ink_muted)).child("⌕"))
             .child(
                 div()
@@ -198,6 +223,7 @@ impl ExplorerView {
                     .id("explorer-clear-filter")
                     .cursor_pointer()
                     .text_color(to_gpui_hsla(c.ink_muted))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(|view, _event, _window, cx| {
                         view.state.set_filter("");
                         cx.notify();
@@ -207,6 +233,58 @@ impl ExplorerView {
         }
         bar
     }
+}
+
+pub(crate) fn handle_filter_key(state: &mut ExplorerState, ks: &gpui::Keystroke) -> bool {
+    if ks.key == "escape" {
+        if !state.filter_query.is_empty() {
+            state.set_filter("");
+            return true;
+        }
+        return false;
+    }
+    if ks.key == "backspace" {
+        if !state.filter_query.is_empty() {
+            let mut next = state.filter_query.clone();
+            next.pop();
+            state.set_filter(next);
+            return true;
+        }
+        return false;
+    }
+    if ks.modifiers.platform || ks.modifiers.control {
+        return false;
+    }
+    if ks.key == "space" || ks.key_char.as_deref() == Some(" ") {
+        let mut next = state.filter_query.clone();
+        next.push(' ');
+        state.set_filter(next);
+        return true;
+    }
+    if let Some(ch) = ks
+        .key_char
+        .as_deref()
+        .filter(|s| !s.is_empty() && s.chars().all(|c| !c.is_control()))
+    {
+        let mut next = state.filter_query.clone();
+        next.push_str(ch);
+        state.set_filter(next);
+        return true;
+    }
+    if !ks.modifiers.alt
+        && ks.key.len() == 1
+        && let Some(c) = ks.key.chars().next().filter(|c| !c.is_control())
+    {
+        let mut next = state.filter_query.clone();
+        next.push(if ks.modifiers.shift {
+            c.to_ascii_uppercase()
+        } else {
+            c
+        });
+        state.set_filter(next);
+        return true;
+    }
+    false
 }
 
 fn badge_tint(badge: GitStatusBadge, tokens: ThemeTokens) -> orbyn_native_theme::RgbaColor {
@@ -220,7 +298,7 @@ fn badge_tint(badge: GitStatusBadge, tokens: ThemeTokens) -> orbyn_native_theme:
 }
 
 impl Render for ExplorerView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let bounds_h = f32::from(self.scroll_handle.bounds().size.height);
         if bounds_h > 0.0 {
             let offset_y = (-f32::from(self.scroll_handle.offset().y)).max(0.0);
@@ -268,7 +346,7 @@ impl Render for ExplorerView {
             .flex_col()
             .gap(px(6.0))
             .child(self.render_header(tokens))
-            .child(self.render_filter_bar(tokens, cx))
+            .child(self.render_filter_bar(tokens, self.filter_focus.is_focused(window), cx))
             .child(list)
     }
 }

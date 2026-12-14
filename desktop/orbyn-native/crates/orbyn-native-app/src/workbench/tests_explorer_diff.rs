@@ -419,3 +419,106 @@ fn syntax_highlighting_is_lossless_across_all_languages_and_jump_targets_validat
     assert_eq!(code.highlighted_line, Some(3));
     assert_eq!(code.visible_line_range(), 0..4);
 }
+
+fn test_ks(key: &str, key_char: Option<&str>, shift: bool, ctrl: bool) -> gpui::Keystroke {
+    gpui::Keystroke {
+        modifiers: gpui::Modifiers {
+            shift,
+            control: ctrl,
+            ..Default::default()
+        },
+        key: key.to_owned(),
+        key_char: key_char.map(str::to_owned),
+    }
+}
+
+#[test]
+fn explorer_filter_bar_key_handling_supports_typing_space_backspace_and_escape() {
+    let mut state = ExplorerState::new(vec![
+        ExplorerNode::file("src/alpha beta.rs", "alpha beta.rs"),
+        ExplorerNode::file("src/gamma.rs", "gamma.rs"),
+    ]);
+
+    assert!(explorer_view::handle_filter_key(
+        &mut state,
+        &test_ks("a", None, false, false)
+    ));
+    assert!(explorer_view::handle_filter_key(
+        &mut state,
+        &test_ks("l", Some("l"), false, false)
+    ));
+    assert!(explorer_view::handle_filter_key(
+        &mut state,
+        &test_ks("space", None, false, false)
+    ));
+    assert!(explorer_view::handle_filter_key(
+        &mut state,
+        &test_ks("b", None, true, false)
+    ));
+    assert_eq!(state.filter_query, "al B");
+
+    assert!(explorer_view::handle_filter_key(
+        &mut state,
+        &test_ks("backspace", None, false, false)
+    ));
+    assert_eq!(state.filter_query, "al ");
+
+    assert!(!explorer_view::handle_filter_key(
+        &mut state,
+        &test_ks("k", None, false, true)
+    ));
+    assert_eq!(state.filter_query, "al ");
+
+    assert!(explorer_view::handle_filter_key(
+        &mut state,
+        &test_ks("escape", None, false, false)
+    ));
+    assert!(state.filter_query.is_empty());
+    assert!(!explorer_view::handle_filter_key(
+        &mut state,
+        &test_ks("escape", None, false, false)
+    ));
+}
+
+#[test]
+fn workbench_open_file_resolves_safe_sources_placeholders_and_stage_hunk() {
+    assert!(read_safe_workspace_file("../Cargo.toml").is_none());
+    assert!(read_safe_workspace_file("/etc/passwd").is_none());
+
+    let mut wb = WorkbenchState::new();
+    wb.open_file("missing/example.rs", "");
+    assert_eq!(wb.pane_mode, WorkbenchPaneMode::Code);
+    assert_eq!(wb.active_file_path.as_deref(), Some("missing/example.rs"));
+    assert!(
+        wb.code_viewer
+            .lines
+            .first()
+            .is_some_and(|line| line.contains("missing/example.rs"))
+    );
+    assert!(!wb.file_sources.contains_key("missing/example.rs"));
+
+    wb.register_file_source("src/lib.rs", "pub fn ok() {}\n");
+    wb.open_file("src/lib.rs", "");
+    assert_eq!(wb.code_viewer.lines, vec!["pub fn ok() {}".to_owned()]);
+
+    let staged = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let staged_cb = std::sync::Arc::clone(&staged);
+    wb.diff_viewer.set_diff_text(
+        "diff --git a/src/lib.rs b/src/lib.rs\n--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1,1 +1,1 @@\n-old\n+new\n",
+    );
+    wb.diff_viewer.on_stage_hunk = Some(std::sync::Arc::new(move |path, id, is_staged| {
+        staged_cb
+            .lock()
+            .expect("lock staged")
+            .push(format!("stage_hunk:{path}:{id}:{is_staged}"));
+    }));
+    assert_eq!(wb.diff_viewer.toggle_stage_hunk(0), Some(true));
+    assert_eq!(wb.diff_viewer.toggle_stage_hunk(0), Some(false));
+    assert_eq!(
+        *staged.lock().expect("lock staged"),
+        vec![
+            "stage_hunk:src/lib.rs:0:true".to_owned(),
+            "stage_hunk:src/lib.rs:0:false".to_owned(),
+        ]
+    );
+}

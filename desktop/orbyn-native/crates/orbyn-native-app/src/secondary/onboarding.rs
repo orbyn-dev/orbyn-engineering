@@ -1,215 +1,406 @@
-//! Calm 3-step first-run onboarding state machine and GPUI renderer.
+//! Calm 3-step first-run onboarding GPUI renderer.
 
 use gpui::{
-    Context, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, px,
+    BorrowAppContext, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, div, px,
 };
 use orbyn_native_theme::ThemeMode;
-use orbyn_native_ui::{OrbynThemeContext, to_gpui_hsla};
+use orbyn_native_ui::{OrbynThemeContext, ProviderKind, ProviderLogo, to_gpui_hsla};
 
-use super::meta_badge;
 use super::settings::SettingsView;
+pub use super::settings_model::{ONBOARDING_PROVIDERS, OnboardingState, OnboardingStep};
+use super::settings_model::{ProviderConnectionStatus, provider_kind_from_id};
+use super::settings_sections::{
+    motion_toggle_button, primary_chip_button, selection_row_style, setting_row,
+};
+use super::settings_workspaces::workspace_input_box;
+use super::{meta_badge, status_pill};
 
-/// Steps in the calm 3-step first-run onboarding flow.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum OnboardingStep {
-    #[default]
-    WelcomeAppearance,
-    ConnectProvider,
-    PickProject,
+struct WorkspacePreset {
+    id: String,
+    label: String,
+    path: String,
 }
 
-impl OnboardingStep {
-    pub const fn number(self) -> u8 {
-        match self {
-            Self::WelcomeAppearance => 1,
-            Self::ConnectProvider => 2,
-            Self::PickProject => 3,
+fn onboarding_workspace_presets(view: &SettingsView) -> Vec<WorkspacePreset> {
+    let mut presets: Vec<WorkspacePreset> = Vec::new();
+    let mut push_unique = |id: String, label: String, path: String| {
+        if !presets.iter().any(|p| p.path == path) {
+            presets.push(WorkspacePreset { id, label, path });
         }
+    };
+    if let Ok(cwd) = std::env::current_dir()
+        && let Some(cwd_str) = cwd.to_str()
+    {
+        push_unique(
+            "cwd".into(),
+            "Current working directory".into(),
+            cwd_str.to_owned(),
+        );
     }
-
-    pub const fn title(self) -> &'static str {
-        match self {
-            Self::WelcomeAppearance => "Welcome & Appearance",
-            Self::ConnectProvider => "Connect Engine / Provider",
-            Self::PickProject => "Pick Project & Start",
-        }
+    push_unique(
+        "repo".into(),
+        "Orbyn Engineering".into(),
+        "~/Documents/Github/orbyn-engineering".into(),
+    );
+    push_unique(
+        "demo".into(),
+        "Demo workspace".into(),
+        "~/Workspaces/orbyn-demo".into(),
+    );
+    for ws in view.saved_workspaces() {
+        push_unique(ws.id.clone(), ws.name.clone(), ws.path.clone());
     }
+    presets
 }
 
-/// Deterministic state machine for the calm 3-step onboarding flow.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OnboardingState {
-    step: OnboardingStep,
-    selected_theme: ThemeMode,
-    connected_provider: Option<String>,
-    project_path: Option<String>,
-    completed: bool,
+fn current_repo_preset_path() -> String {
+    std::env::current_dir()
+        .ok()
+        .and_then(|p| p.to_str().map(str::to_owned))
+        .unwrap_or_else(|| "~/Documents/Github/orbyn-engineering".into())
 }
 
-impl OnboardingState {
-    pub fn new(initial_theme: ThemeMode) -> Self {
-        Self {
-            step: OnboardingStep::WelcomeAppearance,
-            selected_theme: initial_theme,
-            connected_provider: None,
-            project_path: None,
-            completed: false,
-        }
+fn provider_status_for_kind(view: &SettingsView, kind: ProviderKind) -> ProviderConnectionStatus {
+    view.providers()
+        .iter()
+        .find(|p| provider_kind_from_id(&p.id) == kind)
+        .map(|p| p.status)
+        .unwrap_or(ProviderConnectionStatus::NotInstalled)
+}
+
+fn render_step_appearance(
+    view: &SettingsView,
+    theme: &OrbynThemeContext,
+    cx: &mut Context<SettingsView>,
+) -> impl IntoElement {
+    let c = theme.tokens.colors;
+    let mut btns = div().flex().items_center().gap(px(8.0));
+    for mode in ThemeMode::ALL {
+        let active = view.theme() == mode;
+        let id = SharedString::from(format!("onboard-theme-{}", mode.id()));
+        btns = btns.child(
+            primary_chip_button(id, mode.label(), active, theme)
+                .px(px(14.0))
+                .py(px(7.0))
+                .on_click(cx.listener(move |view, _event, window, cx| {
+                    view.set_theme(mode);
+                    OrbynThemeContext::update_mode(cx, mode);
+                    view.notify_theme_change(mode, window, cx);
+                    cx.notify();
+                })),
+        );
     }
 
-    pub const fn step(&self) -> OnboardingStep {
-        self.step
+    let motion_btn =
+        motion_toggle_button("onboard-reduce-motion-toggle", view.reduce_motion(), theme).on_click(
+            cx.listener(|view, _event, window, cx| {
+                let enabled = view.toggle_reduce_motion();
+                cx.update_global::<OrbynThemeContext, _>(|theme, _| {
+                    theme.reduce_motion = enabled;
+                });
+                view.notify_reduce_motion_change(enabled, window, cx);
+                cx.notify();
+            }),
+        );
+
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(10.0))
+        .child(
+            div()
+                .text_size(px(theme.tokens.typography.body))
+                .text_color(to_gpui_hsla(c.text.t2))
+                .child("Choose your calm workspace appearance."),
+        )
+        .child(btns)
+        .child(setting_row("Reduce motion", theme, motion_btn))
+}
+
+fn render_step_providers(
+    view: &SettingsView,
+    theme: &OrbynThemeContext,
+    cx: &mut Context<SettingsView>,
+) -> impl IntoElement {
+    let c = theme.tokens.colors;
+    let selected = view.onboarding().connected_provider();
+    let mut list = div().flex().flex_col().gap(px(6.0));
+
+    for kind in ONBOARDING_PROVIDERS {
+        let status = provider_status_for_kind(view, kind);
+        let is_selected = selected.is_some_and(|s| provider_kind_from_id(s) == kind);
+        let (fg, bg, bd) = status.colors(theme);
+        let provider_id = kind.id();
+        let row_id = SharedString::from(format!("onboard-provider-{provider_id}"));
+
+        list = list.child(
+            selection_row_style(row_id, is_selected, theme)
+                .cursor_pointer()
+                .on_click(cx.listener(move |view, _event, window, cx| {
+                    if let Some(canonical_id) = view.select_onboarding_provider(provider_id) {
+                        view.notify_provider_change(&canonical_id, window, cx);
+                        cx.notify();
+                    }
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.0))
+                        .child(ProviderLogo::new(kind).size(18.0))
+                        .child(
+                            div()
+                                .text_size(px(theme.tokens.typography.meta))
+                                .text_color(to_gpui_hsla(c.text.t1))
+                                .child(kind.label()),
+                        ),
+                )
+                .child(status_pill(status.label(), fg, bg, bd, theme)),
+        );
     }
 
-    pub const fn step_number(&self) -> u8 {
-        self.step.number()
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .child(
+            div()
+                .text_size(px(theme.tokens.typography.body))
+                .text_color(to_gpui_hsla(c.text.t2))
+                .child("Pick a provider or local engine to connect right away."),
+        )
+        .child(list)
+}
+
+fn render_step_project(
+    view: &SettingsView,
+    focus: &FocusHandle,
+    theme: &OrbynThemeContext,
+    cx: &mut Context<SettingsView>,
+) -> impl IntoElement {
+    let c = theme.tokens.colors;
+    let active_path = view.onboarding().project_path();
+    let mut cards = div().flex().flex_col().gap(px(6.0));
+
+    for preset in onboarding_workspace_presets(view) {
+        let selected = active_path == Some(preset.path.as_str());
+        let path_click = preset.path.clone();
+        let row_id = SharedString::from(format!("onboard-workspace-{}", preset.id));
+        let badge = selected.then(|| {
+            status_pill(
+                "Selected",
+                c.semantic.green,
+                c.semantic.green_bg,
+                c.semantic.green_border,
+                theme,
+            )
+        });
+        cards = cards.child(
+            selection_row_style(row_id, selected, theme)
+                .cursor_pointer()
+                .on_click(cx.listener(move |view, _event, _window, cx| {
+                    view.select_onboarding_workspace(&path_click);
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(1.0))
+                        .child(
+                            div()
+                                .text_size(px(theme.tokens.typography.meta))
+                                .text_color(to_gpui_hsla(c.text.t1))
+                                .child(preset.label),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(theme.tokens.typography.caption))
+                                .text_color(to_gpui_hsla(c.text.t3))
+                                .child(preset.path),
+                        ),
+                )
+                .children(badge),
+        );
     }
 
-    pub const fn is_completed(&self) -> bool {
-        self.completed
-    }
+    let quick_actions = div()
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .child(
+            quick_action_btn("onboard-use-current-repo", "Use current repo", theme).on_click(
+                cx.listener(|view, _event, _window, cx| {
+                    view.select_onboarding_workspace(current_repo_preset_path());
+                    cx.notify();
+                }),
+            ),
+        )
+        .child(
+            quick_action_btn("onboard-use-demo-workspace", "Use demo workspace", theme).on_click(
+                cx.listener(|view, _event, _window, cx| {
+                    view.select_onboarding_workspace("~/Workspaces/orbyn-demo");
+                    cx.notify();
+                }),
+            ),
+        );
 
-    pub const fn selected_theme(&self) -> ThemeMode {
-        self.selected_theme
-    }
+    let custom_entry = div()
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .child(workspace_input_box(
+            "onboarding-workspace-input",
+            focus,
+            view.workspace_input(),
+            "Enter custom workspace path and press Enter...",
+            true,
+            theme,
+            cx,
+        ))
+        .child(
+            quick_action_btn("onboarding-workspace-apply-btn", "Use path", theme).on_click(
+                cx.listener(|view, _event, _window, cx| {
+                    let typed = view.workspace_input().trim().to_owned();
+                    if view.select_onboarding_workspace(typed) {
+                        view.set_workspace_input("");
+                        cx.notify();
+                    }
+                }),
+            ),
+        );
 
-    pub fn set_theme(&mut self, theme: ThemeMode) {
-        self.selected_theme = theme;
-    }
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(10.0))
+        .child(
+            div()
+                .text_size(px(theme.tokens.typography.body))
+                .text_color(to_gpui_hsla(c.text.t2))
+                .child(format!(
+                    "Workspace folder: {}",
+                    active_path.unwrap_or("Not chosen yet")
+                )),
+        )
+        .child(cards)
+        .child(quick_actions)
+        .child(custom_entry)
+}
 
-    pub fn connected_provider(&self) -> Option<&str> {
-        self.connected_provider.as_deref()
-    }
-
-    pub fn set_connected_provider(&mut self, provider: Option<String>) {
-        self.connected_provider = provider.filter(|p| !p.trim().is_empty());
-    }
-
-    pub fn project_path(&self) -> Option<&str> {
-        self.project_path.as_deref()
-    }
-
-    pub fn set_project_path(&mut self, path: Option<String>) {
-        self.project_path = path.filter(|p| !p.trim().is_empty());
-    }
-
-    /// Returns `true` when the current onboarding step has satisfied its prerequisites.
-    pub fn can_advance(&self) -> bool {
-        match self.step {
-            OnboardingStep::WelcomeAppearance => true,
-            OnboardingStep::ConnectProvider => self.connected_provider.is_some(),
-            OnboardingStep::PickProject => self.project_path.is_some(),
-        }
-    }
-
-    /// Advances to the next step (or completes onboarding from step 3) when `can_advance()` is true.
-    pub fn advance(&mut self) -> bool {
-        if !self.can_advance() {
-            return false;
-        }
-        match self.step {
-            OnboardingStep::WelcomeAppearance => {
-                self.step = OnboardingStep::ConnectProvider;
-                true
-            }
-            OnboardingStep::ConnectProvider => {
-                self.step = OnboardingStep::PickProject;
-                true
-            }
-            OnboardingStep::PickProject => self.complete(),
-        }
-    }
-
-    /// Navigates back one step. Returns `false` if already on step 1.
-    pub fn back(&mut self) -> bool {
-        match self.step {
-            OnboardingStep::WelcomeAppearance => false,
-            OnboardingStep::ConnectProvider => {
-                self.step = OnboardingStep::WelcomeAppearance;
-                true
-            }
-            OnboardingStep::PickProject => {
-                self.step = OnboardingStep::ConnectProvider;
-                true
-            }
-        }
-    }
-
-    /// Marks onboarding complete when on step 3 with a valid project selection.
-    pub fn complete(&mut self) -> bool {
-        if self.step == OnboardingStep::PickProject && self.can_advance() {
-            self.completed = true;
-            true
-        } else {
-            false
-        }
-    }
+fn quick_action_btn(
+    id: &'static str,
+    label: &'static str,
+    theme: &OrbynThemeContext,
+) -> gpui::Stateful<gpui::Div> {
+    let c = theme.tokens.colors;
+    div()
+        .id(id)
+        .px(px(10.0))
+        .py(px(5.0))
+        .rounded(px(theme.tokens.radii.sm))
+        .bg(to_gpui_hsla(c.surfaces.raise))
+        .border_1()
+        .border_color(to_gpui_hsla(c.borders.line2))
+        .text_size(px(theme.tokens.typography.caption))
+        .text_color(to_gpui_hsla(c.text.t1))
+        .cursor_pointer()
+        .child(label)
 }
 
 /// Renders the calm 3-step onboarding card inside `SettingsView`.
 pub(crate) fn render_onboarding_card(
     view: &SettingsView,
+    focus: &FocusHandle,
     theme: &OrbynThemeContext,
     cx: &mut Context<SettingsView>,
 ) -> impl IntoElement {
     let c = theme.tokens.colors;
     let onboarding = view.onboarding();
     let step = onboarding.step();
+    let can_back = step != OnboardingStep::WelcomeAppearance;
+    let can_advance = onboarding.can_advance();
 
-    let body = match step {
+    let body: gpui::AnyElement = match step {
         OnboardingStep::WelcomeAppearance => {
-            let mut btns = div().flex().items_center().gap(px(8.0));
-            for mode in ThemeMode::ALL {
-                let active = view.theme() == mode;
-                btns = btns.child(
-                    div()
-                        .id(SharedString::from(format!("onboard-theme-{}", mode.id())))
-                        .px(px(12.0))
-                        .py(px(6.0))
-                        .rounded(px(theme.tokens.radii.md))
-                        .bg(to_gpui_hsla(if active {
-                            c.button.btn
-                        } else {
-                            c.surfaces.raise
-                        }))
-                        .text_color(to_gpui_hsla(if active { c.button.btnt } else { c.text.t2 }))
-                        .text_size(px(theme.tokens.typography.meta))
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |view, _event, _window, cx| {
-                            view.set_theme(mode);
-                            OrbynThemeContext::update_mode(cx, mode);
-                            cx.notify();
-                        }))
-                        .child(mode.label()),
-                );
-            }
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(8.0))
-                .child(
-                    div()
-                        .text_size(px(theme.tokens.typography.body))
-                        .text_color(to_gpui_hsla(c.text.t2))
-                        .child("Choose your calm workspace appearance."),
-                )
-                .child(btns)
+            render_step_appearance(view, theme, cx).into_any_element()
         }
-        OnboardingStep::ConnectProvider => div()
-            .text_size(px(theme.tokens.typography.body))
-            .text_color(to_gpui_hsla(c.text.t2))
-            .child(format!(
-                "Connected provider: {}",
-                onboarding.connected_provider().unwrap_or("None selected")
-            )),
-        OnboardingStep::PickProject => div()
-            .text_size(px(theme.tokens.typography.body))
-            .text_color(to_gpui_hsla(c.text.t2))
-            .child(format!(
-                "Workspace folder: {}",
-                onboarding.project_path().unwrap_or("Not chosen yet")
-            )),
+        OnboardingStep::ConnectProvider => {
+            render_step_providers(view, theme, cx).into_any_element()
+        }
+        OnboardingStep::PickProject => {
+            render_step_project(view, focus, theme, cx).into_any_element()
+        }
+    };
+
+    let mut back_btn = footer_btn(
+        "onboarding-back-btn",
+        "Back",
+        c.surfaces.raise,
+        if can_back {
+            c.borders.line2
+        } else {
+            c.borders.line
+        },
+        if can_back { c.text.t2 } else { c.text.t4 },
+        theme,
+    );
+    back_btn = if can_back {
+        back_btn
+            .cursor_pointer()
+            .on_click(cx.listener(|view, _event, _window, cx| {
+                view.onboarding_mut().back();
+                cx.notify();
+            }))
+    } else {
+        back_btn.cursor_default()
+    };
+
+    let skip_btn = footer_btn(
+        "onboarding-skip-btn",
+        "Skip setup",
+        c.surfaces.raise,
+        c.borders.line,
+        c.text.t3,
+        theme,
+    )
+    .cursor_pointer()
+    .on_click(cx.listener(|view, _event, window, cx| {
+        view.skip_onboarding();
+        view.notify_onboarding_complete(window, cx);
+        cx.notify();
+    }));
+
+    let (next_bg, next_bd, next_fg) = if can_advance {
+        (c.button.btn, c.button.btn, c.button.btnt)
+    } else {
+        (c.surfaces.raise, c.borders.line, c.text.t4)
+    };
+    let next_label = if step == OnboardingStep::PickProject {
+        "Start Orbyn"
+    } else {
+        "Continue"
+    };
+    let mut next_btn = footer_btn(
+        "onboarding-next-btn",
+        next_label,
+        next_bg,
+        next_bd,
+        next_fg,
+        theme,
+    );
+    next_btn = if can_advance {
+        next_btn
+            .cursor_pointer()
+            .on_click(cx.listener(|view, _event, window, cx| {
+                if view.complete_onboarding() {
+                    view.notify_onboarding_complete(window, cx);
+                }
+                cx.notify();
+            }))
+    } else {
+        next_btn.cursor_default()
     };
 
     div()
@@ -237,46 +428,41 @@ pub(crate) fn render_onboarding_card(
         .child(body)
         .child(
             div()
+                .pt(px(6.0))
+                .border_t_1()
+                .border_color(to_gpui_hsla(c.borders.line))
                 .flex()
                 .items_center()
                 .justify_between()
+                .child(back_btn)
                 .child(
                     div()
-                        .id("onboarding-back-btn")
-                        .px(px(12.0))
-                        .py(px(6.0))
-                        .rounded(px(theme.tokens.radii.md))
-                        .bg(to_gpui_hsla(c.surfaces.raise))
-                        .text_size(px(theme.tokens.typography.meta))
-                        .text_color(to_gpui_hsla(c.text.t2))
-                        .cursor_pointer()
-                        .on_click(cx.listener(|view, _event, _window, cx| {
-                            view.onboarding_mut().back();
-                            cx.notify();
-                        }))
-                        .child("Back"),
-                )
-                .child(
-                    div()
-                        .id("onboarding-next-btn")
-                        .px(px(12.0))
-                        .py(px(6.0))
-                        .rounded(px(theme.tokens.radii.md))
-                        .bg(to_gpui_hsla(c.button.btn))
-                        .text_size(px(theme.tokens.typography.meta))
-                        .text_color(to_gpui_hsla(c.button.btnt))
-                        .cursor_pointer()
-                        .on_click(cx.listener(|view, _event, _window, cx| {
-                            if view.onboarding_mut().advance() && view.onboarding().is_completed() {
-                                view.set_show_onboarding(false);
-                            }
-                            cx.notify();
-                        }))
-                        .child(if step == OnboardingStep::PickProject {
-                            "Start Orbyn"
-                        } else {
-                            "Continue"
-                        }),
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(skip_btn)
+                        .child(next_btn),
                 ),
         )
+}
+
+fn footer_btn(
+    id: &'static str,
+    label: &'static str,
+    bg: orbyn_native_theme::RgbaColor,
+    bd: orbyn_native_theme::RgbaColor,
+    fg: orbyn_native_theme::RgbaColor,
+    theme: &OrbynThemeContext,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .px(px(12.0))
+        .py(px(6.0))
+        .rounded(px(theme.tokens.radii.md))
+        .bg(to_gpui_hsla(bg))
+        .border_1()
+        .border_color(to_gpui_hsla(bd))
+        .text_size(px(theme.tokens.typography.meta))
+        .text_color(to_gpui_hsla(fg))
+        .child(label)
 }

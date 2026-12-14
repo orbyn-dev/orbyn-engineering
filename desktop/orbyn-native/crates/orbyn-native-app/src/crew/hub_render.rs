@@ -4,16 +4,29 @@ use gpui::{
     ClickEvent, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, Window, div, px,
 };
-use orbyn_native_theme::ThemeTokens;
-use orbyn_native_ui::{BotFace, to_gpui_hsla};
+use orbyn_native_theme::{RgbaColor, ThemeTokens};
+use orbyn_native_ui::{BotFace, ProviderLogo, to_gpui_hsla};
 
 use crate::crew::hub::{CrewCardModel, CrewHubState};
 use crate::crew::session_plan::PlanProgress;
+use crate::crew::team_setup::ProviderKind;
 use crate::crew::{CrewHubAction, CrewRole, LivingCrewWorkspace};
 
 /// Renders the 4 equal-height Crew Hub cards above the Living Team Collaboration Strip.
 pub fn render_crew_hub(
     state: &CrewHubState,
+    plan_revision: u32,
+    progress: PlanProgress,
+    tokens: &ThemeTokens,
+    cx: &mut Context<LivingCrewWorkspace>,
+) -> impl IntoElement {
+    render_crew_hub_with_state(state, None, true, plan_revision, progress, tokens, cx)
+}
+
+pub(crate) fn render_crew_hub_with_state(
+    state: &CrewHubState,
+    editing_role: Option<CrewRole>,
+    peek_open: bool,
     plan_revision: u32,
     progress: PlanProgress,
     tokens: &ThemeTokens,
@@ -26,7 +39,14 @@ pub fn render_crew_hub(
         .gap(px(tokens.spacing.md));
 
     for card in &state.cards {
-        cards_row = cards_row.child(render_crew_card(card, state.selected_peek_role, tokens, cx));
+        cards_row = cards_row.child(render_crew_card(
+            card,
+            state.selected_peek_role,
+            editing_role,
+            peek_open,
+            tokens,
+            cx,
+        ));
     }
 
     div()
@@ -37,6 +57,7 @@ pub fn render_crew_hub(
         .child(cards_row)
         .child(render_collaboration_strip(
             state,
+            peek_open,
             plan_revision,
             progress,
             tokens,
@@ -44,16 +65,28 @@ pub fn render_crew_hub(
         ))
 }
 
+#[derive(Clone, Copy)]
+enum CardBtnStyle {
+    Default,
+    ActiveAccent,
+    ActivePrimary,
+}
+
 fn render_crew_card(
     card: &CrewCardModel,
     selected_peek: Option<CrewRole>,
+    editing_role: Option<CrewRole>,
+    peek_open: bool,
     tokens: &ThemeTokens,
     cx: &mut Context<LivingCrewWorkspace>,
 ) -> impl IntoElement {
     let c = tokens.colors;
     let role = card.role;
+    let idx = role.index();
+    let is_peeked = peek_open && selected_peek == Some(role);
+    let is_editing = editing_role == Some(role);
     let (status_fg, status_bg, status_border) = card.status.badge_colors(&c);
-    let card_border = if selected_peek == Some(role) {
+    let card_border = if is_peeked || is_editing {
         c.semantic.accent_border
     } else {
         c.borders.line
@@ -118,7 +151,11 @@ fn render_crew_card(
         )
         .child(status_pill);
 
+    let provider_kind = ProviderKind::from_label(&card.provider_label).ui_provider();
     let provider_pill = div()
+        .flex()
+        .items_center()
+        .gap(px(6.0))
         .px(px(8.0))
         .py(px(3.0))
         .rounded(px(tokens.radii.sm))
@@ -127,9 +164,15 @@ fn render_crew_card(
         .border_color(to_gpui_hsla(c.borders.line))
         .text_size(px(tokens.typography.caption))
         .text_color(to_gpui_hsla(c.text.t2))
+        .child(ProviderLogo::new(provider_kind).size(13.0))
         .child(format!("{} · {}", card.provider_label, card.model_label));
 
     let chevron = if card.details_expanded { "▾" } else { "▸" };
+    let details_border = if card.details_expanded {
+        c.borders.line2
+    } else {
+        c.borders.line
+    };
     let mut details = div()
         .w_full()
         .flex()
@@ -138,11 +181,11 @@ fn render_crew_card(
         .rounded(px(tokens.radii.md))
         .bg(to_gpui_hsla(c.surfaces.bg))
         .border_1()
-        .border_color(to_gpui_hsla(c.borders.line))
+        .border_color(to_gpui_hsla(details_border))
         .p(px(tokens.spacing.sm))
         .child(
             div()
-                .id(SharedString::from(format!("crew-details-{}", role.id())))
+                .id(SharedString::from(format!("hub-details-btn-{idx}")))
                 .w_full()
                 .flex()
                 .items_center()
@@ -151,6 +194,7 @@ fn render_crew_card(
                 .text_size(px(tokens.typography.caption))
                 .text_color(to_gpui_hsla(c.text.t2))
                 .on_click(cx.listener(move |view, _event, _window, cx| {
+                    cx.stop_propagation();
                     view.hub.toggle_details(role);
                     cx.notify();
                 }))
@@ -158,7 +202,11 @@ fn render_crew_card(
                 .child(
                     div()
                         .text_size(px(tokens.typography.micro))
-                        .text_color(to_gpui_hsla(c.text.t4))
+                        .text_color(to_gpui_hsla(if card.details_expanded {
+                            c.semantic.accent
+                        } else {
+                            c.text.t4
+                        }))
                         .child(if card.details_expanded {
                             "Hide"
                         } else {
@@ -191,31 +239,42 @@ fn render_crew_card(
         .justify_end()
         .gap(px(6.0))
         .child(card_btn(
-            SharedString::from(format!("crew-new-thread-{}", role.id())),
+            SharedString::from(format!("hub-new-thread-{idx}")),
             "New thread",
-            false,
+            CardBtnStyle::Default,
             tokens,
             cx.listener(move |view, _e, _w, cx| {
+                cx.stop_propagation();
                 view.dispatch_action(CrewHubAction::NewThread(role));
                 cx.notify();
             }),
         ))
         .child(card_btn(
-            SharedString::from(format!("crew-edit-{}", role.id())),
+            SharedString::from(format!("hub-edit-{idx}")),
             "Edit",
-            false,
+            if is_editing {
+                CardBtnStyle::ActiveAccent
+            } else {
+                CardBtnStyle::Default
+            },
             tokens,
             cx.listener(move |view, _e, _w, cx| {
+                cx.stop_propagation();
                 view.dispatch_action(CrewHubAction::EditBot(role));
                 cx.notify();
             }),
         ))
         .child(card_btn(
-            SharedString::from(format!("crew-peek-{}", role.id())),
+            SharedString::from(format!("hub-peek-{idx}")),
             "Peek",
-            true,
+            if is_peeked {
+                CardBtnStyle::ActivePrimary
+            } else {
+                CardBtnStyle::Default
+            },
             tokens,
             cx.listener(move |view, _e, _w, cx| {
+                cx.stop_propagation();
                 view.dispatch_action(CrewHubAction::PeekBot(role));
                 cx.notify();
             }),
@@ -271,15 +330,19 @@ fn render_crew_card(
 fn card_btn(
     id: SharedString,
     label: &'static str,
-    primary: bool,
+    style: CardBtnStyle,
     tokens: &ThemeTokens,
     handler: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
     let c = tokens.colors;
-    let (bg, fg, border) = if primary {
-        (c.button.btn, c.button.btnt, c.button.btn)
-    } else {
-        (c.surfaces.raise, c.text.t1, c.borders.line2)
+    let (bg, fg, border): (RgbaColor, RgbaColor, RgbaColor) = match style {
+        CardBtnStyle::Default => (c.surfaces.raise, c.text.t1, c.borders.line2),
+        CardBtnStyle::ActiveAccent => (
+            c.semantic.accent_bg,
+            c.semantic.accent,
+            c.semantic.accent_border,
+        ),
+        CardBtnStyle::ActivePrimary => (c.button.btn, c.button.btnt, c.semantic.accent_border),
     };
     div()
         .id(id)
@@ -319,6 +382,7 @@ fn detail_kv_row(label: &str, value: &str, tokens: &ThemeTokens) -> impl IntoEle
 
 fn render_collaboration_strip(
     state: &CrewHubState,
+    peek_open: bool,
     plan_revision: u32,
     progress: PlanProgress,
     tokens: &ThemeTokens,
@@ -333,7 +397,7 @@ fn render_collaboration_strip(
 
     for node in &state.handoff_nodes {
         let role = node.role;
-        let is_selected = state.selected_peek_role == Some(role);
+        let is_selected = peek_open && state.selected_peek_role == Some(role);
         let (node_bg, node_border) = if is_selected {
             (c.semantic.accent_bg, c.semantic.accent_border)
         } else {
@@ -356,6 +420,7 @@ fn render_collaboration_strip(
                 .border_color(to_gpui_hsla(node_border))
                 .cursor_pointer()
                 .on_click(cx.listener(move |view, _event, _window, cx| {
+                    cx.stop_propagation();
                     view.dispatch_action(CrewHubAction::PeekBot(role));
                     cx.notify();
                 }))

@@ -479,3 +479,6 @@ fn living_crew_workspace_dispatches_end_to_end_actions() {
     ws.dispatch_action(CrewHubAction::SetCheckpoint);
     assert_eq!(ws.session_plan.updates_since_checkpoint, 0);
 }
+
+#[path = "tests_interactive.rs"]
+mod interactive;

@@ -2,7 +2,10 @@
 
 use std::sync::Arc;
 
-use super::terminal_pty::{PtyAdapter, PtyConnectionStatus, PtyError, TerminalEmulator};
+use super::terminal_pty::{
+    DaemonPtyStreamAdapter, LocalPtyAdapter, PtyAdapter, PtyConnectionStatus, PtyError,
+    TerminalEmulator,
+};
 pub use super::terminal_view::TerminalDockView;
 
 pub const TERMINAL_SPLITTER_HIT_PX: f32 = 5.0;
@@ -112,6 +115,7 @@ pub struct TerminalTab {
     pub emulator: TerminalEmulator,
     pub selection_range: Option<((usize, usize), (usize, usize))>,
     pub split_active: bool,
+    pub split_emulator: Option<TerminalEmulator>,
 }
 
 /// Callback invoked when forwarding selected terminal text to the composer.
@@ -140,6 +144,7 @@ impl TerminalDockState {
             emulator: TerminalEmulator::new(DEFAULT_COLS, DEFAULT_ROWS, DEFAULT_SCROLLBACK),
             selection_range: None,
             split_active: false,
+            split_emulator: None,
         };
         Self {
             tabs: vec![tab],
@@ -164,6 +169,22 @@ impl TerminalDockState {
         self.adapter = adapter;
     }
 
+    pub fn attach_interactive_fallback(&mut self) {
+        self.set_adapter(Some(Arc::new(DaemonPtyStreamAdapter::new_connected_echo())));
+        if let Some(tab) = self.active_tab_mut()
+            && tab.emulator.copy_visible_text().is_empty()
+        {
+            tab.emulator.feed_bytes(b"orbyn-sh$ ");
+        }
+    }
+
+    pub fn attach_default_pty(&mut self) {
+        match LocalPtyAdapter::spawn_default_shell() {
+            Ok(pty) => self.set_adapter(Some(Arc::new(pty))),
+            Err(_) => self.attach_interactive_fallback(),
+        }
+    }
+
     pub fn active_tab(&self) -> Option<&TerminalTab> {
         self.tabs.iter().find(|t| t.id == self.active_tab_id)
     }
@@ -182,6 +203,7 @@ impl TerminalDockState {
             emulator: TerminalEmulator::new(DEFAULT_COLS, DEFAULT_ROWS, DEFAULT_SCROLLBACK),
             selection_range: None,
             split_active: false,
+            split_emulator: None,
         });
         self.active_tab_id = id;
         self.visible = true;
@@ -222,9 +244,26 @@ impl TerminalDockState {
         self.active_tab_mut()
             .map(|t| {
                 t.split_active = !t.split_active;
+                if t.split_active && t.split_emulator.is_none() {
+                    let mut emu =
+                        TerminalEmulator::new(DEFAULT_COLS / 2, DEFAULT_ROWS, DEFAULT_SCROLLBACK);
+                    emu.feed_bytes(b"Split pane ready\r\n$ ");
+                    t.split_emulator = Some(emu);
+                }
                 t.split_active
             })
             .unwrap_or(false)
+    }
+
+    pub fn select_line_range(&mut self, anchor_row: usize, end_row: usize, max_col: usize) {
+        if let Some(tab) = self.active_tab_mut() {
+            let (r0, r1) = if anchor_row <= end_row {
+                (anchor_row, end_row)
+            } else {
+                (end_row, anchor_row)
+            };
+            tab.selection_range = Some(((r0, 0), (r1, max_col)));
+        }
     }
 
     pub fn toggle_maximize(&mut self) -> bool {
@@ -337,87 +376,4 @@ pub(crate) fn selection_contains(
     };
     let (start, end) = if a <= b { (a, b) } else { (b, a) };
     (row, col) >= start && (row, col) <= end
-}
-
-pub(crate) fn handle_splitter_key(splitter: &mut TerminalSplitter, ks: &gpui::Keystroke) -> bool {
-    match ks.key.as_str() {
-        "up" => {
-            splitter.nudge_up(ks.modifiers.shift);
-            true
-        }
-        "down" => {
-            splitter.nudge_down(ks.modifiers.shift);
-            true
-        }
-        _ => false,
-    }
-}
-
-pub(crate) fn handle_body_scroll(state: &mut TerminalDockState, delta: gpui::ScrollDelta) -> bool {
-    let lines = match delta {
-        gpui::ScrollDelta::Lines(pt) => pt.y.round() as i32,
-        gpui::ScrollDelta::Pixels(pt) => (f32::from(pt.y) / 16.0).round() as i32,
-    };
-    if lines == 0 {
-        return false;
-    }
-    if let Some(tab) = state.active_tab_mut() {
-        tab.emulator.scroll_display(lines);
-        return true;
-    }
-    false
-}
-
-pub(crate) fn handle_body_key(state: &mut TerminalDockState, ks: &gpui::Keystroke) -> bool {
-    let (Some(bytes), Some(ad)) = (keystroke_to_pty_bytes(ks), &state.adapter) else {
-        return false;
-    };
-    let _ = ad.write_input(&bytes);
-    state.pump_pty_output();
-    true
-}
-
-pub(crate) fn handle_footer_key(state: &mut TerminalDockState, ks: &gpui::Keystroke) {
-    if (ks.modifiers.platform || ks.modifiers.control) && ks.key.eq_ignore_ascii_case("k") {
-        state.clear_active_tab();
-        return;
-    }
-    match ks.key.as_str() {
-        "enter" => {
-            let _ = state.submit_command_line();
-        }
-        "backspace" => {
-            state.input_buffer.pop();
-        }
-        _ if !ks.modifiers.platform && !ks.modifiers.control => {
-            if let Some(ch) = &ks.key_char {
-                state.input_buffer.push_str(ch);
-            }
-        }
-        _ => {}
-    }
-}
-
-pub(crate) fn keystroke_to_pty_bytes(ks: &gpui::Keystroke) -> Option<Vec<u8>> {
-    if ks.modifiers.control && ks.key.len() == 1 {
-        let b = ks.key.as_bytes()[0].to_ascii_lowercase();
-        if b.is_ascii_lowercase() {
-            return Some(vec![b - b'a' + 1]);
-        }
-    }
-    match ks.key.as_str() {
-        "enter" => Some(b"\r".to_vec()),
-        "backspace" => Some(b"\x7f".to_vec()),
-        "tab" => Some(b"\t".to_vec()),
-        "escape" => Some(b"\x1b".to_vec()),
-        "up" => Some(b"\x1b[A".to_vec()),
-        "down" => Some(b"\x1b[B".to_vec()),
-        "right" => Some(b"\x1b[C".to_vec()),
-        "left" => Some(b"\x1b[D".to_vec()),
-        "space" => Some(b" ".to_vec()),
-        _ if !ks.modifiers.platform && !ks.modifiers.control => {
-            ks.key_char.as_ref().map(|s| s.as_bytes().to_vec())
-        }
-        _ => None,
-    }
 }

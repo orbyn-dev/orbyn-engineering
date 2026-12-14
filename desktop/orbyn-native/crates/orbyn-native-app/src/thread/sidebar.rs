@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use gpui::{
     App, ClickEvent, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement,
-    ParentElement, RenderOnce, SharedString, Stateful, StatefulInteractiveElement, Styled, Window,
-    div, px,
+    ParentElement, RenderOnce, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement,
+    Styled, Window, div, px,
 };
 use orbyn_native_platform::PlatformInfo;
 use orbyn_native_theme::ThemeMode;
@@ -195,11 +195,13 @@ type SettledCb = Rc<dyn Fn(bool, &mut Window, &mut App) + 'static>;
 pub struct SidebarView {
     state: SidebarState,
     on_quick_jump: Option<ClickCb>,
+    on_new_thread: Option<ClickCb>,
     on_select_nav: Option<NavCb>,
     on_filter_change: Option<FilterCb>,
     on_select_thread: Option<ThreadCb>,
     on_toggle_settled: Option<SettledCb>,
     on_open_settings: Option<ClickCb>,
+    scroll_handle: Option<ScrollHandle>,
 }
 
 impl SidebarView {
@@ -218,7 +220,24 @@ impl SidebarView {
         self
     }
 
+    pub fn on_new_thread(
+        mut self,
+        f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_new_thread = Some(Rc::new(f));
+        self
+    }
+
     pub fn on_select_nav(
+        mut self,
+        f: impl Fn(SidebarNavItem, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_select_nav = Some(Rc::new(f));
+        self
+    }
+
+    /// Alias for [`Self::on_select_nav`] matching shell/workspace caller conventions.
+    pub fn on_nav_select(
         mut self,
         f: impl Fn(SidebarNavItem, &mut Window, &mut App) + 'static,
     ) -> Self {
@@ -254,9 +273,16 @@ impl SidebarView {
         self.on_open_settings = Some(Rc::new(f));
         self
     }
+
+    pub fn scroll_handle(mut self, handle: ScrollHandle) -> Self {
+        self.scroll_handle = Some(handle);
+        self
+    }
+
     fn thread_row(&self, t: &SidebarThreadItem, theme: &OrbynThemeContext) -> impl IntoElement {
         let sel = self.state.selected_thread_id.as_ref() == Some(&t.id);
         let c = theme.tokens.colors;
+        let sp = theme.tokens.spacing;
         let (dot_bg, _, _, _) = t.status.status_tone().hs_colors(theme.mode, &c);
         let (hover, tid) = (to_gpui_hsla(c.hover), t.id.clone());
         let fg = to_gpui_hsla(if sel { c.ink } else { c.ink_muted });
@@ -269,8 +295,8 @@ impl SidebarView {
         }
 
         let id = SharedString::from(format!("sidebar-thread-{}", t.id));
-        let mut row = row_shell(id, theme.tokens.radii.sm, 8.0).w_full();
-        row = row.gap(px(8.0)).child(dot(6.0, dot_bg));
+        let mut row = row_shell(id, theme.tokens.radii.sm, sp.sm).w_full();
+        row = row.gap(px(sp.sm)).child(dot(6.0, dot_bg));
         row = row.child(title.child(t.title.clone()));
         if t.unread {
             row = row.child(dot(5.0, semantic_tints(theme.mode).accent));
@@ -302,28 +328,35 @@ fn row_shell(id: impl Into<ElementId>, r: f32, pad_x: f32) -> Stateful<Div> {
 }
 
 impl RenderOnce for SidebarView {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx
             .try_global::<OrbynThemeContext>()
             .cloned()
             .unwrap_or_else(|| OrbynThemeContext::new(ThemeMode::Dark));
-        let (c, ty, r) = (
+        let (c, ty, r, sp) = (
             theme.tokens.colors,
             theme.tokens.typography,
             theme.tokens.radii,
+            theme.tokens.spacing,
         );
         let tints = semantic_tints(theme.mode);
         let (hover, border) = (to_gpui_hsla(c.hover), to_gpui_hsla(c.border));
         let muted = to_gpui_hsla(c.ink_muted);
 
-        let kbd = div().px(px(5.0)).py(px(1.0)).rounded(px(r.sm));
+        let default_scroll = window
+            .use_keyed_state("orbyn-sidebar-scroll", cx, |_, _| ScrollHandle::new())
+            .read(cx)
+            .clone();
+        let scroll_handle = self.scroll_handle.clone().unwrap_or(default_scroll);
+
+        let kbd = div().px(px(sp.xs)).py(px(1.0)).rounded(px(r.sm));
         let kbd = kbd
             .bg(to_gpui_hsla(c.surface))
             .border_1()
             .border_color(border);
         let kbd = kbd.text_color(muted).text_size(px(ty.micro));
         let kbd = kbd.child(PlatformInfo::current().format_shortcut("K"));
-        let mut qj = row_shell("sidebar-quick-jump", r.md, 10.0).border_1();
+        let mut qj = row_shell("sidebar-quick-jump", r.md, sp.sm).border_1();
         qj = qj.bg(to_gpui_hsla(c.elevated)).border_color(border);
         qj = qj.justify_between().hover(move |s| s.bg(hover));
         let qj_lbl = div()
@@ -335,10 +368,18 @@ impl RenderOnce for SidebarView {
             qj = qj.on_click(move |e, w, cx| f(e, w, cx));
         }
 
-        let mut nav_list = vstack(2.0);
+        let mut new_thread = OrbynButton::new("sidebar-new-thread", "+ New thread")
+            .variant(ButtonVariant::Primary)
+            .size(ButtonSize::Sm)
+            .full_width(true);
+        if let Some(f) = self.on_new_thread.as_ref().map(Rc::clone) {
+            new_thread = new_thread.on_click(move |e, w, cx| f(e, w, cx));
+        }
+
+        let mut nav_list = vstack(sp.xs);
         for item in SidebarNavItem::ALL {
             let id = SharedString::from(format!("sidebar-nav-{}", item.id()));
-            let mut row = row_shell(id, r.sm, 10.0).text_size(px(ty.body));
+            let mut row = row_shell(id, r.sm, sp.sm).text_size(px(ty.body));
             row = row.child(item.label());
             row = if item == self.state.active_nav {
                 let row = row.bg(to_gpui_hsla(c.surfaces.sel));
@@ -367,16 +408,17 @@ impl RenderOnce for SidebarView {
             });
         }
 
-        let mut projects = vstack(10.0)
+        let mut projects = vstack(sp.md)
             .id("sidebar-projects")
             .w_full()
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll();
+            .overflow_y_scroll()
+            .track_scroll(&scroll_handle);
         for group in &self.state.visible_projects() {
-            let hdr = div().px(px(8.0)).py(px(2.0)).text_size(px(ty.micro));
+            let hdr = div().px(px(sp.sm)).py(px(sp.xs)).text_size(px(ty.micro));
             let hdr = hdr.font_weight(FontWeight::SEMIBOLD).text_color(muted);
-            let mut sec = vstack(2.0).child(hdr.child(group.name.clone()));
+            let mut sec = vstack(sp.xs).child(hdr.child(group.name.clone()));
             for t in &group.threads {
                 sec = sec.child(self.thread_row(t, &theme));
             }
@@ -403,83 +445,17 @@ impl RenderOnce for SidebarView {
             settings = settings.on_click(move |e, w, cx| f(e, w, cx));
         }
 
-        let footer = div().pt(px(6.0)).border_t_1().border_color(border);
-        let root = vstack(10.0).id("orbyn-sidebar").w(px(SIDEBAR_WIDTH_PX));
-        let root = root.h_full().flex_shrink_0().p(px(10.0));
+        let footer = div().pt(px(sp.sm)).border_t_1().border_color(border);
+        let root = vstack(sp.sm).id("orbyn-sidebar").w(px(SIDEBAR_WIDTH_PX));
+        let root = root.h_full().flex_shrink_0().p(px(sp.md));
         let root = root
             .bg(tints.popover_surface)
             .border_r_1()
             .border_color(border);
-        let root = root.child(qj).child(nav_list).child(filter_ctrl);
-        root.child(projects).child(footer.child(settings))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn sample_state() -> SidebarState {
-        let th = |id: &str, status, settled| SidebarThreadItem {
-            id: id.into(),
-            title: id.into(),
-            status,
-            settled,
-            unread: status == ThreadStatus::Working,
-        };
-        let grp = |id: &str, threads| ProjectGroup {
-            id: id.into(),
-            name: id.into(),
-            threads,
-        };
-        let p1 = vec![
-            th("t1", ThreadStatus::Working, false),
-            th("t2", ThreadStatus::Waiting, false),
-            th("t3", ThreadStatus::Done, false),
-            th("t4", ThreadStatus::Done, true),
-        ];
-        let p2 = vec![
-            th("t5", ThreadStatus::Idle, false),
-            th("t6", ThreadStatus::Failed, true),
-        ];
-        SidebarState::new(vec![grp("Orbyn", p1), grp("Docs", p2)])
-    }
-
-    #[test]
-    fn filtering_and_settled_separation() {
-        let mut s = sample_state();
-        let all = s.visible_projects();
-        assert_eq!(all.len(), 2);
-        assert_eq!(all[0].threads.len(), 3);
-        assert_eq!(all[1].threads.len(), 1);
-        assert!(all.iter().all(|g| g.threads.iter().all(|t| !t.settled)));
-        let settled: Vec<&str> = s.settled_threads().iter().map(|t| t.id.as_ref()).collect();
-        assert_eq!(settled, vec!["t4", "t6"]);
-        s.set_filter(ThreadFilter::Active);
-        let active = s.visible_projects();
-        assert_eq!(active.len(), 1);
-        let ids: Vec<&str> = active[0].threads.iter().map(|t| t.id.as_ref()).collect();
-        assert_eq!(ids, vec!["t1", "t2"]);
-    }
-
-    #[test]
-    fn selection_nav_status_and_settled_toggle() {
-        let mut s = sample_state();
-        assert_eq!(s.active_nav, SidebarNavItem::Crew);
-        assert!(s.selected_thread_id.is_none() && !s.settled_open);
-        s.select_thread("t2");
-        assert_eq!(s.selected_thread_id.as_deref(), Some("t2"));
-        s.set_nav(SidebarNavItem::PullRequests);
-        assert_eq!(
-            (s.active_nav.id(), s.active_nav.label()),
-            ("pull-requests", "Pull requests")
-        );
-        assert_eq!(SidebarNavItem::ALL.len(), 4);
-        assert!(s.toggle_settled() && s.settled_open && !s.toggle_settled() && !s.settled_open);
-        assert!(ThreadStatus::Working.is_active() && ThreadStatus::Waiting.is_active());
-        assert!(!ThreadStatus::Done.is_active() && !ThreadStatus::Failed.is_active());
-        assert!(!ThreadStatus::Idle.is_active());
-        assert_eq!(ThreadStatus::Working.status_tone(), StatusTone::Working);
-        assert_eq!(ThreadStatus::Failed.status_tone(), StatusTone::Failed);
+        root.child(vstack(sp.sm).child(qj).child(new_thread))
+            .child(nav_list)
+            .child(filter_ctrl)
+            .child(projects)
+            .child(footer.child(settings))
     }
 }

@@ -51,6 +51,34 @@ impl ProviderKind {
             Self::Custom => "Custom",
         }
     }
+
+    /// Parses a provider label (case-insensitive), falling back to [`Self::Custom`].
+    pub fn from_label(label: &str) -> Self {
+        match label.trim().to_ascii_lowercase().as_str() {
+            "claude" => Self::Claude,
+            "codex" => Self::Codex,
+            "gemini" => Self::Gemini,
+            "deepseek" => Self::DeepSeek,
+            "cursor" => Self::Cursor,
+            "opencode" => Self::OpenCode,
+            "ollama" => Self::Ollama,
+            _ => Self::Custom,
+        }
+    }
+
+    /// Maps this provider to [`orbyn_native_ui::ProviderKind`] for rendering vector logos.
+    pub const fn ui_provider(self) -> orbyn_native_ui::ProviderKind {
+        match self {
+            Self::Claude => orbyn_native_ui::ProviderKind::Claude,
+            Self::Codex => orbyn_native_ui::ProviderKind::Codex,
+            Self::Gemini => orbyn_native_ui::ProviderKind::Gemini,
+            Self::DeepSeek => orbyn_native_ui::ProviderKind::DeepSeek,
+            Self::Cursor => orbyn_native_ui::ProviderKind::Cursor,
+            Self::OpenCode => orbyn_native_ui::ProviderKind::OpenCode,
+            Self::Ollama => orbyn_native_ui::ProviderKind::Ollama,
+            Self::Custom => orbyn_native_ui::ProviderKind::Custom,
+        }
+    }
 }
 
 /// One selectable model entry in [`ProviderCatalog`].
@@ -115,6 +143,25 @@ impl ProviderCatalog {
         self.models.iter().filter(|m| m.enabled).collect()
     }
 
+    /// Returns `true` if at least one model is registered under `provider`.
+    pub fn has_provider_models(&self, provider: ProviderKind) -> bool {
+        self.models.iter().any(|m| m.provider == provider)
+    }
+
+    /// Returns `true` if at least one model under `provider` is enabled.
+    pub fn is_provider_enabled(&self, provider: ProviderKind) -> bool {
+        self.models
+            .iter()
+            .any(|m| m.provider == provider && m.enabled)
+    }
+
+    /// Toggles all models belonging to `provider` and returns the resulting enabled state.
+    pub fn toggle_provider_enabled(&mut self, provider: ProviderKind) -> bool {
+        let next = !self.is_provider_enabled(provider);
+        self.set_provider_enabled(provider, next);
+        next
+    }
+
     /// Enables or disables all models belonging to `provider`.
     pub fn set_provider_enabled(&mut self, provider: ProviderKind, enabled: bool) {
         for model in &mut self.models {
@@ -142,20 +189,27 @@ impl ProviderCatalog {
             .find(|m| m.provider == provider && m.model_id == model_id)
     }
 
-    /// Registers a custom model under [`ProviderKind::Custom`].
+    /// Registers a custom model under [`ProviderKind::Custom`], ignoring blank or duplicate IDs.
     pub fn add_custom_model(
         &mut self,
         model_id: impl Into<String>,
         display_name: impl Into<String>,
     ) {
-        let model_id = model_id.into();
-        if self.find_model(ProviderKind::Custom, &model_id).is_some() {
+        let model_id = model_id.into().trim().to_owned();
+        if model_id.is_empty() || self.find_model(ProviderKind::Custom, &model_id).is_some() {
             return;
         }
+        let raw_name = display_name.into();
+        let display_name = raw_name.trim();
+        let display_name = if display_name.is_empty() {
+            model_id.clone()
+        } else {
+            display_name.to_owned()
+        };
         self.models.push(ProviderModelOption {
             provider: ProviderKind::Custom,
             model_id,
-            display_name: display_name.into(),
+            display_name,
             enabled: true,
         });
     }

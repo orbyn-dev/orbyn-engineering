@@ -2,16 +2,24 @@
 //! and Live Bot Session Peek views for Orbyn Native GPUI.
 
 pub mod bot_peek;
+mod bot_peek_render;
 pub mod hub;
 mod hub_render;
 pub mod session_plan;
 pub mod team_setup;
 mod team_setup_render;
+mod team_setup_sections;
+mod text_input;
 
 #[cfg(test)]
 mod tests;
 
-use gpui::{Context, IntoElement, ParentElement, Render, Styled, Window, div, px};
+use std::sync::Arc;
+
+use gpui::{
+    Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render,
+    StatefulInteractiveElement, Styled, Window, div, px,
+};
 use orbyn_native_theme::{RgbaColor, ThemeColors};
 use orbyn_native_ui::{BotExpression, BotRole, OrbynThemeContext, to_gpui_hsla};
 
@@ -198,22 +206,38 @@ pub enum CrewHubAction {
     NewThread(CrewRole),
     EditBot(CrewRole),
     PeekBot(CrewRole),
+    ClosePeek,
     PauseBot(CrewRole),
     ResumeBot(CrewRole),
     SteerBot { role: CrewRole, instruction: String },
     SetCheckpoint,
     ApplyTeamSetup(TeamSetupState),
+    CancelTeamSetup,
 }
+
+type RoleCallback = Arc<dyn Fn(CrewRole) + Send + Sync>;
+type TeamSetupCallback = Arc<dyn Fn(&TeamSetupState) + Send + Sync>;
+type SteerCallback = Arc<dyn Fn(CrewRole, &str) + Send + Sync>;
 
 /// Cohesive pure-GPUI workspace composing the 4-role Living Crew Hub, Collaboration Strip,
 /// expandable Team Setup drawer, Auto Session Plan, and Live Bot Session Peek.
 pub struct LivingCrewWorkspace {
     pub hub: CrewHubState,
     pub team_setup: TeamSetupState,
+    pub team_setup_snapshot: Option<TeamSetupState>,
     pub session_plan: SessionPlanViewState,
     pub bot_peek: BotPeekState,
     pub editing_role: Option<CrewRole>,
     pub thread_id: String,
+    pub custom_model_draft: String,
+    pub check_draft: String,
+    steer_focus: Option<FocusHandle>,
+    custom_model_focus: Option<FocusHandle>,
+    check_focus: Option<FocusHandle>,
+    on_new_thread: Option<RoleCallback>,
+    on_apply_team_setup: Option<TeamSetupCallback>,
+    on_peek_bot: Option<RoleCallback>,
+    on_steer_bot: Option<SteerCallback>,
 }
 
 impl Default for LivingCrewWorkspace {
@@ -233,11 +257,84 @@ impl LivingCrewWorkspace {
         Self {
             hub,
             team_setup,
+            team_setup_snapshot: None,
             session_plan: SessionPlanViewState::sample(),
             bot_peek: BotPeekState::default(),
             editing_role: None,
             thread_id: "thread-gpui-phase3".to_owned(),
+            custom_model_draft: String::new(),
+            check_draft: String::new(),
+            steer_focus: None,
+            custom_model_focus: None,
+            check_focus: None,
+            on_new_thread: None,
+            on_apply_team_setup: None,
+            on_peek_bot: None,
+            on_steer_bot: None,
         }
+    }
+
+    /// Registers an optional callback invoked when `New thread` is triggered for a role.
+    pub fn with_on_new_thread(
+        mut self,
+        callback: impl Fn(CrewRole) + Send + Sync + 'static,
+    ) -> Self {
+        self.on_new_thread = Some(Arc::new(callback));
+        self
+    }
+
+    /// Registers an optional callback invoked when Team Setup changes are applied.
+    pub fn with_on_apply_team_setup(
+        mut self,
+        callback: impl Fn(&TeamSetupState) + Send + Sync + 'static,
+    ) -> Self {
+        self.on_apply_team_setup = Some(Arc::new(callback));
+        self
+    }
+
+    /// Registers an optional callback invoked when a bot session is peeked.
+    pub fn with_on_peek_bot(mut self, callback: impl Fn(CrewRole) + Send + Sync + 'static) -> Self {
+        self.on_peek_bot = Some(Arc::new(callback));
+        self
+    }
+
+    /// Registers an optional callback invoked when a non-empty steer instruction is submitted.
+    pub fn with_on_steer_bot(
+        mut self,
+        callback: impl Fn(CrewRole, &str) + Send + Sync + 'static,
+    ) -> Self {
+        self.on_steer_bot = Some(Arc::new(callback));
+        self
+    }
+
+    pub(crate) fn ensure_steer_focus(&mut self, cx: &mut Context<Self>) -> FocusHandle {
+        self.steer_focus
+            .get_or_insert_with(|| cx.focus_handle())
+            .clone()
+    }
+
+    pub(crate) fn ensure_custom_model_focus(&mut self, cx: &mut Context<Self>) -> FocusHandle {
+        self.custom_model_focus
+            .get_or_insert_with(|| cx.focus_handle())
+            .clone()
+    }
+
+    pub(crate) fn ensure_check_focus(&mut self, cx: &mut Context<Self>) -> FocusHandle {
+        self.check_focus
+            .get_or_insert_with(|| cx.focus_handle())
+            .clone()
+    }
+
+    /// Restores the pre-edit [`TeamSetupState`] snapshot (if any) and closes the Team Setup drawer.
+    pub fn cancel_team_setup(&mut self) {
+        if let Some(snapshot) = self.team_setup_snapshot.take() {
+            self.team_setup = snapshot;
+            self.hub.sync_from_team_setup(&self.team_setup);
+            self.sync_peek_provider_label();
+        }
+        self.editing_role = None;
+        self.custom_model_draft.clear();
+        self.check_draft.clear();
     }
 
     /// Dispatches a [`CrewHubAction`] across the composed workspace models.
@@ -245,14 +342,20 @@ impl LivingCrewWorkspace {
         match action {
             CrewHubAction::NewThread(role) => {
                 self.hub.trigger_new_thread(role);
+                if let Some(cb) = self.on_new_thread.as_ref().map(Arc::clone) {
+                    cb(role);
+                }
             }
             CrewHubAction::EditBot(role) => {
                 self.hub.trigger_edit(role);
-                self.editing_role = if self.editing_role == Some(role) {
-                    None
+                if self.editing_role == Some(role) {
+                    self.cancel_team_setup();
                 } else {
-                    Some(role)
-                };
+                    if self.editing_role.is_none() {
+                        self.team_setup_snapshot = Some(self.team_setup.clone());
+                    }
+                    self.editing_role = Some(role);
+                }
             }
             CrewHubAction::PeekBot(role) => {
                 self.hub.trigger_peek(role);
@@ -261,6 +364,14 @@ impl LivingCrewWorkspace {
                 let elapsed = self.hub.handoff_nodes[role.index()].timer_label.clone();
                 self.bot_peek
                     .open_for(role, provider, card.status, elapsed, card.activity_summary);
+                if let Some(cb) = self.on_peek_bot.as_ref().map(Arc::clone) {
+                    cb(role);
+                }
+            }
+            CrewHubAction::ClosePeek => {
+                self.bot_peek.close();
+                self.hub.selected_peek_role = None;
+                self.hub.recent_actions.push(CrewHubAction::ClosePeek);
             }
             CrewHubAction::PauseBot(role) => {
                 self.hub.set_status(role, CrewBotStatus::Paused);
@@ -279,25 +390,29 @@ impl LivingCrewWorkspace {
                 self.hub.recent_actions.push(CrewHubAction::ResumeBot(role));
             }
             CrewHubAction::SteerBot { role, instruction } => {
-                if self.bot_peek.role == role {
+                let submitted = if self.bot_peek.role == role {
                     self.bot_peek.set_steer_draft(instruction);
-                    if let Some(submitted) = self.bot_peek.submit_steer() {
+                    self.bot_peek.submit_steer().inspect(|_| {
                         self.hub.set_status(role, self.bot_peek.status);
-                        self.hub.recent_actions.push(CrewHubAction::SteerBot {
-                            role,
-                            instruction: submitted,
-                        });
-                    }
+                    })
                 } else {
                     let trimmed = instruction.trim().to_owned();
-                    if !trimmed.is_empty() {
+                    if trimmed.is_empty() {
+                        None
+                    } else {
                         if self.hub.card(role).status == CrewBotStatus::Paused {
                             self.hub.set_status(role, CrewBotStatus::Ready);
                         }
-                        self.hub.recent_actions.push(CrewHubAction::SteerBot {
-                            role,
-                            instruction: trimmed,
-                        });
+                        Some(trimmed)
+                    }
+                };
+                if let Some(text) = submitted {
+                    self.hub.recent_actions.push(CrewHubAction::SteerBot {
+                        role,
+                        instruction: text.clone(),
+                    });
+                    if let Some(cb) = self.on_steer_bot.as_ref().map(Arc::clone) {
+                        cb(role, &text);
                     }
                 }
             }
@@ -310,9 +425,19 @@ impl LivingCrewWorkspace {
                 self.hub.sync_from_team_setup(&self.team_setup);
                 self.sync_peek_provider_label();
                 self.editing_role = None;
+                self.team_setup_snapshot = None;
+                self.custom_model_draft.clear();
+                self.check_draft.clear();
                 self.hub
                     .recent_actions
                     .push(CrewHubAction::ApplyTeamSetup(next_setup));
+                if let Some(cb) = self.on_apply_team_setup.as_ref().map(Arc::clone) {
+                    cb(&self.team_setup);
+                }
+            }
+            CrewHubAction::CancelTeamSetup => {
+                self.cancel_team_setup();
+                self.hub.recent_actions.push(CrewHubAction::CancelTeamSetup);
             }
         }
     }
@@ -325,24 +450,48 @@ impl LivingCrewWorkspace {
 }
 
 impl Render for LivingCrewWorkspace {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = OrbynThemeContext::read(cx).tokens;
         let c = tokens.colors;
         let progress = self.session_plan.progress();
         let revision = self.session_plan.state.revision;
 
-        let mut root = div()
-            .size_full()
+        let steer_focus = self.ensure_steer_focus(cx);
+        let custom_model_focus = self.ensure_custom_model_focus(cx);
+        let check_focus = self.ensure_check_focus(cx);
+        let steer_focused = steer_focus.is_focused(window);
+        let custom_model_focused = custom_model_focus.is_focused(window);
+        let check_focused = check_focus.is_focused(window);
+
+        let mut content = div()
+            .w_full()
             .flex()
             .flex_col()
             .gap(px(tokens.spacing.md))
             .p(px(tokens.spacing.lg))
-            .bg(to_gpui_hsla(c.surfaces.bg))
-            .text_color(to_gpui_hsla(c.text.t1))
-            .child(render_crew_hub(&self.hub, revision, progress, &tokens, cx));
+            .child(hub_render::render_crew_hub_with_state(
+                &self.hub,
+                self.editing_role,
+                self.bot_peek.open,
+                revision,
+                progress,
+                &tokens,
+                cx,
+            ));
 
         if let Some(role) = self.editing_role {
-            root = root.child(render_team_setup(&self.team_setup, Some(role), &tokens, cx));
+            content = content.child(team_setup_render::render_team_setup_panel(
+                &self.team_setup,
+                Some(role),
+                &self.custom_model_draft,
+                &self.check_draft,
+                Some(&custom_model_focus),
+                custom_model_focused,
+                Some(&check_focus),
+                check_focused,
+                &tokens,
+                cx,
+            ));
         }
 
         let mut bottom_split = div()
@@ -357,13 +506,23 @@ impl Render for LivingCrewWorkspace {
             )));
 
         if self.bot_peek.open {
-            bottom_split = bottom_split.child(div().flex_1().min_w_0().child(render_bot_peek(
-                &self.bot_peek,
-                &tokens,
-                cx,
-            )));
+            bottom_split = bottom_split.child(div().flex_1().min_w_0().child(
+                bot_peek_render::render_bot_peek_panel(
+                    &self.bot_peek,
+                    Some(&steer_focus),
+                    steer_focused,
+                    &tokens,
+                    cx,
+                ),
+            ));
         }
 
-        root.child(bottom_split)
+        div()
+            .id("crew-workspace-scroll")
+            .size_full()
+            .overflow_y_scroll()
+            .bg(to_gpui_hsla(c.surfaces.bg))
+            .text_color(to_gpui_hsla(c.text.t1))
+            .child(content.child(bottom_split))
     }
 }
