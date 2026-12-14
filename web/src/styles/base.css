@@ -105,9 +105,13 @@ select {
 }
 code,
 pre,
-kbd {
+kbd,
+samp,
+.mono {
   font-family: var(--font-mono);
   font-size: var(--text-small);
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "calt" 0;
 }
 pre {
   margin: 0;
@@ -443,6 +447,8 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
   background: color-mix(in srgb, var(--tint) 18%, transparent);
   color: var(--tint);
   font-family: var(--font-mono);
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "calt" 0;
   font-size: var(--text-micro);
   font-weight: 600;
   line-height: 1;

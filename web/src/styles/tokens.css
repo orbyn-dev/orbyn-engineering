@@ -43,8 +43,8 @@
   --color-primaryHover: #2b2b2b;
   --color-onAccent: #ffffff;
   --color-focus: #111111;
-  --color-hover: rgb(0 0 0 / 3.5%);
-  --color-rowHover: rgb(0 0 0 / 3.5%);
+  --color-hover: rgb(0 0 0 / 4.5%);
+  --color-rowHover: rgb(0 0 0 / 4.5%);
   --color-rowActive: rgb(0 0 0 / 6.5%);
   --color-rowRing: transparent;
   --color-chip: rgb(0 0 0 / 3.5%);
@@ -57,7 +57,7 @@
   --color-danger: #c22020;
   --color-onDanger: #ffffff;
   --color-dangerSoft: rgb(239 68 68 / 7%);
-  --color-dangerBorder: rgb(220 38 38 / 25%);
+  --color-dangerBorder: rgb(194 32 32 / 28%);
   --color-warn: #c2710a;
   --color-warnSoft: rgb(245 158 11 / 7%);
   --color-warnBorder: rgb(217 119 6 / 32%);
@@ -150,6 +150,9 @@
   --m-stag: calc(60ms * var(--motion-k));
   --m-out: cubic-bezier(0.2, 0.8, 0.2, 1);
   --m-io: cubic-bezier(0.4, 0, 0.2, 1);
+  --m-reduce-duration: 120ms;
+  --m-reduce-easing: linear;
+  --m-reduce: var(--m-reduce-duration) var(--m-reduce-easing);
   /* Older names, kept as aliases until every rule uses the --m-* names. */
   --motion-fast: var(--m-fast);
   --motion-base: var(--m-base);
@@ -157,7 +160,7 @@
   --ease-drawer: var(--m-out);
   --panel-duration: var(--m-slow);
 
-  --font-sans: "Geist Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font-sans: "Geist", "Geist Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 
   --sidebar-w: 224px;
@@ -173,8 +176,16 @@
   --color-warnText: #8f5004;
   --color-green: #046c4e;
   --color-greenSoft: rgb(16 185 129 / 9%);
+  --color-greenBorder: rgba(4, 108, 78, 0.24);
   --color-blue: #1d4ed8;
   --color-blueSoft: rgb(59 130 246 / 9%);
+  --color-blueBorder: rgba(29, 78, 216, 0.24);
+  --color-purple: #7c3aed;
+  --color-purpleSoft: rgba(124, 58, 237, 0.10);
+  --role-chief: #f59e0b;
+  --role-builder: #2563eb;
+  --role-reviewer: #059669;
+  --role-researcher: #7c3aed;
   /* The Orbyn Engineering mark: the dot, and the tile behind the full mark. */
   --c1: #3b82f6;
   --c2: #16a34a;
@@ -231,10 +242,11 @@
   --sem-del-bg: rgba(239, 68, 68, 0.09);
   --sem-del-bd: rgba(194, 32, 32, 0.24);
 
-  /* Native desktop primitives: popovers, sheets, and pane splitters. */
-  --surface-popover: rgba(255, 255, 255, 0.92);
-  --shadow-popover: 0 10px 28px rgba(0, 0, 0, 0.1), 0 1px 3px rgba(0, 0, 0, 0.06);
+  /* Native desktop primitives: popovers, sheets, cards, and pane splitters. */
+  --surface-popover: rgba(255, 255, 255, 0.94);
+  --shadow-popover: 0 10px 28px rgba(0, 0, 0, 0.10), 0 1px 3px rgba(0, 0, 0, 0.06);
   --shadow-sheet: 0 18px 44px rgba(0, 0, 0, 0.13), 0 2px 6px rgba(0, 0, 0, 0.06);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04);
   --splitter-active: var(--color-blue);
   --splitter-active-bg: rgba(29, 78, 216, 0.12);
 }
@@ -287,8 +299,8 @@
   --color-primary: #ffffff;
   --color-primaryHover: #e3e3e3;
   --color-focus: #ffffff;
-  --color-hover: rgb(255 255 255 / 5%);
-  --color-rowHover: rgb(255 255 255 / 5%);
+  --color-hover: rgb(255 255 255 / 6%);
+  --color-rowHover: rgb(255 255 255 / 6%);
   --color-rowActive: rgb(255 255 255 / 8.5%);
   --color-rowRing: transparent;
   --color-chip: rgb(255 255 255 / 5%);
@@ -301,7 +313,7 @@
   --color-danger: #f05252;
   --color-onDanger: #ffffff;
   --color-dangerSoft: rgb(239 68 68 / 10%);
-  --color-dangerBorder: rgb(239 68 68 / 32%);
+  --color-dangerBorder: rgb(240 82 82 / 34%);
   --color-warn: #fbbf24;
   --color-warnSoft: rgb(245 158 11 / 8%);
   --color-warnBorder: rgb(251 191 36 / 30%);
@@ -333,8 +345,16 @@
   --color-warnText: #fbbf24;
   --color-green: #34d399;
   --color-greenSoft: rgb(16 185 129 / 12%);
+  --color-greenBorder: rgba(52, 211, 153, 0.28);
   --color-blue: #60a5fa;
   --color-blueSoft: rgb(59 130 246 / 13%);
+  --color-blueBorder: rgba(96, 165, 250, 0.32);
+  --color-purple: #a78bfa;
+  --color-purpleSoft: rgba(139, 92, 246, 0.14);
+  --role-chief: #fbbf24;
+  --role-builder: #3b82f6;
+  --role-reviewer: #10b981;
+  --role-researcher: #8b5cf6;
   --c1: #60a5fa;
   --c2: #4ade80;
   --c3: #c084fc;
@@ -383,9 +403,10 @@
   --sem-del-bg: rgba(239, 68, 68, 0.13);
   --sem-del-bd: rgba(240, 82, 82, 0.3);
 
-  --surface-popover: rgba(18, 18, 20, 0.92);
+  --surface-popover: rgba(20, 20, 22, 0.94);
   --shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(255, 255, 255, 0.06);
   --shadow-sheet: 0 22px 48px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.07);
+  --shadow-card: 0 0 0 1px rgba(255, 255, 255, 0.05);
   --splitter-active: var(--color-blue);
   --splitter-active-bg: rgba(96, 165, 250, 0.15);
 }
@@ -411,8 +432,8 @@
   --color-primaryHover: #dcdcdc;
   --color-onAccent: #101010;
   --color-focus: #f2f2f2;
-  --color-hover: rgb(255 255 255 / 4%);
-  --color-rowHover: rgb(255 255 255 / 4%);
+  --color-hover: rgb(255 255 255 / 5.5%);
+  --color-rowHover: rgb(255 255 255 / 5.5%);
   --color-rowActive: rgb(255 255 255 / 8%);
   --color-chip: rgb(255 255 255 / 4%);
   --color-chipText: rgb(255 255 255 / 78%);
@@ -421,13 +442,13 @@
   --color-accentText: rgb(255 255 255 / 92%);
   --color-message: rgb(255 255 255 / 4%);
   --color-sendIdle: rgb(255 255 255 / 14%);
-  --color-danger: hsl(4 82% 67%);
+  --color-danger: #f16860;
   --color-onDanger: #ffffff;
-  --color-dangerSoft: hsl(4 72% 54% / 14%);
-  --color-dangerBorder: hsl(4 72% 60% / 34%);
-  --color-warn: hsl(40 78% 63%);
-  --color-warnSoft: hsl(40 72% 50% / 10%);
-  --color-warnBorder: hsl(40 68% 54% / 32%);
+  --color-dangerSoft: rgb(222 68 59 / 14%);
+  --color-dangerBorder: rgb(248 113 113 / 32%);
+  --color-warn: #eab34b;
+  --color-warnSoft: rgb(219 162 36 / 10%);
+  --color-warnBorder: rgb(217 165 59 / 32%);
   --color-info: #a8a8a8;
   --color-infoSoft: rgb(255 255 255 / 5%);
   --color-success: #c4c4c4;
@@ -440,11 +461,19 @@
   --color-diffDelText: hsl(4 82% 70%);
   /* Dim's card sits a touch lighter than Dark's, so its comment takes one more step to hold 4.5:1. */
   --code-comment: #939393;
-  --color-warnText: hsl(40 78% 63%);
+  --color-warnText: #eab34b;
   --color-green: #6ee7b7;
   --color-greenSoft: rgb(16 185 129 / 12%);
+  --color-greenBorder: rgba(110, 231, 183, 0.28);
   --color-blue: #93c5fd;
   --color-blueSoft: rgb(59 130 246 / 13%);
+  --color-blueBorder: rgba(147, 197, 253, 0.32);
+  --color-purple: #c4b5fd;
+  --color-purpleSoft: rgba(139, 92, 246, 0.14);
+  --role-chief: #fbbf24;
+  --role-builder: #3b82f6;
+  --role-reviewer: #10b981;
+  --role-researcher: #8b5cf6;
   --c1: #60a5fa;
   --c2: #4ade80;
   --c3: #c084fc;
@@ -452,10 +481,10 @@
   --logo-accent: var(--c1);
   --logo-tile-bg: #101010;
   --logo-tile-ink: #f4f3ee;
-  --color-amberSolid: hsl(40 78% 63%);
+  --color-amberSolid: #eab34b;
   --color-greenSolid: #6ee7b7;
   --color-blueSolid: #93c5fd;
-  --color-redSolid: hsl(4 82% 67%);
+  --color-redSolid: #f16860;
   /* Filled red buttons, white text (Orbyn Components v4). Red text stays on --color-danger. */
   --color-dangerFill: #c93a33;
   --color-dangerFillHover: #b8322b;
@@ -491,9 +520,10 @@
   --sem-del-bg: hsl(4 72% 54% / 15%);
   --sem-del-bd: hsl(4 82% 67% / 32%);
 
-  --surface-popover: rgba(26, 26, 28, 0.94);
+  --surface-popover: rgba(28, 28, 32, 0.95);
   --shadow-popover: 0 12px 30px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(255, 255, 255, 0.06);
   --shadow-sheet: 0 20px 44px rgba(0, 0, 0, 0.56), 0 0 0 1px rgba(255, 255, 255, 0.07);
+  --shadow-card: 0 0 0 1px rgba(255, 255, 255, 0.05);
   --splitter-active: var(--color-blue);
   --splitter-active-bg: rgba(147, 197, 253, 0.14);
 }

@@ -84,6 +84,7 @@ describe("StatusPill", () => {
     ["done", "check"],
     ["waiting", "dot"],
     ["failed", "dot"],
+    ["purple", "dot"],
     ["preview", "none"],
     ["idle", "none"],
   ])("renders %s tone with %s indicator", (tone, indicator) => {
