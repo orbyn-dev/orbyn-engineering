@@ -357,6 +357,18 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/memory/{id}/approve"),
     ("DELETE", "/api/memory/{id}"),
     ("POST", "/api/memory/{id}/restore"),
+    // Local artifact inspection: reads bounded header metadata from a single person-selected file.
+    ("POST", "/api/tools/inspect-artifact"),
+    // Private security review: owner-only scoped reviews and local findings, isolated from shared surfaces.
+    ("POST", "/api/projects/{id}/security-reviews/preview"),
+    ("GET", "/api/projects/{id}/security-reviews"),
+    ("POST", "/api/projects/{id}/security-reviews"),
+    ("GET", "/api/projects/{id}/security-reviews/{report_id}"),
+    ("DELETE", "/api/projects/{id}/security-reviews/{report_id}"),
+    (
+        "PATCH",
+        "/api/projects/{id}/security-reviews/{report_id}/findings/{finding_id}",
+    ),
 ];
 
 /// Routes that stay `Local` as a whole but check the key in their handler for part of the request body (docs/worker-token-isolation.md,
@@ -1783,6 +1795,41 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/memory/{id}/restore",
         "the person restores a forgotten memory within its 10-second Undo window",
+    ),
+    (
+        "POST",
+        "/api/tools/inspect-artifact",
+        "reads bounded header metadata from one local file selected by the person",
+    ),
+    (
+        "POST",
+        "/api/projects/{id}/security-reviews/preview",
+        "builds the exact redacted preview and snapshot digest for the person's selected files before a private security review",
+    ),
+    (
+        "GET",
+        "/api/projects/{id}/security-reviews",
+        "lists owner-only private security review reports for a trusted project",
+    ),
+    (
+        "POST",
+        "/api/projects/{id}/security-reviews",
+        "runs an explicitly confirmed private security review over selected redacted files and stores the owner-only report",
+    ),
+    (
+        "GET",
+        "/api/projects/{id}/security-reviews/{report_id}",
+        "reads one owner-only private security review report and its findings",
+    ),
+    (
+        "DELETE",
+        "/api/projects/{id}/security-reviews/{report_id}",
+        "permanently deletes an owner-only private security review report and its findings from local storage",
+    ),
+    (
+        "PATCH",
+        "/api/projects/{id}/security-reviews/{report_id}/findings/{finding_id}",
+        "updates the owner's local disposition on one private security review finding",
     ),
 ];
 

@@ -103,6 +103,8 @@ export type Route =
   | { name: "tasks"; task?: string; edit?: boolean }
   | { name: "memory" }
   | { name: "gate" }
+  | { name: "inspect" }
+  | { name: "security-review"; reportId?: string; findingId?: string }
   /** Crew Preview: drawn only while the service says Crew is on. `view` is a sub-view of the tab it sits in, `repo` the project a sub-view or setup opens for, and `filter` narrows Activity (e.g. `reviewer`). */
   | { name: "crew"; tab: CrewTab; goal?: string; task?: string; view?: CrewReviewView; repo?: string; days?: 30 | 60 | 90; filter?: "reviewer" }
   /** The list, or one pull request of one project, or a branch that has no pull request yet (the `pr-detail-none` page of issue 506, read through `GET /api/projects/{id}/branches/detail`). `number` and `branch` are mutually exclusive. `run` names the tab the way in asked for (`?run=1`): the list's Crew run marker opens the pull request on its Run page. */
@@ -217,6 +219,16 @@ export function routeHref(route: Route): string {
       return "#/memory";
     case "gate":
       return "#/gate";
+    case "inspect":
+      return "#/inspect";
+    case "security-review":
+      if (route.reportId !== undefined && route.findingId !== undefined) {
+        return `#/security-review/${enc(route.reportId)}/findings/${enc(route.findingId)}`;
+      }
+      if (route.reportId !== undefined) {
+        return `#/security-review/${enc(route.reportId)}`;
+      }
+      return "#/security-review";
     case "crew": {
       if (route.task !== undefined && !isCrewTaskId(route.task)) return "#/";
       const canonical = canonicalCrewRoute(route);
@@ -346,6 +358,16 @@ export function parseRoute(hash: string): Route {
     case "gate":
     case "review-gate":
       return { name: "gate" };
+    case "inspect":
+      return { name: "inspect" };
+    case "security-review":
+      if (first && second === "findings" && third) {
+        return { name: "security-review", reportId: first, findingId: third };
+      }
+      if (first) {
+        return { name: "security-review", reportId: first };
+      }
+      return { name: "security-review" };
     case "crew": {
       if (first === "review-gate" || first === "review_gate") {
         return { name: "crew", tab: "activity", filter: "reviewer" };

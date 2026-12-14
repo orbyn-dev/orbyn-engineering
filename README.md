@@ -68,8 +68,8 @@ The [screen inventory](docs/design-inventory.md#screens-231) maps these features
 | Memory | Review personal and project entries at `#/memory`. A skill load provides no evidence of memory retrieval. |
 | Review gate | `#/gate` opens Crew with Crew Preview enabled and standalone history otherwise. The thread Gate shows automated checks for supported worker runs. Passing checks grants no human approval. |
 | Diagrams | **Diagram this run** in Crew Activity shows recorded assignments, evidence links, Mermaid source and SVG export. Standalone diagram authoring remains planned. |
-| Security audit | Planned. No dedicated start, report or finding screens. |
-| Inspect | Planned. No dedicated Inspect route. |
+| Security audit | Beta. Open **Private security review** from the thread Tools tab or `#/security-review` (`#/security-review/{reportId}`, `#/security-review/{reportId}/findings/{findingId}`) for owner-only local reviews on trusted projects. |
+| Inspect | Beta. Open **Inspect artifact** from the thread Tools tab or `#/inspect` for local, zero-retention metadata inspection of Mach-O, ELF, PE, and ZIP files. |
 
 The plan's line for this app is "Free locally, Pro for remote access and sync", and its
 subscription line says "Teams later". `Sign in to Orbyn` is built in
