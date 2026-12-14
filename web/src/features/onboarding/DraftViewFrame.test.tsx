@@ -144,8 +144,11 @@ it("new-thread: asks what to build in the project, offers the suggestions, the m
     managed: { data: null, loading: false, error: null },
   });
   render(<DraftView projectId="frame-nt" />);
-  // Real wait: the model lists load after the first paint and there is no event to wait for.
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
   expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("What should we build in orbyn-engineering?");
   expect(screen.getByRole("button", { name: "orbyn-engineering" })).toHaveAttribute("aria-haspopup", "listbox");
   const suggestions = screen.getByRole("group", { name: "Suggestions" });

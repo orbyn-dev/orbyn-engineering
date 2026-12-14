@@ -308,9 +308,8 @@ async fn nothing_prints_the_typed_digits() {
 async fn ten_minutes_without_an_answer_end_the_request_on_this_computers_clock() {
     let dir = TempDir::new();
     let core = dev(&dir, "expires");
-    core.account.set_approval_life(Duration::from_millis(20));
     asking(&core, "late@example.com").await;
-    tokio::time::sleep(Duration::from_millis(40)).await;
+    core.account.set_approval_life(Duration::ZERO);
     let shown = core.account.poll_approval().await.unwrap().unwrap();
     assert_eq!(shown.state, AccountApprovalState::TimedOut);
     assert_eq!(shown.expires_in_secs, 0);
@@ -331,12 +330,11 @@ async fn ten_minutes_without_an_answer_end_the_request_on_this_computers_clock()
 async fn digits_typed_after_the_ten_minutes_do_not_sign_in() {
     let dir = TempDir::new();
     let core = dev(&dir, "late-digits");
-    core.account.set_approval_life(Duration::from_millis(30));
     asking(&core, "late@example.com").await;
     core.account.stand_in().answer(Answer::Allow);
     core.account.poll_approval().await.unwrap();
     let right = shown(&core);
-    tokio::time::sleep(Duration::from_millis(60)).await;
+    core.account.set_approval_life(Duration::ZERO);
     let late = core
         .account
         .submit_digits(typed(&right))
@@ -891,8 +889,7 @@ async fn a_request_that_expired_was_answered_or_was_given_up_cannot_be_answered(
     let core = dev(&dir, "gone-late");
     let a = &core.account;
     a.sign_in("dev@example.com", pw(PASSWORD)).await.unwrap();
-    a.stand_in().set_incoming_life(Duration::from_millis(20));
-    tokio::time::sleep(Duration::from_millis(40)).await;
+    a.stand_in().set_incoming_life(Duration::ZERO);
     assert!(a.approval_requests().await.unwrap().is_empty());
     a.confirm(ask(), pw(PASSWORD)).await.unwrap();
     let late = a.require_confirmed_last(ask()).await.unwrap();
@@ -1257,9 +1254,8 @@ async fn a_late_answer_is_ended_once_the_newer_request_is_denied() {
 async fn a_late_answer_is_ended_once_the_newer_request_times_out() {
     let dir = TempDir::new();
     let core = dev(&dir, "owed-expire");
-    core.account.set_approval_life(Duration::from_millis(20));
     a_late_answer_for_an_older_request(&core).await;
-    tokio::time::sleep(Duration::from_millis(40)).await;
+    core.account.set_approval_life(Duration::ZERO);
     let shown = core.account.poll_approval().await.unwrap().unwrap();
     assert_eq!(shown.state, AccountApprovalState::TimedOut);
     assert_eq!(core.account.stand_in().sign_outs(), 1);

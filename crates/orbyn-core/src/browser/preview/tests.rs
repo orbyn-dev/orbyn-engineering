@@ -657,10 +657,8 @@ async fn a_dropped_title_read_skips_a_look_instead_of_holding_the_pump() {
         .expect("the pump must deliver its first frame")
         .unwrap();
     drop_title.store(true, Ordering::SeqCst);
-    let refreshed = tokio::time::timeout(Duration::from_secs(8), async {
-        while lock(&tab.info).title != "load 2" {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
+    let refreshed = crate::testing::poll_until(Duration::from_secs(8), || {
+        (lock(&tab.info).title == "load 2").then_some(())
     })
     .await;
     pumping.abort();
@@ -710,10 +708,8 @@ async fn a_tab_nobody_watches_still_refreshes_its_title() {
         .unwrap();
     let tab = fixture_tab(session, "none");
     let pumping = tokio::spawn(pump(tab.clone()));
-    let refreshed = tokio::time::timeout(Duration::from_secs(5), async {
-        while lock(&tab.info).title != "load 2" {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
+    let refreshed = crate::testing::poll_until(Duration::from_secs(5), || {
+        (lock(&tab.info).title == "load 2").then_some(())
     })
     .await;
     pumping.abort();
@@ -1086,6 +1082,15 @@ async fn a_profile_that_stays_held_is_reported() {
     drop(held);
 }
 
+async fn spawn_waiter(manager: &Arc<PreviewManager>) -> tokio::task::JoinHandle<Result<()>> {
+    let m = manager.clone();
+    let waiter = tokio::spawn(async move { m.wait_agent_turn("thread", "tab").await });
+    for _ in 0..8 {
+        tokio::task::yield_now().await;
+    }
+    waiter
+}
+
 #[tokio::test]
 async fn agent_takeover_pauses_agent_actions_and_handback_resumes_without_reloading() {
     let (session, server) = fixture_session(true).await;
@@ -1106,11 +1111,7 @@ async fn agent_takeover_pauses_agent_actions_and_handback_resumes_without_reload
     assert_eq!(taken.agent_control.as_deref(), Some("paused"));
 
     // The next agent turn waits until the person hands control back.
-    let waiter = {
-        let manager = manager.clone();
-        tokio::spawn(async move { manager.wait_agent_turn("thread", "tab").await })
-    };
-    tokio::time::sleep(Duration::from_millis(40)).await;
+    let waiter = spawn_waiter(&manager).await;
     assert!(
         !waiter.is_finished(),
         "agent turn must stay paused while the person has control"
@@ -1184,11 +1185,7 @@ async fn closing_a_paused_tab_unblocks_the_waiting_agent_call() {
     manager.wait_agent_turn("thread", "tab").await.unwrap();
     manager.set_control("thread", "tab", true).unwrap();
 
-    let waiter = {
-        let manager = manager.clone();
-        tokio::spawn(async move { manager.wait_agent_turn("thread", "tab").await })
-    };
-    tokio::time::sleep(Duration::from_millis(30)).await;
+    let waiter = spawn_waiter(&manager).await;
     manager.close("thread", "tab").unwrap();
 
     let result = tokio::time::timeout(Duration::from_secs(5), waiter)
@@ -1210,11 +1207,7 @@ async fn finishing_an_agent_thread_unblocks_paused_wait_and_leaves_agent_control
     assert_eq!(taken.control, "human");
     assert_eq!(taken.agent_control.as_deref(), Some("paused"));
 
-    let waiter = {
-        let manager = manager.clone();
-        tokio::spawn(async move { manager.wait_agent_turn("thread", "tab").await })
-    };
-    tokio::time::sleep(Duration::from_millis(30)).await;
+    let waiter = spawn_waiter(&manager).await;
     manager.finish_agent_thread("thread");
 
     let result = tokio::time::timeout(Duration::from_secs(5), waiter)

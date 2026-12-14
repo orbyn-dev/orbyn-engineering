@@ -10,6 +10,13 @@ import { Sidebar } from "./Sidebar";
 import { SidebarRail } from "./SidebarChrome";
 import { setThreadBotsAdapter } from "./threadBots";
 
+const flushMicrotasks = () =>
+  act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+
 const project = (id: string, name: string): Project => ({
   id, name, path: `/code/${name}`, trusted: true, is_git: true, created_at: "2026-01-01T00:00:00Z", managed: false, scratch: false,
 });
@@ -43,7 +50,7 @@ afterEach(() => {
 
 it("shell-thread-row-actions: every thread row carries Snooze and Settle after its age, the open row too, and the title keeps its own span", async () => {
   render(<Sidebar route={{ name: "thread", id: "frame-sb-a" }} />);
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  await flushMicrotasks();
   const open = screen.getByRole("link", { name: /Fix login redirect/ });
   expect(open).toHaveAttribute("aria-current", "page");
   for (const row of [open, screen.getByRole("link", { name: /Usage cost filters/ })]) {
@@ -59,7 +66,7 @@ it("shell-thread-row-actions: every thread row carries Snooze and Settle after i
 
 it("shell-project-controls: Projects get filter and add buttons, a chosen-icon or swatch per project, a New thread in project plus, and Quick jump", async () => {
   render(<Sidebar route={{ name: "thread", id: "frame-sb-a" }} />);
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  await flushMicrotasks();
   expect(screen.getByRole("button", { name: /Quick jump/ })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Search threads" })).toBeNull();
   const tools = screen.getByRole("button", { name: "Filter threads by project" }).closest<HTMLElement>(".side-label-tools")!;
@@ -147,7 +154,7 @@ it("stacks untrusted empty project status cleanly below the project name in the 
     threads: {},
   });
   render(<Sidebar route={{ name: "home" }} />);
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  await flushMicrotasks();
   const link = screen.getByRole("link", { name: "Review trust for orbyn-core" });
   expect(link).toHaveAttribute("data-untrusted", "true");
   const stack = link.querySelector<HTMLElement>(".empty-project-text");
@@ -209,7 +216,7 @@ it("renders the sidebar footer Engines pill with 13px ProviderLogo marks when ac
     },
   });
   const { rerender } = render(<Sidebar route={{ name: "home" }} />);
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  await flushMicrotasks();
 
   const pill = screen.getByRole("link", { name: "5 active engines: Claude, Claude · Work, Codex, Gemini, Cursor" });
   expect(pill).toHaveAttribute("href", "#/settings/providers");
@@ -257,7 +264,7 @@ it("filters threads inline under their project folder when Active is selected an
   useUi.setState({ workingSection: true });
 
   const { rerender } = render(<Sidebar route={{ name: "home" }} />);
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  await flushMicrotasks();
 
   expect(screen.getByRole("link", { name: /Finished cleanup/ })).toBeVisible();
   expect(screen.getByRole("link", { name: /Running deploy/ })).toBeVisible();
@@ -312,7 +319,7 @@ it("Active filter omits empty project folders, keeps an idle parent with an acti
   });
 
   render(<Sidebar route={{ name: "thread", id: idleSelected.id }} />);
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  await flushMicrotasks();
 
   // Both folders render in All mode, and the selected thread owns tabIndex 0.
   expect(screen.getByRole("button", { name: /orbyn-planner/ })).toBeVisible();
@@ -329,7 +336,7 @@ it("Active filter omits empty project folders, keeps an idle parent with an acti
 
 it("All | Active tablist responds to ArrowRight and ArrowLeft with roving tabIndex", async () => {
   render(<Sidebar route={{ name: "home" }} />);
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  await flushMicrotasks();
 
   const allTab = screen.getByRole("tab", { name: "All" });
   const activeTab = screen.getByRole("tab", { name: "Active" });

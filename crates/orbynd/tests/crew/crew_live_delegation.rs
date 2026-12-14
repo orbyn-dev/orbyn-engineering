@@ -141,18 +141,19 @@ async fn wait_for_bot(
     bot_id: &str,
     predicate: impl Fn(&Value) -> bool,
 ) -> Value {
-    for _ in 0..1_200 {
+    if let Some(bot) = support::poll_until(Duration::from_secs(30), || async {
         let bots_resp = service
             .json(&format!("/api/crew/threads/{thread_id}/bots"))
             .await;
-        if let Some(bot) = bots_resp["bots"]
+        bots_resp["bots"]
             .as_array()
             .and_then(|list| list.iter().find(|entry| entry["bot_id"] == bot_id))
-            && predicate(bot)
-        {
-            return bot.clone();
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
+            .filter(|bot| predicate(bot))
+            .cloned()
+    })
+    .await
+    {
+        return bot;
     }
     let last = service
         .json(&format!("/api/crew/threads/{thread_id}/bots"))
@@ -818,21 +819,17 @@ async fn crew_delegate_mcp_tool_dispatches_real_worker_and_enforces_depth_one() 
         .await;
     assert!(!is_error, "crew_delegate failed: {reply}");
 
-    let mut finished_bot = None;
-    for _ in 0..1_200 {
+    let bot = support::poll_until(Duration::from_secs(30), || {
         let bots = core.crew_thread_bots(&lead.id).unwrap();
-        if let Some(bot) = bots.bots.into_iter().find(|b| {
+        std::future::ready(bots.bots.into_iter().find(|b| {
             b.bot_id == "builder"
                 && b.state == BotSessionState::Dormant
                 && b.status_label == "Done"
                 && b.queue_depth == 0
-        }) {
-            finished_bot = Some(bot);
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
-    let bot = finished_bot.expect("crew_delegate worker never completed");
+        }))
+    })
+    .await
+    .expect("crew_delegate worker never completed");
     let worker_thread_id = bot
         .worker_thread_id
         .clone()
@@ -1021,23 +1018,16 @@ async fn direct_target_bot_id_routes_without_mention_reuses_worker_thread_and_st
     })
     .await;
 
-    let mut worker_running = false;
-    for _ in 0..1_200 {
+    support::poll_until(Duration::from_secs(30), || async {
         let worker_thread = service
             .json(&format!("/api/threads/{worker_thread_id}"))
             .await;
-        if worker_thread["last_run_state"] == "running"
-            && worker_thread["active_run"]["state"] == "running"
-        {
-            worker_running = true;
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
-    assert!(
-        worker_running,
-        "worker thread '{worker_thread_id}' never entered running state"
-    );
+        (worker_thread["last_run_state"] == "running"
+            && worker_thread["active_run"]["state"] == "running")
+            .then_some(())
+    })
+    .await
+    .unwrap_or_else(|| panic!("worker thread '{worker_thread_id}' never entered running state"));
 
     let (status, steer_decision) = service
         .send(
@@ -2098,21 +2088,22 @@ async fn ready_team_thread_hides_legacy_crew_route_and_directs_crew_delegate() {
         "{delegate_reply}"
     );
 
-    let mut finished = false;
-    for _ in 0..1_200 {
+    support::poll_until(Duration::from_secs(30), || {
         let bots = core.crew_thread_bots(&lead.id).unwrap();
-        if bots.bots.iter().any(|b| {
-            b.bot_id == "review"
-                && b.state == BotSessionState::Dormant
-                && b.status_label == "Done"
-                && b.queue_depth == 0
-        }) {
-            finished = true;
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
-    assert!(finished, "crew_delegate review worker never completed");
+        std::future::ready(
+            bots.bots
+                .iter()
+                .any(|b| {
+                    b.bot_id == "review"
+                        && b.state == BotSessionState::Dormant
+                        && b.status_label == "Done"
+                        && b.queue_depth == 0
+                })
+                .then_some(()),
+        )
+    })
+    .await
+    .expect("crew_delegate review worker never completed");
 
     // Switching thread to Solo restores crew_route in tools/list.
     let solo_decision = core

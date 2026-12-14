@@ -298,13 +298,14 @@ it("does not restore a prior account's session-kept window when Limits remounts"
   await screen.findByRole("meter");
   first.unmount();
   // The account changed: the service says so, and the five-minute window is dropped with it.
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const stop = startDataRefresh();
   try {
     act(() => { dataChanged("limits"); });
-    // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
-    await new Promise((done) => setTimeout(done, COALESCE_MS + 50));
+    await act(async () => { await vi.advanceTimersByTimeAsync(COALESCE_MS + 50); });
   } finally {
     stop();
+    vi.useRealTimers();
   }
   render(<UsagePage />);
   expect(screen.queryByRole("meter")).toBeNull();
@@ -442,7 +443,7 @@ it("keeps the retried engine's answer for the panel and details row that show it
 });
 
 it("checks limits again when the app comes back into view, but not while the answer is fresh", async () => {
-  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.useFakeTimers({ shouldAdvanceTime: true });
   const start = new Date("2026-11-05T12:00:00Z");
   vi.setSystemTime(start);
   server.setLimits(codexLimits(85));
@@ -453,8 +454,7 @@ it("checks limits again when the app comes back into view, but not while the ans
     await screen.findByRole("meter");
     expect(server.limitsCalls).toHaveLength(1);
     act(() => { window.dispatchEvent(new Event("focus")); });
-    // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
-    await new Promise((done) => setTimeout(done, COALESCE_MS + 50));
+    await act(async () => { await vi.advanceTimersByTimeAsync(COALESCE_MS + 50); });
     expect(server.limitsCalls).toHaveLength(1);
     // A person away longer than the window: the click on the window reads again, as one event read.
     vi.setSystemTime(new Date(start.getTime() + LIMITS_STALE_MS));

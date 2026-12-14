@@ -251,10 +251,8 @@ async fn ready_means_the_handle_exists_and_an_immediate_stop_is_graceful() {
         let data = dir.path().join("data");
         let mut service = Service::start(&data, Options::default());
         let file = data.join("service.json");
-        let found: Value = serde_json::from_slice(
-            &std::fs::read(&file).expect("ready includes the service handle"),
-        )
-        .unwrap();
+        let bytes = std::fs::read(&file).expect("ready includes the service handle");
+        let found: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(found["pid"], service.child.id());
         assert!(
             Command::new("kill")
@@ -263,16 +261,10 @@ async fn ready_means_the_handle_exists_and_an_immediate_stop_is_graceful() {
                 .unwrap()
                 .success()
         );
-        let status = tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            loop {
-                if let Some(status) = service.child.try_wait().unwrap() {
-                    break status;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .expect("an immediate stop finishes");
+        let wait = || std::future::ready(service.child.try_wait().unwrap());
+        let status = support::poll_until(std::time::Duration::from_secs(5), wait)
+            .await
+            .expect("an immediate stop finishes");
         assert!(
             status.success(),
             "ready must include installed stop handlers: {status}"
@@ -850,12 +842,20 @@ fn inherited_pipe_process_fixture() {
         )
         .unwrap();
         loop {
-            thread::sleep(Duration::from_secs(60));
+            thread::park();
         }
     }
-    while !go.exists() {
-        thread::sleep(Duration::from_millis(10));
-    }
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    let poll = |p: &PathBuf| {
+        let f = support::poll_until(Duration::from_secs(30), || {
+            std::future::ready(p.exists().then_some(()))
+        });
+        rt.block_on(f).unwrap();
+    };
+    poll(&go);
     #[allow(
         clippy::zombie_processes,
         reason = "This fixture deliberately exits before its descendant; the capture owner kills the tree and asserts descendant exit."
@@ -871,9 +871,7 @@ fn inherited_pipe_process_fixture() {
         .stdin(Stdio::null())
         .spawn()
         .unwrap();
-    while !record.exists() {
-        thread::sleep(Duration::from_millis(10));
-    }
+    poll(&record);
     println!("leader stdout");
     eprintln!("leader stderr");
     std::io::stdout().flush().unwrap();

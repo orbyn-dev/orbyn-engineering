@@ -219,14 +219,12 @@ async fn changed_candidate_after_model_request_is_refused_without_staging() {
     let path = format!("/api/threads/{thread}/git/action");
     let action = service.send(&path, json!({"commit_message":""}));
     let mutation = async {
-        for _ in 0..200 {
-            if record.exists() {
-                std::fs::write(cwd.join("tracked.txt"), "newer user work\n").unwrap();
-                return;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-        panic!("the synthetic model request did not start");
+        support::poll_until(std::time::Duration::from_secs(2), || {
+            std::future::ready(record.exists().then_some(()))
+        })
+        .await
+        .expect("the synthetic model request did not start");
+        std::fs::write(cwd.join("tracked.txt"), "newer user work\n").unwrap();
     };
     let ((status, error), ()) = tokio::join!(action, mutation);
     assert_eq!(status, 400, "{error}");
@@ -319,23 +317,22 @@ async fn disabling_the_engine_between_generations_prevents_the_second_call_and_a
     let path = format!("/api/threads/{thread}/git/action");
     let action = service.send(&path, json!({"commit_message":"","push":true,"pull_request":{"title":"","body":"","base":"main"}}));
     let disable = async {
-        for _ in 0..500 {
-            if barrier.with_extension("ready").exists() {
-                let response = service
-                    .client
-                    .put(format!("{}/api/preferences", service.url))
-                    .bearer_auth(&service.token)
-                    .json(&json!({"values":{"disabled_engines":["claude"]}}))
-                    .send()
-                    .await
-                    .unwrap();
-                assert!(response.status().is_success());
-                std::fs::write(barrier.with_extension("release"), "release").unwrap();
-                return;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-        panic!("the synthetic model request was not admitted");
+        let ready = barrier.with_extension("ready");
+        support::poll_until(std::time::Duration::from_secs(5), || {
+            std::future::ready(ready.exists().then_some(()))
+        })
+        .await
+        .expect("the synthetic model request was not admitted");
+        let response = service
+            .client
+            .put(format!("{}/api/preferences", service.url))
+            .bearer_auth(&service.token)
+            .json(&json!({"values":{"disabled_engines":["claude"]}}))
+            .send()
+            .await
+            .unwrap();
+        assert!(response.status().is_success());
+        std::fs::write(barrier.with_extension("release"), "release").unwrap();
     };
     let ((status, error), ()) = tokio::join!(action, disable);
     assert_eq!(status, 400, "{error}");
@@ -365,19 +362,18 @@ async fn executable_mode_changed_during_generation_is_refused() {
     let path = format!("/api/threads/{thread}/git/action");
     let action = service.send(&path, json!({"commit_message":""}));
     let chmod = async {
-        for _ in 0..500 {
-            if barrier.with_extension("ready").exists() {
-                std::fs::set_permissions(
-                    cwd.join("tracked.txt"),
-                    std::fs::Permissions::from_mode(0o755),
-                )
-                .unwrap();
-                std::fs::write(barrier.with_extension("release"), "release").unwrap();
-                return;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-        panic!("the synthetic model request was not admitted");
+        let ready = barrier.with_extension("ready");
+        support::poll_until(std::time::Duration::from_secs(5), || {
+            std::future::ready(ready.exists().then_some(()))
+        })
+        .await
+        .expect("the synthetic model request was not admitted");
+        std::fs::set_permissions(
+            cwd.join("tracked.txt"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+        std::fs::write(barrier.with_extension("release"), "release").unwrap();
     };
     let ((status, error), ()) = tokio::join!(action, chmod);
     assert_eq!(status, 400, "{error}");
@@ -435,19 +431,18 @@ async fn staged_unborn_mode_changed_during_generation_is_rejected_before_add() {
     let path = format!("/api/threads/{thread}/git/action");
     let action = service.send(&path, json!({"commit_message":""}));
     let chmod = async {
-        for _ in 0..500 {
-            if barrier.with_extension("ready").exists() {
-                std::fs::set_permissions(
-                    cwd.join("tracked.txt"),
-                    std::fs::Permissions::from_mode(0o755),
-                )
-                .unwrap();
-                std::fs::write(barrier.with_extension("release"), "release").unwrap();
-                return;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-        panic!("the synthetic model request was not admitted");
+        let ready = barrier.with_extension("ready");
+        support::poll_until(std::time::Duration::from_secs(5), || {
+            std::future::ready(ready.exists().then_some(()))
+        })
+        .await
+        .expect("the synthetic model request was not admitted");
+        std::fs::set_permissions(
+            cwd.join("tracked.txt"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+        std::fs::write(barrier.with_extension("release"), "release").unwrap();
     };
     let ((status, error), ()) = tokio::join!(action, chmod);
     assert_eq!(status, 400, "{error}");
@@ -539,15 +534,14 @@ async fn switching_branches_at_the_same_commit_during_pull_request_generation_is
         json!({"push":true,"pull_request":{"title":"","body":"","base":"main"}}),
     );
     let switch = async {
-        for _ in 0..500 {
-            if barrier.with_extension("ready").exists() {
-                run_git(&cwd, &["switch", "-qc", "other"]);
-                std::fs::write(barrier.with_extension("release"), "release").unwrap();
-                return;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-        panic!("the synthetic model request was not admitted");
+        let ready = barrier.with_extension("ready");
+        support::poll_until(std::time::Duration::from_secs(5), || {
+            std::future::ready(ready.exists().then_some(()))
+        })
+        .await
+        .expect("the synthetic model request was not admitted");
+        run_git(&cwd, &["switch", "-qc", "other"]);
+        std::fs::write(barrier.with_extension("release"), "release").unwrap();
     };
     let ((status, error), ()) = tokio::join!(action, switch);
     assert_eq!(status, 400, "{error}");

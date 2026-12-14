@@ -25,16 +25,15 @@ fn engines(claude: bool, launches: &std::path::Path) -> Options {
 }
 
 async fn open_question(service: &Service, thread: &str) -> Value {
-    for _ in 0..2000 {
-        let list = service
+    support::poll_until(Duration::from_secs(10), || async {
+        service
             .json(&format!("/api/questions?thread_id={thread}&state=pending"))
-            .await;
-        if let Some(first) = list.as_array().and_then(|list| list.first()) {
-            return first.clone();
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-    panic!("no question opened");
+            .await
+            .as_array()
+            .and_then(|list| list.first().cloned())
+    })
+    .await
+    .expect("no question opened")
 }
 
 fn launches(path: &std::path::Path, mode: &str) -> Vec<String> {
@@ -56,13 +55,7 @@ async fn a_typed_reply_reaches_claude_as_the_reason_it_was_declined() {
         .patch(&thread, json!({ "permission_mode": "supervised" }))
         .await;
     service.admit(&thread, "[approve]").await;
-    let approval = loop {
-        let pending = service.json("/api/approvals?state=pending").await;
-        if let Some(first) = pending.as_array().and_then(|list| list.first()) {
-            break first["id"].as_str().unwrap().to_owned();
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    };
+    let approval = service.pending().await["id"].as_str().unwrap().to_owned();
     let (code, body) = service
         .send(
             &format!("/api/approvals/{approval}/decide"),

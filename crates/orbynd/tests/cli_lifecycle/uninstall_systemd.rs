@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::Value;
 
@@ -34,9 +34,9 @@ fn orbyn(data: &Path, args: &[&str]) -> Output {
 
 /// Whether the user manager knows a unit of this name, wherever its file lives.
 fn manager_knows_unit() -> Result<bool, String> {
-    let mut command = Command::new("systemctl");
-    command.args(["--user", "show", "-p", "LoadState", "--value", UNIT_NAME]);
-    let output = bounded(command)?;
+    let mut cmd = Command::new("systemctl");
+    cmd.args(["--user", "show", "-p", "LoadState", "--value", UNIT_NAME]);
+    let output = bounded(cmd)?;
     if !output.status.success() {
         return Err(format!(
             "systemctl --user show failed: {}",
@@ -68,33 +68,33 @@ impl Drop for Cleanup {
     }
 }
 
+fn poll_sync<T>(timeout: Duration, mut check: impl FnMut() -> Option<T>) -> Option<T> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    let fut = crate::support::poll_until(timeout, || std::future::ready(check()));
+    rt.block_on(fut)
+}
+
 /// The running service's pid, once `orbyn status` can reach it.
 fn pid_when_up(data: &Path) -> u64 {
-    let until = Instant::now() + Duration::from_secs(60);
-    loop {
-        let output = orbyn(data, &["--json", "status"]);
-        if output.status.success() {
-            let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-            return report["pid"].as_u64().expect("status reports a pid");
+    let mut last_err = String::new();
+    poll_sync(Duration::from_secs(60), || {
+        let out = orbyn(data, &["--json", "status"]);
+        if out.status.success() {
+            let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+            return Some(v["pid"].as_u64().expect("status reports a pid"));
         }
-        assert!(
-            Instant::now() < until,
-            "the service never came up: {}",
-            text(&output.stderr)
-        );
-        std::thread::sleep(Duration::from_millis(250));
-    }
+        last_err = text(&out.stderr);
+        None
+    })
+    .unwrap_or_else(|| panic!("the service never came up: {last_err}"))
 }
 
 fn is_down(data: &Path) -> bool {
-    let until = Instant::now() + Duration::from_secs(30);
-    while Instant::now() < until {
-        if !orbyn(data, &["status"]).status.success() {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(250));
-    }
-    false
+    let down = || (!orbyn(data, &["status"]).status.success()).then_some(());
+    poll_sync(Duration::from_secs(30), down).is_some()
 }
 
 #[test]

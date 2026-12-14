@@ -199,14 +199,7 @@ impl Store {
     /// Opens the database and applies migrations. `epoch` identifies this
     /// process as the owner of the runs it admits.
     pub fn open(path: &Path, epoch: impl Into<String>) -> Result<Self> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let mut write = connect(path)?;
-        refuse_newer(&write)?;
-        write.pragma_update(None, "journal_mode", "WAL")?;
-        write.pragma_update(None, "synchronous", "NORMAL")?;
-        let upgrade = migrate(&mut write)?;
+        let (write, upgrade) = open_write_db(path)?;
         // A firing still `starting` belongs to a service that stopped mid-start.
         write.execute(
             "UPDATE task_runs SET status = 'interrupted' WHERE status = 'starting'",
@@ -220,10 +213,9 @@ impl Store {
              WHERE json_extract(record, '$.status') = 'running'",
             [now()],
         )?;
-        let read = connect(path)?;
         Ok(Self {
             write: Mutex::new(write),
-            read: Mutex::new(read),
+            read: Mutex::new(connect(path)?),
             epoch: epoch.into(),
             hub: EventHub::default(),
             project_changes: tokio::sync::watch::channel(0).0,
@@ -257,16 +249,8 @@ impl Store {
                 }
             }
 
-            if let Some(parent) = db_path.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            let mut fresh_write = connect(db_path)?;
-            refuse_newer(&fresh_write)?;
-            fresh_write.pragma_update(None, "journal_mode", "WAL")?;
-            fresh_write.pragma_update(None, "synchronous", "NORMAL")?;
-            let _ = migrate(&mut fresh_write)?;
-            let fresh_read = connect(db_path)?;
-            Ok((fresh_write, fresh_read))
+            let (fresh_write, _) = open_write_db(db_path)?;
+            Ok((fresh_write, connect(db_path)?))
         })();
 
         match reopened {
@@ -428,40 +412,26 @@ impl Store {
 
     /// The row of a project even after its removal, which keeps its threads.
     pub fn project_including_removed(&self, id: &str) -> Result<Project> {
-        self.reader()
-            .query_row("SELECT * FROM projects WHERE id = ?1", [id], project_row)
-            .optional()?
-            .ok_or_else(|| CoreError::NotFound("project".into()))
+        find_project(&self.reader(), id)
     }
 
     /// Return the committed name and revision without a second, racing read.
     pub fn rename_project(&self, id: &str, name: &str) -> Result<Project> {
         self.commit(|tx, _| {
-            let project = tx
-                .query_row("SELECT * FROM projects WHERE id=?1", [id], project_row)
-                .optional()?
-                .ok_or_else(|| CoreError::NotFound("project".into()))?;
+            let project = find_project(tx, id)?;
             ensure_live(tx, &project)?;
-            let revision =
-                crate::util::primitives::project_icon::revision(&project.metadata_revision)?
-                    .checked_add(1)
-                    .ok_or_else(|| {
-                        CoreError::Invalid("Project metadata revision is exhausted.".into())
-                    })?;
+            let revision = next_metadata_revision(&project.metadata_revision)?;
             tx.execute(
                 "UPDATE projects SET name=?2, metadata_revision=?3 WHERE id=?1",
                 params![id, name, revision],
             )?;
-            Ok(tx.query_row("SELECT * FROM projects WHERE id=?1", [id], project_row)?)
+            find_project(tx, id)
         })
     }
 
     pub fn trust_project(&self, id: &str, actor: &str) -> Result<Project> {
         self.commit(|tx, _| {
-            let project = tx
-                .query_row("SELECT * FROM projects WHERE id = ?1", [id], project_row)
-                .optional()?
-                .ok_or_else(|| CoreError::NotFound("project".into()))?;
+            let project = find_project(tx, id)?;
             ensure_live(tx, &project)?;
             insert_audit(
                 tx,
@@ -477,18 +447,13 @@ impl Store {
                 },
             )?;
             if !project.trusted {
-                let revision =
-                    crate::util::primitives::project_icon::revision(&project.metadata_revision)?
-                        .checked_add(1)
-                        .ok_or_else(|| {
-                            CoreError::Invalid("Project metadata revision is exhausted.".into())
-                        })?;
+                let revision = next_metadata_revision(&project.metadata_revision)?;
                 tx.execute(
                     "UPDATE projects SET trusted=1, metadata_revision=?2 WHERE id=?1",
                     params![id, revision],
                 )?;
             }
-            Ok(tx.query_row("SELECT * FROM projects WHERE id = ?1", [id], project_row)?)
+            find_project(tx, id)
         })
     }
 
@@ -496,25 +461,17 @@ impl Store {
     /// this only changes the row, keeping its metadata revision current for clients.
     pub fn mark_project_git(&self, id: &str) -> Result<Project> {
         self.commit(|tx, _| {
-            let project = tx
-                .query_row("SELECT * FROM projects WHERE id = ?1", [id], project_row)
-                .optional()?
-                .ok_or_else(|| CoreError::NotFound("project".into()))?;
+            let project = find_project(tx, id)?;
             ensure_live(tx, &project)?;
             if project.is_git {
                 return Ok(project);
             }
-            let revision =
-                crate::util::primitives::project_icon::revision(&project.metadata_revision)?
-                    .checked_add(1)
-                    .ok_or_else(|| {
-                        CoreError::Invalid("Project metadata revision is exhausted.".into())
-                    })?;
+            let revision = next_metadata_revision(&project.metadata_revision)?;
             tx.execute(
                 "UPDATE projects SET is_git=1, metadata_revision=?2 WHERE id=?1",
                 params![id, revision],
             )?;
-            Ok(tx.query_row("SELECT * FROM projects WHERE id=?1", [id], project_row)?)
+            find_project(tx, id)
         })
     }
 
@@ -646,20 +603,8 @@ impl Store {
     /// Makes a scratch folder an ordinary project for every thread in it.
     pub fn adopt_scratch(&self, project_id: &str, name: &str) -> Result<Project> {
         self.commit(|tx, _| {
-            let project = tx
-                .query_row(
-                    "SELECT * FROM projects WHERE id=?1",
-                    [project_id],
-                    project_row,
-                )
-                .optional()?
-                .ok_or_else(|| CoreError::NotFound("project".into()))?;
-            let revision =
-                crate::util::primitives::project_icon::revision(&project.metadata_revision)?
-                    .checked_add(1)
-                    .ok_or_else(|| {
-                        CoreError::Invalid("Project metadata revision is exhausted.".into())
-                    })?;
+            let project = find_project(tx, project_id)?;
+            let revision = next_metadata_revision(&project.metadata_revision)?;
             tx.execute(
                 "UPDATE projects SET scratch = 0, name = ?2, metadata_revision = ?3 WHERE id = ?1",
                 params![project_id, name, revision],
@@ -668,11 +613,7 @@ impl Store {
                 "UPDATE threads SET scratch = 0 WHERE project_id = ?1",
                 [project_id],
             )?;
-            Ok(tx.query_row(
-                "SELECT * FROM projects WHERE id=?1",
-                [project_id],
-                project_row,
-            )?)
+            find_project(tx, project_id)
         })
     }
 
@@ -900,6 +841,43 @@ impl Store {
 #[derive(Default)]
 struct Appended(Vec<(String, i64)>);
 
+#[cfg(any(test, feature = "test-support"))]
+fn fast_test_sqlite() -> bool {
+    std::env::var_os("ORBYN_TEST_FAST_SQLITE").as_deref() != Some(std::ffi::OsStr::new("0"))
+}
+
+#[cfg(all(not(any(test, feature = "test-support")), debug_assertions))]
+fn fast_test_sqlite() -> bool {
+    std::env::var_os("ORBYN_TEST_FAST_SQLITE").as_deref() == Some(std::ffi::OsStr::new("1"))
+}
+
+#[cfg(all(not(any(test, feature = "test-support")), not(debug_assertions)))]
+const fn fast_test_sqlite() -> bool {
+    false
+}
+
+fn configure_wal(conn: &Connection) -> Result<()> {
+    conn.pragma_update(None, "journal_mode", "WAL")?;
+    if fast_test_sqlite() {
+        conn.pragma_update(None, "synchronous", "OFF")?;
+        conn.pragma_update(None, "temp_store", "MEMORY")?;
+    } else {
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+    }
+    Ok(())
+}
+
+fn open_write_db(path: &Path) -> Result<(Connection, Option<orbyn_contracts::DatabaseUpgrade>)> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut write = connect(path)?;
+    refuse_newer(&write)?;
+    configure_wal(&write)?;
+    let upgrade = migrate(&mut write)?;
+    Ok((write, upgrade))
+}
+
 fn connect(path: &Path) -> Result<Connection> {
     let conn = Connection::open(path)?;
     conn.create_scalar_function(
@@ -911,6 +889,9 @@ fn connect(path: &Path) -> Result<Connection> {
         |_| Ok(crew_escape_retention::WRITER_VERSION),
     )?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
+    if fast_test_sqlite() {
+        conn.pragma_update(None, "temp_store", "MEMORY")?;
+    }
     conn.busy_timeout(std::time::Duration::from_secs(5))?;
     Ok(conn)
 }
@@ -1189,6 +1170,18 @@ fn parse_json<T: DeserializeOwned>(index: usize, text: &str) -> rusqlite::Result
             Box::new(error),
         )
     })
+}
+
+fn find_project(conn: &Connection, id: &str) -> Result<Project> {
+    conn.query_row("SELECT * FROM projects WHERE id = ?1", [id], project_row)
+        .optional()?
+        .ok_or_else(|| CoreError::NotFound("project".into()))
+}
+
+fn next_metadata_revision(current: &str) -> Result<i64> {
+    crate::util::primitives::project_icon::revision(current)?
+        .checked_add(1)
+        .ok_or_else(|| CoreError::Invalid("Project metadata revision is exhausted.".into()))
 }
 
 fn project_row(row: &Row<'_>) -> rusqlite::Result<Project> {

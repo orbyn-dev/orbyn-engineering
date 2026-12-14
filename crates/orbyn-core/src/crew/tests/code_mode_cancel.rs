@@ -50,6 +50,23 @@ async fn next_pending(w: &World, thread: &str) -> orbyn_contracts::Approval {
     .await
 }
 
+fn backdate_approval(w: &World, approval_id: &str, ms: i64) {
+    let conn = rusqlite::Connection::open(w.core.config.data_dir.join("orbyn.sqlite3")).unwrap();
+    conn.busy_timeout(Duration::from_secs(5)).unwrap();
+    conn.execute(
+        "UPDATE approvals SET created_at_ms = created_at_ms - ?2 WHERE id = ?1",
+        rusqlite::params![approval_id, ms],
+    )
+    .unwrap();
+}
+
+fn allow(w: &World, id: &str) {
+    w.core
+        .gate
+        .decide_with(id, true, false, None, "test-person")
+        .unwrap();
+}
+
 fn cancelled_error(record: &CodeRunRecord) {
     assert_eq!(record.status, CodeRunStatus::Error, "{record:?}");
     let error = record.error.as_ref().expect("a cancelled run has an error");
@@ -434,22 +451,16 @@ async fn waited_ms_sums_two_approvals_and_survives_a_pause() {
     assert_eq!(paused["status"], "paused", "{paused}");
     let run_id = paused["runId"].as_str().unwrap().to_owned();
     let first = next_pending(&w, &w.lead).await;
-    tokio::time::sleep(Duration::from_millis(150)).await;
-    w.core
-        .gate
-        .decide_with(&first.id, true, false, None, "test-person")
-        .unwrap();
+    backdate_approval(&w, &first.id, 150);
+    allow(&w, &first.id);
     let paused_again = run_text(&w, &lead, json!({ "run_id": run_id })).await;
     assert_eq!(paused_again["status"], "paused", "{paused_again}");
     let mid = w.core.code_run_record(&run_id).unwrap();
     let first_total = mid.waited_ms.unwrap();
     assert!(first_total >= 100, "{mid:?}");
     let second = next_pending(&w, &w.lead).await;
-    tokio::time::sleep(Duration::from_millis(150)).await;
-    w.core
-        .gate
-        .decide_with(&second.id, true, false, None, "test-person")
-        .unwrap();
+    backdate_approval(&w, &second.id, 150);
+    allow(&w, &second.id);
     let done = run_text(&w, &lead, json!({ "run_id": run_id })).await;
     assert_eq!(done["status"], "completed", "{done}");
     let record = w.core.code_run_record(&run_id).unwrap();
@@ -482,7 +493,7 @@ async fn waited_ms_counts_an_approval_that_expires_with_its_run() {
     assert_eq!(paused["status"], "paused", "{paused}");
     let code_run = paused["runId"].as_str().unwrap().to_owned();
     let approval = next_pending_for(&w, &w.lead, &code_run).await;
-    tokio::time::sleep(Duration::from_millis(150)).await;
+    backdate_approval(&w, &approval.id, 150);
     let (_, expired) = w
         .core
         .store
@@ -517,11 +528,9 @@ async fn waited_ms_counts_only_the_approvals_of_the_run_that_asked() {
     let second_id = second["runId"].as_str().unwrap().to_owned();
     let first_approval = next_pending_for(&w, &w.lead, &first_id).await;
     let second_approval = next_pending_for(&w, &w.lead, &second_id).await;
-    tokio::time::sleep(Duration::from_millis(150)).await;
-    w.core
-        .gate
-        .decide_with(&first_approval.id, true, false, None, "test-person")
-        .unwrap();
+    backdate_approval(&w, &first_approval.id, 150);
+    backdate_approval(&w, &second_approval.id, 150);
+    allow(&w, &first_approval.id);
     let first_record = w.core.code_run_record(&first_id).unwrap();
     let first_waited = first_record.waited_ms.expect("the first run waited");
     assert!((100..=2_000).contains(&first_waited), "{first_record:?}");
@@ -530,10 +539,7 @@ async fn waited_ms_counts_only_the_approvals_of_the_run_that_asked() {
         Some(0),
         "the second run's pending approval is not counted under the first"
     );
-    w.core
-        .gate
-        .decide_with(&second_approval.id, true, false, None, "test-person")
-        .unwrap();
+    allow(&w, &second_approval.id);
     let second_waited = w
         .core
         .code_run_record(&second_id)
@@ -559,11 +565,8 @@ async fn an_old_null_run_that_gets_an_approval_stays_null() {
     let run_id = paused["runId"].as_str().unwrap().to_owned();
     let approval = next_pending_for(&w, &w.lead, &run_id).await;
     w.core.store.code_run_set_waited(&run_id, None).unwrap();
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    w.core
-        .gate
-        .decide_with(&approval.id, true, false, None, "test-person")
-        .unwrap();
+    backdate_approval(&w, &approval.id, 100);
+    allow(&w, &approval.id);
     assert_eq!(w.core.code_run_record(&run_id).unwrap().waited_ms, None);
 }
 
@@ -583,11 +586,8 @@ async fn waited_ms_is_capped_and_a_failed_wait_write_never_rolls_back_the_decisi
         .store
         .code_run_set_waited(&run_id, Some(cap - 1))
         .unwrap();
-    tokio::time::sleep(Duration::from_millis(10)).await;
-    w.core
-        .gate
-        .decide_with(&approval.id, true, false, None, "test-person")
-        .unwrap();
+    backdate_approval(&w, &approval.id, 10);
+    allow(&w, &approval.id);
     assert_eq!(
         w.core.code_run_record(&run_id).unwrap().waited_ms,
         Some(cap),
@@ -600,10 +600,7 @@ async fn waited_ms_is_capped_and_a_failed_wait_write_never_rolls_back_the_decisi
     let run_id = paused["runId"].as_str().unwrap().to_owned();
     let approval = next_pending_for(&w, &w.lead, &run_id).await;
     w.core.store.code_run_break_waits().unwrap();
-    w.core
-        .gate
-        .decide_with(&approval.id, true, false, None, "test-person")
-        .unwrap();
+    allow(&w, &approval.id);
     assert_eq!(
         w.core.store.approval(&approval.id).unwrap().state,
         ApprovalState::Allowed,
@@ -699,11 +696,8 @@ async fn waited_ms_survives_a_replay() {
     assert_eq!(paused["status"], "paused", "{paused}");
     let run_id = paused["runId"].as_str().unwrap().to_owned();
     let approval = next_pending(&w, &w.lead).await;
-    tokio::time::sleep(Duration::from_millis(150)).await;
-    w.core
-        .gate
-        .decide_with(&approval.id, true, false, None, "test-person")
-        .unwrap();
+    backdate_approval(&w, &approval.id, 150);
+    allow(&w, &approval.id);
     // The call's own answer must be recorded before the restart, or the replay would see an
     // effect in flight and end as lost instead of answering from the record.
     until("the call's answer is stored before the restart", || {

@@ -559,7 +559,7 @@ it("ignores the second click of a double click that lands after the first export
   await waitFor(() => expect(saved.files).toHaveLength(1));
   // The same gesture's second click, once the first request has already finished: one gesture, one file.
   fireEvent.click(button, { detail: 2 });
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
   expect(request).toHaveBeenCalledTimes(1);
   expect(saved.files).toHaveLength(1);
   // A new click gesture still exports.

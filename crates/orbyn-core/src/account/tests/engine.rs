@@ -15,6 +15,7 @@ use crate::account::DeviceApi as _;
 use crate::account::SyncHandle;
 use crate::account::api::{AccountApi, ApprovalDigits, ApprovalStatus};
 use crate::account::engine::{EngineAccount, EngineZones, Retrying, connect, parts};
+use crate::testing::{poll_until, poll_until_async};
 
 type Account = EngineAccount<Retrying<Wire>, dc::MemoryStore, dc::SystemClock>;
 type Zones = EngineZones<Retrying<Wire>, dc::MemoryStore, dc::SystemClock>;
@@ -72,25 +73,45 @@ fn pair() -> (Arc<Server>, Device, Device) {
     (server, approver, newcomer)
 }
 
-/// The new device asks until the trusted one has allowed it.
 async fn wait_allowed(newcomer: &Device) {
-    loop {
+    poll_until_async(Duration::from_secs(10), || async {
         match newcomer.account.approval_status(NEWCOMER).await.unwrap() {
-            ApprovalStatus::Allowed => return,
-            ApprovalStatus::Waiting => tokio::time::sleep(Duration::from_millis(10)).await,
+            ApprovalStatus::Allowed => Some(()),
+            ApprovalStatus::Waiting => None,
             _ => panic!("the request ended"),
         }
-    }
+    })
+    .await
+    .expect("the request ended");
 }
 
 /// Allow on the trusted device while the new device keeps asking, as its screen does.
 async fn allow(approver: &Device, newcomer: &Device) -> ApprovalDigits {
     newcomer.account.expect_approval(NEWCOMER).await;
-    let (digits, ()) = tokio::join!(
-        async { approver.account.approve(NEWCOMER).await.unwrap() },
-        wait_allowed(newcomer)
-    );
-    digits
+    tokio::join!(approver.account.approve(NEWCOMER), wait_allowed(newcomer))
+        .0
+        .unwrap()
+}
+
+/// Approves `NEWCOMER` while `newcomer` polls until `approve` finishes, after dismissing at `at`.
+async fn approve_dismissed_at(
+    at: usize,
+) -> (Arc<Server>, Device, Result<ApprovalDigits, DeviceError>) {
+    let (server, approver, newcomer) = pair();
+    newcomer.account.expect_approval(NEWCOMER).await;
+    approver.account.hook_at(at, |trusted| {
+        trusted.dismissed.insert(NEWCOMER.to_owned());
+    });
+    let outcome = tokio::select! {
+        outcome = approver.account.approve(NEWCOMER) => outcome,
+        () = async {
+            loop {
+                let _ = newcomer.account.approval_status(NEWCOMER).await;
+                tokio::task::yield_now().await;
+            }
+        } => unreachable!(),
+    };
+    (server, approver, outcome)
 }
 
 /// Digits that differ from `right` in every place.
@@ -488,18 +509,7 @@ fn the_zone_and_record_names_are_the_engines_own() {
 
 #[tokio::test]
 async fn a_dont_allow_that_arrives_before_the_signature_wins() {
-    let (server, approver, newcomer) = pair();
-    newcomer.account.expect_approval(NEWCOMER).await;
-    approver.account.hook_at(0, |trusted| {
-        trusted.dismissed.insert(NEWCOMER.to_owned());
-    });
-    let (outcome, ()) = tokio::join!(approver.account.approve(NEWCOMER), async {
-        // The new device joins and reveals, as its screen would.
-        for _ in 0..100 {
-            let _ = newcomer.account.approval_status(NEWCOMER).await;
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    });
+    let (server, _approver, outcome) = approve_dismissed_at(0).await;
     assert_eq!(outcome.err(), Some(DeviceError::RequestGone));
     assert_eq!(server.calls("/confirm"), 0, "nothing was signed");
     assert!(!server.approval_open(), "the approval was denied");
@@ -508,17 +518,7 @@ async fn a_dont_allow_that_arrives_before_the_signature_wins() {
 
 #[tokio::test]
 async fn a_dont_allow_that_arrives_while_the_signature_goes_out_removes_the_device() {
-    let (server, approver, newcomer) = pair();
-    newcomer.account.expect_approval(NEWCOMER).await;
-    approver.account.hook_at(1, |trusted| {
-        trusted.dismissed.insert(NEWCOMER.to_owned());
-    });
-    let (outcome, ()) = tokio::join!(approver.account.approve(NEWCOMER), async {
-        for _ in 0..100 {
-            let _ = newcomer.account.approval_status(NEWCOMER).await;
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    });
+    let (server, approver, outcome) = approve_dismissed_at(1).await;
     assert_eq!(outcome.err(), Some(DeviceError::RequestGone));
     assert!(server.was_removed(NEWCOMER));
     assert!(
@@ -565,12 +565,7 @@ async fn an_ended_approval_is_gone_for_the_new_device() {
         newcomer.account.approval_status(NEWCOMER).await.unwrap(),
         ApprovalStatus::Waiting
     );
-    let (_, ()) = tokio::join!(
-        async {
-            let _ = approver.account.approve(NEWCOMER).await;
-        },
-        wait_allowed(&newcomer)
-    );
+    let _ = tokio::join!(approver.account.approve(NEWCOMER), wait_allowed(&newcomer));
     server.refuse("/devices/current", 410, "approval_expired");
     let status = newcomer.account.approval_status(NEWCOMER).await;
     assert!(status.is_err());
@@ -679,7 +674,11 @@ async fn two_offline_edits_through_the_engine_converge_and_surface_the_loss() {
     let (a, b, server, workers) = trusted_pair(&dir).await;
     server.set_offline(true);
     set(&a, "preview_appearance", json!("light"));
-    std::thread::sleep(Duration::from_millis(5));
+    let t0 = crate::util::unix_now_ms();
+    poll_until(Duration::from_millis(50), || {
+        (crate::util::unix_now_ms() > t0).then_some(())
+    })
+    .await;
     set(&b, "preview_appearance", json!("dark"));
     server.set_offline(false);
     // No live stream here, so a device learns of the other's push when its own pass runs.

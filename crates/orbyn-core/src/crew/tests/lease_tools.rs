@@ -13,6 +13,8 @@ use serde_json::{Value, json};
 
 use super::harness::{Turn, World, bind, brief, key, report, world, world_with};
 use crate::crew::{LEASE_RELEASE_TOOL, LEASE_REQUEST_TOOL};
+use crate::testing::poll_until;
+use crate::util::unix_now;
 
 const DOCS: &str = "docs/**";
 /// Ten minutes past the first call, whole seconds in UTC as a lease expiry must be: later than the request, and inside
@@ -55,6 +57,15 @@ async fn listed(w: &World) -> Vec<Value> {
 fn worker_token(w: &World, task: &str) -> String {
     let thread = w.worker(task);
     bind(&w.core, &thread, "run-lease")
+}
+
+/// Starts a brief on `w` and returns `(task_id, worker_token)`.
+async fn start_worker(w: &World) -> (String, String) {
+    let (started, error) = w.start(brief(json!({})), key()).await;
+    assert!(!error, "{started}");
+    let id = started["task"].as_str().unwrap().to_owned();
+    let token = worker_token(w, &id);
+    (id, token)
 }
 
 /// A worker asks for a read lease outside its brief's files, then releases it; the core stamps the
@@ -170,10 +181,7 @@ async fn the_lease_tools_are_listed_behind_the_preview_flag() {
 #[tokio::test]
 async fn a_request_refuses_what_the_core_may_not_grant() {
     let w = world(true, Arc::new(|_, _| Turn::Hang)).await;
-    let (started, error) = w.start(brief(json!({})), key()).await;
-    assert!(!error, "{started}");
-    let id = started["task"].as_str().unwrap().to_owned();
-    let token = worker_token(&w, &id);
+    let (_id, token) = start_worker(&w).await;
 
     let (answer, refused) = w
         .call(
@@ -338,22 +346,22 @@ fn expiry_in(seconds: i64) -> String {
 #[tokio::test]
 async fn a_request_rechecks_its_expiry_after_the_wait() {
     let w = world(true, Arc::new(|_, _| Turn::Hang)).await;
-    let (started, error) = w.start(brief(json!({})), key()).await;
-    assert!(!error, "{started}");
-    let id = started["task"].as_str().unwrap().to_owned();
-    let token = worker_token(&w, &id);
+    let (id, token) = start_worker(&w).await;
 
     if time::OffsetDateTime::now_utc().millisecond() >= 700 {
-        tokio::time::sleep(Duration::from_millis(350)).await;
+        let now = unix_now();
+        poll_until(Duration::from_secs(1), || (unix_now() > now).then_some(())).await;
     }
     let held = w.core.crew_lease_grants.lock().await;
-    let expires_unix = crate::util::unix_now() + 1;
+    let expires_unix = unix_now() + 1;
     let args = json!({ "paths": [DOCS], "mode": "read", "expires_at": utc_at(expires_unix) });
     let mut request = Box::pin(w.call(&token, LEASE_REQUEST_TOOL, args));
     // Past the expiry the request carried in: it must read the clock again before it stores.
-    while crate::util::unix_now() < expires_unix {
-        assert_pending(&mut request, "the request ran while a grant held the lock").await;
-        tokio::time::sleep(Duration::from_millis(20)).await;
+    tokio::select! {
+        _ = &mut request => panic!("the request ran while a grant held the lock"),
+        opt = poll_until(Duration::from_secs(2), || (unix_now() >= expires_unix).then_some(())) => {
+            opt.expect("clock did not reach expiry");
+        }
     }
     drop(held);
     let (answer, refused) = request.await;
@@ -370,10 +378,7 @@ async fn a_request_rechecks_its_expiry_after_the_wait() {
 #[tokio::test]
 async fn a_release_waits_for_the_grant_in_flight() {
     let w = world(true, Arc::new(|_, _| Turn::Hang)).await;
-    let (started, error) = w.start(brief(json!({})), key()).await;
-    assert!(!error, "{started}");
-    let id = started["task"].as_str().unwrap().to_owned();
-    let token = worker_token(&w, &id);
+    let (id, token) = start_worker(&w).await;
     let (answer, refused) = w
         .call(
             &token,
@@ -515,10 +520,7 @@ async fn a_request_waiting_for_a_grant_stores_nothing_after_the_run_end() {
 #[tokio::test]
 async fn a_path_scoped_lease_leaves_the_briefs_write_grant_live() {
     let w = world(true, Arc::new(|_, _| Turn::Hang)).await;
-    let (started, error) = w.start(brief(json!({})), key()).await;
-    assert!(!error, "{started}");
-    let id = started["task"].as_str().unwrap().to_owned();
-    let token = worker_token(&w, &id);
+    let (id, token) = start_worker(&w).await;
     let member = w.core.store.crew_run(&id).unwrap().unwrap().member;
     let pattern = |path: &str| CrewPathPattern::new(path).unwrap();
 
@@ -580,10 +582,7 @@ async fn a_path_scoped_lease_leaves_the_briefs_write_grant_live() {
 #[tokio::test]
 async fn a_request_past_the_runs_own_limit_is_refused() {
     let w = world(true, Arc::new(|_, _| Turn::Hang)).await;
-    let (started, error) = w.start(brief(json!({})), key()).await;
-    assert!(!error, "{started}");
-    let id = started["task"].as_str().unwrap().to_owned();
-    let token = worker_token(&w, &id);
+    let (id, token) = start_worker(&w).await;
 
     // The test brief runs thirty minutes; two hours is past it, ten minutes is not.
     let (answer, refused) = w
@@ -611,10 +610,7 @@ async fn a_request_past_the_runs_own_limit_is_refused() {
 #[tokio::test]
 async fn a_member_holds_at_most_sixteen_live_leases() {
     let w = world(true, Arc::new(|_, _| Turn::Hang)).await;
-    let (started, error) = w.start(brief(json!({})), key()).await;
-    assert!(!error, "{started}");
-    let id = started["task"].as_str().unwrap().to_owned();
-    let token = worker_token(&w, &id);
+    let (id, token) = start_worker(&w).await;
 
     // The brief's own write lease counts as one live lease, so fifteen requests fill the sixteen.
     let live_before = {

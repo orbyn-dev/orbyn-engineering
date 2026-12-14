@@ -13,6 +13,12 @@ beforeEach(() => {
   window.location.hash = "";
 });
 
+const flushMicrotasks = async () => {
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+};
+
 const crumbs = () => screen.getByRole("navigation", { name: "Breadcrumb" });
 
 describe("the Settings breadcrumb (K55)", () => {
@@ -150,7 +156,7 @@ describe("an address naming a page that is off on this device (pb-k55-gated)", (
     await waitFor(() => expect(account.signals.length).toBeGreaterThan(0));
     await act(async () => {
       account.release();
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await flushMicrotasks();
     });
     expect(await screen.findByRole("status")).toHaveTextContent("That page is off on this device: “Account”.");
     await user.click(screen.getByRole("button", { name: "Dismiss" }));
@@ -177,7 +183,7 @@ describe("an address naming a page that is off on this device (pb-k55-gated)", (
     expect(screen.queryByText(/There is no setting called/)).toBeNull();
     await act(async () => {
       info.release();
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await flushMicrotasks();
     });
     // It answered Crew is off: the note says so, once.
     expect(await screen.findByText(/off on this device/)).toHaveTextContent("That page is off on this device: “Crew”.");
@@ -195,7 +201,7 @@ describe("an address naming a page that is off on this device (pb-k55-gated)", (
     // The read was only held for that check; letting it answer leaves no read in flight for the next test.
     await act(async () => {
       account.release();
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await flushMicrotasks();
     });
   });
 
@@ -208,7 +214,7 @@ describe("an address naming a page that is off on this device (pb-k55-gated)", (
     expect(screen.queryByText(/off on this device/)).toBeNull();
     await act(async () => {
       account.release();
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await flushMicrotasks();
     });
     expect(await screen.findByText(/off on this device/)).toHaveTextContent("That page is off on this device: “Account”.");
   });
@@ -227,7 +233,7 @@ describe("an address naming a page that is off on this device (pb-k55-gated)", (
     // Its own read answers the same fact: only now may the note say the page is off.
     await act(async () => {
       account.release();
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await flushMicrotasks();
     });
     expect(await screen.findByText(/off on this device/)).toHaveTextContent("That page is off on this device: “Account”.");
   });
@@ -240,7 +246,7 @@ describe("an address naming a page that is off on this device (pb-k55-gated)", (
     expect(await screen.findByRole("link", { name: "General" })).toHaveAttribute("aria-current", "page");
     const reads = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url) === "/api/account").length;
     await waitFor(() => expect(reads()).toBeGreaterThan(0));
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    await act(async () => { await flushMicrotasks(); });
     // Unknown is not off: a failed read draws no note, and an answer kept before this mount may not stand in for it.
     expect(screen.queryByText(/off on this device/)).toBeNull();
   });
@@ -257,11 +263,11 @@ describe("an address naming a page that is off on this device (pb-k55-gated)", (
     expect(screen.queryByText(/off on this device/)).toBeNull();
     await act(async () => {
       info.release();
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await flushMicrotasks();
     });
     // The answer says Crew is on: no note, in or after the loading state. Only the flag (the app's own read) draws the page.
     expect(screen.queryByText(/off on this device/)).toBeNull();
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    await act(async () => { await flushMicrotasks(); });
     expect(screen.queryByText(/off on this device/)).toBeNull();
   });
 });

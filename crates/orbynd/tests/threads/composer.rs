@@ -30,30 +30,26 @@ async fn enqueue(service: &Service, thread: &str, prompt: &str) -> Value {
 }
 
 async fn until_running(service: &Service, thread: &str) {
-    for _ in 0..2000 {
-        if service.run_state(thread).await == "running" {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-    panic!("the run never started");
+    support::poll_until(Duration::from_secs(10), || async {
+        (service.run_state(thread).await == "running").then_some(())
+    })
+    .await
+    .expect("the run never started");
 }
 
 /// Waits until `count` runs have been admitted and the last one has ended.
 async fn until_prompts(service: &Service, thread: &str, count: usize) {
-    for _ in 0..2000 {
+    support::poll_until(Duration::from_secs(10), || async {
         let body = service.json(&format!("/api/threads/{thread}")).await;
         let audit = service.audit(thread).await;
         let admitted = audit
             .iter()
             .filter(|row| row["action"] == "run.admit")
             .count();
-        if body["active_run"].is_null() && admitted >= count {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-    panic!("queued work never ran");
+        (body["active_run"].is_null() && admitted >= count).then_some(())
+    })
+    .await
+    .expect("queued work never ran");
 }
 
 #[tokio::test]
@@ -98,13 +94,18 @@ async fn a_stop_holds_the_queue_until_resume() {
     let (service, thread) = setup(&dir, Options::default(), "codex").await;
     let run = service.admit(&thread, "[hang]").await;
     enqueue(&service, &thread, "later").await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    until_running(&service, &thread).await;
     service
         .send(&format!("/api/runs/{run}/cancel"), json!({}))
         .await;
     assert_eq!(service.finished(&thread).await, "cancelled");
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    let held = queue(&service, &thread).await;
+    let held = support::poll_until(Duration::from_secs(10), || async {
+        let held = queue(&service, &thread).await;
+        let active = service.json(&format!("/api/threads/{thread}")).await["active_run"].clone();
+        (held.first().is_some_and(|row| row["held"] == true) && active.is_null()).then_some(held)
+    })
+    .await
+    .expect("queue was not held after cancel");
     assert_eq!(held[0]["held"], true);
     assert!(service.json(&format!("/api/threads/{thread}")).await["active_run"].is_null());
 
@@ -126,14 +127,11 @@ async fn a_crash_holds_the_queue_across_restart() {
     let data = dir.path().join("data");
     let (mut service, thread) = setup(&dir, Options::default(), "codex").await;
     service.admit(&thread, "[hang]").await;
-    let started = async {
-        while !queue(&service, &thread).await.is_empty() {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    };
-    tokio::time::timeout(Duration::from_secs(10), started)
-        .await
-        .unwrap();
+    support::poll_until(Duration::from_secs(10), || async {
+        queue(&service, &thread).await.is_empty().then_some(())
+    })
+    .await
+    .unwrap();
     enqueue(&service, &thread, "kept").await;
     service.kill();
     let reopened = Service::start(&data, Options::default());
@@ -152,20 +150,16 @@ async fn an_interrupted_thread_continues_after_a_restart() {
     until_running(&service, &thread).await;
     service.kill();
     let reopened = Service::start(&data, Options::default());
-    let sent = async {
-        loop {
-            let body = reopened
-                .json(&format!("/api/threads/{thread}/messages?limit=100"))
-                .await;
-            if body.to_string().contains("Continue where you left off.") {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    };
-    tokio::time::timeout(Duration::from_secs(10), sent)
-        .await
-        .unwrap();
+    support::poll_until(Duration::from_secs(10), || async {
+        let body = reopened
+            .json(&format!("/api/threads/{thread}/messages?limit=100"))
+            .await;
+        body.to_string()
+            .contains("Continue where you left off.")
+            .then_some(())
+    })
+    .await
+    .unwrap();
     assert_eq!(reopened.finished(&thread).await, "completed");
 }
 
@@ -174,7 +168,7 @@ async fn send_now_stops_the_turn_and_goes_first_edit_and_remove_work() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, Options::default(), "codex").await;
     service.admit(&thread, "[hang]").await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    until_running(&service, &thread).await;
     let waiting = enqueue(&service, &thread, "waiting").await;
     let edited = enqueue(&service, &thread, "tpyo").await;
     let dropped = enqueue(&service, &thread, "dropped").await;

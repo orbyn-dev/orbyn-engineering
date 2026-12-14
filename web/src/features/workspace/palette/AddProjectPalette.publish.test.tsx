@@ -71,7 +71,11 @@ it("leaves the publish row out when GitHub is not signed in", async () => {
   const { dialog } = await openNew();
   // The row is absent while the status is unknown, and stays absent once the signed-out answer has been applied.
   await waitFor(() => expect(forges).toHaveBeenCalled());
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
   expect(within(dialog).queryByRole("checkbox", { name: publishBox })).toBeNull();
 });
 
