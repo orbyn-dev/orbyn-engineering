@@ -91,10 +91,9 @@ type(scope): summary
   AI usage section describes.
 - The issue forms start the title with its kind. If the work changes shape, edit
   the title rather than opening a second issue.
-- The [Title](.github/workflows/pr-title.yml) workflow fails a pull request whose
-  title does not fit, and starts again when the title is edited. Dependabot opens
-  its own titles and is skipped. That workflow is disabled on GitHub, so no title
-  is checked at the moment.
+- The [Title](.github/workflows/pr-title.yml) workflow checks pull request titles
+  automatically and re-runs when the title is edited. Dependabot pull requests are
+  skipped.
 
 ## Frames built
 
@@ -168,9 +167,9 @@ paths you changed: `cargo fmt --all --check`, `cargo test -p orbyn-contracts` (w
 regenerates the committed wire types), the script checks, `npm run check` in `web`
 when `web/node_modules` exists (it prints a SKIPPED line otherwise), and `cd engine-host && npm test`
 when `engine-host/node_modules` exists (it prints a SKIPPED line otherwise). It also runs the five
-`scripts/` unit tests no workflow names — `test_ci_timing.py` and `test_main_red.py`, plus
-`host-plan`, `node-host-check` and `smoke-app-install` under `node --test` — because every
-pull-request workflow is disabled manually. It runs no other build or test.
+`scripts/` unit tests (`test_ci_timing.py` and `test_main_red.py`, plus
+`host-plan`, `node-host-check` and `smoke-app-install` under `node --test`) since
+`ci.yml` only runs on manual `workflow_dispatch`. It runs no other build or test.
 It is opt-in: run `sh scripts/install-hooks.sh` once per clone (undo with
 `git config --unset core.hooksPath`), and skip it once with `git push --no-verify`. Test it
 with `sh scripts/test_pre_push_hook.sh`.
@@ -217,13 +216,15 @@ a fresh private target for verification; do not use a hard-linked target alongsi
 a writer to the original. The per-worktree convention above works on both
 supported platforms without a cache-copy tool.
 
-One component with tests is outside both commands: `engine-host` is a separate npm
-package. Once check workflows are enabled again (#2186), `ci.yml` defines the `Engine host`
-check to run its suite on pull requests and full runs, and `.githooks/pre-push` runs
-`cd engine-host && npm test` when `engine-host/node_modules` exists. For a host change, run
-`cd engine-host && npm ci && npm test`.
+One component with tests is outside the root Cargo and `web` commands: `engine-host` is a
+separate npm package. For a host change, run `cd engine-host && npm ci && npm test` (and
+`.githooks/pre-push` runs `npm test` there when `engine-host/node_modules` exists).
 
-Run the affected checks locally before pushing:
+Run the architecture guardrails and affected suites locally before opening a pull request:
+
+```bash
+python3 scripts/check_rust_arch.py && python3 scripts/structure_audit.py --check scripts/structure-baseline.json && node web/scripts/arch-check.mjs
+```
 
 ```bash
 cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
@@ -233,48 +234,37 @@ cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings
 cd web && npm run check && npm test
 ```
 
+```bash
+cd engine-host && npm ci && npm test
+```
+
 `cargo test --workspace` cannot reach `desktop/src-tauri`: it is excluded from the root
 workspace (`Cargo.toml`) and keeps its own `Cargo.lock`. When you change the shell, run
 `cargo test` in `desktop/src-tauri` too, after staging the `build/` and `binaries/`
 stand-ins its build script needs ([desktop/README.md](desktop/README.md#testing)).
 
 No status check is required on the current head before a merge: the ruleset on main asks
-for one code-owner approval. On pull requests, [Real-spec smoke](.github/workflows/real-smoke.yml)
-(informational) and [Contributor licence agreement](.github/workflows/cla.yml) are active,
-while `ci.yml`, `pr-title.yml`, `pr-commit-trailers.yml`, `pr-ai-usage.yml`,
-`ui-preview.yml` and the other seven disabled workflows (`account-e2e.yml`,
-`ci-retry.yml`, `ci-timing.yml`, `labeler.yml`, `main-red.yml`, `opengrep.yml`,
-`ui-preview-cleanup.yml`; twelve in all, #2186) remain disabled on GitHub. When they
-run, a pull request reports the light set, `Cheap checks`,
-`Rust (linux)`, `Web` and `Engine host`, besides the AI usage section, the commit trailers and the CLA
-from their own workflows; the full suite (browser suite, Rust on macOS and Windows,
-the unsigned desktop builds, the packaged app) runs on every push to main, nightly and on
-manual runs once `ci.yml` is enabled again — while it is disabled none of those triggers
-fires and nothing runs the full suite. Add the `full-ci` label to a risky pull request to run the full
-suite on every OS for it, but only once CI is enabled again: a disabled workflow starts nothing, so while
-it is off the label changes nothing; run the local commands above instead. If a merge turns
-main red, the person who merged it fixes or reverts it in the same working session. Never
-weaken a check or merge red.
+for one code-owner approval. On pull requests, six fast workflows run automatically:
+[Title](.github/workflows/pr-title.yml),
+[Commit trailers](.github/workflows/pr-commit-trailers.yml),
+[PR AI usage](.github/workflows/pr-ai-usage.yml),
+[Arch guardrails](.github/workflows/arch-guardrails.yml),
+[Real-spec smoke](.github/workflows/real-smoke.yml) (informational), and
+[Contributor licence agreement](.github/workflows/cla.yml).
 
-With the `full-ci` label the unsigned desktop build on a pull request uses the `ci-release` Cargo profile (no link-time
-optimisation, so it builds faster). Main, the nightly run and releases build the real `release`
-profile. `ORBYN_CARGO_PROFILE` (empty or unset means `release`) is read by `scripts/prepare-bundle.mjs`,
-`scripts/smoke-app.mjs` and `ci.yml`; Tauri does not read it, so `ci.yml` passes `--profile` to `tauri build`.
-A job on pushes to main warms the `ci-release` cache, so a new pull request's first desktop build starts warm;
-that job and the desktop build are both in `ci.yml`, disabled on GitHub (#2186), so nothing warms that cache
-while it is off.
+The full multi-OS suite in [CI](.github/workflows/ci.yml) triggers via `workflow_dispatch`
+only (run it from the GitHub Actions UI or `gh workflow run ci.yml --ref <branch>`). Eight
+optional workflows remain disabled on GitHub: `ui-preview.yml`, `labeler.yml`,
+`account-e2e.yml`, `ci-retry.yml`, `ci-timing.yml`, `main-red.yml`, `opengrep.yml`, and
+`ui-preview-cleanup.yml`. If a merge turns main red, the person who merged it fixes or
+reverts it in the same working session. Never weaken a check or merge red.
 
-With the `full-ci` label (once CI is enabled), a pull request runs everything on every OS, whatever it changes. On main, the Windows Rust tests
-are split into three shards plus a
-lint job, and the `Rust (windows-2022)` check is the job that passes only when all of them did (or when the change needs none of them).
-On the light set, a heavy job a change cannot affect is skipped at the job level, so a docs-only or web-only pull
-request never starts the Rust, Windows or desktop jobs, and a docs-only one starts no browser job either. Each aggregate check name
-belongs to a small job that always runs and passes when its heavy job succeeded or was skipped by that
-scope (`Rust (linux)`, `Rust (macos-15)`, `Web`, `Engine host`, `E2E`, `Unsigned desktop build (macos-15)` and `(windows-2022)` follow
-`Rust (windows-2022)`); the heavy jobs have other names, such as `Rust build (ubuntu-24.04)`. `Cheap checks`, `Rust (linux)`, `Web` and `Engine host` are the light set the workflow reports in full when it runs on a pull request; the others pass there by design and run for real on main after the merge. A skipped matrix
-job reports an unexpanded name, so never give one of these names to a matrix job:
-`scripts/check_ci_required_names.py` fails the cheap checks when one of these names is missing, duplicated
-or produced by a job that can skip.
+When `ci.yml` is triggered manually, it runs the full multi-OS suite (`Cheap checks`,
+`Rust (linux)`, `Rust (macos-15)`, `Rust (windows-2022)`, `Web`, `Engine host`, `E2E`,
+`Unsigned desktop build (macos-15)`, `Unsigned desktop build (windows-2022)`, and the
+packaged smoke app), using the `release` Cargo profile (`ORBYN_CARGO_PROFILE` empty or
+`release`). `scripts/check_ci_required_names.py` keeps each aggregate check name owned by
+one non-matrix job with `if: always()`.
 The Windows desktop build caches the NSIS download (`%LOCALAPPDATA%\tauri`), keyed on the Tauri CLI version.
 
 The end-to-end suite runs in Playwright's headless shell, never your installed
@@ -299,11 +289,12 @@ has hidden a crash on startup before.
 `main` accepts changes only through pull requests, for everyone, maintainers
 included. Force pushes and deleting the branch are blocked.
 
-- No status check is required. On pull requests, `real-smoke.yml` (informational) and
-  `cla.yml` are active; `ci.yml`, `pr-title.yml`, `pr-commit-trailers.yml`,
-  `pr-ai-usage.yml`, `ui-preview.yml` and the other seven disabled workflows
-  (`account-e2e.yml`, `ci-retry.yml`, `ci-timing.yml`, `labeler.yml`, `main-red.yml`,
-  `opengrep.yml`, `ui-preview-cleanup.yml`) remain disabled on GitHub (#2186).
+- No status check is required. On pull requests, `pr-title.yml`,
+  `pr-commit-trailers.yml`, `pr-ai-usage.yml`, `arch-guardrails.yml`,
+  `real-smoke.yml` (informational), and `cla.yml` run automatically. `ci.yml` runs on
+  manual `workflow_dispatch` only, while the eight optional workflows (`ui-preview.yml`,
+  `labeler.yml`, `account-e2e.yml`, `ci-retry.yml`, `ci-timing.yml`, `main-red.yml`,
+  `opengrep.yml`, `ui-preview-cleanup.yml`) remain disabled on GitHub.
 - One approval from a code owner is required, and a new push dismisses it. Open
   review conversations must be resolved.
 - Only merge commits are allowed.
@@ -324,9 +315,9 @@ usage section of the template from what actually ran:
 - **Sources:** every outside project, document or page the change used, with its link,
   or "none".
 
-The PR AI usage workflow fails while the section is empty. Dependabot's pull requests are
-exempt. That workflow is disabled on GitHub, so nothing checks the section at the moment.
-Issue forms ask the same question, with "Human only" as an answer.
+The [PR AI usage](.github/workflows/pr-ai-usage.yml) workflow fails while the section is
+empty. Dependabot's pull requests are exempt. Issue forms ask the same question, with
+"Human only" as an answer.
 
 ## Dependencies
 
