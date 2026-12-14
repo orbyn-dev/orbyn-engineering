@@ -426,3 +426,169 @@ fn synced_sidebar_state_tracks_active_route_and_clears_stale_highlights_on_setti
         SidebarNavItem::PullRequests
     );
 }
+
+#[test]
+fn hydrate_snapshot_into_state_populates_projects_threads_models_and_keeps_empty_demo() {
+    use crate::shell::daemon::LiveSnapshot;
+    use crate::shell::live_wiring::hydrate_snapshot_into_state;
+    use orbyn_native_client::api::{CrossProviderModelCatalog, ModelCatalogEntry};
+
+    let mut state = OrbynShellState::demo(ThemeMode::Light, false);
+    let demo_count = state.sidebar.projects.len();
+    hydrate_snapshot_into_state(&mut state, &LiveSnapshot::default());
+    assert_eq!(state.sidebar.projects.len(), demo_count);
+
+    let ts = "2026-01-01T00:00:00Z";
+    let project: orbyn_contracts::Project = serde_json::from_value(serde_json::json!({
+        "id": "proj_live", "name": "Live Repo", "path": "/tmp/live",
+        "trusted": true, "is_git": true, "created_at": ts
+    }))
+    .expect("project");
+    let thread: orbyn_contracts::Thread = serde_json::from_value(serde_json::json!({
+        "id": "thr_live", "project_id": "proj_live", "title": "Wire live shell",
+        "engine": "codex", "model": "gpt-5-codex", "cwd": "/tmp/live",
+        "worktree": null, "skill_profile": null, "active_run": null,
+        "last_run_state": "completed", "created_at": ts, "updated_at": ts
+    }))
+    .expect("thread");
+    let model: orbyn_contracts::ModelInfo = serde_json::from_value(serde_json::json!({
+        "id": "gpt-5-codex", "label": "GPT-5 Codex", "description": null,
+        "is_default": true, "custom": false, "options": []
+    }))
+    .expect("model");
+    let snapshot = LiveSnapshot {
+        projects: vec![project],
+        threads: vec![thread],
+        model_catalog: CrossProviderModelCatalog {
+            groups: Vec::new(),
+            entries: vec![ModelCatalogEntry {
+                engine_id: "codex".into(),
+                engine_name: "Codex".into(),
+                model,
+            }],
+        },
+        ..LiveSnapshot::default()
+    };
+
+    hydrate_snapshot_into_state(&mut state, &snapshot);
+    assert_eq!(state.sidebar.projects.len(), 1);
+    assert_eq!(state.sidebar.projects[0].name.as_ref(), "Live Repo");
+    assert_eq!(
+        state.sidebar.selected_thread_id.as_deref(),
+        Some("thr_live")
+    );
+    assert_eq!(state.composer.catalog.len(), 1);
+    assert_eq!(state.composer.model_id.as_ref(), "gpt-5-codex");
+}
+
+#[test]
+fn apply_thread_loaded_hydrates_messages_plan_and_diff() {
+    use crate::shell::daemon::ThreadHydration;
+    use crate::shell::live_wiring::apply_thread_loaded;
+
+    let mut state = OrbynShellState::demo(ThemeMode::Dark, false);
+    let plan: orbyn_contracts::SessionPlanState = serde_json::from_value(serde_json::json!({
+        "revision": 9,
+        "plan": {
+            "id": "plan-live", "title": "Live Plan", "markdown": "", "constraints": "",
+            "steps": [{"id": "s1", "title": "Ship wiring", "completed": true, "owner_bot": "builder"}]
+        }
+    }))
+    .expect("plan");
+    let hydration = ThreadHydration {
+        thread_id: "thr_live".into(),
+        thread: None,
+        messages: vec![orbyn_contracts::ThreadMessage {
+            message_id: "m1".into(),
+            seq: 1,
+            role: "assistant".into(),
+            ts: "2026-01-01T00:00:00Z".into(),
+            text: "Updated src/shell/mod.rs:10 cleanly.".into(),
+        }],
+        items: Vec::new(),
+        session_plan: Some(plan),
+        vcs_status: None,
+        diff: vec![orbyn_contracts::FileDiff {
+            path: "src/shell/mod.rs".into(),
+            status: "modified".into(),
+            additions: 1,
+            deletions: 0,
+            patch: "diff --git a/src/shell/mod.rs b/src/shell/mod.rs\n--- a/src/shell/mod.rs\n+++ b/src/shell/mod.rs\n@@ -1,1 +1,2 @@\n+fn live() {}\n".into(),
+            hunk_staging: Vec::new(),
+            repo_id: None,
+        }],
+        bots: None,
+        warnings: Vec::new(),
+    };
+
+    let diff = apply_thread_loaded(&mut state, &hydration);
+    assert!(diff.is_some());
+    assert_eq!(state.thread_messages.len(), 1);
+    assert_eq!(state.thread_messages[0].id.as_ref(), "m1");
+    assert_eq!(state.session_plan.state.revision, 9);
+    assert_eq!(state.workbench.diff_viewer.files.len(), 1);
+}
+
+#[test]
+fn apply_stream_delta_and_file_loaded_update_state_incrementally() {
+    use crate::shell::live_wiring::{apply_file_loaded, apply_stream_delta};
+    use crate::thread::MessageBlock;
+
+    let mut state = OrbynShellState::demo(ThemeMode::Light, false);
+    state.start_new_thread();
+    state.thread_messages.clear();
+    assert!(!apply_stream_delta(
+        &mut state,
+        "thr_stream",
+        "msg-0",
+        "ignored",
+        false
+    ));
+
+    state.sidebar.select_thread("thr_stream");
+    assert!(!apply_stream_delta(
+        &mut state,
+        "other_thr",
+        "msg-1",
+        "ignored",
+        false
+    ));
+    assert!(apply_stream_delta(
+        &mut state,
+        "thr_stream",
+        "msg-1",
+        "Hello ",
+        false
+    ));
+    assert!(apply_stream_delta(
+        &mut state,
+        "thr_stream",
+        "msg-1",
+        "world",
+        false
+    ));
+    assert!(state.composer.streaming);
+    assert_eq!(state.thread_messages.len(), 1);
+    assert!(state.thread_messages[0].streaming);
+    assert_eq!(
+        state.thread_messages[0].blocks[0],
+        MessageBlock::Paragraph("Hello world".into())
+    );
+
+    let file = orbyn_contracts::FileContent {
+        path: "src/live_file.rs".into(),
+        content: "line1\nline2\nline3\n".into(),
+        revision: "rev1".into(),
+        size: 18,
+        binary: false,
+        truncated: false,
+        max_bytes: 1024,
+        read_only: false,
+    };
+    let opened = apply_file_loaded(&mut state, "src/live_file.rs", Some(&file), None, Some(2))
+        .expect("file loaded");
+    assert_eq!(opened.0.path.as_ref(), "src/live_file.rs");
+    assert_eq!(opened.0.line, Some(2));
+    assert_eq!(state.route, AppRoute::Workbench);
+    assert_eq!(state.workbench.code_viewer.highlighted_line, Some(2));
+}
