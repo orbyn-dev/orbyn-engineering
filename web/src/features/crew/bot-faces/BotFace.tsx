@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import { memo, type CSSProperties } from "react";
 import { useUi } from "../../../product/state/ui";
 import "./botFaces.css";
 import { useFaceMotion } from "./useFaceMotion";
@@ -220,7 +220,7 @@ function renderEyes(shape: BotShape, state: BotState, eyeFill: string) {
 }
 
 /** Original geometric Orbyn Bot Face avatar with soft pastel halo and calm GPU micro-animations. */
-export function BotFace({
+export const BotFace = memo(function BotFace({
   role,
   state = "idle",
   size = 40,
@@ -288,4 +288,4 @@ export function BotFace({
       </span>
     </span>
   );
-}
+});

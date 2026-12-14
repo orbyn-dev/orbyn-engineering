@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useConnectionKind } from "../../../product/state/connection";
 import { navigate } from "../../../product/state/route";
-import { Button } from "../../../ui/controls";
+import { NativeButton, StatusPill } from "../../../ui/native";
 import { BotFace, useBotSessionFocus, type BotRole } from "../bot-faces";
 import { when } from "../flow/live/model";
 import { botRoleOf, scrubFrom, statusKeyOf } from "../needsyou/NeedsYou";
@@ -68,7 +68,14 @@ export function TeamRequests({ needs, onReview }: {
   const fresh = useFreshRequests(needs);
   if (!needs || needs.status === "loading") return null;
   if (needs.status === "error") {
-    return <div className="ch-summary-row" role="alert">Can’t read what needs you<Button small onClick={needs.retry}>Retry</Button></div>;
+    return (
+      <div className="ch-summary-row" role="alert">
+        Can’t read what needs you
+        <NativeButton variant="secondary" size="sm" onClick={needs.retry}>
+          Retry
+        </NativeButton>
+      </div>
+    );
   }
   const requests = [...new Map(needs.items.map((item) => [item.id, item])).values()];
 
@@ -77,7 +84,7 @@ export function TeamRequests({ needs, onReview }: {
       <h2>Needs you</h2>
       {!requests.length && !needs.partial.length ? <span className="ch-summary-copy">No pending requests</span> : null}
       {requests.slice(0, 3).map((item) => (
-        <div className="ch-summary-row ch-request" key={item.id}>
+        <div className="ch-summary-row ch-request cr-request-card" key={item.id}>
           <BotFace role={botRoleOf(item)} state={botStateForPlainStatus(statusKeyOf(item.kind))} size={32} halo
             reaction={fresh.has(item.id) ? { id: item.id, kind: "look-up" } : undefined} />
           <div className="ch-summary-copy">
@@ -85,12 +92,45 @@ export function TeamRequests({ needs, onReview }: {
             <span>{scrubFrom(item.from, botRoleOf(item))}</span>
             {item.cost && item.kind !== "questions" ? <span>{item.cost}</span> : null}
           </div>
-          <Button small tone="primary" onClick={() => onReview(item.id)}>Review request</Button>
-          {item.thread ? <Button small tone="quiet" onClick={() => openThread(item.thread!)}>Open thread</Button> : null}
+          <StatusPill
+            tone="waiting"
+            label={item.kind === "questions" ? "Question" : "Needs review"}
+          />
+          <div className="cr-request-actions">
+            <NativeButton
+              variant="primary"
+              size="sm"
+              className="cr-pill-btn"
+              onClick={() => onReview(item.id)}
+            >
+              Review request
+            </NativeButton>
+            {item.thread ? (
+              <NativeButton
+                variant="secondary"
+                size="sm"
+                className="cr-pill-btn"
+                onClick={() => openThread(item.thread!)}
+              >
+                Open thread
+              </NativeButton>
+            ) : null}
+          </div>
         </div>
       ))}
-      {needs.partial.length ? <div className="ch-summary-row">Some requests are unavailable.<Button small onClick={needs.retry}>Retry</Button></div> : null}
-      {requests.length > 3 ? <Button small tone="quiet" onClick={() => onReview()}>View all requests ({requests.length})</Button> : null}
+      {needs.partial.length ? (
+        <div className="ch-summary-row">
+          Some requests are unavailable.
+          <NativeButton variant="secondary" size="sm" onClick={needs.retry}>
+            Retry
+          </NativeButton>
+        </div>
+      ) : null}
+      {requests.length > 3 ? (
+        <NativeButton variant="ghost" size="sm" onClick={() => onReview()}>
+          View all requests ({requests.length})
+        </NativeButton>
+      ) : null}
     </section>
   );
 }
@@ -105,7 +145,9 @@ function SessionRows({ sessions, stale = false }: { sessions: LiveTeamSession[];
           Updated <time dateTime={session.updatedAt}>{when(session.updatedAt)}</time>
         </span>
       </div>
-      <Button small tone="quiet" onClick={() => openSession(session)}>Open session</Button>
+      <NativeButton variant="ghost" size="sm" onClick={() => openSession(session)}>
+        Open session
+      </NativeButton>
     </div>
   ));
 }
@@ -125,7 +167,11 @@ export function TeamWork({ team }: { team: TeamSnapshot }) {
           <div role="status" className="ch-summary-row">
             {team.connection === "offline" ? "Offline" : team.connection === "service-down" ? "Disconnected"
               : team.connection === "refreshing" ? "Refreshing sessions…" : "Some sessions are unavailable."}
-            {!team.connection ? <Button small onClick={team.retry}>Retry</Button> : null}
+            {!team.connection ? (
+              <NativeButton variant="secondary" size="sm" onClick={team.retry}>
+                Retry
+              </NativeButton>
+            ) : null}
           </div>
           <SessionRows sessions={team.lastActivity} stale />
         </section>
@@ -146,7 +192,9 @@ export function TeamResults({ team }: { team: TeamSnapshot }) {
             <span>{result.name} · {result.label} · Thread updated <time dateTime={result.updatedAt}>{when(result.updatedAt)}</time></span>
             {result.reason ? <span className="ch-result-error">{result.reason}</span> : null}
           </div>
-          <Button small tone="quiet" onClick={() => openSession(result)}>Open session</Button>
+          <NativeButton variant="ghost" size="sm" onClick={() => openSession(result)}>
+            Open session
+          </NativeButton>
         </div>
       ))}
     </section>

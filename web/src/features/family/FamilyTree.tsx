@@ -1,5 +1,5 @@
 import { Bot, GitFork, MessageSquare } from "lucide-react";
-import type { KeyboardEvent } from "react";
+import { useRef, type KeyboardEvent } from "react";
 import type { Thread } from "../../api/types";
 import type { CrewBotRole } from "../../generated/CrewBotRole";
 import type { DelegatedBotSummary } from "../../generated/DelegatedBotSummary";
@@ -7,6 +7,7 @@ import { useNow } from "../../lib/useNow";
 import { navigate, parseRoute } from "../../product/state/route";
 import { botTabId, useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
+import { StatusPill, type StatusPillTone } from "../../ui/native";
 import {
   resolveCrewSubagentBot,
   useBotSessionFocus,
@@ -14,10 +15,17 @@ import {
   type BotRole,
   type BotState,
 } from "../crew";
-import { relationLabel, rowStatus, type FamilyRow, type Relation } from "./model";
+import { relationLabel, rowStatus, type FamilyRow, type Relation, type RowStatus } from "./model";
 import "./family.css";
 
 const ICONS: Record<Relation, typeof GitFork> = { fork: GitFork, side: MessageSquare, subagent: Bot };
+
+const STATUS_TONE: Record<RowStatus["kind"], StatusPillTone> = {
+  running: "working",
+  waiting: "waiting",
+  failed: "failed",
+  age: "idle",
+};
 
 const WIRE_ROLE_TO_FACE: Record<CrewBotRole, BotRole> = {
   builder: "builder",
@@ -93,6 +101,7 @@ export function FamilyTree({
 }) {
   const engines = useWorkspace((state) => state.engines.data);
   const now = useNow(true, 60_000);
+  const rowRefs = useRef<Array<HTMLDivElement | null>>([]);
   const open = (thread: Thread) => {
     onOpen?.();
     const crewTarget = crewTargetFor(thread, bots);
@@ -117,26 +126,49 @@ export function FamilyTree({
     }
     navigate({ name: "thread", id: thread.id });
   };
-  const key = (event: KeyboardEvent, thread: Thread) => {
+  const key = (event: KeyboardEvent, thread: Thread, index: number) => {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      rowRefs.current[(index + 1) % rows.length]?.focus();
+      return;
+    }
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      rowRefs.current[(index - 1 + rows.length) % rows.length]?.focus();
+      return;
+    }
+    if (event.key === "Home") {
+      event.preventDefault();
+      rowRefs.current[0]?.focus();
+      return;
+    }
+    if (event.key === "End") {
+      event.preventDefault();
+      rowRefs.current[rows.length - 1]?.focus();
+      return;
+    }
     if (event.key !== "Enter" && event.key !== " ") return;
     event.preventDefault();
     open(thread);
   };
   return (
     <div className="fam-tree">
-      {rows.map(({ thread, depth, relation, root, current }) => {
+      {rows.map(({ thread, depth, relation, root, current }, index) => {
         const status = rowStatus(thread, now);
         const Icon = relation ? ICONS[relation] : null;
         return (
           <div
             key={thread.id}
+            ref={(el) => {
+              rowRefs.current[index] = el;
+            }}
             className="fam-row"
             role="link"
             tabIndex={0}
             aria-current={current ? "true" : undefined}
             style={{ paddingInlineStart: 10 + depth * 18 }}
             onClick={() => open(thread)}
-            onKeyDown={(event) => key(event, thread)}
+            onKeyDown={(event) => key(event, thread, index)}
           >
             <span className="fam-title">
               {root ? <span className="fam-pill">Root</span> : null}
@@ -149,10 +181,11 @@ export function FamilyTree({
               <b>{thread.title}</b>
               {current ? <span className="fam-quiet">This thread</span> : null}
             </span>
-            <span className="fam-status" data-kind={status.kind}>
-              {status.kind === "running" ? <i className="fam-dot" aria-hidden /> : null}
-              {status.label}
-            </span>
+            <StatusPill
+              tone={STATUS_TONE[status.kind]}
+              label={status.label}
+              className="fam-status-pill"
+            />
             <span className="fam-engine">{engines?.find((engine) => engine.id === thread.engine)?.name ?? thread.engine}</span>
           </div>
         );

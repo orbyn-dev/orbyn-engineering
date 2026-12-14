@@ -1,7 +1,8 @@
 import type { JSX } from "react";
 import type { EngineModels, ModelInfo } from "../../../api/types";
-import { Button } from "../../../ui/controls";
+import { NativeButton, ToggleSwitch } from "../../../ui/native";
 import { BotFace } from "../bot-faces";
+import "../settings/crewSettings.css";
 import {
   CUSTOM_BOT_ROLE_OPTIONS,
   isCoreRoleId,
@@ -168,13 +169,12 @@ export function CrewSetupRoleTable({
               </td>
               <td data-align="center">
                 {canIsolate ? (
-                  <input
-                    type="checkbox"
-                    role="switch"
-                    aria-label={`Isolated worktree for ${roleLabel}`}
+                  <ToggleSwitch
+                    className="crew-table-toggle"
+                    label={`Isolated worktree for ${roleLabel}`}
                     checked={role.isolatedWorktree}
-                    onChange={(event) =>
-                      onUpdateRole(role.id, { isolatedWorktree: event.target.checked })
+                    onChange={(checked) =>
+                      onUpdateRole(role.id, { isolatedWorktree: checked })
                     }
                   />
                 ) : (
@@ -183,24 +183,23 @@ export function CrewSetupRoleTable({
               </td>
               <td data-align="end">
                 <div className="ch-role-end-controls">
-                  <input
-                    type="checkbox"
-                    role="switch"
-                    aria-label={`Enable ${roleLabel}`}
+                  <ToggleSwitch
+                    className="crew-table-toggle"
+                    label={`Enable ${roleLabel}`}
                     checked={role.enabled}
-                    onChange={(event) =>
-                      onUpdateRole(role.id, { enabled: event.target.checked })
+                    onChange={(checked) =>
+                      onUpdateRole(role.id, { enabled: checked })
                     }
                   />
                   {!isCore ? (
-                    <Button
-                      small
-                      tone="quiet"
+                    <NativeButton
+                      size="sm"
+                      variant="ghost"
                       aria-label={`Remove ${roleLabel}`}
                       onClick={() => onRemoveRole(role.id)}
                     >
                       Remove
-                    </Button>
+                    </NativeButton>
                   ) : null}
                 </div>
               </td>

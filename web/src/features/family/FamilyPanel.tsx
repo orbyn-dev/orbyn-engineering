@@ -1,6 +1,7 @@
 import { Network, RefreshCw } from "lucide-react";
+import { useMemo } from "react";
 import type { Thread } from "../../api/types";
-import { Button } from "../../ui/controls";
+import { NativeButton } from "../../ui/native";
 import { useFamily } from "./api";
 import { FamilyTree } from "./FamilyTree";
 import { familyRows, otherCount } from "./model";
@@ -12,9 +13,13 @@ import "./family.css";
  */
 export function FamilyPanel({ thread, onStart }: { thread: Thread; onStart(): void }) {
   const read = useFamily(thread.id);
+  const rows = useMemo(
+    () => (read.family ? familyRows(read.family, thread.id) : []),
+    [read.family, thread.id],
+  );
   if (read.status === "loading") {
     return (
-      <div className="fam-panel" aria-busy="true" aria-label="Loading linked threads">
+      <div className="fam-panel" role="region" aria-busy="true" aria-label="Loading linked threads">
         {[0, 1, 2].map((at) => (
           <div key={at} className="fam-skel-row">
             <span className="fam-skel" style={{ width: "70%" }} />
@@ -29,27 +34,27 @@ export function FamilyPanel({ thread, onStart }: { thread: Thread; onStart(): vo
       <div className="fam-panel fam-note" role="alert">
         <b>Can’t load linked threads</b>
         <span>The thread is fine. Nothing is changed. Retry asks again.</span>
-        <Button small icon={<RefreshCw size={13} aria-hidden />} onClick={read.reload}>
+        <NativeButton variant="secondary" size="sm" icon={<RefreshCw size={13} aria-hidden />} onClick={read.reload}>
           Retry
-        </Button>
+        </NativeButton>
       </div>
     );
   }
   if (otherCount(read.family) === 0) {
     return (
-      <div className="fam-panel fam-note">
+      <div className="fam-panel fam-note" role="region" aria-label="Linked threads">
         <Network size={18} aria-hidden />
         <b>No linked threads</b>
         <span>Fork this thread to try another approach, or start a linked thread to ask something on the side.</span>
-        <Button small onClick={onStart}>
+        <NativeButton variant="secondary" size="sm" onClick={onStart}>
           Start a linked thread
-        </Button>
+        </NativeButton>
       </div>
     );
   }
   return (
-    <div className="fam-panel">
-      <FamilyTree rows={familyRows(read.family, thread.id)} />
+    <div className="fam-panel" role="region" aria-label="Linked threads">
+      <FamilyTree rows={rows} />
     </div>
   );
 }
