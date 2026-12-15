@@ -6,6 +6,7 @@ import type { TerminalInfo } from "../../../api/types";
 import { elapsed } from "../../../lib/format";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useNow } from "../../../lib/useNow";
+import { useDocumentVisible } from "./perf/visibility";
 import { useUi } from "../../../product/state/ui";
 import { Button, IconButton } from "../../../ui/controls";
 import { Menu, type MenuItem } from "../../../ui/Menu";
@@ -60,12 +61,8 @@ export function TerminalDrawerBody({
   /** Hides the drawer; what runs keeps running. */
   onClose(): void;
 }) {
-  const terminals = useAsync(`terminals:${threadId}`, (signal) =>
-    listTerminals(threadId, signal),
-  );
-  const scripts = useAsync(`scripts:${threadId}`, (signal) =>
-    listThreadScripts(threadId, signal),
-  );
+  const terminals = useAsync(`terminals:${threadId}`, (signal) => listTerminals(threadId, signal));
+  const scripts = useAsync(`scripts:${threadId}`, (signal) => listThreadScripts(threadId, signal));
   const [active, setActive] = useState(() => selection?.current?.threadId === threadId ? selection.current.group : MAIN);
   // A terminal opened here takes focus when it loads; one that was already there does not.
   const [focusId, setFocusId] = useState<string | null>(null);
@@ -288,7 +285,8 @@ export function TerminalDrawerBody({
   const [tabMenu, setTabMenu] = useState<{ x: number; y: number; group: TerminalInfo[] } | null>(null);
   const currentTerminal = shown?.[0] && shown[0].id !== MAIN ? shown[0] : null;
   const running = currentTerminal !== null && currentTerminal.alive && currentTerminal.script !== null;
-  const now = useNow(running);
+  const visible = useDocumentVisible();
+  const now = useNow(running && visible);
   const keyOf = (terminal: TerminalInfo) => terminalKey(threadId, terminal.id === MAIN ? undefined : terminal.id);
   const keysOf = (group: TerminalInfo[]) => (group.length > 0 ? group.map(keyOf) : [terminalKey(threadId, undefined)]);
   const outputOf = (terminal: TerminalInfo) => controlsOf(keyOf(terminal))?.output() ?? "";

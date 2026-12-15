@@ -1,6 +1,6 @@
 // @vitest-environment node
-import { describe, expect, it } from "vitest";
-import { decodeCommandLine, ShellMarks, type Position } from "./shellMarks";
+import { describe, expect, it, vi } from "vitest";
+import { decodeCommandLine, ShellMarks, type Position, type Row } from "./shellMarks";
 
 /** A screen of plain rows; a mark lands at the cursor the test sets. */
 function screen(rows: string[]) {
@@ -135,5 +135,114 @@ describe("the commands a shell finished", () => {
       { seq: 0, command: "npm test", exitCode: 1 },
       { seq: 1, command: "npm test", exitCode: 0 },
     ]);
+  });
+});
+
+function trackedRow(line: number, options: { isDisposed?: boolean; flipDisposed?: boolean } = {}) {
+  const row: Row & { isDisposed: boolean; dispose: ReturnType<typeof vi.fn> } = {
+    line,
+    isDisposed: options.isDisposed ?? false,
+    dispose: vi.fn(() => {
+      if (options.flipDisposed ?? true) row.isDisposed = true;
+    }),
+  };
+  return row;
+}
+
+describe("marker disposal", () => {
+  it("disposes replaced commandStart rows on A, B, and C without touching shared or already-disposed rows", () => {
+    const rows = Array.from({ length: 12 }, (_, index) => `$ cmd ${index}`);
+    const marks = new ShellMarks((fromLine, fromCol, toLine) =>
+      rows.slice(fromLine, toLine).map((row, at) => (at === 0 ? row.slice(fromCol) : row)).join("\n"),
+    );
+
+    const b1 = trackedRow(0);
+    const b2 = trackedRow(0);
+    const c2 = trackedRow(1);
+    marks.mark(133, "B", () => ({ row: b1, col: 2 }));
+    marks.mark(133, "B", () => ({ row: b2, col: 2 }));
+    expect(b1.dispose).toHaveBeenCalledTimes(1);
+    expect(b2.dispose).not.toHaveBeenCalled();
+
+    marks.mark(133, "C", () => ({ row: c2, col: 0 }));
+    expect(b2.dispose).toHaveBeenCalledTimes(1);
+    expect(c2.dispose).not.toHaveBeenCalled();
+    expect(marks.commandAt(1, 1)).toMatchObject({ command: "cmd 0" });
+
+    // B followed by A disposes the abandoned commandStart.
+    const b3 = trackedRow(2);
+    const a3 = trackedRow(2);
+    marks.mark(133, "B", () => ({ row: b3, col: 2 }));
+    marks.mark(133, "A", () => ({ row: a3, col: 0 }));
+    expect(b3.dispose).toHaveBeenCalledTimes(1);
+    // a3 closed the previous running command (command 0), so it stays alive.
+    expect(a3.dispose).not.toHaveBeenCalled();
+
+    // Shared start.row === here.row on C is preserved, and already-disposed rows are skipped.
+    const shared = trackedRow(3);
+    marks.mark(133, "B", () => ({ row: shared, col: 2 }));
+    marks.mark(133, "C", () => ({ row: shared, col: 4 }));
+    expect(shared.dispose).not.toHaveBeenCalled();
+
+    const already = trackedRow(4, { isDisposed: true });
+    marks.mark(133, "B", () => ({ row: already, col: 2 }));
+    marks.mark(133, "A", () => ({ row: trackedRow(5), col: 0 }));
+    expect(already.dispose).not.toHaveBeenCalled();
+  });
+
+  it("disposes evicted commands past 500 while preserving a shared here.row boundary", () => {
+    const marks = new ShellMarks((fromLine) => `cmd-${fromLine}`);
+    const outputRows: ReturnType<typeof trackedRow>[] = [];
+
+    // Close each command via the next command's C mark (no D), so evicted.end.row === survivor.outputStart.
+    for (let index = 0; index < 501; index += 1) {
+      const start = trackedRow(index * 2);
+      const out = trackedRow(index * 2 + 1, { flipDisposed: false });
+      outputRows.push(out);
+      marks.mark(133, "B", () => ({ row: start, col: 0 }));
+      marks.mark(133, "C", () => ({ row: out, col: 0 }));
+    }
+
+    expect(outputRows[0]!.dispose).toHaveBeenCalledTimes(1);
+    expect(outputRows[1]!.dispose).not.toHaveBeenCalled();
+    expect(marks.commandAt(outputRows[1]!.line, outputRows[1]!.line)).toMatchObject({ seq: 1 });
+
+    const out501 = trackedRow(501 * 2 + 1, { flipDisposed: false });
+    marks.mark(133, "B", () => ({ row: trackedRow(501 * 2), col: 0 }));
+    marks.mark(133, "C", () => ({ row: out501, col: 0 }));
+    expect(outputRows[0]!.dispose).toHaveBeenCalledTimes(1);
+    expect(outputRows[1]!.dispose).toHaveBeenCalledTimes(1);
+    expect(outputRows[2]!.dispose).not.toHaveBeenCalled();
+  });
+
+  it("clear() and dispose() deduplicate and dispose all remaining rows without double disposal", () => {
+    const marks = new ShellMarks(() => "echo hi");
+    const out0 = trackedRow(1, { flipDisposed: false });
+    const end0 = trackedRow(2, { flipDisposed: false });
+    const out1 = trackedRow(3, { flipDisposed: false });
+    const pendingStart = trackedRow(4, { flipDisposed: false });
+
+    marks.mark(133, "C", () => ({ row: out0, col: 0 }));
+    marks.mark(133, "D;0", () => ({ row: end0, col: 0 }));
+    // Same row for outputStart and end to check deduplication, plus an unclosed command and commandStart.
+    marks.mark(133, "C", () => ({ row: out1, col: 0 }));
+    marks.mark(133, "D;0", () => ({ row: out1, col: 2 }));
+    marks.mark(133, "B", () => ({ row: pendingStart, col: 0 }));
+
+    marks.clear();
+    expect(out0.dispose).toHaveBeenCalledTimes(1);
+    expect(end0.dispose).toHaveBeenCalledTimes(1);
+    expect(out1.dispose).toHaveBeenCalledTimes(1);
+    expect(pendingStart.dispose).toHaveBeenCalledTimes(1);
+    expect(marks.finished()).toEqual([]);
+    expect(marks.commandAt(1, 1)).toBeNull();
+
+    // Subsequent clear/dispose must not dispose any row again.
+    marks.clear();
+    marks.dispose();
+    expect(out0.dispose).toHaveBeenCalledTimes(1);
+    expect(end0.dispose).toHaveBeenCalledTimes(1);
+    expect(out1.dispose).toHaveBeenCalledTimes(1);
+    expect(pendingStart.dispose).toHaveBeenCalledTimes(1);
   });
 });

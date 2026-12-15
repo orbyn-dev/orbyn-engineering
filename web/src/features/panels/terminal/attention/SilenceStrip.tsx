@@ -1,4 +1,5 @@
 import { useNow } from "../../../../lib/useNow";
+import { useDocumentVisible } from "../perf/visibility";
 import { useAttention, type AttentionEntry } from "./store";
 import { engineName } from "./text";
 
@@ -11,8 +12,9 @@ import { engineName } from "./text";
 export function SilenceStrip({ threadId, terminalIds }: { threadId: string; terminalIds: readonly string[] }) {
   const entries = useAttention((state) => state.entries);
   const waiting = waitingOf(entries, threadId, terminalIds);
+  const visible = useDocumentVisible();
   // The seconds tick while the strip shows, as the drawer's other clocks do.
-  const now = useNow(waiting !== undefined);
+  const now = useNow(waiting !== undefined && visible);
   if (!waiting) return null;
   const silent = Math.max(0, Math.round((now - waiting.since) / 1000));
   return (
