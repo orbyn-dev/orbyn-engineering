@@ -393,3 +393,25 @@ test("collapsed shortcuts keep their full column beside an unsaved editor", asyn
   await expect(search).toBeFocused();
   await expect(editor).toHaveValue("pending edit");
 });
+
+for (const workspaceLayout of ["console", "reading"]) {
+  test(`compact thread actions retain their bottom hit area in ${workspaceLayout}`, async ({ page }) => {
+    await page.addInitScript(layout => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ workspaceLayout: layout })), workspaceLayout);
+    await page.setViewportSize({ width: 600, height: 820 });
+    await page.goto("/__mock/scenario/default?to=/%23/threads/t-done");
+    for (const width of [600, 640, 641]) {
+      await page.setViewportSize({ width, height: 820 });
+      for (const name of ["Show side panel", "Thread menu"]) {
+        const button = page.getByRole("button", { name, exact: true });
+        await expect(button).toHaveCSS("height", width <= 640 ? "44px" : "28px");
+        expect(await button.evaluate(el => {
+          const { left, right, top, bottom } = el.getBoundingClientRect();
+          const x = (left + right) / 2;
+          const y = (top + bottom) / 2;
+          const points = [[x, y], [x, top + 1], [x, bottom - 1], [left + 1, y], [right - 1, y]] as const;
+          return points.every(([px, py]) => el.contains(document.elementFromPoint(px, py)));
+        }), `${name} at ${width}px`).toBe(true);
+      }
+    }
+  });
+}
