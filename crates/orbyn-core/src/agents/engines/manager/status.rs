@@ -48,8 +48,31 @@ impl EngineManager {
         if refresh || cached.is_none() {
             // With provider checks off, only an asked-for refresh looks up the latest version.
             let lookup = refresh || self.provider_checks_on();
+            let drivers = self.all_drivers()?;
+            if lookup
+                && self.config.lookup_latest
+                && let Some(data_dir) = self
+                    .config
+                    .cursor_auth_dir
+                    .as_deref()
+                    .and_then(std::path::Path::parent)
+            {
+                let acp_ids: Vec<String> = drivers
+                    .iter()
+                    .map(|driver| driver.descriptor().id)
+                    .filter(|id| id.starts_with("acp-"))
+                    .collect();
+                if !acp_ids.is_empty() {
+                    crate::agents::acp_registry::spawn_background_update_check(
+                        self.http.clone(),
+                        crate::agents::acp_registry::REGISTRY_URL.to_owned(),
+                        data_dir.to_path_buf(),
+                        acp_ids,
+                    );
+                }
+            }
             let mut statuses = Vec::new();
-            for driver in self.all_drivers()? {
+            for driver in drivers {
                 // The cache holds what the probe saw: the start issue is overlaid on
                 // every read, so a start that failed since then still shows at once.
                 statuses.push(self.probe_status(driver.as_ref(), lookup).await);
@@ -230,9 +253,13 @@ impl EngineManager {
                 }
             }
             if family == "fx" {
-                let fx_status = probe::probe_fx_status(&program).await;
+                let fx_status = probe::fx_probe::probe_fx_full(&program).await;
                 if fx_status.auth != AuthState::NotApplicable {
                     probe.auth = Some(fx_status.auth);
+                }
+                probe.account = fx_status.auth_label;
+                if probe.problem.is_none() {
+                    probe.problem = fx_status.problem;
                 }
                 if fx_status.modes.as_ref().is_some_and(|modes| {
                     !modes.is_empty()
@@ -252,9 +279,23 @@ impl EngineManager {
         let plan = resolved.plan;
         let installed = probe.path.is_some();
         let installer = resolved.installer;
+        if probe.version.is_none()
+            && descriptor.id.starts_with("acp-")
+            && let Some(data_dir) = self
+                .config
+                .cursor_auth_dir
+                .as_deref()
+                .and_then(std::path::Path::parent)
+        {
+            probe.version =
+                crate::agents::acp_registry::installed_version_for_engine(data_dir, &descriptor.id);
+        }
         let latest = if lookup_latest_version {
             match driver.latest_version().await {
                 Some(latest) => Some(latest),
+                None if descriptor.id.starts_with("acp-") => {
+                    crate::agents::acp_registry::cached_latest_version(&descriptor.id)
+                }
                 None if self.config.lookup_latest && installed => {
                     let source = resolved.latest_source.or_else(|| {
                         driver

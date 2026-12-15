@@ -4,6 +4,8 @@
 
 #[path = "account/account.rs"]
 pub mod account;
+#[path = "engines/acp_registry/mod.rs"]
+mod acp_registry;
 #[path = "devices/agent_device.rs"]
 mod agent_device;
 #[path = "engines/agent_mcp.rs"]
@@ -346,6 +348,7 @@ pub fn router(state: AppState) -> Router {
         .merge(pulls::routes())
         .merge(usage::routes(state.clone()))
         .merge(claude_auth::routes(state.clone()))
+        .merge(acp_registry::routes(state.clone()))
         .merge(engines::routes(state.clone()))
         .merge(antigravity::routes(state.clone()))
         .merge(codex_auth::routes(state.clone()))

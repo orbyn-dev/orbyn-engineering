@@ -13,6 +13,31 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/acp/registry/{id}/update",
+        "updates an agent the person installed from the registry",
+    ),
+    (
+        "POST",
+        "/api/acp/registry/{id}/auth/login",
+        "signs the person into an installed ACP registry agent",
+    ),
+    (
+        "POST",
+        "/api/acp/registry/{id}/auth/logout",
+        "signs the person out of an installed ACP registry agent",
+    ),
+    (
+        "POST",
+        "/api/acp/registry/{id}/providers/set",
+        "configures a provider on an installed ACP registry agent",
+    ),
+    (
+        "POST",
+        "/api/acp/registry/{id}/providers/disable",
+        "disables a provider on an installed ACP registry agent",
+    ),
+    (
+        "POST",
         "/api/engine-host/{family}/restart",
         "restarts an engine host, which ends the runs on it and resets its crash history",
     ),

@@ -2,6 +2,7 @@
 
 pub mod antigravity_skills;
 pub mod claude_skills;
+pub mod fx_skills;
 pub mod inspect_artifact;
 pub mod local_skills;
 pub mod mcp;

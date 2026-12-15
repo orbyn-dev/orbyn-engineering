@@ -311,7 +311,11 @@ pub fn acp(spec: &RunSpec, agent: &HostAcpAgent) -> Result<Value> {
             spec.mode,
         );
         options.insert("mode".into(), json!(mode));
-    } else if let Some(mode) = spec.options.get(crate::agents::selection::MODE) {
+    } else if let Some(mode) = spec
+        .options
+        .get(crate::agents::selection::MODE)
+        .or_else(|| spec.options.get("config:mode"))
+    {
         options.insert("mode".into(), json!(mode));
     }
     options.insert(

@@ -6,13 +6,12 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use super::*;
-use crate::agents::driver::host::acp;
 use crate::agents::driver::host::delta::DeltaMapper;
 use crate::agents::driver::host::run::Run;
 use crate::agents::driver::host::{confinement, muse_opencode, options};
 use crate::agents::driver::{
     ApprovalSpec, EngineDescriptor, EngineDriver, EngineEvent, EngineProbe, ModelCatalog,
-    NativeSessionReplay, ProbeDir, RunHandle, RunSpec, UpdatePlan, WarmProcess,
+    NativeSessionReplay, RunHandle, RunSpec, UpdatePlan, WarmProcess,
 };
 use crate::error::Result;
 
@@ -357,27 +356,7 @@ impl EngineDriver for HostDriver {
         let Some(agent) = &self.acp else {
             return self.inner.models().await;
         };
-        let engine = self.inner.descriptor().id;
-        let connection = self
-            .pool
-            .acquire()
-            .await
-            .map_err(|unavailable| CoreError::EngineUnavailable(unavailable.0))?;
-        // A live run's session answers for its own catalog; without one the host starts a
-        // throwaway agent in a private folder, as the Rust driver's probe does.
-        let _probe;
-        let fields = match self.pool.open_session(&engine) {
-            Some(session) => json!({ "sessionId": session }),
-            None => {
-                _probe = ProbeDir::new()?;
-                agent.probe_fields(_probe.path())?
-            }
-        };
-        match connection.request("models", fields).await {
-            Ok(reply) => Ok(Some(acp::catalog(&reply))),
-            Err(RequestError::Unsupported(_)) => Ok(None),
-            Err(error) => Err(refused(error)),
-        }
+        self.acp_models(agent).await
     }
 
     async fn mcp_app_tool_call(
@@ -421,7 +400,15 @@ impl EngineDriver for HostDriver {
         before_turn: &str,
     ) -> Result<Option<String>> {
         if self.pool.family == "cursor" {
-            return crate::agents::driver::host::cursor::revert_session(&self.pool, cwd, session, before_turn, None, None).await;
+            return crate::agents::driver::host::cursor::revert_session(
+                &self.pool,
+                cwd,
+                session,
+                before_turn,
+                None,
+                None,
+            )
+            .await;
         }
         if self.pool.family == "pi" {
             return crate::agents::driver::host::pi_session::revert(

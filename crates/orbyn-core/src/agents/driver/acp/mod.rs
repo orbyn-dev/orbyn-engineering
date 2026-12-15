@@ -214,6 +214,25 @@ impl AcpDriver {
 impl AcpDriver {
     async fn models_result(&self) -> std::result::Result<ModelCatalog, StartFailure> {
         let command = self.resolve().map_err(StartFailure::core)?;
+        let family = self.family();
+        if family == "fx"
+            && let Some(catalog) = crate::agents::engines::probe::fx_probe::probe_fx_models(
+                &command.path.to_string_lossy(),
+            )
+            .await
+            .map_err(StartFailure::core)?
+        {
+            return Ok(catalog);
+        }
+        if family == "kiro"
+            && let Some(catalog) = crate::agents::engines::probe::kiro_probe::probe_kiro_catalog(
+                &command.path.to_string_lossy(),
+                &self.engine.args,
+            )
+            .await
+        {
+            return Ok(catalog);
+        }
         let args: Vec<OsString> = self.engine.args.iter().map(OsString::from).collect();
         let dir = ProbeDir::new().map_err(StartFailure::core)?;
         let family = self.family();
@@ -415,7 +434,7 @@ impl EngineDriver for AcpDriver {
     }
 
     fn supports_one_shot(&self) -> bool {
-        self.asks && self.known.is_some()
+        self.asks
     }
 
     async fn one_shot(&self, prompt: &str, model: Option<&str>) -> Result<String> {

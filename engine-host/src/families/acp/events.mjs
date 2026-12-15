@@ -5,6 +5,12 @@ import { makeCloudConfigFilter, makeSteeringNoteFilter } from "../kiroFilters.mj
 import { MAX_TRACKED_TOOL_CALLS, isRecord, text, hostError, acpError, extractRefusalDetail } from "./process.mjs";
 import { parseElicitationForm } from "./forms.mjs";
 import { wellFormedUpdate, isKiro } from "./protocol.mjs";
+import {
+  filterPermissionOptions,
+  handleRegistryAgentNotification,
+  handleRegistryAgentRequest,
+  normalizeRegistrySessionUpdate,
+} from "../acpRegistry/dispatch.mjs";
 
 export const resolveCommandsWaiters = (session) => {
   if (!session?.commandsWaiters) return;
@@ -99,6 +105,7 @@ export function createEventHandlers({ ctx, pending, nextRequestId, emit, forSess
     }
     session.tools.set(id, merged);
     if (session.tools.size > MAX_TRACKED_TOOL_CALLS) session.tools.delete(session.tools.keys().next().value);
+    return merged;
   };
 
   const withTrackedToolCall = (session, toolCall) => {
@@ -131,12 +138,16 @@ export function createEventHandlers({ ctx, pending, nextRequestId, emit, forSess
   const permissionTool = (toolCall) => text(toolCall?.title) ?? text(toolCall?.kind) ?? "tool";
 
   const onAgentNotification = (session, method, params) => {
+    if (handleRegistryAgentNotification(session, method, params, { ctx, emit, forSession, sendIdOf })) {
+      return;
+    }
     if (method !== "session/update") {
       ctx.log({ type: "unknownAgentNotification", method });
       return;
     }
-    const paramsSession = params.sessionId;
-    const update = params.update;
+    const normalized = normalizeRegistrySessionUpdate(session, params, { forSession, sendIdOf });
+    const paramsSession = normalized.sessionId;
+    const update = normalized.update;
     if (!wellFormedUpdate(update)) {
       ctx.log({ type: "malformedSessionUpdate", method: "session/update" });
       return;
@@ -167,23 +178,27 @@ export function createEventHandlers({ ctx, pending, nextRequestId, emit, forSess
       const modeId = text(update.currentModeId);
       if (modeId !== undefined) session.modes = { ...session.modes, currentModeId: modeId };
     }
-    const baseUpdate =
-      typeof session.hooks.normalizeSessionUpdate === "function"
-        ? session.hooks.normalizeSessionUpdate(session, update)
-        : update;
-    const shownUpdate =
-      (baseUpdate.sessionUpdate === "tool_call" || baseUpdate.sessionUpdate === "tool_call_update") &&
-      baseUpdate.status !== "cancelled" &&
-      session.hooks.isToolCallCancelled?.(baseUpdate)
-        ? { ...baseUpdate, status: "cancelled" }
-        : baseUpdate;
+    const normalizedUpdate = session.hooks.normalizeSessionUpdate?.(update, session) ?? update;
+    let shownUpdate =
+      (normalizedUpdate.sessionUpdate === "tool_call" || normalizedUpdate.sessionUpdate === "tool_call_update") &&
+      normalizedUpdate.status !== "cancelled" &&
+      session.hooks.isToolCallCancelled?.(normalizedUpdate)
+        ? { ...normalizedUpdate, status: "cancelled" }
+        : normalizedUpdate;
     const isToolUpdate = shownUpdate.sessionUpdate === "tool_call" || shownUpdate.sessionUpdate === "tool_call_update";
     const knownBefore = isToolUpdate && typeof shownUpdate.toolCallId === "string" && session.tools.has(shownUpdate.toolCallId);
-    if (isToolUpdate) trackTool(session, shownUpdate);
+    if (isToolUpdate) {
+      const tracked = trackTool(session, shownUpdate);
+      shownUpdate = session.hooks.projectSubagentUpdate?.(tracked, shownUpdate) ?? shownUpdate;
+    }
     const run = session.run;
     if (!run || run.done) {
       ctx.log({ type: "updateWithoutRun", sessionId: session.id, sessionUpdate: String(shownUpdate.sessionUpdate) });
       return;
+    }
+    if (!run.promptStarted && session.hooks.isPromptActivity?.(shownUpdate)) {
+      run.promptStarted = true;
+      run.promptStartedResolve?.();
     }
     if (run.steerBoundary !== undefined) {
       const action = run.steerBoundary.onSessionUpdate({
@@ -308,6 +323,13 @@ export function createEventHandlers({ ctx, pending, nextRequestId, emit, forSess
       }
     }
     const warned = session.hooks.permissionWarnings?.(params);
+    const presentation = session.hooks.presentPermission?.(params, toolCall);
+    const presentedToolCall = presentation?.toolCall ?? toolCall;
+    const baseInput = presentation?.input ?? { ...params, toolCall: presentedToolCall };
+    const presentedInput = warned?.securityWarning !== undefined
+      ? { ...baseInput, detail: { ...(isRecord(baseInput.detail) ? baseInput.detail : {}), security_warning: warned.securityWarning } }
+      : baseInput;
+    const presentedTool = presentation?.tool ?? permissionTool(presentedToolCall);
     const entry = {
       kind: "permission",
       session,
@@ -321,15 +343,9 @@ export function createEventHandlers({ ctx, pending, nextRequestId, emit, forSess
       type: "permission",
       ...sendIdOf(session),
       requestId: entry.requestId,
-      tool: permissionTool(toolCall),
-      input: {
-        ...params,
-        toolCall,
-        ...(warned?.securityWarning !== undefined
-          ? { detail: { ...(isRecord(params.detail) ? params.detail : {}), security_warning: warned.securityWarning } }
-          : {}),
-      },
-      options: warned?.options ?? rawOptions,
+      tool: presentedTool,
+      input: presentedInput,
+      options: warned?.options ?? filterPermissionOptions(session, params),
       ...(warned?.securityWarning !== undefined ? { securityWarning: warned.securityWarning } : {}),
     });
   };
@@ -397,6 +413,9 @@ export function createEventHandlers({ ctx, pending, nextRequestId, emit, forSess
   };
 
   const onAgentRequest = (session, message) => {
+    if (handleRegistryAgentRequest(session, message, { pending, nextRequestId, forSession, sendIdOf, ctx })) {
+      return;
+    }
     if (message.method === "session/request_permission") return publishPermission(session, message);
     if (message.method === "elicitation/create" || message.method === "session/elicitation" || message.method === "unstable_session/elicitation") {
       return publishElicitation(session, message);

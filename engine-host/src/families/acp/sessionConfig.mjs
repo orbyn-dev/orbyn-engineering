@@ -30,6 +30,7 @@ import {
 } from "./catalog.mjs";
 import { connect, normalizeInitialize, mergeSessionMeta, acpMcpServers, modeStateOf, isKiro } from "./protocol.mjs";
 import { resolveCommandsWaiters } from "./events.mjs";
+import { buildInitializeCapabilities } from "../acpRegistry/dispatch.mjs";
 
 const SENTINEL_MODELS = new Set(["default", "Default", "antigravity-default"]);
 
@@ -181,6 +182,10 @@ export function createSessionConfigOps({
       return;
     }
     let targetModel = modelId;
+    let changedProvider = false;
+    let originalProvider;
+    let originalModel;
+    let providerOptionId;
     const sep = session.hooks.backendSeparator;
     if (typeof sep === "string" && sep.length > 0) {
       const sepAt = modelId.indexOf(sep);
@@ -188,38 +193,63 @@ export function createSessionConfigOps({
         const provider = modelId.slice(0, sepAt);
         const model = modelId.slice(sepAt + sep.length);
         const providerOption = findProviderConfigOption(session.configOptions);
+        const modelOptionBefore = findModelConfigOption(session.configOptions, session.hooks);
         if (providerOption !== undefined) {
-          await setConfigOption(session, providerOption.id, provider);
+          originalProvider = providerOption.currentValue;
+          originalModel = modelOptionBefore?.currentValue;
+          providerOptionId = providerOption.id;
+          if (providerOption.currentValue !== provider) {
+            await setConfigOption(session, providerOption.id, provider);
+            changedProvider = true;
+          }
         }
         targetModel = model;
       }
     }
-    const option = findModelConfigOption(session.configOptions, session.hooks);
-    if (option !== undefined) {
-      const values = collectConfigOptionValues(option);
-      const valueToWrite =
-        targetModel !== modelId && values.length > 0 && !values.includes(targetModel) && values.includes(modelId)
+    const allowUnlisted = session.hooks.allowUnlistedModel === true;
+    const rollbackProvider = async () => {
+      if (!changedProvider || providerOptionId === undefined || originalProvider === undefined) return;
+      try {
+        await setConfigOption(session, providerOptionId, originalProvider);
+        const restoredModel = findModelConfigOption(session.configOptions, session.hooks);
+        if (restoredModel !== undefined && originalModel !== undefined && restoredModel.currentValue !== originalModel) {
+          await setConfigOption(session, restoredModel.id, originalModel, { allowUnlisted });
+        }
+      } catch (rollbackCause) {
+        ctx.log({ type: "providerRollbackFailed", sessionId: session.id, kind: acpError(rollbackCause).kind });
+      }
+    };
+    try {
+      const option = findModelConfigOption(session.configOptions, session.hooks);
+      if (option !== undefined) {
+        const values = collectConfigOptionValues(option);
+        const valueToWrite =
+          targetModel !== modelId && values.length > 0 && !values.includes(targetModel) && values.includes(modelId)
+            ? modelId
+            : targetModel;
+        await setConfigOption(session, option.id, valueToWrite, { allowUnlisted });
+        return;
+      }
+      const available = Array.isArray(session.modelState?.availableModels) ? session.modelState.availableModels : [];
+      if (available.length === 0) return; // no catalog to check against: the agent validates
+      const candidateModel =
+        targetModel !== modelId && !available.some((model) => model?.modelId === targetModel) && available.some((model) => model?.modelId === modelId)
           ? modelId
           : targetModel;
-      await setConfigOption(session, option.id, valueToWrite);
-      return;
+      if (!allowUnlisted && !available.some((model) => model?.modelId === candidateModel)) {
+        throw hostError("AcpModel", "The requested model is not available in this session.", "invalid_request");
+      }
+      if (session.modelState.currentModelId === candidateModel) return;
+      const result = await withRuntimeRequest(session, () =>
+        session.connection.request("session/set_model", { sessionId: session.engineSessionId, modelId: candidateModel }),
+      );
+      session.modelState = { ...session.modelState, currentModelId: candidateModel };
+      if (Array.isArray(result?.configOptions)) refreshConfig(session, result.configOptions);
+      else session.models = catalogFor(session, { configOptions: session.configOptions, models: session.modelState, modes: session.modes });
+    } catch (cause) {
+      await rollbackProvider();
+      throw cause;
     }
-    const available = Array.isArray(session.modelState?.availableModels) ? session.modelState.availableModels : [];
-    if (available.length === 0) return; // no catalog to check against: the agent validates
-    const candidateModel =
-      targetModel !== modelId && !available.some((model) => model?.modelId === targetModel) && available.some((model) => model?.modelId === modelId)
-        ? modelId
-        : targetModel;
-    if (!available.some((model) => model?.modelId === candidateModel)) {
-      throw hostError("AcpModel", "The requested model is not available in this session.", "invalid_request");
-    }
-    if (session.modelState.currentModelId === candidateModel) return;
-    const result = await withRuntimeRequest(session, () =>
-      session.connection.request("session/set_model", { sessionId: session.engineSessionId, modelId: candidateModel }),
-    );
-    session.modelState = { ...session.modelState, currentModelId: candidateModel };
-    if (Array.isArray(result?.configOptions)) refreshConfig(session, result.configOptions);
-    else session.models = catalogFor(session, { configOptions: session.configOptions, models: session.modelState, modes: session.modes });
   };
 
   const setEffort = async (session, effort) => {
@@ -322,9 +352,14 @@ export function createSessionConfigOps({
       const effortOption = findThoughtLevelConfigOption(session.configOptions, session.hooks);
       if (effortOption !== undefined) {
         const values = collectConfigOptionValues(effortOption);
-        if (values.length === 0 || values.includes(session.hooks.defaultEffort)) {
-          await setEffort(session, session.hooks.defaultEffort);
-        }
+        const fallback = typeof session.hooks.defaultEffortFallback === "string" ? session.hooks.defaultEffortFallback.trim() : "";
+        const target =
+          values.length === 0 || values.includes(session.hooks.defaultEffort)
+            ? session.hooks.defaultEffort
+            : fallback !== "" && values.includes(fallback)
+              ? fallback
+              : undefined;
+        if (target !== undefined) await setEffort(session, target);
       }
     }
     if (typeof selection.mode === "string" && selection.mode.trim() !== "") await setMode(session, selection.mode.trim());
@@ -402,28 +437,31 @@ export function createSessionConfigOps({
       else session.broken = true;
     });
 
+    const clientMeta = mergeSessionMeta(undefined, session.hooks.clientCapabilitiesMeta);
     let initialize;
     const extraCaps = session.hooks.clientCapabilities ?? {};
+    const initCapabilities = { ...buildInitializeCapabilities(session), ...extraCaps };
     try {
       initialize = await session.connection.request(
         "initialize",
         {
           protocolVersion: ACP_PROTOCOL_VERSION,
           info: { name: "Orbyn", version: "1" },
-          capabilities: { elicitation: { form: {} }, ...extraCaps },
-          clientCapabilities: { elicitation: { form: {} }, ...extraCaps },
+          capabilities: initCapabilities,
+          clientCapabilities: initCapabilities,
           clientInfo: { name: "Orbyn", version: "1" },
         },
         { timeoutMs: startTimeoutMs },
       );
     } catch (cause) {
       if (typeof cause?.code !== "number") throw cause;
+      const fallbackCaps = { ...(clientMeta === undefined ? {} : { _meta: clientMeta }), ...extraCaps };
       initialize = await session.connection.request(
         "initialize",
         {
           protocolVersion: 1,
           clientInfo: { name: "Orbyn", version: "1" },
-          clientCapabilities: { ...extraCaps },
+          clientCapabilities: fallbackCaps,
         },
         { timeoutMs: startTimeoutMs },
       );

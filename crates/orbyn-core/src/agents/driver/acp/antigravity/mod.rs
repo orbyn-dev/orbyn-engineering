@@ -19,9 +19,9 @@ mod tests_interactions;
 
 #[allow(unused_imports)]
 pub(crate) use interactions::{
-    ElicitationForm, InteractionQuestion, extract_elicitation_form, extract_user_input_question,
-    is_swarm_candidate, is_user_input_request, merge_subagent_output, subagent_tool_name,
-    tool_raw_input,
+    ElicitationForm, InteractionQuestion, answer_elicitation, answer_user_input,
+    extract_elicitation_form, extract_user_input_question, is_swarm_candidate,
+    is_user_input_request, merge_subagent_output, subagent_tool_name, tool_raw_input,
 };
 
 pub(crate) const FAMILY: &str = "antigravity";

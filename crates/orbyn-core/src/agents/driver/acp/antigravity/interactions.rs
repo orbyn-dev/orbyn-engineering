@@ -468,3 +468,35 @@ pub(crate) fn merge_subagent_output(
     }
     changed
 }
+
+pub(crate) async fn answer_elicitation(
+    rpc: &crate::agents::driver::rpc::RpcClient,
+    id: Value,
+    form: ElicitationForm,
+    events: &tokio::sync::mpsc::Sender<crate::agents::driver::EngineEvent>,
+    cancel: &tokio_util::sync::CancellationToken,
+) {
+    let answers = crate::agents::driver::ask_question(events, form.questions.clone()).await;
+    let reply = if cancel.is_cancelled() {
+        json!({ "action": "cancel" })
+    } else {
+        form.respond(answers)
+    };
+    let _ = rpc.respond(id, reply).await;
+}
+
+pub(crate) async fn answer_user_input(
+    rpc: &crate::agents::driver::rpc::RpcClient,
+    id: Value,
+    iq: InteractionQuestion,
+    events: &tokio::sync::mpsc::Sender<crate::agents::driver::EngineEvent>,
+    cancel: &tokio_util::sync::CancellationToken,
+) {
+    let answers = crate::agents::driver::ask_question(events, vec![iq.question.clone()]).await;
+    let outcome = if cancel.is_cancelled() {
+        json!({ "outcome": "cancelled" })
+    } else {
+        iq.outcome(answers)
+    };
+    let _ = rpc.respond(id, json!({ "outcome": outcome })).await;
+}
