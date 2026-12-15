@@ -209,8 +209,9 @@ impl UsageCenter {
         let engines: Vec<SyncedEngineUsage> = local_engines
             .into_iter()
             .map(|item| {
-                let mut grouped: BTreeMap<(String, String, String), (Tokens, Tokens, Option<f64>)> =
-                    BTreeMap::new();
+                type DayGroupKey = (String, String, String);
+                type DayGroupTotals = (Tokens, Tokens, Option<f64>);
+                let mut grouped: BTreeMap<DayGroupKey, DayGroupTotals> = BTreeMap::new();
                 for entry in item.entries {
                     if !is_valid_snapshot_day(&entry.day)
                         || (entry.tokens.total() == 0 && entry.reported_cost.is_none())

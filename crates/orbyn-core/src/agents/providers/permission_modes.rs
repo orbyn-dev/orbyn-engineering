@@ -30,10 +30,7 @@ pub fn offered(family: &str) -> Vec<PermissionMode> {
 /// Antigravity exposes `Auto` only when `"auto"` is advertised in `availableModes`.
 pub fn offered_for_session(family: &str, available_modes: &[&str]) -> Vec<PermissionMode> {
     let mut modes = offered(family);
-    if family == "antigravity"
-        && available_modes.iter().any(|mode| *mode == "auto")
-        && !modes.contains(&Auto)
-    {
+    if family == "antigravity" && available_modes.contains(&"auto") && !modes.contains(&Auto) {
         let pos = modes
             .iter()
             .position(|mode| *mode == FullAccess)

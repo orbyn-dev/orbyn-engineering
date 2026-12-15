@@ -40,7 +40,7 @@
     "crates/orbyn-core/src/agents/history/claude_history.rs": 738,
     "crates/orbyn-core/src/agents/history/history_import.rs": 1151,
     "crates/orbyn-core/src/agents/providers/text_models.rs": 708,
-    "crates/orbyn-core/src/agents/usage_multi_pc_tests.rs": 685,
+    "crates/orbyn-core/src/agents/usage_multi_pc_tests.rs": 671,
     "crates/orbyn-core/src/browser/preview/recording.rs": 1084,
     "crates/orbyn-core/src/browser/remote_images.rs": 612,
     "crates/orbyn-core/src/conversation/automations.rs": 973,

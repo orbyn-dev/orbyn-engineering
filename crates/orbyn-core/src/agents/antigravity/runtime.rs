@@ -189,7 +189,7 @@ pub fn parse_cli_release(
     let build_id = &rest[..slash_idx];
     if build_id.is_empty()
         || !build_id.bytes().all(|b| b.is_ascii_digit())
-        || &rest[slash_idx..] != expected_suffix
+        || rest[slash_idx..] != *expected_suffix
     {
         return Err(invalid());
     }

@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
-use orbyn_contracts::{EngineUsage, ModelPrice, ProviderInstance, ServerSettings, ThreadUsage};
+use orbyn_contracts::{
+    EngineUsage, ModelPrice, ProviderInstance, ServerSettings, ThreadUsage, UsageReport,
+};
 use serde_json::json;
 
 use crate::account::fake::FakeDeviceApi;
@@ -123,6 +125,23 @@ fn engine_tokens(usage: &EngineUsage) -> u64 {
 
 fn engine_cost(usage: &EngineUsage) -> f64 {
     usage.days.iter().filter_map(|day| day.estimated_cost).sum()
+}
+
+fn assert_scanned_only(report: &UsageReport, expected: &[&str]) {
+    let scanned: Vec<&str> = report
+        .engines
+        .iter()
+        .filter(|e| e.status == "scanned")
+        .map(|e| e.engine.as_str())
+        .collect();
+    assert_eq!(scanned, expected);
+    assert!(
+        report
+            .engines
+            .iter()
+            .filter(|e| e.status != "scanned")
+            .all(|e| e.status == "no_history" && engine_tokens(e) == 0)
+    );
 }
 
 fn assert_approx(actual: f64, expected: f64, label: &str) {
@@ -492,10 +511,7 @@ async fn three_pcs_merge_all_providers_filter_devices_and_preserve_privacy() {
     let local_total_cost: f64 = local_report.engines.iter().map(engine_cost).sum();
     assert_eq!(local_total_tokens, 100_000);
     assert_approx(local_total_cost, 120.0, "pc1 local cost");
-    assert!(local_report.engines.iter().all(|e| !matches!(
-        e.engine.as_str(),
-        "opencode" | "fx" | "acp" | "acme-acp" | "grok"
-    )));
+    assert_scanned_only(&local_report, &["claude", "codex", "pi", "cursor", "kiro"]);
 
     // 3. Per-peer filters (`pc-workstation` and `pc-linux`), while `devices` lists all 3 PCs.
     let ws_report = pc1_center
@@ -508,22 +524,7 @@ async fn three_pcs_merge_all_providers_filter_devices_and_preserve_privacy() {
         .await
         .unwrap();
     assert_eq!(ws_report.selected_device.as_deref(), Some("pc-workstation"));
-    assert_eq!(
-        ws_report
-            .engines
-            .iter()
-            .filter(|e| e.status == "scanned")
-            .map(|e| e.engine.as_str())
-            .collect::<Vec<_>>(),
-        vec!["codex", "opencode", "fx", "acp", "acme-acp"]
-    );
-    assert!(
-        ws_report
-            .engines
-            .iter()
-            .filter(|e| e.status != "scanned")
-            .all(|e| e.status == "no_history" && engine_tokens(e) == 0)
-    );
+    assert_scanned_only(&ws_report, &["codex", "opencode", "fx", "acp", "acme-acp"]);
     assert_eq!(
         ws_report.engines.iter().map(engine_tokens).sum::<u64>(),
         72_000
@@ -590,22 +591,7 @@ async fn three_pcs_merge_all_providers_filter_devices_and_preserve_privacy() {
         .unwrap();
     assert_eq!(linux_report.selected_device.as_deref(), Some("pc-linux"));
     assert_eq!(linux_report.devices.len(), 3);
-    assert_eq!(
-        linux_report
-            .engines
-            .iter()
-            .filter(|e| e.status == "scanned")
-            .map(|e| e.engine.as_str())
-            .collect::<Vec<_>>(),
-        vec!["claude", "muse", "antigravity", "grok"]
-    );
-    assert!(
-        linux_report
-            .engines
-            .iter()
-            .filter(|e| e.status != "scanned")
-            .all(|e| e.status == "no_history" && engine_tokens(e) == 0)
-    );
+    assert_scanned_only(&linux_report, &["claude", "muse", "antigravity", "grok"]);
     assert_eq!(
         linux_report.engines.iter().map(engine_tokens).sum::<u64>(),
         67_000

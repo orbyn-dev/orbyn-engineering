@@ -421,6 +421,7 @@ mod tests {
             xdg_data_home: None,
             home: Some(home.clone()),
             account_home: None,
+            antigravity_data_dir: None,
         };
 
         // Default falls back to ~/.pi/agent/sessions.
