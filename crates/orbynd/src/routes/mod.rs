@@ -57,6 +57,8 @@ mod crew_skill_proposals;
 mod crew_tasks;
 #[path = "devices/devices.rs"]
 mod devices;
+#[path = "engines/cursor_auth.rs"]
+mod cursor_auth;
 #[path = "engines/engine_credentials.rs"]
 mod engine_credentials;
 #[path = "engines/engines.rs"]
@@ -308,6 +310,7 @@ pub fn router(state: AppState) -> Router {
         .merge(secrets::routes(state.clone()))
         .merge(engine_credentials::routes(state.clone()))
         .merge(instance_secrets::routes(state.clone()))
+        .merge(cursor_auth::routes(state.clone()))
         .merge(projects::routes())
         .merge(threads::routes())
         .merge(workspace::routes())

@@ -205,6 +205,7 @@ pub(super) fn summarize_entries(
             })
             .collect(),
         days: daily(days),
+        billed_cents: None,
     }
 }
 

@@ -331,6 +331,9 @@ impl EngineDriver for HostDriver {
     }
 
     async fn limits(&self) -> Result<Option<Value>> {
+        if self.pool.family == "cursor" {
+            return crate::agents::driver::host::cursor::limits(&self.pool, None, None).await;
+        }
         self.inner.limits().await
     }
 
@@ -404,6 +407,9 @@ impl EngineDriver for HostDriver {
         session: &str,
         before_turn: &str,
     ) -> Result<Option<String>> {
+        if self.pool.family == "cursor" {
+            return crate::agents::driver::host::cursor::revert_session(&self.pool, cwd, session, before_turn, None, None).await;
+        }
         if self.pool.family == "pi" {
             return crate::agents::driver::host::pi_session::revert(
                 &self.pool,
@@ -537,17 +543,19 @@ impl EngineDriver for HostDriver {
     }
 
     fn supports_one_shot(&self) -> bool {
-        if matches!(self.pool.family.as_str(), "muse" | "pi" | "cursor") {
-            return false;
+        match self.pool.family.as_str() {
+            "cursor" => true,
+            "muse" | "pi" => false,
+            _ => self.inner.supports_one_shot(),
         }
-        self.inner.supports_one_shot()
     }
 
     async fn one_shot(&self, prompt: &str, model: Option<&str>) -> Result<String> {
-        if matches!(self.pool.family.as_str(), "muse" | "pi" | "cursor") {
-            return Err(CoreError::Unsupported(
-                "This engine cannot answer a one-off request.".into(),
-            ));
+        if self.pool.family == "cursor" {
+            return crate::agents::driver::host::cursor::one_shot(&self.pool, prompt, model, None, None, None).await;
+        }
+        if matches!(self.pool.family.as_str(), "muse" | "pi") {
+            return Err(CoreError::Unsupported("This engine cannot answer a one-off request.".into()));
         }
         self.inner.one_shot(prompt, model).await
     }

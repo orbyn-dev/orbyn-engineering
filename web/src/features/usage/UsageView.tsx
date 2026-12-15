@@ -7,6 +7,7 @@ import {
   CANONICAL_USAGE_PROVIDERS,
   TIER_LABELS,
   USAGE_CHART_COLORS,
+  formatBilledCents,
   formatPercent,
   formatUsd,
   modelTrend,
@@ -117,6 +118,9 @@ export function UsageView({
       <section className="usage-tiles" aria-label="Totals">
         <Stat {...tokensTile} />
         <Stat {...costTile} />
+        {totals.billedCents !== null ? (
+          <Stat label="Account billed" value={formatUsd(totals.billedCents / 100)} note="Reported by provider" />
+        ) : null}
         <Stat label="Cache hits" value={cachedShare === null ? "—" : formatPercent(cachedShare)} />
       </section>
       <p className="usage-note usage-detail">
@@ -142,6 +146,7 @@ export function UsageView({
           ) : null}
           {totals.engines.map((engine) => {
             const share = totals.tokens > 0 ? engine.tokens / totals.tokens : 0;
+            const billedLabel = formatBilledCents(engine.billedCents);
             return (
               <div key={engine.engine} className="usage-engine">
                 <div>
@@ -153,8 +158,8 @@ export function UsageView({
                 </div>
                 <span className="usage-share">
                   {metric === "cost"
-                    ? `${formatTokens(engine.tokens)} tokens`
-                    : `${formatPercent(share)} of tokens · ${cost(engine.cost)}`}
+                    ? `${formatTokens(engine.tokens)} tokens${billedLabel ? ` · ${billedLabel}` : ""}`
+                    : `${formatPercent(share)} of tokens · ${cost(engine.cost)}${billedLabel ? ` · ${billedLabel}` : ""}`}
                 </span>
               </div>
             );

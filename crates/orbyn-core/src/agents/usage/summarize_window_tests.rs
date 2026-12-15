@@ -24,6 +24,7 @@ fn windows_pool_by_length_and_keep_the_worst_number() {
         checked_at: String::new(),
         windows: limit_windows(&report),
         plan: None,
+        billed_cents: None,
         limits: report,
     };
     let pooled = pool_windows(&[
@@ -52,6 +53,7 @@ fn scoped_windows_keep_one_engine_in_a_shared_pool() {
         checked_at: String::new(),
         windows: limit_windows(&report),
         plan: None,
+        billed_cents: None,
         limits: report,
     }]);
     assert_eq!(pooled.len(), 1);
@@ -66,6 +68,7 @@ fn unknown_lengths_do_not_pool_unrelated_windows() {
         engine: id.into(),
         checked_at: String::new(),
         plan: None,
+        billed_cents: None,
         limits: Value::Null,
         windows: labels
             .iter()

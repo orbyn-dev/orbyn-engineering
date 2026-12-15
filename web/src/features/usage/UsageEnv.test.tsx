@@ -178,7 +178,7 @@ it("usage-env-filter: the provider filter lists all 12 canonical providers plus 
     "MuseNo activity",
     "PiNo activity",
     "OpenCodeNo activity",
-    "CursorNo activity",
+    "Grok Build (Cursor)No activity",
     "KiroNo activity",
     "FXNo activity",
     "ACPNo activity",
@@ -250,7 +250,7 @@ it("usage-env-filter: Details expands one line per engine by display name, probl
   expect(lines).toEqual([
     "Codex: 3 files could not be read.",
     "Gemini: 1 file could not be read.",
-    "Cursor: no history on this computer.",
+    "Grok Build (Cursor): no history on this computer.",
     "Claude: 412 files read.",
   ]);
 });
@@ -344,7 +344,7 @@ it("usage-env-details: Details lists each engine's folder, read count, unreadabl
     "MuseNo activity",
     "PiNo activity",
     "OpenCodeNo activity",
-    "CursorNo activity",
+    "Grok Build (Cursor)No activity",
     "KiroNo activity",
     "FXNo activity",
     "ACPNo activity",
