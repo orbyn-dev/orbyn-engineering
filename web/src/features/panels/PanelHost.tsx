@@ -32,7 +32,7 @@ import { useLayoutWidth } from "../../lib/useLayout";
 import { Menu, type MenuItem } from "../../ui/Menu";
 import { Presence } from "../../ui/Presence";
 import { useAgentWaiting, useDevicesEntry } from "../devices";
-import { useCrewPreview } from "../crew";
+import { useCrewFlag } from "../crew";
 
 export { PanelResizer };
 /** The strip's side padding (8 px each side), and the width of the "..." menu. */
@@ -79,7 +79,7 @@ export function PanelHost({
   const closedTabs = useUi((state) => state.panelTabsClosed);
   const devices = useDevicesEntry();
   const phone = useLayoutWidth() === "phone";
-  const crewPreview = useCrewPreview();
+  const crewPreview = useCrewFlag();
   const devicesShown = devices.state === "ready" && devices.enabled, waiting = useAgentWaiting(devicesShown);
   const explorerTab = order.some((id) => {
     const file = isFileTab(id) ? parseFileTab(id) : null;

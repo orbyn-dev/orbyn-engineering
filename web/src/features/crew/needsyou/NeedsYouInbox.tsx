@@ -74,6 +74,8 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
     else (item.kind === "autonomy" ? autonomy : owned).push({ ...item, projectName: names.get(owner) });
   }
 
+  // Keep the ranked list while the project roster is unavailable. An unknown name is not an unassigned decision.
+  const grouped = names.size > 0 || owned.length + autonomy.length === 0;
   if (state.status === "loading") return <Loading label="Checking for requests…" rows={4} />;
   if (state.status === "error") return <ErrorState title="Can’t read what needs you" failure={state.failure} onRetry={state.retry} />;
 
@@ -196,7 +198,7 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
         <>
           <NeedsBar<NeedsKind | "all"> chips={kindChips(view, items.length)} active={view.filters.some((one) => one.kind === filter) ? filter : "all"} onPick={setFilter} rule={CHIP_NOTE} />
           {state.partial.length && state.checkedAt ? <p className="ny-note">Last checked {new Date(state.checkedAt).toLocaleTimeString()}</p> : null}
-          <NeedsList items={[...owned, ...unscoped, ...autonomy]} unscopedAt={unscoped.length ? owned.length : undefined} requestId={requestId} narrow={narrow} handlers={handlers} errors={state.partial} onRetry={state.retry} />
+          <NeedsList items={grouped ? [...owned, ...unscoped, ...autonomy] : shown} unscopedAt={grouped && unscoped.length ? owned.length : undefined} requestId={requestId} narrow={narrow} handlers={handlers} errors={state.partial} onRetry={state.retry} />
           {shown.some((item) => item.id.startsWith("twice:")) ? (
             <p className="ny-note">Resumed tasks are running again; see Activity.</p>
           ) : null}

@@ -448,6 +448,7 @@ export function backgroundItems(runs: { crew: BackgroundCrew; runs: BackgroundRu
         const reset = daily ? RESET_AT.exec(reason)?.[1] : undefined;
         return {
           id: `background:${run.id}`,
+          project: crew.project_id,
           kind: "background" as const,
           // A run that spent its budget is paused; any other run waiting on the person needs approval.
           title: run.stop_reason === "budget" ? "Paused: budget reached" : "Needs approval",

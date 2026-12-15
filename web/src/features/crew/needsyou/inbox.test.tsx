@@ -485,6 +485,7 @@ describe("the Inbox tab of the Crew page", () => {
     const { CrewSurface } = await import("../autopilot/approvals/CrewSurface");
     mock.reset("crew-held-account");
     const user = userEvent.setup();
+    useConnection.setState({ crewPreview: true });
     render(<CrewSurface tab="approvals" />);
     const tabs = await screen.findAllByRole("tab");
     expect(tabs.map((one) => one.textContent)).toEqual(["Team", "Activity", expect.stringMatching(/^Inbox/)]);
@@ -495,8 +496,9 @@ describe("the Inbox tab of the Crew page", () => {
   it("is not drawn while Crew Preview is off: no tab list at all", async () => {
     const { CrewSurface } = await import("../autopilot/approvals/CrewSurface");
     mock.reset("default");
+    useConnection.setState({ crewPreview: false });
     const { container } = render(<CrewSurface tab="inbox" />);
-    await waitFor(() => expect(calls("/api/crew/preview")).toHaveLength(1));
+    expect(calls("/api/crew/")).toHaveLength(0);
     // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
     await act(async () => {
       await Promise.resolve();

@@ -273,7 +273,7 @@
     "web/e2e/workspace.spec.ts": 673,
     "web/mock/crew.ts": 744,
     "web/mock/flow.ts": 801,
-    "web/mock/needsyou.ts": 645,
+    "web/mock/needsyou.ts": 642,
     "web/src/app/App.test.tsx": 1106,
     "web/src/features/account/account.test.tsx": 659,
     "web/src/features/crew/autopilot/approvals/CrewPanelTab.test.tsx": 766,

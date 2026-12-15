@@ -295,7 +295,7 @@ describe("a task that could not start in the Needs you inbox", () => {
   });
 
   it("names the source when the tasks that could not start cannot be read, and keeps the rest", async () => {
-    mock.reset("crew");
+    mock.reset("crew-could-not-start");
     mock.fail("/api/crew/flow/crews", 1, 503, "unavailable");
     render(<NeedsYouInbox />);
     expect(await screen.findByText("Can’t read tasks that could not start. The rest is shown.")).toBeVisible();

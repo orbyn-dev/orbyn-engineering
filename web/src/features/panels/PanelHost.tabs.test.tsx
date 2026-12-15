@@ -35,7 +35,6 @@ const ALL_CLOSED: BuiltinTab[] = [...RIGHT_TAB_IDS];
 const DEFAULT_CLOSED: BuiltinTab[] = ["terminal", "tools", "devices"];
 
 beforeEach(() => {
-  // The panel host draws the real panels; the service is the only fake.
   mock = installMockFetch();
   vi.spyOn(api, "diff").mockResolvedValue([]);
   vi.spyOn(api, "keybindings").mockResolvedValue({
@@ -58,6 +57,7 @@ beforeEach(() => {
 });
 
 function panel(props: { mode?: PanelMode; onReturn?: () => void; onToggleMaximize?: () => void; maximized?: boolean } = {}) {
+  useConnection.setState({ crewPreview: mock.scenario.startsWith("crew") });
   return render(
     <PanelHost
       thread={thread}
@@ -1104,7 +1104,7 @@ describe("data-flush panel parity", () => {
     mock.reset("crew");
     useUi.setState({ panelTab: "crew" });
     const crewView = panel();
-    expect(await screen.findByRole("tabpanel")).toHaveAttribute("data-flush", "true");
+    expect(await screen.findByRole("tabpanel", { name: "Crew" })).toHaveAttribute("data-flush", "true");
     crewView.unmount();
 
     for (const tab of ["activity", "tools", "review"] as RightTab[]) {
