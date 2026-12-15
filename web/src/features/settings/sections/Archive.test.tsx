@@ -5,6 +5,8 @@ import * as fixtures from "../../../../mock/fixtures";
 import { api } from "../../../api/client";
 import type { Thread } from "../../../api/types";
 import { useWorkspace } from "../../../product/state/workspace";
+import { installMockFetch } from "../../../test-support";
+import { CommandPalette } from "../../workspace";
 import { ArchiveSection } from "./ArchiveSection";
 
 afterEach(() => vi.restoreAllMocks());
@@ -44,4 +46,34 @@ it("retains an archived chat when restore fails and lets the person try again", 
   await user.click(screen.getByRole("button", { name: "Unarchive" }));
   expect(await screen.findByText("No archived threads")).toBeVisible();
   expect(restore).toHaveBeenCalledTimes(2);
+});
+
+it("restores only the selected chat to its project and makes it searchable at the original address", async () => {
+  installMockFetch();
+  window.location.hash = "#/archive";
+  const thread = archived("restore-site", "Inspect invoice dates", { project_id: "p-site" });
+  const other = archived("keep-app", thread.title, { project_id: "p-app" });
+  const ready = (data: string[]) => ({ data, error: null, loading: false });
+  useWorkspace.setState({
+    projects: { data: fixtures.projects, error: null, loading: false },
+    threads: {},
+    threadIds: { "p-site": ready([]), "p-app": ready([]) },
+  });
+  vi.spyOn(api, "archivedThreads").mockResolvedValue([other, thread]);
+  const restore = vi.spyOn(api, "patchThread").mockResolvedValue(thread);
+  const user = userEvent.setup();
+  const view = render(<ArchiveSection />);
+  const site = await screen.findByRole("region", { name: "marketing-site" });
+  await user.click(within(site).getByRole("button", { name: "Unarchive" }));
+  expect(restore).toHaveBeenCalledWith(thread.id, { archived: false });
+  expect(useWorkspace.getState().threadIds["p-site"]?.data).toEqual([thread.id]);
+  expect(useWorkspace.getState().threadIds["p-app"]?.data).toEqual([]);
+  expect(screen.queryByRole("region", { name: "marketing-site" })).toBeNull();
+  expect(screen.getByText(thread.title)).toBeVisible();
+  expect(window.location.hash).toBe("#/archive");
+  view.unmount();
+  render(<CommandPalette start="root" onClose={() => undefined} />);
+  await user.type(screen.getByRole("combobox"), "invoice dates");
+  await user.click(screen.getByRole("button", { name: /Inspect invoice dates marketing-site/ }));
+  expect(window.location.hash).toBe("#/threads/restore-site");
 });
