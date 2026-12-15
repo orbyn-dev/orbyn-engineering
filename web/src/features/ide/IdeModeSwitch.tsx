@@ -1,5 +1,6 @@
 import { NativeButton } from "../../ui/native";
 import { effectiveMode, useIdeMode } from "./ideModeStore";
+import { chatDrop } from "./tools/chatDrop";
 import "./ideMode.css";
 
 /** The bridge keeps its wire values. Both hosts use the same workspace labels. */
@@ -18,6 +19,8 @@ export function IdeModeSwitch() {
           aria-pressed={!inIde}
           data-active={!inIde || undefined}
           title="Switch to Chat"
+          onDragOver={inIde && !busy ? chatDrop : undefined}
+          onDrop={inIde && !busy ? chatDrop : undefined}
           disabled={busy}
           onClick={() => void setMode("ade")}
         >

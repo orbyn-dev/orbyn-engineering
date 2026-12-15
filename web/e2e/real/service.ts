@@ -593,4 +593,4 @@ export async function projectSettingsUrl(service: Service, projectId: string, se
   return `${service.page}#/settings/${section}?project=${encodeURIComponent(group.key)}&checkout=${encodeURIComponent(projectId)}`;
 }
 
-export { openDetails, openExplorer, openPanelTab, toggleTerminal } from "./contextPanel";
+export { openDetails, openExplorer, openPanelTab, toggleTerminal } from "./workspace/contextPanel";

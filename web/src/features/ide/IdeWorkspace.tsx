@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { FolderOpen, RotateCw } from "lucide-react";
 import { api } from "../../api/client";
+import { followVcsBranch } from "../../api/vcsBranch";
 import type { Project } from "../../api/types";
 import type { ExplorerWorktrees } from "../../generated/ExplorerWorktrees";
 import { useVisibleProjects, useWorkspace } from "../../product/state/workspace";
@@ -113,6 +114,23 @@ function ProjectRoot({ project, choice, remember, switchFolder, request }: {
     });
     return () => ctrl.abort();
   }, [project.id, repo, refresh, trusted]);
+  // The branch stream addresses primary-repository worktrees by project and checkout.
+  const watched = trusted && !stale && !repo && rows?.git && revision ? active?.id : undefined;
+  useEffect(() => {
+    if (!watched) return;
+    return followVcsBranch([[project.id, watched]], (event) => {
+      if (event.project_id !== project.id || event.worktree_id !== watched) return;
+      setData(previous => {
+        if (!previous || previous.repo) return previous;
+        const row = previous.rows.worktrees.find(item => item.id === watched);
+        if (!row || row.checkout_revision !== revision ||
+          (row.branch === event.branch && row.head === event.head && row.detached === event.detached)) return previous;
+        const worktrees = previous.rows.worktrees.map(item => item === row
+          ? { ...item, branch: event.branch, head: event.head, detached: event.detached } : item);
+        return { ...previous, rows: { ...previous.rows, worktrees } };
+      });
+    });
+  }, [project.id, watched, revision]);
   useEffect(() => {
     if (!root || stale || !trusted) return;
     if (request && located) {

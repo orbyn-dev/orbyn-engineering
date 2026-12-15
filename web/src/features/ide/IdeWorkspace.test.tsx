@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { followVcsBranch } from "../../api/vcsBranch";
 import type { FileContent, Project } from "../../api/types";
 import type { ExplorerWorktree } from "../../generated/ExplorerWorktree";
 import { useWorkspace } from "../../product/state/workspace";
@@ -12,6 +13,7 @@ const api = vi.hoisted(() => ({
   codeRoots: vi.fn(), tree: vi.fn(), read: vi.fn(), save: vi.fn(), search: vi.fn(),
   diff: vi.fn(), stage: vi.fn(), fileAction: vi.fn(),
 }));
+vi.mock("../../api/vcsBranch", () => ({ followVcsBranch: vi.fn() }));
 vi.mock("./api", () => ({ checkoutApi: () => api, codeRoots: api.codeRoots }));
 vi.mock("../repos", () => ({ useRepos: () => ({ view: null }), canPickFolder: () => false }));
 vi.mock("../../lib/useLayout", () => ({ useLayoutWidth: () => "wide" }));
@@ -66,6 +68,25 @@ async function open() {
 }
 
 describe("Code", () => {
+  it("follows only the active checkout branch and releases the watch when Code closes", async () => {
+    const stop = vi.fn();
+    vi.mocked(followVcsBranch).mockReturnValue(stop);
+    const view = await open();
+    const [pairs, update] = vi.mocked(followVcsBranch).mock.calls[0]!;
+    expect(pairs).toEqual([[project.id, main.id]]);
+    const event = { project_id: project.id, worktree_id: main.id, head: "def", branch: "next",
+      detached: false, upstream: null, ahead: 0, behind: 0 };
+    act(() => update({ ...event, worktree_id: linked.id }));
+    expect(screen.getByRole("button", { name: "main" })).toBeVisible();
+    act(() => update(event));
+    expect(screen.getByRole("button", { name: "next" })).toBeVisible();
+    act(() => update({ ...event, branch: null, detached: true }));
+    expect(screen.getByRole("button", { name: "def" })).toBeVisible();
+    view.unmount();
+    expect(stop).toHaveBeenCalledTimes(1);
+  });
+
+
   it("uses no thread UI, guards dirty tabs and restores edits after returning", async () => {
     const view = await open();
     expect(screen.queryByText(/thread|assistant|chat/i)).not.toBeInTheDocument();

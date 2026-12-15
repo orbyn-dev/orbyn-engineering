@@ -88,3 +88,84 @@ it("blocks all mutations on a read-only checkout", async () => {
   }
   expect(api.fileAction).not.toHaveBeenCalled();
 });
+
+function transfer() {
+  const values = new Map<string, string>();
+  return {
+    get types() { return [...values.keys()]; },
+    setData(type: string, value: string) { values.set(type, value); },
+    getData(type: string) { return values.get(type) ?? ""; },
+  };
+}
+const row = (name: string) => screen.getByRole("button", { name });
+function start(name: string) {
+  const dataTransfer = transfer();
+  fireEvent.dragStart(row(name), { dataTransfer });
+  return dataTransfer;
+}
+
+it("moves one dragged file into a folder, unfolds it, and consumes the drag once", async () => {
+  const session = await openExplorer();
+  const dataTransfer = start("a.ts");
+  expect(fireEvent.dragOver(row("src"), { dataTransfer })).toBe(false);
+  await act(async () => { fireEvent.drop(row("src"), { dataTransfer }); });
+  fireEvent.drop(row("src"), { dataTransfer });
+  expect(api.fileAction).toHaveBeenCalledTimes(1);
+  expect(api.fileAction).toHaveBeenCalledWith({ action: "move", path: "a.ts", destination: "src/a.ts" });
+  expect(session.store.getState().expanded).toContain("src");
+  expect(session.store.getState().active).toBe("src/a.ts");
+});
+
+it("moves a nested file to the checkout root and shows service refusals", async () => {
+  await openExplorer();
+  choose("src");
+  await screen.findByText("b.ts");
+  api.fileAction.mockRejectedValueOnce(new Error("The destination already exists."));
+  fireEvent.drop(row("Checkout root"), { dataTransfer: start("b.ts") });
+  expect(await screen.findByRole("alert")).toHaveTextContent("The destination already exists.");
+  expect(api.fileAction).toHaveBeenCalledWith({ action: "move", path: "src/b.ts", destination: "b.ts" });
+});
+
+it("rejects foreign, cancelled, stale and same-parent drags", async () => {
+  const session = await openExplorer();
+  const foreign = transfer();
+  foreign.setData("application/x-orbyn-checkout-move", "foreign");
+  start("a.ts");
+  fireEvent.drop(row("src"), { dataTransfer: foreign });
+  const cancelled = start("a.ts");
+  fireEvent.dragEnd(row("a.ts"), { dataTransfer: cancelled });
+  fireEvent.drop(row("src"), { dataTransfer: cancelled });
+  const stale = start("a.ts");
+  await act(async () => { session.refresh(); });
+  fireEvent.drop(row("src"), { dataTransfer: stale });
+  fireEvent.drop(row("src"), { dataTransfer: start("src") });
+  fireEvent.drop(row("Checkout root"), { dataTransfer: start("src") });
+  expect(api.fileAction).not.toHaveBeenCalled();
+});
+
+it("checks unsaved edits again at drop time", async () => {
+  const session = await openExplorer();
+  const dataTransfer = start("a.ts");
+  await act(async () => { await session.open("a.ts"); session.update("a.ts", { text: "draft" }); });
+  fireEvent.drop(row("src"), { dataTransfer });
+  expect(await screen.findByRole("alert")).toHaveTextContent("Save or close");
+  expect(session.find("a.ts")?.text).toBe("draft");
+  expect(api.fileAction).not.toHaveBeenCalled();
+});
+
+it("blocks drag moves while the checkout is locked", async () => {
+  await openExplorer(true);
+  expect(row("a.ts")).toHaveAttribute("draggable", "false");
+  fireEvent.drop(row("src"), { dataTransfer: start("a.ts") });
+  expect(api.fileAction).not.toHaveBeenCalled();
+});
+
+it("refuses to delete a nonempty directory before sending a mutation", async () => {
+  await openExplorer();
+  choose("src");
+  choose("Delete");
+  const dialog = await screen.findByRole("dialog", { name: "src can’t be deleted" });
+  expect(dialog).toHaveTextContent("It holds 1 item. Only empty folders can be deleted.");
+  choose("OK");
+  expect(api.fileAction).not.toHaveBeenCalled();
+});

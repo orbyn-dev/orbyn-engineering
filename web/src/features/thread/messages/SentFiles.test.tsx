@@ -8,7 +8,9 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { TimelineThread } from "../timeline/timelineThread";
 import { Markdown } from "../../content";
 import { useIdeMode } from "../../ide";
-import { ChatSourceLinks } from "./ChatSourceLinks";
+import { reposApi } from "../../repos";
+import { api } from "../api";
+import { ChatSourceLinks, openChatSource } from "./ChatSourceLinks";
 import { SentFiles, sentPaths } from "./SentFiles";
 
 const thread: Thread = { id: "t", project_id: "p", title: "Thread", engine: "codex", model: null,
@@ -24,6 +26,7 @@ const view = (text: string, attachments: readonly SentAttachment[] = [{ id: "a1"
   );
 
 beforeEach(() => {
+  vi.spyOn(api, "resolveThreadPath").mockImplementation(async (_, { cwd, path }) => ({ cwd, checkout_path: path, repository_path: path }));
   useWorkspace.setState({ threads: { t: thread } });
   useUi.setState({ panelOpen: false, panelTab: null, panelTabOrder: [] });
 });
@@ -70,6 +73,86 @@ it("neither guesses a missing checkout nor opens an absolute path outside it", a
   useWorkspace.setState({ threads: {} });
   await userEvent.click(screen.getByRole("button", { name: "Show src/main.ts:2:4" }));
   expect(open).not.toHaveBeenCalled();
+});
+
+it("opens only the latest resolved checkout path and preserves its position", async () => {
+  const open = vi.spyOn(useIdeMode.getState(), "openInIde").mockResolvedValue(undefined);
+  let release!: () => void;
+  vi.mocked(api.resolveThreadPath).mockImplementationOnce(async () => {
+    await new Promise<void>((resolve) => { release = resolve; });
+    return { cwd: "/repo", checkout_path: "old.ts", repository_path: "old.ts" };
+  }).mockResolvedValueOnce({ cwd: "/repo", checkout_path: "file.ts", repository_path: "web/file.ts" });
+  const old = openChatSource("t", "old.ts", null);
+  await openChatSource("t", "web/file.ts", 4, "web/file.ts:4:3");
+  release();
+  await old;
+  expect(open).toHaveBeenCalledExactlyOnceWith({
+    project_id: "p", path: "file.ts", line: 4, column: 3, switch_to_ide: true, worktreePath: "/repo",
+  });
+});
+
+it("refuses missing, moved and mismatched checkout coordinates", async () => {
+  const open = vi.spyOn(useIdeMode.getState(), "openInIde").mockResolvedValue(undefined);
+  vi.mocked(api.resolveThreadPath)
+    .mockResolvedValueOnce({ cwd: "/repo", checkout_path: null, repository_path: "file.ts" })
+    .mockResolvedValueOnce({ cwd: "/other", checkout_path: "file.ts", repository_path: "file.ts" })
+    .mockResolvedValueOnce({ cwd: "/repo", checkout_path: "file.ts", repository_path: "file.ts", repo_id: "other" })
+    .mockRejectedValueOnce(new Error("unavailable"));
+  await openChatSource("t", "file.ts", null);
+  await openChatSource("t", "file.ts", null);
+  await openChatSource("t", "file.ts", null, "file.ts", "expected");
+  await openChatSource("t", "file.ts", null);
+  await openChatSource("t", "../../README.md", null);
+  expect(api.resolveThreadPath).toHaveBeenCalledTimes(4);
+  expect(open).not.toHaveBeenCalled();
+});
+
+const taskRepo = { repo_id: "secondary", name: "client", branch: "task", trusted: true, added: 0, deleted: 0 };
+const taskFolder = { root: "/repo", branch: "task", max_per_thread: 8, repos: [taskRepo] };
+const resolvedRepoPath = { cwd: "/repo", checkout_path: "source.ts", repository_path: "source.ts", repo_id: "secondary" };
+
+it.each(["p", "secondary"])("opens a task file in its own worktree for repository %s", async (repoId) => {
+  const open = vi.spyOn(useIdeMode.getState(), "openInIde").mockResolvedValue(undefined);
+  vi.mocked(api.resolveThreadPath).mockResolvedValueOnce({ ...resolvedRepoPath, repo_id: repoId });
+  const read = vi.spyOn(reposApi(), "taskFolder").mockResolvedValue({ ...taskFolder, repos: [{ ...taskRepo, repo_id: repoId }] });
+  await openChatSource("t", "client/source.ts", 5, "client/source.ts:5:2");
+  expect(read).toHaveBeenCalledWith("t", expect.any(AbortSignal));
+  expect(open).toHaveBeenCalledExactlyOnceWith({
+    project_id: "p", path: "source.ts", line: 5, column: 2, switch_to_ide: true,
+    worktreePath: "/repo/client", ...(repoId === "p" ? {} : { repoId }),
+  });
+});
+
+it("never falls back to the default checkout when a task repository cannot be identified", async () => {
+  const open = vi.spyOn(useIdeMode.getState(), "openInIde").mockResolvedValue(undefined);
+  vi.mocked(api.resolveThreadPath).mockResolvedValue(resolvedRepoPath);
+  const read = vi.spyOn(reposApi(), "taskFolder");
+  for (const result of [null, { ...taskFolder, root: "/other" }, { ...taskFolder, repos: [] },
+    { ...taskFolder, repos: [taskRepo, taskRepo] }, { ...taskFolder, repos: [{ ...taskRepo, trusted: false }] },
+    { ...taskFolder, repos: [{ ...taskRepo, name: "../other" }] }]) {
+    read.mockResolvedValueOnce(result);
+    await openChatSource("t", "client/source.ts", null);
+  }
+  expect(open).not.toHaveBeenCalled();
+});
+
+it("ignores a late task folder after a newer ordinary file click", async () => {
+  const open = vi.spyOn(useIdeMode.getState(), "openInIde").mockResolvedValue(undefined);
+  vi.mocked(api.resolveThreadPath).mockResolvedValueOnce(resolvedRepoPath);
+  let release!: () => void;
+  const read = vi.spyOn(reposApi(), "taskFolder").mockImplementationOnce(async () => {
+    await new Promise<void>((resolve) => { release = resolve; });
+    return taskFolder;
+  });
+  const old = openChatSource("t", "client/source.ts", null);
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+  await openChatSource("t", "new.ts", null);
+  release();
+  await old;
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(open).toHaveBeenCalledExactlyOnceWith({
+    project_id: "p", path: "new.ts", line: null, column: null, switch_to_ide: true, worktreePath: "/repo",
+  });
 });
 
 it("opens a non-image attachment in the right-side viewer tab", async () => {
@@ -136,4 +219,49 @@ it("says so in the thumbnail when an image cannot be loaded", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 404, json: async () => ({ code: "not_found", message: "Gone." }) })));
   view("look", shots.slice(0, 1));
   expect(await screen.findByText("Image unavailable · Phone screen")).toBeInTheDocument();
+});
+
+it("does not override a manual switch to Code when a task-folder lookup arrives late", async () => {
+  const initial = useIdeMode.getState();
+  const original = initial.openInIde;
+  const open = vi.spyOn(initial, "openInIde").mockResolvedValue(undefined);
+  vi.mocked(api.resolveThreadPath).mockResolvedValueOnce(resolvedRepoPath);
+  let release!: () => void;
+  const read = vi.spyOn(reposApi(), "taskFolder").mockImplementationOnce(async () => {
+    await new Promise<void>(resolve => { release = resolve; });
+    return taskFolder;
+  });
+  try {
+    useIdeMode.setState({ localMode: "ade" });
+    const lookup = openChatSource("t", "client/source.ts", null);
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+    useIdeMode.setState({ localMode: "ide" });
+    expect(read.mock.calls[0]?.[1]?.aborted).toBe(true);
+    release();
+    await lookup;
+    expect(open).not.toHaveBeenCalled();
+  } finally {
+    useIdeMode.setState({ localMode: initial.localMode, openInIde: original });
+  }
+});
+
+it.each(["p", "secondary"])("refuses a native jump that cannot identify task repository %s", async repoId => {
+  const initial = useIdeMode.getState();
+  const openInIde = vi.fn();
+  const toast = vi.spyOn(useUi.getState(), "pushToast").mockReturnValue(1);
+  vi.mocked(api.resolveThreadPath).mockResolvedValueOnce({ ...resolvedRepoPath, repo_id: repoId });
+  const native = { available: true, mode: "ade", dock: "docked", host: "rscode-gpui",
+    project_id: "p", worktree_path: "/another", active_file: null, reason: null } as const;
+  try {
+    useIdeMode.setState({ status: repoId === "p" ? native : null, localMode: "ade", openInIde });
+    vi.spyOn(reposApi(), "taskFolder").mockImplementationOnce(async () => {
+      useIdeMode.setState({ status: native });
+      return taskFolder;
+    });
+    await openChatSource("t", "client/source.ts", 5);
+    expect(openInIde).not.toHaveBeenCalled();
+    expect(toast).toHaveBeenCalledWith(expect.stringContaining("native editor"));
+  } finally {
+    useIdeMode.setState({ status: initial.status, localMode: initial.localMode, openInIde: initial.openInIde });
+  }
 });

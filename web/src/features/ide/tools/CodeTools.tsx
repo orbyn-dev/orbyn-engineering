@@ -8,13 +8,16 @@ import type { FileDiff } from "../../../generated/FileDiff";
 import { Dialog } from "../../../ui/Dialog";
 import { Button, IconButton } from "../../../ui/controls";
 import { dirty, errorText, nameOf, type CodeSession } from "../session/codeSession";
+import { useExplorerMenu } from "./useExplorerMenu";
+import type { FileHandoff } from "./useFileHandoff";
+import { useExplorerDrag } from "./useExplorerDrag";
 
-type Props = { session: CodeSession; locked: boolean; reveal(): void; refreshCheckout?(): void };
+type Props = { files?: FileHandoff; session: CodeSession; locked: boolean; reveal(): void; refreshCheckout?(): void };
 type Action = ExplorerFileAction["action"];
-function Tree({ session, reveal, folder, level, select, selected }: Pick<Props, "session" | "reveal"> & {
-  folder: string; level: number; selected: string; select(path: string, directory: boolean): void;
+function Tree({ session, reveal, folder, level, select, selected, drag }: Pick<Props, "session" | "reveal"> & {
+  drag: ReturnType<typeof useExplorerDrag> & Pick<ReturnType<typeof useExplorerMenu>, "fileMenu">; folder: string; level: number; selected: string; select(path: string, directory: boolean): void;
 }) {
-  const [tree, setTree] = useState<ExplorerTree>();
+  const [tree, setTree] = useState<(ExplorerTree & { version: number })>();
   const [failure, setFailure] = useState("");
   const [filter, setFilter] = useState("");
   const expanded = useStore(session.store, s => s.expanded);
@@ -23,7 +26,7 @@ function Tree({ session, reveal, folder, level, select, selected }: Pick<Props, 
   useEffect(() => {
     const abort = new AbortController();
     void session.api.tree(folder, abort.signal, filter).then(value => {
-      if (!abort.signal.aborted) { setTree(value); setFailure(""); }
+      if (!abort.signal.aborted) { setTree({ ...value, version }); setFailure(""); }
     }).catch(error => { if (!abort.signal.aborted) setFailure(errorText(error)); });
     return () => abort.abort();
   }, [session, folder, version, filter]);
@@ -34,12 +37,14 @@ function Tree({ session, reveal, folder, level, select, selected }: Pick<Props, 
     {tree.entries.length === 0 && <p className="code-muted">No files here</p>}
     {tree.entries.map(entry => {
       const dir = entry.kind === "directory";
+      const unavailable = entry.kind === "symlink" || entry.change === "deleted";
       const open = expanded.includes(entry.path);
       const Glyph = dir ? open ? ChevronDown : ChevronRight : File;
       return <div key={entry.path}>
         <button type="button" className="code-row" style={{ paddingInlineStart: 10 + level * 14 }}
-          title={entry.path} data-current={entry.path === (selected || active)} aria-expanded={dir ? open : undefined}
-          disabled={entry.kind === "symlink" || entry.change === "deleted"}
+          title={entry.path} data-current={entry.path === (drag.hover ?? (selected || active))} aria-expanded={dir ? open : undefined}
+          {...(!dir && !unavailable ? drag.fileMenu(entry.path) : {})}
+          disabled={unavailable} {...drag.row(entry.path, dir, unavailable || tree.read_only || tree.version !== version)}
           onDoubleClick={() => { if (!dir) void session.open(entry.path, true); }}
           onClick={() => {
             select(entry.path, dir);
@@ -49,7 +54,7 @@ function Tree({ session, reveal, folder, level, select, selected }: Pick<Props, 
           <Glyph size={14} />{dir && <Folder size={14} />}<span>{entry.name}</span>
           {entry.change && <small title={entry.change}>{entry.change === "conflicted" ? "!" : entry.change[0]?.toUpperCase()}</small>}
         </button>
-        {dir && open && <Tree {...{ session, reveal, select, selected }} folder={entry.path} level={level + 1} />}
+        {dir && open && <Tree {...{ session, reveal, select, selected, drag }} folder={entry.path} level={level + 1} />}
       </div>;
     })}
   </>;
@@ -59,7 +64,7 @@ const actions = [
   ["create_file", "New file", FilePlus2], ["create_directory", "New folder", FolderPlus],
   ["move", "Rename or move", Pencil], ["delete", "Delete", Trash2],
 ] as const;
-export function ExplorerTool({ session, locked, reveal, refreshCheckout }: Props) {
+export function ExplorerTool({ files, session, locked, reveal, refreshCheckout }: Props) {
   const [path, setPath] = useState("");
   const [directory, setDirectory] = useState(false);
   const [action, setAction] = useState<Action>();
@@ -67,13 +72,42 @@ export function ExplorerTool({ session, locked, reveal, refreshCheckout }: Props
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const label = actions.find(([id]) => id === action)?.[1] ?? "";
-  const select = (value: string, dir: boolean) => { setPath(value); setDirectory(dir); };
-  async function apply() {
-    if (!action || locked || busy) return;
+  const select = (value: string, dir: boolean) => { if (!busy) { setPath(value); setDirectory(dir); } };
+  const [blocked, setBlocked] = useState("");
+  const { fileMenu, popup } = useExplorerMenu(files);
+  const drag = useExplorerDrag(session, locked || busy || !!action || !!blocked, move => {
+    void apply("move", move.path, move.destination, move.directory, true);
+  }, files);
+  async function begin(id: Action) {
+    setError("");
+    if (id === "delete" && directory && !session.store.getState().docs.some(doc =>
+      doc.file.path.startsWith(path + "/") && (dirty(doc) || doc.saving))) {
+      setBusy(true);
+      try {
+        const tree = await session.api.tree(path);
+        const present = tree.entries.filter(entry => entry.change !== "deleted").length;
+        if (present || tree.truncated) {
+          const n = tree.truncated ? tree.total : present;
+          setBlocked(`It holds ${tree.total_at_least ? "at least " : ""}${n} item${n === 1 ? "" : "s"}. Only empty folders can be deleted.`);
+          return;
+        }
+      } catch (failure) { setError(errorText(failure)); return; }
+      finally { setBusy(false); }
+    }
+    const parent = directory ? path : path.split("/").slice(0, -1).join("/");
+    setInput(id === "move" ? path : parent ? parent + "/" : "");
+    setAction(id);
+  }
+  async function apply(action: Action, path: string, input: string, directory: boolean, move = false) {
+    if (locked || busy) return;
     const affected = session.store.getState().docs.filter(doc => doc.file.path === path || doc.file.path.startsWith(path + "/"));
     if ((action === "move" || action === "delete") && affected.some(doc => dirty(doc) || doc.saving)) {
       setError("Save or close the edited files first."); return;
     }
+    if (action === "move" && affected.some(doc => doc.file.read_only)) {
+      setError("This file is read-only. Refresh files to check again."); return;
+    }
+    setError("");
     setBusy(true);
     try {
       const request: ExplorerFileAction = action === "move" ? { action, path, destination: input }
@@ -83,6 +117,10 @@ export function ExplorerTool({ session, locked, reveal, refreshCheckout }: Props
         for (const doc of affected) if (!session.find(doc.file.path)?.saving && !dirty(session.find(doc.file.path) ?? doc)) session.close(doc.file.path);
       }
       if (action === "create_file" || (action === "move" && !directory)) { void session.open(input, true); reveal(); }
+      if (move) {
+        const parent = input.split("/").slice(0, -1).join("/");
+        if (parent) session.store.setState(s => ({ expanded: [...new Set([...s.expanded, parent])] }));
+      }
       session.refresh();
       select("", false);
       setAction(undefined);
@@ -91,20 +129,23 @@ export function ExplorerTool({ session, locked, reveal, refreshCheckout }: Props
   }
   return <>
     <div className="code-heading"><h3>Explorer</h3>
-      {actions.map(([id, title, Icon]) => <IconButton key={id} label={title} disabled={locked || (!path && (id === "delete" || id === "move"))} onClick={() => {
-        const parent = directory ? path : path.split("/").slice(0, -1).join("/");
-        setInput(id === "move" ? path : parent ? parent + "/" : ""); setAction(id); setError("");
-      }}><Icon size={14} /></IconButton>)}
+      {actions.map(([id, title, Icon]) => <IconButton key={id} label={title} disabled={locked || busy || (!path && (id === "delete" || id === "move"))} onClick={() => void begin(id)}><Icon size={14} /></IconButton>)}
       <IconButton label="Refresh files" onClick={refreshCheckout ?? session.refresh}><RotateCw size={14} /></IconButton>
     </div>
-    <Tree session={session} reveal={reveal} folder="" level={0} selected={path} select={select} />
-    {action && <Dialog title={label} busy={busy} onClose={() => setAction(undefined)} footer={<>
-      <Button disabled={busy} onClick={() => setAction(undefined)}>Cancel</Button>
+    <button type="button" className="code-row" data-current={drag.hover === ""} {...drag.row("", true)}
+      onClick={() => select("", false)}><Folder size={14} />Checkout root</button>
+    {!action && error && <p role="alert">{error}</p>}
+    <Tree session={session} reveal={reveal} drag={{ ...drag, fileMenu }} folder="" level={0} selected={path} select={select} />
+    {popup}
+    {blocked && <Dialog title={path + " can’t be deleted"} onClose={() => setBlocked("")}
+      footer={<Button onClick={() => setBlocked("")}>OK</Button>}><p>{blocked}</p></Dialog>}
+    {action && <Dialog title={label} busy={busy} onClose={() => { setAction(undefined); setError(""); }} footer={<>
+      <Button disabled={busy} onClick={() => { setAction(undefined); setError(""); }}>Cancel</Button>
       <Button busy={busy} disabled={locked || (action !== "delete" && !input.trim())} tone={action === "delete" ? "danger" : "primary"} type="submit" form="code-mutation">{label}</Button>
     </>}>
-      <form id="code-mutation" onSubmit={e => { e.preventDefault(); void apply(); }}>
+      <form id="code-mutation" onSubmit={e => { e.preventDefault(); void apply(action, path, input, directory); }}>
         {action === "delete" ? <p>Delete {path} from disk? This cannot be undone.</p> : <label>Path from checkout root
-          <input className="code-input" data-dialog-focus value={input} onChange={e => setInput(e.target.value)} /></label>}
+          <input className="code-input" data-dialog-focus aria-invalid={!!error} value={input} onChange={e => { setInput(e.target.value); setError(""); }} /></label>}
         {error && <p role="alert">{error}</p>}
       </form>
     </Dialog>}

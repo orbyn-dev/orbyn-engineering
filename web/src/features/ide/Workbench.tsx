@@ -1,12 +1,9 @@
+import { languageForPath } from "../../product/composer/composerContext";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { Columns2, Command as CommandIcon, Files, GitBranch, Plus, Save, Search, SquareTerminal, X } from "lucide-react";
 import type { ExplorerWorktree } from "../../generated/ExplorerWorktree";
 import { useLayoutWidth } from "../../lib/useLayout";
-import { chipId, languageForPath } from "../../product/composer/composerContext";
-import { useComposerChips } from "../../product/state/composerChipStore";
-import { parseRoute } from "../../product/state/route";
-import { useWorkspace } from "../../product/state/workspace";
 import { Dialog } from "../../ui/Dialog";
 import { Button, IconButton } from "../../ui/controls";
 import { PaneSplitter } from "../../ui/native";
@@ -14,7 +11,7 @@ import type { EditorTarget } from "./CodeEditor";
 import { ExplorerTool, GitTool, SearchTool } from "./tools/CodeTools";
 import { FilePicker, type Command } from "./tools/FilePicker";
 import { dirty, nameOf, type CodeSession, type Document, type Point, type Tool } from "./session/codeSession";
-import { useIdeMode } from "./ideModeStore";
+import { useFileHandoff } from "./tools/useFileHandoff";
 import { TerminalResizer, TERMINAL_MIN_HEIGHT, TERMINAL_DEFAULT_HEIGHT, readStoredTerminalHeight, writeStoredTerminalHeight } from "./terminal/TerminalResizer";
 
 const CodeEditor = lazy(() => import("./CodeEditor").then(module => ({ default: module.CodeEditor })));
@@ -45,7 +42,8 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
   const [picker, setPicker] = useState<"file" | "command">();
   const [comparing, setComparing] = useState(false);
   const editor = useRef<EditorTarget | null>(null);
-  const locked = row.read_only || row.threads.some(thread => thread.running);
+  const files = useFileHandoff(session, row);
+  const locked = row.read_only || !!files.running || row.threads.some(thread => thread.running);
   useEffect(() => {
     if (locked) return;
     const controller = new AbortController();
@@ -95,16 +93,8 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
   }
   function handoff() {
     const selection = editor.current?.selection();
-    const route = parseRoute(window.location.hash);
-    const target = route.name === "thread" ? useWorkspace.getState().threads[route.id] : undefined;
-    if (!selection || !current) { set({ error: "Select code to share first." }); return; }
-    if (!target || target.project_id !== session.root.projectId) {
-      set({ error: "Open a Chat session in this project before attaching a selection." }); return;
-    }
-    useComposerChips.getState().add(target.id, { id: chipId(), kind: "file", path: current.file.path,
-      line: selection.line, endLine: selection.end, excerpt: selection.text, repoId: session.root.repoId,
-      language: languageForPath(current.file.path) });
-    void useIdeMode.getState().setMode("ade");
+    if (!selection || !current || focused !== current.file.path) { set({ error: "Select code to share first." }); return; }
+    files.attach(current.file.path, selection);
   }
   const commands: Command[] = [
     { label: "Quick open", run: () => setPicker("file") },
@@ -180,7 +170,7 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
     </nav>
     {toolVisible && <>
       <aside aria-label={tool} className="code-tools" style={{ width }}>
-        <ToolPanel session={session} locked={locked} reveal={reveal} refreshCheckout={refreshCheckout} />
+        <ToolPanel files={files} session={session} locked={locked} reveal={reveal} refreshCheckout={refreshCheckout} />
       </aside>
       {!narrow && <PaneSplitter orientation="vertical" label="Resize side pane" onDelta={delta => set(s => ({ width: Math.max(220, Math.min(320, s.width + delta)) }))} />}
     </>}
