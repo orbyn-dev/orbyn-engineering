@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { bridge } from "../../../api/bridge";
 import { pendingCodeChanges, prepareCodeExit } from "../../../features/ide";
 import { useUi } from "../../../product/state/ui";
@@ -8,7 +9,7 @@ import { Button } from "../../../ui/controls";
 import "./codeQuit.css";
 
 type Request = { id: number; changes: ReturnType<typeof pendingCodeChanges> };
-type Reply = "arm" | "show" | "confirm" | "cancel";
+type Reply = "arm" | "show" | "confirm" | "cancel" | "install" | "block" | "resume";
 
 async function reply(action: Reply, request: number) {
   const api = bridge();
@@ -19,6 +20,10 @@ async function reply(action: Reply, request: number) {
 /** Mounted independently of Chat, Code, Settings and the native host's return screen. */
 export function CodeQuitGuard() {
   const [request, setRequest] = useState<Request>();
+  const [installation, setInstallation] = useState<number>();
+  const [reconnect, setReconnect] = useState<Request>();
+  const [paused, setPaused] = useState(false);
+  const [reconnectError, setReconnectError] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const handling = useRef(false);
@@ -41,11 +46,98 @@ export function CodeQuitGuard() {
       setRequest({ id, changes });
       void reply("show", id).catch(warn);
     };
+    const install = (id: number) => {
+      // The download can finish long after the Updates page closed. Make the
+      // document inert before acknowledging the install, including on Windows.
+      if (handling.current || pendingCodeChanges().length) {
+        void reply("block", id).catch(warn);
+        return;
+      }
+      flushSync(() => setInstallation(id));
+      void reply("install", id).catch(() => {
+        setInstallation((active) => active === id ? undefined : active);
+        warn();
+      });
+    };
+    const navigate = (id: number) => {
+      const changes = pendingCodeChanges();
+      setReconnectError("");
+      setPaused(false);
+      flushSync(() => setReconnect({ id, changes }));
+      if (!changes.length) void reply("resume", id).catch(() => {
+        setReconnectError("Couldn’t reconnect. Try again after the service starts.");
+      });
+    };
+    const listen = (name: string, apply: (id: number) => void) => {
+      const listener = (event: Event) => {
+        const id = (event as CustomEvent<unknown>).detail;
+        if (typeof id === "number" && Number.isSafeInteger(id) && id > 0) apply(id);
+      };
+      window.addEventListener(name, listener);
+      return () => window.removeEventListener(name, listener);
+    };
+    const unbind = [
+      listen("orbyn:code-install", install),
+      listen("orbyn:code-release", id => setInstallation((active) => active === id ? undefined : active)),
+      listen("orbyn:code-reconnect", navigate),
+    ];
     window.addEventListener("orbyn:code-quit", receive);
     void reply("arm", 0).catch(warn);
-    return () => window.removeEventListener("orbyn:code-quit", receive);
+    return () => {
+      window.removeEventListener("orbyn:code-quit", receive);
+      unbind.forEach(stop => stop());
+    };
   }, []);
 
+  if (!request && installation) return (
+    <Dialog title="Installing update" busy onClose={() => undefined} showClose={false}>
+      <p role="status">Orbyn will restart when installation finishes.</p>
+    </Dialog>
+  );
+  if (!request && reconnect) {
+    const review = () => {
+      setReconnect({ id: reconnect.id, changes: pendingCodeChanges() });
+      setPaused(false);
+    };
+    const resume = async () => {
+      setBusy(true);
+      setReconnectError("");
+      let undo: (() => void) | undefined;
+      try {
+        undo = await prepareCodeExit(reconnect.changes, true);
+        await reply("resume", reconnect.id);
+      } catch {
+        undo?.();
+        setReconnect(current => current && ({ id: current.id, changes: pendingCodeChanges() }));
+        setReconnectError("Couldn’t reconnect. Review the remaining edits and try again.");
+      } finally {
+        setBusy(false);
+      }
+    };
+    if (paused) return <div className="code-reconnect" role="status">
+      Service connection changed.
+      <Button onClick={review}>Review and reconnect</Button>
+    </div>;
+    const edits = reconnect.changes.length > 0;
+    return <Dialog title={edits ? "Keep your edits before reconnecting" : "Reconnecting to Orbyn"} busy={busy}
+      onClose={() => setPaused(true)} showClose={false} footer={<>
+        <Button disabled={busy} data-dialog-focus onClick={() => setPaused(true)}>Stay here</Button>
+        {edits || reconnectError ? <Button tone={edits ? "danger" : "primary"} busy={busy}
+          onClick={() => void resume()}>{edits ? "Discard edits and reconnect" : "Retry"}</Button> : null}
+      </>}>
+      {edits ? <>
+        <p>The service stopped. Copy your changes before reconnecting. These files are still open in this window.</p>
+        {reconnect.changes.map(({ session, doc }, index) => (
+          <details key={index} className="code-recover">
+            <summary>{doc.file.path} · {projects?.find(row => row.id === session.root.projectId)?.name ?? session.root.projectId} · {session.root.worktreeId}</summary>
+            <textarea readOnly aria-label={"Unsaved text in " + doc.file.path} spellCheck={false}
+              value={doc.text} onFocus={event => event.currentTarget.select()} />
+          </details>
+        ))}
+      </> : null}
+      {reconnectError && <p role="alert" className="field-error">{reconnectError}</p>}
+    </Dialog>;
+  }
   if (!request) return null;
   const finish = async (action: "save" | "discard" | "cancel") => {
     if (busy) return;

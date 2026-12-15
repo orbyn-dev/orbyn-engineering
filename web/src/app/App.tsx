@@ -92,7 +92,10 @@ export function App() {
   if (__ORBYN_PREVIEWS__ && hash.startsWith("#/preview/")) {
     return <DevPreviewHost hash={hash} fallback={<BootedApp />} />;
   }
-  return <BootedApp />;
+  return <>
+    {!matchPreviewWindowRoute(hash) && !launcherWindowRoute(hash) ? <CodeQuitGuard /> : null}
+    <BootedApp />
+  </>;
 }
 
 function BootedApp() {
@@ -204,7 +207,6 @@ function BootedApp() {
           ) : (
             <>
               <LauncherRuntime />
-              <CodeQuitGuard />
               <Shell />
             </>
           )}

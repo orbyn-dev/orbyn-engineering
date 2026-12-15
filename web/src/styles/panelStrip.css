@@ -384,10 +384,10 @@
   border-color: var(--color-borderStrong);
   background: var(--color-hover);
 }
-/* A docked panel's strip (when not a reading floating drawer) or a maximised panel's strip sits under the floating
-   title bar's end (environment pill, waiting count): its buttons stop short of it, and when maximised under a
-   collapsed or reading floating title bar its tabs clear the leading title-bar buttons. */
-:is(:root:not([data-workspace="reading"]) .shell:has(> .titlebar[data-bar="float"] .titlebar-end:not(:empty)) .context[data-mode="docked"], .shell:has(> .titlebar[data-bar="float"] .titlebar-end:not(:empty)) .context[data-maximized]):not(:has(> .drawer-head)) > .ctx-strip {
+:root:not([data-window-frame="windows"], [data-workspace="reading"]) .shell:has(> .titlebar[data-bar="float"] .titlebar-end:not(:empty)) .context[data-mode="docked"]:not([data-maximized]) {
+  margin-top: var(--titlebar-h);
+}
+.shell:has(> .titlebar[data-bar="float"] .titlebar-end:not(:empty)) .context[data-maximized]:not(:has(> .drawer-head)) > .ctx-strip {
   padding-right: max(6px, calc(var(--bar-end-w, 0px) + 14px + 6px));
 }
 .shell:has(> .titlebar[data-nav="hidden"][data-bar="float"]) .context[data-maximized]:not(:has(> .drawer-head)) > .ctx-strip {

@@ -101,3 +101,57 @@ it("will not silently discard an edit that arrived after the dialog opened", asy
   expect(session.find("draft.ts")?.text).toBe("later");
   expect(invoke).not.toHaveBeenCalledWith("code_quit_guard", { action: "confirm", request: 7 });
 });
+
+function lifecycle(type: "install" | "release" | "reconnect", id: number) {
+  act(() => { window.dispatchEvent(new CustomEvent("orbyn:code-" + type, { detail: id })); });
+}
+
+it("checks at installation time and refuses an update after a late edit", async () => {
+  render(<CodeQuitGuard />);
+  const session = await edit("detached", "draft.ts");
+  lifecycle("install", 21);
+  expect(invoke).toHaveBeenLastCalledWith("code_quit_guard", { action: "block", request: 21 });
+  expect(session.find("draft.ts")?.text).toBe("detached edit");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(save).not.toHaveBeenCalled();
+});
+
+it("holds an installation modal until that installer releases the document", () => {
+  render(<CodeQuitGuard />);
+  lifecycle("install", 22);
+  expect(invoke).toHaveBeenLastCalledWith("code_quit_guard", { action: "install", request: 22 });
+  lifecycle("release", 21);
+  expect(screen.getByRole("dialog", { name: "Installing update" })).toBeVisible();
+  lifecycle("release", 22);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("reconnects a clean window without a destructive confirmation", () => {
+  render(<CodeQuitGuard />);
+  lifecycle("reconnect", 23);
+  expect(invoke).toHaveBeenLastCalledWith("code_quit_guard", { action: "resume", request: 23 });
+  expect(screen.queryByRole("button", { name: "Discard edits and reconnect" })).toBeNull();
+});
+
+it("preserves memory-only changes across a service crash and a refused reconnect", async () => {
+  const session = await edit("branch", ".env");
+  render(<CodeQuitGuard />);
+  lifecycle("reconnect", 24);
+  expect(invoke).not.toHaveBeenCalledWith("code_quit_guard", { action: "resume", request: 24 });
+  expect(screen.getByLabelText("Unsaved text in .env")).toHaveValue("branch edit");
+  await choose("Stay here");
+  expect(session.find(".env")?.text).toBe("branch edit");
+  session.update(".env", { text: "edited after crash" });
+  await choose("Review and reconnect");
+  expect(screen.getByLabelText("Unsaved text in .env")).toHaveValue("edited after crash");
+  invoke.mockRejectedValueOnce(new Error("stale reconnect request"));
+  await choose("Discard edits and reconnect");
+  expect(screen.getByRole("alert")).toHaveTextContent("Couldn’t reconnect");
+  expect(session.find(".env")?.text).toBe("edited after crash");
+  expect(save).not.toHaveBeenCalled();
+  expect(JSON.stringify(invoke.mock.calls)).not.toContain("edited after crash");
+  lifecycle("reconnect", 25);
+  await choose("Discard edits and reconnect");
+  expect(invoke).toHaveBeenLastCalledWith("code_quit_guard", { action: "resume", request: 25 });
+  expect(pendingCodeChanges()).toHaveLength(0);
+});

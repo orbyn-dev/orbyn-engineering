@@ -45,7 +45,6 @@ struct ServiceGeneration(AtomicU64);
 /// Whether a crashed service is started again by itself, which happens once.
 #[derive(Default)]
 struct Restarts(Mutex<restart_policy::RestartPolicy>);
-/// Links that arrived before the service could take them.
 struct WaitingLinks(Mutex<Vec<String>>);
 
 pub(crate) fn main_window(app: &AppHandle) -> Option<WebviewWindow> {
@@ -70,15 +69,17 @@ pub(crate) fn reveal(app: &AppHandle) {
 }
 
 /// Clear the native maximize overlay before replacing a document without React cleanup.
-fn navigate(window: &WebviewWindow, url: url::Url) {
+fn navigate(window: &WebviewWindow, url: url::Url) -> tauri::Result<()> {
     snap_overlay::clear(window);
-    let _ = window.navigate(url);
+    window.navigate(url)
 }
 
 fn show_restarting(app: &AppHandle) {
     activity::reset_idle(app);
-    if let Some(window) = main_window(app) {
-        navigate(&window, desktop_origin::restarting());
+    if let Some(window) = main_window(app)
+        && !window_actions::quit::armed(app)
+    {
+        let _ = navigate(&window, desktop_origin::restarting());
     }
 }
 
@@ -128,7 +129,7 @@ fn show_failure(app: &AppHandle, reason: &str, repeated: bool) {
     let Some(window) = main_window(app) else {
         return;
     };
-    navigate(&window, desktop_origin::failed(reason, repeated));
+    window_actions::quit::replace_document(app, &window, desktop_origin::failed(reason, repeated));
 }
 
 fn service_gen(app: &AppHandle) -> u64 {
@@ -293,7 +294,11 @@ fn launch_core(app: &AppHandle) {
                 return core.stop();
             }
             if let Some(window) = main_window(app) {
-                navigate(&window, desktop_origin::application(&target));
+                window_actions::quit::replace_document(
+                    app,
+                    &window,
+                    desktop_origin::application(&target),
+                );
             }
             let waiting =
                 std::mem::take(&mut *app.state::<WaitingLinks>().0.lock().expect("link queue"));
@@ -376,7 +381,6 @@ fn restart_core(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 
-/// Shows the service log, for a start that failed.
 #[tauri::command]
 async fn show_core_log(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
     require_startup(&window)?;
@@ -411,7 +415,6 @@ fn open_link(app: &AppHandle, url: String) {
     }
 }
 
-/// Builds the window here rather than from the config, for its navigation rules.
 fn open_window(app: &AppHandle) -> tauri::Result<()> {
     let mut config = app
         .config()
@@ -516,7 +519,6 @@ fn install_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// The tray mark for a theme: the black file on a light one, the white file on a dark one.
 fn tray_mark(theme: tauri::Theme) -> tauri::image::Image<'static> {
     match theme {
         tauri::Theme::Dark => tauri::include_image!("icons/tray-template-white@2x.png"),
@@ -524,7 +526,6 @@ fn tray_mark(theme: tauri::Theme) -> tauri::image::Image<'static> {
     }
 }
 
-/// The main window's theme, which follows the system's; light until the window exists.
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 fn current_theme(app: &AppHandle) -> tauri::Theme {
     app.get_webview_window("main")
@@ -532,7 +533,6 @@ fn current_theme(app: &AppHandle) -> tauri::Theme {
         .unwrap_or(tauri::Theme::Light)
 }
 
-/// Picks the black or white tray mark again for the current theme. macOS tints its template itself.
 #[cfg(not(target_os = "macos"))]
 fn sync_tray(app: &AppHandle, theme: tauri::Theme) {
     if let Some(tray) = app.tray_by_id(activity::TRAY) {

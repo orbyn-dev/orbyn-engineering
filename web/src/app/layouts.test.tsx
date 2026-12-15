@@ -326,7 +326,6 @@ describe("the phone's panel button", () => {
   it("resets thread topbar right clearance when a docked right panel or IDE pane is open and keeps panelStrip compact with selected tab room", () => {
     const threadCss = readFileSync(join(process.cwd(), "src/features/thread/styles/thread-core.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     const stripCss = readFileSync(join(process.cwd(), "src/styles/panelStrip.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-
     const dockedReset = /:root:not\(\[data-workspace="reading"\]\)\s*\.shell:has\(> \.titlebar\[data-bar="float"\] \.titlebar-end:not\(:empty\)\)\s*\.thread-layout:has\(> \.context\[data-mode="docked"\]:not\(\[data-closing\]\)\)\s*> \.thread-main > \.topbar\s*\{([^}]*)\}/.exec(threadCss)?.[1] ?? "";
     expect(dockedReset).toMatch(/padding-right:\s*12px;/);
 
@@ -358,6 +357,7 @@ describe("the phone's panel button", () => {
     expect(ctxClose).toMatch(/width:\s*16px;/);
     expect(ctxClose).toMatch(/height:\s*16px;/);
 
+    expect(stripCss).toMatch(/\.context\[data-mode="docked"\]:not\(\[data-maximized\]\)\s*\{\s*margin-top: var\(--titlebar-h\);/);
     const stripClearance = /> \.ctx-strip\s*\{([^}]*)\}/.exec(stripCss)?.[1] ?? "";
     expect(stripClearance).toMatch(/padding-right:\s*max\(6px,\s*calc\(var\(--bar-end-w,\s*0px\) \+ 14px \+ 6px\)\);/);
   });

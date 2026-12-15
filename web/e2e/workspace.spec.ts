@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { FIVE, openPanel, openTabs, resize, slots } from "./support/workspacePanel";
 
 test.beforeEach(async ({ page }) => {
   await page.goto("/__mock/scenario/default");
@@ -458,59 +459,6 @@ test("Focus view restores the chat rail and a narrow drawer returns focus on Esc
   await expect(toggle).toBeFocused();
 });
 
-async function openPanel(page: import("@playwright/test").Page) {
-  await page.setViewportSize({ width: 1500, height: 900 });
-  await page.goto("/__mock/scenario/default?to=/%23/threads/t-done");
-  await page.getByRole("button", { name: "Show side panel" }).click();
-  // The panel has no tab yet, so its strip is the + alone.
-  await expect(page.getByRole("button", { name: "Open a tab" })).toBeVisible();
-  // The panel slides in; wait until its left edge stops moving.
-  await expect
-    .poll(() =>
-      page.locator(".context").evaluate(
-        (panel) =>
-          new Promise<boolean>((resolve) => {
-            const x = panel.getBoundingClientRect().x;
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve(panel.getBoundingClientRect().x === x)));
-          }),
-      ),
-    )
-    .toBe(true);
-}
-/** Sets the panel's width, past the 320px the resizer allows, to see the strip at the widths the designs draw. */
-const resize = async (page: import("@playwright/test").Page, width: number) => {
-  await page.locator(".context").evaluate((panel, w) => {
-    (panel as HTMLElement).style.minWidth = "0";
-    (panel as HTMLElement).style.width = `${w}px`;
-  }, width);
-  // The strip refits on the next resize observation; wait for the layout to stop changing.
-  await expect.poll(async () => {
-    const first = JSON.stringify(await slots(page));
-    await page.waitForTimeout(150);
-    return first === JSON.stringify(await slots(page));
-  }).toBe(true);
-};
-/** The left edge and width of each visible tab slot, plus the "..." and "+" buttons, by name. */
-const slots = (page: import("@playwright/test").Page) =>
-  page.evaluate(() =>
-    [...document.querySelectorAll<HTMLElement>(".ctx-strip [data-tab] .ctx-tab-btn, .ctx-strip .ctx-more, .ctx-strip .ctx-add")].map((slot) => {
-      const box = (slot.closest<HTMLElement>(".ctx-tab") ?? slot).getBoundingClientRect();
-      // From the strip's own left edge, so the panel sliding in or being resized doesn't count as a move.
-      const left = slot.closest(".ctx-strip")!.getBoundingClientRect().x;
-      return { name: slot.getAttribute("aria-label"), x: Math.round(box.x - left), w: Math.round(box.width), h: Math.round(box.height) };
-    }),
-  );
-
-/** The side panel starts with no tab: opens these from the + launcher, the way a person does. */
-async function openTabs(page: import("@playwright/test").Page, names: string[]) {
-  for (const name of names) {
-    await page.getByRole("button", { name: "Open a tab" }).click();
-    await page.getByRole("menuitem", { name }).click();
-    await expect(page.getByRole("tab", { name, exact: true })).toHaveAttribute("aria-selected", "true");
-  }
-}
-const FIVE = ["Changes", "Browser", "Review", "Activity", "Tools"];
-
 test("the side panel starts with no tab, offers four choices, and the + opens a tab from the launcher", async ({ page }) => {
   await openPanel(page);
   await expect(page.locator(".ctx-tabs").getByRole("tab")).toHaveCount(0);
@@ -648,10 +596,10 @@ for (const width of [380, 320]) {
     const before = await slots(page);
     expect(before.length).toBeGreaterThan(2);
     for (const slot of before) {
-      if (slot.name === "More tabs") expect([slot.w, slot.h]).toEqual([44, 26]);
+      if (slot.name === "More tabs") expect([slot.w, slot.h]).toEqual([44, 28]);
       else if (slot.name === "Open a tab") expect([slot.w, slot.h]).toEqual([26, 26]);
       else {
-        expect(slot.w).toBeGreaterThanOrEqual(78);
+        expect(slot.w).toBeGreaterThanOrEqual(90);
         expect(slot.h).toBeGreaterThanOrEqual(26);
         expect(slot.h).toBeLessThanOrEqual(38);
       }
@@ -667,7 +615,7 @@ for (const width of [380, 320]) {
   });
 }
 
-test("80px min-width labelled tabs overflow at 320px into the ... menu, and all five fit when wide", async ({ page }) => {
+test("90px min-width labelled tabs overflow at 320px into the ... menu, and all five fit when wide", async ({ page }) => {
   await openPanel(page);
   await openTabs(page, FIVE);
   await resize(page, 320);

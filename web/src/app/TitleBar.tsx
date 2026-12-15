@@ -27,13 +27,14 @@ const INTERACTIVE =
  * would swallow clicks on the page's buttons beneath. The drag layer therefore takes the
  * pointer only while nothing interactive is under it.
  */
-function useDragStrip(layer: React.RefObject<HTMLDivElement | null>) {
+function useDragStrip(layer: React.RefObject<HTMLDivElement | null>, enabled: boolean) {
   useEffect(() => {
+    if (!enabled) { layer.current?.removeAttribute("data-hot"); return; }
     const onMove = (event: PointerEvent) => {
       const node = layer.current;
       if (!node) return;
       const strip = node.getBoundingClientRect();
-      if (event.clientY < strip.top || event.clientY > strip.bottom) {
+      if (event.buttons || event.clientY < strip.top || event.clientY > strip.bottom) {
         node.removeAttribute("data-hot");
         return;
       }
@@ -45,7 +46,7 @@ function useDragStrip(layer: React.RefObject<HTMLDivElement | null>) {
     };
     document.addEventListener("pointermove", onMove, { passive: true });
     return () => document.removeEventListener("pointermove", onMove);
-  }, [layer]);
+  }, [layer, enabled]);
 }
 
 /**
@@ -146,7 +147,7 @@ export function TitleBar({ layout, navShown, drawerNav, code = false, settings =
 
   const trail = useNavHistory();
   const dragLayer = useRef<HTMLDivElement>(null);
-  useDragStrip(dragLayer);
+  useDragStrip(dragLayer, !!frame);
   // The integrated bar drags the window where the system bar is gone: macOS traffic lights and Windows controls.
   useEffect(() => (frame && dragLayer.current ? attachBarDrag(dragLayer.current) : undefined), [frame]);
   // Windows draws a 40 px bar of its own above the sidebar and the page: the root says so, and styles/windowFrame.css follows it.

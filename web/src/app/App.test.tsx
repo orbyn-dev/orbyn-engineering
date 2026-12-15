@@ -379,7 +379,7 @@ describe("App against the mock API", () => {
       await user.click(pill);
       const dialog = await screen.findByRole("dialog", { name: "Update everything" });
       expect(within(dialog).getByRole("heading", { name: "Update everything" })).toBeVisible();
-      expect(within(dialog).getByText("Updates install one at a time; a running agent keeps going and picks up its CLI next turn.")).toBeVisible();
+      expect(within(dialog).getByText("Save Code files before the app restarts. Unsaved edits pause installation.")).toBeVisible();
       const [app, cli, library] = within(dialog).getAllByRole("listitem");
       expect(app).toHaveTextContent("Orbyn Engineering0.1.0 → 0.2.0What’s newRestarts the app");
       expect(cli).toHaveTextContent("Claude Code2.1.14 → 2.1.20CLI");

@@ -15,3 +15,26 @@
   font-size: var(--text-meta);
   color: var(--color-muted);
 }
+.code-reconnect {
+  position: fixed;
+  inset: auto 12px 12px auto;
+  z-index: 100;
+  max-width: calc(100% - 24px);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  color: var(--color-text);
+  background: var(--color-background);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+.code-recover { margin-block: 10px; overflow-wrap: anywhere; }
+.code-recover summary { cursor: pointer; }
+.code-recover textarea {
+  width: 100%;
+  min-height: 120px;
+  margin-block: 8px;
+  font-family: var(--font-mono);
+}
