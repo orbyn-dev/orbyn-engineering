@@ -458,10 +458,10 @@ async fn retire_crew_channel_thread_stops_sessions_cancels_active_child_and_clea
     );
 
     // 5. lifecycle_tick prunes retired sessions, and delete_thread removes sessions immediately.
-    assert!(core.crew_bot_drain.session_count() >= 3);
+    assert!(core.crew_bot_drain().session_count() >= 3);
     core.lifecycle_tick(crate::util::unix_now()).unwrap();
     assert_eq!(
-        core.crew_bot_drain.session_count(),
+        core.crew_bot_drain().session_count(),
         0,
         "lifecycle_tick must prune retired bot sessions"
     );
@@ -481,12 +481,12 @@ async fn retire_crew_channel_thread_stops_sessions_cancels_active_child_and_clea
             scratch: false,
         })
         .unwrap();
-    core.crew_bot_drain
+    core.crew_bot_drain()
         .register_dormant(&live_parent.id, &project.id, "builder");
-    assert_eq!(core.crew_bot_drain.session_count(), 1);
+    assert_eq!(core.crew_bot_drain().session_count(), 1);
     core.delete_thread(&live_parent.id, "test").unwrap();
     assert_eq!(
-        core.crew_bot_drain.session_count(),
+        core.crew_bot_drain().session_count(),
         0,
         "delete_thread must remove bot drain sessions for the deleted thread"
     );
