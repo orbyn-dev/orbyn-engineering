@@ -26,7 +26,7 @@ mod pi;
 mod run;
 mod transport;
 
-use pi::{extension as pi_extension, session as pi_session};
+use pi::{extension as pi_extension, one_shot as pi_one_shot, session as pi_session};
 use transport::{confinement, connection, frames, pool, process, state};
 
 #[cfg(test)]

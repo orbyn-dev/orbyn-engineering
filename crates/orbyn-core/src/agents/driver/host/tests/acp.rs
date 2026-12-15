@@ -995,7 +995,7 @@ async fn host_driver_delegates_one_shot_for_known_acp_and_blocks_cursor_muse_pi(
     assert!(acp_known.supports_one_shot());
     rig.pool.shutdown().await;
 
-    for family in ["pi"] {
+    for family in ["pi", "muse"] {
         let Some(other_rig) = standin_family(family, &[], fast()) else {
             return;
         };
@@ -1005,8 +1005,8 @@ async fn host_driver_delegates_one_shot_for_known_acp_and_blocks_cursor_muse_pi(
             family.into(),
         );
         assert!(
-            !drv.supports_one_shot(),
-            "family={family} must keep supports_one_shot=false"
+            drv.supports_one_shot(),
+            "family={family} supports one_shot via host"
         );
         other_rig.pool.shutdown().await;
     }

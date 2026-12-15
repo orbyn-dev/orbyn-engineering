@@ -69,6 +69,15 @@ impl Tokens {
 
 /// `(day, model, tier) -> tokens` for one file.
 type FileTotals = BTreeMap<(String, String, String), Tokens>;
+/// Provider-reported spend in one `(day, model, tier)` bucket: the tokens covered by
+/// `usage.cost.total` and the summed USD cost, kept separate from uncosted tokens.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct ReportedBucket {
+    pub(super) tokens: Tokens,
+    pub(super) cost: f64,
+}
+/// `(day, model, tier) -> provider-reported tokens + USD cost` for entries with `usage.cost.total`.
+type FileCosts = BTreeMap<(String, String, String), ReportedBucket>;
 
 pub const STANDARD_TIER: &str = "standard";
 
@@ -220,12 +229,7 @@ impl UsageCenter {
             return Ok(Arc::new(
                 SCANNED
                     .iter()
-                    .map(|(name, _)| {
-                        (
-                            *name,
-                            ("no_history".to_owned(), 0, 0, FileTotals::new(), None),
-                        )
-                    })
+                    .map(|(name, _)| (*name, scan::ScanOutcome::no_history()))
                     .collect(),
             ));
         }

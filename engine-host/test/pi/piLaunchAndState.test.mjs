@@ -262,7 +262,10 @@ test("the host enables the pi family by default and disables it only on 0 or fal
     assert.equal(on.status, 0);
     const hello = JSON.parse(on.stdout.split("\n")[0]);
     assert.equal(hello.family, "pi");
-    assert.deepEqual(hello.capabilities, ["steer", "fork", "rollback", "models", "usage", "readHistory"]);
+    assert.deepEqual(hello.capabilities, [
+      "steer", "fork", "rollback", "models", "usage", "readHistory",
+      "one_shot", "compact", "setRuntimeMode", "setServiceTier", "setPreparedCompaction", "setCompactionPointReporting",
+    ]);
   }
 });
 

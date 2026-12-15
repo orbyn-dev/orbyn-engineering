@@ -35,13 +35,13 @@ test("a thinking level Pi does not have is refused before anything is sent to it
   assert.equal(pi.closed, true, "the process is stopped when open fails");
 });
 
-test("extension dialogs are cancelled and never confirmed; a notify during a run is shown as a delta", async () => {
+test("extension dialogs emit permission/question frames and cancel on run end if unanswered; notify is shown as a delta", async () => {
   let acks = 0;
   const { pi, h } = await synth((frame, p) => {
     if (frame.type === "prompt") {
       acks += 1;
       startRun(frame, p);
-      p.push({ type: "extension_ui_request", id: "ui-1", method: "confirm", title: "Run rm -rf?", message: "x" });
+      p.push({ type: "extension_ui_request", id: "ui-1", method: "confirm", title: "Allow bash?", message: "rm -rf" });
       p.push({ type: "extension_ui_request", id: "ui-2", method: "select", title: "Pick", options: ["a"] });
       p.push({ type: "extension_ui_request", id: "ui-3", method: "notify", message: "hello", notifyType: "info" });
       p.push({ type: "extension_ui_request", id: "ui-4", method: "setStatus", statusKey: "k", statusText: "t" });
@@ -53,6 +53,10 @@ test("extension dialogs are cancelled and never confirmed; a notify during a run
   const done = await h.until((f) => f.type === "runDone" && f.sendId === id);
   assert.equal(done.result.reason, "completed");
   assert.equal(acks, 1);
+  const perm = h.all.find((f) => f.type === "permission" && f.sendId === id);
+  const quest = h.all.find((f) => f.type === "question" && f.sendId === id);
+  assert.equal(perm?.tool, "bash");
+  assert.equal(quest?.tool, "extension_ui_select");
   assert.deepEqual(
     pi.writes.filter((f) => f.type === "extension_ui_response"),
     [
@@ -62,7 +66,6 @@ test("extension dialogs are cancelled and never confirmed; a notify during a run
   );
   const notices = h.all.filter((f) => f.type === "delta" && f.update.type === "extension_ui_request");
   assert.deepEqual(notices.map((f) => f.update.method), ["notify"]);
-  assert.ok(!h.all.some((f) => f.type === "permission" || f.type === "question"));
 });
 
 test("a prompt answered without an id still settles its request (Pi's reply is matched to the oldest prompt)", async () => {

@@ -13,6 +13,17 @@ export const PROBE_RETRY_MS = 100;
 export const COMPACT_TIMEOUT_MS = 10 * 60_000;
 export const CANCEL_GRACE_MS = 5_000;
 export const KILL_GRACE_MS = 1_000;
+export const ASYNC_SUBAGENT_WAKE_GRACE_MS = 5_000;
+export const ONE_SHOT_TIMEOUT_MS = 180_000;
+export const RUNTIME_MODE_ENV = "ORBYN_PI_RUNTIME_MODE";
+export const T3_RUNTIME_MODE_ENV = "T3_PI_RUNTIME_MODE";
+export const EXTENSION_PATH_ENV = "ORBYN_PI_EXTENSION_PATH";
+export const RUNTIME_MODE_COMMAND = "orbyn-runtime-mode";
+export const SERVICE_TIER_COMMAND = "orbyn-service-tier";
+export const PREPARED_COMPACTION_COMMAND = "orbyn-prepared-compaction";
+export const COMPACTION_POINT_COMMAND = "orbyn-compaction-point";
+export const COMPACTION_POINT_STATUS = "orbyn-compaction-point";
+export const T3_COMPACTION_POINT_STATUS = "t3-compaction-point";
 export const MAX_ATTACHMENTS = 100; // T3 contracts: PROVIDER_SEND_TURN_MAX_ATTACHMENTS
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024; // PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
 export const IMAGE_TYPES = new Map([[".gif", "image/gif"], [".jpg", "image/jpeg"], [".jpeg", "image/jpeg"], [".png", "image/png"], [".webp", "image/webp"]]);
@@ -33,10 +44,11 @@ const ARGS_WITH_VALUES = new Set([
   "--append-system-prompt", "--exclude-tools", "-xt", "--extension", "-e", "--model", "--models", "--name", "-n", "--prompt-template",
   "--provider", "--session-dir", "--skill", "--system-prompt", "--theme", "--thinking", "--tools", "-t", "--tui-mode", "--use-theme",
 ]);
-const ARGS_WITHOUT_VALUES = new Set([
-  "--no-approve", "-na", "--no-builtin-tools", "-nbt", "--no-context-files", "-nc", "--no-extensions", "-ne", "--no-prompt-templates", "-np",
+export const PI_ARGUMENTS_WITHOUT_VALUES = new Set([
+  "--no-approve", "-na", "--no-builtin-tools", "-nbt", "--no-context-files", "-nc", "--no-extensions", "-ne", "--no-mcp", "--no-prompt-templates", "-np",
   "--no-skills", "-ns", "--no-themes", "--no-tools", "-nt", "--offline", "--verbose",
 ]);
+const ARGS_WITHOUT_VALUES = PI_ARGUMENTS_WITHOUT_VALUES;
 
 export const owned = new WeakSet();
 export const hostError = (name, message, kind, cause) => {
@@ -192,7 +204,7 @@ export function withoutToolAndExtensionArgs(args) {
       i += 1;
       continue;
     }
-    if (["--no-tools", "-nt", "--no-builtin-tools", "-nbt"].includes(arg)) continue;
+    if (["--no-tools", "-nt", "--no-builtin-tools", "-nbt", "--no-extensions", "-ne", "--no-mcp"].includes(arg)) continue;
     out.push(arg);
   }
   return out;
@@ -207,4 +219,22 @@ export function parseCompactCommand(text) {
   if (!/^\s/.test(rest)) return null;
   const customInstructions = rest.trim();
   return customInstructions === "" ? {} : { customInstructions };
+}
+
+/** Normalizes Orbyn or T3 runtime mode names to Orbyn's canonical set (`supervised`, `auto-edits`, `full-access`). */
+export function normalizeRuntimeMode(value) {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string") throw hostError("InvalidRuntimeMode", "runtimeMode must be a string.", "invalid_request");
+  const raw = value.trim().toLowerCase();
+  if (raw === "supervised" || raw === "approval-required" || raw === "auto") return "supervised";
+  if (raw === "auto-edits" || raw === "auto-accept-edits") return "auto-edits";
+  if (raw === "full-access" || raw === "full") return "full-access";
+  throw hostError("InvalidRuntimeMode", `Pi does not know the runtime mode '${value}'.`, "invalid_request");
+}
+
+/** Maps Orbyn's canonical runtime mode to T3's `T3_PI_RUNTIME_MODE` value for compatibility. */
+export function t3RuntimeMode(mode) {
+  if (mode === "supervised") return "approval-required";
+  if (mode === "auto-edits") return "auto-accept-edits";
+  return mode;
 }

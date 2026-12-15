@@ -197,6 +197,7 @@ fn opencode_go_pricing_prefix_and_free_models_keep_zero_cost() {
                 cache_read: 0,
                 cache_write: 0,
             },
+            reported_cost: None,
         },
         Entry {
             day: "2025-10-09".into(),
@@ -208,6 +209,7 @@ fn opencode_go_pricing_prefix_and_free_models_keep_zero_cost() {
                 cache_read: 0,
                 cache_write: 0,
             },
+            reported_cost: None,
         },
     ];
     let report = summarize_entries(

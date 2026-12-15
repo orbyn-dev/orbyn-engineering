@@ -20,8 +20,8 @@ use crate::error::Result;
 impl EngineDriver for HostDriver {
     fn descriptor(&self) -> EngineDescriptor {
         let mut descriptor = self.inner.descriptor();
-        // The Cursor SDK and Pi have no approval request: the one mode is No approvals, whatever the Rust driver offered.
-        if matches!(self.pool.family.as_str(), "cursor" | "pi") {
+        // The Cursor SDK has no approval request: the one mode is No approvals, whatever the Rust driver offered.
+        if self.pool.family == "cursor" {
             descriptor.capabilities.permission_modes =
                 vec![orbyn_contracts::PermissionMode::NoApprovals];
         }
@@ -538,13 +538,13 @@ impl EngineDriver for HostDriver {
     }
 
     fn supports_writing(&self) -> bool {
-        matches!(self.pool.family.as_str(), "muse" | "opencode") || self.inner.supports_writing()
+        matches!(self.pool.family.as_str(), "muse" | "opencode" | "pi")
+            || self.inner.supports_writing()
     }
 
     fn supports_one_shot(&self) -> bool {
         match self.pool.family.as_str() {
-            "cursor" | "muse" | "opencode" => true,
-            "pi" => false,
+            "cursor" | "muse" | "opencode" | "pi" => true,
             _ => self.inner.supports_one_shot(),
         }
     }
@@ -558,9 +558,18 @@ impl EngineDriver for HostDriver {
                 .await
             }
             "muse" | "opencode" => muse_opencode::host_one_shot(self, prompt, model).await,
-            "pi" => Err(CoreError::Unsupported(
-                "This engine cannot answer a one-off request.".into(),
-            )),
+            "pi" => {
+                crate::agents::driver::host::pi_one_shot::one_shot(
+                    &self.pool,
+                    &self.program,
+                    &self.args,
+                    prompt,
+                    model,
+                    None,
+                    None,
+                )
+                .await
+            }
             _ => self.inner.one_shot(prompt, model).await,
         }
     }
@@ -568,6 +577,18 @@ impl EngineDriver for HostDriver {
     async fn write_text(&self, prompt: &str, model: Option<&str>) -> Result<String> {
         if matches!(self.pool.family.as_str(), "muse" | "opencode") {
             return muse_opencode::host_one_shot(self, prompt, model).await;
+        }
+        if self.pool.family == "pi" {
+            return crate::agents::driver::host::pi_one_shot::one_shot(
+                &self.pool,
+                &self.program,
+                &self.args,
+                prompt,
+                model,
+                None,
+                None,
+            )
+            .await;
         }
         self.inner.write_text(prompt, model).await
     }

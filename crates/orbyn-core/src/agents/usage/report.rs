@@ -32,22 +32,50 @@ impl UsageCenter {
         }
 
         let mut result = Vec::new();
-        for (name, (status, scanned, skipped, totals, history_path)) in scans.iter() {
-            let mut entries: Vec<Entry> = totals
-                .iter()
-                .map(|((day, model, tier), tokens)| Entry {
-                    day: day.clone(),
-                    model: model.clone(),
-                    tier: tier.clone(),
-                    tokens: *tokens,
-                })
-                .collect();
+        for (name, outcome) in scans.iter() {
+            let mut entries: Vec<Entry> = Vec::with_capacity(outcome.totals.len());
+            for (key @ (day, model, tier), tokens) in &outcome.totals {
+                if let Some(reported) = outcome.reported_costs.get(key) {
+                    entries.push(Entry {
+                        day: day.clone(),
+                        model: model.clone(),
+                        tier: tier.clone(),
+                        tokens: reported.tokens,
+                        reported_cost: Some(reported.cost),
+                    });
+                    let uncosted = Tokens {
+                        input: tokens.input.saturating_sub(reported.tokens.input),
+                        output: tokens.output.saturating_sub(reported.tokens.output),
+                        cache_read: tokens.cache_read.saturating_sub(reported.tokens.cache_read),
+                        cache_write: tokens
+                            .cache_write
+                            .saturating_sub(reported.tokens.cache_write),
+                    };
+                    if uncosted.total() > 0 {
+                        entries.push(Entry {
+                            day: day.clone(),
+                            model: model.clone(),
+                            tier: tier.clone(),
+                            tokens: uncosted,
+                            reported_cost: None,
+                        });
+                    }
+                } else {
+                    entries.push(Entry {
+                        day: day.clone(),
+                        model: model.clone(),
+                        tier: tier.clone(),
+                        tokens: *tokens,
+                        reported_cost: None,
+                    });
+                }
+            }
             let scanned_days: HashSet<String> =
                 entries.iter().map(|entry| entry.day.clone()).collect();
-            let mut effective_status = status.clone();
+            let mut effective_status = outcome.status.clone();
             if let Some(run_rows) = run_by_engine.remove(*name) {
                 for row in run_rows {
-                    if status == "no_history" || !scanned_days.contains(&row.day) {
+                    if outcome.status == "no_history" || !scanned_days.contains(&row.day) {
                         entries.push(Entry {
                             day: row.day,
                             model: row.model,
@@ -58,6 +86,7 @@ impl UsageCenter {
                                 cache_read: row.cache_read,
                                 cache_write: row.cache_write,
                             },
+                            reported_cost: None,
                         });
                         if effective_status == "no_history" {
                             effective_status = "scanned".to_owned();
@@ -69,9 +98,9 @@ impl UsageCenter {
                 engine: (*name).to_owned(),
                 source: Source {
                     status: effective_status,
-                    scanned: *scanned,
-                    skipped: *skipped,
-                    history_path: history_path.clone(),
+                    scanned: outcome.scanned,
+                    skipped: outcome.skipped,
+                    history_path: outcome.history_path.clone(),
                 },
                 entries,
             });
@@ -101,6 +130,7 @@ impl UsageCenter {
                                 cache_read: total.cache_read,
                                 cache_write: total.cache_write,
                             },
+                            reported_cost: None,
                         });
                     }
                 }
@@ -117,6 +147,7 @@ impl UsageCenter {
                                     cache_read: row.cache_read,
                                     cache_write: row.cache_write,
                                 },
+                                reported_cost: None,
                             });
                         }
                     }
@@ -148,6 +179,7 @@ impl UsageCenter {
                         cache_read: row.cache_read,
                         cache_write: row.cache_write,
                     },
+                    reported_cost: None,
                 })
                 .collect();
             result.push(LocalEngineData {
@@ -177,22 +209,40 @@ impl UsageCenter {
         let engines: Vec<SyncedEngineUsage> = local_engines
             .into_iter()
             .map(|item| {
-                let mut grouped: BTreeMap<(String, String, String), Tokens> = BTreeMap::new();
+                let mut grouped: BTreeMap<(String, String, String), (Tokens, Tokens, Option<f64>)> =
+                    BTreeMap::new();
                 for entry in item.entries {
-                    if !is_valid_snapshot_day(&entry.day) || entry.tokens.total() == 0 {
+                    if !is_valid_snapshot_day(&entry.day)
+                        || (entry.tokens.total() == 0 && entry.reported_cost.is_none())
+                    {
                         continue;
                     }
-                    grouped
+                    let slot = grouped
                         .entry((entry.day, entry.model, entry.tier))
-                        .or_default()
-                        .add(entry.tokens);
+                        .or_default();
+                    slot.0.add(entry.tokens);
+                    if let Some(cost) = entry.reported_cost {
+                        slot.2 = Some(slot.2.unwrap_or(0.0) + cost);
+                    } else {
+                        slot.1.add(entry.tokens);
+                    }
                 }
                 let entries = grouped
                     .into_iter()
-                    .map(|((day, model, tier), tokens)| {
+                    .map(|((day, model, tier), (tokens, uncosted_tokens, reported_cost))| {
                         let resolved = resolve_model(settings, &model);
-                        let estimated_cost = price_for(settings, &resolved, &tier)
-                            .map(|price| split_total(&cost_split(tokens, price)));
+                        let table_cost = if uncosted_tokens.total() > 0 {
+                            price_for(settings, &resolved, &tier)
+                                .map(|price| split_total(&cost_split(uncosted_tokens, price)))
+                        } else {
+                            None
+                        };
+                        let estimated_cost = match (reported_cost, table_cost) {
+                            (Some(a), Some(b)) => Some(a + b),
+                            (Some(a), None) => Some(a),
+                            (None, Some(b)) => Some(b),
+                            (None, None) => None,
+                        };
                         SyncedUsageEntry {
                             day,
                             model,
@@ -310,6 +360,7 @@ impl UsageCenter {
                                     cache_read: entry.cache_read,
                                     cache_write: entry.cache_write,
                                 },
+                                reported_cost: None,
                             })
                             .collect(),
                     })
