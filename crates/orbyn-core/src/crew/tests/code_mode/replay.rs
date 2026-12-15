@@ -1,7 +1,7 @@
 //! Code Mode, recorded runs: what a run stores, and how a lost run replays from its record,
 //! across a real restart.
 
-use crate::crew::tests::code_mode::code_mode::{
+use crate::crew::tests::code_mode::core::{
     effect_binding, lost_run, next_pending_for, recorded_call, run_text, stored_call, tool_calls,
 };
 use crate::crew::tests::review::support::lead_binding;

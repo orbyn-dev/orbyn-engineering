@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use orbyn_contracts::NeedsYouKind;
 use serde_json::json;
 
-use crate::crew::tests::needs_you::needs_you::{needs_person_task, refer};
+use crate::crew::tests::needs_you::core::{needs_person_task, refer};
 use crate::crew::tests::review::support::{arc, crew};
 use crate::crew::tests::support::harness::{Turn, World, brief, key};
 

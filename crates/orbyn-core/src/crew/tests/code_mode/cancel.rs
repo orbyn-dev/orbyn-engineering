@@ -1,6 +1,6 @@
 //! Code Mode, cancelling a run and the time it spent waiting on approvals (`waited_ms`).
 
-use crate::crew::tests::code_mode::code_mode::{
+use crate::crew::tests::code_mode::core::{
     effect_binding, lost_run, next_pending_for, recorded_call, run_text, stored_call, until,
     worker_binding,
 };

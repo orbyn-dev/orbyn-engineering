@@ -3,7 +3,7 @@
 
 use orbyn_contracts::NeedsYouKind;
 
-use crate::crew::tests::needs_you::needs_you::{item_of, items, started_hanging, stop_task};
+use crate::crew::tests::needs_you::core::{item_of, items, started_hanging, stop_task};
 use crate::crew::tests::review::support::{arc, crew};
 use crate::crew::tests::support::harness::Turn;
 

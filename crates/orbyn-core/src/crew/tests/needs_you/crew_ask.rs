@@ -10,7 +10,7 @@ use serde_json::json;
 use crate::crew::changes::{changes_crew_state, crew_change};
 use crate::crew::needs_you::Scope;
 use crate::crew::tests::bus::support::duo;
-use crate::crew::tests::needs_you::needs_you::{items, started_hanging};
+use crate::crew::tests::needs_you::core::{items, started_hanging};
 use crate::crew::tests::review::support::{arc, crew};
 use crate::crew::tests::support::harness::{Turn, bind, brief, key, world};
 use crate::error::CoreError;

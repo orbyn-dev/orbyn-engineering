@@ -171,7 +171,7 @@ async fn a_lane_read_reports_read_only_checkout_rules_and_keeps_h1_withheld() {
         _ => reviewed(vec![draft.clone()]),
     }))
     .await;
-    crate::crew::tests::review::review::commit_rules(
+    crate::crew::tests::review::core::commit_rules(
         &w,
         &json!({ "required": ["checks"], "lanes": [
             { "lane": "correctness", "locked": false },

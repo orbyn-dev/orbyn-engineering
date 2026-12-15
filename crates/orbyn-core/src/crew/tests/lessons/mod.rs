@@ -1,4 +1,4 @@
 pub(in crate::crew::tests) mod brief;
-mod lessons;
+mod core;
 mod person;
 mod proposals;

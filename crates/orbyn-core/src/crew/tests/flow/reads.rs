@@ -255,7 +255,7 @@ async fn a_lane_read_serves_its_rule_and_the_change_it_read_alone() {
     .await;
     // The rules of the commit the work starts from: a locked rule asks for `security` under `src/**`, a rule asks for no
     // lane the change runs, and no rule names `correctness`, which the review call names itself.
-    crate::crew::tests::review::review::commit_rules(
+    crate::crew::tests::review::core::commit_rules(
         &w,
         &json!({ "required": ["checks"], "lanes": [
             { "lane": "security", "when": { "paths": ["src/**"] }, "locked": true },

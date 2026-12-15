@@ -9,7 +9,7 @@ use tokio::task::JoinHandle;
 
 use crate::conversation::questions::Answers;
 use crate::crew::needs_you::Scope;
-use crate::crew::tests::needs_you::needs_you::{items, started_hanging};
+use crate::crew::tests::needs_you::core::{items, started_hanging};
 use crate::crew::tests::review::support::{arc, crew};
 use crate::crew::tests::support::harness::{Turn, World, world_publication};
 
