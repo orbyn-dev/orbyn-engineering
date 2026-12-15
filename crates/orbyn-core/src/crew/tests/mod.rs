@@ -24,4 +24,6 @@ mod routing;
 mod support;
 mod worker;
 
-pub(in crate::crew::tests) use support::{fake, harness};
+pub(in crate::crew::tests) use support::fake;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(in crate::crew::tests) use support::harness;

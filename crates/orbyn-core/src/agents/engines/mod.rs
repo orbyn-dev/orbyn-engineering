@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 #[cfg(test)]
-use orbyn_contracts::{AuthState, CustomEngine, EngineTier, InstallerKind, ProviderInstance};
+use orbyn_contracts::{AuthState, CustomEngine, EngineTier, InstallerKind};
 use orbyn_contracts::{EngineModels, EngineStatus, EngineUpdateProgress};
 
 pub(in crate::agents::engines) use self::escapes::strip_escapes;
