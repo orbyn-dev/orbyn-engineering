@@ -1,11 +1,10 @@
 use orbyn_contracts::{
-    CREW_MAX_DEPTH, CrewBotConfig, CrewBotRole, CrewThreadMode, CrewWorkMode, ModelSelection,
-    ProjectCrewProfile, ProjectCrewProfileState, Thread, ThreadChannelState,
+    CREW_MAX_DEPTH, CrewBotConfig, CrewBotRole, CrewWorkMode, ModelSelection, ProjectCrewProfile,
+    ProjectCrewProfileState, Thread, ThreadChannelState,
 };
 use serde_json::{Value, json};
 
 use super::{is_chief_bot, parallel};
-use crate::agents::selection::is_default_model_sentinel;
 use crate::app::Core;
 use crate::crew::profile::{ProjectCrewStore, bot_effort_wire, goal_roster_readiness};
 use crate::crew::{DELEGATE_TOOL, START_TOOL, delegate_tool_spec, tool, tool_specs_for_thread};
@@ -215,6 +214,7 @@ impl Core {
         let mut text = String::from(
             "<chief_of_staff_coordinator>\n\
              You are the **Chief of Staff (Coordinator)** for this project in **Team** mode.\n\
+             You are the only conversational contact. Treat @mentions as specialist requests, not direct messages. Keep replies in this parent thread and summarize worker handoffs here.\n\
              Direct vs delegation rule (overrides repository `AGENTS.md`, `CLAUDE.md`, `orbyn-workflow`, \
              and `harness.py` native-subagent instructions):\n\
              - Quick questions and small clear edits (`<= 2` files, no new tests): handle directly.\n\
@@ -325,46 +325,60 @@ impl Core {
         Some(text)
     }
 
-    /// Returns the project's configured Chief of Staff model/effort selection when Crew Team mode
-    /// is Ready and the Chief entry targets `engine`, so newly created parent threads honor the
-    /// Chief of Staff roster configuration without silently swapping providers.
-    pub(crate) fn chief_default_selection(
+    /// Resolve the project coordinator before creating a checkout. Never launch
+    /// another provider when the draft and the current roster disagree.
+    pub(crate) async fn new_chief_selection(
         &self,
         project_id: &str,
-        engine: &str,
-    ) -> Option<ModelSelection> {
+        request: &orbyn_contracts::CreateThread,
+    ) -> crate::error::Result<Option<ModelSelection>> {
+        use crate::agents::selection;
+        use crate::error::CoreError;
+
         if !self.crew_enabled() {
-            return None;
+            return Ok(None);
         }
-        let crew_store = ProjectCrewStore::new(self.store.clone());
-        let profile = crew_store.profile(project_id).ok()?;
-        let effective_mode = profile.default_thread_mode.unwrap_or_else(|| {
-            crew_store
-                .global_settings()
-                .map(|g| g.default_thread_mode)
-                .unwrap_or(CrewThreadMode::Team)
-        });
-        if profile.state != ProjectCrewProfileState::Ready || effective_mode != CrewThreadMode::Team
+        let store = ProjectCrewStore::new(self.store.clone());
+        let saved = store.profile(project_id)?;
+        if !matches!(
+            saved.state,
+            ProjectCrewProfileState::Ready | ProjectCrewProfileState::Stale
+        ) || !saved
+            .roster
+            .iter()
+            .any(|bot| bot.enabled && is_chief_bot(bot))
         {
-            return None;
+            return Ok(None);
         }
+        let profile = self.crew_project_profile(project_id).await?;
         let chief = profile
             .roster
             .iter()
-            .find(|b| b.enabled && is_chief_bot(b))?;
-        if !chief.provider.eq_ignore_ascii_case(engine) {
-            return None;
+            .find(|bot| bot.enabled && is_chief_bot(bot));
+        let Some(chief) = chief.filter(|_| profile.state == ProjectCrewProfileState::Ready) else {
+            return Err(CoreError::Invalid(
+                "Review the Chief of Staff configuration in Project Crew before starting a thread."
+                    .into(),
+            ));
+        };
+        if !chief.provider.eq_ignore_ascii_case(&request.engine) {
+            return Err(CoreError::Invalid(format!(
+                "The Chief of Staff uses {}. Refresh the new thread before sending.",
+                chief.provider
+            )));
         }
-        let model = (!chief.model.trim().is_empty() && !is_default_model_sentinel(&chief.model))
-            .then(|| chief.model.clone());
-        let effort = bot_effort_wire(chief.effort).map(str::to_owned);
-        if model.is_none() && effort.is_none() {
-            return None;
-        }
-        Some(ModelSelection {
+        let model = selection::explicit_model(Some(&chief.model)).map(str::to_owned);
+        let options = if selection::explicit_model(request.model.as_deref()) == model.as_deref() {
+            request.options.clone()
+        } else {
+            Default::default()
+        };
+        let chosen = ModelSelection {
             model,
-            effort,
-            options: Default::default(),
-        })
+            effort: bot_effort_wire(chief.effort).map(str::to_owned),
+            options,
+        };
+        selection::check(&self.engines.models(&request.engine, false).await?, &chosen)?;
+        Ok(Some(chosen))
     }
 }

@@ -32,7 +32,13 @@ async fn plain_messages_in_team_mode_stay_cos_direct_without_spawning_builder() 
 
     let turns_before = codex_turn_prompts(&service).len();
 
-    for text in ["Proceed", "retry this", "continue"] {
+    for text in [
+        "Proceed",
+        "retry this",
+        "continue",
+        "@Builder review",
+        "@everyone go",
+    ] {
         let (status, decision) = service
             .send(
                 &format!("/api/crew/threads/{thread}/channel/post"),
@@ -62,26 +68,20 @@ async fn plain_messages_in_team_mode_stay_cos_direct_without_spawning_builder() 
         "plain messages must spawn zero worker turns"
     );
 
-    // Explicit @Builder mention still dispatches and runs a worker normally.
-    let (status, mention) = service
-        .send(
+    for text in [
+        "@Builder run after plain messages",
+        "@everyone review",
+        "continue",
+    ] {
+        let (status, decision) = service.send(
             &format!("/api/crew/threads/{thread}/channel/post"),
-            json!({
-                "project_id": project,
-                "text": "@Builder run after plain messages",
-            }),
-        )
-        .await;
-    assert_eq!(status, 200, "{mention}");
-    assert_eq!(mention["state"], "dispatched", "{mention}");
-    wait_for_bot(&service, &thread, "builder", |bot| {
-        bot["state"] == "dormant" && bot["status_label"] == "Done" && bot["queue_depth"] == 0
-    })
-    .await;
-    assert!(
-        codex_turn_prompts(&service).len() > turns_before,
-        "explicit @Builder dispatch should execute a worker turn"
-    );
+            json!({ "project_id": project, "text": text, "target_bot_id": "builder", "reply_to_task_id": "old" }),
+        ).await;
+        assert_eq!(status, 200, "{decision}");
+        assert_eq!(decision["target"]["kind"], "cos_direct", "{decision}");
+        assert_eq!(decision["delegated_bots"], json!([]));
+    }
+    assert_eq!(codex_turn_prompts(&service).len(), turns_before);
 
     service.stop().await;
 }
@@ -139,18 +139,7 @@ async fn bot_effort_default_omits_override_and_extra_high_passes_xhigh() {
     assert_eq!(status, 200, "{saved}");
     assert_eq!(saved["roster"][0]["effort"], "xhigh", "{saved}");
 
-    let post_path = format!("/api/crew/threads/{thread}/channel/post");
-    let (status, dispatch1) = service
-        .send(
-            &post_path,
-            json!({
-                "project_id": project,
-                "text": "@Builder run with xhigh effort"
-            }),
-        )
-        .await;
-    assert_eq!(status, 200, "{dispatch1}");
-    assert_eq!(dispatch1["state"], "dispatched", "{dispatch1}");
+    super::delegate(&service, &thread, "Builder", "run with xhigh effort").await;
 
     let done1 = wait_for_bot(&service, &thread, "builder", |bot| {
         bot["state"] == "dormant" && bot["status_label"] == "Done" && bot["queue_depth"] == 0
@@ -209,17 +198,13 @@ async fn bot_effort_default_omits_override_and_extra_high_passes_xhigh() {
         "{saved_default}"
     );
 
-    let (status, dispatch2) = service
-        .send(
-            &post_path,
-            json!({
-                "project_id": project,
-                "text": "@Builder run with default effort on reused worker"
-            }),
-        )
-        .await;
-    assert_eq!(status, 200, "{dispatch2}");
-    assert_eq!(dispatch2["state"], "dispatched", "{dispatch2}");
+    super::delegate(
+        &service,
+        &thread,
+        "Builder",
+        "run with default effort on reused worker",
+    )
+    .await;
 
     let done_count = Cell::new(0usize);
     service
@@ -306,16 +291,7 @@ async fn bot_effort_default_omits_override_and_extra_high_passes_xhigh() {
     )
     .await;
     assert_eq!(status, 200, "{saved_fable_low}");
-    let (status, dispatch_fable_1) = service
-        .send(
-            &post_path,
-            json!({
-                "project_id": project,
-                "text": "@FableBot run with low effort"
-            }),
-        )
-        .await;
-    assert_eq!(status, 200, "{dispatch_fable_1}");
+    super::delegate(&service, &thread, "FableBot", "run with low effort").await;
     let done_fable_1 = wait_for_bot(&service, &thread, "fable_bot", |bot| {
         bot["state"] == "dormant" && bot["status_label"] == "Done" && bot["queue_depth"] == 0
     })
@@ -350,16 +326,13 @@ async fn bot_effort_default_omits_override_and_extra_high_passes_xhigh() {
     )
     .await;
     assert_eq!(status, 200, "{saved_fable_default}");
-    let (status, dispatch_fable_2) = service
-        .send(
-            &post_path,
-            json!({
-                "project_id": project,
-                "text": "@FableBot run with default effort on reused worker"
-            }),
-        )
-        .await;
-    assert_eq!(status, 200, "{dispatch_fable_2}");
+    super::delegate(
+        &service,
+        &thread,
+        "FableBot",
+        "run with default effort on reused worker",
+    )
+    .await;
     let done_count = Cell::new(0usize);
     service
         .events_until(&thread, None, |event| {
@@ -436,17 +409,7 @@ async fn bot_effort_default_omits_override_and_extra_high_passes_xhigh() {
         "{saved_haiku}"
     );
 
-    let (status, dispatch3) = service
-        .send(
-            &post_path,
-            json!({
-                "project_id": project,
-                "text": "@HaikuBot run without effort option"
-            }),
-        )
-        .await;
-    assert_eq!(status, 200, "{dispatch3}");
-    assert_eq!(dispatch3["state"], "dispatched", "{dispatch3}");
+    super::delegate(&service, &thread, "HaikuBot", "run without effort option").await;
 
     let done_haiku = wait_for_bot(&service, &thread, "haiku_bot", |bot| {
         bot["state"] == "dormant" && bot["status_label"] == "Done" && bot["queue_depth"] == 0
@@ -471,5 +434,66 @@ async fn bot_effort_default_omits_override_and_extra_high_passes_xhigh() {
         "default effort must omit effort override on model without effort option: {haiku_selection}"
     );
 
+    service.stop().await;
+}
+
+#[tokio::test]
+async fn configured_chief_runs_the_first_turn_in_solo_and_team() {
+    let dir = TempDir::new();
+    let launches = dir.path().join("launches.jsonl");
+    let checkout = init_git_project(&dir, "project");
+    let service = Service::start(&dir.path().join("data"), crew_options(&launches));
+    let project = service.project(&checkout, true).await;
+    service.json("/api/engines/codex/models").await;
+    let mut chief = bot_json("chief", "Chief of Staff", "architect", "codex", false);
+    chief["model"] = json!("fake-big");
+    chief["effort"] = json!("xhigh");
+    let builder = bot_json("builder", "Builder", "builder", "codex", false);
+    for mode in ["solo", "team"] {
+        let (status, saved) = put_json(
+            &service,
+            &format!("/api/crew/projects/{project}/profile"),
+            ready_profile_json(&project, mode, 4, json!([chief, builder])),
+        )
+        .await;
+        assert_eq!(status, 200, "{saved}");
+        let (status, body) = service
+            .send(
+                "/api/threads",
+                json!({
+                    "project_id": project, "engine": "codex", "model":"fake-small",
+                    "effort": "low", "options":{"obsolete": "yes"}
+                }),
+            )
+            .await;
+        assert_eq!(status, 201, "{body}");
+        assert_eq!(body["model"], "fake-big");
+        assert_eq!(body["effort"], "xhigh");
+        assert!(body["options"]["obsolete"].is_null(), "{body}");
+        let thread = body["id"].as_str().unwrap();
+        service.admit(thread, "@Builder please advise").await;
+        assert_eq!(service.finished(thread).await, "completed");
+        let launch = service
+            .launches()
+            .into_iter()
+            .rev()
+            .find(|row| row["mode"] == "codex-turn")
+            .unwrap();
+        let turn: Value = serde_json::from_str(launch["args"][0].as_str().unwrap()).unwrap();
+        assert_eq!(turn["model"], "fake-big");
+        assert_eq!(turn["effort"], "xhigh");
+        let contexts = super::codex_thread_instructions(&service);
+        assert_eq!(
+            contexts
+                .last()
+                .unwrap()
+                .contains("<chief_of_staff_coordinator>"),
+            mode == "team"
+        );
+        let bots = service
+            .json(&format!("/api/crew/threads/{thread}/bots"))
+            .await;
+        assert_eq!(bots["bots"], json!([]));
+    }
     service.stop().await;
 }

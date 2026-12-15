@@ -246,16 +246,6 @@ async fn chief_bot_is_excluded_from_context_delegation_and_syncs_parent_defaults
         );
     }
 
-    // #3185: chief_default_selection returns chief's model/effort with case-insensitive engine match.
-    for engine in ["alpha", "ALPHA", "Alpha"] {
-        let sel = core
-            .chief_default_selection(&project.id, engine)
-            .unwrap_or_else(|| panic!("chief default selection for '{engine}'"));
-        assert_eq!(sel.model.as_deref(), Some("alpha-chief-v2"));
-        assert_eq!(sel.effort.as_deref(), Some("high"));
-    }
-    assert!(core.chief_default_selection(&project.id, "other").is_none());
-
     // #3185: create_thread syncs chief's configured model/effort onto newly created Team-mode parent threads.
     let root = crate::testing::library(&dir.path().join("library"));
     core.workspace
@@ -265,21 +255,23 @@ async fn chief_bot_is_excluded_from_context_delegation_and_syncs_parent_defaults
         })
         .await
         .unwrap();
-    let created = core
-        .create_thread(CreateThread {
-            project_id: Some(project.id.clone()),
-            engine: "alpha".into(),
-            model: None,
-            title: Some("new team thread".into()),
-            worktree: None,
-            branch_name_seed: None,
-            skill_profile: None,
-            base_branch: None,
-            effort: None,
-            options: Default::default(),
-        })
-        .await
-        .unwrap();
+    let mut draft = CreateThread {
+        project_id: Some(project.id.clone()),
+        engine: "other".into(),
+        model: Some("previous".into()),
+        title: Some("new team thread".into()),
+        worktree: None,
+        branch_name_seed: None,
+        skill_profile: None,
+        base_branch: None,
+        effort: Some("low".into()),
+        options: [("stale-option".into(), "old".into())].into(),
+    };
+    let error = core.create_thread(draft.clone()).await.unwrap_err();
+    assert!(error.to_string().contains("Chief of Staff uses alpha"));
+    draft.engine = "alpha".into();
+    let created = core.create_thread(draft).await.unwrap();
+    assert!(created.options.is_empty());
     assert_eq!(created.model.as_deref(), Some("alpha-chief-v2"));
     assert_eq!(created.effort.as_deref(), Some("high"));
 

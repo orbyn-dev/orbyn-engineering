@@ -48,6 +48,11 @@ impl Core {
                 .store
                 .project(request.project_id.as_deref().unwrap_or_default())?,
         };
+        let chief = if project.scratch {
+            None
+        } else {
+            self.new_chief_selection(&project.id, &request).await?
+        };
         let driver = self.engines.driver(&request.engine)?;
         self.check_engine_enabled(&request.engine, &project.id)?;
         if let Some(profile) = request.skill_profile.as_deref()
@@ -101,37 +106,36 @@ impl Core {
             ),
         };
         let project_id = project.id.clone();
-        let remembered = self.store.remembered_selection(&request.engine)?;
-        let chief_default = if project.scratch {
-            None
+        let (model, effort, options) = if let Some(selection) = chief {
+            (selection.model, selection.effort, selection.options)
         } else {
-            self.chief_default_selection(&project_id, &request.engine)
-        };
-        let default =
-            chief_default.or(self.project_default_selection(&request.engine, &project_id)?);
-        let model = request
-            .model
-            .clone()
-            .or(default.as_ref().and_then(|default| default.model.clone()))
-            .or(remembered.model.clone());
-        // Effort and options belong to a model, so they carry only with that model:
-        // the project's default effort and options with its default model, else what
-        // was last chosen with the same model.
-        let defaulted = default.filter(|default| default.model == model);
-        let carried = (model == remembered.model).then_some(remembered);
-        let effort = request
-            .effort
-            .clone()
-            .or(defaulted
-                .as_ref()
-                .and_then(|default| default.effort.clone()))
-            .or(carried.as_ref().and_then(|last| last.effort.clone()));
-        let options = if !request.options.is_empty() {
-            request.options.clone()
-        } else if let Some(default) = defaulted.filter(|default| !default.options.is_empty()) {
-            default.options
-        } else {
-            carried.map(|last| last.options).unwrap_or_default()
+            let remembered = self.store.remembered_selection(&request.engine)?;
+            let default = self.project_default_selection(&request.engine, &project_id)?;
+            let model = request
+                .model
+                .clone()
+                .or(default.as_ref().and_then(|default| default.model.clone()))
+                .or(remembered.model.clone());
+            // Effort and options belong to a model, so they carry only with that model:
+            // the project's default effort and options with its default model, else what
+            // was last chosen with the same model.
+            let defaulted = default.filter(|default| default.model == model);
+            let carried = (model == remembered.model).then_some(remembered);
+            let effort = request
+                .effort
+                .clone()
+                .or(defaulted
+                    .as_ref()
+                    .and_then(|default| default.effort.clone()))
+                .or(carried.as_ref().and_then(|last| last.effort.clone()));
+            let options = if !request.options.is_empty() {
+                request.options.clone()
+            } else if let Some(default) = defaulted.filter(|default| !default.options.is_empty()) {
+                default.options
+            } else {
+                carried.map(|last| last.options).unwrap_or_default()
+            };
+            (model, effort, options)
         };
         let setup_script = if worktree.is_some() {
             self.project_file_at(&project_id, Path::new(&cwd))?

@@ -174,10 +174,27 @@ with a continuation message, unless `continue_threads_after_update` is off. Each
 gets three of those in a row; your own message resets the count. `visited_at` is the last
 time you were reading a thread, and a thread with a watch counts as working.
 
-A side chat is a fork with relation `side`: it may start while its parent runs, stays
-out of the thread list, works in the parent's folder and starts `supervised`. Bring back
-adds its own messages to the parent's handoff and leaves the parent's engine session
-alone, so the next run carries them once. It needs an idle parent.
+The parent thread is the person's conversation with the Chief of Staff. A channel
+post decides between the parent and setup. It never starts a turn. The composer
+submits the original text once through the normal parent run, steer or queue path.
+Mentions (including `@everyone`), legacy bot targets and task reply IDs cannot start,
+resume or steer a specialist. The parent can still delegate a task, including
+through its existing task API. Internal handoffs and verification retries enter
+the worker queue separately from messages sent by the person.
+Workers retain their faces, progress and result events. A worker context link opens
+its read-only record, with a link back to the parent for follow-up.
+
+For new project conversations, an enabled Chief in a Ready profile supplies the
+engine, model and effort in both Solo and Team mode. The service refuses a stale
+provider before creating a worktree. Options belong to the same model only. Chief
+selection grants no permissions. Existing threads retain their selections. Scratch
+and unconfigured threads use the chosen engine as standalone Chief. Team delegation
+still requires a Ready profile. Ordinary standalone conversation works without one.
+
+New side chats are closed to creation. Old `side`, `subagent` and `crew` records
+remain readable and refuse direct user messages, steering and queued sends.
+Bring back adds a legacy side chat's own messages to the idle parent's next handoff
+once and leaves its engine session alone. Ordinary independent forks remain available.
 
 Project folders in the thread sidebar use the same local project-scope catalog as
 settings. The client sends its repository, repository-path or separate recipe and

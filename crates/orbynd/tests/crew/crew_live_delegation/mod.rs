@@ -151,3 +151,35 @@ pub(super) async fn wait_for_bot(
         .await;
     panic!("bot '{bot_id}' on thread '{thread_id}' did not satisfy predicate in time: {last}");
 }
+
+/// Have the fake parent make a real, scoped MCP call. Escape worker directives
+/// in the JSON so only the delegated engine sees [hang], [approve], etc.
+async fn delegate(service: &Service, thread: &str, bot: &str, text: &str) {
+    delegate_batch(service, thread, &[(bot, text)]).await;
+}
+
+async fn delegate_batch(service: &Service, thread: &str, tasks: &[(&str, &str)]) {
+    let instruction = tasks
+        .iter()
+        .map(|(bot, text)| {
+            let args = json!({"bot":bot, "prompt":text})
+                .to_string()
+                .replace('[', r"\u005b");
+            format!("[mcp-call:crew_delegate]{args}[/mcp-call]")
+        })
+        .collect::<String>();
+    // A worker can finish just before the Chief starts an automatic summary.
+    // Retry only rejected turns, never an accepted handoff.
+    let path = format!("/api/threads/{thread}/runs");
+    support::poll_until(Duration::from_secs(15), || async {
+        let (status, body) = service.send(&path, json!({"prompt":instruction})).await;
+        if status == 409 && body["code"] == "thread_busy" {
+            return None;
+        }
+        assert_eq!(status, 202, "{body}");
+        Some(())
+    })
+    .await
+    .expect("the Chief should finish its automatic summary");
+    assert_eq!(service.finished(thread).await, "completed");
+}

@@ -123,8 +123,20 @@ pub(crate) fn stdin_lines() -> impl Iterator<Item = Value> {
         .filter_map(|line| serde_json::from_str(&line).ok())
 }
 
+// A session plan or Chief summary can quote prior worker directives.
+// Only the current turn may ask the fake engine to execute one.
+fn scripted_prompt(prompt: &str) -> &str {
+    let current = prompt
+        .rsplit_once("\nCurrent user message\n")
+        .map_or(prompt, |(_, current)| current);
+    if current.starts_with("<crew-bot-results ") {
+        return "";
+    }
+    current
+}
+
 pub(crate) fn has(prompt: &str, tag: &str) -> bool {
-    prompt.contains(&format!("[{tag}]"))
+    scripted_prompt(prompt).contains(&format!("[{tag}]"))
 }
 
 /// Plain HTTP POST, enough to reach Orbyn's MCP endpoint without a client stack.
@@ -438,4 +450,39 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
+}
+
+pub(crate) fn scripted_calls(prompt: &str, url: Option<&str>) -> Option<String> {
+    let mut answer = None;
+    // `[mcp-call:<tool>]<json args>[/mcp-call]` calls each tool in order.
+
+    for rest in scripted_prompt(prompt).split("[mcp-call:").skip(1) {
+        let Some((name, rest)) = rest.split_once(']') else {
+            continue;
+        };
+        let Some((arguments, _)) = rest.split_once("[/mcp-call]") else {
+            continue;
+        };
+        let url = url.expect("mcp url");
+
+        let arguments: Value = serde_json::from_str(arguments).expect("tool arguments");
+
+        let (_, reply) = mcp_call(
+            url,
+            1,
+            "tools/call",
+            json!({ "name": name, "arguments": arguments }),
+        );
+
+        answer = Some(format!(
+            "tool error={} {}",
+            reply.pointer("/result/isError").is_some(),
+            reply
+                .pointer("/result/content/0/text")
+                .and_then(Value::as_str)
+                .unwrap_or("none"),
+        ));
+    }
+
+    answer
 }

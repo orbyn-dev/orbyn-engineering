@@ -44,7 +44,6 @@ use crate::agents::permission_modes::{effective, never_asks};
 use crate::agents::provider_facts::Unavailable;
 use crate::agents::selection::is_default_model_sentinel;
 use crate::app::Core;
-use crate::error::Result as CoreResult;
 use crate::store::Store;
 
 /// True when `bot` represents the parent Chief of Staff coordinator entry stored in `roster`
@@ -298,60 +297,6 @@ impl Core {
         reg.active_by_child
             .get(child_thread_id)
             .map(|entry| (entry.parent_thread_id.clone(), entry.bot_id.clone()))
-    }
-
-    /// Attempts to steer an actively executing channel bot turn on `parent_thread_id` matching
-    /// `target_bot` (by id or case-insensitive name), returning `Ok(Some(bot_id))` when
-    /// delivered live or `Ok(None)` when no active run can take live input.
-    pub(crate) fn try_steer_channel_bot(
-        &self,
-        parent_thread_id: &str,
-        target_bot: &str,
-        text: &str,
-    ) -> CoreResult<Option<String>> {
-        self.crew
-            .bot_drain
-            .allow_goal_task(parent_thread_id, None)?;
-        let target = {
-            let reg = self
-                .crew
-                .channel_runs
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            reg.active_by_child
-                .iter()
-                .find_map(|(child_thread_id, run)| {
-                    let target_compact: String = target_bot
-                        .split_whitespace()
-                        .collect::<String>()
-                        .to_ascii_lowercase();
-                    let name_compact: String = run
-                        .bot_name
-                        .split_whitespace()
-                        .collect::<String>()
-                        .to_ascii_lowercase();
-                    if run.parent_thread_id == parent_thread_id
-                        && (run.bot_id.eq_ignore_ascii_case(target_bot)
-                            || run.bot_name.eq_ignore_ascii_case(target_bot)
-                            || (!target_compact.is_empty() && name_compact == target_compact))
-                    {
-                        Some((child_thread_id.clone(), run.bot_id.clone()))
-                    } else {
-                        None
-                    }
-                })
-        };
-        let Some((worker_thread_id, bot_id)) = target else {
-            return Ok(None);
-        };
-        if self
-            .runs
-            .steer_live(&worker_thread_id, text, "user", |_| {})?
-        {
-            Ok(Some(bot_id))
-        } else {
-            Ok(None)
-        }
     }
 
     fn effective_thread_crew_mode(
