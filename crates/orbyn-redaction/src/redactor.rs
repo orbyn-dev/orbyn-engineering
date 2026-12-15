@@ -348,6 +348,14 @@ impl Redactor {
         }
         (hidden, total)
     }
+
+    /// Byte ranges of sensitive spans in `text`.
+    pub fn span_ranges(&self, text: &str) -> Vec<std::ops::Range<usize>> {
+        self.spans(text)
+            .into_iter()
+            .map(|span| span.start..span.end)
+            .collect()
+    }
 }
 
 /// Counts secret values hidden in a stored JSON value: `[redacted]` markers placed on write, any
@@ -381,17 +389,4 @@ pub fn count_hidden_in_value(value: &Value, person: &Redactor) -> u32 {
         total
     };
     u32::try_from(final_total).unwrap_or(u32::MAX)
-}
-
-impl crate::host::blocks::BlockRedactor for Redactor {
-    fn dotted(&self, text: &str) -> String {
-        Redactor::dotted(self, text)
-    }
-
-    fn span_ranges(&self, text: &str) -> Vec<std::ops::Range<usize>> {
-        self.spans(text)
-            .into_iter()
-            .map(|span| span.start..span.end)
-            .collect()
-    }
 }

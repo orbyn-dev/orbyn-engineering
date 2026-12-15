@@ -7,12 +7,12 @@
 use std::sync::Arc;
 
 use orbyn_contracts::{AnswerKey, CrewCheck, CrewError, ErrorCode};
+use orbyn_store::Store;
+use orbyn_util::error::{CoreError, Result};
+use orbyn_util::util::primitives::crew_lifecycle::is_final;
 use serde_json::{Value, json};
 
 use super::{Redactor, cut_safely};
-use crate::app::Core;
-use crate::error::{CoreError, Result};
-use crate::util::primitives::crew_lifecycle::is_final;
 
 fn strings(value: &Value, visit: &mut dyn FnMut(&str)) {
     match value {
@@ -191,44 +191,44 @@ fn crew_store_error(error: CoreError) -> CrewError {
     CrewError::new(ErrorCode::InvalidObject, error.public_message())
 }
 
-impl Core {
-    /// What the answer keys of a crew's tasks must never share with a worker (H1).
-    pub(crate) fn crew_key_needles(
-        &self,
-        crew_id: &str,
-    ) -> std::result::Result<Vec<String>, CrewError> {
-        let mut needles = Vec::new();
-        for (task, _) in self
-            .store
-            .crew_tasks_in_crew(crew_id)
-            .map_err(crew_store_error)?
-        {
-            if let Some(key) = self
-                .store
-                .crew_answer_key(&task.id)
-                .map_err(crew_store_error)?
-            {
-                needles.extend(key_needles(&key));
-            }
-            // A repro the lead used to decide a finding is stored apart from any key, and is as secret as one.
-            for repro in self
-                .store
-                .crew_repros_of(&task.id)
-                .map_err(crew_store_error)?
-            {
-                if let Ok(check) = serde_json::from_str::<CrewCheck>(&repro.repro) {
-                    needles.extend(check_needles(&[check]));
-                }
+/// What the answer keys of a crew's tasks must never share with a worker (H1).
+pub fn crew_key_needles(
+    store: &Store,
+    crew_id: &str,
+) -> std::result::Result<Vec<String>, CrewError> {
+    let mut needles = Vec::new();
+    for (task, _) in store
+        .crew_tasks_in_crew(crew_id)
+        .map_err(crew_store_error)?
+    {
+        if let Some(key) = store.crew_answer_key(&task.id).map_err(crew_store_error)? {
+            needles.extend(key_needles(&key));
+        }
+        // A repro the lead used to decide a finding is stored apart from any key, and is as secret as one.
+        for repro in store.crew_repros_of(&task.id).map_err(crew_store_error)? {
+            if let Ok(check) = serde_json::from_str::<CrewCheck>(&repro.repro) {
+                needles.extend(check_needles(&[check]));
             }
         }
-        Ok(needles)
+    }
+    Ok(needles)
+}
+
+/// Source providing read access to a [`Store`] for [`Scrub`] construction.
+pub trait CrewNeedlesSource {
+    fn store(&self) -> &Store;
+}
+
+impl CrewNeedlesSource for Store {
+    fn store(&self) -> &Store {
+        self
     }
 }
 
 /// What a Flow or gate-history screen may read of a stored text: redacted, the answer key's text
 /// withheld, the person's own redaction patterns applied, and cut to a length. A text that still
 /// holds the key is replaced, never shown (H1, H2).
-pub(crate) struct Scrub {
+pub struct Scrub {
     needles: Vec<String>,
     /// The keys and repros of the crew's tasks that have not ended. A finished task's Run page may
     /// name its own commands, but never one that is still a live task's key.
@@ -240,9 +240,12 @@ impl Scrub {
     /// The scrub for one crew: the answer keys of all its tasks and the lead's stored repros are withheld, as everywhere
     /// else in Crew (`crew_key_needles`), because a lead's free-text reason can quote any of them. Read once per call.
     /// Fails when the redaction settings or the keys cannot be read, so a row is not shown unscrubbed.
-    pub(crate) fn of_crew(core: &Core, person: &Arc<Redactor>, crew_id: &str) -> Result<Self> {
-        let needles = core
-            .crew_key_needles(crew_id)
+    pub fn of_crew(
+        source: &(impl CrewNeedlesSource + ?Sized),
+        person: &Arc<Redactor>,
+        crew_id: &str,
+    ) -> Result<Self> {
+        let needles = crew_key_needles(source.store(), crew_id)
             .map_err(|_| CoreError::Internal("the crew could not be read".into()))?;
         Ok(Self {
             needles,
@@ -253,24 +256,24 @@ impl Scrub {
 
     /// `of_crew`, plus what a Run page's checks must still withhold: the keys and repros of every task of the crew that is
     /// not final, except this page's own task. A finished task names its own checks; a running sibling's key stays secret.
-    pub(crate) fn of_run(
-        core: &Core,
+    pub fn of_run(
+        source: &(impl CrewNeedlesSource + ?Sized),
         person: &Arc<Redactor>,
         crew_id: &str,
         task_id: &str,
     ) -> Result<Self> {
-        let mut scrub = Self::of_crew(core, person, crew_id)?;
-        scrub.check_needles = live_check_needles(core, crew_id, task_id)?;
+        let mut scrub = Self::of_crew(source, person, crew_id)?;
+        scrub.check_needles = live_check_needles(source.store(), crew_id, task_id)?;
         Ok(scrub)
     }
 
-    pub(crate) fn text(&self, text: &str, max: usize) -> String {
+    pub fn text(&self, text: &str, max: usize) -> String {
         self.marked(text, max).0
     }
 
     /// As [`Scrub::text`], and whether anything was hidden: the key's text, a built-in secret format or the person's own
     /// pattern. The Run page says so beside a text it quotes.
-    pub(crate) fn marked(&self, text: &str, max: usize) -> (String, bool) {
+    pub fn marked(&self, text: &str, max: usize) -> (String, bool) {
         let safe = withhold(&redact(text), &self.needles);
         // The person's patterns run on the whole text: a cut first could leave the front of a value they no longer match.
         let trimmed = safe.trim();
@@ -284,7 +287,7 @@ impl Scrub {
         (cut, was_hidden)
     }
 
-    pub(crate) fn texts(&self, items: &[String], max: usize) -> Vec<String> {
+    pub fn texts(&self, items: &[String], max: usize) -> Vec<String> {
         items.iter().map(|t| self.text(t, max)).collect()
     }
 
@@ -292,7 +295,7 @@ impl Scrub {
     /// The text is redacted and the person's patterns still run. It is the one place Crew names a finished task's own key
     /// text, so it withholds every key and repro of a task that has not ended ([`Scrub::of_run`]); a text that still holds
     /// one is replaced, never shown. Nothing here reaches a worker before the task is final, and the page is a Local read.
-    pub(crate) fn check_text(&self, text: &str, max: usize) -> (String, bool) {
+    pub fn check_text(&self, text: &str, max: usize) -> (String, bool) {
         let safe = withhold(&redact(text), &self.check_needles);
         let labelled = self.person.labelled(safe.trim());
         let truncated = labelled.chars().count() > max;
@@ -305,7 +308,7 @@ impl Scrub {
 
     /// A unified diff patch: redacted and with crew answer keys withheld, preserving diff line indentation.
     /// Returns `(scrubbed, truncated)`.
-    pub(crate) fn patch(&self, text: &str, max: usize) -> (String, bool) {
+    pub fn patch(&self, text: &str, max: usize) -> (String, bool) {
         let safe = withhold(&redact(text), &self.needles);
         let hidden = self.person.labelled(&safe);
         let truncated = hidden.chars().count() > max;
@@ -318,26 +321,23 @@ impl Scrub {
 }
 
 /// The answer keys and repros of a crew's tasks that have not ended, except `task_id`'s own: what a finished task's Run
-/// page must not name. It mirrors `Core::crew_key_needles`, which cannot filter by state once it has flattened the crews.
-fn live_check_needles(core: &Core, crew_id: &str, task_id: &str) -> Result<Vec<String>> {
+/// page must not name. It mirrors `crew_key_needles`, which cannot filter by state once it has flattened the crews.
+fn live_check_needles(store: &Store, crew_id: &str, task_id: &str) -> Result<Vec<String>> {
     let mut needles = Vec::new();
-    let tasks = core
-        .store
+    let tasks = store
         .crew_map_tasks(crew_id, u32::MAX)
         .map_err(|_| CoreError::Internal("the crew could not be read".into()))?;
     for task in tasks {
         if task.id == task_id || is_final(&task.state) {
             continue;
         }
-        if let Some(key) = core
-            .store
+        if let Some(key) = store
             .crew_answer_key(&task.id)
             .map_err(|_| CoreError::Internal("the crew could not be read".into()))?
         {
             needles.extend(key_needles(&key));
         }
-        let repros = core
-            .store
+        let repros = store
             .crew_repros_of(&task.id)
             .map_err(|_| CoreError::Internal("the crew could not be read".into()))?;
         for repro in repros {
@@ -355,7 +355,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::redaction::Custom;
+    use crate::Custom;
 
     const TEXT_MAX: usize = 300;
 

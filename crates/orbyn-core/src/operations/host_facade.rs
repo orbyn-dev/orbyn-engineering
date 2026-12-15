@@ -19,11 +19,23 @@ const LINK_ACTOR: &str = "desktop_link";
 /// How often the shell's picture of running work is brought up to date.
 const ACTIVITY_EVERY: Duration = Duration::from_secs(2);
 
+struct TerminalBlockRedactor(Arc<crate::redaction::Redactor>);
+
+impl BlockRedactor for TerminalBlockRedactor {
+    fn dotted(&self, text: &str) -> String {
+        self.0.dotted(text)
+    }
+
+    fn span_ranges(&self, text: &str) -> Vec<std::ops::Range<usize>> {
+        self.0.span_ranges(text)
+    }
+}
+
 /// Builds the terminal command-block store wired to live `Surface::Terminal` redaction rules.
 pub(crate) fn terminal_block_store(store: Arc<Store>) -> Arc<BlockStore> {
     Arc::new(BlockStore::new(Arc::new(move || {
         crate::redaction::redactor_from(&store, crate::redaction::Surface::Terminal, None)
-            .map(|redactor| redactor as Arc<dyn BlockRedactor>)
+            .map(|redactor| Arc::new(TerminalBlockRedactor(redactor)) as Arc<dyn BlockRedactor>)
     })))
 }
 
