@@ -58,6 +58,7 @@ export function NativeSelect({
   id,
 }: NativeSelectProps): JSX.Element {
   const [open, setOpen] = useState(false);
+  const [portalHost, setPortalHost] = useState<HTMLElement | null>(null);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [coords, setCoords] = useState<{ top: number; left: number; minWidth: number }>({
     top: 0,
@@ -78,7 +79,10 @@ export function NativeSelect({
     root: popoverRef,
     trigger: () => triggerRef.current,
     active: open,
-    onClose: () => setOpen(false),
+    onClose: () => {
+      setOpen(false);
+      setPortalHost(null);
+    },
   });
 
   const openMenu = (preferredIndex?: number) => {
@@ -90,6 +94,7 @@ export function NativeSelect({
         : selectedIdx >= 0
           ? selectedIdx
           : findNextEnabled(options, 0, 1);
+    setPortalHost(triggerRef.current?.closest<HTMLDialogElement>("dialog[open]") ?? document.body);
     setActiveIndex(startIdx);
     setOpen(true);
   };
@@ -258,7 +263,7 @@ export function NativeSelect({
                 );
               })}
             </div>,
-            document.body,
+            portalHost?.isConnected ? portalHost : document.body,
           )
         : null}
     </>

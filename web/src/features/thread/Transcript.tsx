@@ -150,14 +150,20 @@ export function Transcript({
   const steerMarks = useSteerMarks((state) => state.marks[threadId]);
   const thread = useWorkspace((state) => state.threads[threadId]);
   const engine = useWorkspace((state) => (thread ? engineById(state.engines.data, thread.engine) : null));
+  const logItems = log?.items ?? NO_ITEMS;
+  const logRuns = log?.runs ?? NO_RUNS;
+  const localItems = useMemo(
+    () => withLocalPrompts(logItems, prompts ?? NO_PROMPTS),
+    [logItems, prompts],
+  );
   const items = useMemo(
-    () => withSteerMarks(withLocalPrompts(log?.items ?? NO_ITEMS, prompts ?? NO_PROMPTS), steerMarks ?? NO_MARKS),
-    [log, prompts, steerMarks],
+    () => withSteerMarks(localItems, steerMarks ?? NO_MARKS),
+    [localItems, steerMarks],
   );
 
   const entries = useMemo(
-    () => arrangeTimeline(items, log?.runs ?? NO_RUNS, activeRunId ?? null),
-    [items, log?.runs, activeRunId],
+    () => arrangeTimeline(items, logRuns, activeRunId ?? null),
+    [items, logRuns, activeRunId],
   );
   const skillsByRow = useTurnSkills(threadId, stream?.status === "failed" ? undefined : log?.skillEvents ?? log?.events, entries);
   const firstToolEntryKey = useMemo(() => {
@@ -174,7 +180,7 @@ export function Transcript({
   const [arrivedAt] = useState(() => new Date().toISOString());
   const spoken = useAnnounce(items, arrivedAt);
   const newKey = useMemo(() => firstUnread(items, readUpTo ?? null, arrivedAt), [items, readUpTo, arrivedAt]);
-  const newAt = newKey ? entryIndexOf(entries, newKey) : -1;
+  const newAt = useMemo(() => (newKey ? entryIndexOf(entries, newKey) : -1), [entries, newKey]);
 
   const scroller = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
