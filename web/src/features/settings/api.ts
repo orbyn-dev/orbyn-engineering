@@ -15,6 +15,11 @@ import type {
   Thread,
 } from "../../api/types";
 import type { BrowserProfile } from "../../generated/BrowserProfile";
+import type { CodexAuthStartRequest } from "../../generated/CodexAuthStartRequest";
+import type { CodexAuthStatus } from "../../generated/CodexAuthStatus";
+import type { CodexManagedRuntimeStatus } from "../../generated/CodexManagedRuntimeStatus";
+import type { CodexMcpOauthRequest } from "../../generated/CodexMcpOauthRequest";
+import type { CodexMcpOauthResponse } from "../../generated/CodexMcpOauthResponse";
 import type { AcpNativeSessionImported } from "../../generated/AcpNativeSessionImported";
 import type { AcpNativeSessionPage } from "../../generated/AcpNativeSessionPage";
 import type { AcpSessionCapabilities } from "../../generated/AcpSessionCapabilities";
@@ -254,4 +259,28 @@ export interface ResetAppResult {
 /** Erases local app data (threads, Crew teams, saved settings and caches) without touching code folders on disk. */
 export function resetAppData(confirm: string) {
   return request<ResetAppResult>("POST", "/api/settings/reset-app", { confirm });
+}
+
+export function codexAuthStatus(engineId: string, signal?: AbortSignal): Promise<CodexAuthStatus> {
+  return request<CodexAuthStatus>("GET", `/api/engines/${q(engineId)}/codex-auth`, undefined, signal);
+}
+
+export function startCodexAuth(engineId: string, body: CodexAuthStartRequest): Promise<CodexAuthStatus> {
+  return request<CodexAuthStatus>("POST", `/api/engines/${q(engineId)}/codex-auth/start`, body);
+}
+
+export function cancelCodexAuth(engineId: string): Promise<CodexAuthStatus> {
+  return request<CodexAuthStatus>("POST", `/api/engines/${q(engineId)}/codex-auth/cancel`);
+}
+
+export function logoutCodexAuth(engineId: string): Promise<CodexAuthStatus> {
+  return request<CodexAuthStatus>("POST", `/api/engines/${q(engineId)}/codex-auth/logout`);
+}
+
+export function startCodexMcpOauth(engineId: string, body: CodexMcpOauthRequest): Promise<CodexMcpOauthResponse> {
+  return request<CodexMcpOauthResponse>("POST", `/api/engines/${q(engineId)}/codex-auth/mcp-oauth`, body);
+}
+
+export function installManagedCodex(engineId: string): Promise<CodexManagedRuntimeStatus> {
+  return request<CodexManagedRuntimeStatus>("POST", `/api/engines/${q(engineId)}/codex-auth/install-managed`);
 }

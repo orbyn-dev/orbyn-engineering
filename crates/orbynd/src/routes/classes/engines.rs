@@ -141,4 +141,29 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "/api/engines/{id}/reset-credits/redeem",
         "redeems one of the person's Claude rate-limit reset credits",
     ),
+    (
+        "POST",
+        "/api/engines/{id}/codex-auth/start",
+        "starts Codex authentication or submits a Codex API key",
+    ),
+    (
+        "POST",
+        "/api/engines/{id}/codex-auth/cancel",
+        "cancels an in-flight Codex sign-in flow",
+    ),
+    (
+        "POST",
+        "/api/engines/{id}/codex-auth/logout",
+        "signs out of the Codex engine account",
+    ),
+    (
+        "POST",
+        "/api/engines/{id}/codex-auth/mcp-oauth",
+        "starts OAuth sign-in for a Codex MCP server",
+    ),
+    (
+        "POST",
+        "/api/engines/{id}/codex-auth/install-managed",
+        "downloads and activates the pinned managed Codex runtime",
+    ),
 ];

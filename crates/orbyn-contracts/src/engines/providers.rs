@@ -281,3 +281,78 @@ pub struct CustomEngine {
     pub args: Vec<String>,
 }
 }
+
+wire_enum! {
+pub enum CodexAuthMethod {
+    Chatgpt,
+    DeviceCode,
+    ApiKey,
+}
+}
+
+wire_enum! {
+pub enum CodexAuthPhase {
+    Idle,
+    Starting,
+    Waiting,
+    Verifying,
+    Succeeded,
+    Failed,
+    Cancelled,
+}
+}
+
+wire! {
+pub struct CodexAuthStartRequest {
+    pub method: CodexAuthMethod,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub api_key: Option<String>,
+}
+}
+
+wire! {
+pub struct CodexManagedRuntimeStatus {
+    pub source: String,
+    pub installed_version: Option<String>,
+    pub available_version: Option<String>,
+    pub executable_path: Option<String>,
+    pub phase: String,
+    pub message: Option<String>,
+}
+}
+
+wire! {
+pub struct CodexAuthStatus {
+    pub engine: String,
+    pub flow_id: Option<String>,
+    pub phase: CodexAuthPhase,
+    pub method: Option<CodexAuthMethod>,
+    pub auth_url: Option<String>,
+    pub user_code: Option<String>,
+    pub account: Option<String>,
+    pub plan: Option<String>,
+    pub message: Option<String>,
+    pub shadow_home: bool,
+    pub managed: CodexManagedRuntimeStatus,
+}
+}
+
+wire! {
+pub struct CodexMcpOauthRequest {
+    pub server: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cwd: Option<String>,
+}
+}
+
+wire! {
+pub struct CodexMcpOauthResponse {
+    pub server: String,
+    pub already_connected: bool,
+    pub authorization_url: Option<String>,
+    pub flow_id: Option<String>,
+    pub status: String,
+}
+}

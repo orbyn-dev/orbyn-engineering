@@ -166,12 +166,17 @@ impl EngineManager {
             }
             None => claude,
         };
+        let data_dir = config
+            .cache_dir
+            .as_deref()
+            .and_then(std::path::Path::parent)
+            .map(std::path::Path::to_path_buf);
         let mut drivers: Vec<Arc<dyn EngineDriver>> = vec![
             claude,
-            Arc::new(CodexDriver::new(
-                config.codex_program.clone(),
-                config.codex_sandbox.clone(),
-            )),
+            Arc::new(
+                CodexDriver::new(config.codex_program.clone(), config.codex_sandbox.clone())
+                    .with_data_dir(data_dir),
+            ),
         ];
         // Cursor runs through the host by default; when its flag is off or it is filtered out,
         // the known ACP engine handles discovery if installed.
@@ -243,6 +248,23 @@ impl EngineManager {
     /// The active engine host hub, when running with `ORBYN_ENGINE_HOST`.
     pub fn host(&self) -> Option<&crate::agents::driver::host::HostHub> {
         self.host.as_deref()
+    }
+
+    /// Resolves the executable program for a Codex base engine or provider instance.
+    pub fn codex_program(&self, engine_id: &str) -> crate::error::Result<String> {
+        let driver = self.driver(engine_id)?;
+        if driver.family() != "codex" {
+            return Err(crate::error::CoreError::Invalid(format!(
+                "{engine_id} is not a Codex engine."
+            )));
+        }
+        let instance_program = self
+            .instances()?
+            .into_iter()
+            .find(|instance| instance.id == engine_id)
+            .and_then(|instance| instance.program)
+            .filter(|program| !program.trim().is_empty());
+        Ok(instance_program.unwrap_or_else(|| self.config.codex_program.clone()))
     }
 }
 

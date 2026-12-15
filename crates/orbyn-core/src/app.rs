@@ -12,6 +12,8 @@ mod tests;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::agents::driver::codex::auth::CodexAuthDesk;
+use crate::agents::driver::codex::runtime::shadow_home_dir;
 use crate::agents::engines::EngineManager;
 use crate::agents::usage::UsageCenter;
 use crate::browser::preview::PreviewManager;
@@ -65,6 +67,7 @@ pub struct Core {
     pub devices: Arc<crate::devices::Devices>,
     /// For requests a person asked for, such as reading the ACP registry.
     pub http: reqwest::Client,
+    pub codex_auth: Arc<CodexAuthDesk>,
     pub recovery: Recovery,
     pub(crate) keybinding_writer: Arc<Mutex<()>>,
     /// Settings that follow the person across computers; inactive under the `Off` gate.
@@ -261,6 +264,7 @@ impl Core {
             previews,
             devices,
             http,
+            codex_auth: Arc::new(CodexAuthDesk::new()),
             recovery,
             keybinding_writer,
             account,
@@ -351,5 +355,128 @@ impl Core {
         self.explorer.set_notify(&notify);
         self.tool_reads.set_notify(notify.clone());
         self.health_reads.set_notify(notify.clone());
+        let engines = Arc::clone(&self.engines);
+        self.codex_auth.set_on_changed(Arc::new(move || {
+            let engines = Arc::clone(&engines);
+            tokio::spawn(async move {
+                engines.invalidate().await;
+                let _ = engines.statuses(true).await;
+            });
+        }));
+    }
+
+    fn codex_shadow_home(&self, engine_id: &str) -> Option<std::path::PathBuf> {
+        (engine_id != "codex").then(|| shadow_home_dir(&self.config.data_dir, engine_id))
+    }
+
+    async fn refresh_codex_statuses(&self) {
+        self.engines.invalidate().await;
+        let _ = self.engines.statuses(true).await;
+    }
+
+    pub async fn codex_auth_status(
+        &self,
+        engine_id: &str,
+    ) -> Result<orbyn_contracts::CodexAuthStatus> {
+        let program = self.engines.codex_program(engine_id)?;
+        let shadow = self.codex_shadow_home(engine_id);
+        Ok(self
+            .codex_auth
+            .status(
+                engine_id,
+                &program,
+                shadow.as_deref(),
+                Some(&self.config.data_dir),
+            )
+            .await)
+    }
+
+    pub async fn codex_auth_start(
+        &self,
+        engine_id: &str,
+        req: orbyn_contracts::CodexAuthStartRequest,
+    ) -> Result<orbyn_contracts::CodexAuthStatus> {
+        let program = self.engines.codex_program(engine_id)?;
+        let shadow = self.codex_shadow_home(engine_id);
+        let status = self
+            .codex_auth
+            .start(
+                engine_id,
+                &program,
+                shadow.as_deref(),
+                Some(&self.config.data_dir),
+                req,
+            )
+            .await?;
+        self.refresh_codex_statuses().await;
+        Ok(status)
+    }
+
+    pub async fn codex_auth_cancel(
+        &self,
+        engine_id: &str,
+    ) -> Result<orbyn_contracts::CodexAuthStatus> {
+        let program = self.engines.codex_program(engine_id)?;
+        let shadow = self.codex_shadow_home(engine_id);
+        let status = self
+            .codex_auth
+            .cancel(
+                engine_id,
+                &program,
+                shadow.as_deref(),
+                Some(&self.config.data_dir),
+            )
+            .await?;
+        self.refresh_codex_statuses().await;
+        Ok(status)
+    }
+
+    pub async fn codex_auth_logout(
+        &self,
+        engine_id: &str,
+    ) -> Result<orbyn_contracts::CodexAuthStatus> {
+        let program = self.engines.codex_program(engine_id)?;
+        let shadow = self.codex_shadow_home(engine_id);
+        let status = self
+            .codex_auth
+            .logout(
+                engine_id,
+                &program,
+                shadow.as_deref(),
+                Some(&self.config.data_dir),
+            )
+            .await?;
+        self.refresh_codex_statuses().await;
+        Ok(status)
+    }
+
+    pub async fn codex_mcp_oauth(
+        &self,
+        engine_id: &str,
+        req: orbyn_contracts::CodexMcpOauthRequest,
+    ) -> Result<orbyn_contracts::CodexMcpOauthResponse> {
+        let program = self.engines.codex_program(engine_id)?;
+        let shadow = self.codex_shadow_home(engine_id);
+        self.codex_auth
+            .start_mcp_oauth(
+                &program,
+                shadow.as_deref(),
+                Some(&self.config.data_dir),
+                req,
+            )
+            .await
+    }
+
+    pub async fn codex_install_managed(
+        &self,
+        engine_id: &str,
+    ) -> Result<orbyn_contracts::CodexManagedRuntimeStatus> {
+        let _program = self.engines.codex_program(engine_id)?;
+        let status = self
+            .codex_auth
+            .install_managed(engine_id, &self.http, &self.config.data_dir)
+            .await?;
+        self.refresh_codex_statuses().await;
+        Ok(status)
     }
 }

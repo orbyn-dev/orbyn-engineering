@@ -122,7 +122,7 @@ async fn sleep_until_opt(due: Option<tokio::time::Instant>) {
 /// An allow carries nothing else, so the host can only grant it once.
 fn decision(verdict: Verdict) -> Value {
     match verdict {
-        Verdict::Allow => json!({ "behavior": "allow" }),
+        Verdict::Allow | Verdict::AllowWith(_) => json!({ "behavior": "allow" }),
         Verdict::Deny(message) => json!({ "behavior": "deny", "message": message }),
     }
 }
@@ -257,7 +257,7 @@ impl Run {
                         .then(|| (tool_call_id, reason.clone()));
                     (Verdict::Deny(reason), denied)
                 }
-                Ok(Verdict::Allow) => (Verdict::Allow, None),
+                Ok(verdict @ (Verdict::Allow | Verdict::AllowWith(_))) => (verdict, None),
                 Err(_) => (Verdict::Deny("The run has ended.".to_owned()), None),
             };
             AskResolution {

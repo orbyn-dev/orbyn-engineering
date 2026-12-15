@@ -109,32 +109,145 @@ impl Core {
     }
 }
 
-/// Claude's driver supplies sanitized windows; Codex supplies a `rateLimits`
-/// block with reset times as Unix seconds.
+/// Claude's driver supplies sanitized windows; Codex supplies `rateLimitsByLimitId`
+/// (multi-bucket map) or a single `rateLimits` block with reset times as Unix seconds.
 pub(super) fn limit_windows(report: &Value) -> Vec<LimitWindow> {
     if let Some(windows) = report.get("windows") {
         return serde_json::from_value(windows.clone()).unwrap_or_default();
     }
+    if let Some(by_id) = report
+        .get("rateLimitsByLimitId")
+        .and_then(Value::as_object)
+        .filter(|map| !map.is_empty())
+    {
+        let mut windows = Vec::new();
+        if let Some(codex) = by_id.get("codex") {
+            windows.extend(snapshot_windows(codex, None));
+        }
+        let mut others: Vec<(&String, &Value)> = by_id
+            .iter()
+            .filter(|(id, _)| id.as_str() != "codex")
+            .collect();
+        others.sort_by_key(|(id, _)| *id);
+        for (limit_id, snapshot) in others {
+            let name = bucket_label(limit_id, snapshot);
+            windows.extend(snapshot_windows(snapshot, Some((limit_id, &name))));
+        }
+        return windows;
+    }
     let Some(limits) = report.get("rateLimits") else {
         return Vec::new();
     };
-    ["primary", "secondary"]
-        .into_iter()
-        .filter_map(|id| {
-            let window = limits.get(id)?;
-            let minutes = window.get("windowDurationMins").and_then(Value::as_u64);
-            Some(LimitWindow {
-                id: id.to_owned(),
-                label: window_label(minutes),
-                used_percent: window.get("usedPercent")?.as_f64()?,
-                window_minutes: minutes,
-                resets_at: window
-                    .get("resetsAt")
-                    .and_then(Value::as_i64)
-                    .and_then(rfc3339),
-            })
-        })
-        .collect()
+    snapshot_windows(limits, None)
+}
+
+fn snapshot_windows(snapshot: &Value, prefix: Option<(&str, &str)>) -> Vec<LimitWindow> {
+    let mut windows = Vec::new();
+    for slot in ["primary", "secondary"] {
+        let Some(window) = snapshot.get(slot) else {
+            continue;
+        };
+        let Some(used_percent) = window.get("usedPercent").and_then(Value::as_f64) else {
+            continue;
+        };
+        let minutes = window.get("windowDurationMins").and_then(Value::as_u64);
+        let slot_label = window_label(minutes);
+        let (id, label) = match prefix {
+            Some((bucket_id, bucket_name)) => (
+                format!("{bucket_id}:{slot}"),
+                format!("{bucket_name} · {slot_label}"),
+            ),
+            None => (slot.to_owned(), slot_label),
+        };
+        windows.push(LimitWindow {
+            id,
+            label,
+            used_percent,
+            window_minutes: minutes,
+            resets_at: window
+                .get("resetsAt")
+                .and_then(Value::as_i64)
+                .and_then(rfc3339),
+        });
+    }
+    if let Some(individual) = snapshot.get("individualLimit")
+        && let Some(remaining) = individual.get("remainingPercent").and_then(Value::as_f64)
+    {
+        let (id, label) = match prefix {
+            Some((bucket_id, bucket_name)) => (
+                format!("{bucket_id}:individual"),
+                format!("{bucket_name} · Monthly credit limit"),
+            ),
+            None => ("individual".to_owned(), "Monthly credit limit".to_owned()),
+        };
+        windows.push(LimitWindow {
+            id,
+            label,
+            used_percent: (100.0 - remaining).clamp(0.0, 100.0),
+            window_minutes: None,
+            resets_at: individual
+                .get("resetsAt")
+                .and_then(Value::as_i64)
+                .and_then(rfc3339),
+        });
+    }
+    windows
+}
+
+fn bucket_label(limit_id: &str, snapshot: &Value) -> String {
+    if let Some(name) = snapshot
+        .get("limitName")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+    {
+        return name.to_owned();
+    }
+    prettify_limit_id(limit_id)
+}
+
+fn prettify_limit_id(limit_id: &str) -> String {
+    let stripped = limit_id
+        .strip_prefix("codex_")
+        .or_else(|| limit_id.strip_prefix("codex-"))
+        .filter(|rest| !rest.is_empty())
+        .unwrap_or(limit_id);
+    let spaced = stripped.replace('_', " ");
+    let mut words = Vec::new();
+    for segment in spaced.split_whitespace() {
+        let parts: Vec<&str> = segment.split('-').filter(|p| !p.is_empty()).collect();
+        let mut i = 0;
+        while i < parts.len() {
+            if parts[i].eq_ignore_ascii_case("gpt")
+                && let Some(next) = parts.get(i + 1)
+                && next.starts_with(|c: char| c.is_ascii_digit())
+            {
+                words.push(format!("GPT-{next}"));
+                i += 2;
+                continue;
+            }
+            words.push(title_word(parts[i]));
+            i += 1;
+        }
+    }
+    if words.is_empty() {
+        limit_id.to_owned()
+    } else {
+        words.join(" ")
+    }
+}
+
+fn title_word(word: &str) -> String {
+    if word.eq_ignore_ascii_case("gpt") {
+        return "GPT".to_owned();
+    }
+    let mut chars = word.chars();
+    let Some(first) = chars.next() else {
+        return String::new();
+    };
+    let mut out = first.to_uppercase().to_string();
+    out.push_str(chars.as_str());
+    out
 }
 
 fn rfc3339(unix: i64) -> Option<String> {
@@ -154,10 +267,22 @@ fn window_label(minutes: Option<u64>) -> String {
     }
 }
 
+fn is_excluded_from_pool(window: &LimitWindow) -> bool {
+    let is_split_bucket = (!window.id.starts_with("model:") && window.id.contains(':'))
+        || window.id.ends_with(":primary")
+        || window.id.ends_with(":secondary")
+        || window.id.ends_with(":individual");
+    let is_individual = window.id == "individual" && window.window_minutes.is_none();
+    is_split_bucket || is_individual
+}
+
 pub(super) fn pool_windows(engines: &[EngineLimits]) -> Vec<PooledWindow> {
     let mut pooled: Vec<PooledWindow> = Vec::new();
     for engine in engines {
         for window in &engine.windows {
+            if is_excluded_from_pool(window) {
+                continue;
+            }
             let slot = pooled.iter().position(|known| {
                 window.window_minutes.is_some() && known.window_minutes == window.window_minutes
             });

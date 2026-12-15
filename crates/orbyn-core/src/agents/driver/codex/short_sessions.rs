@@ -1,10 +1,22 @@
+use std::collections::HashSet;
 use std::ffi::OsString;
+use std::path::Path;
 
 use serde_json::{Value, json};
 
+use super::catalog::{
+    apply_configured_tier, apply_cyber_access_config, apply_preferred_default, parse_model,
+    read_daybreak_config_toml,
+};
+use super::protocol::{is_invalid_encrypted_content, is_missing_thread};
+use super::runtime::{
+    codex_home_launch_args, materialize_shadow_home, resolve_codex_executable,
+    resolve_shared_codex_home,
+};
 use super::tools::{codex_tools, listed_pages};
-use super::{CALL_TIMEOUT, CodexDriver, TOOLS_DEADLINE};
-use crate::agents::driver::pipes::{resolve_engine, spawn_engine};
+use super::{CALL_TIMEOUT, CodexDriver, MODEL_PAGES, TOOLS_DEADLINE, text};
+use crate::agents::driver::ModelCatalog;
+use crate::agents::driver::pipes::spawn_engine_with;
 use crate::agents::driver::rpc::RpcClient;
 use crate::error::{CoreError, Result};
 
@@ -80,21 +92,94 @@ impl CodexDriver {
         tool_in_reply(&reply, server, tool)
     }
 
-    /// A short app-server that takes the experimental calls the status lists need.
-    async fn short_session_experimental(&self, cwd: &std::path::Path) -> Result<ShortSession> {
-        let command = resolve_engine(&self.program)?;
-        let args = [OsString::from("app-server")];
-        let process = spawn_engine(&command, &args, cwd)?;
+    /// Forks a Codex thread at an optional kept turn, unarchiving or reverting after fork if needed.
+    pub(super) async fn fork_thread(
+        &self,
+        cwd: &Path,
+        session: &str,
+        at_turn: Option<&str>,
+    ) -> Result<Option<String>> {
+        let short = self.short_session_with(cwd, true).await?;
+        let mut used_fallback = false;
+        let reply = match call_fork(&short.rpc, cwd, session, at_turn).await {
+            Ok(v) => v,
+            Err((_code, msg)) if is_archived_error(&msg) => {
+                short
+                    .rpc
+                    .call(
+                        "thread/unarchive",
+                        json!({ "threadId": session }),
+                        CALL_TIMEOUT,
+                    )
+                    .await?;
+                match call_fork(&short.rpc, cwd, session, at_turn).await {
+                    Ok(v) => v,
+                    Err((code, msg))
+                        if at_turn.is_some() && is_last_turn_unsupported(code, &msg) =>
+                    {
+                        used_fallback = true;
+                        call_fork(&short.rpc, cwd, session, None)
+                            .await
+                            .map_err(|(_, e)| map_fork_error(&e))?
+                    }
+                    Err((_, e)) => return Err(map_fork_error(&e)),
+                }
+            }
+            Err((code, msg)) if at_turn.is_some() && is_last_turn_unsupported(code, &msg) => {
+                used_fallback = true;
+                call_fork(&short.rpc, cwd, session, None)
+                    .await
+                    .map_err(|(_, e)| map_fork_error(&e))?
+            }
+            Err((_, e)) => return Err(map_fork_error(&e)),
+        };
+        let forked_id = reply
+            .pointer("/thread/id")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| {
+                CoreError::EngineUnavailable("Codex did not return a forked thread id.".into())
+            })?
+            .to_owned();
+        if used_fallback && let Some(kept) = at_turn {
+            revert_after_turn(&short.rpc, &forked_id, kept).await?;
+        }
+        Ok(Some(forked_id))
+    }
+
+    async fn short_session_experimental(&self, cwd: &Path) -> Result<ShortSession> {
+        self.short_session_with(cwd, true).await
+    }
+
+    pub(super) async fn short_session_in(&self, cwd: &Path) -> Result<ShortSession> {
+        self.short_session_with(cwd, false).await
+    }
+
+    async fn short_session_with(&self, cwd: &Path, experimental: bool) -> Result<ShortSession> {
+        let command = resolve_codex_executable(&self.program, self.data_dir.as_deref())?;
+        let mut args = vec![OsString::from("app-server")];
+        let mut env_home = None;
+        if let Some(sh) = self.shadow_home.as_deref() {
+            materialize_shadow_home(&resolve_shared_codex_home(), sh)?;
+            args.extend(codex_home_launch_args(sh));
+            env_home = Some(sh.to_string_lossy().into_owned());
+        }
+        let env: Vec<(&str, &str)> = env_home
+            .as_deref()
+            .map(|h| ("CODEX_HOME", h))
+            .into_iter()
+            .collect();
+        let process = spawn_engine_with(&command, &args, cwd, &env)?;
         let (rpc, _inbound) = RpcClient::start(process.stdin, process.stdout, false);
-        rpc.call(
-            "initialize",
+        let init = if experimental {
             json!({
                 "clientInfo": { "name": "orbyn", "version": env!("CARGO_PKG_VERSION") },
                 "capabilities": { "experimentalApi": true },
-            }),
-            CALL_TIMEOUT,
-        )
-        .await?;
+            })
+        } else {
+            json!({ "clientInfo": { "name": "orbyn", "version": env!("CARGO_PKG_VERSION") } })
+        };
+        rpc.call("initialize", init, CALL_TIMEOUT).await?;
         rpc.notify("initialized", None).await?;
         Ok(ShortSession {
             rpc,
@@ -102,23 +187,221 @@ impl CodexDriver {
         })
     }
 
-    pub(super) async fn short_session_in(&self, cwd: &std::path::Path) -> Result<ShortSession> {
-        let command = resolve_engine(&self.program)?;
-        let args = [OsString::from("app-server")];
-        let process = spawn_engine(&command, &args, cwd)?;
-        let (rpc, _inbound) = RpcClient::start(process.stdin, process.stdout, false);
+    pub(super) async fn read_models(&self) -> Result<Option<ModelCatalog>> {
+        let session = self.short_session().await?;
+        let mut models = Vec::new();
+        let mut cursor = Value::Null;
+        for _ in 0..MODEL_PAGES {
+            let p = json!({ "cursor": cursor, "limit": 100, "includeHidden": false });
+            let page = session.rpc.call("model/list", p, CALL_TIMEOUT).await?;
+            let items = page.get("data").and_then(Value::as_array);
+            models.extend(items.into_iter().flatten().filter_map(parse_model));
+            let next = page.get("nextCursor").cloned().unwrap_or(Value::Null);
+            if next.is_null() || next == cursor {
+                break;
+            }
+            cursor = next;
+        }
+        let cfg = session
+            .rpc
+            .call(
+                "config/read",
+                json!({ "includeLayers": false }),
+                CALL_TIMEOUT,
+            )
+            .await
+            .ok();
+        let cfg_obj = cfg.as_ref().and_then(|r| r.get("config"));
+        if let Some(tier) = cfg_obj.and_then(|c| text(c, "service_tier")) {
+            apply_configured_tier(&mut models, &tier);
+        }
+        let acc = session
+            .rpc
+            .call(
+                "account/read",
+                json!({ "refreshToken": false }),
+                CALL_TIMEOUT,
+            )
+            .await
+            .ok();
+        let is_api_key = acc
+            .as_ref()
+            .and_then(|r| r.pointer("/account/type"))
+            .and_then(Value::as_str)
+            == Some("apiKey");
+        let programs_on = cfg_obj
+            .and_then(|c| c.pointer("/features/api_key_cyber_access_programs"))
+            .and_then(Value::as_bool)
+            == Some(true);
+        let daybreak = cfg_obj
+            .and_then(|c| c.get("daybreak"))
+            .and_then(Value::as_bool)
+            .or_else(|| read_daybreak_config_toml(self.shadow_home.as_deref()));
+        apply_cyber_access_config(&mut models, daybreak, is_api_key && !programs_on);
+        apply_preferred_default(&mut models);
+        Ok(Some(ModelCatalog::engine(models)))
+    }
+
+    pub(super) async fn call_mcp_app_tool(
+        &self,
+        cwd: &Path,
+        server: &str,
+        tool: &str,
+        arguments: &Value,
+    ) -> Result<Value> {
+        let session = self.short_session_in(cwd).await?;
+        let thread = session
+            .rpc
+            .call(
+                "thread/start",
+                json!({ "cwd": cwd, "sandbox": "read-only", "approvalPolicy": "never", "ephemeral": true }),
+                CALL_TIMEOUT,
+            )
+            .await?;
+        let tid = thread
+            .pointer("/thread/id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                CoreError::EngineUnavailable("Codex started no thread for the app's call.".into())
+            })?;
+        session
+            .rpc
+            .call(
+                "mcpServer/tool/call",
+                json!({ "server": server, "threadId": tid, "tool": tool, "arguments": arguments }),
+                CALL_TIMEOUT,
+            )
+            .await
+    }
+
+    pub(super) async fn revert_thread(
+        &self,
+        cwd: &Path,
+        session: &str,
+        before_turn: &str,
+    ) -> Result<Option<String>> {
+        let short = self.short_session_in(cwd).await?;
+        match short
+            .rpc
+            .call(
+                "thread/resume",
+                json!({ "threadId": session, "cwd": cwd }),
+                CALL_TIMEOUT,
+            )
+            .await
+        {
+            Ok(_) => {}
+            Err(error)
+                if is_missing_thread(&error.to_string())
+                    || is_invalid_encrypted_content(&error.to_string()) =>
+            {
+                return Err(CoreError::SessionLost);
+            }
+            Err(error) => return Err(error),
+        }
+        short
+            .rpc
+            .call(
+                "thread/revert",
+                json!({ "threadId": session, "beforeTurnId": before_turn }),
+                CALL_TIMEOUT,
+            )
+            .await?;
+        Ok(None)
+    }
+}
+
+async fn call_fork(
+    rpc: &RpcClient,
+    cwd: &Path,
+    session: &str,
+    at_turn: Option<&str>,
+) -> std::result::Result<Value, (Option<i64>, String)> {
+    let mut body = json!({
+        "threadId": session,
+        "cwd": cwd,
+        "excludeTurns": true,
+    });
+    if let Some(turn_id) = at_turn {
+        body["lastTurnId"] = json!(turn_id);
+    }
+    rpc.call_detailed("thread/fork", body, CALL_TIMEOUT)
+        .await
+        .map_err(|e| (e.code, e.error.to_string()))
+}
+
+fn is_archived_error(msg: &str) -> bool {
+    let lower = msg.to_ascii_lowercase();
+    lower.contains("is archived") || lower.contains("codex unarchive")
+}
+
+fn is_last_turn_unsupported(code: Option<i64>, msg: &str) -> bool {
+    code == Some(-32602) || msg.to_ascii_lowercase().contains("lastturnid")
+}
+
+fn map_fork_error(msg: &str) -> CoreError {
+    if is_missing_thread(msg) || is_invalid_encrypted_content(msg) {
+        CoreError::SessionLost
+    } else {
+        CoreError::EngineUnavailable(msg.to_owned())
+    }
+}
+
+async fn revert_after_turn(rpc: &RpcClient, forked_id: &str, kept_turn: &str) -> Result<()> {
+    let mut cursor: Option<String> = None;
+    let mut seen = HashSet::new();
+    let mut oldest_reverted: Option<String> = None;
+    let mut found_kept = false;
+    for _ in 0..1000 {
+        let mut params = json!({
+            "threadId": forked_id,
+            "sortDirection": "desc",
+            "itemsView": "summary",
+            "limit": 100,
+        });
+        if let Some(c) = cursor.as_deref() {
+            params["cursor"] = json!(c);
+        }
+        let page = rpc.call("thread/turns/list", params, CALL_TIMEOUT).await?;
+        let turns = page
+            .get("data")
+            .or_else(|| page.get("turns"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten();
+        for t in turns {
+            let Some(tid) = t.get("id").and_then(Value::as_str) else {
+                continue;
+            };
+            if tid == kept_turn {
+                found_kept = true;
+                break;
+            }
+            oldest_reverted = Some(tid.to_owned());
+        }
+        if found_kept {
+            break;
+        }
+        let next = page
+            .get("nextCursor")
+            .and_then(Value::as_str)
+            .filter(|c| !c.is_empty())
+            .map(str::to_owned);
+        let Some(next) = next else { break };
+        if !seen.insert(next.clone()) {
+            break;
+        }
+        cursor = Some(next);
+    }
+    if found_kept && let Some(before) = oldest_reverted {
         rpc.call(
-            "initialize",
-            json!({ "clientInfo": { "name": "orbyn", "version": env!("CARGO_PKG_VERSION") } }),
+            "thread/revert",
+            json!({ "threadId": forked_id, "beforeTurnId": before }),
             CALL_TIMEOUT,
         )
         .await?;
-        rpc.notify("initialized", None).await?;
-        Ok(ShortSession {
-            rpc,
-            _process: process.child,
-        })
     }
+    Ok(())
 }
 
 /// One tool's descriptor from a `mcpServerStatus/list` reply that was asked for one server.
