@@ -1,7 +1,8 @@
 name: CI
+run-name: CI • ${{ inputs.mode == 'diagnose-web' && 'diagnose-web (diagnostic only)' || inputs.mode || 'full' }} requested • ${{ github.ref_name }}
 
 # Option A CI split: this heavy workflow runs on manual `workflow_dispatch` only — e.g. from
-# the GitHub Actions UI or `gh workflow run ci.yml --ref <branch>` — to run the full multi-OS
+# the GitHub Actions UI or `gh workflow run ci.yml --ref <branch>` — defaulting to the full multi-OS
 # suite (Rust on Linux/macOS/Windows, Web, Engine host, E2E, desktop builds, and packaged smoke).
 #
 # Fast PR checks run automatically on every pull request in separate lightweight workflows:
@@ -18,27 +19,26 @@ name: CI
 # it fixes or reverts it.
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: Verification scope (affected compares the entire branch with main)
+        type: choice
+        default: full
+        options:
+          - full
+          - affected
+          - diagnose-web
 
 permissions:
   contents: read
 
-# A new push to a pull request cancels its older run. Runs on main never cancel.
+# Keep explicit full runs independent of scoped requests at the same revision.
 concurrency:
-  # A label other than full-ci gets a group of its own, so labelling a pull request never cancels its running checks.
-  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}{1}', github.event.pull_request.number, (github.event.action == 'labeled' && github.event.label.name != 'full-ci') && format('-label-{0}', github.run_id) || '') || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.sha }}-${{ inputs.mode || 'full' }}
+  cancel-in-progress: false
 
 jobs:
-  # Decides which checks a pull request can affect. A heavy job the change cannot affect
-  # is skipped at the job level, so it never takes a runner or waits in the queue. A
-  # skipped matrix job reports under its unexpanded name, so no aggregate name is a heavy
-  # job: each aggregate name belongs to a small always-running job (the "aggregate checks"
-  # below) that passes when the heavy job succeeded or was skipped by the scope, and fails
-  # when it failed, was cancelled, or was skipped although the scope asked for it.
-  # scripts/check_ci_required_names.py keeps each of these names produced exactly once.
-  # Pushes to main, nightly, manual runs, a pull request with the `full-ci` label and any
-  # path this does not recognise run everything on every OS. Any other pull request runs the
-  # light set: only the Rust (Linux), Web and Engine host scopes below can be true.
+  # Aggregates require successful selected jobs. Only out-of-scope jobs may skip.
   changes:
     name: Changes
     # Local runner only when the repository variable CI_RUNNER is 'local', the pull request is not from a fork and the actor is not Dependabot. A pull request can still edit this expression for its own run: the real controls are the runner group's repository access and the fork approval policy.
@@ -61,43 +61,9 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - id: scope
-        shell: bash
         env:
-          EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.pull_request.base.sha }}
-          FULL_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
-        run: |
-          mac='{"os":"macos-15","bundles":"app","codex":"codex"}'
-          win='{"os":"windows-2022","bundles":"nsis","codex":"codex.cmd"}'
-          all() { for k in rust web engine_host e2e desktop windows windows_rust rust_macos full; do echo "$k=true" >> "$GITHUB_OUTPUT"; done; echo "desktop_matrix={\"include\":[$mac,$win]}" >> "$GITHUB_OUTPUT"; echo "desktop_lint=false" >> "$GITHUB_OUTPUT"; echo "Running every check: $1"; }
-          if [ "$EVENT" != "pull_request" ]; then all "not a pull request"; exit 0; fi
-          if [ "$FULL_LABEL" = true ]; then all "the full-ci label"; exit 0; fi
-          if ! files=$(git diff --no-renames --name-only "$BASE"...HEAD); then all "could not compare with the base"; exit 0; fi
-          docs='^(docs/|[^/]+\.md$|\.github/ISSUE_TEMPLATE/|\.github/pull_request_template\.md$|\.github/(CODEOWNERS|labeler\.yml|labels\.json|dependabot\.yml)$)'
-          rust='^(crates/|Cargo\.(toml|lock)$|desktop/src-tauri/|scripts/|web/src/generated/|\.github/workflows/|docs/crew/protocol/|engine-host/entitlements\.plist$)'
-          # The Crew Protocol's schemas, examples and cases are documentation, but a Rust test
-          # (crates/orbyn-contracts/tests/crew_protocol/main.rs) validates them, so they count as code.
-          protocol='^docs/crew/protocol/'
-          web='^(web/|\.github/workflows/)'
-          engine_host='^(engine-host/|\.github/workflows/)'
-          desktop='^(desktop/|scripts/)'
-          code=$(printf '%s\n' "$files" | grep -Ev "$docs" | grep -v '^$' || true)
-          code=$(printf '%s\n%s\n' "$code" "$(printf '%s\n' "$files" | grep -E "$protocol" || true)" | grep -v '^$' || true)
-          unknown=$(printf '%s\n' "$code" | grep -Ev "$rust|$web|$desktop|$engine_host" | grep -v '^$' || true)
-          if [ -n "$unknown" ]; then all "unrecognised paths: $(echo $unknown)"; exit 0; fi
-          has() { printf '%s\n' "$code" | grep -Eq "$1" && echo true || echo false; }
-          r=$(has "$rust"); w=$(has "$web"); eh=$(has "$engine_host")
-          # The shell crate is outside the Cargo workspace, so the Linux clippy job never sees it (#1966). A pull request that
-          # changes it gets the macOS lint alone; the full runs lint it inside the desktop build.
-          l=$(has '^desktop/src-tauri/')
-          # A pull request without the full-ci label runs the light set only: Cheap checks, Web,
-          # Engine host and Rust on Linux. The browser suite, the desktop build, Windows and macOS Rust are
-          # left to main, the nightly run, manual runs and the label. The matrix keeps its macOS
-          # leg so it stays a valid matrix; its job is skipped.
-          e=false; k=false; x=false; y=false; m="[$mac]"
-          printf 'rust=%s\nweb=%s\nengine_host=%s\ne2e=%s\ndesktop=%s\nwindows=%s\nwindows_rust=%s\nrust_macos=false\nfull=false\ndesktop_matrix={"include":%s}\ndesktop_lint=%s\n' "$r" "$w" "$eh" "$e" "$k" "$x" "$y" "$m" "$l" >> "$GITHUB_OUTPUT"
-          echo "light pull request: rust=$r web=$w engine_host=$eh (add the full-ci label for the full suite)"
-          printf '%s\n' "$files"
+          MODE: ${{ inputs.mode }}
+        run: python3 scripts/ci/ci_scope.py
 
   # Format, types and lint, in about a minute and a half. The Linux Rust and Web jobs no longer
   # wait for it: they start with it, which takes it off the critical path (they used to start
@@ -129,7 +95,7 @@ jobs:
       - if: env.RUST == 'true' || env.WEB == 'true' || env.ENGINE_HOST == 'true'
         run: python3 scripts/test_structure_audit.py && python3 scripts/structure_audit.py --check scripts/structure-baseline.json
       - if: env.RUST == 'true'
-        run: python3 scripts/test_check_ci_required_names.py && python3 scripts/check_ci_required_names.py
+        run: python3 scripts/ci/test_ci_scope.py && python3 scripts/test_check_ci_required_names.py && python3 scripts/check_ci_required_names.py
       # The parity counter's own tests: scripts/ is Rust scope, so this runs whenever the counter changes.
       - if: env.RUST == 'true'
         run: python3 scripts/test_count_parity.py

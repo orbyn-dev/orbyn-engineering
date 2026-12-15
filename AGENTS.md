@@ -63,8 +63,11 @@ when you change the shell ([desktop/README.md](desktop/README.md#testing)).
 
 Pull requests automatically run `Title`, `Commit trailers`, `PR AI usage`,
 `Arch guardrails`, `Real-spec smoke` (informational), and `Contributor licence agreement`.
-Full multi-OS [CI](.github/workflows/ci.yml) runs on manual `workflow_dispatch` only
-(GitHub Actions UI or `gh workflow run ci.yml --ref <branch>`).
+[Manual CI](CONTRIBUTING.md#manual-ci) defaults to the full multi-OS suite. Check
+for an equivalent run first. Use `mode=affected` only for bounded, low-risk
+changes. Use `mode=diagnose-web` to investigate Web and E2E failures on a
+broader branch. Verify the revision and jobs that ran. Diagnostic results
+never replace full verification.
 
 ## Delivery
 

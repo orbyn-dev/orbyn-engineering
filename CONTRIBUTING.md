@@ -254,8 +254,6 @@ for one code-owner approval. On pull requests, six fast workflows run automatica
 [Real-spec smoke](.github/workflows/real-smoke.yml) (informational), and
 [Contributor licence agreement](.github/workflows/cla.yml).
 
-The full multi-OS suite in [CI](.github/workflows/ci.yml) triggers via `workflow_dispatch`
-only (run it from the GitHub Actions UI or `gh workflow run ci.yml --ref <branch>`).
 `real-smoke.yml` skips test-only paths (`!**/*_tests.rs`, `!**/tests/**`, `!**/*.test.ts`,
 `!**/*.test.tsx`), links with `lld`, uses a dedicated `real-smoke` `rust-cache` warmed on
 `main`, and caches Playwright's Chromium headless shell. Eight
@@ -264,10 +262,41 @@ optional workflows remain disabled on GitHub: `ui-preview.yml`, `labeler.yml`,
 `ui-preview-cleanup.yml`. If a merge turns main red, the person who merged it fixes or
 reverts it in the same working session. Never weaken a check or merge red.
 
-When `ci.yml` is triggered manually, it runs the full multi-OS suite (`Cheap checks`,
+### Manual CI
+
+[CI](.github/workflows/ci.yml) runs only on manual dispatch. Check for an
+existing run with the same head, base and scope first. Use the Actions UI or
+`gh workflow run ci.yml --ref <branch>` for the default full run. Keep that
+default for high-risk changes or uncertain impact.
+
+For bounded, low-risk work, use `gh workflow run ci.yml --ref <branch> -f mode=affected`.
+On a non-main branch, CI compares the checked-out head with its merge base
+against `origin/main`. It combines the checks for all changed files with
+Git mode `100644` (ordinary non-executable files).
+
+| Path | Checks |
+| --- | --- |
+| `web/src/**/*.css` | Web and E2E |
+| `web/src/**/*.test.ts` or `web/src/**/*.test.tsx` | Web |
+| `web/e2e/**/*.spec.ts` except paths containing `perf-baseline` | Web and E2E |
+| `engine-host/test/**/*.test.mjs` | Engine host |
+
+In affected mode, any other change selects the full suite. Spec changes include
+Web so type checks and lint run alongside browser tests.
+
+To investigate web failures while iterating on a broader branch, use
+`gh workflow run ci.yml --ref <branch> -f mode=diagnose-web`. This requests
+Web and E2E even when the diff includes other areas. A diagnostic run never
+substitutes for full verification.
+
+Both modes fall back to the full suite on `main`, tags or a missing, ambiguous
+or empty comparison. Verify the head, base and selected jobs before quoting a
+result. A green run covers only the checks that ran.
+
+The full multi-OS suite runs `Cheap checks`,
 `Rust (linux)`, `Rust (macos-15)`, `Rust (windows-2022)`, `Web`, `Engine host`, `E2E`,
 `Unsigned desktop build (macos-15)`, `Unsigned desktop build (windows-2022)`, and the
-packaged smoke app), using the `release` Cargo profile (`ORBYN_CARGO_PROFILE` empty or
+packaged smoke app, using the `release` Cargo profile (`ORBYN_CARGO_PROFILE` empty or
 `release`). `scripts/check_ci_required_names.py` keeps each aggregate check name owned by
 one non-matrix job with `if: always()`.
 The Windows desktop build caches the NSIS download (`%LOCALAPPDATA%\tauri`), keyed on the Tauri CLI version.
