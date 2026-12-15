@@ -1,12 +1,27 @@
 //! The app names one Engine crate, `orbyn-device-client`, by tag (rule D6), and its lock holds
 //! one revision. The scan reads the manifests, the lock and every Rust file; names are built from
 //! pieces so this file does not match itself. The app's own crates named like Engine ones
-//! (`orbyn-contracts`, `orbyn-core`) are fine and are checked as path dependencies.
+//! (`orbyn-contracts`, `orbyn-core`, etc.) are fine and are checked as path dependencies.
 
 use std::path::{Path, PathBuf};
 
 const TAG: &str = "engine-v0.2.4";
 const REVISION: &str = "db006e3bdf4e5dc411af1464665f63c8679172ce";
+
+const LOCAL_WORKSPACE_CRATES: &[&str] = &[
+    "orbyn-contracts",
+    "orbyn-util",
+    "orbyn-host",
+    "orbyn-store",
+    "orbyn-redaction",
+    "orbyn-devices",
+    "orbyn-scm",
+    "orbyn-issues",
+    "orbyn-crew",
+    "orbyn-core",
+    "orbyn-code-sandbox",
+    "orbynd",
+];
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -60,7 +75,13 @@ fn no_source_file_names_another_engine_crate() {
         files(&root().join(dir), ".rs", &mut sources);
     }
     assert!(sources.len() > 50, "the scan found no source tree");
-    let needles = other_engine_crates();
+    let needles: Vec<String> = other_engine_crates()
+        .into_iter()
+        .filter(|needle| {
+            let crate_name = needle.trim_end_matches(':').replace('_', "-");
+            !LOCAL_WORKSPACE_CRATES.contains(&crate_name.as_str())
+        })
+        .collect();
     let mut hits = Vec::new();
     for path in sources {
         let text = std::fs::read_to_string(&path).unwrap_or_default();
@@ -93,14 +114,19 @@ fn the_manifests_depend_on_the_device_client_by_tag_and_on_no_other_engine_crate
                 assert!(line.contains(&format!("tag = \"{TAG}\"")), "{line}");
                 seen += 1;
             }
-            let own = ["orbyn-contracts", "orbyn-core"];
-            if own.contains(&name) && line.contains('=') {
+            if LOCAL_WORKSPACE_CRATES.contains(&name) && line.contains('=') {
                 assert!(line.contains("path"), "{}: {line}", path.display());
+                assert!(
+                    !line.contains("git") && !line.contains("orbyn-engine"),
+                    "{}: {line}",
+                    path.display()
+                );
             }
-            let banned = other_engine_crates()
-                .into_iter()
-                .map(|n| n.trim_end_matches(':').replace('_', "-"))
-                .any(|n| n == name);
+            let banned = !LOCAL_WORKSPACE_CRATES.contains(&name)
+                && other_engine_crates()
+                    .into_iter()
+                    .map(|n| n.trim_end_matches(':').replace('_', "-"))
+                    .any(|n| n == name);
             assert!(!banned, "{}: {line}", path.display());
         }
     }

@@ -372,7 +372,7 @@ async fn exit_outcome_checks_invalid_encrypted_content_before_outward_redaction(
     let args = [
         std::ffi::OsString::from("--exact"),
         std::ffi::OsString::from(
-            "agents::driver::codex::tests::synthetic_encrypted_content_stderr_child",
+            "agents::driver::codex::tests::usage_and_session::synthetic_encrypted_content_stderr_child",
         ),
         std::ffi::OsString::from("--ignored"),
         std::ffi::OsString::from("--nocapture"),

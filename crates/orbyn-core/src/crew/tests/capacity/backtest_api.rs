@@ -859,27 +859,24 @@ fn brief_json() -> serde_json::Value {
 
 #[test]
 fn no_source_the_routing_reads_names_the_backtest() {
-    // A source guard: the files that decide a route never mention the backtest.
     let word = ["back", "test"].concat();
-    for file in [
-        "router.rs",
-        "score.rs",
-        "tiers.rs",
-        "filters.rs",
-        "view.rs",
-        "start.rs",
-        "tool.rs",
-        "tier_settings.rs",
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut checked = 0usize;
+    for dir in [
+        "src/crew/routing",
+        "../orbyn-crew/src/routing",
+        "src/crew/start",
+        "src/crew/ops/tool",
     ] {
-        let text = std::fs::read_to_string(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("src/crew")
-                .join(file),
-        )
-        .unwrap();
-        assert!(
-            !text.to_lowercase().contains(&word),
-            "{file} reads the backtest: a backtest must not change the router's choice"
-        );
+        for entry in std::fs::read_dir(root.join(dir)).unwrap().flatten() {
+            let path = entry.path();
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if name.ends_with(".rs") && name != "tests.rs" && !name.ends_with("_tests.rs") {
+                checked += 1;
+                let text = std::fs::read_to_string(&path).unwrap().to_lowercase();
+                assert!(!text.contains(&word), "{path:?} reads the backtest");
+            }
+        }
     }
+    assert!(checked >= 15);
 }
