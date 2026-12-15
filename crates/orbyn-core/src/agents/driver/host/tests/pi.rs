@@ -188,17 +188,12 @@ async fn the_options_name_the_persons_own_pi_program_and_its_model_and_thinking_
         .iter()
         .find(|request| request["type"] == "open")
         .unwrap();
-    assert_eq!(open["options"]["piPath"], "/people/bin/pi");
-    assert_eq!(
-        open["options"]["model"],
-        "openrouter/deepseek/deepseek-v4-flash"
-    );
-    assert_eq!(open["options"]["effort"], "high");
-    assert!(
-        open["options"].get("mcpServers").is_none(),
-        "Pi gets Orbyn's tools through its extension, not an mcpServers option"
-    );
-    assert!(open["options"]["extensionPath"].is_string() && open["options"].get("extensionEnv").is_none());
+    let opts = &open["options"];
+    assert_eq!(opts["piPath"], "/people/bin/pi");
+    assert_eq!(opts["model"], "openrouter/deepseek/deepseek-v4-flash");
+    assert_eq!(opts["effort"], "high");
+    assert!(opts.get("mcpServers").is_none());
+    assert!(opts["extensionPath"].is_string() && opts.get("extensionEnv").is_none());
     rig.pool.shutdown().await;
 }
 

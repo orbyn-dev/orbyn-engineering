@@ -19,7 +19,7 @@ use crate::{Admission, Store, insert_event, parse_json, parse_wire};
 pub struct PullGuideWrite<'a> {
     pub head_sha: Option<&'a str>,
     pub stops: &'a str,
-    pub thread_id: &'a str,
+    pub thread_id: Option<&'a str>,
 }
 
 fn queued_row(row: &Row<'_>) -> rusqlite::Result<QueuedMessage> {

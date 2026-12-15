@@ -258,14 +258,13 @@ impl ClaudeAuthManager {
             tokio::spawn(async move {
                 let mut lines = BufReader::new(stdout).lines();
                 while let Ok(Some(line)) = lines.next_line().await {
-                    if let Some(valid) = validate_sign_in_url(&line) {
-                        if let Some(tx) = url_tx_stdout
+                    if let Some(valid) = validate_sign_in_url(&line)
+                        && let Some(tx) = url_tx_stdout
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .take()
-                        {
-                            let _ = tx.send(valid);
-                        }
+                    {
+                        let _ = tx.send(valid);
                     }
                 }
             });

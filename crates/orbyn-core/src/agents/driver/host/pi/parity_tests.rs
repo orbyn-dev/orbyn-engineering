@@ -156,10 +156,7 @@ fn pi_parity_rig() -> Option<(Arc<Pool>, HostDriver, TempDir)> {
     let spec = HostSpec {
         program: node,
         args: vec![script.into_os_string()],
-        env: vec![(
-            "ORBYN_TEST_LOG".into(),
-            log.to_string_lossy().into_owned(),
-        )],
+        env: vec![("ORBYN_TEST_LOG".into(), log.to_string_lossy().into_owned())],
         instance: "pi-parity".into(),
     };
     let pool = Pool::new("pi", spec, fast(), None);
@@ -190,9 +187,15 @@ async fn pi_supports_one_shot_and_write_text_over_the_engine_host() {
         .one_shot("Summarize thread", Some("anthropic/claude-sonnet-4"))
         .await
         .unwrap();
-    assert_eq!(title, "pi-oneshot:Summarize thread:anthropic/claude-sonnet-4");
+    assert_eq!(
+        title,
+        "pi-oneshot:Summarize thread:anthropic/claude-sonnet-4"
+    );
 
-    let commit = driver.write_text("Write commit message", None).await.unwrap();
+    let commit = driver
+        .write_text("Write commit message", None)
+        .await
+        .unwrap();
     assert_eq!(commit, "pi-oneshot:Write commit message:default");
 
     let requests = read_log(&dir);

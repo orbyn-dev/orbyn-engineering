@@ -46,7 +46,7 @@ impl Core {
 
     /// The repository a guide belongs to: the one the call named, which must be one of the project's, else the
     /// project's own.
-    fn guide_repo(&self, project_id: &str) -> Result<String> {
+    pub(crate) fn guide_repo(&self, project_id: &str) -> Result<String> {
         match crate::repos::asked_repo() {
             Some(repo) if repo != project_id => {
                 self.store

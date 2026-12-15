@@ -462,7 +462,11 @@ fn pi_scanner_parses_all_record_types_response_model_provider_cost_and_composite
     );
     let tools_reported = outcome.reported_costs.get(&tools_key).unwrap();
     assert!((tools_reported.cost - 0.007).abs() < 1e-9);
-    assert_eq!(tools_reported.tokens.total(), 60, "e2(20) + e4(40) costed; e5(30) uncosted");
+    assert_eq!(
+        tools_reported.tokens.total(),
+        60,
+        "e2(20) + e4(40) costed; e5(30) uncosted"
+    );
 
     // type == "usage" with already-prefixed provider/model is not double-prefixed
     let gpt_key = (
@@ -514,7 +518,9 @@ fn pi_scanner_parses_all_record_types_response_model_provider_cost_and_composite
                 input: tokens.input.saturating_sub(reported.tokens.input),
                 output: tokens.output.saturating_sub(reported.tokens.output),
                 cache_read: tokens.cache_read.saturating_sub(reported.tokens.cache_read),
-                cache_write: tokens.cache_write.saturating_sub(reported.tokens.cache_write),
+                cache_write: tokens
+                    .cache_write
+                    .saturating_sub(reported.tokens.cache_write),
             };
             if uncosted.total() > 0 {
                 entries.push(Entry {
@@ -540,7 +546,12 @@ fn pi_scanner_parses_all_record_types_response_model_provider_cost_and_composite
         day: "2026-12-10".into(),
         model: "anthropic/claude-sonnet-4-20260514".into(),
         tier: "standard".into(),
-        tokens: Tokens { input: 1_000, output: 0, cache_read: 0, cache_write: 0 },
+        tokens: Tokens {
+            input: 1_000,
+            output: 0,
+            cache_read: 0,
+            cache_write: 0,
+        },
         reported_cost: None,
     });
     let usage = summarize_entries(
@@ -574,7 +585,7 @@ fn pi_scanner_parses_all_record_types_response_model_provider_cost_and_composite
         .find(|m| m.model == "Tools/summaries")
         .unwrap();
     assert!((tools.estimated_cost.unwrap() - 0.007).abs() < 1e-9);
-    assert_eq!(tools.unpriced_tokens, 30, "uncosted e5 tokens count as unpriced");
+    assert_eq!(tools.unpriced_tokens, 30);
 
     let gpt = usage
         .models
@@ -582,8 +593,5 @@ fn pi_scanner_parses_all_record_types_response_model_provider_cost_and_composite
         .find(|m| m.model == "openai/gpt-5")
         .unwrap();
     let expected_gpt_cost = 200.0 / 1_000_000.0 * 10.0 + 40.0 / 1_000_000.0 * 20.0;
-    assert!(
-        (gpt.estimated_cost.unwrap() - expected_gpt_cost).abs() < 1e-9,
-        "must price <provider>/<rateModel> via <rateModel> fallback"
-    );
+    assert!((gpt.estimated_cost.unwrap() - expected_gpt_cost).abs() < 1e-9);
 }
