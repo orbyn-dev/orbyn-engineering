@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { followShell } from "./shell";
-import { openHubStreams, resetStreamHub } from "./streamHub";
+import { followShell } from "../shell";
+import { openHubStreams, resetStreamHub } from "../streamHub";
 
 /** A shared-stream service that refuses the new topic but can serve the old one. */
 function service(refusal: number) {
