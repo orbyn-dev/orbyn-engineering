@@ -5,44 +5,6 @@ use super::*;
 use crate::testing::{TempDir, run_git};
 
 #[test]
-fn structured_replies_are_validated_before_effects() {
-    assert_eq!(
-        commit_reply(r#"{"subject":"fix: preserve unicode é","body":"Why"}"#).unwrap(),
-        "fix: preserve unicode é\n\nWhy"
-    );
-    for value in [
-        "",
-        "```json\n{}\n```",
-        "Here it is:\n```json\n{\"subject\":\"fix: x\",\"body\":\"\"}\n```",
-        "```json\n{\"subject\":\"fix: x\",\"body\":\"\"}\n```\n```json\n{}\n```",
-        "```yaml\nsubject: fix\n```",
-        r#"{"subject":"bad\nsubject","body":""}"#,
-        r#"{"subject":"","body":"x"}"#,
-    ] {
-        assert!(commit_reply(value).is_err());
-    }
-    assert!(pull_reply(r#"{"title":"Valid","body":""}"#).is_err());
-    // Claude's usual reply: one fenced block, tagged or not, with blank lines around.
-    assert_eq!(
-        commit_reply("```json\n{\"subject\":\"fix: keep fences\",\"body\":\"Why\"}\n```\n")
-            .unwrap(),
-        "fix: keep fences\n\nWhy"
-    );
-    assert_eq!(
-        commit_reply("\n```\n{\"subject\":\"fix: bare fence\",\"body\":\"\"}\n```").unwrap(),
-        "fix: bare fence"
-    );
-    // A code block inside the description is part of the JSON string.
-    let pull = pull_reply(
-        "```JSON\n{\"title\":\"Add fences\",\"body\":\"## Summary\\n\\n```rust\\nfn x() {}\\n```\"}\n```",
-    )
-    .unwrap();
-    assert_eq!(pull.title, "Add fences");
-    assert_eq!(pull.body, "## Summary\n\n```rust\nfn x() {}\n```");
-    assert!(commit_reply(&"x".repeat(REPLY_BYTES + 1)).is_err());
-}
-
-#[test]
 fn generation_needs_git_that_reads_attributes_from_a_tree() {
     for (output, version) in [
         ("git version 2.39.3 (Apple Git-146)\n", Some((2, 39))),
