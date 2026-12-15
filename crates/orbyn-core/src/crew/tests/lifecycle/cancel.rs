@@ -46,7 +46,7 @@ async fn cancelling_a_running_worker_stops_its_run_and_ends_the_task() {
     let (w, id) = running().await;
     let worker = w.worker(&id);
     // A message waiting for the worker must not start another turn.
-    w.core.runs.enqueue(&worker, "later", &[]).ok();
+    crate::crew::tests::support::queue_worker(&w.core, &worker, "later");
     let prompts = w.sent_to(&worker).len();
 
     let done = w
@@ -623,7 +623,7 @@ async fn a_message_queued_after_the_last_stop_round_is_stopped_by_the_second_pas
         let worker = worker.clone();
         move || {
             // The retry passed its own check before the cancel and is queued now: it starts a run on the idle worker.
-            core.runs.enqueue(&worker, "retry", &[]).unwrap();
+            crate::crew::tests::support::queue_worker(&core, &worker, "retry");
         }
     };
     w.core
