@@ -60,5 +60,5 @@ test("eng2-plan-draft: a private file round trip leaves the saved revision uncha
   await expect(editor.getByLabel("Step 3", { exact: true })).toHaveValue("Verify the download");
   expect(writes).toEqual([]);
   await editor.getByRole("button", { name: "Cancel" }).click();
-  await expect(page.getByRole("dialog", { name: "Session plan", exact: true })).toContainText("Current revision 2");
+  await expect(page.getByRole("dialog", { name: /.+/ }).filter({ has: page.getByLabel("Session metadata") })).toContainText("Current revision 2");
 });

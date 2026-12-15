@@ -276,13 +276,13 @@ it("thread-details-automations-error: keeps the section and offers Retry when th
   expect(await screen.findByText("2 tasks")).toBeVisible();
 });
 
-it("ends the open list with a link to Scheduled tasks in Settings", async () => {
+it("ends the open list with a link to the Scheduled tasks page", async () => {
   const user = userEvent.setup();
   installMockFetch();
   render(<ThreadAutomations threadId="t-approval" />);
   await openRow(user);
   await user.click(screen.getByRole("button", { name: "Manage scheduled tasks" }));
-  expect(window.location.hash).toBe("#/settings/tasks");
+  expect(window.location.hash).toBe("#/tasks");
 });
 
 it("shows Resume with a different mark than Run now", async () => {

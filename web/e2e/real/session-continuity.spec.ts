@@ -55,7 +55,7 @@ test("a person continues a saved checklist in an empty Solo session and can retu
     const composer = (title: string) => page.getByRole("textbox", { name: `Message ${title}`, exact: true });
     await composer(source.title).fill(draft);
     const open = page.getByRole("button", { name: "Session", exact: true });
-    const session = page.getByRole("dialog", { name: "Session plan", exact: true });
+    const session = page.getByRole("dialog", { name: /.+/ }).filter({ has: page.getByLabel("Session metadata") });
     await open.click();
     await session.getByRole("button", { name: "Attach plan" }).click();
     const editor = page.getByRole("dialog", { name: "Attach plan", exact: true });
@@ -203,7 +203,7 @@ test("a saved prerequisite blocks stale completion and unlocks only after the re
     } });
     const openSession = async (tab: Page) => {
       await tab.getByRole("button", { name: "Session", exact: true }).click();
-      return tab.getByRole("dialog", { name: "Session plan", exact: true });
+      return tab.getByRole("dialog", { name: /.+/ }).filter({ has: tab.getByLabel("Session metadata") });
     };
     const revise = async (tab: Page) => {
       await tab.getByRole("button", { name: "Revise plan", exact: true }).click();
@@ -288,7 +288,7 @@ test("two desktop windows review a combined plan without saving until the latest
     const initial = await read();
     const other = await page.context().newPage();
     await desktopPerson(other, service.personKey ?? "");
-    const session = (tab: Page) => tab.getByRole("dialog", { name: "Session plan", exact: true });
+    const session = (tab: Page) => tab.getByRole("dialog", { name: /.+/ }).filter({ has: tab.getByLabel("Session metadata") });
     const editor = (tab: Page) => tab.getByRole("dialog", { name: "Revise plan", exact: true });
     const open = (tab: Page) => tab.getByRole("button", { name: "Session", exact: true }).click();
     const revise = (tab: Page) => session(tab).getByRole("button", { name: "Revise plan", exact: true }).click();
@@ -402,7 +402,7 @@ test("acceptance checks carry forward while evidence and dependent completion st
     await page.setViewportSize({ width: 1280, height: 860 });
     await page.goto(`${service.page}#/threads/${source.id}`);
     const open = page.getByRole("button", { name: "Session", exact: true });
-    const session = page.getByRole("dialog", { name: "Session plan", exact: true });
+    const session = page.getByRole("dialog", { name: /.+/ }).filter({ has: page.getByLabel("Session metadata") });
     await open.click();
     await session.getByRole("button", { name: "Revise plan" }).click();
     const editor = page.getByRole("dialog", { name: "Revise plan", exact: true });

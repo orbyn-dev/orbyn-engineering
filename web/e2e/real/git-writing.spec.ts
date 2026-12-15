@@ -75,7 +75,9 @@ test("confirmed blank PR text describes the range and publishes only to explicit
   await dialog.getByRole("button", { name: "Create pull request", exact: true }).click();
   await expect(dialog.getByRole("link")).toHaveAttribute("href", "https://github.com/o/r/pull/100");
   const created = service.ghCalls().find((call) => call[1] === "create");
-  expect(created).toEqual(expect.arrayContaining(["--title", "feat(git): describe the change", "--body", "## Summary\n- Describe the actual diff\n\n## Testing\n- Not run", "--base", "main"]));
+  const body = "## Summary\n- Describe the actual diff\n\n## Testing\n- Not run" +
+    "\n\nCo-authored with [Orbyn Engineering](https://orbyn.dev/) (@OrbynEngineering)";
+  expect(created).toEqual(expect.arrayContaining(["--title", "feat(git): describe the change", "--body", body, "--base", "main"]));
   expect(git(cwd, "rev-parse", "HEAD")).toBe(head); expect(git(remotePath, "rev-parse", "feature")).toBe(head);
 });
 

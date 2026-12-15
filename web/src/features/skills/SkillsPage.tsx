@@ -106,8 +106,9 @@ export function SkillsPage({ skill }: { skill?: string }) {
       if (card) {
         const bounds = scroller.getBoundingClientRect();
         const target = card.getBoundingClientRect();
-        if (target.top < bounds.top) scroller.scrollTop += target.top - bounds.top;
-        else if (target.bottom > bounds.bottom) scroller.scrollTop += target.bottom - bounds.bottom;
+        // Scroll offsets round to pixels, so round outward to keep the entire focused card visible.
+        if (target.top < bounds.top) scroller.scrollTop += Math.floor(target.top - bounds.top);
+        else if (target.bottom > bounds.bottom) scroller.scrollTop += Math.ceil(target.bottom - bounds.bottom);
       }
     }
   }, [skill, ready, known, opened]);

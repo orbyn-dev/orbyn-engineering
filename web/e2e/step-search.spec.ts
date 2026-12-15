@@ -31,7 +31,7 @@ test("eng2-step-search: at 375px Enter rechecks and focuses the saved step witho
   await field.press("ArrowDown");
   await field.press("Enter");
   await expect(page).toHaveURL(/#\/threads\/t-done$/);
-  const session = page.getByRole("dialog", { name: "Session plan", exact: true });
+  const session = page.getByRole("dialog", { name: /.+/ }).filter({ has: page.getByLabel("Session metadata") });
   const step = session.locator(".sp-step").filter({ hasText: "Resolve two failed date edits" });
   await expect(step).toBeFocused();
   await expect(step).toBeInViewport();

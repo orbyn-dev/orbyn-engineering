@@ -47,6 +47,7 @@ test("creates an account in five steps: invite, email, password, emailed code, d
   await page.getByRole("button", { name: "Continue" }).click();
   await expect(page.getByText("Signed in on this device · This computer")).toBeVisible();
 
+  await page.getByRole("region", { name: "Settings", exact: true }).getByRole("button", { name: "Back", exact: true }).click();
   const line = page.getByRole("button", { name: "Account and sync: Synced" });
   await expect(line).toBeVisible();
   await line.click();
