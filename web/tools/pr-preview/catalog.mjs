@@ -428,13 +428,12 @@ export const FRAMES = {
   "snapshot-setup-windows": { route: "#/preview/snapshot?frame=snapshot-setup-windows" },
   "snapshot-setup-narrow": { route: "#/preview/snapshot?frame=snapshot-setup-narrow", width: 640 },
   "snapshot-narrow": { route: "#/preview/snapshot?frame=snapshot-narrow", width: 640 },
+  // Keep the published frame ID. The current shell exposes chat width rather than a layout picker.
   "shell-ledger": {
     route: "#/threads/t-done",
     steps: [
       click("link", "Settings", { exact: true }),
-      click("link", "Appearance", { exact: true }),
-      click("radio", "Ledger", { prefix: true }),
-      click("link", "Chat", { exact: true }),
+      click("link", "Chat & Code", { exact: true }),
       click("radio", "Full", { exact: true }),
       { do: "press", key: "Escape" },
     ],

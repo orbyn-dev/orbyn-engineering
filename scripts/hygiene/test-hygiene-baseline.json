@@ -98,7 +98,6 @@
     "web/e2e/real/chat-pin-throttled.spec.ts": 1,
     "web/e2e/real/device-start-restart.spec.ts": 1,
     "web/e2e/real/device-tool-versions.spec.ts": 2,
-    "web/e2e/real/explorer-drag-move.spec.ts": 2,
     "web/e2e/real/issues-paging.spec.ts": 1,
     "web/e2e/real/issues-title.spec.ts": 5,
     "web/e2e/real/keys.spec.ts": 1,

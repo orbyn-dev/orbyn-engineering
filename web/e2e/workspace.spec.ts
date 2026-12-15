@@ -6,10 +6,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 for (const [width, height] of [
-  [1440, 900],
-  [1024, 768],
-  [390, 844],
-  [320, 740],
+  [1440, 900], [1024, 768], [390, 844], [320, 740],
 ]) {
   test(`no page overflow at ${width}x${height}`, async ({ page }) => {
     await page.setViewportSize({ width: width!, height: height! });
@@ -71,6 +68,9 @@ test("narrow layout is one surface with a way back", async ({ page }) => {
   await page.getByRole("button", { name: "Thread menu", exact: true }).click();
   await page.getByRole("menuitem", { name: "Details", exact: true }).click();
   await expect(page.getByRole("tab", { name: "Activity", exact: true })).toHaveAttribute("aria-selected", "true");
+  const context = page.getByRole("complementary", { name: "Thread context" });
+  await expect(context.getByRole("button", { name: "Details", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(context.getByRole("group", { name: "Thread details" })).toBeVisible();
   await openTabs(page, ["Changes"]);
   await expect(page.getByRole("tablist", { name: "Panel tabs" })).toBeVisible();
   await page.getByRole("button", { name: "Back to thread" }).click();
