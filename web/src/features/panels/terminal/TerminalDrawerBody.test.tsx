@@ -318,7 +318,7 @@ describe("terminal drawer", () => {
     expect(screen.queryByRole("tab", { name: "Terminal" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "New terminal" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Watch only" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Open engine console" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open engine console" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Split pane" })).not.toBeInTheDocument();
     const menuButton = screen.getByRole("button", { name: "Terminal menu" });
     expect(menuButton).toBeVisible();

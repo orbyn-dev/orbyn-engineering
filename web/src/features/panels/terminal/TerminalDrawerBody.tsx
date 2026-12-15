@@ -331,7 +331,6 @@ export function TerminalDrawerBody({
       ...clearAll.itemsFor(group.length === 0 ? [{ id: MAIN } as TerminalInfo] : group),
       { label: "Watch only", selected: watching, onSelect: () => setWatching(!watching) },
       ...(embedded ? [
-        { label: "Open engine console", icon: <SquareTerminal size={14} aria-hidden />, onSelect: () => void openConsole() },
         { label: "Collapse terminal", icon: <ChevronDown size={14} aria-hidden />, onSelect: onClose },
       ] : []),
       ...(first && first.id !== MAIN && group.some((pane) => pane.alive)
@@ -408,9 +407,9 @@ export function TerminalDrawerBody({
           <>
             <IconButton label="Clear terminal" onClick={() => keysOf(shown ?? mainGroup).forEach((key) => controlsOf(key)?.clear())}><Trash2 size={14} aria-hidden /></IconButton>
             <IconButton label="Watch only" pressed={watching} onClick={() => setWatching(!watching)}><Eye size={14} aria-hidden /></IconButton>
-            <IconButton label="Open engine console" onClick={() => void openConsole()}><SquareTerminal size={14} aria-hidden /></IconButton>
           </>
         )}
+        <IconButton label="Open engine console" onClick={() => void openConsole()}><SquareTerminal size={14} aria-hidden /></IconButton>
         {scriptList.length > 0 ? (
           <IconButton
             label="Run a script"
