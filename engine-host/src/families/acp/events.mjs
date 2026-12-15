@@ -105,6 +105,7 @@ export function createEventHandlers({ ctx, pending, nextRequestId, emit, forSess
     }
     session.tools.set(id, merged);
     if (session.tools.size > MAX_TRACKED_TOOL_CALLS) session.tools.delete(session.tools.keys().next().value);
+    return merged;
   };
 
   const withTrackedToolCall = (session, toolCall) => {
@@ -177,17 +178,25 @@ export function createEventHandlers({ ctx, pending, nextRequestId, emit, forSess
       const modeId = text(update.currentModeId);
       if (modeId !== undefined) session.modes = { ...session.modes, currentModeId: modeId };
     }
-    const shownUpdate =
-      (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") &&
-      update.status !== "cancelled" &&
-      session.hooks.isToolCallCancelled?.(update)
-        ? { ...update, status: "cancelled" }
-        : update;
-    if (shownUpdate.sessionUpdate === "tool_call" || shownUpdate.sessionUpdate === "tool_call_update") trackTool(session, shownUpdate);
+    const normalizedUpdate = session.hooks.normalizeSessionUpdate?.(update) ?? update;
+    let shownUpdate =
+      (normalizedUpdate.sessionUpdate === "tool_call" || normalizedUpdate.sessionUpdate === "tool_call_update") &&
+      normalizedUpdate.status !== "cancelled" &&
+      session.hooks.isToolCallCancelled?.(normalizedUpdate)
+        ? { ...normalizedUpdate, status: "cancelled" }
+        : normalizedUpdate;
+    if (shownUpdate.sessionUpdate === "tool_call" || shownUpdate.sessionUpdate === "tool_call_update") {
+      const tracked = trackTool(session, shownUpdate);
+      shownUpdate = session.hooks.projectSubagentUpdate?.(tracked, shownUpdate) ?? shownUpdate;
+    }
     const run = session.run;
     if (!run || run.done) {
       ctx.log({ type: "updateWithoutRun", sessionId: session.id, sessionUpdate: String(shownUpdate.sessionUpdate) });
       return;
+    }
+    if (!run.promptStarted && session.hooks.isPromptActivity?.(shownUpdate)) {
+      run.promptStarted = true;
+      run.promptStartedResolve?.();
     }
     if (
       shownUpdate.sessionUpdate === "error" ||
@@ -242,6 +251,10 @@ export function createEventHandlers({ ctx, pending, nextRequestId, emit, forSess
       return;
     }
     const toolCall = withTrackedToolCall(session, requestToolCall(params, message));
+    const presentation = session.hooks.presentPermission?.(params, toolCall);
+    const presentedToolCall = presentation?.toolCall ?? toolCall;
+    const presentedInput = presentation?.input ?? { ...params, toolCall: presentedToolCall };
+    const presentedTool = presentation?.tool ?? permissionTool(presentedToolCall);
     const entry = {
       kind: "permission",
       session,
@@ -255,8 +268,8 @@ export function createEventHandlers({ ctx, pending, nextRequestId, emit, forSess
       type: "permission",
       ...sendIdOf(session),
       requestId: entry.requestId,
-      tool: permissionTool(toolCall),
-      input: { ...params, toolCall },
+      tool: presentedTool,
+      input: presentedInput,
       options: filterPermissionOptions(session, params),
     });
   };

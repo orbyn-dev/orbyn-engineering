@@ -191,10 +191,67 @@ pub(super) fn permission_outcome(params: &Value, verdict: &Verdict, cancelled: b
                 .find(|option| option.get("kind").and_then(Value::as_str) == Some(kind))
         })
         .and_then(|option| option.get("optionId").and_then(Value::as_str))
+        .filter(|id| !id.trim().is_empty())
         .map_or_else(
             || json!({ "outcome": "cancelled" }),
             |id| json!({ "outcome": "selected", "optionId": id }),
         )
+}
+
+fn strip_file_scheme(raw: &str) -> &str {
+    raw.strip_prefix("file://").unwrap_or(raw)
+}
+
+fn kiro_meta(params: &Value) -> Option<&serde_json::Map<String, Value>> {
+    params.pointer("/_meta/kiro").and_then(Value::as_object)
+}
+
+fn kiro_turn_approval_files(params: &Value) -> Option<Vec<String>> {
+    let kiro = kiro_meta(params)?;
+    if kiro.get("type").and_then(Value::as_str) != Some("turn_approval") {
+        return None;
+    }
+    let mut files = Vec::new();
+    for entry in kiro
+        .get("files")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let raw = entry
+            .as_str()
+            .or_else(|| entry.get("path").and_then(Value::as_str));
+        let Some(path) = raw
+            .map(str::trim)
+            .map(strip_file_scheme)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        if !files.iter().any(|seen| seen == path) {
+            files.push(path.to_owned());
+        }
+    }
+    Some(files)
+}
+
+fn kiro_consent(params: &Value) -> Option<(String, Option<&str>)> {
+    let kiro = kiro_meta(params)?;
+    if kiro.get("type").and_then(Value::as_str) == Some("turn_approval") {
+        return None;
+    }
+    let consent = kiro.get("consent").and_then(Value::as_object)?;
+    let resource = consent
+        .get("resource")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let capability = consent
+        .get("capability")
+        .and_then(Value::as_str)
+        .or_else(|| kiro.get("toolId").and_then(Value::as_str));
+    Some((resource.to_owned(), capability))
 }
 
 /// Every file a file-changing request names, so the gate scope-checks all of them.
@@ -203,7 +260,8 @@ pub(super) fn permission_outcome(params: &Value, verdict: &Verdict, cancelled: b
 ///
 /// `locations` is the protocol's own list, but some engines name a file only in `rawInput`:
 /// a move's `destination` or a single `filePath`/`file_path`/`path` field (Grok Build sends
-/// `file_path` and no `locations`). Those are files the request touches too, so they are collected and scope-checked; a duplicate is listed once.
+/// `file_path` and no `locations`), and Kiro names files under `_meta.kiro`. Those are files
+/// the request touches too, so they are collected and scope-checked; a duplicate is listed once.
 pub(super) fn gate_paths(params: &Value, kind: ActionKind) -> Vec<String> {
     if kind != ActionKind::FileChange {
         return Vec::new();
@@ -221,7 +279,10 @@ pub(super) fn gate_paths(params: &Value, kind: ActionKind) -> Vec<String> {
         .flatten()
     {
         if let Some(path) = location.get("path").and_then(Value::as_str) {
-            add(path);
+            let normalized = strip_file_scheme(path).trim();
+            if !normalized.is_empty() {
+                add(normalized);
+            }
         }
     }
     for field in ["filePath", "file_path", "path", "destination"] {
@@ -230,6 +291,17 @@ pub(super) fn gate_paths(params: &Value, kind: ActionKind) -> Vec<String> {
             .and_then(Value::as_str)
         {
             add(path);
+        }
+    }
+    if let Some(files) = kiro_turn_approval_files(params) {
+        for file in files {
+            add(&file);
+        }
+    }
+    if let Some((resource, Some("fs_write"))) = kiro_consent(params) {
+        let normalized = strip_file_scheme(&resource).trim();
+        if !normalized.is_empty() {
+            add(normalized);
         }
     }
     paths
@@ -243,6 +315,15 @@ pub(super) fn classify(params: &Value) -> (ActionKind, String, String) {
         .and_then(Value::as_str)
         .unwrap_or("Agent action")
         .to_owned();
+    if let Some(files) = kiro_turn_approval_files(params) {
+        let target = files.first().cloned().unwrap_or_else(|| title.clone());
+        let summary = if files.is_empty() {
+            title
+        } else {
+            files.join("\n")
+        };
+        return (ActionKind::FileChange, target, summary);
+    }
     let path = call
         .pointer("/locations/0/path")
         .and_then(Value::as_str)
@@ -251,18 +332,246 @@ pub(super) fn classify(params: &Value) -> (ActionKind, String, String) {
         .pointer("/rawInput/command")
         .and_then(Value::as_str)
         .map(str::to_owned);
-    match call.get("kind").and_then(Value::as_str) {
+    let tool_kind = call.get("kind").and_then(Value::as_str);
+    let (kind, target, summary) = match tool_kind {
         Some("execute") => (
             ActionKind::Command,
-            command.unwrap_or_else(|| title.clone()),
-            title,
+            command.clone().unwrap_or_else(|| title.clone()),
+            title.clone(),
         ),
         Some("edit" | "delete" | "move") => (
             ActionKind::FileChange,
-            path.unwrap_or_else(|| title.clone()),
-            title,
+            path.clone().unwrap_or_else(|| title.clone()),
+            title.clone(),
         ),
-        Some("fetch" | "search") => (ActionKind::Network, title.clone(), title),
-        _ => (ActionKind::Tool, title.clone(), title),
+        Some("fetch" | "search") => (ActionKind::Network, title.clone(), title.clone()),
+        _ => (ActionKind::Tool, title.clone(), title.clone()),
+    };
+
+    if let Some((resource, capability)) = kiro_consent(params) {
+        let has_structured_detail = command.is_some() || path.is_some();
+        let normalized = strip_file_scheme(&resource).trim().to_owned();
+        match capability {
+            Some("fs_write") => {
+                let kind = if matches!(tool_kind, Some("execute" | "fetch" | "search")) {
+                    kind
+                } else {
+                    ActionKind::FileChange
+                };
+                let target = path.unwrap_or_else(|| {
+                    if normalized.is_empty() {
+                        resource.clone()
+                    } else {
+                        normalized
+                    }
+                });
+                let summary = if has_structured_detail {
+                    title
+                } else {
+                    resource
+                };
+                return (kind, target, summary);
+            }
+            Some("fs_read") => {
+                let kind = if matches!(
+                    tool_kind,
+                    Some("execute" | "edit" | "delete" | "move" | "fetch" | "search")
+                ) {
+                    kind
+                } else {
+                    ActionKind::Tool
+                };
+                let target = path.unwrap_or_else(|| {
+                    if normalized.is_empty() {
+                        resource.clone()
+                    } else {
+                        normalized
+                    }
+                });
+                let summary = if has_structured_detail {
+                    title
+                } else {
+                    format!("Read {resource}")
+                };
+                return (kind, target, summary);
+            }
+            _ if !has_structured_detail => {
+                let summary = if tool_kind == Some("read") {
+                    format!("Read {resource}")
+                } else {
+                    resource.clone()
+                };
+                return (kind, resource, summary);
+            }
+            _ => {}
+        }
+    }
+
+    (kind, target, summary)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kiro_turn_approval_classifies_and_deduplicates_files() {
+        let params = json!({
+            "title": "Review changes",
+            "_meta": {
+                "kiro": {
+                    "type": "turn_approval",
+                    "files": [
+                        "file:///repo/src/lib.rs",
+                        { "path": "/repo/src/lib.rs" },
+                        { "path": "/repo/src/main.rs" },
+                        "   ",
+                        { "path": "file:///repo/src/main.rs" }
+                    ]
+                }
+            }
+        });
+        let (kind, target, summary) = classify(&params);
+        assert_eq!(kind, ActionKind::FileChange);
+        assert_eq!(target, "/repo/src/lib.rs");
+        assert_eq!(summary, "/repo/src/lib.rs\n/repo/src/main.rs");
+        assert_eq!(
+            gate_paths(&params, kind),
+            vec!["/repo/src/lib.rs", "/repo/src/main.rs"]
+        );
+    }
+
+    #[test]
+    fn kiro_consent_fs_write_classifies_as_file_change_and_populates_gate_paths() {
+        let params = json!({
+            "toolCall": { "title": "Write file" },
+            "_meta": {
+                "kiro": {
+                    "toolId": "fs_write",
+                    "consent": {
+                        "resource": "file:///repo/Cargo.toml"
+                    }
+                }
+            }
+        });
+        let (kind, target, summary) = classify(&params);
+        assert_eq!(kind, ActionKind::FileChange);
+        assert_eq!(target, "/repo/Cargo.toml");
+        assert_eq!(summary, "file:///repo/Cargo.toml");
+        assert_eq!(gate_paths(&params, kind), vec!["/repo/Cargo.toml"]);
+    }
+
+    #[test]
+    fn kiro_consent_fs_read_classifies_as_tool_with_read_summary() {
+        let params = json!({
+            "toolCall": { "title": "Read file" },
+            "_meta": {
+                "kiro": {
+                    "consent": {
+                        "capability": "fs_read",
+                        "resource": "/etc/hosts"
+                    }
+                }
+            }
+        });
+        let (kind, target, summary) = classify(&params);
+        assert_eq!(kind, ActionKind::Tool);
+        assert_eq!(target, "/etc/hosts");
+        assert_eq!(summary, "Read /etc/hosts");
+        assert!(gate_paths(&params, kind).is_empty());
+    }
+
+    #[test]
+    fn kiro_consent_fallback_uses_resource_only_without_command_or_location() {
+        let bare = json!({
+            "toolCall": { "title": "Run tool" },
+            "_meta": {
+                "kiro": {
+                    "toolId": "mcp_fetch",
+                    "consent": {
+                        "resource": "https://example.test/api"
+                    }
+                }
+            }
+        });
+        let (kind, target, summary) = classify(&bare);
+        assert_eq!(kind, ActionKind::Tool);
+        assert_eq!(target, "https://example.test/api");
+        assert_eq!(summary, "https://example.test/api");
+
+        let with_command = json!({
+            "toolCall": {
+                "kind": "execute",
+                "title": "Run cargo test",
+                "rawInput": { "command": "cargo test" }
+            },
+            "_meta": {
+                "kiro": {
+                    "toolId": "shell",
+                    "consent": {
+                        "resource": "ignored-when-command-exists"
+                    }
+                }
+            }
+        });
+        let (kind, target, summary) = classify(&with_command);
+        assert_eq!(kind, ActionKind::Command);
+        assert_eq!(target, "cargo test");
+        assert_eq!(summary, "Run cargo test");
+    }
+
+    #[test]
+    fn permission_outcome_fails_closed_when_only_allow_always_is_offered() {
+        let params = json!({
+            "options": [
+                { "kind": "allow_always", "optionId": "always-1" },
+                { "kind": "reject_once", "optionId": "deny-1" }
+            ]
+        });
+        assert_eq!(
+            permission_outcome(&params, &Verdict::Allow, false),
+            json!({ "outcome": "cancelled" })
+        );
+
+        let with_once = json!({
+            "options": [
+                { "kind": "allow_always", "optionId": "always-1" },
+                { "kind": "allow_once", "optionId": "once-1" }
+            ]
+        });
+        assert_eq!(
+            permission_outcome(&with_once, &Verdict::Allow, false),
+            json!({ "outcome": "selected", "optionId": "once-1" })
+        );
+
+        let blank_once = json!({
+            "options": [
+                { "kind": "allow_once", "optionId": "   " }
+            ]
+        });
+        assert_eq!(
+            permission_outcome(&blank_once, &Verdict::Allow, false),
+            json!({ "outcome": "cancelled" })
+        );
+    }
+
+    #[test]
+    fn gate_paths_strips_file_scheme_from_locations_and_dedupes_with_kiro_files() {
+        let params = json!({
+            "toolCall": {
+                "kind": "edit",
+                "locations": [{ "path": "file:///work/a.ts" }]
+            },
+            "_meta": {
+                "kiro": {
+                    "type": "turn_approval",
+                    "files": ["file:///work/a.ts"]
+                }
+            }
+        });
+        assert_eq!(
+            gate_paths(&params, ActionKind::FileChange),
+            vec!["/work/a.ts"]
+        );
     }
 }

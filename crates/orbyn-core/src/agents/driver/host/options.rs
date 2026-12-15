@@ -305,7 +305,11 @@ pub fn acp(spec: &RunSpec, agent: &HostAcpAgent) -> Result<Value> {
     if let Some(effort) = &spec.effort {
         options.insert("effort".into(), json!(effort));
     }
-    if let Some(mode) = spec.options.get(crate::agents::selection::MODE) {
+    if let Some(mode) = spec
+        .options
+        .get(crate::agents::selection::MODE)
+        .or_else(|| spec.options.get("config:mode"))
+    {
         options.insert("mode".into(), json!(mode));
     }
     options.insert(

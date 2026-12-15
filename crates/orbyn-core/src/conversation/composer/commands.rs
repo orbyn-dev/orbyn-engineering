@@ -5,6 +5,7 @@ use orbyn_contracts::{EngineTier, SlashCommand};
 use crate::app::Core;
 use crate::error::Result;
 use crate::tools::claude_skills::{self, ClaudeSkill};
+use crate::tools::fx_skills::{self, FxSkill};
 use crate::tools::pi_skills::{self, PiSkill};
 
 const MAX_COMMAND_FILES: usize = 500;
@@ -101,6 +102,11 @@ impl Core {
                 .into_iter()
                 .map(|skill| (skill.name, skill.description))
                 .collect(),
+            "fx" => self
+                .fx_skills(checkout, trusted)
+                .into_iter()
+                .map(|skill| (skill.name, skill.description))
+                .collect(),
             "pi" => self
                 .pi_skills(checkout, trusted)
                 .into_iter()
@@ -122,6 +128,13 @@ impl Core {
         };
         let plugin_cache = std::env::var_os(claude_skills::PLUGIN_CACHE_ENV).map(PathBuf::from);
         claude_skills::discover(&config, checkout, &base, plugin_cache.as_deref())
+    }
+
+    /// fx's own skills for this thread: `~/.fx/skills`, workspace `.fx/skills`
+    /// and `skills/` (only when `trusted` is true), and compatibility roots.
+    fn fx_skills(&self, checkout: &Path, trusted: bool) -> Vec<FxSkill> {
+        let home = claude_skills::home();
+        fx_skills::discover(home.as_deref(), checkout, trusted)
     }
 
     /// Pi's own skills for this thread: `$PI_CODING_AGENT_DIR/skills` (or
