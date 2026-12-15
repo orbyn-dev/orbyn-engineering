@@ -412,3 +412,40 @@ fn plain_value(value: &Value) -> String {
         _ => String::new(),
     }
 }
+
+const MAX_INLINE_IMAGE_DATA_CHARS: usize = 4 * 1024 * 1024;
+
+/// Projects a host `generated-image` delta into an AG-UI custom event for thread display.
+pub(super) fn generated_image_event(update: &Value) -> Option<crate::agents::driver::EngineEvent> {
+    let mut payload = serde_json::Map::new();
+    if let Some(call_id) = update.get("callId").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+        payload.insert("callId".into(), Value::String(call_id.to_owned()));
+    }
+    if let Some(file_path) = update.get("filePath").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+        payload.insert("filePath".into(), Value::String(file_path.to_owned()));
+    }
+    if let Some(description) = update.get("description").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+        payload.insert("description".into(), Value::String(capped(description, MAX_RESULT_CHARS)));
+    }
+    if let Some(image_data) = update.get("imageData").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+        if image_data.len() <= MAX_INLINE_IMAGE_DATA_CHARS {
+            payload.insert("imageData".into(), Value::String(image_data.to_owned()));
+        } else {
+            payload.insert("inlineDataOmitted".into(), Value::Bool(true));
+        }
+    }
+    if update.get("inlineDataOmitted").and_then(Value::as_bool) == Some(true) {
+        payload.insert("inlineDataOmitted".into(), Value::Bool(true));
+    }
+    let omitted = payload.get("inlineDataOmitted").and_then(Value::as_bool) == Some(true);
+    if !payload.contains_key("filePath") && !payload.contains_key("imageData") && !omitted {
+        return None;
+    }
+    Some(
+        orbyn_contracts::AgUiEvent::Custom {
+            name: "generated_image".into(),
+            value: Value::Object(payload),
+        }
+        .into(),
+    )
+}

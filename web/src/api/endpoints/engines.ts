@@ -13,6 +13,11 @@ import type { WebhookEndpoint } from "../../generated/WebhookEndpoint";
 import type {
   ApplyAllResult,
   CleanupPreview,
+  CursorAuthCancelResponse,
+  CursorAuthLoginRequest,
+  CursorAuthLoginStart,
+  CursorAuthLogoutResponse,
+  CursorAuthStatus,
   CustomEngine,
   EditorInfo,
   EngineFeedbackReceipt,
@@ -132,4 +137,26 @@ export const engineEndpoints = {
 
   gateHistory: (signal?: AbortSignal) =>
     request<GateHistorySummary>("GET", "/api/gate/history", undefined, signal),
+
+  /** Option B per-instance browser sign-in status for Grok Build (Cursor). */
+  getCursorAuthStatus: (instanceId?: string, signal?: AbortSignal) => {
+    const trimmed = instanceId?.trim();
+    const qs = trimmed ? `?instance_id=${q(trimmed)}` : "";
+    return request<CursorAuthStatus>("GET", `/api/settings/cursor-auth${qs}`, undefined, signal);
+  },
+  /** Starts an Option B per-instance browser sign-in flow for Grok Build (Cursor). */
+  startCursorBrowserLogin: (body: CursorAuthLoginRequest = {}) =>
+    request<CursorAuthLoginStart>("POST", "/api/settings/cursor-auth/login", body),
+  /** Signs out a Grok Build (Cursor) instance and stops any active threads on it. */
+  logoutCursorAuth: (instanceId?: string) => {
+    const trimmed = instanceId?.trim();
+    const qs = trimmed ? `?instance_id=${q(trimmed)}` : "";
+    return request<CursorAuthLogoutResponse>("POST", `/api/settings/cursor-auth/logout${qs}`);
+  },
+  /** Cancels an in-progress Grok Build (Cursor) browser sign-in flow. */
+  cancelCursorAuth: (instanceId?: string) => {
+    const trimmed = instanceId?.trim();
+    const qs = trimmed ? `?instance_id=${q(trimmed)}` : "";
+    return request<CursorAuthCancelResponse>("POST", `/api/settings/cursor-auth/cancel${qs}`);
+  },
 };

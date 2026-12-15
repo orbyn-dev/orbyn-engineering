@@ -25,6 +25,7 @@ import { ClaudePathBanner, ClaudePathSettings } from "./ClaudePath";
 import { GEMINI_ACP_DETAIL_NOTICE } from "./providerDetailFamily";
 import { KeyStorageRow } from "../engineHost/KeyStorage";
 import { EngineGapCard } from "../engineHost/NeedsAttention";
+import { CursorCard } from "./cursor/CursorCard";
 import "./providersUnified.css";
 
 /** True when an OpenCode version string reports a major version below the 2.0.0 minimum. */
@@ -137,6 +138,7 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
         <SettingRow title="Location"><code className="set-path" title={engine.path ?? undefined}>{engine.path ?? "Not found"}</code></SettingRow>
         {claudePath ? <ClaudePathSettings /> : null}
       </SettingGroup>
+      {family === "cursor" ? <CursorCard engine={engine} store={store} /> : null}
       {family === "gemini" ? <p className="setting-line-desc">{GEMINI_ACP_DETAIL_NOTICE}</p> : null}
       {claudePath ? null : <EngineHostCard engineId={family} />}
       <EngineGapCard engine={engine} />

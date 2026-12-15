@@ -4,6 +4,8 @@ import type { EngineLimits, EngineStatus, LimitsOverview } from "../../api/types
 import { NativeButton, StatusPill } from "../../ui/native";
 import { ProviderLogo } from "../../product/ui/ProviderLogo";
 import { routeHref } from "../../product/state/route";
+import { formatBilledCents } from "./usageModel";
+import "./support/usageLimitsHead.css";
 
 /** How long Limits may load before the page stops waiting for the engine. */
 export const LIMITS_WAIT_MS = 8000;
@@ -15,8 +17,16 @@ const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const two = (n: number) => String(n).padStart(2, "0");
 
-/** The window's name as the design words it: "5-hour window", "Weekly limit". */
-function windowName(label: string, minutes: number | null | undefined): string {
+/** Canonical short labels for Grok Build (Cursor) quota windows. */
+const CURSOR_WINDOW_LABELS: Record<string, string> = {
+  totalPercentUsed: "Total",
+  autoPercentUsed: "Auto",
+  apiPercentUsed: "API",
+};
+
+/** The window's name as the design words it: "5-hour window", "Weekly limit", or Cursor's "Total"/"Auto"/"API". */
+function windowName(label: string, minutes: number | null | undefined, id?: string): string {
+  if (id && id in CURSOR_WINDOW_LABELS) return CURSOR_WINDOW_LABELS[id]!;
   const m = minutes === null || minutes === undefined ? null : Number(minutes);
   if (m === 10080) return "Weekly limit";
   if (m && m >= 1440 && m % 1440 === 0) return `${m / 1440}-day window`;
@@ -133,6 +143,11 @@ export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsVi
   const claude = present("claude");
   const codex = present(WINDOW_ENGINE);
   const codexWindows = reported.get(WINDOW_ENGINE)?.windows ?? [];
+  const cursorLimits = reported.get("cursor");
+  const cursorHasReport =
+    cursorLimits !== undefined &&
+    (cursorLimits.windows.length > 0 || formatBilledCents(cursorLimits.billed_cents) !== null);
+  const cursorFailed = !cursorHasReport && failed.has("cursor");
   // A status sign-out can arrive after the last fresh limits response.
   const signedOut = codex && known.get(WINDOW_ENGINE)?.auth === "logged_out";
   const codexFailed = codex && !signedOut && failed.has(WINDOW_ENGINE);
@@ -146,11 +161,12 @@ export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsVi
       ...data.engines.map((entry) => entry.engine),
       ...data.unavailable.map((entry) => entry.engine),
     ]),
-  ].filter((id) => id !== "claude" && id !== WINDOW_ENGINE);
-  const listed = others.length > 0 || codexFailed;
-  const empty = !claude && !codex && !listed;
+  ].filter((id) => id !== "claude" && id !== WINDOW_ENGINE && !(id === "cursor" && (cursorHasReport || cursorFailed)));
+  const listed = others.length > 0 || codexFailed || cursorFailed;
+  const empty = !claude && !codex && !cursorHasReport && !listed;
   const plan = (id: string) => reported.get(id)?.plan;
   const title = (id: string) => (plan(id) ? `${nameOf(id)} · ${plan(id)}` : nameOf(id));
+  const cursorBilled = formatBilledCents(cursorLimits?.billed_cents);
 
   return (
     <div className="usage-body limits" data-limits>
@@ -183,7 +199,28 @@ export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsVi
             </div>
           ) : codexWindows.length > 0 ? (
             codexWindows.map((entry) => (
-              <WindowRow onCheck={onCheck} key={entry.id} name={windowName(entry.label, entry.window_minutes)} used={entry.used_percent} resets={entry.resets_at} />
+              <WindowRow onCheck={onCheck} key={entry.id} name={windowName(entry.label, entry.window_minutes, entry.id)} used={entry.used_percent} resets={entry.resets_at} />
+            ))
+          ) : (
+            <NotReportedRow label="Subscription window" />
+          )}
+        </section>
+      ) : null}
+      {cursorHasReport && cursorLimits ? (
+        <section className="limit-group" aria-label={title("cursor")}>
+          <div className="limit-group-head">
+            <h2>{title("cursor")}</h2>
+            {cursorBilled ? <StatusPill tone="idle" label={cursorBilled} /> : null}
+          </div>
+          {cursorLimits.windows.length > 0 ? (
+            cursorLimits.windows.map((entry) => (
+              <WindowRow
+                onCheck={onCheck}
+                key={entry.id}
+                name={windowName(entry.label, entry.window_minutes, entry.id)}
+                used={entry.used_percent}
+                resets={entry.resets_at}
+              />
             ))
           ) : (
             <NotReportedRow label="Subscription window" />
@@ -201,6 +238,15 @@ export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsVi
             <ProviderRow id={WINDOW_ENGINE} name={nameOf(WINDOW_ENGINE)} tone="failed" note={"Couldn\u2019t read the limit."}>
               {onRetry ? (
                 <NativeButton size="sm" variant="secondary" onClick={() => onRetry(WINDOW_ENGINE)}>
+                  Try again
+                </NativeButton>
+              ) : null}
+            </ProviderRow>
+          ) : null}
+          {cursorFailed ? (
+            <ProviderRow id="cursor" name={nameOf("cursor")} tone="failed" note={"Couldn\u2019t read the limit."}>
+              {onRetry ? (
+                <NativeButton size="sm" variant="secondary" onClick={() => onRetry("cursor")}>
                   Try again
                 </NativeButton>
               ) : null}

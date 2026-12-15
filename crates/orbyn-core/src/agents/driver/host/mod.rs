@@ -16,6 +16,7 @@
 //! `run` (one turn), `driver` (the `EngineDriver`).
 
 mod acp;
+pub mod cursor;
 mod delta;
 mod driver;
 mod options;
@@ -34,7 +35,7 @@ mod support;
 #[cfg(test)]
 mod tests;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, Weak};
 
 pub use acp::HostAcpAgent;
@@ -113,15 +114,20 @@ fn platform_supported() -> bool {
 /// are built, so it is bound once, later; until then no key is handed out.
 pub type CoreCell = Arc<OnceLock<Weak<Core>>>;
 
-/// Non-secret presence check for whether `family` has a saved API key in the OS keychain.
+/// Non-secret presence check for whether `family` has a saved API key in the OS keychain
+/// (or, for Cursor, an unexpired Option B browser auth file under `<data_dir>/cursor-auth`).
 fn saved_key_check(core: CoreCell, family: &'static str) -> SavedKeyCheck {
     Arc::new(move || {
         let Some(core) = core.get().and_then(Weak::upgrade) else {
             return false;
         };
-        core.engine_credentials_status(family).is_ok_and(|status| {
+        if core.engine_credentials_status(family).is_ok_and(|status| {
             status.present && status.state == orbyn_contracts::EngineCredentialsState::Saved
-        })
+        }) {
+            return true;
+        }
+        family == "cursor"
+            && cursor::has_saved_browser_auth(&core.config.data_dir.join("cursor-auth"), None)
     })
 }
 /// The secret source of a family: every spawn asks the core, which honours the person's per-engine
@@ -153,10 +159,15 @@ enum Slot {
 pub struct HostHub {
     slots: Vec<Slot>,
     core: CoreCell,
+    cursor_auth_dir: Option<PathBuf>,
 }
 
 impl HostHub {
     pub fn new(config: &HostConfig) -> Self {
+        Self::new_with_cursor_auth_dir(config, None)
+    }
+
+    pub fn new_with_cursor_auth_dir(config: &HostConfig, cursor_auth_dir: Option<&Path>) -> Self {
         let core = CoreCell::default();
         let claude = if !platform_supported() {
             Slot::NotUsed("claude", NotUsed::UnsupportedPlatform)
@@ -218,12 +229,19 @@ impl HostHub {
         } else if !config.cursor {
             Slot::NotUsed("cursor", NotUsed::FlagOff)
         } else {
+            let mut env = vec![("ORBYN_ENGINE_HOST_CURSOR".into(), "1".into())];
+            if let Some(dir) = cursor_auth_dir {
+                env.push((
+                    "ORBYN_CURSOR_AUTH_DIR".into(),
+                    dir.to_string_lossy().into_owned(),
+                ));
+            }
             Slot::Pool(Pool::new(
                 "cursor",
                 HostSpec {
                     program: config.program.clone(),
                     args: vec!["cursor".into()],
-                    env: vec![("ORBYN_ENGINE_HOST_CURSOR".into(), "1".into())],
+                    env,
                     instance: "cursor-default".into(),
                 },
                 config.timings.clone(),
@@ -251,7 +269,11 @@ impl HostHub {
             ))
         };
         let slots = vec![claude, acp, cursor, pi, muse];
-        Self { slots, core }
+        Self {
+            slots,
+            core,
+            cursor_auth_dir: cursor_auth_dir.map(Path::to_path_buf),
+        }
     }
 
     /// Hands the hub the core that owns the person's keys. Called once, when the core is shared.
@@ -335,6 +357,9 @@ impl HostHub {
                     .with_path(path);
                 if family == "cursor" {
                     driver = driver.with_saved_key(saved_key_check(self.core.clone(), "cursor"));
+                    if let Some(dir) = &self.cursor_auth_dir {
+                        driver = driver.with_cursor_auth_dir(dir.clone());
+                    }
                 }
                 return Arc::new(driver);
             }
@@ -421,6 +446,11 @@ impl HostHub {
         self.slots
             .iter()
             .any(|slot| matches!(slot, Slot::Pool(pool) if pool.family == family))
+    }
+
+    /// The Cursor host pool, when enabled on this platform.
+    pub fn cursor_pool(&self) -> Option<&Arc<Pool>> {
+        self.pool_of("cursor").ok()
     }
 
     /// The person stopped a family's host (see [`Pool::stop`]).

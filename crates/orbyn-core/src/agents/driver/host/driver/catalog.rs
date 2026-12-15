@@ -276,7 +276,7 @@ pub(super) async fn begin(
         .await
         .map_err(BeginError::Open)?;
     let text = HostDriver::message(family, spec);
-    let message = if family == "pi" && !spec.attachments.is_empty() {
+    let message = if matches!(family, "pi" | "cursor") && !spec.attachments.is_empty() {
         let attachments: Vec<String> = spec
             .attachments
             .iter()
@@ -341,7 +341,14 @@ pub(super) fn apply_host_family_capabilities(
             capabilities.fork = true;
             capabilities.revert = true;
         }
-        "cursor" | "muse" | "acp" => {
+        "cursor" => {
+            capabilities.background_tasks = true;
+            capabilities.stop_task = true;
+            capabilities.steer = true;
+            capabilities.fork = false;
+            capabilities.revert = true;
+        }
+        "muse" | "acp" => {
             capabilities.background_tasks = false;
             capabilities.stop_task = false;
             capabilities.steer = true;

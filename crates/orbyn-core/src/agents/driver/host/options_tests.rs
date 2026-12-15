@@ -48,19 +48,23 @@ fn absent_choices_are_left_out_and_extra_folders_are_the_library() {
 }
 
 #[test]
-fn cursor_options_are_model_mode_and_mcp_only() {
+fn cursor_options_carry_model_mode_runtime_policy_and_mcp() {
     let mut spec = run_spec();
     spec.model = Some("composer-2.5".into());
+    spec.mode = PermissionMode::Supervised;
     let options = super::cursor(&spec);
+    assert_eq!(options["model"], json!({"id": "composer-2.5"}));
+    assert_eq!(options["mode"], "agent");
+    assert_eq!(options["runtimeMode"], "supervised");
+    assert_eq!(options["autoReview"], true);
+    assert_eq!(options["expandWorkspaceMcp"], false);
     assert_eq!(
-        options,
-        json!({
-            "model": {"id": "composer-2.5"},
-            "mode": "agent",
-            "mcpServers": {
-                "orbyn_engineering": {"type": "http", "url": "http://127.0.0.1:1/mcp/x"}
-            }
-        })
+        options["local"]["sandboxOptions"]["enabled"],
+        json!(!cfg!(windows))
+    );
+    assert_eq!(
+        options["mcpServers"]["orbyn_engineering"],
+        json!({"type": "http", "url": "http://127.0.0.1:1/mcp/x"})
     );
     assert!(
         options.get("context").is_none(),

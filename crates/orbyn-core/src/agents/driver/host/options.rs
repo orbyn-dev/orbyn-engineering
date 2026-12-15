@@ -69,23 +69,10 @@ pub fn claude(spec: &RunSpec, claude_path: Option<&Path>) -> Value {
     Value::Object(options)
 }
 
-/// Cursor: the SDK's `AgentOptions`/`SendOptions` fields this host reads. The model is the
-/// SDK's `{id}` selection, mode is `agent`, and the run's MCP endpoint is an HTTP
-/// server the host hands to the SDK. There is no context field in the recorded calls, so
-/// none is invented here.
+/// Cursor: delegates to `cursor::open_options` (`mode`, `runtimeMode`, `autoReview`,
+/// Windows-safe sandbox, workspace MCP expansion, and per-instance auth state).
 pub fn cursor(spec: &RunSpec) -> Value {
-    let mut options = Map::new();
-    if let Some(model) = &spec.model {
-        options.insert("model".into(), json!({ "id": model }));
-    }
-    options.insert("mode".into(), json!("agent"));
-    if let Some(url) = &spec.mcp_url {
-        options.insert(
-            "mcpServers".into(),
-            json!({ (MCP_SERVER_NAME): { "type": "http", "url": url } }),
-        );
-    }
-    Value::Object(options)
+    super::cursor::open_options(spec, None, None)
 }
 
 /// Muse Code: the model id and effort its session and turn start accept. The approval

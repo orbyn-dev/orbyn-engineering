@@ -223,6 +223,7 @@ fn the_most_used_window_counts_and_only_a_full_one_is_exhausted() {
             })
             .collect(),
         plan: None,
+        billed_cents: None,
     };
     let view = |used: &[f64]| engine("codex").with_limits(&limits(used));
     assert_eq!(view(&[10.0, 40.5]).used_percent, Some(40));
