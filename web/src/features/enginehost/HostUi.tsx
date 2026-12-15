@@ -1,15 +1,17 @@
-import { CircleAlert, Info, Loader2 } from "lucide-react";
+import { CircleAlert, Info } from "lucide-react";
 import { useRef, useState } from "react";
 import { api } from "../../api/client";
 import { toFailure } from "../../lib/useAsync";
 import { navigate } from "../../product/state/route";
 import { useWorkspace } from "../../product/state/workspace";
 import { Button } from "../../ui/controls";
+import { StatusPill, type StatusPillTone } from "../../ui/native";
 import type { HostRow, HostState } from "./contract";
 import "./enginehost.css";
 import { cannotSend, type Gap, type GapAction } from "./gaps";
 import { engineHostApi, hostWritable, useEngineHosts } from "./hostApi";
 import { cantStartLead, mismatchLine, plain } from "./hostText";
+import type { Chip } from "./hostText";
 import { isClaudeEngine, useClaudeEnginePath } from "../../product/engines/claudePath";
 
 /** The host row for an engine, or null while the service reports none. */
@@ -70,6 +72,13 @@ function GapButton({ gap, host }: { gap: Gap; host: HostRow | null }) {
   );
 }
 
+const STATUS_TONE: Record<Chip["tone"], StatusPillTone> = {
+  ok: "done",
+  info: "working",
+  err: "failed",
+  plain: "idle",
+};
+
 /**
  * An engine's row in the engine picker when its host is not ready: in place of its models, in the same slot. It is not a
  * model, so nothing in it can be picked, and Try again, Update Orbyn, Sign in again and Check again are its only live parts.
@@ -83,9 +92,7 @@ export function PickerGapRow({ gap, host, showChip = true }: { gap: Gap; host: H
         <small>{gap.sentence}</small>
       </span>
       <span className="eh-gap-end">
-        {showChip ? <span className={chip.tone === "plain" ? "set-pill dot" : `set-pill ${chip.tone}${chip.spin ? "" : " dot"}`}>
-          {chip.spin ? <Loader2 size={11} className="spin" aria-hidden /> : null}{chip.label}
-        </span> : null}
+        {showChip ? <StatusPill tone={STATUS_TONE[chip.tone]} label={chip.label} /> : null}
         <GapButton gap={gap} host={host} />
       </span>
     </div>
@@ -233,7 +240,7 @@ function ClaudeComposerHostLine({ line }: { line: HostLine }) {
   const Icon = waiting ? Info : CircleAlert;
   return (
     <div className={`eh-line${waiting ? " info" : ""}`} role="alert" data-send="on">
-      <Icon size={16} aria-hidden />
+      <Icon size={16} strokeWidth={1.5} aria-hidden />
       <span>{sentence}{error ? ` ${error}` : ""}</span>
       <div className="eh-line-actions">
         <ClaudeHostActions host={line.host} onError={setError} />
@@ -250,7 +257,7 @@ function EngineComposerHostLine({ line }: { line: HostLine }) {
   const text = `${engineName} can’t send: its engine host is unavailable and ${engineName} has no other way to run here.${last}`;
   return (
     <div className="eh-line" role="alert" data-send="off">
-      <CircleAlert size={16} aria-hidden />
+      <CircleAlert size={16} strokeWidth={1.5} aria-hidden />
       <span>{text}{once.error ? ` ${once.error}` : ""}</span>
       {hostWritable() ? <Button small busy={once.busy} onClick={once.click}>Restart engine host</Button> : null}
     </div>

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import { Button, Field } from "../../ui/controls";
+import { Field } from "../../ui/controls";
+import { NativeButton } from "../../ui/native";
 import { Dialog } from "../../ui/Dialog";
 import type { AccountConfirmAction } from "../../generated/AccountConfirmAction";
 import type { AccountConnectPolicy } from "../../generated/AccountConnectPolicy";
@@ -40,6 +41,7 @@ export function ConfirmItsYou({ action, deviceId, policy, subject, confirmLabel 
   const [problem, setProblem] = useState<Problem | null>(null);
   const [wait, setWait] = useState<Wait | null>(null);
   const field = useRef<HTMLInputElement>(null);
+  const focusRaf = useRef<number | null>(null);
   // The confirmation this dialog made and has not used: dropped if the dialog goes away without using it.
   const held = useRef<string | null>(null);
   const spinning = useAfter(busy);
@@ -76,13 +78,21 @@ export function ConfirmItsYou({ action, deviceId, policy, subject, confirmLabel 
       if (found.kind !== "network") setPassword("");
       if (found.kind === "throttled") setWait({ seconds: found.seconds, at: Date.now() });
       setBusy(false);
-      requestAnimationFrame(() => field.current?.focus());
+      if (focusRaf.current !== null) cancelAnimationFrame(focusRaf.current);
+      focusRaf.current = requestAnimationFrame(() => {
+        focusRaf.current = null;
+        field.current?.focus();
+      });
     }
   };
 
   // The page took the dialog away (the session ended, a navigation): the confirmation it made and did not use is dropped too.
   useEffect(
     () => () => {
+      if (focusRaf.current !== null) {
+        cancelAnimationFrame(focusRaf.current);
+        focusRaf.current = null;
+      }
       const nonce = held.current;
       held.current = null;
       if (nonce) void accountApi.cancelConfirmation(nonce).catch(() => undefined);
@@ -109,10 +119,10 @@ export function ConfirmItsYou({ action, deviceId, policy, subject, confirmLabel 
       busy={busy}
       footer={
         <>
-          <Button onClick={giveUp} disabled={busy}>Cancel</Button>
-          <Button type="submit" form="confirm-its-you" tone="primary" busy={busy && spinning} disabled={busy || throttled || !password}>
+          <NativeButton onClick={giveUp} disabled={busy}>Cancel</NativeButton>
+          <NativeButton type="submit" form="confirm-its-you" variant="primary" busy={busy && spinning} disabled={busy || throttled || !password}>
             {busy && spinning ? "Checking…" : network ? "Try again" : confirmLabel}
-          </Button>
+          </NativeButton>
         </>
       }
     >

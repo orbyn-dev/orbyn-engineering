@@ -10,6 +10,7 @@ import {
 } from "../../../product/engines/claudePath";
 import { useHostFor } from "../../enginehost";
 import { ProviderLogo } from "../../../product/ui/ProviderLogo";
+import { StatusPill } from "../../../ui/native";
 import { HostChip } from "../engineHost/HostParts";
 import "./providersUnified.css";
 
@@ -132,7 +133,7 @@ export function ClaudeCollapsibleRow({
             ) : (
               <span className="name">Claude</span>
             )}
-            <span className="set-pill prov-mode-badge">{claudePath === "cli" ? "CLI" : "SDK"}</span>
+            <StatusPill tone="idle" label={claudePath === "cli" ? "CLI" : "SDK"} className="prov-mode-badge" />
           </span>
           {note ? <span className="sub">{note}</span> : null}
           {signedOutCommand ? <span className="sub mono">{signedOutCommand}</span> : null}
@@ -182,7 +183,7 @@ export function ClaudeCollapsibleRow({
                 <span>
                   <span className="prov-claude-option-title">
                     Claude SDK
-                    <span className="set-pill">Default</span>
+                    <StatusPill tone="idle" label="Default" />
                     <ClaudeHostChip engineId={engine.id} />
                   </span>
                   <span className="prov-claude-option-desc">{CLAUDE_SDK_NOTE}</span>

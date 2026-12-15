@@ -21,7 +21,7 @@ describe("the Account category in Settings", () => {
     expect(await screen.findByText("Quit confirmation")).toBeVisible();
     expect(screen.getByText("New threads start in")).toBeVisible();
     expect(screen.getByText("Thread notifications")).toBeVisible();
-    expect(screen.getByText("In-app notifications")).toBeVisible();
+    expect(screen.getByText("In-app notifications", { selector: ".setting-line-title" })).toBeVisible();
     expect(screen.queryByText("Open at launch")).toBeNull();
     expect(screen.queryByText("Send anonymous crash reports")).toBeNull();
   });

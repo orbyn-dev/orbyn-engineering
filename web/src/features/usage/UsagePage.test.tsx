@@ -483,10 +483,10 @@ it("usage-claude-windows-signedout: uses the short Claude Code line when Codex i
   expect(await screen.findByText("Claude Code doesn\u2019t report one.")).toBeVisible();
 });
 
-it("draws Cu for Cursor and X for Codex on the provider tiles", async () => {
+it("draws the Cursor provider logo on the provider row", async () => {
   setEngines(engine("cursor-agent", "Cursor Agent"));
   await openLimits();
-  expect(await screen.findByText("Cu")).toBeInTheDocument();
+  expect(((await screen.findByText("Cursor Agent")).closest(".limit-prow") as HTMLElement).querySelector('.provider-logo[data-provider="cursor"]')).not.toBeNull();
 });
 
 it("usage-claude-windows-loading: keeps Claude Code's row while Codex is asked, with a placeholder bar and no figure", async () => {
@@ -601,12 +601,12 @@ it("usage-providers, usage-providers-unsupported: gives each provider a Not repo
   const group = await screen.findByRole("region", { name: "Reported by each engine" });
   expect(within(group).getByRole("heading", { name: "Reported by each engine" })).toBeVisible();
   expect(within(group).getByText(/Orbyn reads a limit through the engine\u2019s own CLI or a supported session protocol, not from token files or a provider\u2019s quota endpoint, so a provider with no such route says so\./)).toBeVisible();
-  for (const name of ["OpenCode Go", "Antigravity", "Cursor", "Grok"]) {
+  for (const [name, brand] of [["OpenCode Go", "opencode"], ["Antigravity", "custom"], ["Cursor", "cursor"], ["Grok", "custom"]] as const) {
     const rowOf = within(group).getByText(name).closest(".limit-prow") as HTMLElement;
     expect(within(rowOf).getByText("No supported route yet")).toBeVisible();
     expect(within(rowOf).getByText("Not reported")).toBeVisible();
+    expect(rowOf.querySelector(`.provider-logo[data-provider="${brand}"]`)).not.toBeNull();
   }
-  for (const tile of ["O", "A", "Cu", "G"]) expect(within(group).getByText(tile)).toBeInTheDocument();
   expect(within(group).queryByRole("button")).toBeNull();
   expect(screen.queryByRole("meter")).toBeNull();
   expect(screen.queryByText(/% used/)).toBeNull();

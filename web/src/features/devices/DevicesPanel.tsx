@@ -2,7 +2,8 @@ import { MoreHorizontal, RefreshCw, Smartphone } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ApiFailure } from "../../api/client";
 import { useUi } from "../../product/state/ui";
-import { Button, IconButton, Pill } from "../../ui/controls";
+import { IconButton } from "../../ui/controls";
+import { NativeButton, StatusPill } from "../../ui/native";
 import { Menu, type MenuItem } from "../../ui/Menu";
 import { Presence } from "../../ui/Presence";
 import { devicesApi, useApiVersion, useDevices } from "./api";
@@ -129,12 +130,12 @@ export function DevicesPanel({ threadId = "", initialTabMenu = false }: { thread
       <div className="dev-head">
         <div className="dev-head-title">
           <b>Devices</b>
-          <Pill tone="info">Beta</Pill>
+          <StatusPill tone="preview" label="Beta" />
         </div>
         <div className="dev-head-actions">
-          {view !== "devices" ? <Button small tone="quiet" onClick={() => setView("devices")}>Back to devices</Button> : null}
+          {view !== "devices" ? <NativeButton size="sm" variant="ghost" onClick={() => setView("devices")}>Back to devices</NativeButton> : null}
           <IconButton label="Refresh devices" onClick={() => { setOverrides(new Map()); setGone(new Set()); setNotice(""); setFailure(""); reload(); }} disabled={busy}>
-            <RefreshCw size={14} aria-hidden />
+            <RefreshCw size={14} strokeWidth={1.5} aria-hidden />
           </IconButton>
           <IconButton
             label="Devices menu"
@@ -145,7 +146,7 @@ export function DevicesPanel({ threadId = "", initialTabMenu = false }: { thread
               setMenu(menu ? null : { x: rect.right - 200, y: rect.bottom + 4 });
             }}
           >
-            <MoreHorizontal size={14} aria-hidden />
+            <MoreHorizontal size={14} strokeWidth={1.5} aria-hidden />
           </IconButton>
         </div>
       </div>
@@ -211,10 +212,10 @@ export function DevicesPanel({ threadId = "", initialTabMenu = false }: { thread
                 {devices.map((one) => (
                   <li key={one.id}>
                     <button type="button" className="dev-row" disabled={busy} onClick={() => openDevice(one.id)}>
-                      <Smartphone size={14} aria-hidden />
+                      <Smartphone size={14} strokeWidth={1.5} aria-hidden />
                       <span className="dev-name">{plain(one.name, 60)}</span>
                       <span className="dev-meta">{`${platformLabel(one.platform)} ${plain(one.version, 16)}`.trim()}</span>
-                      {one.foldable ? <span className="pill pill-accent">Foldable</span> : null}
+                      {one.foldable ? <StatusPill tone="idle" label="Foldable" /> : null}
                       <span className="dev-state" data-state={one.state}>{stateLabel(one.state)}</span>
                     </button>
                   </li>

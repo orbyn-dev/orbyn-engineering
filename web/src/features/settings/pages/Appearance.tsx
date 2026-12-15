@@ -1,12 +1,18 @@
 import { settingsLabel } from "../settingsSearch";
 import { AlertTriangle, Info } from "lucide-react";
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { navigate } from "../../../product/state/route";
 import { isMacClient } from "../../../lib/platform";
 import { SettingsSubPageContext } from "../subPage";
 import { MAX_PANEL_ANIMATION_MS } from "../../../product/panels/panelAnimations";
 import { applyTheme, useUi, type LayoutChoice, type ThemeChoice, type Typography } from "../../../product/state/ui";
-import { Button } from "../../../ui/controls";
+import {
+  NativeButton,
+  NativeSelect,
+  ThemePreviewCard,
+  ToggleSwitch,
+  type ThemePreviewMode,
+} from "../../../ui/native";
 import { Segmented } from "../../../ui/Segmented";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { displayColour, isColour, presetById, readThemeFile, THEME_PRESETS, THEME_TOKENS, type ThemeColors } from "../../../styles/themes";
@@ -79,6 +85,10 @@ function LayoutRow() {
   const layout = useUi((state) => state.workspaceLayout);
   const theme = useUi((state) => state.theme);
   const setPrefs = useUi((state) => state.setPrefs);
+  const frameRef = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
+  }, []);
   const current = LAYOUTS.find((choice) => choice.value === layout) ?? CONSOLE;
   const choose = (value: LayoutChoice) => {
     if (value === "ledger") setPrefs({ workspaceLayout: value, sidebarCollapsed: false });
@@ -99,7 +109,9 @@ function LayoutRow() {
           const next = LAYOUTS[(LAYOUTS.indexOf(current) + step + LAYOUTS.length) % LAYOUTS.length];
           if (!next) return;
           choose(next.value);
-          requestAnimationFrame(() => event.currentTarget.querySelector<HTMLElement>('[aria-checked="true"]')?.focus());
+          const group = event.currentTarget;
+          if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
+          frameRef.current = requestAnimationFrame(() => group.querySelector<HTMLElement>('[aria-checked="true"]')?.focus());
         }}
       >
         {LAYOUTS.map((choice) => (
@@ -132,17 +144,36 @@ const choices: { value: ThemeChoice; label: string }[] = [
   { value: "dark", label: "Dark" },
 ];
 
-type LookChoice = ThemeChoice | "dim";
-const LOOKS: { value: LookChoice; label: string }[] = [...choices, { value: "dim", label: "Dim" }];
+const THEME_MODES: readonly { mode: ThemePreviewMode; label: string }[] = [
+  { mode: "light", label: "Light" },
+  { mode: "dark", label: "Dark" },
+  { mode: "dim", label: "Dim" },
+];
 
-/** System, Light, Dark and Dim; Dim is the dark theme with the Dim preset. */
+/** Visual Light, Dark and Dim theme cards plus a Match system appearance toggle. */
 function ThemeChoiceRow() {
   const theme = useUi((state) => state.theme);
   const darkPreset = useUi((state) => state.darkPreset);
   const setTheme = useUi((state) => state.setTheme);
   const setPrefs = useUi((state) => state.setPrefs);
-  const value: LookChoice = theme === "dark" && darkPreset === "dim" ? "dim" : theme;
-  const choose = (next: LookChoice) => {
+  const frameRef = useRef<number | null>(null);
+  const groupRef = useRef<HTMLDivElement>(null);
+  useEffect(() => () => {
+    if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
+  }, []);
+  const matchingSystem = theme === "system";
+  const selectedMode: ThemePreviewMode | null =
+    matchingSystem ? null : theme === "dark" && darkPreset === "dim" ? "dim" : theme === "dark" ? "dark" : "light";
+  useLayoutEffect(() => {
+    const group = groupRef.current;
+    if (!group) return;
+    const radios = group.querySelectorAll<HTMLElement>('[role="radio"]');
+    const activeIdx = selectedMode ? THEME_MODES.findIndex((entry) => entry.mode === selectedMode) : 0;
+    radios.forEach((radio, index) => {
+      radio.tabIndex = index === activeIdx ? 0 : -1;
+    });
+  }, [selectedMode]);
+  const choose = (next: ThemePreviewMode) => {
     if (next === "dim") {
       setPrefs({ darkPreset: "dim" });
       setTheme("dark");
@@ -153,10 +184,64 @@ function ThemeChoiceRow() {
     setTheme(next);
     applyTheme(next);
   };
+  const toggleSystem = (on: boolean) => {
+    if (on) {
+      setTheme("system");
+      applyTheme("system");
+      return;
+    }
+    const prefersDark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
+    const fixed: ThemeChoice = prefersDark ? "dark" : "light";
+    setTheme(fixed);
+    applyTheme(fixed);
+  };
   return (
-    <SettingRow title={settingsLabel("appearance-theme")} description="Match your device, or pick a fixed look.">
-      <Segmented label="Theme" value={value} options={LOOKS} onChange={choose} />
-    </SettingRow>
+    <>
+      <SettingRow title={settingsLabel("appearance-theme")} description="Match your device, or pick a fixed look." stacked>
+        <div
+          ref={groupRef}
+          className="theme-preview-grid"
+          role="radiogroup"
+          aria-label="Theme"
+          onKeyDown={(event) => {
+            const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
+            if (!step) return;
+            event.preventDefault();
+            const group = event.currentTarget;
+            const radios = [...group.querySelectorAll<HTMLElement>('[role="radio"]')];
+            const currentIdx = THEME_MODES.findIndex((entry) => entry.mode === selectedMode);
+            const focusedIdx = document.activeElement instanceof HTMLElement ? radios.indexOf(document.activeElement) : -1;
+            const startIdx = currentIdx >= 0 ? currentIdx : focusedIdx >= 0 ? focusedIdx : 0;
+            const next = THEME_MODES[(startIdx + step + THEME_MODES.length) % THEME_MODES.length];
+            if (!next) return;
+            choose(next.mode);
+            const nextIdx = THEME_MODES.indexOf(next);
+            if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
+            frameRef.current = requestAnimationFrame(() => {
+              radios[nextIdx]?.focus();
+            });
+          }}
+        >
+          {THEME_MODES.map(({ mode, label }) => (
+            <ThemePreviewCard
+              key={mode}
+              mode={mode}
+              label={label}
+              selected={selectedMode === mode}
+              onSelect={choose}
+            />
+          ))}
+        </div>
+      </SettingRow>
+      <SettingRow title="Match system appearance" description="Follow your computer’s light or dark setting.">
+        <ToggleSwitch
+          checked={matchingSystem}
+          onChange={toggleSystem}
+          label="Match system appearance"
+          className="setting-toggle-bare"
+        />
+      </SettingRow>
+    </>
   );
 }
 
@@ -166,23 +251,24 @@ function PresetRow({ scheme }: { scheme: "light" | "dark" }) {
   const theme = useUi((state) => state.theme);
   const setPrefs = useUi((state) => state.setPrefs);
   const title = settingsLabel(scheme === "dark" ? "appearance-dark-theme" : "appearance-light-theme");
+  const options = [
+    { value: "", label: scheme === "dark" ? "Orbyn Dark" : "Orbyn Light" },
+    ...THEME_PRESETS.filter((preset) => preset.scheme === scheme).map((preset) => ({
+      value: preset.id,
+      label: preset.name,
+    })),
+  ];
   return (
     <SettingRow title={title}>
-      <select
-        aria-label={title}
+      <NativeSelect
+        ariaLabel={title}
+        options={options}
         value={value ?? ""}
-        onChange={(event) => {
-          setPrefs({ [key]: event.target.value || null });
+        onChange={(next) => {
+          setPrefs({ [key]: next || null });
           applyTheme(theme);
         }}
-      >
-        <option value="">{scheme === "dark" ? "Orbyn Dark" : "Orbyn Light"}</option>
-        {THEME_PRESETS.filter((preset) => preset.scheme === scheme).map((preset) => (
-          <option key={preset.id} value={preset.id}>
-            {preset.name}
-          </option>
-        ))}
-      </select>
+      />
     </SettingRow>
   );
 }
@@ -192,7 +278,7 @@ function ThemeEditorRow({ open }: { open(): void }) {
   return (
     <SettingGroup>
       <SettingRow title="Theme editor" description="Edit a theme as a file or token by token">
-        <Button small data-theme-editor-opener onClick={open}>Edit…</Button>
+        <NativeButton size="sm" data-theme-editor-opener onClick={open}>Edit…</NativeButton>
       </SettingRow>
     </SettingGroup>
   );
@@ -267,26 +353,37 @@ function ThemeEditorPage() {
   return (
     <>
       <div className="set-licence-bar">
-        <select aria-label={`${scheme_name} theme`} value={presetValue ?? ""} onChange={(event) => { setPrefs({ [presetKey]: event.target.value || null }); applyTheme(theme); }}>
-          <option value="">{scheme_name} theme · Orbyn {scheme_name}</option>
-          {THEME_PRESETS.filter((entry) => entry.scheme === scheme).map((entry) => <option key={entry.id} value={entry.id}>{scheme_name} theme · {entry.name}</option>)}
-        </select>
+        <NativeSelect
+          ariaLabel={`${scheme_name} theme`}
+          options={[
+            { value: "", label: `${scheme_name} theme · Orbyn ${scheme_name}` },
+            ...THEME_PRESETS.filter((entry) => entry.scheme === scheme).map((entry) => ({
+              value: entry.id,
+              label: `${scheme_name} theme · ${entry.name}`,
+            })),
+          ]}
+          value={presetValue ?? ""}
+          onChange={(next) => {
+            setPrefs({ [presetKey]: next || null });
+            applyTheme(theme);
+          }}
+        />
         <span className="set-back-end">
           <input ref={file} type="file" accept="application/json,.json" hidden aria-label="Import theme file" onChange={(event) => void importTheme(event.target.files?.[0])} />
-          <Button small onClick={startPicking}>Inspect</Button>
-          <Button small onClick={() => file.current?.click()}>Import…</Button>
-          <Button small onClick={exportTheme}>Export…</Button>
-          <Button small disabled={Object.keys(custom).length === 0} onClick={() => { setFailure(null); save({}); }}>Reset</Button>
+          <NativeButton size="sm" onClick={startPicking}>Inspect</NativeButton>
+          <NativeButton size="sm" onClick={() => file.current?.click()}>Import…</NativeButton>
+          <NativeButton size="sm" onClick={exportTheme}>Export…</NativeButton>
+          <NativeButton size="sm" disabled={Object.keys(custom).length === 0} onClick={() => { setFailure(null); save({}); }}>Reset</NativeButton>
         </span>
       </div>
       {failure ? (
         <p className="banner banner-err" role="alert"><AlertTriangle size={14} aria-hidden />{failure}
-          <Button small className="set-back-end" onClick={() => file.current?.click()}>Choose another file</Button></p>
+          <NativeButton size="sm" className="set-back-end" onClick={() => file.current?.click()}>Choose another file</NativeButton></p>
       ) : null}
       {picking ? <ThemeInspectorLayer onPick={(found) => { setPicked(found); setPicking(false); }} onCancel={() => { setPicking(false); setCancelled(true); }} /> : null}
       {cancelled && !picking ? (
         <p className="banner" role="status">Nothing picked. The colours are as they were.
-          <Button small className="set-back-end" onClick={() => setCancelled(false)}>Dismiss</Button></p>
+          <NativeButton size="sm" className="set-back-end" onClick={() => setCancelled(false)}>Dismiss</NativeButton></p>
       ) : null}
       {picked && !picking ? (
         <PickedCard found={picked} custom={picked.token in custom} onAgain={startPicking}
@@ -319,7 +416,7 @@ function FontRow({ title, label, value, save }: { title: string; label: string; 
     <SettingRow title={title} description="Any installed font name">
       <input aria-label={label} placeholder="Any installed font" value={draft} spellCheck={false}
         onChange={(event) => setDraft(event.target.value)} onBlur={() => { if (draft.trim() !== value) save(draft.trim()); }} />
-      {value !== "" ? <Button small tone="quiet" aria-label={`Reset ${label} to default`} onClick={() => { setDraft(""); save(""); }}>Reset to default</Button> : null}
+      {value !== "" ? <NativeButton size="sm" variant="ghost" aria-label={`Reset ${label} to default`} onClick={() => { setDraft(""); save(""); }}>Reset to default</NativeButton> : null}
     </SettingRow>
   );
 }
@@ -375,7 +472,7 @@ function TypographyGroup() {
                 }}
               />
               <span className="t3">px</span>
-              <Button small disabled={typography[key] === SIZE_DEFAULTS[key]} aria-label={`Reset ${title}`} onClick={() => update({ [key]: SIZE_DEFAULTS[key] })}>Reset</Button>
+              <NativeButton size="sm" disabled={typography[key] === SIZE_DEFAULTS[key]} aria-label={`Reset ${title}`} onClick={() => update({ [key]: SIZE_DEFAULTS[key] })}>Reset</NativeButton>
             </span>
           </SettingRow>
         ))}
@@ -438,15 +535,14 @@ export function AppearanceSection() {
         </SettingRow>
         {isMacClient() ? (
           <SettingRow title={settingsLabel("appearance-font-smoothing")} description="Smooth text on macOS">
-            <input
-              type="checkbox"
-              role="switch"
-              aria-label="Font smoothing"
+            <ToggleSwitch
               checked={smoothing}
-              onChange={(event) => {
-                setPrefs({ fontSmoothing: event.target.checked });
+              onChange={(checked) => {
+                setPrefs({ fontSmoothing: checked });
                 applyTheme(theme);
               }}
+              label="Font smoothing"
+              className="setting-toggle-bare"
             />
           </SettingRow>
         ) : null}

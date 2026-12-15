@@ -164,14 +164,16 @@ it("names an unavailable saved provider instead of presenting the representative
 it("saves effort and options with the default model and clears them when the model changes", async () => {
   saveFor("p-app", { default_effort: "low", default_model_options: { service_tier: "fast" } });
   const user = userEvent.setup(); render(<ProjectModelDefaults query={checkout} />);
-  const effort = await screen.findByRole("combobox", { name: "Default Effort" });
-  expect(effort).toHaveValue("low");
-  expect(screen.getByRole("combobox", { name: "Default Speed" })).toHaveValue("fast");
-  await user.selectOptions(effort, "high");
+  const effort = await screen.findByRole("button", { name: "Default Effort" });
+  expect(effort).toHaveTextContent("Effort: Low");
+  expect(screen.getByRole("button", { name: "Default Speed" })).toHaveTextContent("Speed: Fast");
+  await user.click(effort);
+  await user.click(screen.getByRole("option", { name: "Effort: High" }));
   await waitFor(() => expect(saves()).toHaveLength(1));
   expect(saves()[0]?.edits).toEqual(tuple("codex", "old", "high", { service_tier: "fast" }));
-  await waitFor(() => expect(screen.getByRole("combobox", { name: "Default Speed" })).toBeEnabled());
-  await user.selectOptions(screen.getByRole("combobox", { name: "Default Speed" }), "");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Default Speed" })).toBeEnabled());
+  await user.click(screen.getByRole("button", { name: "Default Speed" }));
+  await user.click(screen.getByRole("option", { name: "Speed: automatic" }));
   await waitFor(() => expect(saves()).toHaveLength(2));
   expect(saves()[1]?.edits).toEqual(tuple("codex", "old", "high", {}));
   await waitFor(() => expect(screen.getByRole("button", { name: "old" })).toBeEnabled());
@@ -184,13 +186,13 @@ it("offers no effort or options until a model is chosen, and shows Mixed effort 
   saveFor("p-app", { default_model: "" });
   const { unmount } = render(<ProjectModelDefaults query={checkout} />);
   expect(await screen.findByText("Choose a model to set its effort and options.")).toBeVisible();
-  expect(screen.queryByRole("combobox", { name: "Default Effort" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Default Effort" })).not.toBeInTheDocument();
   unmount();
   mock.groupProjects(["p-app", "p-site"]);
   saveFor("p-app", { default_model: "old", default_effort: "low" });
   saveFor("p-site", { default_engine: "codex", default_model: "old", default_effort: "high" });
   render(<ProjectModelDefaults query={together} />);
-  expect(await screen.findByRole("combobox", { name: "Default Effort" })).toHaveValue("__mixed__");
+  expect(await screen.findByRole("button", { name: "Default Effort" })).toHaveTextContent("Mixed");
   expect(saves()).toHaveLength(0);
 });
 

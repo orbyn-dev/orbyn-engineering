@@ -29,17 +29,21 @@ const sent = (value: unknown) => expect(sentEdit({ op: "set", value })).toBe(tru
 const own = (value: unknown) => { mock.handle("PUT", "/api/projects/p-app/preferences", { values: { worktree_cleanup: value } }); };
 
 const MODE = "Automatic worktree cleanup";
-const mode = () => screen.findByRole("combobox", { name: MODE });
+const mode = () => screen.findByRole("button", { name: MODE });
 const ready = async (name: string) => {
-  const select = await screen.findByRole("combobox", { name });
+  const select = await screen.findByRole("button", { name });
   await waitFor(() => expect(select).toBeEnabled());
   return select;
+};
+const pickOption = async (user: ReturnType<typeof userEvent.setup>, select: HTMLElement, label: string) => {
+  await user.click(select);
+  await user.click(within(screen.getByRole("listbox")).getByRole("option", { name: label }));
 };
 const RULES = ["Settled", "Merged", "Unchanged"];
 
 it("is Inherit with Settled, Merged and Unchanged all Off for a project with no policy", async () => {
   render(page());
-  expect(await mode()).toHaveValue("inherit");
+  expect(await mode()).toHaveTextContent("Inherit");
   for (const rule of RULES) {
     const row = screen.getByText(rule).closest("[role=row]") as HTMLElement;
     expect(within(row).getByText("Off")).toBeVisible();
@@ -50,10 +54,10 @@ it("is Inherit with Settled, Merged and Unchanged all Off for a project with no 
 it("shows three rules under Custom, each with its own Off or On select", async () => {
   own({ mode: "custom", rules: { settled_after_days: 7, merged_after_days: 3, unchanged_after_days: null } });
   render(page());
-  expect(await mode()).toHaveValue("custom");
-  expect(await screen.findByRole("combobox", { name: "Settled" })).toHaveValue("on");
-  expect(screen.getByRole("combobox", { name: "Merged" })).toHaveValue("on");
-  expect(screen.getByRole("combobox", { name: "Unchanged" })).toHaveValue("off");
+  expect(await mode()).toHaveTextContent("Custom");
+  expect(await screen.findByRole("button", { name: "Settled" })).toHaveTextContent("On");
+  expect(screen.getByRole("button", { name: "Merged" })).toHaveTextContent("On");
+  expect(screen.getByRole("button", { name: "Unchanged" })).toHaveTextContent("Off");
   expect(screen.getByRole("spinbutton", { name: "Settled: days" })).toHaveValue(7);
   expect(screen.getByRole("spinbutton", { name: "Merged: days" })).toHaveValue(3);
   expect(screen.queryByRole("spinbutton", { name: "Unchanged: days" })).toBeNull();
@@ -74,15 +78,15 @@ it("saves each rule's own value and leaves the other two rules out of the save",
     fireEvent.change(field, { target: { value } });
     await user.tab();
   };
-  await user.selectOptions(await ready("Merged"), "on");
+  await pickOption(user, await ready("Merged"), "On");
   await waitFor(() => sent({ mode: "custom", rules: { merged_after_days: 7 } }));
   await days("Merged: days", "3");
   await waitFor(() => sent({ mode: "custom", rules: { merged_after_days: 3 } }));
-  await user.selectOptions(await ready("Unchanged"), "on");
+  await pickOption(user, await ready("Unchanged"), "On");
   await waitFor(() => sent({ mode: "custom", rules: { unchanged_after_days: 7 } }));
   await days("Settled: days", "0");
   await waitFor(() => sent({ mode: "custom", rules: { settled_after_days: 0 } }));
-  await user.selectOptions(await ready("Merged"), "off");
+  await pickOption(user, await ready("Merged"), "Off");
   await waitFor(() => sent({ mode: "custom", rules: { merged_after_days: null } }));
   await waitFor(() => expect(screen.queryByRole("spinbutton", { name: "Merged: days" })).toBeNull());
   expect(screen.getByRole("spinbutton", { name: "Settled: days" })).toHaveValue(0);
@@ -93,18 +97,18 @@ it("turns Custom on from Off with every rule Off, so nothing starts removing wor
   own({ mode: "off" });
   const user = userEvent.setup();
   render(page());
-  expect(await mode()).toHaveValue("off");
-  expect(screen.queryByRole("combobox", { name: "Settled" })).toBeNull();
-  await user.selectOptions(await ready(MODE), "custom");
+  expect(await mode()).toHaveTextContent("Off");
+  expect(screen.queryByRole("button", { name: "Settled" })).toBeNull();
+  await pickOption(user, await ready(MODE), "Custom");
   await waitFor(() => sent({ mode: "custom", rules: { settled_after_days: null, merged_after_days: null, unchanged_after_days: null } }));
-  expect(await screen.findByRole("combobox", { name: "Settled" })).toHaveValue("off");
+  expect(await screen.findByRole("button", { name: "Settled" })).toHaveTextContent("Off");
 });
 
 it("turns Custom on from Inherit keeping the Settled age in force today, with Merged and Unchanged Off", async () => {
   seedPreference(mock, "storage_cleanup", { worktree_settled_after_days: 14 });
   const user = userEvent.setup();
   render(page());
-  await user.selectOptions(await ready(MODE), "custom");
+  await pickOption(user, await ready(MODE), "Custom");
   await waitFor(() => sent({ mode: "custom", rules: { settled_after_days: 14, merged_after_days: null, unchanged_after_days: null } }));
   expect(await screen.findByRole("spinbutton", { name: "Settled: days" })).toHaveValue(14);
 });
@@ -112,20 +116,20 @@ it("turns Custom on from Inherit keeping the Settled age in force today, with Me
 it("shows the environment's three values read-only under Inherit", async () => {
   seedPreference(mock, "worktree_cleanup", { mode: "custom", rules: { settled_after_days: 14, merged_after_days: 3, unchanged_after_days: null } });
   render(page());
-  expect(await mode()).toHaveValue("inherit");
+  expect(await mode()).toHaveTextContent("Inherit");
   const value = (rule: string) => within(screen.getByText(rule).closest("[role=row]") as HTMLElement).getByText(/days$|^Off$/).textContent;
   await waitFor(() => expect(value("Settled")).toBe("14 days"));
   expect(value("Merged")).toBe("3 days");
   expect(value("Unchanged")).toBe("Off");
   expect(screen.getByText("from Test computer")).toBeVisible();
   expect(screen.queryByRole("spinbutton")).toBeNull();
-  expect(screen.queryByRole("combobox", { name: "Settled" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Settled" })).toBeNull();
 });
 
 it("resolves Inherit's Settled from the older global age, and keeps Merged and Unchanged Off", async () => {
   seedPreference(mock, "storage_cleanup", { worktree_settled_after_days: 14 });
   render(page());
-  expect(await mode()).toHaveValue("inherit");
+  expect(await mode()).toHaveTextContent("Inherit");
   const value = (rule: string) => (screen.getByText(rule).closest("[role=row]") as HTMLElement).lastElementChild?.textContent;
   await waitFor(() => expect(value("Settled")).toBe("14 days"));
   expect(value("Merged")).toBe("Off");
@@ -136,7 +140,7 @@ it("reads every rule as Off under Inherit when the environment's cleanup is Off"
   seedPreference(mock, "storage_cleanup", { worktree_settled_after_days: 14 });
   seedPreference(mock, "worktree_cleanup", { mode: "off" });
   render(page());
-  expect(await mode()).toHaveValue("inherit");
+  expect(await mode()).toHaveTextContent("Inherit");
   await waitFor(() => expect((screen.getByText("Settled").closest("[role=row]") as HTMLElement).lastElementChild?.textContent).toBe("Off"));
   expect((screen.getByText("Merged").closest("[role=row]") as HTMLElement).lastElementChild?.textContent).toBe("Off");
 });
@@ -170,10 +174,10 @@ it("hides the rules under Off and saves Inherit as inherit", async () => {
   own({ mode: "custom", rules: { settled_after_days: 14 } });
   const user = userEvent.setup();
   render(page());
-  await user.selectOptions(await ready(MODE), "off");
+  await pickOption(user, await ready(MODE), "Off");
   await waitFor(() => sent({ mode: "off" }));
-  await waitFor(() => expect(screen.queryByRole("combobox", { name: "Settled" })).toBeNull());
-  await user.selectOptions(await ready(MODE), "inherit");
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Settled" })).toBeNull());
+  await pickOption(user, await ready(MODE), "Inherit");
   await waitFor(() => expect(sentEdit({ op: "inherit" })).toBe(true));
   expect(await screen.findByText("from Test computer")).toBeVisible();
 });
@@ -184,16 +188,16 @@ it("gives each project in All projects its own Off, Custom or Inherit and its ow
   const user = userEvent.setup();
   render(page());
   const table = await screen.findByRole("table", { name: "Automatic worktree cleanup by project" });
-  const selects = within(table).getAllByRole("combobox").filter((select) => select.getAttribute("aria-label")?.startsWith(`${MODE} for `));
+  const selects = within(table).getAllByRole("button").filter((select) => select.getAttribute("aria-label")?.startsWith(`${MODE} for `));
   expect(selects.length).toBeGreaterThan(1);
-  for (const select of selects) expect(select).toHaveValue("inherit");
+  for (const select of selects) expect(select).toHaveTextContent("Inherit");
   const first = selects[0]!;
   await waitFor(() => expect(first).toBeEnabled());
-  await user.selectOptions(first, "custom");
+  await pickOption(user, first, "Custom");
   await waitFor(() => sent({ mode: "custom", rules: { settled_after_days: 14, merged_after_days: null, unchanged_after_days: null } }));
   const project = first.getAttribute("aria-label")!.slice(`${MODE} for `.length);
-  expect(await screen.findByRole("combobox", { name: `Merged for ${project}` })).toHaveValue("off");
-  expect(screen.getAllByRole("combobox", { name: /^Merged for / })).toHaveLength(1);
+  expect(await screen.findByRole("button", { name: `Merged for ${project}` })).toHaveTextContent("Off");
+  expect(screen.getAllByRole("button", { name: /^Merged for / })).toHaveLength(1);
 });
 
 /** What each save sent: the checkout or group it was scoped to, and its edit. */
@@ -215,8 +219,8 @@ it("writes each checkout's own rules when a Mixed group moves to Custom, never a
   const user = userEvent.setup();
   render(page());
   const select = await ready(MODE);
-  expect(select).toHaveValue("mixed");
-  await user.selectOptions(select, "custom");
+  expect(select).toHaveTextContent("Mixed");
+  await pickOption(user, select, "Custom");
   await waitFor(() => expect(saves()).toHaveLength(2));
   expect(savedScopes()).toEqual([
     { selection: checkoutSelection("p-app"), edit: { op: "set", value: { mode: "custom", rules: OFF_RULES } } },
@@ -232,9 +236,9 @@ it("reads every checkout of a group in All projects: Mixed when they differ, the
   const user = userEvent.setup();
   render(page());
   const table = await screen.findByRole("table", { name: "Automatic worktree cleanup by project" });
-  const mixedSelect = within(table).getAllByRole("combobox").find((entry) => (entry as HTMLSelectElement).value === "mixed") as HTMLSelectElement;
+  const mixedSelect = within(table).getAllByRole("button").find((entry) => entry.textContent?.trim() === "Mixed")!;
   await waitFor(() => expect(mixedSelect).toBeEnabled());
-  await user.selectOptions(mixedSelect, "custom");
+  await pickOption(user, mixedSelect, "Custom");
   await waitFor(() => expect(saves()).toHaveLength(2));
   expect(savedScopes()).toEqual([
     { selection: checkoutSelection("p-app"), edit: { op: "set", value: { mode: "custom", rules: OFF_RULES } } },
@@ -260,7 +264,7 @@ it("saves against the revision the page rendered, so a change made elsewhere mea
   // Another client changes the project's rules after the page rendered.
   own({ mode: "custom", rules: { settled_after_days: 3, merged_after_days: null, unchanged_after_days: null } });
   expect(await revisionNow()).not.toBe(rendered);
-  await user.selectOptions(select, "on");
+  await pickOption(user, select, "On");
   expect(await screen.findByText(CONFLICT)).toBeVisible();
   expect(saves()).toHaveLength(1);
   expect((saves()[0]!.body as ScopedPreferencesChange).if_match).toEqual({ worktree_cleanup: rendered });
@@ -276,10 +280,10 @@ it("sends no later checkout once one changed elsewhere, and keeps the steps alre
   const user = userEvent.setup();
   render(page());
   const select = await ready(MODE);
-  expect(select).toHaveValue("mixed");
+  expect(select).toHaveTextContent("Mixed");
   // The second checkout changes after the page rendered.
   ownOf("p-site", { mode: "custom", rules: { settled_after_days: 30 } });
-  await user.selectOptions(select, "custom");
+  await pickOption(user, select, "Custom");
   expect(await screen.findByText(CONFLICT)).toBeVisible();
   expect(savedScopes()).toEqual([
     { selection: checkoutSelection("p-app"), edit: { op: "set", value: { mode: "custom", rules: OFF_RULES } } },
@@ -294,9 +298,9 @@ it("sends nothing when the older global age an Inherit checkout shows changed el
   const user = userEvent.setup();
   render(page());
   const select = await ready(MODE);
-  expect(select).toHaveValue("mixed");
+  expect(select).toHaveTextContent("Mixed");
   seedPreference(mock, "storage_cleanup", { worktree_settled_after_days: 30 });
-  await user.selectOptions(select, "custom");
+  await pickOption(user, select, "Custom");
   expect(await screen.findByText(CONFLICT)).toBeVisible();
   expect(saves()).toHaveLength(0);
 });
@@ -309,7 +313,7 @@ it("still writes Mixed to Custom when the older global age is unchanged", async 
   const user = userEvent.setup();
   render(page());
   const select = await ready(MODE);
-  await user.selectOptions(select, "custom");
+  await pickOption(user, select, "Custom");
   await waitFor(() => expect(saves()).toHaveLength(2));
   expect(savedScopes()[0]).toEqual({ selection: checkoutSelection("p-app"),
     edit: { op: "set", value: { mode: "custom", rules: { ...OFF_RULES, settled_after_days: 14 } } } });
@@ -321,7 +325,7 @@ it("sends nothing when the older global age changed elsewhere before an Inherit 
   render(page());
   const select = await ready(MODE);
   seedPreference(mock, "storage_cleanup", { worktree_settled_after_days: 30 });
-  await user.selectOptions(select, "custom");
+  await pickOption(user, select, "Custom");
   expect(await screen.findByText(CONFLICT)).toBeVisible();
   expect(saves()).toHaveLength(0);
 });
@@ -335,7 +339,7 @@ it("sends nothing when the first checkout changed elsewhere", async () => {
   render(page());
   const select = await ready(MODE);
   ownOf("p-app", { mode: "custom", rules: { merged_after_days: 0 } });
-  await user.selectOptions(select, "custom");
+  await pickOption(user, select, "Custom");
   expect(await screen.findByText(CONFLICT)).toBeVisible();
   expect(saves()).toHaveLength(0);
 });
@@ -348,10 +352,10 @@ it("in All projects, writes a group only while it still reads as rendered", asyn
   const user = userEvent.setup();
   render(page());
   const table = await screen.findByRole("table", { name: "Automatic worktree cleanup by project" });
-  const mixedSelect = within(table).getAllByRole("combobox").find((entry) => (entry as HTMLSelectElement).value === "mixed") as HTMLSelectElement;
+  const mixedSelect = within(table).getAllByRole("button").find((entry) => entry.textContent?.trim() === "Mixed")!;
   await waitFor(() => expect(mixedSelect).toBeEnabled());
   ownOf("p-app", { mode: "custom", rules: { merged_after_days: 0 } });
-  await user.selectOptions(mixedSelect, "custom");
+  await pickOption(user, mixedSelect, "Custom");
   expect(await screen.findByText(CONFLICT)).toBeVisible();
   expect(saves()).toHaveLength(0);
 });

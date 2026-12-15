@@ -214,7 +214,6 @@
 .set-tabs [role="tab"][aria-selected="true"] {
   background: var(--color-surface);
   color: var(--color-text);
-  box-shadow: 0 0 0 1px var(--color-border);
 }
 .set-pill.blue { background: var(--color-blueSoft); color: var(--color-blue); }
 .set-run-reason { font-size: var(--text-meta); }
@@ -222,6 +221,30 @@
 .tasks-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 16px 0 8px; }
 .tasks-head .set-grp { flex: 1; margin: 0; padding: 0; }
 
+.task-days label {
+  min-height: var(--hit);
+}
+.task-day-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--color-borderStrong);
+  background: var(--color-surface);
+  color: var(--color-onAccent);
+  cursor: pointer;
+}
+.task-day-check[aria-checked="true"] {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+}
+.task-day-check:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
 .task-runs-tbl,
 .task-deliveries-tbl {
   container-type: inline-size;

@@ -69,7 +69,7 @@ it("hides the pills until the skills carry a category", async () => {
   render(<SkillsPage />);
   await screen.findByRole("button", { name: /architect/ });
   expect(screen.queryByRole("button", { name: "All" })).toBeNull();
-  expect(screen.getByRole("textbox", { name: "Search skills" })).toBeVisible();
+  expect(screen.getByRole("searchbox", { name: "Search skills" })).toBeVisible();
 });
 
 it("shows each card's category", async () => {
@@ -82,7 +82,7 @@ it("shows each card's category", async () => {
 it("searches descriptions and names without regard to case", async () => {
   render(<SkillsPage />);
   await screen.findByRole("button", { name: /architect/ });
-  await userEvent.type(screen.getByRole("textbox", { name: "Search skills" }), "INTERFACES");
+  await userEvent.type(screen.getByRole("searchbox", { name: "Search skills" }), "INTERFACES");
   expect(screen.getByRole("button", { name: /design-review/ })).toBeVisible();
   expect(screen.queryByRole("button", { name: /architect/ })).toBeNull();
 });
@@ -106,7 +106,7 @@ it("says what was searched, keeps the filters, and Clear search brings the libra
   render(<SkillsPage />);
   await screen.findByRole("button", { name: /architect/ });
   const status = screen.getByRole("status");
-  await userEvent.type(screen.getByRole("textbox", { name: "Search skills" }), "migrations");
+  await userEvent.type(screen.getByRole("searchbox", { name: "Search skills" }), "migrations");
   // The same element announces it: it was mounted before the text arrived.
   expect(screen.getByRole("status")).toBe(status);
   expect(status).toHaveTextContent("No skills match \u201cmigrations\u201d");
@@ -114,19 +114,19 @@ it("says what was searched, keeps the filters, and Clear search brings the libra
   expect(screen.getByText("0 of 3")).toBeVisible();
   expect(screen.getByRole("button", { name: "All" })).toBeVisible();
   expect(screen.queryByRole("button", { name: /architect/ })).toBeNull();
-  await userEvent.click(screen.getByRole("button", { name: "Clear search" }));
+  await userEvent.click(within(status).getByRole("button", { name: "Clear search" }));
   expect(screen.getByRole("button", { name: /architect/ })).toBeVisible();
-  expect(screen.getByRole("textbox", { name: "Search skills" })).toHaveValue("");
+  expect(screen.getByRole("searchbox", { name: "Search skills" })).toHaveValue("");
 });
 
 it("names the selected category when a search finds nothing in it, and Clear search keeps the category", async () => {
   render(<SkillsPage />);
   await screen.findByRole("button", { name: /architect/ });
   await userEvent.click(screen.getByRole("button", { name: "Product design" }));
-  await userEvent.type(screen.getByRole("textbox", { name: "Search skills" }), "migrations");
+  await userEvent.type(screen.getByRole("searchbox", { name: "Search skills" }), "migrations");
   expect(screen.getByRole("status")).toHaveTextContent("No skills match \u201cmigrations\u201d in Product design");
-  await userEvent.click(screen.getByRole("button", { name: "Clear search" }));
-  expect(screen.getByRole("textbox", { name: "Search skills" })).toHaveValue("");
+  await userEvent.click(within(screen.getByRole("status")).getByRole("button", { name: "Clear search" }));
+  expect(screen.getByRole("searchbox", { name: "Search skills" })).toHaveValue("");
   // The pill stays selected; the person changes it separately.
   expect(screen.getByRole("button", { name: "Product design" })).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByRole("button", { name: /design-review/ })).toBeVisible();
@@ -181,7 +181,7 @@ it("shows one quiet line, and no count, filters or grid, when the library has no
   expect(screen.getByText("No skills in this workspace yet.")).toBeVisible();
   expect(screen.queryByText(/built in/)).toBeNull();
   expect(screen.queryByText("No skills match your search.")).toBeNull();
-  expect(screen.queryByRole("textbox", { name: "Search skills" })).toBeNull();
+  expect(screen.queryByRole("searchbox", { name: "Search skills" })).toBeNull();
   expect(screen.queryByRole("group", { name: "Filter skills" })).toBeNull();
   expect(container.querySelector(".skills-grid")).toBeNull();
 });

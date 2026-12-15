@@ -1,7 +1,7 @@
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useId, useState, useSyncExternalStore } from "react";
 import { navigate, routeHref } from "../../product/state/route";
-import { Button } from "../../ui/controls";
+import { NativeButton, StatusPill } from "../../ui/native";
 import { ADDED_GROUP_NOTE, PROPOSED_GROUP_NOTE, lessonsWord, skillText } from "../crew";
 import type { AddedSkill, ProposedSkill } from "./crewSkills";
 
@@ -30,7 +30,7 @@ export function ProposedGroup({ items }: { items: ProposedSkill[] }) {
     <div className="skills-group">
       <h5 className="skills-group-head">
         Proposed
-        <span className="skills-group-count">{items.length}</span>
+        <StatusPill tone="idle" label={String(items.length)} className="skills-group-count" />
       </h5>
       <div className="skills-grid">
         {items.map(({ proposal, repo }) => {
@@ -43,22 +43,22 @@ export function ProposedGroup({ items }: { items: ProposedSkill[] }) {
               role="region"
               aria-label={`Proposed skill ${name}`}
             >
-              <strong>{name}</strong>
-              {text.description ? <span className="skills-description">{text.description}</span> : null}
-              <span className="skills-foot skills-foot-col">
-                <span className="skills-status skills-status-proposed">Proposed</span>
+              <span className="skills-row-main">
+                <strong>{name}</strong>
+                {text.description ? <span className="skills-description">{text.description}</span> : null}
                 <span className="skills-source">{`From ${lessonsWord(proposal.lessons.length)} · Personal`}</span>
               </span>
-              <div>
-                <Button
-                  small
-                  tone="primary"
+              <span className="skills-foot">
+                <StatusPill tone="working" label="Proposed" />
+                <NativeButton
+                  size="sm"
+                  variant="primary"
                   className="skills-review"
                   onClick={() => navigate({ name: "settings", section: "crew", crewPage: "skill-proposal", repo: repo.id, id: proposal.id })}
                 >
                   Review
-                </Button>
-              </div>
+                </NativeButton>
+              </span>
             </div>
           );
         })}
@@ -89,15 +89,15 @@ export function AddedGroup({ items }: { items: AddedSkill[] }) {
             aria-controls={listId}
             onClick={() => setExpanded((open) => !open)}
           >
-            {expanded ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
+            {expanded ? <ChevronDown size={14} strokeWidth={1.5} aria-hidden /> : <ChevronRight size={14} strokeWidth={1.5} aria-hidden />}
             <span>Added from lessons</span>
-            <span className="skills-group-count">{items.length}</span>
+            <StatusPill tone="idle" label={String(items.length)} className="skills-group-count" />
           </button>
         </h5>
       ) : (
         <h5 className="skills-group-head">
           Added from lessons
-          <span className="skills-group-count">{items.length}</span>
+          <StatusPill tone="idle" label={String(items.length)} className="skills-group-count" />
         </h5>
       )}
       {showList ? (
@@ -106,14 +106,13 @@ export function AddedGroup({ items }: { items: AddedSkill[] }) {
           <div className="skills-grid">
             {items.map((skill) => (
               <div className="skills-card skills-card-static" key={`${skill.repo.id}:${skill.name}`}>
-                <strong>
-                  <a className="skills-added-link" href={routeHref({ name: "skills", skill: skill.name })}>
-                    {skill.name}
-                  </a>
-                </strong>
-                {skill.description ? <span className="skills-description">{skill.description}</span> : null}
-                <span className="skills-foot skills-foot-col">
-                  <span className="skills-status">Personal</span>
+                <span className="skills-row-main">
+                  <strong>
+                    <a className="skills-added-link" href={routeHref({ name: "skills", skill: skill.name })}>
+                      {skill.name}
+                    </a>
+                  </strong>
+                  {skill.description ? <span className="skills-description">{skill.description}</span> : null}
                   <span className="skills-source">
                     {`From ${lessonsWord(skill.lessons)} in `}
                     <button
@@ -123,6 +122,9 @@ export function AddedGroup({ items }: { items: AddedSkill[] }) {
                       {skill.repo.name}
                     </button>
                   </span>
+                </span>
+                <span className="skills-foot">
+                  <StatusPill tone="idle" label="Personal" />
                 </span>
               </div>
             ))}

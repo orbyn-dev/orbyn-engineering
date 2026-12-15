@@ -7,13 +7,39 @@ import { api } from "./api";
 import { onShellChange } from "./api";
 import { useAsync } from "../../lib/useAsync";
 import { navigate, useRoute } from "../../product/state/route";
-import { ChevronRight, Info, Search, X } from "lucide-react";
+import {
+  Archive,
+  ChevronRight,
+  Clock,
+  Cpu,
+  Folder,
+  GitBranch,
+  GitCompareArrows,
+  GitFork,
+  Globe,
+  Info,
+  Keyboard,
+  Lock,
+  MessageSquare,
+  MessagesSquare,
+  Palette,
+  Plug,
+  Search,
+  ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
+  User,
+  Users,
+  Wrench,
+  X,
+  type LucideIcon,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNarrowPage } from "./useNarrowPage";
 import { SettingsCrumbs } from "./SettingsCrumbs";
 import { SettingsSubPageContext, SUBPAGES } from "./subPage";
 import { routeHref, type SettingsSection, type SettingsSubPage } from "../../product/state/route";
-import { Button } from "../../ui/controls";
+import { NativeButton } from "../../ui/native";
 import { AppearanceSection } from "./pages/Appearance";
 import { KeybindingsSection } from "./pages/Keybindings";
 import { AccountSection, useAccountGate } from "../account";
@@ -58,6 +84,30 @@ export const labels: Record<SettingsSection, string> = {
   labs: "Labs",
   about: "About",
   archive: "Archive",
+};
+
+const sectionIcons: Record<SettingsSection, LucideIcon> = {
+  general: SlidersHorizontal,
+  account: User,
+  appearance: Palette,
+  keybindings: Keyboard,
+  about: Info,
+  chat: MessageSquare,
+  threads: MessagesSquare,
+  archive: Archive,
+  projects: Folder,
+  "source-control": GitBranch,
+  diffs: GitCompareArrows,
+  worktrees: GitFork,
+  providers: Cpu,
+  crew: Users,
+  tasks: Clock,
+  connections: Plug,
+  tools: Wrench,
+  browser: Globe,
+  secrets: Lock,
+  maintenance: ShieldCheck,
+  labs: Sparkles,
 };
 
 const groups: { label: string; sections: SettingsSection[] }[] = [
@@ -268,7 +318,7 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
     >
       <div className="settings-side">
         <div className="settings-search">
-          <Search size={14} aria-hidden />
+          <Search size={14} strokeWidth={1.5} aria-hidden />
           <input
             ref={searchInput}
             type="search"
@@ -282,7 +332,7 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
             }}
           />
           {query ? <button type="button" className="settings-clear-search" aria-label="Clear search" title="Clear search"
-            onClick={() => { setQuery(""); searchInput.current?.focus(); }}><X size={14} aria-hidden /></button> : null}
+            onClick={() => { setQuery(""); searchInput.current?.focus(); }}><X size={14} strokeWidth={1.5} aria-hidden /></button> : null}
         </div>
         {searching ? (
           <div className="settings-search-menu" aria-label="Search results">
@@ -323,16 +373,20 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
           {groups.map((group) => {
             const links = group.sections
               .filter(visible)
-              .map((entry) => (
-                <a
-                  key={entry}
-                  onClick={() => { setQuery(""); setTarget(null); }}
-                  href={routeHref(sectionRoute(entry))}
-                  aria-current={entry === current ? "page" : undefined}
-                >
-                  {labels[entry]}
-                </a>
-              ));
+              .map((entry) => {
+                const Icon = sectionIcons[entry];
+                return (
+                  <a
+                    key={entry}
+                    onClick={() => { setQuery(""); setTarget(null); }}
+                    href={routeHref(sectionRoute(entry))}
+                    aria-current={entry === current ? "page" : undefined}
+                  >
+                    <Icon size={14} strokeWidth={1.5} aria-hidden />
+                    {labels[entry]}
+                  </a>
+                );
+              });
             return (
               <div key={group.label} className="settings-group-list" role="group" aria-label={group.label}>
                 <p className="settings-group">{group.label}</p>
@@ -354,7 +408,7 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
             {note && dismissed !== note.key ? (
               <div className="settings-note" role="status">
                 <span>{note.text}</span>
-                <Button small onClick={() => setDismissed(note.key)}>Dismiss</Button>
+                <NativeButton size="sm" onClick={() => setDismissed(note.key)}>Dismiss</NativeButton>
               </div>
             ) : null}
             {SCOPE_LINE_SECTIONS.has(current) ? <ScopeSentence /> : null}

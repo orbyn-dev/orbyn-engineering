@@ -5,7 +5,7 @@ import { toFailure } from "../../lib/useAsync";
 import { navigate, routeHref, type Route } from "../../product/state/route";
 import { useDraftStore } from "../../product/state/draftStore";
 import { useWorkspace } from "../../product/state/workspace";
-import { Button, LinkButton } from "../../ui/controls";
+import { NativeButton } from "../../ui/native";
 import { Empty, ErrorState, Loading } from "../../product/ui/states";
 import { TRUST_CONFIRM, TRUST_DECLINE, TRUST_DESKTOP_ONLY, TRUST_TITLE, TrustBody } from "../../product/ui/TrustPrompt";
 import "./onboarding.css";
@@ -44,9 +44,9 @@ export function TrustFolder({ projectId, threadId }: { projectId: string; thread
       <div className="page page-narrow">
         {failure ? <ErrorState title="Couldn’t load this project" failure={failure}
           onRetry={() => void useWorkspace.getState().refreshProjects()} /> : loaded ? <Empty title="Project not found">
-          <Button onClick={() => void useWorkspace.getState().refreshProjects()}>Retry</Button>
+          <NativeButton onClick={() => void useWorkspace.getState().refreshProjects()}>Retry</NativeButton>
         </Empty> : <Loading label="Loading project" />}
-        {(failure || loaded) && <LinkButton href={routeHref(leave)}>Back to workspace</LinkButton>}
+        {(failure || loaded) && <a className="native-btn native-btn-secondary native-btn-md" href={routeHref(leave)}>Back to workspace</a>}
       </div>
     );
   }
@@ -76,11 +76,11 @@ export function TrustFolder({ projectId, threadId }: { projectId: string; thread
           </p>
         ) : null}
         <div className="trust-actions">
-          <LinkButton href={routeHref(leave)}>{TRUST_DECLINE}</LinkButton>
+          <a className="native-btn native-btn-secondary native-btn-md" href={routeHref(leave)}>{TRUST_DECLINE}</a>
           {canTrust ? (
-            <Button tone="primary" busy={busy} onClick={() => void trust()}>
+            <NativeButton variant="primary" busy={busy} onClick={() => void trust()}>
               {TRUST_CONFIRM}
-            </Button>
+            </NativeButton>
           ) : null}
         </div>
       </div>

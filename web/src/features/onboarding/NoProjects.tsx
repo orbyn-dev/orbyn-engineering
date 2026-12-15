@@ -1,6 +1,6 @@
 import { Download, Folder, Plus } from "lucide-react";
 import { useUi } from "../../product/state/ui";
-import { Button } from "../../ui/controls";
+import { NativeButton } from "../../ui/native";
 import { SkillsNotice } from "./SkillsNotice";
 import "./onboarding.css";
 
@@ -13,15 +13,15 @@ export function NoProjects() {
         Add your first project
       </h1>
       <div className="no-projects-actions">
-        <Button small icon={<Plus size={13} aria-hidden />} onClick={() => setPalette("add-project-new")}>
+        <NativeButton size="sm" icon={<Plus size={13} strokeWidth={1.5} aria-hidden />} onClick={() => setPalette("add-project-new")}>
           New project
-        </Button>
-        <Button small icon={<Download size={13} aria-hidden />} onClick={() => setPalette("add-project-url")}>
+        </NativeButton>
+        <NativeButton size="sm" icon={<Download size={13} strokeWidth={1.5} aria-hidden />} onClick={() => setPalette("add-project-url")}>
           Clone a repository
-        </Button>
-        <Button tone="primary" small icon={<Folder size={13} aria-hidden />} onClick={() => setPalette("add-project")}>
+        </NativeButton>
+        <NativeButton variant="primary" size="sm" icon={<Folder size={13} strokeWidth={1.5} aria-hidden />} onClick={() => setPalette("add-project")}>
           Add a folder
-        </Button>
+        </NativeButton>
       </div>
       <SkillsNotice />
     </div>

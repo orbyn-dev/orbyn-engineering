@@ -15,11 +15,14 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 it("s-general: Startup, notifications and quitting show New threads start in, the four-way Thread notifications choice, In-app notifications and Quit confirmation", async () => {
+  const user = userEvent.setup();
   useUi.setState({ threadNotifications: false, threadSound: false });
   render(<GeneralSection />);
-  const start = await screen.findByRole("combobox", { name: "New threads start in" });
-  expect(within(start).getByRole("option", { name: "Current checkout" })).toBeInTheDocument();
-  expect(within(start).getByRole("option", { name: "A new worktree" })).toBeInTheDocument();
+  const start = await screen.findByRole("button", { name: "New threads start in" });
+  await user.click(start);
+  expect(screen.getByRole("option", { name: "Current checkout" })).toBeInTheDocument();
+  expect(screen.getByRole("option", { name: "A new worktree" })).toBeInTheDocument();
+  await user.click(start);
 
   expect(screen.getByText("Thread notifications")).toBeVisible();
   expect(screen.getByText("When a thread finishes, fails or needs you")).toBeVisible();
@@ -27,7 +30,7 @@ it("s-general: Startup, notifications and quitting show New threads start in, th
   for (const name of ["Off", "Notifications", "Sound", "Both"]) expect(within(notifications).getByRole("radio", { name })).toBeVisible();
   expect(within(notifications).getByRole("radio", { name: "Off" })).toBeChecked();
 
-  expect(screen.getByText("In-app notifications")).toBeVisible();
+  expect(screen.getByText("In-app notifications", { selector: ".setting-line-title" })).toBeVisible();
   expect(screen.getByText("A toast when another thread finishes, fails or needs input")).toBeVisible();
 
   // The mock service is a macOS one, so the ⌘Q row is drawn.
@@ -45,7 +48,8 @@ it("s-appearance: Theme, Layout and the two font fields read as the design draws
   useUi.setState({ theme: "system", workspaceLayout: "console" });
   render(<AppearanceSection />);
   const theme = screen.getByRole("radiogroup", { name: "Theme" });
-  for (const name of ["System", "Light", "Dark", "Dim"]) expect(within(theme).getByRole("radio", { name })).toBeVisible();
+  for (const name of ["Light", "Dark", "Dim"]) expect(within(theme).getByRole("radio", { name })).toBeVisible();
+  expect(screen.getByRole("switch", { name: "Match system appearance" })).toBeChecked();
 
   const layout = screen.getByRole("radiogroup", { name: "Layout" });
   expect(within(layout).getByRole("radio", { name: /Console/ })).toBeChecked();
@@ -74,23 +78,26 @@ it("s-appearance: Theme, Layout and the two font fields read as the design draws
 });
 
 it("s-chat: Chat width, Send shortcut, While a turn runs, Show answers and Default access mode draw with the design's choices", async () => {
+  const user = userEvent.setup();
   useUi.setState({ chatWidth: "comfortable", sendShortcut: "enter", followUpBehavior: "queue" });
   render(<ChatSection />);
   const width = screen.getByRole("radiogroup", { name: "Chat width" });
   for (const name of ["Comfortable", "Wide", "Full"]) expect(within(width).getByRole("radio", { name })).toBeVisible();
 
   expect(screen.getByText("What sends a message")).toBeVisible();
-  expect(screen.getByRole("combobox", { name: "Send shortcut" })).toHaveDisplayValue("Enter");
+  expect(screen.getByRole("button", { name: "Send shortcut" })).toHaveTextContent("Enter");
 
   expect(screen.getByText("While a turn runs, Enter")).toBeVisible();
   expect(screen.getByText("Steer sends it into the turn that is running.")).toBeVisible();
-  expect(screen.getByRole("combobox", { name: "While a turn runs, Enter" })).toHaveDisplayValue("Queues the message");
+  expect(screen.getByRole("button", { name: "While a turn runs, Enter" })).toHaveTextContent("Queues the message");
 
   // The design says "Render diagrams and maths" with the note "Mermaid and TeX in answers"; the app's row is "Render maths" with no note.
   expect(screen.getByRole("switch", { name: "Render maths" })).toBeVisible();
 
-  const answers = await screen.findByRole("combobox", { name: "Show answers" });
-  expect(within(answers).getByRole("option", { name: "By paragraph" })).toBeInTheDocument();
-  expect(within(answers).getByRole("option", { name: "When the turn ends" })).toBeInTheDocument();
-  await waitFor(() => expect(screen.getByRole("combobox", { name: "Default access mode" })).toHaveDisplayValue("Full access"));
+  const answers = await screen.findByRole("button", { name: "Show answers" });
+  await user.click(answers);
+  expect(screen.getByRole("option", { name: "By paragraph" })).toBeInTheDocument();
+  expect(screen.getByRole("option", { name: "When the turn ends" })).toBeInTheDocument();
+  await user.click(answers);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Default access mode" })).toHaveTextContent("Full access"));
 });

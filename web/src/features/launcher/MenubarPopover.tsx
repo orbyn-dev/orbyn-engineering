@@ -7,6 +7,7 @@ import { useUi } from "../../product/state/ui";
 import { useWaitingThreadIds } from "../../product/state/waitingThreads";
 import { useVisibleProjects, useWorkspace } from "../../product/state/workspace";
 import { Logo } from "../../product/ui/Logo";
+import { StatusPill, UsageMeter, type StatusPillTone } from "../../ui/native";
 import {
   buildPopoverGroups,
   extractPlanUsage,
@@ -54,13 +55,13 @@ function ThreadStatusGlyph({ kind }: { kind: PopoverThreadItem["kind"] }) {
   if (kind === "running") {
     return (
       <span className="menubar-glyph" data-kind="running">
-        <Loader2 size={11} className="spin" aria-label="Running" />
+        <Loader2 size={12} strokeWidth={2} className="spin" aria-label="Running" />
       </span>
     );
   }
   return (
     <span className="menubar-glyph" data-kind="finished">
-      <Check size={11} aria-label="Finished" />
+      <Check size={12} strokeWidth={2} aria-label="Finished" />
     </span>
   );
 }
@@ -187,7 +188,8 @@ export function MenubarPopover({
 
   const mod = platform === "macos" ? "⌘" : "Ctrl+";
   const noneActive = groups.needsYou.length === 0 && groups.running.length === 0;
-  const statusTone = groups.needsYou.length > 0 ? "warn" : groups.running.length > 0 ? "work" : "idle";
+  const pillTone: StatusPillTone =
+    groups.needsYou.length > 0 ? "waiting" : groups.running.length > 0 ? "working" : "idle";
 
   const focusThread = (threadId: string) => {
     if (onFocusThread) onFocusThread(threadId);
@@ -226,10 +228,7 @@ export function MenubarPopover({
           <Logo size={16} />
           <span>Orbyn Engineering</span>
         </span>
-        <span className="menubar-status-pill" data-tone={statusTone}>
-          <i className="menubar-status-dot" aria-hidden="true" />
-          {groups.subtitle}
-        </span>
+        <StatusPill tone={pillTone} label={groups.subtitle} />
       </div>
 
       <div className="menubar-scroll">
@@ -242,28 +241,24 @@ export function MenubarPopover({
         <MenubarThreadSection label="Finished" items={groups.finished} onSelect={focusThread} />
       </div>
 
-      <div className="menubar-usage-card">
+      <div className="menubar-usage">
         <div className="menubar-usage-head">
           <span className="menubar-usage-title">Plan usage</span>
-          {usage.plan ? <span className="menubar-plan-badge">{usage.plan}</span> : null}
-        </div>
-        <div className="menubar-usage-sub">
-          <span className="menubar-usage-text">{usage.text}</span>
-          {usage.resetsLabel ? <span className="menubar-usage-reset">{usage.resetsLabel}</span> : null}
+          {usage.plan ? <StatusPill tone="idle" label={usage.plan} /> : null}
         </div>
         {usage.usedPercent !== null ? (
-          <div
-            className="menubar-meter"
-            role="progressbar"
-            aria-label="Plan usage"
-            aria-valuenow={usage.usedPercent}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            data-tone={usage.tone}
-          >
-            <div className="menubar-meter-fill" style={{ width: `${usage.usedPercent}%` }} />
+          <UsageMeter
+            value={usage.usedPercent}
+            valueLabel={usage.text}
+            sublabel={usage.resetsLabel ?? undefined}
+            ariaLabel="Plan usage"
+          />
+        ) : (
+          <div className="menubar-usage-sub">
+            <span className="menubar-usage-text">{usage.text}</span>
+            {usage.resetsLabel ? <span className="menubar-usage-reset">{usage.resetsLabel}</span> : null}
           </div>
-        ) : null}
+        )}
       </div>
 
       <div className="menubar-menu">
@@ -277,17 +272,15 @@ export function MenubarPopover({
           <span className="menubar-shortcut">{mod}N</span>
         </button>
 
+        <button type="button" className="menubar-action" onClick={openQuickLauncher}>
+          <span>Quick jump</span>
+          <span className="menubar-shortcut">{shortcutRegistered ? `${mod}K` : "no shortcut"}</span>
+        </button>
+
         <button type="button" className="menubar-action" onClick={openSettings}>
           <span>Settings…</span>
           <span className="menubar-shortcut">{mod},</span>
         </button>
-
-        {!shortcutRegistered ? (
-          <button type="button" className="menubar-action" onClick={openQuickLauncher}>
-            <span>Open quick launcher</span>
-            <span className="menubar-shortcut">no shortcut</span>
-          </button>
-        ) : null}
 
         <div className="menubar-divider" />
 

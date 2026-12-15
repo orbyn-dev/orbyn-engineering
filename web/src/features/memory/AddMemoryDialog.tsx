@@ -2,8 +2,9 @@ import { useState } from "react";
 import type { CreateMemoryInput } from "../../generated/CreateMemoryInput";
 import type { MemoryScope } from "../../generated/MemoryScope";
 import { toFailure } from "../../lib/useAsync";
-import { Button, Field } from "../../ui/controls";
+import { Field } from "../../ui/controls";
 import { Dialog } from "../../ui/Dialog";
+import { NativeButton, NativeSelect } from "../../ui/native";
 import { Segmented } from "../../ui/Segmented";
 
 export interface ProjectOption {
@@ -82,14 +83,14 @@ export function AddMemoryDialog({
       className="mem-dialog"
       footer={
         <>
-          <Button onClick={onClose} disabled={busy}>
+          <NativeButton variant="secondary" onClick={onClose} disabled={busy}>
             Cancel
-          </Button>
-          <Button tone="primary" busy={busy} disabled={unavailable || !!limit || (fromMessage && (!title.trim() || !lesson.trim()))}
+          </NativeButton>
+          <NativeButton variant="primary" busy={busy} disabled={unavailable || !!limit || (fromMessage && (!title.trim() || !lesson.trim()))}
             type={fromMessage ? "button" : "submit"} form={fromMessage ? undefined : "mem-add-form"}
             onClick={fromMessage ? () => void submit() : undefined}>
             Save memory
-          </Button>
+          </NativeButton>
         </>
       }
     >
@@ -103,7 +104,6 @@ export function AddMemoryDialog({
             {(props) => (
               <input
                 {...props}
-                className="input"
                 type="text"
                 autoComplete="off"
                 value={title}
@@ -117,7 +117,7 @@ export function AddMemoryDialog({
             {(props) => (
               <textarea
                 {...props}
-                className="input mem-textarea"
+                className="mem-textarea"
                 rows={3}
                 autoComplete="off"
                 value={lesson}
@@ -130,7 +130,7 @@ export function AddMemoryDialog({
             {(props) => (
               <textarea
                 {...props}
-                className="input mem-textarea"
+                className="mem-textarea"
                 rows={2}
                 autoComplete="off"
                 value={why}
@@ -161,18 +161,13 @@ export function AddMemoryDialog({
           </p> : scope === "project" && projects.length > 0 ? (
             <Field label="Project">
               {(props) => (
-                <select
-                  {...props}
-                  className="input"
+                <NativeSelect
+                  id={props.id}
+                  ariaLabel="Project"
                   value={projectId}
-                  onChange={(event) => setProjectId(event.target.value)}
-                >
-                  {projects.map((project) => (
-                    <option key={project.id} value={project.id}>
-                      {project.name}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setProjectId}
+                  options={projects.map((project) => ({ value: project.id, label: project.name }))}
+                />
               )}
             </Field>
           ) : null}
