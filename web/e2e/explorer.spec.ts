@@ -164,3 +164,21 @@ test("the narrow explorer keeps long names and their file extensions legible", a
   await expect(long).toHaveAttribute("title", "src/auth/redirect.test.ts");
   await expect(code(page).getByRole("button", { name: "Explorer", exact: true })).toHaveText("");
 });
+
+test("Source Control contains a malformed checkout read and retries against scoped changes", async ({ page }) => {
+  await openExplorer(page, project);
+  await row(page, "README.md").click();
+  const tools = code(page).getByRole("complementary", { name: "Source Control" });
+  await page.route("**/worktrees/*/diff?*", (route) => route.fulfill({ json: [{ id: "project", path: "/unexpected" }] }), { times: 1 });
+  await code(page).getByRole("button", { name: "Source Control" }).click();
+  await expect(tools.getByRole("alert")).toContainText("Couldn’t read changes");
+  await expect(editor(page, "README.md")).toBeVisible();
+  await tools.getByRole("button", { name: "Retry" }).click();
+  await expect(tools.getByRole("button", { name: "Unstage src/main.rs" })).toBeVisible();
+  await expect(tools.getByRole("button", { name: "Stage scratch.md" })).toBeVisible();
+  await expect(tools.locator('button[title="src/auth/token.ts"]')).toContainText("Conflict");
+  await tools.locator('button[title="src/auth/login.ts"]').click();
+  await expect(code(page).locator(".code-patch")).toContainText("rename from src/auth/signin.ts");
+  await code(page).getByRole("button", { name: "Close diff" }).click();
+  await expect(editor(page, "README.md")).toBeVisible();
+});

@@ -105,7 +105,7 @@ export function handleEarlyRoutes(
       }
       return ctx.sessionPlans.handle(thread.id, method, seg.slice(4), body);
     }
-    const explored = ctx.explorerRoute(method, seg, query);
+    const explored = ctx.explorerRoute(method, seg, query, data);
     if (explored) return explored;
     const terminal = ctx.terminalsMock.handle(method, seg, body);
     if (terminal) return terminal;
