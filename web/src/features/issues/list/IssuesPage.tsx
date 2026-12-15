@@ -2,7 +2,7 @@ import { RefreshCw } from "lucide-react";
 import "../issues.css";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { relativeTime } from "../../../lib/format";
-import { useQueuePlace, useQueueReturn, type QueueBookmark } from "../../../lib/useQueueReturn";
+import { useQueuePlace, useQueuePreview, useQueueReturn, type QueueBookmark } from "../../../lib/useQueueReturn";
 import { useWaited } from "../../../lib/motion";
 import { useAsync } from "../../../lib/useAsync";
 import { isWide, useLayoutWidth } from "../../../lib/useLayout";
@@ -219,7 +219,8 @@ function IssuesList({ trackers, place, wide, detail }: {
   const updated = allFailed ? "" : loadedAt ? `Updated ${relativeTime(new Date(loadedAt).toISOString(), now).toLowerCase()}` : "";
   const status = loading ? "Loading" : read.refreshing ? "Refreshing" : updated;
 
-  const shown = wide ? detail ?? issues[0] : null;
+  const preview = useQueuePreview(issues, refKey);
+  const shown = wide ? detail ?? preview : null;
   const active = shown && [shown.tracker, shown.scope, shown.key];
   const list = (
     <>

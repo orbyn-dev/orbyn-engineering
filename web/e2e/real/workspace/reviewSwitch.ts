@@ -40,3 +40,39 @@ export async function reviewSwitch(page: Page, address: string) {
   await page.goForward();
   await expect(detail(page, "Second layer")).toBeVisible();
 }
+
+export async function keepReviewEdit(page: Page, address: string) {
+  await page.goto(address);
+  const rail = page.getByRole("listbox", { name: "Pull requests" });
+  const filter = page.getByLabel("Filter pull requests", { exact: true });
+  await filter.fill("layer");
+  const selected = rail.getByRole("option", { selected: true });
+  const title = await selected.locator(".pulls-rail-title").innerText();
+  const other = title === "First layer" ? "Second layer" : "First layer";
+  const article = detail(page, title);
+  await article.getByRole("button", { name: "Edit description" }).click();
+  const draft = article.getByLabel("Description");
+  await draft.fill("Unsaved review notes");
+  let release!: () => void;
+  const delayed = new Promise<void>((resolve) => { release = resolve; });
+  await page.route((url) => url.pathname === "/api/pulls" && url.searchParams.has("refresh"), async (route) => {
+    const response = await route.fetch();
+    const data = await response.json();
+    for (const { pull } of data.pulls) pull.updated_at = pull.title === other ? "2099-01-01T00:00:00Z" : "2001-01-01T00:00:00Z";
+    await delayed;
+    await route.fulfill({ response, json: data });
+  });
+  const refresh = page.getByRole("button", { name: "Refresh reviews" });
+  await refresh.click();
+  await expect(refresh).toHaveAttribute("aria-busy", "true");
+  await expect(draft).toHaveValue("Unsaved review notes");
+  release();
+  await expect(rail.getByRole("option").first()).toContainText(other);
+  await expect(refresh).toHaveAttribute("aria-busy", "false");
+  await expect(selected).toContainText(title);
+  await expect(draft).toHaveValue("Unsaved review notes");
+  await article.getByRole("button", { name: "Cancel", exact: true }).click();
+  await filter.fill(other);
+  await expect(selected).toContainText(other);
+  await expect(detail(page, other)).toBeVisible();
+}

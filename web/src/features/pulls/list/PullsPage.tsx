@@ -3,7 +3,7 @@ import "../pulls.css";
 import "../pullsWorkspace.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { agoWords, relativeTime } from "../../../lib/format";
-import { useQueuePlace, useQueueReturn, type QueueBookmark } from "../../../lib/useQueueReturn";
+import { useQueuePlace, useQueuePreview, useQueueReturn, type QueueBookmark } from "../../../lib/useQueueReturn";
 import { useWaited } from "../../../lib/motion";
 import { deriveProjectIdentity } from "../../../product/projects/projectIdentity";
 import { ApiFailure } from "../api";
@@ -318,6 +318,8 @@ export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews"
         ? filters.states[0]!
         : "open";
 
+  const matches = needle.trim() ? rows.filter((entry) => matchesRail(entry, needle, nameOf)) : rows;
+  const preview = useQueuePreview(matches, (entry) => JSON.stringify([entry.project_id, entry.repo_id, entry.pull.number]));
   if (route.name === "pulls" && route.project !== undefined && route.branch !== undefined) {
     return (
       <div className="pulls-page">
@@ -328,7 +330,7 @@ export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews"
   // A plain Reviews address previews the first match without adding a history entry.
   // Direct links keep their exact repository even when the list is still arriving.
   const split = threeCol && (!table || open);
-  const first = split && scopeReady && !signedOut ? rows.find((entry) => matchesRail(entry, needle, nameOf)) : undefined;
+  const first = split && scopeReady && !signedOut ? preview : undefined;
   const selected = addressed ?? (first ? { project: first.project_id, number: first.pull.number, repo: first.repo_id } : null);
   if (selected || !table) {
     return (

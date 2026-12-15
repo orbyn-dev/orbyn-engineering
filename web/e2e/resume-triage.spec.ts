@@ -88,3 +88,22 @@ test("Issues opens directly into the filtered desktop queue and safely replaces 
     expect(await row.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
   }
 });
+
+test("a reordered issue list keeps the automatic detail mounted", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 820 });
+  await page.goto("/__mock/scenario/issue-triage?to=/%23/issues");
+  const rail = page.getByRole("region", { name: "Issues list" });
+  const current = rail.getByRole("button", { name: /Login sends/ });
+  const heading = page.getByRole("region", { name: "Issue details" }).getByRole("heading", { name: /Login sends/ });
+  await expect(heading).toBeVisible();
+  await heading.evaluate((el) => el.setAttribute("data-before", "true"));
+  await page.route((url) => url.pathname === "/api/issues", async (route) => {
+    const response = await route.fetch();
+    const data = await response.json();
+    await route.fulfill({ response, json: { ...data, issues: data.issues.reverse() } });
+  });
+  await rail.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(rail.locator(".iss-open").last()).toContainText("Login sends");
+  await expect(current).toHaveAttribute("aria-current", "true");
+  await expect(heading).toHaveAttribute("data-before", "true");
+});

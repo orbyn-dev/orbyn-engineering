@@ -1,4 +1,4 @@
-import { reviewSwitch } from "./workspace/reviewSwitch";
+import { keepReviewEdit, reviewSwitch } from "./workspace/reviewSwitch";
 import { fixtures } from "./workspace/reviewFixtures";
 import { expect, test, type Locator, type Page, type Response } from "@playwright/test";
 import { execFileSync } from "node:child_process";
@@ -54,6 +54,10 @@ test("the GitHub fixture keeps unselected ambient forge CLIs out of discovery", 
   const forges = await service.api<{ id: string; signed_in: boolean; viewer: string | null }[]>("GET", "/api/forges");
   expect(forges.find((forge) => forge.id === "github")).toMatchObject({ signed_in: true, viewer: "me" });
   expect(readFileSync(ambientForgeCalls, "utf8")).toBe("");
+});
+
+test("a reordered review list preserves unsent edits while the selected pull still matches", async ({ page }) => {
+  await keepReviewEdit(page, `${service.page}#/pulls`);
 });
 
 test("Reviews opens inline and keeps the same filter and list through delayed switches", async ({ page }) => {
