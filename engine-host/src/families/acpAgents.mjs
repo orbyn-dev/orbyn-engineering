@@ -35,6 +35,19 @@
 // The `default` entry has no quirks, so the generic parser, the agent's own tool naming and the
 // generic model catalog apply.
 
+import {
+  COPILOT_CLIENT_CAPABILITIES_META,
+  DEVIN_CLIENT_CAPABILITIES_META,
+  devinAnswerablePermissionOptions,
+  extractCopilotSubagentUpdate,
+  extractDevinSubagentUpdate,
+  extractOpenCodeElicitationForm,
+  isCopilotLostSessionError,
+  normalizeDevinSessionUpdate,
+  normalizeDevinToolCall,
+  rewriteDevinSkillMentions,
+} from "./acpRegistry/flavors.mjs";
+
 const isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 const trimmed = (value) => (typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined);
 
@@ -356,6 +369,27 @@ export const ACP_AGENTS = Object.freeze({
       xhigh: Object.freeze(["xhigh", "max", "high"]),
       max: Object.freeze(["max", "xhigh", "high"]),
     }),
+  }),
+  copilot: Object.freeze({
+    extractElicitationForm: undefined,
+    normalizeToolCall: undefined,
+    clientCapabilitiesMeta: COPILOT_CLIENT_CAPABILITIES_META,
+    isLostSessionError: isCopilotLostSessionError,
+    extractSubagentUpdate: extractCopilotSubagentUpdate,
+  }),
+  devin: Object.freeze({
+    extractElicitationForm: undefined,
+    normalizeToolCall: normalizeDevinToolCall,
+    normalizeSessionUpdate: normalizeDevinSessionUpdate,
+    extractSubagentUpdate: extractDevinSubagentUpdate,
+    answerablePermissionOptions: devinAnswerablePermissionOptions,
+    rewriteSkillMentions: rewriteDevinSkillMentions,
+    clientCapabilitiesMeta: DEVIN_CLIENT_CAPABILITIES_META,
+    shellCommands: true,
+  }),
+  opencode: Object.freeze({
+    extractElicitationForm: extractOpenCodeElicitationForm,
+    normalizeToolCall: undefined,
   }),
 });
 

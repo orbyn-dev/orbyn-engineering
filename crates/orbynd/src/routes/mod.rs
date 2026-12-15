@@ -4,6 +4,8 @@
 
 #[path = "account/account.rs"]
 pub mod account;
+#[path = "engines/acp_registry/mod.rs"]
+mod acp_registry;
 #[path = "devices/agent_device.rs"]
 mod agent_device;
 #[path = "engines/agent_mcp.rs"]
@@ -59,10 +61,10 @@ mod crew_oracle;
 mod crew_skill_proposals;
 #[path = "crew_tasks/crew_tasks.rs"]
 mod crew_tasks;
-#[path = "devices/devices.rs"]
-mod devices;
 #[path = "engines/cursor_auth.rs"]
 mod cursor_auth;
+#[path = "devices/devices.rs"]
+mod devices;
 #[path = "engines/engine_credentials.rs"]
 mod engine_credentials;
 #[path = "engines/engines.rs"]
@@ -344,6 +346,7 @@ pub fn router(state: AppState) -> Router {
         .merge(pulls::routes())
         .merge(usage::routes(state.clone()))
         .merge(claude_auth::routes(state.clone()))
+        .merge(acp_registry::routes(state.clone()))
         .merge(engines::routes(state.clone()))
         .merge(codex_auth::routes(state.clone()))
         .merge(automations::routes())

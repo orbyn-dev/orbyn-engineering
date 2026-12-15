@@ -350,7 +350,7 @@ impl EngineDriver for AcpDriver {
     }
 
     fn supports_one_shot(&self) -> bool {
-        self.asks && self.known.is_some()
+        self.asks
     }
 
     async fn one_shot(&self, prompt: &str, model: Option<&str>) -> Result<String> {

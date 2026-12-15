@@ -5,6 +5,12 @@ import { makeCloudConfigFilter, makeSteeringNoteFilter } from "../kiroFilters.mj
 import { MAX_TRACKED_TOOL_CALLS, isRecord, text, hostError, acpError, extractRefusalDetail } from "./process.mjs";
 import { parseElicitationForm } from "./forms.mjs";
 import { wellFormedUpdate, isKiro } from "./protocol.mjs";
+import {
+  filterPermissionOptions,
+  handleRegistryAgentNotification,
+  handleRegistryAgentRequest,
+  normalizeRegistrySessionUpdate,
+} from "../acpRegistry/dispatch.mjs";
 
 export const resolveCommandsWaiters = (session) => {
   if (!session?.commandsWaiters) return;
@@ -131,12 +137,16 @@ export function createEventHandlers({ ctx, pending, nextRequestId, emit, forSess
   const permissionTool = (toolCall) => text(toolCall?.title) ?? text(toolCall?.kind) ?? "tool";
 
   const onAgentNotification = (session, method, params) => {
+    if (handleRegistryAgentNotification(session, method, params, { ctx, emit, forSession, sendIdOf })) {
+      return;
+    }
     if (method !== "session/update") {
       ctx.log({ type: "unknownAgentNotification", method });
       return;
     }
-    const paramsSession = params.sessionId;
-    const update = params.update;
+    const normalized = normalizeRegistrySessionUpdate(session, params, { forSession, sendIdOf });
+    const paramsSession = normalized.sessionId;
+    const update = normalized.update;
     if (!wellFormedUpdate(update)) {
       ctx.log({ type: "malformedSessionUpdate", method: "session/update" });
       return;
@@ -247,7 +257,7 @@ export function createEventHandlers({ ctx, pending, nextRequestId, emit, forSess
       requestId: entry.requestId,
       tool: permissionTool(toolCall),
       input: { ...params, toolCall },
-      options: Array.isArray(params.options) ? params.options : [],
+      options: filterPermissionOptions(session, params),
     });
   };
 
@@ -314,6 +324,9 @@ export function createEventHandlers({ ctx, pending, nextRequestId, emit, forSess
   };
 
   const onAgentRequest = (session, message) => {
+    if (handleRegistryAgentRequest(session, message, { pending, nextRequestId, forSession, sendIdOf, ctx })) {
+      return;
+    }
     if (message.method === "session/request_permission") return publishPermission(session, message);
     if (message.method === "elicitation/create" || message.method === "session/elicitation" || message.method === "unstable_session/elicitation") {
       return publishElicitation(session, message);
