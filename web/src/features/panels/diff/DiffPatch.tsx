@@ -1,16 +1,19 @@
-import { ArrowUp, Copy, MessageSquare, MoreHorizontal, SquarePen, Undo2 } from "lucide-react";
-import { Fragment, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { ArrowUp, Copy, MessageSquare, SquarePen } from "lucide-react";
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useWorkspace } from "../../../product/state/workspace";
 import { useUi } from "../../../product/state/ui";
 import { useComposerChips } from "../../../product/state/composerChipStore";
 import { formatShortcut } from "../../../product/shell/shortcuts";
 import { charactersOver, chipId, chipLabel, languageForPath, promptWithChips, type ComposerChip, type ReviewChip } from "../../../product/composer/composerContext";
 import { ConfirmDialog } from "../../../ui/Dialog";
-import { Button, IconButton } from "../../../ui/controls";
-import { diffCommentRange, gutterNumber, hunkLabel, markers, numberRows, shownLimit, splitRows, type DiffLine, type Row } from "./diffModel";
+import { Button } from "../../../ui/controls";
+import { diffCommentRange, gutterNumber, markers, numberRows, shownLimit, splitRows, type DiffLine, type Row } from "./diffModel";
 import type { HunkStaging } from "../../../generated/HunkStaging";
-import { canRevert, changedLines, heldReason, hunkPatch, hunksOf, type Hunk } from "./hunkModel";
-import { MenuButton } from "./ChangesHeader";
+import { changedLines, heldReason, hunksOf, type Hunk } from "./hunkModel";
+import { PatchHunkHeader, UNSTAGE_EDIT_TIP, type PatchActions } from "./support/PatchHunkHeader";
+import { buildHunkLookup, buildSplitIndex, useOneShotFocus, usePatchWindow } from "./support/patchWindow";
+
+export type { PatchActions };
 
 const count = (value: number) => value.toLocaleString("en-US");
 
@@ -36,23 +39,6 @@ function Text({ text, needle, currentAt }: { text: string; needle: string; curre
 interface Pick {
   anchor: number;
   end: number;
-}
-
-const UNSTAGE_EDIT_TIP = "Unstage to edit";
-
-/** What a hunk or a line of this file can do to the working tree or index; absent where the diff is only to read. */
-export interface PatchActions {
-  /** False for a file with no earlier version to go back to (a new file). */
-  revertible: boolean;
-  /** True in the Staged scope: lists staged-only hunks with Unstage hunk and Copy hunk, disabling line edits with "Unstage to edit". */
-  stagedScope?: boolean;
-  /** False for deleted/conflicted files whose lines cannot be edited on the new side. */
-  linesEditable?: boolean;
-  revert?(hunk: Hunk): Promise<void>;
-  unstage?(hunk: Hunk): Promise<void>;
-  unstageDisabledTip?: string;
-  /** Writes line `number` (new side) from `was` to `next`; true when it was written. */
-  saveLine?(number: number, was: string, next: string): Promise<boolean>;
 }
 
 /**
@@ -94,41 +80,99 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
   const cwd = useWorkspace((state) => state.threads[threadId]?.cwd);
   const chips = useComposerChips((state) => state.chips[threadId]);
   const rows = useMemo(() => numberRows(lines), [lines]);
-  const shown = rows.slice(0, shownLimit(rows.length, path, full));
-  const hidden = rows.slice(shown.length).filter((row) => row.line.kind === "add" || row.line.kind === "del").length;
+  const shown = useMemo(() => rows.slice(0, shownLimit(rows.length, path, full)), [rows, path, full]);
+  const hidden = useMemo(
+    () => rows.slice(shown.length).filter((row) => row.line.kind === "add" || row.line.kind === "del").length,
+    [rows, shown.length],
+  );
   const [pick, setPick] = useState<Pick | null>(null);
   const [cursor, setCursor] = useState<number | null>(null);
   const [focused, setFocused] = useState(false);
   const [text, setText] = useState("");
   const [commenting, setCommenting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [overHunk, setOverHunk] = useState<number | null>(null);
   const [confirm, setConfirm] = useState<Hunk | null>(null);
   const [editing, setEditing] = useState<{ at: number; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const dragging = useRef(false);
   const dragged = useRef(false);
   const lastRow = useRef<number | null>(null);
+  const hoveredHunk = useRef<number | null>(null);
+  const pendingFindRow = useRef<number | null>(null);
+  const pendingCursor = useRef<number | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const hintId = useId();
   const hunks = useMemo(() => hunksOf(rows), [rows]);
-  const hunkOf = (at: number) => {
-    let found: Hunk | undefined;
-    for (const hunk of hunks) if (hunk.at <= at) found = hunk;
-    return found;
+  const hunkLookup = useMemo(() => buildHunkLookup(rows.length, hunks), [rows.length, hunks]);
+  const hunkIndexOf = (at: number) => (at >= 0 && at < hunkLookup.rowToHunk.length ? hunkLookup.rowToHunk[at]! : -1);
+  const hunkOf = (at: number): Hunk | undefined => {
+    const hi = hunkIndexOf(at);
+    return hi >= 0 ? hunks[hi] : undefined;
   };
+  const setHoveredHunk = (next: number | null) => {
+    if (hoveredHunk.current === next) return;
+    const el = root.current;
+    if (el && hoveredHunk.current !== null) {
+      el.querySelector(`.pd-hh[data-row="${hoveredHunk.current}"]`)?.removeAttribute("data-hovered");
+    }
+    hoveredHunk.current = next;
+    if (el && next !== null) {
+      el.querySelector(`.pd-hh[data-row="${next}"]`)?.setAttribute("data-hovered", "");
+    }
+  };
+  const splitPairs = useMemo(() => (layout === "split" ? splitRows(shown) : []), [layout, shown]);
+  const rowToSplit = useMemo(
+    () => (layout === "split" ? buildSplitIndex(rows.length, splitPairs) : null),
+    [layout, rows.length, splitPairs],
+  );
+  const itemCount = layout === "split" ? splitPairs.length : shown.length;
+  const { measured, start: winStart, end: winEnd, topHeight, bottomHeight, ensureIndexVisible } = usePatchWindow(root, itemCount);
+  const itemIndexOfRow = useCallback(
+    (rowAt: number) =>
+      layout === "split" ? (rowToSplit && rowAt >= 0 && rowAt < rowToSplit.length ? rowToSplit[rowAt]! : -1) : rowAt,
+    [layout, rowToSplit],
+  );
+
+  useLayoutEffect(() => {
+    hoveredHunk.current = null;
+  }, [lines]);
+  useLayoutEffect(() => {
+    const el = root.current;
+    if (!el || hoveredHunk.current === null) return;
+    el.querySelector(`.pd-hh[data-row="${hoveredHunk.current}"]`)?.setAttribute("data-hovered", "");
+  }, [winStart, winEnd, layout]);
 
   useEffect(() => {
-    if (!current) return;
-    root.current?.querySelector(`[data-row="${current.row}"]`)?.scrollIntoView?.({ block: "nearest" });
+    pendingFindRow.current = current ? current.row : null;
   }, [current]);
   useEffect(() => {
-    // The arrow keys carry focus with the cursor to that line's button, so a screen reader announces the line.
-    const element = root.current;
-    if (cursor === null || !element?.contains(document.activeElement)) return;
-    if (document.activeElement instanceof HTMLTextAreaElement || document.activeElement instanceof HTMLInputElement) return;
-    element.querySelector<HTMLElement>(`[data-row="${cursor}"] .gut`)?.focus();
+    const target = pendingFindRow.current;
+    if (!measured || target === null) return;
+    if (ensureIndexVisible(itemIndexOfRow(target))) return;
+    root.current?.querySelector(`[data-row="${target}"]`)?.scrollIntoView?.({ block: "nearest" });
+    pendingFindRow.current = null;
+  }, [measured, current, winStart, winEnd, ensureIndexVisible, itemIndexOfRow]);
+
+  useEffect(() => {
+    pendingCursor.current = cursor;
   }, [cursor]);
+  useEffect(() => {
+    // The arrow keys carry focus with the cursor to that line's button, so a screen reader announces the line.
+    const target = pendingCursor.current;
+    const element = root.current;
+    if (!measured || target === null) return;
+    if (!element?.contains(document.activeElement)
+      || document.activeElement instanceof HTMLTextAreaElement
+      || document.activeElement instanceof HTMLInputElement) {
+      pendingCursor.current = null;
+      return;
+    }
+    if (ensureIndexVisible(itemIndexOfRow(target))) return;
+    const gut = element.querySelector<HTMLElement>(`[data-row="${target}"] .gut`);
+    if (gut) gut.focus();
+    else element.focus({ preventScroll: true });
+    pendingCursor.current = null;
+  }, [measured, cursor, winStart, winEnd, ensureIndexVisible, itemIndexOfRow]);
   useEffect(() => {
     const stop = () => { dragging.current = false; };
     window.addEventListener("pointerup", stop);
@@ -137,13 +181,25 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
 
   const sentChips = useComposerChips((state) => state.sent[threadId]);
   // Two repositories can each have changed a file of the same path: the repository is part of what tells a comment's file apart.
-  const here = (chip: ComposerChip): chip is ReviewChip => chip.kind === "review" && chip.path === path
-    && chip.repoId === repoId && chip.sourceRevision === origin && (chip.sourceCwd ?? "") === (cwd ?? "");
-  const pending = (chips ?? []).filter(here);
-  const sent = (sentChips ?? []).filter(here);
-  const comments = [...sent, ...pending];
+  const { sentSet, commentsByEndLine } = useMemo(() => {
+    const here = (chip: ComposerChip): chip is ReviewChip => chip.kind === "review" && chip.path === path
+      && chip.repoId === repoId && chip.sourceRevision === origin && (chip.sourceCwd ?? "") === (cwd ?? "");
+    const pendingList = (chips ?? []).filter(here);
+    const sentList = (sentChips ?? []).filter(here);
+    const map = new Map<number, ReviewChip[]>();
+    for (const chip of [...sentList, ...pendingList]) {
+      const endLine = chip.endLine ?? chip.line;
+      if (endLine == null) continue;
+      const bucket = map.get(endLine);
+      if (bucket) bucket.push(chip);
+      else map.set(endLine, [chip]);
+    }
+    return { sentSet: new Set(sentList), commentsByEndLine: map };
+  }, [chips, sentChips, path, repoId, origin, cwd]);
   const low = pick ? Math.min(pick.anchor, pick.end) : -1;
   const high = pick ? Math.max(pick.anchor, pick.end) : -1;
+  useOneShotFocus(root, commenting && pick !== null ? String(high) : null, "form.cmt2 textarea", winStart, winEnd);
+  useOneShotFocus(root, editing ? String(editing.at) : null, ".pd-ledit input.pd-field", winStart, winEnd);
   const range = pick ? diffCommentRange(rows, pick.anchor, pick.end) : null;
   const where = range ? `${path} line ${range.line}${range.endLine !== range.line ? `–${range.endLine}` : ""}` : path;
   const heading = range
@@ -165,14 +221,14 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
     (row.line.kind === "add" || row.line.kind === "ctx");
   // A line of a staged hunk is not edited from here either: the hunk's own buttons say why.
   const heldAt = (at: number) => {
-    const hunk = hunkOf(at);
-    return hunk ? heldReason(staging, hunks.indexOf(hunk)) : null;
+    const hi = hunkIndexOf(at);
+    return hi >= 0 ? heldReason(staging, hi) : null;
   };
   const editable = (row: Row | null): row is Row => !actions?.stagedScope && writable(row) && heldAt(row.at) === null;
   const stagedLineDisabled = (row: Row | null): boolean => Boolean(actions?.stagedScope && writable(row));
   // A staging update or scope switch to Staged keeps this Patch mounted: close any open line editor or revert dialog.
   const editingHeld = editing !== null && (actions?.stagedScope === true || heldAt(editing.at) !== null);
-  const confirmHeld = confirm !== null && (actions?.stagedScope === true || heldReason(staging, hunks.findIndex((hunk) => hunk.at === confirm.at)) !== null);
+  const confirmHeld = confirm !== null && (actions?.stagedScope === true || heldAt(confirm.at) !== null);
   useEffect(() => { if (editingHeld) setEditing(null); }, [editingHeld]);
   useEffect(() => { if (confirmHeld) setConfirm(null); }, [confirmHeld]);
   const edit = (row: Row) => { cancel(); setEditing({ at: row.at, text: row.line.text.slice(1).replace(/\r$/, "") }); };
@@ -297,7 +353,6 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
             className="pd-field"
             aria-label={`Edit line ${row.newNo}`}
             value={editing.text}
-            autoFocus
             spellCheck={false}
             onChange={(event) => setEditing({ at: row.at, text: event.target.value })}
             onKeyDown={(event) => {
@@ -315,7 +370,8 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
         onDoubleClick={editable(row) && side === "new" ? () => edit(row) : undefined}
         onPointerEnter={() => {
           lastRow.current = row.at;
-          if (hunkOf(row.at)) setOverHunk(hunkOf(row.at)!.at);
+          const hunk = hunkOf(row.at);
+          if (hunk) setHoveredHunk(hunk.at);
           if (!dragging.current || row.newNo === null && row.line.kind !== "del") return;
           dragged.current = true;
           setPick((now) => (now ? { ...now, end: row.at } : now));
@@ -346,92 +402,23 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
     return inHunk(focused ? cursor : null) ?? inHunk(lastRow.current) ?? hunk.rows.find((row) => row.line.kind === "add" && writable(row));
   };
   const hunkHeader = (row: Row) => {
-    const hunk = hunks.find((entry) => entry.at === row.at);
-    const active = overHunk === row.at || (focused && cursor !== null && hunkOf(cursor)?.at === row.at);
-    const stagedView = actions?.stagedScope === true;
-    const hasEdits = hunk !== undefined && hunk.rows.some((entry) => entry.line.kind === "add" || entry.line.kind === "del");
-    const offered = hunk !== undefined && (stagedView ? hasEdits : canRevert(hunk) && actions?.revertible === true);
-    const held = stagedView ? null : hunk ? heldReason(staging, hunks.indexOf(hunk)) : null;
-    const revertName = held ? `Revert hunk ${held.suffix}` : "Revert hunk";
-    const editName = held ? `Edit a line ${held.suffix}` : "Edit a line";
-    const copy = () => void navigator.clipboard?.writeText(hunkPatch(hunk!)).then(() => pushToast("Hunk copied"));
-    const unstageDisabled = actions?.unstage === undefined;
-    const unstageTip = actions?.unstageDisabledTip;
+    const hi = hunkLookup.headerToHunk.get(row.at);
     return (
-      <div key={row.at} className={`hh2 pd-hh${active ? " on" : ""}`} data-row={row.at}>
-        <span>{hunkLabel(row.line.text)}</span>
-        {offered ? (
-          <span className="pd-ha">
-            {stagedView ? (
-              narrow ? (
-                <MenuButton
-                  menuLabel="Hunk actions"
-                  align="end"
-                  width={190}
-                  items={[
-                    { label: "Unstage hunk", icon: <Undo2 size={14} aria-hidden />, disabled: unstageDisabled, title: unstageTip, onSelect: () => { if (actions.unstage) void actions.unstage(hunk); } },
-                    ...(editTarget(hunk) ? [{ label: "Edit a line…", disabled: true, title: UNSTAGE_EDIT_TIP, icon: <SquarePen size={14} aria-hidden />, onSelect: () => undefined }] : []),
-                    { label: "Copy hunk", icon: <Copy size={14} aria-hidden />, onSelect: copy },
-                  ]}
-                >
-                  {(props) => (
-                    <IconButton label="Hunk actions" {...props}>
-                      <MoreHorizontal size={14} aria-hidden />
-                    </IconButton>
-                  )}
-                </MenuButton>
-              ) : (
-                <>
-                  <button type="button" className="pd-hb" disabled={unstageDisabled} title={unstageTip} aria-description={unstageTip} onClick={() => { if (actions.unstage) void actions.unstage(hunk); }}>
-                    <Undo2 size={12} aria-hidden />
-                    Unstage hunk
-                  </button>
-                  {editTarget(hunk) ? (
-                    <button type="button" className="pd-hb ic1" disabled aria-label="Edit a line" title={UNSTAGE_EDIT_TIP} aria-description={UNSTAGE_EDIT_TIP}>
-                      <SquarePen size={12} aria-hidden />
-                    </button>
-                  ) : null}
-                  <button type="button" className="pd-hb ic1" aria-label="Copy hunk" title="Copy hunk" onClick={copy}>
-                    <Copy size={12} aria-hidden />
-                  </button>
-                </>
-              )
-            ) : narrow ? (
-              <MenuButton
-                menuLabel="Hunk actions"
-                align="end"
-                width={190}
-                items={[
-                  { label: held ? revertName : "Revert hunk", icon: <Undo2 size={14} aria-hidden />, disabled: held !== null, title: held?.tip, onSelect: () => setConfirm(hunk) },
-                  ...(editTarget(hunk) ? [{ label: held ? editName : "Edit a line…", disabled: held !== null, title: held?.tip, icon: <SquarePen size={14} aria-hidden />, onSelect: () => edit(editTarget(hunk)!) }] : []),
-                  { label: "Copy hunk", icon: <Copy size={14} aria-hidden />, onSelect: copy },
-                ]}
-              >
-                {(props) => (
-                  <IconButton label="Hunk actions" {...props}>
-                    <MoreHorizontal size={14} aria-hidden />
-                  </IconButton>
-                )}
-              </MenuButton>
-            ) : (
-              <>
-                <button type="button" className="pd-hb" disabled={held !== null} aria-label={held ? revertName : undefined} title={held?.tip} aria-description={held?.tip} onClick={() => setConfirm(hunk)}>
-                  <Undo2 size={12} aria-hidden />
-                  Revert hunk
-                </button>
-                {editTarget(hunk) ? (
-                  <button type="button" className="pd-hb ic1" disabled={held !== null} aria-label={editName} title={held?.tip ?? "Edit a line"} aria-description={held?.tip} onClick={() => edit(editTarget(hunk)!)}>
-                    <SquarePen size={12} aria-hidden />
-                  </button>
-                ) : null}
-                <button type="button" className="pd-hb ic1" aria-label="Copy hunk" title="Copy hunk" onClick={copy}>
-                  <Copy size={12} aria-hidden />
-                </button>
-              </>
-            )}
-          </span>
-        ) : null}
-      </div>
+      <PatchHunkHeader
+        key={row.at}
+        row={row}
+        hunk={hi !== undefined ? hunks[hi] : undefined}
+        hunkIndex={hi}
+        active={focused && cursor !== null && hunkOf(cursor)?.at === row.at}
+        actions={actions}
+        staging={staging}
+        narrow={narrow}
+        resolveEditTarget={editTarget}
+        onEdit={edit}
+        onConfirmRevert={setConfirm}
+        onCopyToast={() => pushToast("Hunk copied")}
+        onPointerEnter={() => setHoveredHunk(row.at)}
+      />
     );
   };
 
@@ -445,7 +432,7 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
 
   const after = (row: Row | null) => {
     if (!row || row.newNo === null) return null;
-    const under = comments.filter((chip) => (chip.endLine ?? chip.line) === row.newNo);
+    const under = commentsByEndLine.get(row.newNo) ?? [];
     const form = pick !== null && commenting && row.at === high;
     const bar = pick !== null && !commenting && row.at === high;
     const editBar = editing?.at === row.at ? row : null;
@@ -476,9 +463,9 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
         {under.map((chip) => (
           <div key={chip.id} className="cmt2" role="note" aria-label={`Review comment ${chipLabel(chip)}`}>
             <span>
-              <b>You</b> · {chip.comment} <span className="t3">{sent.includes(chip) ? "Sent to the agent" : "Sent with your next message"}</span>
+              <b>You</b> · {chip.comment} <span className="t3">{sentSet.has(chip) ? "Sent to the agent" : "Sent with your next message"}</span>
             </span>
-            {sent.includes(chip) ? null : (
+            {sentSet.has(chip) ? null : (
               <div className="row">
                 <Button small tone="quiet" onClick={() => useComposerChips.getState().remove(threadId, chip.id)}>
                   Remove comment
@@ -503,7 +490,6 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
               aria-label={`Review comment on ${where}`}
               value={text}
               maxLength={20000}
-              autoFocus
               onChange={(event) => setText(event.target.value)}
             />
             {!range ? <p role="alert" className="t3">Select at most 4,000 characters of the diff for a comment.</p> : null}
@@ -520,20 +506,23 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
   };
 
   const body = layout === "split"
-    ? splitRows(shown).map((pair, at) => (
-        <Fragment key={at}>
-          {pair.left && (pair.left.line.kind === "hunk" || pair.left.line.kind === "meta") ? (
-            unifiedCell(pair.left)
-          ) : (
-            <div className="sp2">
-              {cell(pair.left, "old", true)}
-              {cell(pair.right, "new", true)}
-            </div>
-          )}
-          {after(pair.right)}
-        </Fragment>
-      ))
-    : shown.map((row) => (
+    ? splitPairs.slice(winStart, winEnd).map((pair, offset) => {
+        const at = winStart + offset;
+        return (
+          <Fragment key={at}>
+            {pair.left && (pair.left.line.kind === "hunk" || pair.left.line.kind === "meta") ? (
+              unifiedCell(pair.left)
+            ) : (
+              <div className="sp2">
+                {cell(pair.left, "old", true)}
+                {cell(pair.right, "new", true)}
+              </div>
+            )}
+            {after(pair.right)}
+          </Fragment>
+        );
+      })
+    : shown.slice(winStart, winEnd).map((row) => (
         <Fragment key={row.at}>
           {unifiedCell(row)}
           {after(row)}
@@ -551,12 +540,14 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
         data-layout={layout}
         data-wrap={wrap ? "on" : "off"}
         onKeyDown={onKeyDown}
-        onPointerLeave={() => setOverHunk(null)}
+        onPointerLeave={() => setHoveredHunk(null)}
         aria-describedby={hintId}
         onFocus={() => setFocused(true)}
         onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}
       >
+        {topHeight > 0 ? <div className="d2-spacer" data-spacer="top" aria-hidden="true" style={{ height: topHeight, flex: "none" }} /> : null}
         {body}
+        {bottomHeight > 0 ? <div className="d2-spacer" data-spacer="bottom" aria-hidden="true" style={{ height: bottomHeight, flex: "none" }} /> : null}
       </div>
       {confirm && actions?.revert && !confirmHeld ? (
         <ConfirmDialog
