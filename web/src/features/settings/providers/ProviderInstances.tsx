@@ -8,7 +8,31 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { NativeButton } from "../../../ui/native";
 import { Dialog } from "../../../ui/Dialog";
 import { useSettingsScope } from "../rows/SettingsScopeContext";
-import { formatArgs, INSTANCE_COLORS, newInstanceId, parseArgs, patchInstance, readInstance, validCompactWindow, validInstanceId, accentColor } from "./providerInstanceData";
+import {
+  accentColor,
+  formatArgs,
+  INSTANCE_COLORS,
+  newInstanceId,
+  parseArgs,
+  patchInstance,
+  readInstance,
+  validAuthMethod,
+  validCompactWindow,
+  validGcpLocation,
+  validGcpProject,
+  validInstanceId,
+  validServerUrl,
+} from "./providerInstanceData";
+import {
+  envRowsToRecord,
+  envRowsValid,
+  InstanceEnvSection,
+  recordToEnvRows,
+  type EnvPair,
+} from "./instances/InstanceEnvSection";
+import { InstanceProjectsSection } from "./instances/InstanceProjectsSection";
+import { InstanceProviderFields } from "./instances/InstanceProviderFields";
+import { InstanceSecretsSection } from "./instances/InstanceSecretsSection";
 import "../ProviderInstances.css";
 
 export interface InstanceStore {
@@ -94,7 +118,13 @@ function useProgramCheck(program: string): { found: string | null; problem: stri
 
 const requiredProgram = (driver: string) => driver === "_local_acp";
 
-/** The dialog for one instance: its name, colour, binary, auto-compact window and arguments. */
+const sameStringList = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((item, i) => item === b[i]);
+
+const sameEnvRows = (a: readonly EnvPair[], b: readonly EnvPair[]) =>
+  a.length === b.length && a.every((row, i) => row.key === b[i]?.key && row.value === b[i]?.value);
+
+/** The dialog for one instance: its name, colour, binary, arguments, environment, secrets, project scope, and provider fields. */
 export function InstanceEditor({ store, engines, instance, create, onClose, onSaved }: {
   store: InstanceStore;
   /** Provider drivers, to know which settings the instance has. */
@@ -107,21 +137,67 @@ export function InstanceEditor({ store, engines, instance, create, onClose, onSa
 }) {
   const driver = engines.find((engine) => engine.id === instance.driver);
   const local = instance.driver === "_local_acp";
-  const first = { name: instance.name ?? "", accent: instance.accent ?? "", program: instance.program ?? create?.program ?? "", compact: instance.auto_compact_window ?? "", args: formatArgs(instance.args ?? []) };
+  const isNative = driver?.tier === "native";
+  const first = {
+    name: instance.name ?? "",
+    accent: instance.accent ?? "",
+    program: instance.program ?? create?.program ?? "",
+    compact: instance.auto_compact_window ?? "",
+    args: formatArgs(instance.args ?? []),
+    launchArgs: formatArgs(instance.launch_args ?? []),
+    serverUrl: instance.server_url ?? "",
+    authMethod: instance.auth_method ?? "",
+    gcpProject: instance.gcp_project ?? "",
+    gcpLocation: instance.gcp_location ?? "",
+    envRows: recordToEnvRows(instance.environment),
+    projects: instance.projects ?? [],
+  };
   const [draft, setDraft] = useState(first);
   const [reason, setReason] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const set = (patch: Partial<typeof first>) => { setDraft({ ...draft, ...patch }); setReason(null); };
-  const changed = create ? true : (Object.keys(first) as (keyof typeof first)[]).some((key) => first[key] !== draft[key]);
+  const changed = create
+    ? true
+    : first.name !== draft.name
+      || first.accent !== draft.accent
+      || first.program !== draft.program
+      || first.compact !== draft.compact
+      || first.args !== draft.args
+      || first.launchArgs !== draft.launchArgs
+      || first.serverUrl !== draft.serverUrl
+      || first.authMethod !== draft.authMethod
+      || first.gcpProject !== draft.gcpProject
+      || first.gcpLocation !== draft.gcpLocation
+      || !sameEnvRows(first.envRows, draft.envRows)
+      || !sameStringList(first.projects, draft.projects);
   const compactOk = validCompactWindow(draft.compact.trim());
+  const envOk = envRowsValid(draft.envRows);
+  const providerFieldsOk = validServerUrl(draft.serverUrl)
+    && validAuthMethod(draft.authMethod)
+    && validGcpProject(draft.gcpProject)
+    && validGcpLocation(draft.gcpLocation);
   const check = useProgramCheck(draft.program);
   const ids = new Set([...engines.map((engine) => engine.id), ...store.instances.map((entry) => entry.id)]);
   const newId = create ? newInstanceId(local ? "acp" : instance.driver, draft.name, ids) : instance.id;
-  const ready = changed && compactOk && !check.blocks && !store.disabled && !saving && validInstanceId(newId) && (!requiredProgram(instance.driver) || draft.program.trim() !== "") && (!create || draft.name.trim() !== "");
-  const fields = (): Record<string, JsonValue | undefined> => ({
-    name: draft.name.trim() || undefined, accent: accentColor(draft.accent) ?? undefined, program: draft.program.trim() || undefined,
-    auto_compact_window: draft.compact.trim() || undefined, ...(driver?.tier === "native" ? {} : { args: parseArgs(draft.args) }),
-  });
+  const ready = changed && compactOk && envOk && providerFieldsOk && !check.blocks && !store.disabled && !saving && validInstanceId(newId)
+    && (!requiredProgram(instance.driver) || draft.program.trim() !== "") && (!create || draft.name.trim() !== "");
+  const fields = (): Record<string, JsonValue | undefined> => {
+    const parsedLaunchArgs = parseArgs(draft.launchArgs);
+    return {
+      name: draft.name.trim() || undefined,
+      accent: accentColor(draft.accent) ?? undefined,
+      program: draft.program.trim() || undefined,
+      auto_compact_window: draft.compact.trim() || undefined,
+      ...(isNative ? {} : { args: parseArgs(draft.args) }),
+      ...(isNative ? {} : { launch_args: parsedLaunchArgs.length > 0 ? parsedLaunchArgs : undefined }),
+      environment: envRowsToRecord(draft.envRows),
+      projects: draft.projects.length > 0 ? draft.projects : undefined,
+      server_url: draft.serverUrl.trim() || undefined,
+      auth_method: draft.authMethod.trim() || undefined,
+      gcp_project: draft.gcpProject.trim() || undefined,
+      gcp_location: draft.gcpLocation.trim() || undefined,
+    };
+  };
   const submit = async () => {
     setSaving(true);
     const next: ProviderInstance = { ...instance, id: newId, enabled: true };
@@ -166,13 +242,41 @@ export function InstanceEditor({ store, engines, instance, create, onClose, onSa
           {compactOk ? <small className="hint">100,000 to 1,000,000 tokens. Empty uses Claude’s default.</small> : <small className="err">Use 100000 to 1000000.</small>}
         </div>
       ) : null}
-      {driver?.tier === "native" ? null : (
+      {isNative ? null : (
         <div className="fld">
           <label htmlFor="instance-args">Arguments</label>
           <input id="instance-args" className="mono" value={draft.args} spellCheck={false} onChange={(event) => set({ args: event.target.value })} />
           <small className="hint">Added after the command every time.</small>
         </div>
       )}
+      <InstanceProviderFields
+        driverId={instance.driver}
+        isNative={isNative}
+        draft={{
+          serverUrl: draft.serverUrl,
+          authMethod: draft.authMethod,
+          gcpProject: draft.gcpProject,
+          gcpLocation: draft.gcpLocation,
+          launchArgs: draft.launchArgs,
+        }}
+        onChange={(patch) => set(patch)}
+        disabled={saving}
+      />
+      <InstanceEnvSection
+        rows={draft.envRows}
+        onChange={(envRows) => set({ envRows })}
+        disabled={saving}
+      />
+      <InstanceSecretsSection
+        instanceId={instance.id}
+        isCreate={Boolean(create)}
+        disabled={saving}
+      />
+      <InstanceProjectsSection
+        selected={draft.projects}
+        onChange={(projects) => set({ projects })}
+        disabled={saving}
+      />
     </Dialog>
   );
 }

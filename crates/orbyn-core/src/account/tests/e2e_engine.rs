@@ -433,6 +433,7 @@ async fn three_pcs_sync_encrypted_usage_snapshots_across_all_providers() {
         program: Some("my-acp".into()),
         args: vec![],
         auto_compact_window: None,
+        ..Default::default()
     }];
     b.store
         .set_setting(

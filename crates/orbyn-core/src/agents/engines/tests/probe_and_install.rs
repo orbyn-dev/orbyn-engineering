@@ -201,6 +201,7 @@ async fn antigravity_instance_program_override_recomputes_launch_args() {
         program: Some(server_script),
         args: Vec::new(),
         auto_compact_window: None,
+        ..Default::default()
     };
     let server_driver = engines.instance_driver(&server_instance).unwrap();
     let _ = server_driver.models().await;
@@ -224,6 +225,7 @@ async fn antigravity_instance_program_override_recomputes_launch_args() {
         program: Some(cli_script),
         args: Vec::new(),
         auto_compact_window: None,
+        ..Default::default()
     };
     let cli_driver = engines.instance_driver(&cli_instance).unwrap();
     let _ = cli_driver.models().await;

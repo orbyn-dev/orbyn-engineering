@@ -25,6 +25,7 @@
 mod app;
 mod backend;
 mod env_sets;
+mod instance_secrets;
 
 #[cfg(test)]
 mod tests;
@@ -46,6 +47,10 @@ pub use backend::{Failure, SecretBackend};
 pub use env_sets::{
     ENV_DEV_SERVICE, ENV_RELEASE_SERVICE, EnvError, EnvSecret, EnvSets, KeyProblem, MAX_KEY_NAME,
     MAX_VALUE_BYTES, check_key_name, default_env_service,
+};
+pub use instance_secrets::{
+    INSTANCE_ENV_DEV_SERVICE, INSTANCE_ENV_RELEASE_SERVICE, InstanceSecretError,
+    InstanceSecretStatus, InstanceSecrets, MAX_INSTANCE_SECRETS, default_instance_env_service,
 };
 
 /// The keychain service name of a development or unsigned build; a signed release uses its own, so
@@ -133,6 +138,13 @@ pub struct SpawnSecret {
 }
 
 impl SpawnSecret {
+    pub(crate) fn from_value(env: &'static str, value: String) -> Self {
+        Self {
+            env,
+            value: Zeroizing::new(value),
+        }
+    }
+
     /// The value, for `Command::env` only.
     pub fn expose(&self) -> &str {
         &self.value
@@ -165,6 +177,11 @@ impl Credentials {
     /// The macOS login keychain; on other platforms there is no backend, so every call says unavailable.
     pub fn system(service: impl Into<String>) -> Self {
         Self::new(backend::system(), service)
+    }
+
+    /// The underlying keychain backend, shared with sibling services under separate service names.
+    pub(crate) fn backend(&self) -> &Arc<dyn SecretBackend> {
+        &self.backend
     }
 
     fn entry(engine: &str) -> Result<&'static EngineKey, CredentialError> {
