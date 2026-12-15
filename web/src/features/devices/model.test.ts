@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { MAX_IMAGE_CHARS, clampAngle, controlsFor, crashedNumbers, frozenSentence, hingeLabel, nextOrientation, orientationLabel, plain, platformLabel, postureLabel, screenshotSrc, stateLabel } from "./model";
 

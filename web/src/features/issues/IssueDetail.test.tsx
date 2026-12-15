@@ -9,10 +9,10 @@ import type { IssueActivity } from "../../generated/IssueActivity";
 import { relativeTime } from "../../lib/format";
 import { MOTION } from "../../lib/motion";
 import { useWorkspace } from "../../product/state/workspace";
-import { IssuesPage } from "./IssuesPage";
-import { IssueDetail } from "./IssueDetail";
+import { IssuesPage } from "./list/IssuesPage";
+import { IssueDetail } from "./detail/IssueDetail";
 import { setIssuesApi } from "./api";
-import { resetIssueLinks } from "./links";
+import { resetIssueLinks } from "./model/links";
 
 const project = { id: "p1", name: "orbyn-engineering", path: "/work/orbyn" } as Project;
 const thread = (id: string, title: string) => ({ id, project_id: "p1", title, engine: "claude", model: null, cwd: "/", worktree: null, skill_profile: null, active_run: null, last_run_state: null, created_at: "2026-11-20T10:00:00Z", updated_at: new Date(Date.now() - 3 * 86_400_000).toISOString() }) as Thread;
@@ -481,7 +481,7 @@ it("shows the framed draft to edit, reads it without a write, then starts the th
   expect(box).not.toHaveAttribute("readonly");
   expect((box as HTMLTextAreaElement).value).toContain("<<<ISSUE TEXT\nAfter sign-in the app opens");
   expect((box as HTMLTextAreaElement).value).toContain("ISSUE TEXT>>>");
-  expect(within(dialog).getByRole("combobox", { name: "Project" })).toHaveValue("p1");
+  expect(within(dialog).getByLabelText("Project")).toHaveTextContent("orbyn-engineering");
   // Reading the draft is not a write.
   expect(mock.writes).toEqual([]);
   await user.type(box, " Start with the redirect.");

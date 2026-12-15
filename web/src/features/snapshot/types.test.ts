@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { attachmentSourceOf, fileOfTake, isSnapShotSource, shortcutKeys, shortcutText } from "./types";
 import { sourceOf, takeOf } from "./snapshotFixture.test-support";

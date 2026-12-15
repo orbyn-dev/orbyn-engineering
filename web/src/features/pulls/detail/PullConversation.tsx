@@ -1,4 +1,5 @@
-import { allows, hostName, PullHost, reviewHead, scopedHost } from "./pullHost";
+import { useSubmissionState, type ReviewRevision } from "./reviewRevision";
+import { allows, canRequestChanges, hostName, matchedReviewHead, PullHost, reviewHead, scopedHost } from "./pullHost";
 import { ProviderNotice } from "./ProviderNotice";
 import { Check, CornerDownRight, Pencil, SmilePlus } from "lucide-react";
 import { useContext, useMemo, useState } from "react";
@@ -9,6 +10,7 @@ import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
 import { Button, IconButton } from "../../../ui/controls";
 import { Menu } from "../../../ui/Menu";
+import { DisclosureRow, StatusPill } from "../../../ui/native";
 import { Presence } from "../../../ui/Presence";
 import { Markdown } from "../../content";
 import { pullsIn } from "../api";
@@ -126,14 +128,18 @@ function Thread({
   };
   const first = thread.comments[0];
   return (
-    <details className="pull-thread" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary>
-        <span>
+    <DisclosureRow
+      className="pull-thread"
+      open={open}
+      onOpenChange={setOpen}
+      title={
+        <>
           {thread.path ?? "Conversation"}
           {thread.line ? `:${thread.line}` : ""}
-        </span>
-        {thread.resolved ? <small>Resolved</small> : null}
-      </summary>
+        </>
+      }
+      meta={thread.resolved ? <StatusPill tone="done" label="Resolved" /> : undefined}
+    >
       {thread.comments.map((comment) => (
         <Comment key={comment.id} projectId={projectId} number={number} comment={comment} onChanged={onChanged} />
       ))}
@@ -163,41 +169,48 @@ function Thread({
           {thread.resolved ? "Unresolve" : "Resolve"}
         </Button> : null}
       </div>
-    </details>
+    </DisclosureRow>
   );
 }
 
 /** Comments and line threads, with the review form at the end. */
-export function PullConversation({ projectId, number }: { projectId: string; number: number }) {
+export function PullConversation({ projectId, number, review }: { projectId: string; number: number; review?: ReviewRevision }) {
   const detail = useContext(PullHost);
   const repoId = usePullRepo(), api = pullsIn(repoId, reviewHead(detail));
   const conversation = useAsync(`pull-comments:${projectId}${repoPart(repoId)}:${number}`, (signal) =>
     api.conversation(projectId, number, signal),
     { refreshOn: pullChanged(projectId, number) },
   );
-  const [body, setBody] = useState("");
-  const [draftHead, setDraftHead] = useState<string>();
-  const [incomplete, setIncomplete] = useState(false);
+  const localBody = useState("");
+  const [body, setBody] = review?.drafts?.conversation ?? localBody;
+  const localState = useSubmissionState();
+  const state = review?.drafts?.conversationState ?? localState;
+  const [draftHead, setDraftHead] = state.head;
+  const [incomplete, setIncomplete] = state.incomplete;
+  const head = review ? matchedReviewHead(detail, review.head) : reviewHead(detail);
   const stale = !!draftHead && draftHead !== reviewHead(detail);
   const clear = () => {
     setBody("");
     setDraftHead(undefined);
     setIncomplete(false);
   };
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = state.busy;
   const pushToast = useUi((state) => state.pushToast);
   const comments = useMemo(() => conversation.data?.comments ?? [], [conversation.data]);
   const threads = conversation.data?.threads ?? [];
   const canComment = allows(detail, "comment");
   const canReview = allows(detail, "review");
   const send = async (event: string | null) => {
+    if (event === "request_changes" && !canRequestChanges(detail)) return;
+    if (busy || stale || incomplete || (event ? !canReview || !head : !canComment)) return;
     setBusy(true);
     try {
-      if (event) await api.review(projectId, number, event, body);
+      if (event) await api.review(projectId, number, event, body, review ? [] : undefined, undefined, head);
       else await api.comment(projectId, number, body);
       clear();
       conversation.reload();
     } catch (failure) {
+      if ((event || scopedHost(detail)) && review?.reject(failure)) return;
       if (toFailure(failure).code === "review_incomplete") setIncomplete(true);
       pushToast(`Couldn't send that. ${toFailure(failure).message}`);
     } finally {
@@ -225,7 +238,8 @@ export function PullConversation({ projectId, number }: { projectId: string; num
             placeholder="Leave a comment"
             rows={3}
             value={body}
-            readOnly={busy || stale || incomplete}
+            disabled={busy}
+            readOnly={stale || incomplete}
             onChange={(event) => {
               setBody(event.target.value);
               setDraftHead(event.target.value ? draftHead ?? reviewHead(detail) : undefined);
@@ -236,15 +250,15 @@ export function PullConversation({ projectId, number }: { projectId: string; num
               <ProviderNotice message={incomplete
                 ? "This review may already be on the host. Check the discussion before starting a new review."
                 : "A new commit arrived. Review the changes before starting a new review."} />
-              <Button small onClick={clear}>Discard local review</Button>
+              <Button small disabled={busy} onClick={clear}>Discard local review</Button>
             </>
           ) : (
             <div className="pull-form-actions">
               {canComment ? <Button small disabled={busy || !body.trim()} onClick={() => void send(null)}>Comment</Button> : null}
               {canReview ? (
                 <>
-                  <Button small disabled={busy} onClick={() => void send("approve")}>Approve</Button>
-                  <Button small disabled={busy || !body.trim()} onClick={() => void send("request_changes")}>Request changes</Button>
+                  <Button small disabled={busy || !head} onClick={() => void send("approve")}>Approve</Button>
+                  {canRequestChanges(detail) && <Button small disabled={busy || !head || !body.trim()} onClick={() => void send("request_changes")}>Request changes</Button>}
                 </>
               ) : null}
             </div>

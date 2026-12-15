@@ -1,4 +1,4 @@
-import { allows, PullHost, scopedHost } from "./pullHost";
+import { allows, canRequestChanges, PullHost, scopedHost } from "./pullHost";
 import { useContext } from "react";
 import { ChevronDown, CircleCheck, Clock, CloudOff, FileDiff, GitPullRequest, Lock, RefreshCw, SquareCheck, Trash2, TriangleAlert, X } from "lucide-react";
 import type { ReactNode } from "react";
@@ -29,7 +29,7 @@ export function PullStateBanner({
   /** The review card is open: the Request changes button stays, pressed. */
   reviewing?: boolean;
   approvalCount?: number;
-  actions: { reopen(): void; ready(): void; approve(): void; requestChanges(): void; deleteBranch(): void; fix?(check?: PullCheck): void };
+  actions: { reopen(): void; ready(): void; approve?(): void; requestChanges(): void; deleteBranch(): void; fix?(check?: PullCheck): void };
 }) {
   const detail = useContext(PullHost);
   // The person's own pull request: nobody reviews their own, and Request changes is only pressed while its card is open.
@@ -42,9 +42,9 @@ export function PullStateBanner({
             <Button small tone="quiet" disabled icon={<SquareCheck size={14} aria-hidden />}>
               Approve
             </Button>
-            <Button small tone="quiet" aria-pressed={reviewing} data-pressed={reviewing || undefined} onClick={actions.requestChanges}>
+            {canRequestChanges(detail) && <Button small tone="quiet" aria-pressed={reviewing} data-pressed={reviewing || undefined} onClick={actions.requestChanges}>
               Request changes
-            </Button>
+            </Button>}
           </>
         }
       >
@@ -135,12 +135,12 @@ export function PullStateBanner({
           icon={<TriangleAlert size={14} aria-hidden />}
           actions={allows(detail, "review") &&
             <>
-              <Button small tone="primary" disabled={own} icon={<SquareCheck size={14} aria-hidden />} onClick={actions.approve}>
+              <Button small tone="primary" disabled={own || !actions.approve} icon={<SquareCheck size={14} aria-hidden />} onClick={actions.approve}>
                 Approve
               </Button>
-              <Button small aria-pressed={reviewing} data-pressed={reviewing || undefined} onClick={actions.requestChanges}>
+              {canRequestChanges(detail) && <Button small aria-pressed={reviewing} data-pressed={reviewing || undefined} onClick={actions.requestChanges}>
                 Request changes
-              </Button>
+              </Button>}
             </>
           }
         >
@@ -159,10 +159,10 @@ export function PullStateBanner({
 }
 
 /** One key and value of a card. */
-export const Row = ({ name, children, tone }: { name: ReactNode; children: ReactNode; tone?: "warn" | "danger" | "blue" }) => (
+export const Row = ({ name, children, tone, pill }: { name: ReactNode; children: ReactNode; tone?: "warn" | "danger" | "blue"; pill?: "done" | "failed" | "working" | "idle" }) => (
   <div className="pull-kv">
     <span>{name}</span>
-    <b data-tone={tone}>{children}</b>
+    <b data-tone={tone} data-pill={pill}>{children}</b>
   </div>
 );
 
@@ -177,6 +177,9 @@ export function checksHead(pull: PullRequest): { text: string; tone?: "danger" |
 
 const checkWord = (check: PullCheck) =>
   check.state === "pass" ? "Passed" : check.state === "fail" ? "Failed" : check.state === "pending" ? "running" : check.state === "skipped" ? "skipped" : check.state === "neutral" ? "neutral" : "";
+
+const checkPill = (check: PullCheck): "done" | "failed" | "working" | "idle" | undefined =>
+  check.state === "pass" ? "done" : check.state === "fail" ? "failed" : check.state === "pending" ? "working" : check.state === "skipped" || check.state === "neutral" ? "idle" : undefined;
 
 export function ChecksCard({ pull, checks, collapsed }: { pull: PullRequest; checks: PullCheck[] | null; collapsed?: boolean }) {
   const head = checksHead(pull);
@@ -201,6 +204,7 @@ export function ChecksCard({ pull, checks, collapsed }: { pull: PullRequest; che
         <Row
           key={`${check.workflow ?? ""}:${check.name}`}
           tone={check.state === "fail" ? "danger" : check.state === "pending" ? "blue" : undefined}
+          pill={checkPill(check)}
           name={
             <span className="pull-check-name" data-state={check.state}>
               {check.state === "pass" ? (

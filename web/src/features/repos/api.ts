@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { checkRepositoryAccess } from "../../api/forgeAccess";
 import { useAsync } from "../../lib/useAsync";
+import { loadDevMock } from "../../product/devMocks";
 import { api, ApiFailure, request } from "../../api/client";
 import type { ForgeStatus, Thread } from "../../api/types";
 import type { GitAction } from "../../generated/GitAction";
@@ -131,7 +132,9 @@ const listeners = new Set<() => void>();
 // Dev only: `#/preview/repos` installs the mock so the screens can be seen before the routes exist. In a production build the
 // flag is false, this branch is dead code and the mock is never emitted.
 if (__ORBYN_PREVIEWS__ && typeof location !== "undefined" && location.hash.startsWith("#/preview/repos")) {
-  void import("../../../mock/repos").then((module) => setReposApi(module.createReposMock({ delayMs: 300 })));
+  void loadDevMock<{ createReposMock(options: { delayMs: number }): ReposApi }>("repos").then((module) => {
+    if (module) setReposApi(module.createReposMock({ delayMs: 300 }));
+  });
 }
 
 export const reposApi = (): ReposApi => current;

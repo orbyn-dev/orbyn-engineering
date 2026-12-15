@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { setBlocksApi } from "./blocksContract";
+import { loadDevMock } from "../../../../product/devMocks";
+import { setBlocksApi, type CommandBlocksApi } from "./blocksContract";
 import { CommandBlocks } from "./CommandBlocks";
 import "./preview.css";
 
@@ -21,8 +22,8 @@ export default function CommandBlocksPreview() {
   useEffect(() => {
     document.title = "Command blocks preview";
     let live = true;
-    void import("../../../../../mock/commandBlocks").then((module) => {
-      if (!live) return;
+    void loadDevMock<{ createCommandBlocksMock(options: { delayMs: number; scenario: (typeof SCENARIOS)[number] }): CommandBlocksApi }>("commandBlocks").then((module) => {
+      if (!live || !module) return;
       setBlocksApi(module.createCommandBlocksMock({ delayMs: 250, scenario }));
       setInstalled(scenario);
     });

@@ -12,7 +12,7 @@ Public product-line documentation lives at [orbyn-doc](https://github.com/orbyn-
 | --- | --- |
 | Repository visibility | `orbyn-dev/orbyn-engineering` is public. |
 | Licence | `LICENSE` is PolyForm Strict 1.0.0 (source-available). The owner has said the licence does not matter for the SDK permissions: they are already granted, so the licence is not a gate for the SDK work. It stays the owner's choice for the project itself. |
-| Engine dependency | `orbyn-dev/orbyn-engine` is **public** (Apache-2.0), not private. The app depends on it through one optional git dependency, `orbyn-device-client` at tag `engine-v0.2.4` (revision `db006e3bdf4e5dc411af1464665f63c8679172ce`), which brings the crates `orbyn-auth-client`, `orbyn-client`, `orbyn-contracts`, `orbyn-crypto`, `orbyn-device-client`, `orbyn-sync` and `orbyn-translog` from the same repository. No vendoring is needed. |
+| Engine dependency | `orbyn-dev/orbyn-engine` is **public** (Apache-2.0), not private. The app depends on it through one optional git dependency, `orbyn-device-client` at revision `194ddb75f1169c424ab40087dda370ce3aa3dfe3`, which brings the crates `orbyn-auth-client`, `orbyn-client`, `orbyn-contracts`, `orbyn-crypto`, `orbyn-device-client`, `orbyn-sync` and `orbyn-translog` from the same repository. No vendoring is needed. |
 | Contributors | A CLA check runs on pull requests (`cla / CLA`). Check that it covers relicensing under the new licence. |
 | Third-party notices | None shipped in the app bundle yet; SDK notices come with step 3 of the plan. |
 

@@ -196,8 +196,8 @@ export const pullsApi = {
   unlink: (threadId: string, number: number, repoId?: string) =>
     request<void>("DELETE", `/api/threads/${q(threadId)}/pulls/${number}${repoQuery(repoId)}`),
   /** A review of one of the thread's pull requests, in the repository `repoId` names (absent: the primary). */
-  threadReview: (threadId: string, number: number, event: string, body: string, repoId?: string) =>
-    request<void>("POST", `/api/threads/${q(threadId)}/pulls/${number}/review${repoQuery(repoId)}`, { event, body, comments: [] }),
+  threadReview: (threadId: string, number: number, event: string, body: string, repoId?: string, expectedHead?: string) =>
+    request<void>("POST", `/api/threads/${q(threadId)}/pulls/${number}/review${repoQuery(repoId)}`, { event, body, comments: [], expected_head: expectedHead }),
   threadMerge: (threadId: string, number: number, options: MergePull, repoId?: string) =>
     request<void>("POST", `/api/threads/${q(threadId)}/pulls/${number}/merge${repoQuery(repoId)}`, options),
   /** The thread's watches in one repository of a multi-repository thread; absent is its primary and sends no parameter. */
@@ -236,11 +236,11 @@ export const pullsIn = (repoId?: string, expectedHead?: string): typeof pullsApi
     revisions: (project, number, signal) => a.revisions(project, number, signal, repoId),
     commitFiles: (project, sha, signal) => a.commitFiles(project, sha, signal, repoId),
     conversation: (project, number, signal) => a.conversation(project, number, signal, repoId),
-    comment: (project, number, body, replyTo) => a.comment(project, number, body, replyTo, repoId, expectedHead),
+    comment: (project, number, body, replyTo, _repo, displayedHead) => a.comment(project, number, body, replyTo, repoId, expectedHead ?? displayedHead),
     editComment: (project, number, comment, kind, body) => a.editComment(project, number, comment, kind, body, repoId),
     react: (project, number, comment, kind, content) => a.react(project, number, comment, kind, content, repoId),
     resolve: (project, number, thread, resolved) => a.resolve(project, number, thread, resolved, repoId),
-    review: (project, number, event, body, comments) => a.review(project, number, event, body, comments, repoId, expectedHead),
+    review: (project, number, event, body, comments, _repo, displayedHead) => a.review(project, number, event, body, comments, repoId, expectedHead ?? displayedHead),
     update: (project, number, change) => a.update(project, number, change, repoId),
     merge: (project, number, options) => a.merge(project, number, options, repoId),
     action: (project, number, action) => a.action(project, number, action, repoId),

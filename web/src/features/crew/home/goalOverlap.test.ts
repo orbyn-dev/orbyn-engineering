@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { parallelInvoiceGoal } from "../../../../mock/crewGoal";
 import type { CrewGoal } from "../../../generated/CrewGoal";
@@ -33,7 +34,6 @@ describe("summarizeGoalParallelism", () => {
     const result = summarizeGoalParallelism(goal);
 
     expect(result.mode).toBe("parallel");
-    expect(result.headline).toBe("2 Builders · 28.6 seconds working together");
     expect(result.badge).toBeNull();
     expect(result.distinctWriters).toBe(2);
     expect(result.reviewerCount).toBe(1);

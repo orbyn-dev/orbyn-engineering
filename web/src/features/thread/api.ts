@@ -1,9 +1,47 @@
 // The one door this feature uses to reach the API client. Named operations and
 // hooks live here; no file in the feature calls the transport directly.
-import { request } from "../../api/client";
+import { ApiFailure, request } from "../../api/client";
 import type { LocalServer, ProjectFileView, QuestionRequest, ScheduledTask, TerminalInfo } from "../../api/types";
 
+import type { ContinueSessionPlan } from "../../generated/ContinueSessionPlan";
+import type { SessionPlanContinuation } from "../../generated/SessionPlanContinuation";
+import type { SessionPlanState } from "../../generated/SessionPlanState";
+import type { UpdateSessionPlan } from "../../generated/UpdateSessionPlan";
+
 const q = encodeURIComponent;
+const sessionPlanPath = (id: string) => `/api/threads/${q(id)}/session-plan`;
+
+export const readSessionPlan = (id: string, signal?: AbortSignal) =>
+  request<SessionPlanState>("GET", sessionPlanPath(id), undefined, signal);
+
+export const readPlanHistory = (id: string, signal?: AbortSignal) =>
+  request<SessionPlanState[]>("GET", `${sessionPlanPath(id)}/history`, undefined, signal);
+
+export const readContinuations = (id: string, signal?: AbortSignal) =>
+  request<SessionPlanContinuation[]>("GET", `${sessionPlanPath(id)}/continuations`, undefined, signal);
+
+export const continueSessionPlan = (id: string, body: ContinueSessionPlan) =>
+  request<SessionPlanContinuation>("POST", `${sessionPlanPath(id)}/continue`, body);
+
+const planListeners = new Set<(id: string) => void>();
+
+export function onSessionPlanChanged(listener: (id: string) => void) {
+  planListeners.add(listener);
+  return () => { planListeners.delete(listener); };
+}
+
+export async function updateSessionPlan(id: string, body: UpdateSessionPlan) {
+  try {
+    const saved = await request<SessionPlanState>("POST", sessionPlanPath(id), body);
+    for (const listener of planListeners) listener(id);
+    return saved;
+  } catch (error) {
+    if (error instanceof ApiFailure && error.status === 409) {
+      for (const listener of planListeners) listener(id);
+    }
+    throw error;
+  }
+}
 
 export function listScheduledTasks(signal?: AbortSignal) {
   return request<ScheduledTask[]>("GET", "/api/tasks", undefined, signal);

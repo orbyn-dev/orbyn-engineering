@@ -1,3 +1,4 @@
+import { pluralWord } from "../../lib/format";
 import type { ReasoningItem, ToolItem } from "./types";
 
 /** What a tool call did, in the words the timeline uses for it. */
@@ -73,8 +74,6 @@ export function traceTool(item: Pick<ToolItem, "name" | "args">): ToolTrace {
   return { action: "other", label: subject ? `${name} ${subject}` : name, command: null };
 }
 
-const plural = (count: number, one: string, many: string) => (count === 1 ? one : many);
-
 /** Commands, edits and other changes lead; a summary names at most two kinds of work. */
 const PRIORITY: Record<ToolAction, number> = {
   command: 0,
@@ -86,22 +85,41 @@ const PRIORITY: Record<ToolAction, number> = {
   other: 2,
 };
 
-function actionSentence(action: ToolAction, count: number): string {
+/** Count full recorded paths, never basenames or an assumed file per call. */
+export function readSummary(reads: readonly ToolItem[]): string {
+  const files = new Set<string>();
+  const operations = `${reads.length} read ${pluralWord(reads.length, "operation", "operations")}`;
+  for (const read of reads) {
+    const body = parsed(read.args);
+    const names = paths(body);
+    if (!names.length || (Array.isArray(body.paths) && body.paths.length !== names.length)) return operations;
+    for (const path of names) {
+      if (!path.trim() || /[\r\n]|\[redacted\]|\[masked\]/i.test(path)) return operations;
+      files.add(path);
+    }
+  }
+  if (files.size === 1 && reads.length > 1) {
+    return reads.every((read) => callOutcome(read) === "success") ? `Read 1 file ${reads.length} times` : operations;
+  }
+  return `Read ${files.size} ${pluralWord(files.size, "file", "files")}`;
+}
+
+function actionSentence(action: ToolAction, count: number, reads: readonly ToolItem[]): string {
   switch (action) {
     case "command":
-      return `Ran ${count} ${plural(count, "command", "commands")}`;
+      return `Ran ${count} ${pluralWord(count, "command", "commands")}`;
     case "edit":
-      return `Changed ${count} ${plural(count, "file", "files")}`;
+      return `Changed ${count} ${pluralWord(count, "file", "files")}`;
     case "read":
-      return `Read ${count} ${plural(count, "file", "files")}`;
+      return readSummary(reads);
     case "web":
-      return `Searched the web ${count} ${plural(count, "time", "times")}`;
+      return `Searched the web ${count} ${pluralWord(count, "time", "times")}`;
     case "code-search":
-      return `Searched code ${count} ${plural(count, "time", "times")}`;
+      return `Searched code ${count} ${pluralWord(count, "time", "times")}`;
     case "browser":
-      return `Used browser ${count} ${plural(count, "time", "times")}`;
+      return `Used browser ${count} ${pluralWord(count, "time", "times")}`;
     case "other":
-      return `Used ${count} ${plural(count, "tool", "tools")}`;
+      return `Used ${count} ${pluralWord(count, "tool", "tools")}`;
   }
 }
 
@@ -153,6 +171,7 @@ export function summarizeWork(items: readonly (ToolItem | ReasoningItem)[]): Wor
     };
   }
   const groups = new Map<ToolAction, { calls: number; weight: number; order: number }>();
+  const reads: ToolItem[] = [];
   let failed = 0;
   let succeeded = 0;
   let unknown = 0;
@@ -173,6 +192,7 @@ export function summarizeWork(items: readonly (ToolItem | ReasoningItem)[]): Wor
     }
     succeeded += 1;
     const { action, weight } = traceActionAndWeight(tool);
+    if (action === "read") reads.push(tool);
     const group = groups.get(action);
     if (group) {
       group.calls += 1;
@@ -185,15 +205,15 @@ export function summarizeWork(items: readonly (ToolItem | ReasoningItem)[]): Wor
     .sort(([a, x], [b, y]) => PRIORITY[a] - PRIORITY[b] || x.order - y.order)
     .slice(0, 2)
     .sort(([, x], [, y]) => x.order - y.order);
-  const labels = picked.map(([action, group]) => actionSentence(action, group.weight));
+  const labels = picked.map(([action, group]) => actionSentence(action, group.weight, reads));
   const rest = succeeded - picked.reduce((sum, [, group]) => sum + group.calls, 0);
-  if (rest > 0) labels.push(`Performed ${rest} other ${plural(rest, "action", "actions")}`);
+  if (rest > 0) labels.push(`Performed ${rest} other ${pluralWord(rest, "action", "actions")}`);
   const sentence = labels.map((label, at) => (at === 0 ? label : label.charAt(0).toLowerCase() + label.slice(1)));
   const work =
     sentence.length < 3 ? sentence.join(" and ") : `${sentence.slice(0, -1).join(", ")}, and ${sentence.at(-1)}`;
-  const summary = [work, failed ? `${failed} tool ${plural(failed, "call", "calls")} failed` : "",
-    pending ? `${pending} tool ${plural(pending, "call", "calls")} with no result reported` : "",
-    unknown ? `${unknown} tool ${plural(unknown, "call", "calls")} with outcome unknown` : ""].filter(Boolean).join("; ");
+  const summary = [work, failed ? `${failed} tool ${pluralWord(failed, "call", "calls")} failed` : "",
+    pending ? `${pending} tool ${pluralWord(pending, "call", "calls")} with no result reported` : "",
+    unknown ? `${unknown} tool ${pluralWord(unknown, "call", "calls")} with outcome unknown` : ""].filter(Boolean).join("; ");
   return {
     summary,
     action: groups.size === 0 ? traceTool(tools[0]!).action : groups.size === 1 ? (picked[0]?.[0] ?? "other") : "mixed",

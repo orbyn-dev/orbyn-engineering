@@ -1,10 +1,12 @@
 ORBYN ENGINEERING - APP DATA-HANDLING NOTICE
-Version 2026-12-05
+Version 2026-12-14
 
-STATUS: APPROVED AS AN APP DATA-HANDLING NOTICE BY THE OWNER ON 2026-12-05. It states
-what this version of the app does, and only what the source in this repository shows.
-It is not a legal privacy policy: operator details, jurisdiction, legal basis and
-contact are not established here; see section 8.
+STATUS: Updated on 2026-12-14 for session continuity, Inspect artifact, and Private
+security review. The prior Version 2026-12-05 was APPROVED AS AN APP DATA-HANDLING NOTICE
+BY THE OWNER ON 2026-12-05 for that version alone. This notice states what this version
+of the app does, and only what the source in this repository shows. It is not a legal
+privacy policy: operator details, jurisdiction, legal basis and contact are not
+established here; see section 8.
 
 1. WHAT STAYS ON THIS COMPUTER
 
@@ -38,19 +40,45 @@ Storing these files makes no request by itself. The requests the app makes on it
 are listed in section 4, and the optional export in section 5 is off until it is
 configured.
 
+Session continuity, Inspect artifact and Private security review
+
+- Session plans and continuity: accepted session plans, their revision history,
+  Crew step assignments (source plan, step, worker task and dispatch state) and
+  linked continuations (original and new session and plan IDs, source revision and
+  creation time) are stored locally in orbyn.sqlite3. Detaching a plan keeps its
+  history, and a linked continuation gives the new session its own copy of the accepted
+  plan while evidence notes stay with the original session. Solo plan receipts in the
+  thread log record the plan ID, revision, attempt number and whether masking changed
+  the constraints, with no plan text. Step search sends the query to the local service
+  in the request body rather than the URL. Evidence notes stay in local history only
+  and are excluded from engine prompts, Crew briefs, search results and Markdown exports.
+  Saving a plaintext draft file creates an unencrypted local download that you control;
+  Orbyn does not encrypt it or delete it when you detach a plan.
+- Inspect artifact: reads one person-selected local file's headers in memory only. It
+  performs no execution or network transfer and persists no metadata, paths or file
+  bytes.
+- Private security review: stores owner-only reports locally and excludes findings,
+  prompts, titles, counts, locations and report links from shared Activity, Memory,
+  search, exports and telemetry.
+
 Browser and WebView storage
 
 The interface also uses storage belonging to the browser or desktop WebView. This is
 separate from the local service's data folder above:
 
-  localStorage   UI preferences and Terminal input history. History can hold the
-                 command, when it ran and a reported exit result. It keeps at most
-                 500 entries per terminal and 50 terminal histories, with an overall
-                 size limit; the oldest entries are dropped when a limit is reached.
-                 Secret-looking commands are filtered when recorded and loaded, but
-                 that filter is not a guarantee that all personal data is removed.
-  sessionStorage The local service's session token for this browser session. The app
-                 moves it out of the address bar before making its first request.
+  localStorage   UI preferences, Terminal input history and the "Since you left"
+                 session checkpoint. Terminal input history can hold the command, when
+                 it ran and a reported exit result. It keeps at most 500 entries per
+                 terminal and 50 terminal histories, with an overall size limit; the
+                 oldest entries are dropped when a limit is reached. Secret-looking
+                 commands are filtered when recorded and loaded, but that filter is not
+                 a guarantee that all personal data is removed. The "Since you left"
+                 checkpoint stores the service origin, thread ID, event number and
+                 timestamp, with no message text; clear it from Session to remove it.
+  sessionStorage The local service's session token for this browser session (moved out
+                 of the address bar before the first request) and a first-send recovery
+                 record containing the service origin, project ID, optional thread ID
+                 and pending-send or attachment flags, with no file contents.
 
 These client-side records are not removed by Maintenance's log and browser-artifact
 age limits. Terminal history uses the count and size limits above, not a timed expiry.
@@ -67,6 +95,12 @@ A pass reaches only the app's own folders, and a worktree past its own retention
 removed with `git worktree remove` without force, so Git keeps uncommitted work.
 Worktree retention is the separate project-scoped worktree_cleanup preference.
 
+Private security review reports are stored locally for 30 days in owner-only storage
+and can be removed anytime via Delete report, which removes local findings and indexes
+(any provider retention is governed separately by that provider). Inspect artifact keeps
+no files or metadata on disk. Plaintext draft files you download are separate local
+files that are not removed by Maintenance or by detaching a plan.
+
 3. WHAT YOU SEND BY CHOOSING IT
 
 A thread runs on the engine you choose. For an agent CLI - Claude Code, Codex or any ACP
@@ -75,6 +109,19 @@ its model provider under its own account and sign-in. An AG-UI engine is differe
 app posts your prompts over HTTP to the endpoint URL set for that engine, and the
 operator of that endpoint, not a CLI sign-in, decides how the prompts are handled. The
 app records which engine a run used as CUSTOM engine.selection in that run's log.
+
+When a session plan is attached, a Solo run includes masked plan context and acceptance
+checks, and a Crew handoff shares the selected step title, its acceptance check and the
+plan constraints with the assigned worker. Evidence notes are excluded from engine
+prompts and Crew briefs. Detaching a plan applies only to future requests and cannot
+recall information already sent.
+
+Inspect artifact makes no network request and sends no file data to any provider.
+
+Private security review runs only after explicit person confirmation over the selected
+redacted text changes shown in the preview (binary files, secrets and unselected
+changes are excluded). It submits that confirmed snapshot once to the approved provider
+you select, with no background scan or automatic retry.
 
 Pushes, pulls and pull requests go to the forge of the repository you use, through its
 own CLI.

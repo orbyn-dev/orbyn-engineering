@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { ApiFailure } from "../../../api/client";
 import type { CrewGoal } from "../../../generated/CrewGoal";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useConnection } from "../../../product/state/connection";
@@ -7,6 +8,7 @@ import { useThreadLogs } from "../../../product/state/threadLogs";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Button, LinkButton } from "../../../ui/controls";
 import { ConfirmDialog } from "../../../ui/Dialog";
+import { NativeSelect } from "../../../ui/native";
 import { controlCrewGoal, getThreadBots, startCrewGoal, subscribeThreadChannel } from "./crewChannelApi";
 import { CrewGoalRows } from "./CrewGoalRows";
 import { CrewGoalSummary } from "./CrewGoalSummary";
@@ -23,13 +25,15 @@ export function CrewGoalActivity({
   const threads = useWorkspace((state) => state.threads);
   const recent = Object.keys(goals).filter((id) => {
     const thread = threads[id];
-    return thread?.project_id === projectId && !thread.scratch && !thread.lifecycle?.parent_thread_id && !thread.lifecycle?.archived_at;
+    return thread?.project_id === projectId && !thread.scratch && !thread.project_removed &&
+      !thread.lifecycle?.parent_thread_id && thread.lifecycle?.relation !== "subagent" && !thread.lifecycle?.archived_at;
   });
   const lead = requested ? threads[requested] : undefined;
   // A chat link may identify a thread outside the recent Activity sample.
   const threadId = requested ?? recent[0];
   if (!threadId) return null;
-  if (requested && (!lead || lead.project_id !== projectId || lead.lifecycle?.parent_thread_id || lead.lifecycle?.archived_at || lead.scratch)) {
+  if (requested && (!lead || lead.project_id !== projectId || lead.project_removed || lead.lifecycle?.parent_thread_id ||
+      lead.lifecycle?.relation === "subagent" || lead.lifecycle?.archived_at || lead.scratch)) {
     return <p role="status">This goal’s thread is unavailable in this project.</p>;
   }
   const ids = requested && !recent.includes(requested) ? [requested, ...recent] : recent;
@@ -38,9 +42,15 @@ export function CrewGoalActivity({
       {ids.length > 1 && (
         <label className="cg-options">
           Recent goals
-          <select value={threadId} onChange={(event) => navigate({ name: "crew", tab: "activity", repo: projectId, goal: event.target.value })}>
-            {ids.map((id) => <option key={id} value={id}>{goals[id]?.plan.objective ?? threads[id]?.title}</option>)}
-          </select>
+          <NativeSelect
+            ariaLabel="Recent goals"
+            options={ids.map((id) => ({
+              value: id,
+              label: goals[id]?.plan.objective ?? threads[id]?.title ?? id,
+            }))}
+            value={threadId}
+            onChange={(value) => navigate({ name: "crew", tab: "activity", repo: projectId, goal: value })}
+          />
         </label>
       )}
       <LiveGoal key={threadId} threadId={threadId} />
@@ -49,7 +59,11 @@ export function CrewGoalActivity({
 }
 
 function LiveGoal({ threadId }: { threadId: string }) {
-  const read = useAsync("crew-goal:" + threadId, async (signal) => (await getThreadBots(threadId, signal)).goal ?? null);
+  const read = useAsync("crew-goal:" + threadId, async (signal) => {
+    const channel = await getThreadBots(threadId, signal);
+    if (channel.thread_id !== threadId) throw new ApiFailure("channel_mismatch", "Couldn’t verify this goal’s thread.", 0);
+    return channel.goal ?? null;
+  });
   const { reload } = read;
   const [disconnected, setDisconnected] = useState(false);
   useEffect(() => {

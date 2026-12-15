@@ -8,8 +8,16 @@ import { describe, expect, it } from "vitest";
  * the cascade or a scroller without room for the ring is invisible to every component test.
  */
 const read = (path: string) => readFileSync(join(process.cwd(), "src", path), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-const settings = read("features/settings/settingsDesign.css");
-const pages = read("styles/pages.css");
+const settings = [
+  "features/settings/styles/design-layout.css",
+  "features/settings/styles/design-controls.css",
+  "features/settings/styles/design-sections.css",
+  "features/settings/styles/design-pages.css",
+].map(read).join("\n");
+const pages = [
+  "features/settings/styles/settings-page.css",
+  "features/settings/styles/settings-extras.css",
+].map(read).join("\n");
 
 /** The declaration body of the first rule whose selector list names `selector` exactly. */
 const rule = (css: string, selector: string) => {

@@ -13,15 +13,16 @@ test("opening Advanced cannot scroll its panel before provenance opens", async (
     const advanced = panel.locator("..").getByRole("button", { name: "Advanced", exact: true });
     await expect(advanced).toHaveAttribute("aria-expanded", "false");
     await expect(advanced).toBeEnabled();
-    // Freeze timers so Collapsible's real 200ms cleanup cannot replace its height
-    // while the browser's actual height transition is sampled in mid-flight.
+    // Advance the disclosure's opening frame before sampling its real grid transition.
     await page.clock.pauseAt(new Date("2026-11-02T09:00:00Z"));
     await advanced.click();
+    await page.clock.runFor(32);
     const measured = await panel.evaluate((element) => {
-      const node = element as HTMLElement;
+      const node = element.querySelector<HTMLElement>(".collapsible-panel-inner");
+      if (!node) throw new Error("Expected the disclosure clipping container");
       node.getBoundingClientRect();
-      const transition = node.getAnimations().find((animation) => animation instanceof CSSTransition && animation.transitionProperty === "height");
-      if (!transition) throw new Error("Expected the existing height transition");
+      const transition = element.getAnimations().find((animation) => animation instanceof CSSTransition && animation.transitionProperty === "grid-template-rows");
+      if (!transition) throw new Error("Expected the grid row transition");
       const duration = transition.effect?.getComputedTiming().duration;
       if (typeof duration !== "number" || duration !== 200) throw new Error("Expected unmodified 200ms disclosure motion");
       transition.pause(); transition.currentTime = duration * 0.35;
@@ -38,6 +39,7 @@ test("opening Advanced cannot scroll its panel before provenance opens", async (
     });
     await info.attach("partial-disclosure-geometry", { body: JSON.stringify(measured), contentType: "application/json" });
     expect(measured.height).toBeGreaterThan(0); expect(measured.height).toBeLessThan(measured.contentHeight);
+    expect(measured.overflow).toBe("clip");
     expect(measured.focused).toBe(true);
     expect(measured.focusedScroll, "focusing a control must not scroll its disclosure").toBe(0);
     expect(measured.scrollTop, "a clipped disclosure must not internally scroll and move its controls").toBe(0);

@@ -4,7 +4,8 @@ Threads and the runs inside them, from a message being composed to a run settlin
 
 | Module | Owns |
 | --- | --- |
-| `runs` | The run manager: admission, execution and cleanup |
+| `runs` | Run admission, execution and cleanup, including masked plan context, prerequisite positions and per-attempt receipts |
+| `session_plan` | Checks eligibility to continue a saved plan in a new Solo session. The store validates prerequisite graphs and preserves step IDs and edges in the new session. |
 | `delegation` | Child-thread admission; `delegation/approval` owns bounded tool-free approval turns without MCP, session reuse or parent transcript delivery |
 | `threads` | Thread operations beyond the store: settling, titles, the lifecycle tick |
 | `composer` | What a message needs before sending: attachments, mentions, slash commands |

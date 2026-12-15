@@ -9,6 +9,7 @@ mod pulls;
 pub mod read_cache;
 mod review;
 mod stack;
+mod step_watch;
 mod watch;
 pub(crate) mod writing;
 
@@ -26,27 +27,11 @@ use crate::error::{CoreError, Result};
 use crate::source_control::forge::{create_pull, fetch_pull, forge_of, number_from_url};
 use crate::source_control::git::{git, text};
 use crate::store::AuditRecord;
-use crate::util::tail;
 
 const FORGE_TIMEOUT: Duration = Duration::from_secs(120);
 const PUSH_TIMEOUT: Duration = Duration::from_secs(300);
 
-/// Runs git for a real user action: hooks stay on, and nothing may prompt.
-pub(crate) async fn git_user(cwd: &Path, args: &[&str], timeout: Duration) -> Result<String> {
-    let mut command = crate::source_control::git::command(cwd);
-    command.args(args).env("GIT_TERMINAL_PROMPT", "0");
-    let output = tokio::time::timeout(timeout, command.output())
-        .await
-        .map_err(|_| CoreError::Git("Git did not finish in time.".into()))?
-        .map_err(|error| CoreError::Git(format!("Could not run git: {error}")))?;
-    if !output.status.success() {
-        return Err(CoreError::Git(tail(
-            &String::from_utf8_lossy(&output.stderr),
-            1024,
-        )));
-    }
-    Ok(text(&output.stdout))
-}
+pub(crate) use orbyn_scm::git::git_user;
 
 fn phase(name: &str, outcome: Result<Option<String>>) -> GitPhase {
     match outcome {

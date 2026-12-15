@@ -25,6 +25,7 @@ export function usePullChecks(projectId: string, number: number, enabled: boolea
     data: changing ? null : result.data?.rows ?? null,
     status: changing ? "loading" as const : result.status,
     error: changing ? null : result.error,
+    reloadNow: result.reloadNow,
     reload: scoped && result.error?.code === "pull_head_changed" ? onStale : scoped ? result.reloadNow : result.reload,
   };
 }

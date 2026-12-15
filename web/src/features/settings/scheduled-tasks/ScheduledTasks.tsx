@@ -1,23 +1,25 @@
+import { ScheduledTaskDefaults } from "./ScheduledTaskDefaults";
+export { ScheduledTaskDefaults };
 import { chooseDraftEngine } from "../../../product/engines/draftEngine";
-import { AlertTriangle, Check, CloudOff, Plus, RefreshCw, X } from "lucide-react";
+import { AlertTriangle, Check, Clock, CloudOff, Plus, RefreshCw, X } from "lucide-react";
 import "../ScheduledTasks.css";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { NETWORK_ERROR, deleteScheduledTask, listScheduledTasks, saveScheduledTask, setScheduledTaskEnabled } from "../api";
 import type { ScheduledTask, WebhookFilter } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { relativeTime } from "../../../lib/format";
-import { scheduleLabel, taskTone, WEEKDAYS } from "../../../product/tasks/taskSchedule";
-import { useConnection } from "../../../product/state/connection";
-import { navigate, useRoute } from "../../../product/state/route";
-import { TaskView } from "./TaskView";
-import { PreferenceGroups } from "../rows/PreferenceRows";
-import { settingsLabel } from "../settingsSearch";
+import { cadence, offsetLabel } from "./scheduleTime";
+import { taskTone, WEEKDAYS } from "../../../product/tasks/taskSchedule";
+import { ScheduleList, ScheduleScope } from "./ScheduleScope";
+import { useConnectionKind } from "../../../product/state/connection";
+import { navigate, redirect, useRoute } from "../../../product/state/route";
+import { FieldNativeSelect, TaskView } from "./TaskView";
 import { useUi } from "../../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
-import { Button, Field, IconButton } from "../../../ui/controls";
+import { Field, IconButton } from "../../../ui/controls";
 import { ConfirmDialog, Dialog } from "../../../ui/Dialog";
+import { NativeButton, NativeSelect, ToggleSwitch } from "../../../ui/native";
 import { PageBar } from "../../../product/ui/PageBar";
-import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { Empty, Loading } from "../../../product/ui/states";
 
 const listTasks = (signal?: AbortSignal) => listScheduledTasks(signal);
@@ -100,10 +102,16 @@ function WebhookFields({
         </Field>
         <Field label="Encoding">
           {(props) => (
-            <select {...props} value={encoding} onChange={(event) => change({ encoding: event.target.value })}>
-              <option value="hex">Hex</option>
-              <option value="base64">Base64</option>
-            </select>
+            <FieldNativeSelect
+              fieldProps={props}
+              ariaLabel="Encoding"
+              value={encoding}
+              options={[
+                { value: "hex", label: "Hex" },
+                { value: "base64", label: "Base64" },
+              ]}
+              onChange={(next) => change({ encoding: next })}
+            />
           )}
         </Field>
         <Field label="Prefix">
@@ -118,13 +126,12 @@ function WebhookFields({
         {filters.map((row, at) => (
           <div className="task-filter" key={at}>
             <input aria-label={`Filter ${at + 1} path`} placeholder="action" value={row.path} onChange={(event) => setRow(at, { path: event.target.value })} />
-            <select aria-label={`Filter ${at + 1} test`} value={row.op} onChange={(event) => setRow(at, { op: event.target.value })}>
-              {FILTER_OPS.map((op) => (
-                <option key={op.value} value={op.value}>
-                  {op.label}
-                </option>
-              ))}
-            </select>
+            <NativeSelect
+              ariaLabel={`Filter ${at + 1} test`}
+              value={row.op}
+              options={FILTER_OPS}
+              onChange={(next) => setRow(at, { op: next })}
+            />
             {row.op === "exists" ? null : (
               <input aria-label={`Filter ${at + 1} value`} placeholder="Value" value={row.value} onChange={(event) => setRow(at, { value: event.target.value })} />
             )}
@@ -133,14 +140,14 @@ function WebhookFields({
             </IconButton>
           </div>
         ))}
-        <Button
-          small
-          icon={<Plus size={14} aria-hidden />}
+        <NativeButton
+          size="sm"
+          icon={<Plus size={14} strokeWidth={1.5} aria-hidden />}
           disabled={filters.length >= MAX_FILTERS}
           onClick={() => change({ filters: [...filters, { path: "", op: "equals", value: "" }] })}
         >
           Add filter
-        </Button>
+        </NativeButton>
       </fieldset>
       <fieldset className="task-group">
         <legend>Repeats and old deliveries</legend>
@@ -162,7 +169,9 @@ function WebhookFields({
 }
 
 /** Adds a task, or edits one. What this form doesn't show goes back as it came. */
-function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; onClose(): void; onSaved(): void }) {
+function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; onClose(deleted?: boolean): void; onSaved(): void }) {
+  const offline = useConnectionKind() !== null;
+  const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   /** Null while the workspace read is still out, so the form can say so instead of showing nothing. */
   const projectList = useVisibleProjects();
@@ -174,6 +183,8 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
   const [minutes, setMinutes] = useState(String(task?.schedule.every_minutes ?? 60));
   const lastValidMinutes = useRef(intervalMinutes(String(task?.schedule.every_minutes ?? 60), 60));
   const [kind, setKind] = useState<TaskKind>((task?.schedule.kind as TaskKind | undefined) ?? "interval");
+  const [offset] = useState(() => task?.schedule.kind === "fixed_time"
+    ? task.schedule.utc_offset_minutes : -new Date().getTimezoneOffset());
   const [time, setTime] = useState(task?.schedule.time ?? "09:00");
   const [weekdays, setWeekdays] = useState<number[]>(task?.schedule.weekdays ?? []);
   const [project, setProject] = useState(task?.project_id ?? "");
@@ -222,6 +233,8 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
   ].filter(Boolean);
   const saveReason = missing.length > 0 ? `${task ? "Save changes" : "Save task"} needs ${spokenList(missing)}.` : null;
   const save = async () => {
+    if (offline || saving || missing.length) return;
+    setSaving(true);
     try {
       const kept = task ? { thread_id: task.thread_id ?? undefined } : {};
       const webhook =
@@ -250,7 +263,7 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
           every_minutes: kind === "interval" ? intervalMinutes(minutes, lastValidMinutes.current) : null,
           time: kind === "fixed_time" ? time : null,
           weekdays: kind === "fixed_time" ? weekdays : [],
-          utc_offset_minutes: -new Date().getTimezoneOffset(),
+          utc_offset_minutes: offset,
           after_thread: kind === "after_thread" ? after : undefined,
           only_on_success: kind === "after_thread" && onlySuccess,
         },
@@ -259,22 +272,24 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
       onClose();
     } catch (failure) {
       setError(toFailure(failure).message);
+    } finally {
+      setSaving(false);
     }
   };
   return (
     <Dialog
       title={task ? "Edit scheduled task" : "New scheduled task"}
       className="task-dialog"
-      onClose={onClose}
+      onClose={() => onClose()}
       footer={
         <>
-          {task ? <Button tone="quiet" className="task-delete" onClick={() => setDeleting(true)}>Delete task…</Button> : null}
-          <Button tone="quiet" onClick={onClose}>
+          {task ? <NativeButton variant="ghost" className="task-delete" disabled={offline || saving} onClick={() => setDeleting(true)}>Delete task…</NativeButton> : null}
+          <NativeButton variant="ghost" onClick={() => onClose()}>
             Cancel
-          </Button>
-          <Button tone="primary" disabled={missing.length > 0} aria-describedby={saveReason ? saveReasonId : undefined} onClick={() => void save()}>
+          </NativeButton>
+          <NativeButton variant="primary" busy={saving} disabled={offline || saving || missing.length > 0} aria-describedby={saveReason ? saveReasonId : undefined} onClick={() => void save()}>
             {task ? "Save changes" : "Save task"}
-          </Button>
+          </NativeButton>
         </>
       }
     >
@@ -287,25 +302,33 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
       </Field>
       <Field label="Project" hint={noProjects ? "No projects yet. Add one in Settings › Projects, then come back." : undefined}>
         {(props) => (
-          <select {...props} required value={projectChosen ? project : ""} onChange={(event) => setProject(event.target.value)}>
-            {projectChosen ? null : <option value="">{projectPlaceholder}</option>}
-            {ownProject ? <option value={project}>This task's project</option> : null}
-            {projects.map((entry) => (
-              <option key={entry.id} value={entry.id}>
-                {entry.name}
-              </option>
-            ))}
-          </select>
+          <FieldNativeSelect
+            fieldProps={props}
+            ariaLabel="Project"
+            value={projectChosen ? project : ""}
+            options={[
+              ...(projectChosen ? [] : [{ value: "", label: projectPlaceholder, disabled: true }]),
+              ...(ownProject ? [{ value: project, label: "This task's project" }] : []),
+              ...projects.map((entry) => ({ value: entry.id, label: entry.name })),
+            ]}
+            onChange={setProject}
+          />
         )}
       </Field>
       <Field label="Schedule">
         {(props) => (
-          <select {...props} value={kind} onChange={(event) => setKind(event.target.value as typeof kind)}>
-            <option value="interval">Every few minutes</option>
-            <option value="fixed_time">At a time</option>
-            <option value="webhook">From a webhook</option>
-            <option value="after_thread">After another thread</option>
-          </select>
+          <FieldNativeSelect
+            fieldProps={props}
+            ariaLabel="Schedule"
+            value={kind}
+            options={[
+              { value: "interval", label: "Every few minutes" },
+              { value: "fixed_time", label: "At a time" },
+              { value: "webhook", label: "From a webhook" },
+              { value: "after_thread", label: "After another thread" },
+            ]}
+            onChange={(next) => setKind(next as typeof kind)}
+          />
         )}
       </Field>
       {kind === "interval" ? (
@@ -327,20 +350,29 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
       {kind === "fixed_time" ? (
         <>
           <Field label="Time">{(props) => <input {...props} type="time" value={time} onChange={(event) => setTime(event.target.value)} />}</Field>
+          <p className="field-hint">Fixed at {offsetLabel(offset)}. This schedule does not adjust for daylight saving.</p>
           <fieldset className="task-days">
             <legend>Days, none for every day</legend>
-            {WEEKDAYS.map((day, at) => (
-              <label key={day}>
-                <input
-                  type="checkbox"
-                  checked={weekdays.includes(at)}
-                  onChange={(event) =>
-                    setWeekdays(event.target.checked ? [...weekdays, at] : weekdays.filter((entry) => entry !== at))
-                  }
-                />
-                {day}
-              </label>
-            ))}
+            {WEEKDAYS.map((day, at) => {
+              const checked = weekdays.includes(at);
+              return (
+                <label key={day}>
+                  <button
+                    type="button"
+                    role="checkbox"
+                    aria-checked={checked}
+                    aria-label={day}
+                    className="task-day-check"
+                    onClick={() =>
+                      setWeekdays(checked ? weekdays.filter((entry) => entry !== at) : [...weekdays, at])
+                    }
+                  >
+                    {checked ? <Check size={11} strokeWidth={2} aria-hidden /> : null}
+                  </button>
+                  {day}
+                </label>
+              );
+            })}
           </fieldset>
         </>
       ) : null}
@@ -351,22 +383,27 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
         <>
           <Field label="Thread">
             {(props) => (
-              <select {...props} value={after} onChange={(event) => setAfter(event.target.value)}>
-                <option value="">Choose a thread</option>
-                {threads.map((thread) => (
-                  <option key={thread.id} value={thread.id}>
-                    {thread.title}
-                  </option>
-                ))}
-              </select>
+              <FieldNativeSelect
+                fieldProps={props}
+                ariaLabel="Thread"
+                value={after}
+                options={[
+                  { value: "", label: "Choose a thread" },
+                  ...threads.map((thread) => ({ value: thread.id, label: thread.title })),
+                ]}
+                onChange={setAfter}
+              />
             )}
           </Field>
-          <label className="check">
-            <input type="checkbox" checked={onlySuccess} onChange={(event) => setOnlySuccess(event.target.checked)} />
-            <span>Only when it succeeds</span>
-          </label>
+          <ToggleSwitch
+            checked={onlySuccess}
+            onChange={setOnlySuccess}
+            label="Only when it succeeds"
+          />
         </>
       ) : null}
+      {projectChosen && <ScheduleScope threadId={task?.thread_id} projectId={project} />}
+      {offline && <p role="status">Reconnect to save changes. Your edits are still here.</p>}
       {saveReason ? (
         <p id={saveReasonId} className="field-hint">
           {saveReason}
@@ -377,9 +414,9 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
           {error}
         </p>
       ) : null}
-      {deleting && task ? (
+      {deleting && !offline && task ? (
         <ConfirmDialog title={`Delete ${task.name}?`} confirmLabel="Delete task" tone="danger" onClose={() => setDeleting(false)}
-          onConfirm={async () => { await deleteScheduledTask(task.id); onSaved(); onClose(); }}>
+          onConfirm={async () => { await deleteScheduledTask(task.id); onSaved(); onClose(true); }}>
           <p>The task stops running. Threads it already started stay.</p>
         </ConfirmDialog>
       ) : null}
@@ -392,6 +429,9 @@ function LastRun({ task }: { task: ScheduledTask }) {
   const tone = taskTone(task);
   if (tone === "idle") return <span className="task-last">—</span>;
   const when = task.last_run_at ? relativeTime(task.last_run_at) : "";
+  if (task.last_status.startsWith("skipped: ")) {
+    return <span className="task-last">Skipped · {task.last_status.slice("skipped: ".length)}</span>;
+  }
   if (tone === "fail") {
     return (
       <span className="task-last" data-tone="fail">
@@ -402,79 +442,48 @@ function LastRun({ task }: { task: ScheduledTask }) {
   }
   return (
     <span className="task-last">
-      <Check size={12} aria-hidden />
+      <Clock size={12} aria-hidden />
       {when ? `Started ${when.toLowerCase()}` : "Started"}
     </span>
   );
 }
 
-/** What every task follows: whether a run waits for room under a usage limit, and whether you hear when one ends. */
-function TaskDefaults() {
-  const notify = useUi((state) => state.taskRunNotifications);
-  const setPrefs = useUi((state) => state.setPrefs);
-  const title = settingsLabel("tasks-notify-runs");
-  return (
-    <>
-      <PreferenceGroups groups={[{ title: "", rows: [{
-        key: "task_skip_near_limit",
-        title: settingsLabel("tasks-skip-near-limit"),
-        description: "Waits when Codex’s usage window reaches 90%+. Applies to scheduled and follow-up runs.",
-      }] }]} />
-      <SettingGroup>
-        <SettingRow title={title}>
-          <input type="checkbox" role="switch" aria-label={title} checked={notify} onChange={(event) => setPrefs({ taskRunNotifications: event.target.checked })} />
-        </SettingRow>
-      </SettingGroup>
-    </>
-  );
-}
-
 function TasksView({ page }: { page: boolean }) {
-  const tasks = useAsync("tasks", listTasks, { keep: true });
-  const [editing, setEditing] = useState<ScheduledTask | "new" | null>(null);
-  const [opened, setOpened] = useState<string | null>(null);
-  const offline = useConnection((state) => state.offline);
+  const tasks = useAsync("tasks", listTasks);
+  const [creating, setCreating] = useState(false);
+  const offline = useConnectionKind() !== null;
   const pushToast = useUi((state) => state.pushToast);
   const projects = useVisibleProjects();
   const route = useRoute();
-  const linkedId = route.name === "settings" ? route.task : undefined;
-  const linkedEdit = route.name === "settings" && route.edit === true;
-  const [openedLink, setOpenedLink] = useState<string | undefined>(undefined);
-
-  useEffect(() => {
-    if (linkedId === undefined) {
-      setOpenedLink(undefined);
-      return;
-    }
-    if (openedLink === linkedId || tasks.status !== "ready") return;
-    setOpenedLink(linkedId);
-    const task = tasks.data.find((entry) => entry.id === linkedId);
-    if (!task) navigate({ name: "settings", section: "tasks" });
-    else if (linkedEdit) setEditing(task);
-    else {
-      // A plain link opens the task's page, on its Runs tab; the editor opens only from Edit.
-      setOpened(task.id);
-      navigate({ name: "settings", section: "tasks" });
-    }
-  }, [linkedId, linkedEdit, openedLink, tasks.status, tasks.data]);
-
-  const closeEditor = () => {
-    setEditing(null);
-    if (linkedId !== undefined) navigate({ name: "settings", section: "tasks" });
+  const selection = route.name === "tasks" || (route.name === "settings" && route.section === "tasks") ? route : undefined;
+  const linkedId = selection?.task;
+  const openTask = linkedId === undefined ? undefined : tasks.data?.find((task) => task.id === linkedId);
+  const select = (task?: string, edit?: boolean) => {
+    if (!page) navigate({ name: "settings", section: "tasks", task, edit });
+    else if (linkedId !== undefined) redirect({ name: "tasks", task, edit });
+    else navigate({ name: "tasks", task, edit });
+  };
+  const closeEditor = (deleted = false) => {
+    setCreating(false);
+    if (linkedId !== undefined) select(deleted ? undefined : linkedId);
   };
 
   const act = (work: Promise<unknown>) =>
     work.then(tasks.reload, (failure: unknown) => pushToast(`Couldn't do that. ${toFailure(failure).message}`));
   const newTask = (
-    <Button small tone="primary" disabled={offline} icon={<Plus size={14} aria-hidden />} onClick={() => setEditing("new")}>
+    <NativeButton size="sm" variant="primary" disabled={offline} icon={<Plus size={14} strokeWidth={1.5} aria-hidden />} onClick={() => setCreating(true)}>
       New task
-    </Button>
+    </NativeButton>
   );
   // The empty state carries its own New task, so the header's waits until there are tasks.
   const empty = tasks.status === "ready" && tasks.data.length === 0;
-  const openTask = opened === null ? undefined : tasks.data?.find((entry) => entry.id === opened);
-  const content = openTask ? (
-    <TaskView task={openTask} onBack={() => setOpened(null)} onChanged={tasks.reload} onEdit={() => setEditing(openTask)} />
+  const content = linkedId !== undefined && tasks.status === "ready" && !openTask ? (
+    <Empty title="Task unavailable">
+      <p role="status">This task was removed or is no longer available.</p>
+      <NativeButton onClick={() => select()}>Back to scheduled tasks</NativeButton>
+    </Empty>
+  ) : openTask ? (
+    <TaskView key={openTask.id} task={openTask} onBack={() => select()} onChanged={tasks.reload} onEdit={() => select(openTask.id, true)} />
   ) : (
     <>
       {page ? (
@@ -485,7 +494,7 @@ function TasksView({ page }: { page: boolean }) {
         </PageBar>
       ) : (
         <>
-          <TaskDefaults />
+          <ScheduledTaskDefaults />
           <div className="tasks-head">
             <p className="set-grp">Tasks</p>
             {empty ? null : newTask}
@@ -499,11 +508,11 @@ function TasksView({ page }: { page: boolean }) {
         ) : tasks.status === "error" ? (
           <p className="banner banner-err" role="alert"><AlertTriangle size={14} aria-hidden />
             {tasks.error.code === NETWORK_ERROR ? "Couldn't load your tasks. orbynd stopped answering. Your tasks are saved." : `Couldn't load your tasks. ${tasks.error.message}`}
-            <Button small className="set-back-end" icon={<RefreshCw size={13} aria-hidden />} onClick={tasks.reload}>Retry</Button></p>
+            <NativeButton size="sm" className="set-back-end" icon={<RefreshCw size={13} strokeWidth={1.5} aria-hidden />} onClick={tasks.reload}>Retry</NativeButton></p>
         ) : tasks.data.length === 0 ? (
           <Empty title="No scheduled tasks">
             <p>Run a prompt on a schedule: dependency updates, issue triage, a weekly audit.</p>
-            <Button tone="primary" small disabled={offline} icon={<Plus size={14} aria-hidden />} onClick={() => setEditing("new")}>New task</Button>
+            <NativeButton variant="primary" size="sm" disabled={offline} icon={<Plus size={14} strokeWidth={1.5} aria-hidden />} onClick={() => setCreating(true)}>New task</NativeButton>
           </Empty>
         ) : (
           <div className="task-table" role="table" aria-label="Tasks">
@@ -520,30 +529,28 @@ function TasksView({ page }: { page: boolean }) {
               const project = projects?.find((entry) => entry.id === task.project_id)?.name;
               return (
                 <div className="task-row" role="row" key={task.id} data-paused={task.enabled ? undefined : true}
-                  onClick={(event) => { if (!(event.target as HTMLElement).closest("button, input, a")) setOpened(task.id); }}>
+                  onClick={(event) => { if (!(event.target as HTMLElement).closest("button, input, a")) select(task.id); }}>
                   <span role="cell" className="task-name">
-                    <button type="button" className="set-link" aria-label={`Open ${task.name}`} onClick={() => setOpened(task.id)}><b>{task.name}</b></button>
+                    <button type="button" className="set-link" aria-label={`Open ${task.name}`} onClick={() => select(task.id)}><b>{task.name}</b></button>
                     <small>{project}</small>
                   </span>
                   <span role="cell" className="task-when">
-                    {scheduleLabel(task.schedule)}
+                    {cadence(task.schedule)}
                   </span>
                   <span role="cell">
                     <LastRun task={task} />
                   </span>
                   <span role="cell">
-                    <input
-                      type="checkbox"
-                      role="switch"
-                      aria-label={`Enable ${task.name}`}
+                    <ToggleSwitch
+                      disabled={offline}
                       checked={task.enabled}
-                      onChange={(event) =>
-                        void act(setScheduledTaskEnabled(task.id, event.target.checked))
-                      }
+                      onChange={(checked) => void act(setScheduledTaskEnabled(task.id, checked))}
+                      label={`Enable ${task.name}`}
+                      className="setting-toggle-bare"
                     />
                   </span>
                   <span role="cell" className="task-actions">
-                    <Button small aria-label={`Edit ${task.name}`} onClick={() => setEditing(task)}>Edit</Button>
+                    <NativeButton size="sm" aria-label={`Edit ${task.name}`} onClick={() => select(task.id, true)}>Edit</NativeButton>
                   </span>
                 </div>
               );
@@ -553,8 +560,17 @@ function TasksView({ page }: { page: boolean }) {
       </div>
     </>
   );
-  const dialog = editing ? <TaskDialog task={editing === "new" ? null : editing} onClose={closeEditor} onSaved={tasks.reload} /> : null;
-  return page ? <div className="tasks-page">{content}{dialog}</div> : <>{content}{dialog}</>;
+  const editing = selection?.edit && openTask ? openTask : null;
+  const dialog = editing || (creating && linkedId === undefined)
+    ? <TaskDialog key={editing?.id ?? "new"} task={editing} onClose={closeEditor} onSaved={tasks.reload} /> : null;
+  if (!page) return <>{content}{dialog}</>;
+  const body = <div className="tasks-page">{content}{dialog}</div>;
+  return openTask && tasks.data ? (
+    <div className="schedule-detail">
+      <ScheduleList tasks={tasks.data} selected={openTask.id} onPick={(id) => select(id)} />
+      {body}
+    </div>
+  ) : body;
 }
 
 /** Scheduled tasks as a section of Settings. */

@@ -3,10 +3,10 @@ import { useEffect, useRef, useState } from "react";
 import type { SkillSummary } from "../../generated/SkillSummary";
 import { useWaited } from "../../lib/motion";
 import { useLayoutWidth } from "../../lib/useLayout";
-import { DRAFT_KEY } from "../../product/state/draftStore";
-import { navigate, routeHref } from "../../product/state/route";
-import { useUi } from "../../product/state/ui";
-import { Button } from "../../ui/controls";
+import { SkillDraftAction } from "./SkillDraftAction";
+import { navigate, routeHref, useRoute } from "../../product/state/route";
+import { useVisibleProjects } from "../../product/state/workspace";
+import { NativeButton, SearchPill, StatusPill } from "../../ui/native";
 import { ErrorState, NarrowBack } from "../../product/ui/states";
 import { useSkills } from "./skillsStore";
 import { useCrewSkills } from "./crewSkills";
@@ -29,6 +29,8 @@ interface ListMemory {
   card: string | null;
   /** Where the list stood when that card was pressed. */
   scroll: number;
+  search: string;
+  category: string;
 }
 
 function listMemory(): ListMemory {
@@ -36,28 +38,22 @@ function listMemory(): ListMemory {
   const held: Record<string, unknown> = typeof state === "object" && state !== null ? (state as Record<string, unknown>) : {};
   const card = held[OPENED_CARD];
   const scroll = held[LIST_SCROLL];
-  return { card: typeof card === "string" ? card : null, scroll: typeof scroll === "number" ? scroll : 0 };
+  const search = typeof held.skillsSearch === "string" ? held.skillsSearch : "";
+  const category = typeof held.skillsCategory === "string" ? held.skillsCategory : "All";
+  return { search, category, card: typeof card === "string" ? card : null, scroll: typeof scroll === "number" ? scroll : 0 };
 }
 
 /** Noted at the press, not when the page opens: going back may come before the page has drawn. */
-function rememberOpened(card: string, scroll: number): void {
+function rememberOpened(card: string, scroll: number, skillsSearch: string, skillsCategory: string): void {
   const state: unknown = window.history.state;
   const held: Record<string, unknown> = typeof state === "object" && state !== null ? (state as Record<string, unknown>) : {};
-  window.history.replaceState({ ...held, [OPENED_CARD]: card, [LIST_SCROLL]: scroll }, "");
+  window.history.replaceState({ ...held, skillsSearch, skillsCategory, [OPENED_CARD]: card, [LIST_SCROLL]: scroll }, "");
 }
 
 /** The categories the library itself defines, in the order its catalog lists them. A skill with none shows only under All. */
 export const categoriesOf = (skills: readonly SkillSummary[]): string[] => [
   ...new Set(skills.map((skill) => skill.category.trim()).filter((category) => category !== "")),
 ];
-
-function startThreadWithSkill(skill: SkillSummary) {
-  const { drafts, setDraft, draftProject } = useUi.getState();
-  const draft = drafts[DRAFT_KEY] ?? "";
-  const separator = draft && !/\s$/.test(draft) ? " " : "";
-  setDraft(DRAFT_KEY, `${draft}${separator}$${skill.name} `);
-  navigate({ name: "new", projectId: draftProject });
-}
 
 export function SkillsPage({ skill }: { skill?: string }) {
   const result = useSkills();
@@ -66,12 +62,15 @@ export function SkillsPage({ skill }: { skill?: string }) {
   const crew = useCrewSkills();
   const phone = useLayoutWidth() === "phone";
   const slow = useWaited(result.loading && !result.data);
-  const [category, setCategory] = useState<string>("All");
-  const [search, setSearch] = useState("");
+  const route = useRoute();
+  const projectId = route.name === "skills" ? route.projectId : undefined;
+  const project = useVisibleProjects()?.find((item) => item.id === projectId);
   const heading = useRef<HTMLHeadingElement>(null);
   // Read once, from the entry this page starts on: the shell remounts the page when the address moves,
   // which is where the card that opened it is known again.
   const [opened] = useState(listMemory);
+  const [category, setCategory] = useState(opened.category);
+  const [search, setSearch] = useState(opened.search);
   const grid = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const entries = result.data?.skills;
@@ -83,9 +82,9 @@ export function SkillsPage({ skill }: { skill?: string }) {
   // A stale bookmark must not remain behind the catalog in the Back trail.
   useEffect(() => {
     if (!entries || skill === undefined || known || !crewSettled) return;
-    window.history.replaceState(window.history.state, "", routeHref({ name: "skills" }));
+    window.history.replaceState(window.history.state, "", routeHref({ name: "skills", projectId }));
     window.dispatchEvent(new HashChangeEvent("hashchange"));
-  }, [entries, skill, known, crewSettled]);
+  }, [entries, skill, known, crewSettled, projectId]);
   // The shell moves focus into every new page after its own effects run, and prefers an element marked
   // data-autofocus: the card this entry remembers is marked, so the shell and this page agree on where focus
   // lands. Focus follows the route, once the library is there: into a skill's heading, or back to the card
@@ -107,8 +106,9 @@ export function SkillsPage({ skill }: { skill?: string }) {
       if (card) {
         const bounds = scroller.getBoundingClientRect();
         const target = card.getBoundingClientRect();
-        if (target.top < bounds.top) scroller.scrollTop += target.top - bounds.top;
-        else if (target.bottom > bounds.bottom) scroller.scrollTop += target.bottom - bounds.bottom;
+        // Scroll offsets round to pixels, so round outward to keep the entire focused card visible.
+        if (target.top < bounds.top) scroller.scrollTop += Math.floor(target.top - bounds.top);
+        else if (target.bottom > bounds.bottom) scroller.scrollTop += Math.ceil(target.bottom - bounds.bottom);
       }
     }
   }, [skill, ready, known, opened]);
@@ -117,7 +117,7 @@ export function SkillsPage({ skill }: { skill?: string }) {
   if (phone && !result.data) {
     return <section className="skills-page" aria-label={skill === undefined ? "Skills" : "Skill"}>
       <header className="skills-heading">
-        <NarrowBack to={skill === undefined ? undefined : { name: "skills" }} />
+        <NarrowBack to={skill === undefined ? undefined : { name: "skills", projectId }} />
         <h1 tabIndex={-1} data-page-title>{skill ?? "Skills"}</h1>
       </header>
       {result.error ? <ErrorState title="Couldn't load skills" failure={result.error} onRetry={() => void result.reload()} />
@@ -139,7 +139,7 @@ export function SkillsPage({ skill }: { skill?: string }) {
     return (
       <section className="skills-page" aria-label={skill === undefined ? "Skills" : "Skill"}>
         <header className="skills-heading">
-          <NarrowBack to={skill === undefined ? undefined : { name: "skills" }} />
+          <NarrowBack to={skill === undefined ? undefined : { name: "skills", projectId }} />
           <h1 tabIndex={-1} data-page-title>
             {skill ?? "Skills"}
           </h1>
@@ -170,13 +170,13 @@ export function SkillsPage({ skill }: { skill?: string }) {
 
   if (skill !== undefined) {
     if (!selected) {
-      if (personal) return <PersonalSkillView skill={personal} heading={heading} onStartThread={startThreadWithSkill} />;
+      if (personal) return <PersonalSkillView skill={personal} heading={heading} projectId={projectId} />;
       // The address may name a skill added from lessons whose read has not answered yet: wait, do not draw a blank page.
       if (!crewSettled)
         return (
           <section className="skills-page" aria-label="Skill">
             <header className="skills-heading">
-              <NarrowBack to={{ name: "skills" }} />
+              <NarrowBack to={{ name: "skills", projectId }} />
               <h1 ref={heading} tabIndex={-1} data-page-title>
                 {skill}
               </h1>
@@ -192,27 +192,24 @@ export function SkillsPage({ skill }: { skill?: string }) {
     return (
       <section className="skills-page" aria-label="Skill">
         <header className="skills-heading">
-          <NarrowBack to={{ name: "skills" }} />
+          <NarrowBack to={{ name: "skills", projectId }} />
           <h1 ref={heading} tabIndex={-1} data-page-title>
             {selected.name}
           </h1>
           <span className="skills-subtitle">{label ? `Built in · ${label}` : "Built in"}</span>
-          {selected.enabled ? (
-            <div className="skills-actions">
-              <Button tone="primary" onClick={() => startThreadWithSkill(selected)}>
-                Use in a new thread
-              </Button>
-            </div>
-          ) : null}
+          {selected.enabled ? <SkillDraftAction name={selected.name} projectId={projectId} /> : <span className="skills-subtitle">Disabled</span>}
         </header>
-        {selected.description ? (
-          <div className="skills-detail skills-detail-one">
-            <section>
-              <h2>What it does</h2>
-              <p>{selected.description}</p>
-            </section>
-          </div>
-        ) : null}
+        <div className="skills-detail skills-detail-one">
+          {selected.description ? <section>
+            <h2>What it does</h2>
+            <p>{selected.description}</p>
+          </section> : null}
+          <section>
+            <h2>Source</h2>
+            <p>Built-in library{result.data.version ? ` · ${result.data.version}` : ""}</p>
+            {selected.enabled ? <p>Adds <code>${selected.name}</code> to your draft. Review the message before sending.</p> : null}
+          </section>
+        </div>
       </section>
     );
   }
@@ -231,9 +228,9 @@ export function SkillsPage({ skill }: { skill?: string }) {
         </header>
         <div className="skills-content">
           {crewReady && crew.proposed.length > 0 ? <ProposedGroup items={crew.proposed} /> : null}
-          {crewReady && crew.added.length > 0 ? <AddedGroup items={crew.added} /> : null}
+          {crewReady && crew.added.length > 0 ? <AddedGroup projectId={projectId} items={crew.added} /> : null}
           <div className="skills-empty">
-            <Book size={16} aria-hidden />
+            <Book size={16} strokeWidth={1.5} aria-hidden />
             <p role="status">No skills in this workspace yet.</p>
           </div>
         </div>
@@ -252,6 +249,7 @@ export function SkillsPage({ skill }: { skill?: string }) {
           {shown.length === 0 ? `0 of ${entries.length}` : [`${entries.length} built in`, ...crewParts].join(" · ")}
         </span>
       </header>
+      {projectId ? <p className="skills-destination">Draft destination · {project?.name ?? "Project unavailable"}</p> : null}
       <div className="skills-filters" role="group" aria-label="Filter skills">
         {categories.length > 0 ? (
           <div className="skills-chip-rail">
@@ -262,37 +260,37 @@ export function SkillsPage({ skill }: { skill?: string }) {
             ))}
           </div>
         ) : null}
-        <label className="skills-search">
-          <Search size={13} aria-hidden />
-          <span className="skills-search-field">
-            <span aria-hidden>Search skills</span>
-            <input aria-label="Search skills" placeholder="Search skills" value={search} onChange={(event) => setSearch(event.target.value)} />
-          </span>
-        </label>
+        <SearchPill
+          className="skills-search"
+          ariaLabel="Search skills"
+          placeholder="Search skills"
+          value={search}
+          onChange={setSearch}
+        />
       </div>
       <div className="skills-content" ref={content}>
         {showCrew && crew.proposed.length > 0 ? <ProposedGroup items={crew.proposed} /> : null}
-        {showCrew && crew.added.length > 0 ? <AddedGroup items={crew.added} /> : null}
+        {showCrew && crew.added.length > 0 ? <AddedGroup projectId={projectId} items={crew.added} /> : null}
         {showCrew && crew.added.length === 0 && crew.proposed.length === 0 ? (
           <p className="skills-group-note">{ADDED_EMPTY_LINE}</p>
         ) : null}
         {showCrew ? (
           <h5 className="skills-group-head">
             Built in
-            <span className="skills-group-count">{entries.length}</span>
+            <StatusPill tone="idle" label={String(entries.length)} className="skills-group-count" />
           </h5>
         ) : null}
         <div role="status">
           {shown.length === 0 ? (
             <div className="skills-empty">
-              <Search size={16} aria-hidden />
+              <Search size={16} strokeWidth={1.5} aria-hidden />
               {query ? (
                 <>
                   <b>{`No skills match \u201c${search.trim()}\u201d${category === "All" ? "" : ` in ${category}`}`}</b>
                   <p>Try a skill name or a word from what it does.</p>
-                  <Button icon={<X size={14} aria-hidden />} onClick={() => setSearch("")}>
+                  <NativeButton size="sm" variant="secondary" icon={<X size={14} strokeWidth={1.5} aria-hidden />} onClick={() => setSearch("")}>
                     Clear search
-                  </Button>
+                  </NativeButton>
                 </>
               ) : (
                 <b>{`No skills in ${category}`}</b>
@@ -305,14 +303,16 @@ export function SkillsPage({ skill }: { skill?: string }) {
             <button type="button" className="skills-card" key={entry.name} data-skill={entry.name} data-autofocus={entry.name === opened.card || undefined} onClick={() => {
                 // The card rides with the history entry, so Back finds it again after the shell has
                 // remounted the page; the list position rides with it, so the row is where it was.
-                rememberOpened(entry.name, content.current?.scrollTop ?? 0);
-                navigate({ name: "skills", skill: entry.name });
+                rememberOpened(entry.name, content.current?.scrollTop ?? 0, search, category);
+                navigate({ name: "skills", projectId, skill: entry.name });
               }}>
-              <strong>{entry.name}</strong>
-              <span className="skills-description">{entry.description}</span>
+              <span className="skills-row-main">
+                <strong>{entry.name}</strong>
+                <span className="skills-description">{entry.description}</span>
+              </span>
               {entry.category.trim() ? (
                 <span className="skills-foot">
-                  <span className="skills-category">{entry.category.trim()}</span>
+                  <StatusPill tone="idle" label={entry.category.trim()} />
                 </span>
               ) : null}
             </button>

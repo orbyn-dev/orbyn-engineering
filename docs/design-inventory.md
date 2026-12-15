@@ -1,9 +1,37 @@
 # Design inventory
 
-Every screen and motion in [orbyn-designs](https://github.com/orbyn-dev/orbyn-designs), mapped to this app. Phase 0 built it
-from the design HTML and the code on `main`. A phase fills the Proof column for each row
-it finishes: the design section and the app at the same 1160x700 frame in Light, Dark and
-Dim, and for motion rows a timing check and a filmed reduced-motion fallback.
+## Engineering workspaces · Pass 617
+
+The current source is the Engineering gallery in
+[Orbyn Designs](https://github.com/orbyn-dev/orbyn-designs/blob/main/artifacts/engineer-designs.html). The [Engineering brief](https://github.com/orbyn-dev/orbyn-designs/blob/main/kit/engineering/brief.md) explains the migration and motion rules. The five gallery URLs share a single generator.
+Previous passes below document historical coverage and do not define the new UI.
+
+| Journey | Frames | Implementation and verification |
+| --- | --- | --- |
+| Start and resume | `launch`, `launch-slow`, `launch-error`, `first-run`, `trust`, `sign-in`, `warm`, `project-picker` | Desktop loader, web first paint, onboarding and loaderPage tests |
+| Chat | `chat-empty`, `chat-focus`, `chat-solo`, `chat-live`, `chat-queued`, `chat-approval`, `chat-history`, `chat-recovery`, `narrow-chat` | DraftView, ThreadView, bot faces and `web/e2e/real/workspace/chat-motion.spec.ts` |
+| Code | `code-empty`, `code-editor`, `code-search`, `code-git`, `code-terminal`, `code-conflict`, `code-split`, `code-dirty`, `code-quit`, `code-quit-failed`, `narrow-code` | Checkout API, CodeMirror and `web/e2e/real/workspace/code-workspace.spec.ts` |
+| Crew | `crew-team`, `crew-setup`, `crew-bots`, `crew-activity`, `crew-handoff`, `crew-futures-entry`, `crew-futures-review`, `inbox`, `inbox-empty` | Project roster, current run, Futures, shared decisions and Crew tests |
+| Work and preferences | `work-reviews`, `work-diff`, `work-issues`, `work-scheduled`, `preferences`, `preferences-unsaved`, `archive`, `account` | Shell destinations, grouped preferences and `web/e2e/real/workspace/workspace-layouts.spec.ts` |
+| Specialist surfaces | `launcher`, `tray`, `preview-devices`, `preview`, `project-settings`, `skills`, `memory` | Open from the relevant command or project. Preserve device permissions and the originating selection. |
+
+The browser specifications cover representative transitions and layouts.
+They do not establish native platform parity or approval for every frame.
+
+## Watch this step · Pass 613
+
+[Orbyn Designs](https://github.com/orbyn-dev/orbyn-designs) tracks these states in [Pass 613](https://github.com/orbyn-dev/orbyn-designs/tree/2d75a20b07fe1bcf5999095a0fa45c8bf2a62869) in `artifacts/engineer-designs.html` and `briefs/engineering-design-match`. The match kit uses each frame ID to open the matching app view in Light, Dark and Dim.
+
+| Surface | Frame IDs |
+| --- | --- |
+| Linked pull request and setup | `crew-step-watch-setup`, `crew-step-watch-checks-only`, `crew-step-watch-conflict`, `crew-step-watch-error` |
+| Waiting for checks | `crew-step-watch-waiting`, `crew-step-watch-pending`, `crew-step-watch-paused` |
+| Needs you, handoff and recovery | `crew-step-watch-failed`, `crew-step-watch-blocked`, `crew-step-watch-assigned`, `crew-step-watch-handoff`, `crew-step-watch-recovered` |
+| Binding and coverage | `crew-step-watch-stale`, `crew-step-watch-limited`, `crew-step-watch-offline`, `crew-step-watch-degraded`, `crew-step-watch-revoked` |
+| Revision history and stop | `crew-step-watch-superseded`, `crew-step-watch-closed`, `crew-step-watch-stopped` |
+| Activity, compact layout and secondary repositories | `crew-step-watch-activity`, `crew-step-watch-narrow`, `crew-step-watch-secondary` |
+
+## Historical inventory
 
 **Recount, 2026-11-20.** The screen table was re-checked against `origin/main`
 (`38ece38f`) and the published designs ([`orbyn-designs`](https://github.com/orbyn-dev/orbyn-designs) `main`, read from `artifacts/`).
@@ -46,24 +74,24 @@ re-verifies its rows. Sources of truth and the token file are in
 The [Engineering gallery](https://github.com/orbyn-dev/orbyn-designs/blob/main/artifacts/engineer-designs.html)
 owns the visual reference. These additions are separate from the Phase 0 counts.
 Review results appear in the Team timeline. Open the other frames through
-**Team → Explore consequences** in a trusted local project. The design and
-implementation are under review.
+**Team → Explore consequences** in a trusted local project. Setup opens directly.
+Opening the dialog reads history without starting or saving a replay.
 
 | Frame ID | App surface | Verification |
 | --- | --- | --- |
 | `crew-futures-review` | Team result, review warnings, decisions and original summary | Independent review state stays separate from turn completion |
-| `crew-futures-entry` | Team composer action and project opt-in | Hidden in Solo and remote sessions |
+| `crew-futures-entry` | Team composer action, affected-decision callout and immediate setup | Hidden in Solo and remote sessions |
 | `crew-futures-setup` | Example, experiment and optional model | Storage, read behavior and policy |
 | `crew-futures-preview` | Frozen revision and replay controls | Stale input, cancellation and errors |
 | `crew-futures-paradox` | Two histories before and after the default changes | Keyboard toggle and choice |
-| `crew-futures-recorded` | Saved rule and second replay | Personal choice survives |
-| `crew-futures-history` | Project history, disabled state and recovery | Reopen after reload |
-| `crew-futures-skills` | Guidance and evidence limits | Selected, restricted and missing skills |
+| `crew-futures-recorded` | Saved choice (`Project rule` vs `Example`), `Supersedes v1` chain and second replay | Personal choice survives; binding rules stay distinct from examples |
+| `crew-futures-history` | Project history, active rules, side-by-side conflicts, stale/unknown evidence and confirmed deletion | Reopen after reload; conflicting rules shown without silent choice |
+| `crew-futures-skills` | Observed skill read-proof (`Verified read`, `Unobserved`, `Unavailable`) and verification check state | Selected, restricted and missing skills retain checks |
 | `crew-futures-rehearse` | Policy lock comparison | Restored choices for both candidates |
 | `crew-futures-combine` | Selected behaviors and combined result | All selected examples pass |
 | `crew-futures-conflict` | Incompatible choices and revision | Counterexample and focus return |
 | `crew-futures-stress` | Bounded offline restarts | First failure and independent repeats |
-| `crew-futures-narrow` | 390px decision and result | No page overflow in Light, Dark or Dim |
+| `crew-futures-narrow` | 390px decision, `Project rule` vs `Example` and `Supersedes v1` | No page overflow in Light, Dark or Dim |
 
 Implementation lives in [crew/futures](../web/src/features/crew/futures/) with
 [real-service coverage](../web/e2e/real/crew-futures.spec.ts) and
@@ -72,7 +100,23 @@ The real-service spec captures app screenshots separately from the design galler
 
 ## Screens (231)
 
-built: 187, preview-only: 4, missing: 38, unverified: 2. (The Phase 0 count was
+**Tools update.** The [route registry](../web/src/product/state/route.ts) and
+[shell](../web/src/app/shell/routes.tsx) expose Skills, Memory and Gate. With Crew Preview
+enabled, `#/gate` redirects to Crew. Otherwise it shows standalone history. The
+[thread Gate](../web/src/features/panels/gate/runEvidence.ts) reads automated checks for
+the exact worker run. Unknown, pending, blocked and stale evidence cannot establish a pass.
+A pass applies to the reviewed commit and conveys no human approval.
+
+Three embedded views sit outside the original screen count. These are source checks.
+Visual proof remains open.
+
+| View | Acceptance check |
+| --- | --- |
+| [Activity · Loaded](../web/src/features/panels/activity/activityView.ts) | A recorded `skill.loaded` event identifies a device or library source and shows the library revision when supplied. Library availability alone proves neither invocation nor memory retrieval. |
+| [Crew Activity · Diagram this run](../web/src/features/crew/home/RunDiagram.tsx) | Inspect a recorded task relationship, follow its evidence link, edit labels, view Mermaid source and export SVG. The standalone Diagrams screens remain missing. |
+| [Session · Continue in new session](../web/src/features/thread/plan/PlanContinuations.tsx) | Preview the accepted revision and progress. Confirm a linked, empty Supervised Solo session in the same project with the same engine. Opening it starts no work and transfers no approvals or assignments. |
+
+built: 196, preview-only: 4, missing: 27, unverified: 4. (The Phase 0 count was
 exists: 98, partial: 68, missing: 60, preview-only: 5.)
 
 | n | id | group | title | component | status | phase | Proof |
@@ -137,7 +181,7 @@ exists: 98, partial: 68, missing: 60, preview-only: 5.)
 | 58 | `tc-phone-sheet` | Tool calls, every state | Phone: output in a sheet | `missing` | missing | P2 | |
 | 59 | `tc-phone-needs-you` | Tool calls, every state | Phone: needs you | `missing` | missing | P2 | |
 | 60 | `panel-diff` | Side panel and terminal | Diff | `features/panels/diff/DiffPanel.tsx` | built | P2 | |
-| 61 | `panel-files` | Side panel and terminal | Files | `features/panels/FilePanel.tsx; features/workspace/explorer/Explorer.tsx` | built | P2 | |
+| 61 | `panel-files` | Side panel and terminal | Files | `features/panels/FilePanel.tsx; features/ide/tools/CodeTools.tsx` | built | P2 | |
 | 62 | `panel-browser` | Side panel and terminal | Browser | `features/panels/browser/BrowserPanel.tsx` | built | P2 | Engineer Designs v98, shell PR 1a |
 | 63 | `panel-activity` | Side panel and terminal | Activity | `features/panels/activity/ActivityPanel.tsx:13` | built | P2 | Engineer Designs v98, shell PR 1a |
 | 64 | `panel-side` | Side panel and terminal | Side chat | `features/thread/SideChatPanel.tsx` | built | P2 | Engineer Designs v98, shell PR 1a |
@@ -200,22 +244,22 @@ exists: 98, partial: 68, missing: 60, preview-only: 5.)
 | 121 | `s-about` | Settings | Settings · About and updates | `features/settings/sections/AboutSection.tsx:110` | built | P1 | |
 | 122 | `s-archive` | Settings | Settings · Archive | `features/settings/sections/ArchiveSection.tsx:17` | built | P1 | |
 | 123 | `s-search` | Settings | Find a setting | `features/settings/SettingsPage.tsx:160; features/settings/settingsSearch.ts` | built | P1 | |
-| 124 | `t-memory` | Tools | Memory | `missing` | missing | P3 | |
-| 125 | `t-memory-detail` | Tools | A memory in detail | `missing` | missing | P3 | |
-| 126 | `t-memory-forget` | Tools | Forget a memory | `missing` | missing | P3 | |
-| 127 | `t-memory-states` | Tools | Memory: empty, offline and MCP | `missing` | missing | P3 | |
-| 128 | `t-gate` | Tools | Review gate in a thread | `missing` | missing | P3 | |
-| 129 | `t-gate-log` | Tools | Review gate history | `missing` | missing | P3 | |
+| 124 | `t-memory` | Tools | Memory | `features/memory/MemoryPage.tsx` | built | P3 | |
+| 125 | `t-memory-detail` | Tools | A memory in detail | `features/memory/MemoryDrawer.tsx` | built | P3 | |
+| 126 | `t-memory-forget` | Tools | Forget a memory | `features/memory/MemoryForgetDialog.tsx` | built | P3 | |
+| 127 | `t-memory-states` | Tools | Memory: empty, offline and MCP | `features/memory/MemoryPage.tsx` | built | P3 | |
+| 128 | `t-gate` | Tools | Review gate in a thread | `features/panels/gate/GatePanel.tsx` | built | P3 | |
+| 129 | `t-gate-log` | Tools | Review gate history | `features/panels/gate/GateHistoryPage.tsx` | built | P3 | |
 | 130 | `t-gate-settings` | Tools | Settings · Review gate | `missing` | missing | P3 | |
-| 131 | `t-skills` | Tools | Skills library | `features/skills/SkillsPage.tsx; app/shell/routes.tsx:49` | built | P4 | |
-| 132 | `t-skill` | Tools | A skill in detail | `features/skills/SkillsPage.tsx; app/shell/routes.tsx:49` | built | P4 | |
+| 131 | `t-skills` | Tools | Skills library | `features/skills/SkillsPage.tsx; app/shell/routes.tsx` | built | P4 | |
+| 132 | `t-skill` | Tools | A skill in detail | `features/skills/SkillsPage.tsx; app/shell/routes.tsx` | built | P4 | |
 | 133 | `t-diagrams` | Tools | Diagrams | `missing` | missing | P4 | |
 | 134 | `t-diagrams-new` | Tools | New diagram | `missing` | missing | P4 | |
-| 135 | `t-audit-start` | Tools | Start a security audit | `missing` | missing | P5 | |
-| 136 | `t-audit` | Tools | Security audit report | `missing` | missing | P5 | |
-| 137 | `t-audit-finding` | Tools | A finding | `missing` | missing | P5 | |
-| 138 | `t-inspect` | Tools | Inspect | `missing` | missing | P5 | |
-| 139 | `t-inspect-empty` | Tools | Inspect: empty and error | `missing` | missing | P5 | |
+| 135 | `t-audit-start` | Tools | Start a security audit | `features/tools/security/SecurityReviewStart.tsx; features/tools/security/SecurityReviewPage.tsx; app/shell/routes.tsx` | built | P5 | Route `#/security-review`; tested in `SecurityReviewPage.test.tsx` |
+| 136 | `t-audit` | Tools | Security audit report | `features/tools/security/SecurityReviewReport.tsx; features/tools/security/SecurityReviewPage.tsx; app/shell/routes.tsx` | built | P5 | Route `#/security-review/{reportId}`; tested in `SecurityReviewPage.test.tsx` |
+| 137 | `t-audit-finding` | Tools | A finding | `features/tools/security/SecurityReviewFinding.tsx; features/tools/security/SecurityReviewPage.tsx; app/shell/routes.tsx` | built | P5 | Route `#/security-review/{reportId}/findings/{findingId}`; tested in `SecurityReviewPage.test.tsx` |
+| 138 | `t-inspect` | Tools | Inspect | `features/tools/inspect/InspectArtifactPage.tsx; app/shell/routes.tsx` | built | P5 | Route `#/inspect`; tested in `InspectArtifactPage.test.tsx` |
+| 139 | `t-inspect-empty` | Tools | Inspect: empty and error | `features/tools/inspect/InspectArtifactPage.tsx; app/shell/routes.tsx` | built | P5 | Route `#/inspect`; tested in `InspectArtifactPage.test.tsx` |
 | 140 | `t-phone` | Tools | Memory and review on a phone | `missing` | missing | P3 | |
 | 141 | `x-diff-empty` | Side panel, every state | Diff: no changes | `features/panels/diff/DiffPanel.tsx:374` | built | P2 | |
 | 142 | `x-diff-loading` | Side panel, every state | Diff: loading | `features/panels/diff/DiffPanel.tsx:365` | built | P2 | |
@@ -231,11 +275,11 @@ exists: 98, partial: 68, missing: 60, preview-only: 5.)
 | 152 | `x-files-empty` | Side panel, every state | Files: nothing selected | `features/panels/files/FileTab.tsx:149` | built | P2 | |
 | 153 | `x-files-loading` | Side panel, every state | Files: loading | `features/panels/files/FileTab.tsx:133` | built | P2 | |
 | 154 | `x-files-error` | Side panel, every state | Files: folder can't be read | `features/panels/files/FileTab.tsx:113` | built | P2 | |
-| 155 | `x-files-search` | Side panel, every state | Files: search in the tree | `features/workspace/explorer/Explorer.tsx; features/panels/files/FileTab.tsx` | built | P2 | |
+| 155 | `x-files-search` | Side panel, every state | Files: search in the tree | `features/ide/tools/CodeTools.tsx; features/panels/files/FileTab.tsx` | built | P2 | |
 | 156 | `x-files-edit` | Side panel, every state | Files: unsaved edit | `features/panels/editor/EditorShell.tsx; features/panels/files/FileTab.tsx:119` | built | P2 | |
 | 157 | `x-files-readonly` | Side panel, every state | Files: read-only file | `features/panels/files/FileTab.tsx:105` | built | P2 | |
 | 158 | `x-files-large` | Side panel, every state | Files: large tree | `features/panels/files/FileTab.tsx:114` | built | P2 | |
-| 159 | `x-files-menu` | Side panel, every state | Files: file menu open | `features/workspace/explorer/Explorer.tsx:16` | built | P2 | |
+| 159 | `x-files-menu` | Side panel, every state | Files: file menu open | `features/ide/tools/CodeTools.tsx` | built | P2 | |
 | 160 | `x-browser-empty` | Side panel, every state | Browser: no page open | `features/panels/browser/BrowserPanel.tsx:480` | built | P2 | |
 | 161 | `x-browser-loading` | Side panel, every state | Browser: loading a page | `unverified: no loading state found; the panel draws the streamed page` | unverified | P2 | |
 | 162 | `x-browser-error` | Side panel, every state | Browser: page error | `features/panels/browser/BrowserPanel.tsx:893` | built | P2 | |
@@ -250,10 +294,10 @@ exists: 98, partial: 68, missing: 60, preview-only: 5.)
 | 171 | `x-side-empty` | Side panel, every state | Side chat: empty | `features/thread/SideChatPanel.tsx` | built | P2 | |
 | 172 | `x-side-streaming` | Side panel, every state | Side chat: answering | `features/thread/SideChatPanel.tsx:16` | built | P2 | |
 | 173 | `x-side-error` | Side panel, every state | Side chat: error | `features/thread/SideChatPanel.tsx:16` | built | P2 | |
-| 174 | `x-gate-running` | Side panel, every state | Review gate: reviewing | `missing` | missing | P3 | |
-| 175 | `x-gate-passed` | Side panel, every state | Review gate: passed | `missing` | missing | P3 | |
-| 176 | `x-gate-selected` | Side panel, every state | Review gate: finding opened | `missing` | missing | P3 | |
-| 177 | `x-gate-error` | Side panel, every state | Review gate: couldn't run | `missing` | missing | P3 | |
+| 174 | `x-gate-running` | Side panel, every state | Review gate: reviewing | `features/panels/gate/TaskGateBar.tsx (pending checks)` | built | P3 | |
+| 175 | `x-gate-passed` | Side panel, every state | Review gate: passed | `features/panels/gate/GatePanel.tsx (passed checks)` | built | P3 | |
+| 176 | `x-gate-selected` | Side panel, every state | Review gate: finding opened | `features/panels/gate/GatePanel.tsx (finding fixture only)` | unverified | P3 | |
+| 177 | `x-gate-error` | Side panel, every state | Review gate: couldn't run | `features/panels/gate/GatePanel.tsx (reviewer failure fixture only)` | unverified | P3 | |
 | 178 | `x-panel-collapsed` | Side panel, every state | Panel: collapsed | `features/thread/ThreadView.tsx:345` | built | P1 | |
 | 179 | `x-panel-resized` | Side panel, every state | Panel: resized | `features/panels/PanelHost.tsx:112` | built | P1 | |
 | 180 | `x-panel-maximised` | Side panel, every state | Panel: maximised | `features/panels/PanelHost.tsx:245` | built | P1 | |
@@ -330,7 +374,7 @@ Rows with status `n/a` belong to another Orbyn app and have no Engineering scree
 | 11 | `menu` | Menu open and close | opacity, transform translateY -4px and scale .98 from the trigger corner | base 200ms, exit 140ms | cubic-bezier(.2,.8,.2,1), exit cubic-bezier(.4,0,.2,1) | opacity only, 150ms | `web/src/ui/Menu.tsx; web/src/styles/base.css:772 .popup-menu` | differs | P1 | |
 | 12 | `palette` | Launcher search | scrim opacity; panel opacity and translateY -8px; results opacity, translateY to the next slot | base 200ms, exit 140ms, fast 150ms | cubic-bezier(.2,.8,.2,1), exit cubic-bezier(.4,0,.2,1) | panel and scrim fade; rows fade out and close up | `web/src/features/workspace/palette/CommandPalette.tsx:222 (bare <dialog class=palette>); web/src/styles/base.css:988 .palette` | missing | P1 | |
 | 13 | `tooltip` | Tooltip delay | opacity, translateY -2px to 0 | fast 150ms, exit 105ms | cubic-bezier(.2,.8,.2,1), exit cubic-bezier(.4,0,.2,1) | opacity only, same delay | `web/src/styles/base.css:845 .hover-card (ThreadRow.tsx:116, features/content/markdown/PullLinkPreview.tsx:112); native title= elsewhere (ui/controls.tsx:74)` | differs | P1 | |
-| 14 | `context` | Context menu | opacity, translateY -4px and scale .98 from the pointer position | base 200ms, exit 140ms | cubic-bezier(.2,.8,.2,1), exit cubic-bezier(.4,0,.2,1) | opacity only | `web/src/features/workspace/explorer/ExplorerRow.tsx:142; features/workspace/palette/ProjectFilter.tsx:126 (via ui/Menu.tsx)` | differs | P1 | |
+| 14 | `context` | Context menu | opacity, translateY -4px and scale .98 from the pointer position | base 200ms, exit 140ms | cubic-bezier(.2,.8,.2,1), exit cubic-bezier(.4,0,.2,1) | opacity only | `web/src/ui/Menu.tsx; features/workspace/palette/ProjectFilter.tsx:126 (via ui/Menu.tsx)` | differs | P1 | |
 | 15 | `modal` | Modal and scrim | scrim opacity; dialog opacity, translateY 8px to 0, scale .98 to 1 | base 200ms, exit 140ms | cubic-bezier(.2,.8,.2,1), exit cubic-bezier(.4,0,.2,1) | scrim and dialog fade only | `web/src/ui/Dialog.tsx; web/src/styles/base.css:547-562 .dialog` | differs | P1 | |
 | 16 | `confirm` | Confirm a destructive action | dialog and scrim as the modal; row opacity, siblings translateY one slot; toast translateY 12px | base 200ms, exit 140ms | cubic-bezier(.2,.8,.2,1), exit cubic-bezier(.4,0,.2,1) | dialog fades; row fades out and the list closes up at once | `web/src/ui/Dialog.tsx; web/src/styles/base.css:547-562 .dialog; web/src/product/ui/Toasts.tsx; web/src/styles/base.css:925 .toast` | differs | P1 | |
 | 17 | `sheet` | Phone bottom sheet | sheet translateY 100% to 0; scrim opacity; drag follows the pointer 1:1 | slow 300ms, exit 210ms | cubic-bezier(.2,.8,.2,1), exit cubic-bezier(.4,0,.2,1) | sheet and scrim fade; drag still works | `missing (no bottom sheet; dialogs are centred)` | missing | P1 | |
@@ -358,12 +402,12 @@ Rows with status `n/a` belong to another Orbyn app and have no Engineering scree
 | 39 | `notelist` | Note list to editor | selection background-color; editor opacity | fast 150ms, exit 105ms | cubic-bezier(.2,.8,.2,1), exit cubic-bezier(.4,0,.2,1) | same fades | `n/a (Notes only)` | n/a | Not this app | |
 | 40 | `search` | Search filtering | non-matching rows opacity; matching rows translateY into the freed slots | base 200ms, exit 140ms | cubic-bezier(.2,.8,.2,1), exit cubic-bezier(.4,0,.2,1) | rows fade; matches jump up | `n/a (Notes only)` | n/a | Not this app | |
 | 41 | `send` | Send a message | message opacity and translateY 8px to 0 from the composer; composer text cleared | base 200ms, fast 150ms | cubic-bezier(.2,.8,.2,1) | message fades in; no travel | `web/src/features/thread/composer/Composer.tsx:960-975 .send-btn; web/src/styles/composer.css:319` | missing | P2 | |
-| 42 | `stream` | Streaming text | each word opacity 0 to 1; send and stop icons cross-fade | fast 150ms | cubic-bezier(.2,.8,.2,1) | text appears whole in one fade | `web/src/styles/thread.css:360-366 .caret; features/thread/composer/Composer.tsx:960-975` | missing | P2 | |
-| 43 | `steps` | Agent step trail | step opacity and translateY 8px to 0; spinner to tick cross-fade | fast 150ms, base 200ms | cubic-bezier(.2,.8,.2,1) | steps fade in; icons cross-fade | `web/src/features/thread/items.tsx:265; web/src/styles/thread.css:517 .trace[data-live]::after` | missing | P2 | |
-| 44 | `approval` | Approval card | card opacity and translateY 8px to 0; amber to neutral background and border; content cross-fade | base 200ms, fast 150ms | cubic-bezier(.2,.8,.2,1), exit cubic-bezier(.4,0,.2,1) | card and content fade only | `web/src/features/thread/items.tsx; web/src/styles/thread-ask.css:69 .approval` | missing | P2 | |
-| 45 | `question` | Question card | card as an approval; option background-color; question to answer cross-fade | base 200ms, fast 150ms | cubic-bezier(.2,.8,.2,1), exit cubic-bezier(.4,0,.2,1) | fades only | `web/src/features/thread/items.tsx (question card)` | missing | P2 | |
-| 46 | `plan` | Plan proposed | card opacity and translateY 8px to 0; status and button cross-fade; step tick | base 200ms, fast 150ms | cubic-bezier(.2,.8,.2,1), exit cubic-bezier(.4,0,.2,1) | fades only | `web/src/features/thread/items.tsx (plan card)` | missing | P2 | |
-| 47 | `subagents` | Subagent chips | chip opacity and translateY 8px to 0; spinner to tick cross-fade | fast 150ms | cubic-bezier(.2,.8,.2,1) | chips fade in together | `web/src/features/thread/SubagentBar.tsx:24` | missing | P2 | |
+| 42 | `stream` | Streaming text | each word opacity 0 to 1; send and stop icons cross-fade | fast 150ms | cubic-bezier(.2,.8,.2,1) | text appears whole in one fade | `web/src/features/thread/styles/thread-core.css .caret; features/thread/composer/Composer.tsx:960-975` | missing | P2 | |
+| 43 | `steps` | Agent step trail | step opacity and translateY 8px to 0; spinner to tick cross-fade | fast 150ms, base 200ms | cubic-bezier(.2,.8,.2,1) | steps fade in; icons cross-fade | `web/src/features/thread/timeline/items.tsx:265; web/src/features/thread/styles/thread-markdown.css .trace[data-live]::after` | missing | P2 | |
+| 44 | `approval` | Approval card | card opacity and translateY 8px to 0; amber to neutral background and border; content cross-fade | base 200ms, fast 150ms | cubic-bezier(.2,.8,.2,1), exit cubic-bezier(.4,0,.2,1) | card and content fade only | `web/src/features/thread/timeline/items.tsx; web/src/styles/thread-ask.css:69 .approval` | missing | P2 | |
+| 45 | `question` | Question card | card as an approval; option background-color; question to answer cross-fade | base 200ms, fast 150ms | cubic-bezier(.2,.8,.2,1), exit cubic-bezier(.4,0,.2,1) | fades only | `web/src/features/thread/timeline/items.tsx (question card)` | missing | P2 | |
+| 46 | `plan` | Plan proposed | card opacity and translateY 8px to 0; status and button cross-fade; step tick | base 200ms, fast 150ms | cubic-bezier(.2,.8,.2,1), exit cubic-bezier(.4,0,.2,1) | fades only | `web/src/features/thread/timeline/items.tsx (plan card)` | missing | P2 | |
+| 47 | `subagents` | Subagent chips | chip opacity and translateY 8px to 0; spinner to tick cross-fade | fast 150ms | cubic-bezier(.2,.8,.2,1) | chips fade in together | `web/src/features/thread/prompts/SubagentBar.tsx:24` | missing | P2 | |
 | 48 | `composer` | Composer grow | one-line and three-line shells cross-fade; the thread translateY by the extra height; no height animation | fast 150ms, base 200ms | cubic-bezier(.2,.8,.2,1), exit cubic-bezier(.4,0,.2,1) | shells cross-fade; thread jumps | `web/src/features/thread/composer/Composer.tsx; web/src/styles/composer.css:184 .composer-box` | missing | P2 | |
 | 49 | `threadswitch` | Thread switch | thread background-color; conversation opacity (frequent action, no travel) | fast 150ms, exit 105ms | cubic-bezier(.2,.8,.2,1), exit cubic-bezier(.4,0,.2,1) | same fades | `web/src/features/workspace/sidebar/ThreadRow.tsx; web/src/styles/shell.css:309 .thread-row` | differs | P2 | |
 | 50 | `toolcalls` | Tool calls in a thread | group, command and extra-output rows height (grid 0fr to 1fr) and opacity; rows below are pushed, never overlapped; streamed lines opacity | base 200ms, exit 140ms, fast 150ms | cubic-bezier(.2,.8,.2,1), exit cubic-bezier(.4,0,.2,1) | rows open and close at once, lines and content fade | `web/src/ui/Collapsible.tsx; web/src/styles/base.css:752 .collapsible-panel (used by items.tsx:98,201,333)` | differs | P2 | |
@@ -398,8 +442,8 @@ Rows with status `n/a` belong to another Orbyn app and have no Engineering scree
 | 79 | `reduced` | Reduced motion | opacity, translateY 12px to 0; older toasts translateY up one slot | base 200ms, exit 140ms | cubic-bezier(.2,.8,.2,1), exit cubic-bezier(.4,0,.2,1) | toasts fade and stack without moving | `web/src/product/ui/Toasts.tsx; web/src/styles/base.css:925 .toast` | differs | P1 | |
 | 80 | `reduced` | Reduced motion | tick opacity and scale; strike transform scaleX; row opacity; row translateY to Done after a 1.5s pause with Undo | fast 150ms, base 200ms, slow 300ms | cubic-bezier(.2,.8,.2,1) | tick and strike appear; row fades and reappears in Done | `n/a (Planner only)` | n/a | Not this app | |
 | 81 | `reduced` | Reduced motion | tick opacity and scale; strike transform scaleX; row opacity; row translateY to Done after a 1.5s pause with Undo | fast 150ms, base 200ms, slow 300ms | cubic-bezier(.2,.8,.2,1) | tick and strike appear; row fades and reappears in Done | `n/a (Planner only)` | n/a | Not this app | |
-| 82 | `reduced` | Reduced motion | card opacity and translateY 8px to 0; amber to neutral background and border; content cross-fade | base 200ms, fast 150ms | cubic-bezier(.2,.8,.2,1), exit cubic-bezier(.4,0,.2,1) | card and content fade only | `web/src/features/thread/items.tsx; web/src/styles/thread-ask.css:69 .approval` | missing | P2 | |
-| 83 | `reduced` | Reduced motion | card opacity and translateY 8px to 0; amber to neutral background and border; content cross-fade | base 200ms, fast 150ms | cubic-bezier(.2,.8,.2,1), exit cubic-bezier(.4,0,.2,1) | card and content fade only | `web/src/features/thread/items.tsx; web/src/styles/thread-ask.css:69 .approval` | missing | P2 | |
+| 82 | `reduced` | Reduced motion | card opacity and translateY 8px to 0; amber to neutral background and border; content cross-fade | base 200ms, fast 150ms | cubic-bezier(.2,.8,.2,1), exit cubic-bezier(.4,0,.2,1) | card and content fade only | `web/src/features/thread/timeline/items.tsx; web/src/styles/thread-ask.css:69 .approval` | missing | P2 | |
+| 83 | `reduced` | Reduced motion | card opacity and translateY 8px to 0; amber to neutral background and border; content cross-fade | base 200ms, fast 150ms | cubic-bezier(.2,.8,.2,1), exit cubic-bezier(.4,0,.2,1) | card and content fade only | `web/src/features/thread/timeline/items.tsx; web/src/styles/thread-ask.css:69 .approval` | missing | P2 | |
 | 84 | `reduced` | Reduced motion | sheet translateY 100% to 0; scrim opacity; drag follows the pointer 1:1 | slow 300ms, exit 210ms | cubic-bezier(.2,.8,.2,1), exit cubic-bezier(.4,0,.2,1) | sheet and scrim fade; drag still works | `missing (no bottom sheet; dialogs are centred)` | missing | P1 | |
 | 85 | `reduced` | Reduced motion | sheet translateY 100% to 0; scrim opacity; drag follows the pointer 1:1 | slow 300ms, exit 210ms | cubic-bezier(.2,.8,.2,1), exit cubic-bezier(.4,0,.2,1) | sheet and scrim fade; drag still works | `missing (no bottom sheet; dialogs are centred)` | missing | P1 | |
 

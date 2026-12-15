@@ -60,7 +60,7 @@ impl Core {
                 other => other,
             })?;
         self.store.link_pull(id, &repo, &pull)?;
-        for link in crate::conversation::runs::link_scan::extract_forge_links(&pull.url) {
+        for link in crate::util::link_scan::extract_forge_links(&pull.url) {
             if link.kind == orbyn_contracts::LinkSuggestionKind::Pull {
                 let _ = self.store.delete_link_suggestion(
                     id,
@@ -88,16 +88,22 @@ impl Core {
     pub async fn refresh_pulls(&self, id: &str) -> Result<Vec<PullRequest>> {
         let thread = self.scm_thread(id)?;
         let repo = self.pull_repo(id)?;
+        // Snapshot before the first await. A link removed during branch
+        // discovery must not be mistaken for a newly discovered pull request.
+        let linked = self.store.linked_pulls(id, &repo)?;
         let cwd = Path::new(&thread.cwd);
         let forge = forge_of(cwd).await?;
         self.ensure_host_enabled(forge)?;
-        self.link_branch_pull(id, &repo, forge, cwd).await;
-        let mut merged = false;
+        self.link_branch_pull(id, &repo, forge, cwd, &linked).await;
+        let mut merged = Vec::new();
         for pull in self.store.linked_pulls(id, &repo)? {
             if pull.state != "open" {
                 continue;
             }
             let fresh = fetch_pull(forge, cwd, pull.number).await?;
+            if fresh.number != pull.number || !self.store.refresh_linked_pull(id, &repo, &fresh)? {
+                continue;
+            }
             // Only a pull request that changed loses what is kept for it, so a pass that
             // finds nothing new leaves every open pull request screen as it was. The link
             // keeps these fields only, so only they can be compared with what was read.
@@ -112,24 +118,37 @@ impl Core {
             if changed {
                 self.scm_reads.pull_dropped(&thread.project_id, pull.number);
             }
-            merged |= fresh.state == "merged";
-            self.store.link_pull(id, &repo, &fresh)?;
+            if fresh.state == "merged" {
+                merged.push(pull.number);
+            }
         }
+        // A link can disappear while another pull's forge read is in flight.
+        let linked = self.store.linked_pulls(id, &repo)?;
+        let still_merged = linked
+            .iter()
+            .any(|pull| pull.state == "merged" && merged.contains(&pull.number));
         let on_merge = self.preference("auto_settle_on_merge", Some(&thread.project_id))?
             == serde_json::json!(true);
         let opted_out = thread.lifecycle.as_ref().and_then(|l| l.auto_settle) == Some(false);
-        if merged && on_merge && !opted_out && thread.active_run.is_none() {
+        if still_merged && on_merge && !opted_out && thread.active_run.is_none() {
             let settle = orbyn_contracts::UpdateThread {
                 settled: Some(true),
                 ..Default::default()
             };
             self.update_thread(id, &settle, "system:auto-settle")?;
         }
-        self.store.linked_pulls(id, &repo)
+        Ok(linked)
     }
 
     /// Links the open pull request of the checkout's branch, if there is one.
-    pub(super) async fn link_branch_pull(&self, id: &str, repo: &str, forge: Forge, cwd: &Path) {
+    async fn link_branch_pull(
+        &self,
+        id: &str,
+        repo: &str,
+        forge: Forge,
+        cwd: &Path,
+        linked: &[PullRequest],
+    ) {
         let Ok(branch) = git(cwd, &["branch", "--show-current"]).await else {
             return;
         };
@@ -142,7 +161,6 @@ impl Core {
             head: Some(branch),
             ..PullFilter::default()
         };
-        let linked = self.store.linked_pulls(id, repo).unwrap_or_default();
         if let Ok(pulls) = forge::list_pulls(forge, cwd, &filter).await
             && let Some(pull) = pulls.first()
             && pull.state == "open"

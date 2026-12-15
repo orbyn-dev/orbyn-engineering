@@ -192,6 +192,14 @@ describe("Crew goal history", () => {
     expect(screen.queryByRole("button", { name: /Stop|Try again|Start a new goal/ })).toBeNull();
   });
 
+  it("withholds goal evidence and controls from a mismatched live channel", async () => {
+    vi.mocked(channel.getThreadBots).mockResolvedValue({ ...snapshot, thread_id: "foreign" });
+    render(<CrewGoalActivity projectId="p-app" requested={thread.id} />);
+    expect(await screen.findByText("Couldn’t verify this goal’s thread.")).toBeVisible();
+    expect(screen.queryByText(goal.plan.objective)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
+  });
+
   it("round-trips a selected thread and will not query a goal from another project", () => {
     const route = { name: "crew", tab: "activity", repo: "p-app", goal: thread.id } as const;
     expect(parseRoute(routeHref(route))).toEqual(route);

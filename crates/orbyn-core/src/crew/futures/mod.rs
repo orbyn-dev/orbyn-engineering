@@ -2,9 +2,12 @@
 //! starts an engine, or turns a product decision into an authorization grant.
 
 mod dna;
-pub mod paradox;
+pub use orbyn_crew::futures::{paradox, scenarios};
 mod runtime;
-pub mod scenarios;
+
+#[cfg(test)]
+pub(crate) use dna::resolve as dna_resolve_for_test;
+pub(crate) use dna::{changed_obligations, obligations};
 
 #[cfg(test)]
 mod tests;

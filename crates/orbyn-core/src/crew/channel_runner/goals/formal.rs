@@ -115,7 +115,7 @@ impl Core {
         let Some((owner, _, _)) = self.store.crew_goal_subject(&subject)? else {
             return Ok(Some(text));
         };
-        self.crew_channels.notify_goal(thread);
+        self.crew.channels.notify_goal(thread);
         let active = self
             .store
             .crew_goal(thread)?

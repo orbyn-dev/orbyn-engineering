@@ -223,8 +223,8 @@ describe("the Preview's more menu", () => {
       await user.click(within(menu).getByRole("menuitem", { name: "Appearance" }));
       const submenu = await screen.findByRole("menu", { name: "Appearance" });
       expect(within(submenu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["System", "Light", "Dark"]);
-      const baseCss = readFileSync(join(process.cwd(), "src/styles/base.css"), "utf8");
-      expect(baseCss).toMatch(/\.popup-menu\s*\{[^}]*max-width:\s*min\(320px,\s*calc\(100vw - 16px\)\);/s);
+      const popoversCss = readFileSync(join(process.cwd(), "src/product/ui/styles/popovers-toasts.css"), "utf8");
+      expect(popoversCss).toMatch(/\.popup-menu\s*\{[^}]*max-width:\s*min\(320px,\s*calc\(100vw - 16px\)\);/s);
     } finally {
       Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: priorWidth });
     }

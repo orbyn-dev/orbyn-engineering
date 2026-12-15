@@ -3,9 +3,12 @@
 //! remote environment.
 
 use orbyn_contracts::{EnvironmentTheme, ReleaseChannel};
+use tokio::sync::watch;
 
 use crate::app::Core;
 use crate::error::Result;
+use crate::settings::preferences::stored_preference;
+use crate::store::Store;
 
 /// The channel this build belongs to, fixed when it was compiled.
 pub fn release_channel() -> ReleaseChannel {
@@ -22,6 +25,38 @@ fn channel_of(named: Option<&str>, debug: bool) -> ReleaseChannel {
     }
 }
 
+pub(crate) fn read_environment_theme(store: &Store) -> Result<Option<EnvironmentTheme>> {
+    let name = stored_preference(store, "default_theme", None)?;
+    let name = name.as_str().unwrap_or_default();
+    if name.is_empty() {
+        return Ok(None);
+    }
+    // A theme saved before set times existed has none; 1 is older than any real
+    // time yet newer than a viewer that never applied one, so it applies once.
+    let set_at = stored_preference(store, "default_theme_set_at", None)?
+        .as_i64()
+        .filter(|time| *time > 0)
+        .unwrap_or(1);
+    Ok(Some(EnvironmentTheme {
+        name: name.to_owned(),
+        set_at,
+    }))
+}
+
+pub(crate) fn notify_environment_theme_with(
+    store: &Store,
+    tx: &watch::Sender<Option<EnvironmentTheme>>,
+) {
+    let next = read_environment_theme(store).ok().flatten();
+    tx.send_if_modified(|current| {
+        let changed = *current != next;
+        if changed {
+            *current = next;
+        }
+        changed
+    });
+}
+
 impl Core {
     /// The machine kind chosen for this environment, if any.
     pub fn environment_icon(&self) -> Result<Option<String>> {
@@ -34,22 +69,16 @@ impl Core {
 
     /// The published theme, or none while `default_theme` is empty.
     pub fn environment_theme(&self) -> Result<Option<EnvironmentTheme>> {
-        let name = self.preference("default_theme", None)?;
-        let name = name.as_str().unwrap_or_default();
-        if name.is_empty() {
-            return Ok(None);
-        }
-        // A theme saved before set times existed has none; 1 is older than any real
-        // time yet newer than a viewer that never applied one, so it applies once.
-        let set_at = self
-            .preference("default_theme_set_at", None)?
-            .as_i64()
-            .filter(|time| *time > 0)
-            .unwrap_or(1);
-        Ok(Some(EnvironmentTheme {
-            name: name.to_owned(),
-            set_at,
-        }))
+        read_environment_theme(&self.store)
+    }
+
+    /// Subscribes to live updates of the published environment theme.
+    pub fn subscribe_environment_theme(&self) -> watch::Receiver<Option<EnvironmentTheme>> {
+        self.environment_theme_tx.subscribe()
+    }
+
+    pub(crate) fn notify_environment_theme(&self) {
+        notify_environment_theme_with(&self.store, &self.environment_theme_tx);
     }
 }
 
@@ -150,5 +179,104 @@ mod tests {
         for good in ["", "system", "dark", "my-theme-2"] {
             write("default_theme", json!(good)).unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn subscribe_environment_theme_pushes_on_global_changes_and_suppresses_clear() {
+        use std::time::Duration;
+
+        use orbyn_contracts::{
+            PreferenceEdit, ProjectScopesQuery, ScopedPreferencesChange, ScopedPreferencesQuery,
+        };
+
+        let dir = TempDir::new();
+        let core = core(&dir);
+        let mut rx = core.subscribe_environment_theme();
+        assert!(rx.borrow_and_update().is_none());
+
+        // 1. Global set_preferences wakes immediately with the new theme.
+        core.set_preferences(
+            None,
+            &BTreeMap::from([("default_theme".into(), json!("paper"))]),
+        )
+        .unwrap();
+        tokio::time::timeout(Duration::from_millis(200), rx.changed())
+            .await
+            .expect("set_preferences wakes subscriber")
+            .unwrap();
+        assert_eq!(rx.borrow_and_update().as_ref().unwrap().name, "paper");
+
+        // 2. Unrelated preference writes do not wake the subscriber.
+        core.set_preferences(
+            None,
+            &BTreeMap::from([("branch_name_prefix".into(), json!("feat"))]),
+        )
+        .unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), rx.changed())
+                .await
+                .is_err(),
+            "unrelated preference must not notify theme subscribers"
+        );
+
+        // 3. Clearing to None updates watch state to None, and a repeat clear is suppressed.
+        core.set_preferences(
+            None,
+            &BTreeMap::from([("default_theme".into(), serde_json::Value::Null)]),
+        )
+        .unwrap();
+        tokio::time::timeout(Duration::from_millis(200), rx.changed())
+            .await
+            .expect("clear wakes watch channel to None")
+            .unwrap();
+        assert!(rx.borrow_and_update().is_none());
+
+        core.set_preferences(
+            None,
+            &BTreeMap::from([("default_theme".into(), serde_json::Value::Null)]),
+        )
+        .unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), rx.changed())
+                .await
+                .is_err(),
+            "repeat clear to None must be suppressed"
+        );
+
+        // 4. Re-setting via change_scoped_preferences (global scope) wakes subscribers.
+        let root = crate::testing::library(&dir.path().join("library"));
+        core.workspace
+            .setup(orbyn_contracts::WorkspaceSetup {
+                url: None,
+                adopt_path: Some(root.to_string_lossy().into_owned()),
+            })
+            .await
+            .unwrap();
+        let scoped = core
+            .scoped_preferences(&ScopedPreferencesQuery {
+                scope: ProjectScopesQuery::default(),
+                keys: vec!["default_theme".into()],
+            })
+            .await
+            .unwrap();
+        let revision = scoped.rows[0].revision.clone();
+        core.change_scoped_preferences(&ScopedPreferencesChange {
+            scope: ProjectScopesQuery::default(),
+            membership_version: scoped.catalog.version,
+            if_match: BTreeMap::from([("default_theme".into(), revision)]),
+            edits: BTreeMap::from([(
+                "default_theme".into(),
+                PreferenceEdit::Set {
+                    value: json!("dusk"),
+                },
+            )]),
+        })
+        .await
+        .unwrap();
+        tokio::time::timeout(Duration::from_millis(200), rx.changed())
+            .await
+            .expect("change_scoped_preferences wakes subscriber")
+            .unwrap();
+        assert_eq!(rx.borrow_and_update().as_ref().unwrap().name, "dusk");
     }
 }

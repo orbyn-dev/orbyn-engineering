@@ -1,0 +1,174 @@
+import { vi } from "vitest";
+import type { EngineLimits, EngineStatus, LimitsOverview, UsageReport, UsageScanProgress } from "../../../api/types";
+
+export type MaybePromise<T> = T | Promise<T>;
+export type HandlerResult<T> = MaybePromise<T | Response>;
+
+export interface UsageRequest { days: number; device?: string; signal?: AbortSignal }
+export interface LimitsRequest { force: boolean; signal?: AbortSignal }
+export interface EngineLimitsRequest { engine: string; force: boolean; signal?: AbortSignal }
+export interface DeferredResponse<T> {
+  promise: Promise<Response>;
+  resolve: (value: T, status?: number) => void;
+  fail: (code: string, message: string, status?: number) => void;
+}
+
+export function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(body === undefined ? null : JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+export const apiError = (code: string, message: string, status = 500): Response => jsonResponse({ code, message }, status);
+
+export function deferredResponse<T>(): DeferredResponse<T> {
+  let done!: (res: Response) => void;
+  const promise = new Promise<Response>((resolve) => { done = resolve; });
+  return {
+    promise,
+    resolve: (value, status = 200) => done(jsonResponse(value, status)),
+    fail: (code, message, status = 500) => done(apiError(code, message, status)),
+  };
+}
+
+export function report(tokens: number, model = "local-model"): UsageReport {
+  return {
+    host_id: "local",
+    scanned_at: "2026-11-05T00:00:00Z",
+    engines: [{
+      engine: "claude", status: "scanned", files_scanned: 1, files_skipped: 0, history_path: null,
+      models: [{
+        model, input_tokens: tokens, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0,
+        estimated_cost: null, cost_split: null,
+        tiers: [{ tier: "standard", tokens, estimated_cost: null }], unpriced_tokens: tokens, days: [],
+      }],
+      days: [],
+    }],
+  };
+}
+
+export const engine = (id: string, name: string, over: Record<string, unknown> = {}) =>
+  ({ id, name, installed: true, auth: "logged_in", ...over }) as unknown as EngineStatus;
+
+export const codexWindow = (over: Record<string, unknown> = {}) =>
+  ({ id: "primary", label: "5 hours", used_percent: 85, window_minutes: 300, resets_at: null, ...over });
+
+export const limitsOf = (engines: unknown[], unavailable: unknown[] = []) =>
+  ({ pooled: [], engines, unavailable }) as unknown as LimitsOverview;
+
+export const codexLimits = (usedPercent = 37) =>
+  limitsOf([{ engine: "codex", checked_at: "", limits: {}, plan: null, windows: [codexWindow({ used_percent: usedPercent })] }]);
+
+function raceAbort(promise: Promise<Response>, signal?: AbortSignal | null): Promise<Response> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(new DOMException("Aborted", "AbortError"));
+  return new Promise<Response>((resolve, reject) => {
+    const onAbort = () => reject(new DOMException("Aborted", "AbortError"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (res) => { signal.removeEventListener("abort", onAbort); resolve(res); },
+      (err) => { signal.removeEventListener("abort", onAbort); reject(err); },
+    );
+  });
+}
+
+async function toResponse<T>(result: HandlerResult<T>): Promise<Response> {
+  const resolved = await result;
+  return resolved instanceof Response ? resolved : jsonResponse(resolved);
+}
+
+export class FakeUsageServer {
+  readonly usageCalls: UsageRequest[] = [];
+  readonly refreshCalls: UsageRequest[] = [];
+  readonly limitsCalls: LimitsRequest[] = [];
+  readonly engineLimitsCalls: EngineLimitsRequest[] = [];
+  enginesCalls = 0;
+
+  private usageQueue: Array<HandlerResult<UsageReport>> = [];
+  private usageHandler: (req: UsageRequest) => HandlerResult<UsageReport> = () => report(101);
+  private refreshQueue: Array<HandlerResult<UsageReport>> = [];
+  private refreshHandler: (req: UsageRequest) => HandlerResult<UsageReport> = () => report(101);
+  private limitsQueue: Array<HandlerResult<LimitsOverview>> = [];
+  private limitsHandler: (req: LimitsRequest) => HandlerResult<LimitsOverview> = () => limitsOf([]);
+  private engineLimitsHandler: (req: EngineLimitsRequest) => HandlerResult<EngineLimits> = () =>
+    apiError("unavailable", "Engine limits unavailable.", 503);
+  private enginesData: EngineStatus[] = [];
+  private scanData: UsageScanProgress = { running: false, engines: [] };
+
+  setUsage(data: HandlerResult<UsageReport>): this { this.usageHandler = () => data; return this; }
+  onUsage(handler: (req: UsageRequest) => HandlerResult<UsageReport>): this { this.usageHandler = handler; return this; }
+  queueUsage(...items: Array<HandlerResult<UsageReport>>): this { this.usageQueue.push(...items); return this; }
+  setRefresh(data: HandlerResult<UsageReport>): this { this.refreshHandler = () => data; return this; }
+  queueRefresh(...items: Array<HandlerResult<UsageReport>>): this { this.refreshQueue.push(...items); return this; }
+  setLimits(data: HandlerResult<LimitsOverview>): this { this.limitsHandler = () => data; return this; }
+  queueLimits(...items: Array<HandlerResult<LimitsOverview>>): this { this.limitsQueue.push(...items); return this; }
+  onEngineLimits(handler: (req: EngineLimitsRequest) => HandlerResult<EngineLimits>): this { this.engineLimitsHandler = handler; return this; }
+  setEngines(engines: EngineStatus[]): this { this.enginesData = engines; return this; }
+
+  install(): this {
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => this.handle(input, init));
+    return this;
+  }
+
+  private handle(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+    const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const url = new URL(rawUrl, "http://localhost");
+    const method = (init?.method ?? "GET").toUpperCase();
+    const signal = init?.signal ?? undefined;
+    const path = url.pathname;
+
+    if (method === "GET" && path === "/api/usage") {
+      const req: UsageRequest = {
+        days: Number(url.searchParams.get("days") ?? "0"),
+        device: url.searchParams.get("device") ?? undefined,
+        signal,
+      };
+      this.usageCalls.push(req);
+      const next = this.usageQueue.length > 0 ? this.usageQueue.shift()! : this.usageHandler(req);
+      return raceAbort(toResponse(next), signal);
+    }
+
+    if (method === "POST" && path === "/api/usage/refresh") {
+      const req: UsageRequest = {
+        days: Number(url.searchParams.get("days") ?? "0"),
+        device: url.searchParams.get("device") ?? undefined,
+        signal,
+      };
+      this.refreshCalls.push(req);
+      const next = this.refreshQueue.length > 0 ? this.refreshQueue.shift()! : this.refreshHandler(req);
+      return raceAbort(toResponse(next), signal);
+    }
+
+    if (method === "GET" && path === "/api/usage/scan") {
+      return Promise.resolve(jsonResponse(this.scanData));
+    }
+
+    if (method === "GET" && path === "/api/limits") {
+      const req: LimitsRequest = { force: url.searchParams.get("force") === "true", signal };
+      this.limitsCalls.push(req);
+      const next = this.limitsQueue.length > 0 ? this.limitsQueue.shift()! : this.limitsHandler(req);
+      return raceAbort(toResponse(next), signal);
+    }
+
+    const engineMatch = method === "GET" ? /^\/api\/engines\/([^/]+)\/limits$/.exec(path) : null;
+    if (engineMatch) {
+      const req: EngineLimitsRequest = {
+        engine: decodeURIComponent(engineMatch[1]!),
+        force: url.searchParams.get("force") === "true",
+        signal,
+      };
+      this.engineLimitsCalls.push(req);
+      return raceAbort(toResponse(this.engineLimitsHandler(req)), signal);
+    }
+
+    if (method === "GET" && path === "/api/engines") {
+      this.enginesCalls += 1;
+      return Promise.resolve(jsonResponse(this.enginesData));
+    }
+
+    return Promise.resolve(apiError("not_found", `Unhandled ${method} ${path}`, 404));
+  }
+}
+
+export const createFakeUsageServer = (): FakeUsageServer => new FakeUsageServer().install();

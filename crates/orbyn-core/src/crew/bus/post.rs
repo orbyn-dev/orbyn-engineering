@@ -170,8 +170,8 @@ impl Core {
             }
         }
         // One bus writer at a time: the counts below and the store they guard are one step.
-        let guard = self.crew_bus.lock.lock().await;
-        let limits = repo_limits.apply(self.crew_bus.limits());
+        let guard = self.crew.bus.lock.lock().await;
+        let limits = repo_limits.apply(self.crew.bus.limits());
         let crew = who.crew_id.as_str();
         let members = self.store.crew_tasks_in_crew(crew).map_err(internal)?;
 
@@ -272,14 +272,15 @@ impl Core {
             .filter(|q| {
                 message.kind == MessageKind::Answer
                     && self
-                        .crew_bus
+                        .crew
+                        .bus
                         .waiting
                         .lock()
                         .is_ok_and(|waiting| waiting.contains(q.id.as_str()))
             })
             .map(address_of);
         if tool == ASK_TOOL
-            && let Ok(mut waiting) = self.crew_bus.waiting.lock()
+            && let Ok(mut waiting) = self.crew.bus.waiting.lock()
         {
             waiting.insert(message.id.as_str().to_owned());
         }
@@ -295,7 +296,7 @@ impl Core {
             self.record_hop_reset(&route.task, &message, member, &pairs, &needles);
         }
         drop(guard);
-        self.crew_bus.wake.notify_waiters();
+        self.crew.bus.wake.notify_waiters();
 
         let mut delivered = Vec::new();
         for target in &route.targets {
@@ -349,7 +350,7 @@ impl Core {
     ) -> CoreResult<orbyn_contracts::NeedsYouAnswered> {
         self.crew_preview_only()?;
         valid_id(question_id)?;
-        let limit = self.crew_bus.limits().body_chars;
+        let limit = self.crew.bus.limits().body_chars;
         let trimmed = answer.trim();
         let count = trimmed.chars().count();
         if !(1..=limit).contains(&count) {
@@ -364,7 +365,7 @@ impl Core {
             ));
         }
 
-        let guard = self.crew_bus.lock.lock().await;
+        let guard = self.crew.bus.lock.lock().await;
         let record = self
             .store
             .crew_bus_question(question_id)?
@@ -431,7 +432,8 @@ impl Core {
         }
 
         let waiting = self
-            .crew_bus
+            .crew
+            .bus
             .waiting
             .lock()
             .is_ok_and(|w| w.contains(question_id));
@@ -456,7 +458,7 @@ impl Core {
             &audit,
         )?;
         drop(guard);
-        self.crew_bus.wake.notify_waiters();
+        self.crew.bus.wake.notify_waiters();
 
         let delivery = if waiting {
             let thread = record.worker_thread_id.clone().unwrap_or_default();

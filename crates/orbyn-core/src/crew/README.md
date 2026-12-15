@@ -9,7 +9,9 @@ by `store::crew` ([Crew Protocol](../../../../docs/crew/protocol/SPEC.md)).
 
 | Module | Owns |
 | --- | --- |
-| `futures` | Local, opt-in setting experiments, skill selection, bounded replays and recorded decisions. State lives in `store::crew_futures`. See [Explore consequences](../../../../docs/architecture.md#workspace) |
+| `futures` | Local Team setting experiments, skill selection, bounded replays and recorded decisions. State lives in `store::crew_futures`. See [Explore consequences](../../../../docs/architecture.md#workspace) |
+| `decisions` | Living Engineering Memory (Decision Continuity) and per-run skill read-proof telemetry: versioned project rules, scopes, revision-bound evidence, deterministic zero-LLM task resolution (`resolve_for_task`), and MCP `skill_load` read ledger (`store::crew_decisions`, migration 122). |
+| `channel_runner/planning` | Selects checks from the current task, active worker role and owned paths. Compares built-in settings models for relevant Team plans. |
 | `channel_runner/checkout` | Binds a read-only Team verification task to a recorded builder checkout and pre-builder base |
 | `channel_runner/verification` | Validates the independent Team review verdict, builder revisions and linked protocol evidence before closing a batch |
 | `router` | Router v0: filters, scores from seeded defaults, an explicit engine honoured and still checked, and the `RouteDecision`. Pure: no model, no process, no file |
@@ -24,7 +26,7 @@ by `store::crew` ([Crew Protocol](../../../../docs/crew/protocol/SPEC.md)).
 | `draft` | The JSON Schema `crew_start` lists for its drafts, a valid example, and every problem in a bad draft at once |
 | `guard` | The secret scan (H2) and the answer-key leak check (H1) |
 | `persist` | Storing a decision with its task, after both checks |
-| `tool` | The tool list and `crew_route`, the dry-run tool |
+| `tool` | The tool list, the `crew_route` dry run and the formal worker’s `crew_accept_step` receipt for a session plan assignment |
 | `start` | `crew_start`: validates the brief and key, refuses a crew that spent its turn budget, routes, grants the leases and runs the worker through `delegate` |
 | `person_start` | Start a task from a brief (`POST /api/crew/tasks`, docs/crew.md, "Start a task from a brief"): a person's goal, brief and optional terminal-block evidence become a Medium, person-started task through `launch_crew_task`. The service reads the evidence from the terminal block store (another project's thread, an unknown thread, terminal or block, and a still-running block are one `not_found`), redacts and cuts it to 16 KiB; every text is secret-scanned and redacted before storage. The lead thread, the `Links` (no Crew trigger, so capacity never pauses it) and the key are background start's: a `file_scope` over the project's writable entries and a `diff_size` cap, never a path from the goal or evidence. One start per project per 5 s (`409 too_soon`); the audit row `crew.task.start_from_brief` is ids and counts only |
 | `worktree` | A writing worker's own checkout (issue #436): `<repo>-wt/crew-<member>` beside the clone on branch `crew-<member>`, made before its thread and removed when that start fails — a checkout that already existed is left alone, and one this start made is kept when its worker cannot be confirmed stopped. One folder per member, reused across that member's tasks; a folder a crash left and git no longer lists is cleared by the next start only when Orbyn's own record at `<repo>-wt/.orbyn/crew-<member>` says Orbyn made it and the folder is still this clone's checkout, and any other folder is kept with the start refused until a person moves or removes it. On by default (`CoreConfig::crew_writer_worktrees`); a start records the protected-file and index-flag baselines from the checkout its worker's checks read, its own when it has one |

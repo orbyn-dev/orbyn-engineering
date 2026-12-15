@@ -1,4 +1,4 @@
-import { Check, ChevronLeft, Loader2 } from "lucide-react";
+import { ChevronLeft } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { EngineStatus } from "../../../api/types";
@@ -6,7 +6,7 @@ import type { EngineUpdateOutcome } from "../../../generated/EngineUpdateOutcome
 import { toFailure } from "../../../lib/useAsync";
 import { useWorkspace } from "../../../product/state/workspace";
 import { ProviderLogo } from "../../../product/ui/ProviderLogo";
-import { Button } from "../../../ui/controls";
+import { NativeButton, StatusPill } from "../../../ui/native";
 import { SettingsBanner } from "../rows/SettingsBanner";
 import { useEngineUpdates } from "./engineUpdates";
 
@@ -48,9 +48,9 @@ function Row({ engine, result, line, running, final, retry }: { engine: EngineSt
           : <span className="sub">{done ? result.version ?? engine.latest ?? engine.version : engine.version}</span>}
       </span>
       <span className="set-update-end">
-        {failed ? <><span className="set-pill bad">Failed</span>{retry ? <Button small onClick={retry}>Try again</Button> : null}</>
-          : running ? <span className="set-pill"><Loader2 size={13} className="spin" aria-hidden />Updating…</span>
-          : done ? <span className="set-pill good"><Check size={13} aria-hidden />{!final && result.version ? `Updated to ${result.version}` : "Updated"}</span>
+        {failed ? <><StatusPill tone="failed" label="Failed" />{retry ? <NativeButton size="sm" onClick={retry}>Try again</NativeButton> : null}</>
+          : running ? <StatusPill tone="working" label="Updating…" />
+          : done ? <StatusPill tone="done" label={!final && result.version ? `Updated to ${result.version}` : "Updated"} />
           : null}
       </span>
     </div>
@@ -93,7 +93,7 @@ export function UpdateAllView({ engines, onBack }: { engines: EngineStatus[]; on
   return (
     <>
       <div className="set-back">
-        <Button small tone="quiet" icon={<ChevronLeft size={13} aria-hidden />} onClick={onBack}>Providers</Button>
+        <NativeButton size="sm" variant="ghost" icon={<ChevronLeft size={13} strokeWidth={1.5} aria-hidden />} onClick={onBack}>Providers</NativeButton>
         <h2 className="set-back-title">Updating engines</h2>
       </div>
       {failure ? <SettingsBanner tone="err">{failure}</SettingsBanner>

@@ -11,10 +11,10 @@ import { EngineNote } from "../../cursorthread";
 import { IssuesRow } from "../../issues";
 import { ToolsRow } from "../../tools";
 import { useThreadBranch } from "../../workspace";
-import { BranchRow } from "../GitControl";
-import { OpenInEditor } from "../OpenInEditor";
-import { PullsRow } from "../PullChip";
-import { ThreadAutomations } from "../ThreadAutomations";
+import { BranchRow } from "../header/GitControl";
+import { OpenInEditor } from "../header/OpenInEditor";
+import { PullsRow } from "../header/PullChip";
+import { ThreadAutomations } from "../banners/ThreadAutomations";
 import { DetailsDismiss } from "./DetailsDismiss";
 import { ChangesRow, LimitsRow, ScriptsRow, ServersRow, UsageRow, useDetailsLoads } from "./DetailsRows";
 

@@ -202,6 +202,8 @@ export interface ToolHeartbeat {
 }
 
 export interface ThreadLog {
+  /** Run boundaries and skill receipts. Stable across unrelated streaming deltas. */
+  skillEvents?: readonly WireThreadEvent[];
   /** Every accepted event, ascending by seq. */
   events: readonly WireThreadEvent[];
   seen: ReadonlySet<number>;

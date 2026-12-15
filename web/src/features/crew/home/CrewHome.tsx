@@ -1,9 +1,9 @@
-import { ChevronDown } from "lucide-react";
 import { useEffect, useId, useMemo, useState, type JSX } from "react";
 import type { ApiFailure } from "../../../api/client";
-import { navigate, routeHref } from "../../../product/state/route";
+import type { Project } from "../../../api/types";
+import { navigate, redirect } from "../../../product/state/route";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
-import { Button } from "../../../ui/controls";
+import { NativeButton, NativeSelect, type NativeSelectOption } from "../../../ui/native";
 import type { BackgroundRead } from "../autopilot/approvals/backgroundModel";
 import { useBotSessionFocus } from "../bot-faces";
 import { useFlowCrews } from "../flow/live/useFlow";
@@ -20,6 +20,8 @@ import { useCrewProfiles, type CrewRoleConfig } from "./crewProfileStore";
 import { useCrewActivityData } from "./useCrewActivityData";
 import { useCrewTeamPresence } from "./useCrewTeamPresence";
 import "./crewHome.css";
+import "./styles/projectCrew.css";
+import "../redesign/crewRedesign.css";
 
 export type CrewHomeTab = "team" | "activity" | "inbox";
 
@@ -76,9 +78,8 @@ function CrewHomeContent({
   const defaultProject =
     projects.find((project) => project.is_git) ?? projects[0] ?? null;
   const selectedProject =
-    (pickedProjectId
-      ? projects.find((project) => project.id === pickedProjectId)
-      : undefined) ?? defaultProject;
+    pickedProjectId ? projects.find((project) => project.id === pickedProjectId) ?? null : defaultProject;
+  const missingProject = pickedProjectId && !selectedProject && rawProjects !== null;
   const selectedProjectId = selectedProject?.id ?? null;
 
   const hydrateGlobal = useCrewProfiles((state) => state.hydrateGlobal);
@@ -99,35 +100,22 @@ function CrewHomeContent({
     return () => abort.abort();
   }, [projectIdsKey, hydrateGlobal, hydrateProject]);
 
-  const flowCrews = useFlowCrews();
-  const [bgData, setBgData] = useState<BackgroundRead | null>(null);
-  const [bgError, setBgError] = useState<ApiFailure | null>(null);
-  const effectiveBgData = selectedProject?.is_git ? bgData : null;
-  const effectiveBgError = selectedProject?.is_git ? bgError : null;
-  useEffect(() => {
-    if (!selectedProject?.is_git) {
-      setBgData(null);
-      setBgError(null);
-    }
-  }, [selectedProject?.id, selectedProject?.is_git]);
-
-  const activityData = useCrewActivityData(selectedProject, flowCrews, effectiveBgData);
-  const activityItems = activityData.items;
   const team = useCrewTeamPresence(tab === "team" ? selectedProjectId : null);
-  const needs = useSharedNeeds()?.state;
+  const shared = useSharedNeeds();
+  const needs = shared?.state;
   const inboxCount = needs?.status === "ready" ? needs.items.length : 0;
-  const [requestId, setRequestId] = useState<string>();
+  const requestId = tab === "inbox" ? shared?.requestId : undefined;
+  const setRequestId = shared?.setRequestId;
+  useEffect(() => {
+    if (tab !== "inbox") setRequestId?.(undefined);
+  }, [tab, setRequestId]);
 
   const baseId = useId();
 
   const selectTab = (next: CrewHomeTab, request?: string) => {
-    setRequestId(request);
+    setRequestId?.(request);
     setTab(next);
-    window.history.replaceState(
-      window.history.state,
-      "",
-      routeHref({ name: "crew", tab: next }),
-    );
+    redirect({ name: "crew", tab: next, ...(pickedProjectId && selectedProjectId ? { repo: selectedProjectId } : {}) });
   };
 
   const onTabKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -184,43 +172,41 @@ function CrewHomeContent({
   };
 
   const countFor = (id: CrewHomeTab): number =>
-    id === "activity" ? activityItems.length : id === "inbox" ? inboxCount : 0;
+    id === "inbox" ? inboxCount : 0;
+
+  const projectOptions = useMemo<NativeSelectOption[]>(
+    () =>
+      projects.map((project) => ({
+        value: project.id,
+        label: project.name,
+      })),
+    [projects],
+  );
+
+  const handleSelectProject = (repo: string) => {
+    setPickedProjectId(repo);
+    const filter = new URLSearchParams(window.location.hash.split("?")[1]).get("filter");
+    setRequestId?.(undefined);
+    redirect({
+      name: "crew", tab, repo,
+      ...(tab === "activity" && filter === "reviewer" ? { filter } : {}),
+    });
+  };
 
   return (
-    <div className="ch-root">
-      {selectedProject?.is_git ? (
-        <BackgroundActivityReader
-          projectId={selectedProject.id}
-          onData={setBgData}
-          onError={setBgError}
-        />
-      ) : null}
-
+    <div className="ch-root project-crew" data-tab={tab}>
       <header className="topbar ch-header">
         <div className="ch-header-left">
-          <h1 className="ch-title">Crew</h1>
+          <h1 className="ch-title" data-page-title tabIndex={-1}>{tab === "inbox" ? "Inbox" : tab === "activity" ? "Project activity" : "Project Crew"}</h1>
           <div className="ch-project-wrap">
-            <select
-              aria-label="Project"
-              className="ch-project-select"
+            <NativeSelect
+              options={projectOptions}
               value={selectedProjectId ?? ""}
+              onChange={handleSelectProject}
+              placeholder={missingProject ? "Select a project" : "No projects"}
+              ariaLabel="Project"
               disabled={projects.length === 0}
-              onChange={(event) => setPickedProjectId(event.target.value)}
-            >
-              {projects.length === 0 ? (
-                <option value="">No projects</option>
-              ) : (
-                projects.map((project) => (
-                  <option key={project.id} value={project.id}>
-                    {project.name}
-                  </option>
-                ))
-              )}
-            </select>
-            <ChevronDown
-              size={14}
-              aria-hidden="true"
-              className="ch-project-chevron"
+              className="cr-project-select"
             />
           </div>
 
@@ -255,11 +241,11 @@ function CrewHomeContent({
           </div>
         </div>
 
-        <div className="ch-header-actions">
-          <Button tone="primary" small onClick={handleAddBot}>
+        {tab === "team" ? <div className="ch-header-actions">
+          <NativeButton variant="primary" size="sm" disabled={!selectedProjectId} onClick={handleAddBot}>
             + Add bot
-          </Button>
-        </div>
+          </NativeButton>
+        </div> : null}
       </header>
 
       <div
@@ -268,7 +254,9 @@ function CrewHomeContent({
         aria-labelledby={`${baseId}-${tab}`}
         className="ch-body-flush"
       >
-        {tab === "team" ? (
+        {missingProject ? (
+          <p className="ch-body" role="status">This project is unavailable. Choose another project to continue.</p>
+        ) : tab === "team" ? (
           <CrewTeamTab
             projectId={selectedProjectId}
             projects={projects}
@@ -286,12 +274,9 @@ function CrewHomeContent({
             onSetupProject={handleSetup}
           />
         ) : tab === "activity" ? (
-          <CrewActivityTab
+          <CrewActivityPanel
+            key={selectedProjectId ?? "none"}
             project={selectedProject}
-            flowCrews={flowCrews}
-            bgRead={effectiveBgData}
-            bgError={effectiveBgError}
-            activityData={activityData}
             initialFilter={initialFilter}
             initialTaskId={initialTaskId}
           />
@@ -300,5 +285,56 @@ function CrewHomeContent({
         )}
       </div>
     </div>
+  );
+}
+
+/** Deferred Activity data host: only mounts flow/background/channel readers when Activity is active. */
+function CrewActivityPanel({
+  project,
+  initialFilter,
+  initialTaskId,
+}: {
+  project: Project | null;
+  initialFilter?: ActivityFilter;
+  initialTaskId?: string;
+}): JSX.Element {
+  const flowCrews = useFlowCrews();
+  const [backgroundAttempt, setBackgroundAttempt] = useState(0);
+  const [bgData, setBgData] = useState<BackgroundRead | null>(null);
+  const [bgError, setBgError] = useState<ApiFailure | null>(null);
+  const effectiveBgData = project?.is_git ? bgData : null;
+  const effectiveBgError = project?.is_git ? bgError : null;
+
+  useEffect(() => {
+    if (!project?.is_git) {
+      setBgData(null);
+      setBgError(null);
+    }
+  }, [project?.id, project?.is_git]);
+
+  const activityData = useCrewActivityData(project, flowCrews, effectiveBgData);
+
+
+  return (
+    <>
+      {project?.is_git ? (
+        <BackgroundActivityReader
+          key={backgroundAttempt}
+          projectId={project.id}
+          onData={setBgData}
+          onError={setBgError}
+        />
+      ) : null}
+      <CrewActivityTab
+        project={project}
+        flowCrews={flowCrews}
+        bgRead={effectiveBgData}
+        bgError={effectiveBgError}
+        activityData={activityData}
+        onRetryBackground={() => setBackgroundAttempt((value) => value + 1)}
+        initialFilter={initialFilter}
+        initialTaskId={initialTaskId}
+      />
+    </>
   );
 }

@@ -1,4 +1,7 @@
 // Front door: the only module other features import from workspace.
+import "./palette/styles/palette.css";
+import "./sidebar/styles/sidebar-layout.css";
+import "./sidebar/styles/sidebar-groups.css";
 export { AddProjectPalette } from "./palette/AddProjectPalette";
 export { GitHubStarPrompt, recordUserPrompt } from "./app-chrome/GitHubStarPrompt";
 export { threadRunState } from "./sidebar/RunState";
@@ -8,10 +11,12 @@ export { CloneJobs } from "./app-chrome/CloneJobs";
 export { EnvironmentIdentity } from "./app-chrome/EnvironmentIdentity";
 export { FoldersNotice } from "./app-chrome/FoldersNotice";
 export { QuitConfirmation } from "./app-chrome/QuitConfirmation";
+export { ProjectOverviewHost } from "./overview/ProjectOverview";
 export { CommandPalette } from "./palette/CommandPalette";
+export { excludeNestedSubagents } from "./sidebar/threadBots";
 export { attentionRank, arrangeThreads, threadsFlat } from "./sidebar/groups";
 export { Sidebar } from "./sidebar/Sidebar";
 export { useDrawnOrder } from "./sidebar/drawnOrder";
 export { copyReference, pinThreads, unpinThreads } from "./sidebar/threadActions";
 export { releaseUndoShortcut, undoHasShortcut, undoLatest, useUndoNotice } from "./sidebar/threadUndo";
-export { ChangeLetter, MiddleName, canStartThreadIn, readExplorerFile, startThreadIn, threadPathOf, levelKey, useExplorer, useFileTabNames, useOnBranchChange, useThreadBranch } from "./explorer";
+export { cappedLabel, PAGE as EXPLORER_PAGE, ChangeLetter, MiddleName, canStartThreadIn, readExplorerFile, startThreadIn, threadPathOf, levelKey, useExplorer, useFileTabNames, useOnBranchChange, useThreadBranch } from "./explorer";

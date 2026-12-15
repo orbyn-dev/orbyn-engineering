@@ -94,7 +94,8 @@ impl Core {
             );
         }
         let starts = self
-            .crew_channels
+            .crew
+            .channels
             .review_starts(&lead.id, id)
             .ok_or(STALE)?;
         let primary = &starts.first().ok_or(STALE)?.1.primary;
@@ -202,7 +203,7 @@ impl Core {
                 "Unverified. Commit the builder changes before running checks. There is no candidate diff against the pre-builder baseline.",
             );
         }
-        if self.crew_channels.review_starts(&lead.id, id).is_none() {
+        if self.crew.channels.review_starts(&lead.id, id).is_none() {
             return Err(STALE);
         }
         Ok(Some(TeamReviewCheckout {

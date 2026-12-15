@@ -1,0 +1,243 @@
+//! HTTP boundary tests for `POST /api/crew/flow/tasks/{id}/lanes` and `POST /api/crew/flow/tasks/{id}/lanes/cancel`.
+
+use std::ops::Deref;
+
+use orbyn_contracts as wire;
+use orbyn_core::crew::Stamper;
+use orbyn_core::crew::fixtures::{self, ThreadSeed};
+use serde_json::{Value, json};
+
+use super::fixture;
+use crate::http::access::Access;
+
+struct Served {
+    inner: fixture::Served,
+}
+
+impl Deref for Served {
+    type Target = fixture::Served;
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
+}
+
+async fn serve(name: &str, preview: bool, remote: bool, access: Access) -> Served {
+    let inner = fixture::serve_crew_with(
+        &format!("orbynd-crew-add-lane-{name}"),
+        preview,
+        remote,
+        access,
+    );
+    Served { inner }
+}
+
+impl Served {
+    async fn post(&self, path: &str, body: Value, person_key: Option<&str>) -> (u16, Value) {
+        self.inner.post_json_person(path, body, person_key).await
+    }
+
+    fn seed_work_task(&self) -> String {
+        let repo = self.dir.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let project = fixtures::project(&self.core, repo.to_str().unwrap(), "repo", true);
+        let thread = fixtures::thread(
+            &self.core,
+            ThreadSeed::new(&project.id, "lead", "claude", &repo.to_string_lossy()),
+        );
+        let stamper = Stamper {
+            crew_id: wire::CrewId::new(thread.id.clone()).unwrap(),
+            engine: wire::CrewToken::new("claude").unwrap(),
+            member: wire::CrewMember::new("lead-01").unwrap(),
+            now: wire::CrewTimestamp::new("2026-11-12T10:00:00Z").unwrap(),
+        };
+        let brief = stamper
+            .brief(&json!({
+                "kind": "implement",
+                "outcome": "Seeded work task.",
+                "inputs": [],
+                "files": [{ "path": "src/**", "mode": "write" }],
+                "allowed_effects": ["read_repo", "write_leased", "run_checks"],
+                "stop_when": ["Done."],
+                "budget": { "turns": 20, "minutes": 30 }
+            }))
+            .unwrap();
+        let key = stamper
+            .answer_key(
+                &json!({
+                    "checks": [{ "id": "chk-run", "kind": "command", "params": { "run": "echo ok" }, "proves": "It runs." }],
+                    "protected_paths": []
+                }),
+                &brief.id,
+            )
+            .unwrap();
+        let task = self
+            .core
+            .store
+            .create_crew_task(&brief, &key, "run-seed")
+            .unwrap();
+        self.core
+            .store
+            .add_crew_run(&task.id, &thread.id, "worker-01")
+            .unwrap();
+        task.id
+    }
+}
+
+#[tokio::test]
+async fn flow_lanes_writes_enforce_preview_remote_person_key_and_return_201_400_409() {
+    // 1. Preview off -> 404.
+    let off = serve(
+        "off",
+        false,
+        false,
+        Access::new("token", vec![], None).with_person_key(Some("person-secret")),
+    )
+    .await;
+    for path in [
+        "/api/crew/flow/tasks/task-1/lanes",
+        "/api/crew/flow/tasks/task-1/lanes/cancel",
+    ] {
+        let (status, _) = off
+            .post(
+                path,
+                json!({ "role": "accessibility" }),
+                Some("person-secret"),
+            )
+            .await;
+        assert_eq!(status, 404, "{path}");
+    }
+
+    // 2. Remote viewer -> 403 local_only.
+    let remote = serve(
+        "remote",
+        true,
+        true,
+        Access::new("token", vec![], None).with_person_key(Some("person-secret")),
+    )
+    .await;
+    for path in [
+        "/api/crew/flow/tasks/task-1/lanes",
+        "/api/crew/flow/tasks/task-1/lanes/cancel",
+    ] {
+        let (status, body) = remote
+            .post(
+                path,
+                json!({ "role": "accessibility" }),
+                Some("person-secret"),
+            )
+            .await;
+        assert_eq!(status, 403, "{path}: {body}");
+        assert_eq!(body["code"], "local_only", "{path}: {body}");
+    }
+
+    // 3. Local with person key enforcement: Axum merges GET + POST /api/crew/flow/tasks/{id}/lanes cleanly.
+    let local = serve(
+        "local",
+        true,
+        false,
+        Access::new("token", vec![], None).with_person_key(Some("person-secret")),
+    )
+    .await;
+    let task = local.seed_work_task();
+    let lanes_path = format!("/api/crew/flow/tasks/{task}/lanes");
+    let cancel_path = format!("/api/crew/flow/tasks/{task}/lanes/cancel");
+
+    // Existing GET handler on the same path works without routing conflict.
+    let (status, _) = local.get(&lanes_path).await;
+    assert_eq!(status, 400, "GET without ?lane= answers 400");
+    let (status, _) = local.get(&format!("{lanes_path}?lane=correctness")).await;
+    assert_eq!(status, 404, "GET for unrun lane answers 404");
+
+    // Missing x-orbyn-person -> 403.
+    for path in [&lanes_path, &cancel_path] {
+        let (status, body) = local
+            .post(path, json!({ "role": "accessibility" }), None)
+            .await;
+        assert_eq!(status, 403, "{path}: {body}");
+    }
+
+    // 400 Bad Request on unknown field / mismatched role & lane.
+    for bad in [
+        json!({ "role": "accessibility", "unknown": true }),
+        json!({ "role": "accessibility", "lane": "docs" }),
+        json!({ "role": "security", "tier": "standard" }),
+    ] {
+        let (status, body) = local
+            .post(&lanes_path, bad.clone(), Some("person-secret"))
+            .await;
+        assert_eq!(status, 400, "{bad}: {body}");
+    }
+
+    // 409 Conflict when `when: "now"` on unpassed task (`task_not_passed`).
+    let (status, body) = local
+        .post(
+            &lanes_path,
+            json!({ "role": "accessibility", "when": "now" }),
+            Some("person-secret"),
+        )
+        .await;
+    assert_eq!(status, 409, "{body}");
+    assert_eq!(body["code"], "task_not_passed", "{body}");
+
+    // 201 Created when queued with `when: "next_round"`.
+    let (status, added) = local
+        .post(
+            &lanes_path,
+            json!({
+                "role": "accessibility",
+                "instructions": "Check ARIA labels",
+                "when": "next_round"
+            }),
+            Some("person-secret"),
+        )
+        .await;
+    assert_eq!(status, 201, "{added}");
+    assert_eq!(added["state"], "queued");
+    assert_eq!(added["when"], "next_round");
+    assert_eq!(added["added_by"], "person");
+
+    // 409 Conflict on duplicate queued lane (`lane_already_queued`).
+    let (status, body) = local
+        .post(
+            &lanes_path,
+            json!({ "role": "accessibility", "when": "next_round" }),
+            Some("person-secret"),
+        )
+        .await;
+    assert_eq!(status, 409, "{body}");
+    assert_eq!(body["code"], "lane_already_queued", "{body}");
+
+    let (status, detail) = local.get(&format!("/api/crew/flow/tasks/{task}")).await;
+    assert_eq!(status, 200, "{detail}");
+    assert_eq!(detail["queued_lanes"].as_array().unwrap().len(), 1);
+    assert_eq!(detail["queued_lanes"][0]["lane"], "accessibility");
+
+    // 200 OK on cancel.
+    let (status, cancelled) = local
+        .post(
+            &cancel_path,
+            json!({ "role": "accessibility" }),
+            Some("person-secret"),
+        )
+        .await;
+    assert_eq!(status, 200, "{cancelled}");
+    assert_eq!(cancelled["state"], "cancelled");
+    assert_eq!(cancelled["cancelled"], true);
+
+    let (status, detail) = local.get(&format!("/api/crew/flow/tasks/{task}")).await;
+    assert_eq!(status, 200, "{detail}");
+    assert!(
+        detail.get("queued_lanes").is_none()
+            || detail["queued_lanes"].as_array().unwrap().is_empty()
+    );
+
+    // Cancelling a non-added lane returns 404.
+    let (status, _) = local
+        .post(
+            &cancel_path,
+            json!({ "role": "correctness" }),
+            Some("person-secret"),
+        )
+        .await;
+    assert_eq!(status, 404);
+}

@@ -9,6 +9,7 @@ import { BotFace, useCrewFlag, useCrewProfiles } from "../../crew";
 import { openInEditor } from "../files/openInEditor";
 import { gateApi, notifyGateChanged, useThreadGate } from "./gateClient";
 import type { GateFinding, GateFindingSeverity, GateStep, ThreadGateState } from "./gateTypes";
+import { checkLabels, checkReasons } from "./runEvidence";
 import "./gate.css";
 
 const SEVERITY_LABEL: Record<GateFindingSeverity, string> = {
@@ -162,7 +163,7 @@ function SelectedFindings({
   return (
     <>
       <div className="gate-head" role="status">
-        <BotFace role="reviewer" state="idle" size={24} halo animated={animated} />
+        <BotFace role="reviewer" phaseSeed="reviewer" state="idle" size={24} halo animated={animated} />
         <span className="pill">{gate.statusLabel}</span>
         <span className="gate-count">{gate.countLabel}</span>
       </div>
@@ -231,22 +232,44 @@ export function GatePanel({ threadId }: { threadId: string }) {
   const certificate =
     projectId && projectIsGit ? (
       <SemReviewCertificate
-      projectId={projectId}
-      threadId={threadId}
-      animated={animated}
-      compact
-      icon={<BotFace role="reviewer" size={24} halo animated={animated} />}
-      onJumpToCaller={(caller) => {
-        void openInEditor(threadId, caller.file_path, caller.start_line);
-      }}
-    />
-  ) : null;
+        projectId={projectId}
+        threadId={threadId}
+        animated={animated}
+        compact
+        icon={<BotFace role="reviewer" phaseSeed="reviewer" size={24} halo animated={animated} />}
+        onJumpToCaller={(caller) => {
+          void openInEditor(threadId, caller.file_path, caller.start_line);
+        }}
+      />
+    ) : null;
+
+  if (gate?.kind === "evidence") {
+    const evidence = gate.evidence;
+    return (
+      <section className="gate-panel" aria-label="Review gate">
+        <div className="gate-head"><strong role="status">{checkLabels[evidence.status]}</strong></div>
+        <p className="gate-summary">{gate.unavailable ? "Couldn’t refresh checks for this attempt." : checkReasons[evidence.status]}</p>
+        <div className="gate-kv-card gate-evidence">
+          <span>Run <code>{gate.runId}</code></span>
+          <span>Reviewed commit <code>{evidence.reviewed_commit ?? "Unknown"}</code></span>
+          <span>Current commit <code>{evidence.current_commit ?? "Unknown"}</code></span>
+        </div>
+        <p className="gate-note">Automated checks only. Human approval and permission to merge are separate.</p>
+        <div className="gate-actions">
+          <Button small tone="quiet" onClick={notifyGateChanged}>Refresh checks</Button>
+          {projectId && evidence.task_id && <Button small tone="quiet"
+            onClick={() => navigate({ name: "crew", tab: "activity", repo: projectId, task: evidence.task_id! })}>View task</Button>}
+        </div>
+        {certificate}
+      </section>
+    );
+  }
 
   if (!gate) {
     return (
       <>
         <Empty title={reviewerStale ? "Reviewer model needs attention" : "No review gate running"}>
-          <BotFace role="reviewer" state={reviewerStale ? "failed" : "idle"} size={28} halo animated={animated} />
+          <BotFace role="reviewer" phaseSeed="reviewer" state={reviewerStale ? "failed" : "idle"} size={28} halo animated={animated} />
           {reviewerStale ? <p className="gate-error-msg">{staleMessage}</p> : null}
           <div className="gate-actions">
             {reviewerStale ? (
@@ -275,7 +298,7 @@ export function GatePanel({ threadId }: { threadId: string }) {
       {gate.kind === "running" ? (
         <>
           <div className="gate-head" role="status">
-            <BotFace role="reviewer" state="working" size={24} halo animated={animated} />
+            <BotFace role="reviewer" phaseSeed="reviewer" state="working" size={24} halo animated={animated} />
             <Loader2 size={14} className="spin" aria-hidden />
             <strong>{gate.title}</strong>
             {gate.elapsedLabel ? <span className="gate-elapsed">{gate.elapsedLabel}</span> : null}
@@ -302,7 +325,7 @@ export function GatePanel({ threadId }: { threadId: string }) {
       {gate.kind === "passed" ? (
         <>
           <div className="gate-head" role="status">
-            <BotFace role="reviewer" state="idle" size={24} halo animated={animated} />
+            <BotFace role="reviewer" phaseSeed="reviewer" state="idle" size={24} halo animated={animated} />
             <Check size={14} aria-hidden />
             <strong>{gate.title}</strong>
             {gate.elapsedLabel ? <span className="gate-elapsed">{gate.elapsedLabel}</span> : null}
@@ -340,7 +363,7 @@ export function GatePanel({ threadId }: { threadId: string }) {
       {gate.kind === "error" ? (
         <>
           <div className="gate-error-head" role="alert">
-            <BotFace role="reviewer" state="failed" size={24} halo animated={animated} />
+            <BotFace role="reviewer" phaseSeed="reviewer" state="failed" size={24} halo animated={animated} />
             <X size={14} aria-hidden />
             <span>{gate.title}</span>
             {gate.exitCode !== null && gate.exitCode !== undefined ? (

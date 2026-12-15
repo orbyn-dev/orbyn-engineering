@@ -390,12 +390,12 @@ fn apply_release_account(config: &mut CoreConfig, engine_url: Option<&str>) -> R
 /// Returns the stored key digest, creating a key on first remote start. The key
 /// itself is shown once and never stored.
 fn remote_key(core: &Core) -> Result<(String, Option<String>), CoreError> {
-    if let Some(digest) = core.store.setting(REMOTE_KEY_SETTING)? {
+    if let Some(digest) = core.setting(REMOTE_KEY_SETTING)? {
         return Ok((digest, None));
     }
     let key = random_token()?;
     let digest = sha256_hex(key.as_bytes());
-    core.store.set_setting(REMOTE_KEY_SETTING, &digest)?;
+    core.set_setting(REMOTE_KEY_SETTING, &digest)?;
     Ok((digest, Some(key)))
 }
 
@@ -676,7 +676,6 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
         // Only someone who has opened Usage once pays for the scan at launch.
         let (usage, quit) = (core.clone(), stop.clone());
         if usage
-            .store
             .setting(routes::usage::USAGE_OPENED)
             .ok()
             .flatten()

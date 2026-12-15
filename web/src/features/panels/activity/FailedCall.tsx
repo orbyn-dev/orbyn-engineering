@@ -1,57 +1,84 @@
-import { Copy, MessageSquare } from "lucide-react";
-import { workDuration } from "../../../lib/format";
-import { addTerminalChip } from "../terminal/terminalChip";
+import { useState } from "react";
+import { fullTime, workDuration } from "../../../lib/format";
+import { useAsync } from "../../../lib/useAsync";
+import { useThreadLogs } from "../../../product/state/threadLogs";
+import { useWorkspace } from "../../../product/state/workspace";
 import { useUi } from "../../../product/state/ui";
 import { copyText } from "../../../product/ui/copyText";
+import { callOutcome, parsed, paths } from "../../../product/timeline/toolTrace";
 import type { ToolItem } from "../../../product/timeline/types";
-import { baseName, parsed, traceTool } from "../../../product/timeline/toolTrace";
 import { Button } from "../../../ui/controls";
+import { api } from "../api";
+import { addTerminalChip } from "../terminal/terminalChip";
+import { evidenceFor, storedEvidence } from "./evidence";
 
-/** What the failed call printed: its result, or the output it streamed when the result is missing or blank. */
-export const failedLog = (tool: ToolItem): string => (tool.result?.trim() ? tool.result : tool.output).trimEnd();
-
-/** The subject of a call in the Activity list: the command itself, or the file it touched. */
-function subject(tool: ToolItem): string {
-  const trace = traceTool(tool);
-  if (trace.command) return trace.command;
-  const body = parsed(tool.args);
-  const path = body.file_path ?? body.path;
-  return typeof path === "string" ? baseName(path) : trace.label;
+function StoredItem({ threadId, tool }: { threadId: string; tool: ToolItem }) {
+  const read = useAsync(JSON.stringify(["activity-item", threadId, tool.runId, tool.callId, tool.seq]),
+    (signal) => api.threadItem(threadId, tool.callId, signal), { fresh: true });
+  if (read.status === "loading") return <p role="status">Loading stored item…</p>;
+  if (read.status === "error") {
+    const { status } = read.error;
+    const transient = status === 0 || status === 408 || status === 429 || status >= 500;
+    return <div role="alert">
+      {status === 403 || status === 401 ? "You don’t have access to this item." : status === 404 ? "No stored item is available." : "Couldn’t read the stored item."}
+      {transient ? <Button small onClick={() => void read.reloadNow()}>Retry read</Button> : null}
+    </div>;
+  }
+  return <pre tabIndex={0} className="activity-failed-log">{storedEvidence(read.data, tool)}</pre>;
 }
 
-/** A failed call: red, with the time it took and its exit code, and its log open beneath it. */
-export function FailedCall({ tool, threadId }: { tool: ToolItem; threadId: string }) {
-  const log = failedLog(tool);
-  const took = tool.endedAt ? workDuration(Date.parse(tool.endedAt) - Date.parse(tool.ts)) : null;
-  const status = [took, tool.exitCode === null ? "failed" : `exit ${tool.exitCode}`].filter(Boolean).join(" · ");
-  const send = () => {
-    const lines = log.split("\n").length;
-    const fields = { title: "Terminal output", output: log, lineStart: 1, lineEnd: lines, command: subject(tool), exitCode: tool.exitCode };
+export function CallEvidence({ tool, threadId, label, readOnly = false }: { tool: ToolItem; threadId: string; label: string; readOnly?: boolean }) {
+  const [inspect, setInspect] = useState(false);
+  const evidence = evidenceFor(tool);
+  const elapsed = Date.parse(tool.endedAt ?? "") - Date.parse(tool.ts);
+  const exit = tool.exitCode ?? (evidence.kind === "summary" ? evidence.exitCode : null);
+  const run = useThreadLogs((state) => tool.runId ? state.logs[threadId]?.runs[tool.runId] : undefined);
+  const active = useWorkspace((state) => state.threads[threadId]?.active_run?.id);
+  const outcome = callOutcome(tool, run?.outcome === "cancelled");
+  const running = !tool.done && !!tool.runId && tool.runId === active && outcome !== "failed";
+  const path = paths(parsed(tool.args))[0];
+  const status = [
+    running ? "Running" : outcome === "failed" ? "Failed" : outcome === "success" ? "Succeeded" : outcome === "no-result" ? "No result reported" : "Outcome unknown",
+    Number.isFinite(elapsed) && elapsed >= 0 ? workDuration(elapsed) : null,
+    exit === null ? null : `exit ${exit}`,
+  ].filter(Boolean).join(" · ");
+  const draft = () => {
+    if (evidence.kind !== "log") return;
+    const fields = {
+      title: "Activity output", output: evidence.text, lineStart: 1, lineEnd: evidence.text.split("\n").length,
+      command: label, exitCode: exit,
+    };
     if (addTerminalChip(threadId, fields, "This output is too long for one message. Filter it first.")) {
-      useUi.getState().pushToast("Output added to your message");
+      useUi.getState().pushToast("Output added to your draft");
     }
   };
   return (
-    <div className="activity-failed" role="group" aria-label={`Failed: ${subject(tool)}`}>
-      <div className="activity-failed-head">
-        <span className="activity-failed-name">{subject(tool)}</span>
-        <span className="activity-failed-status">{status}</span>
-      </div>
-      {log ? (
+    <section className="activity-evidence" aria-label="Call evidence">
+      <p>{tool.name}</p>
+      {path ? <p>{path}</p> : null}
+      <p>{status}</p>
+      <p>{fullTime(tool.ts) || "Time unavailable"} · Event {tool.seq}</p>
+      {evidence.kind === "log" ? (
         <>
-          <pre className="activity-failed-log">{log}</pre>
-          <div className="activity-failed-acts">
-            <Button small tone="quiet" onClick={() => void copyText(log, "Log copied")}>
-              <Copy size={12} aria-hidden />
-              Copy log
-            </Button>
-            <Button small onClick={send}>
-              <MessageSquare size={12} aria-hidden />
-              Send to the agent
-            </Button>
-          </div>
+          <pre tabIndex={0} className="activity-failed-log">{evidence.text}</pre>
+          {evidence.truncated ? <p>Showing part of the output.</p> : null}
+          {!readOnly && <div className="activity-failed-acts">
+            <Button small tone="quiet" onClick={() => void copyText(evidence.text, "Visible log copied")}>Copy visible log</Button>
+            {outcome === "failed" ? <Button small onClick={draft}>Draft follow-up</Button> : null}
+          </div>}
         </>
+      ) : evidence.kind === "summary" ? (
+        <>
+          <p>Full output unavailable</p>
+          <pre className="activity-failed-log">{evidence.text}</pre>
+          {!readOnly && <Button small onClick={() => void copyText(evidence.text, "Summary copied")}>Copy summary</Button>}
+        </>
+      ) : <p>{evidence.kind === "redacted" ? "Output redacted." : evidence.kind === "missing"
+        ? "Output wasn’t kept for this call. Cause unknown." : "No output recorded for this call."}</p>}
+      {!readOnly && tool.runId && tool.callId && evidence.kind !== "redacted" ? (
+        inspect ? <StoredItem threadId={threadId} tool={tool} /> :
+          <Button small tone="quiet" onClick={() => setInspect(true)}>Inspect stored item</Button>
       ) : null}
-    </div>
+    </section>
   );
 }

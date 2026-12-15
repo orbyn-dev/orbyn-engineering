@@ -1,15 +1,12 @@
-/* Orbyn Designs panel-workflow v1, panel-workflow-{320,380,520,720,more,add}. */
+/* Orbyn Designs panel-workflow v1, panel-workflow-{320,380,520,720,more,add} & #eng2-right-sidebar. */
 .context .ctx-tab {
   container: panel-tab / inline-size;
-  padding-inline: 7px 4px;
-  gap: 2px;
 }
 @container panel-tab (width < 94px) {
   .ctx-tab-btn > svg {
     display: none;
   }
 }
-.context .ctx-tab::after,
 .context .term-head .ptab::after {
   content: "";
   position: absolute;
@@ -20,7 +17,6 @@
   opacity: 0;
   transition: opacity var(--m-fast) var(--m-out);
 }
-.context .ctx-tab[data-selected]::after,
 .context .term-head .ptab[data-selected]::after {
   opacity: 1;
 }
@@ -36,8 +32,8 @@
 .context .ctx-more[data-attention]::before {
   content: "";
   position: absolute;
-  top: 1px;
-  right: 1px;
+  top: 2px;
+  right: 2px;
   width: 6px;
   height: 6px;
   border-radius: 50%;
@@ -68,7 +64,6 @@
   color: var(--color-warnText);
 }
 @media (prefers-reduced-motion: reduce) {
-  .context .ctx-tab::after,
   .context .term-head .ptab::after {
     transition: none;
   }

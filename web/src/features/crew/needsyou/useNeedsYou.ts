@@ -2,16 +2,19 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ApiFailure } from "../../../api/client";
 import { serviceUrl } from "../../../api/origin";
 import { useAsync, toFailure } from "../../../lib/useAsync";
+import { useConnection } from "../../../product/state/connection";
+import { stepWatchApi } from "../stepWatch/api";
 import { useTerminalWaits } from "../../../product/state/terminalWaits";
 import { useWorkspace } from "../../../product/state/workspace";
 import { crewApi } from "../autopilot/approvals/api";
 import { useHeldCommands, type HoldControl } from "../autopilot/approvals/held";
 import type { AutopilotAreaRow } from "../../../generated/AutopilotAreaRow";
 import type { AutopilotAreas } from "../../../generated/AutopilotAreas";
-import { autonomyItems, backgroundItems, couldNotStartItems, couldNotStopItems, heldItems, lowDiskNeedsItems, mainItems, manualCheckItems, mergeGateItems, mergeWaitItems, questionItems, rank, secondEngineItems, terminalAttentionItems, tripwireItems, watchItems, workerStoppedTwiceItems } from "./assemble";
+import { autonomyItems, backgroundItems, couldNotStartItems, couldNotStopItems, heldItems, lowDiskNeedsItems, mainItems, manualCheckItems, mergeGateItems, mergeWaitItems, questionItems, projectInbox, rank, secondEngineItems, terminalAttentionItems, tripwireItems, watchItems, workerStoppedTwiceItems } from "./assemble";
 import { useSecondEngineNotices } from "./secondEngines";
 import { needsApi } from "./api";
 import type { NeedsItem } from "./model";
+import { invalidateHeldCache, invalidateNeedsYouSnapshot, registerNeedsYouSubscriber, startVisibilityPoll } from "./poll/coordinator";
 
 /** How often the inbox reads its routes again while the window is shown. Held commands refresh on their own timer. */
 export const NEEDS_REFRESH_MS = 30_000;
@@ -88,7 +91,10 @@ export function useNeedsYou(project: string | null): NeedsState {
   const background = useAsync("needs-background", (signal) => needsApi.backgroundWaiting(signal));
   const shared = useAsync("needs-shared", (signal) => needsApi.sharedWaiting(signal));
   const refused = useAsync("needs-could-not-start", (signal) => needsApi.couldNotStart(signal));
-  const areas = useAsync(`needs-areas:${project ?? "none"}`, (signal) => (project ? crewApi.areas(project, signal) : Promise.resolve(NO_AREAS)), { keep: true });
+  const gitProject = useWorkspace((state) => state.projects.data?.find((one) => one.id === project)?.is_git === false ? null : project);
+  const areas = useAsync(`needs-areas:${gitProject ?? "none"}`, (signal) => (gitProject ? crewApi.areas(gitProject, signal) : Promise.resolve(NO_AREAS)));
+  const remote = useConnection((state) => state.remote);
+  const watched = useAsync(`needs-step-watches:${remote}`, (signal) => remote ? Promise.resolve([]) : stepWatchApi.needs(signal));
   const notices = useSecondEngineNotices();
   // Engine consoles that wait for the person come from the window's attention store, not from a read of this hook.
   const terminalWaits = useTerminalWaits((state) => state.waits);
@@ -96,6 +102,8 @@ export function useNeedsYou(project: string | null): NeedsState {
   const [clock, setClock] = useState(() => Date.now());
   const reloadNotices = notices.reload;
   const quietNotices = notices.refreshQuietly;
+  const quietWatched = watched.refreshQuietly;
+  const reloadWatched = watched.reload;
   const quietStops = stops.refreshQuietly;
   const quietReview = review.refreshQuietly;
   const quietBackground = background.refreshQuietly;
@@ -114,27 +122,35 @@ export function useNeedsYou(project: string | null): NeedsState {
     const refreshNow = () => {
       setClock(Date.now());
       // A read the timer starts keeps the list on screen and never turns a source into an error: only a person's retry does.
-      void quietStops();
-      void quietReview();
-      void quietBackground();
-      void quietShared();
-      void quietNotices();
-      void quietRefused();
-      void quietAreas();
+      return Promise.allSettled([
+        quietWatched(),
+        quietStops(),
+        quietReview(),
+        quietBackground(),
+        quietShared(),
+        quietNotices(),
+        quietRefused(),
+        quietAreas(),
+      ]);
     };
-    const timer = setInterval(() => {
-      if (document.visibilityState === "hidden") return;
-      refreshNow();
-    }, NEEDS_REFRESH_MS);
-    refreshListeners.add(refreshNow);
+    const unregister = registerNeedsYouSubscriber();
+    const stopPoll = startVisibilityPoll(NEEDS_REFRESH_MS, refreshNow);
+    const onManualRefresh = () => {
+      void refreshNow();
+    };
+    refreshListeners.add(onManualRefresh);
     return () => {
-      clearInterval(timer);
-      refreshListeners.delete(refreshNow);
+      stopPoll();
+      unregister();
+      refreshListeners.delete(onManualRefresh);
     };
-  }, [quietStops, quietReview, quietBackground, quietShared, quietNotices, quietRefused, quietAreas]);
+  }, [quietWatched, quietStops, quietReview, quietBackground, quietShared, quietNotices, quietRefused, quietAreas]);
 
   const retry = useCallback(() => {
     setDismissFailure(null);
+    invalidateHeldCache();
+    invalidateNeedsYouSnapshot();
+    void reloadWatched();
     void reloadHeld();
     void reloadStops();
     void reloadReview();
@@ -143,15 +159,20 @@ export function useNeedsYou(project: string | null): NeedsState {
     void reloadNotices();
     void reloadRefused();
     void reloadAreas();
-  }, [reloadHeld, reloadStops, reloadReview, reloadBackground, reloadShared, reloadNotices, reloadRefused, reloadAreas]);
+  }, [reloadWatched, reloadHeld, reloadStops, reloadReview, reloadBackground, reloadShared, reloadNotices, reloadRefused, reloadAreas]);
 
   const heldRows = held.rows;
-  const areaRows = areas.data?.rows;
+  const areaRows = areas.data?.project === gitProject ? areas.data?.rows : undefined;
   const items = useMemo(() => {
     const now = Date.now();
     const refusedCardIds = new Set((refused.data ?? []).map((card) => card.id));
-    return rank([
+    const ranked = rank([
       ...heldItems(heldRows, now),
+      ...(!remote && watched.data ? watched.data.filter((watch) => watch.needs_you).map((watch): NeedsItem => ({
+        id: `step-watch:${watch.id}`, kind: "background", title: `Watched checks for PR #${watch.number}`,
+        from: watch.device, ref: watch.id, thread: watch.thread_id, project: watch.project_id, stepWatch: watch,
+        since: Date.parse(watch.failed_at ?? watch.updated_at) || null, risk: null, undo: null, cost: null, actions: [],
+      })) : []),
       // A trip wire stop is a row of the field; the stops ledger only words it, and is not needed for the row to be there.
       ...(shared.data ? tripwireItems(shared.data.stops, stops.data?.recent, { inARow: stops.data?.in_a_row_limit ?? 0, inARun: stops.data?.in_a_run_limit ?? 0 }) : []),
       ...(shared.data ? workerStoppedTwiceItems(shared.data.twice).filter((one) => !dismissed.has(dismissKey(one.id))) : []),
@@ -170,7 +191,8 @@ export function useNeedsYou(project: string | null): NeedsState {
       ...(notices.data ? secondEngineItems(notices.data) : []),
       ...terminalAttentionItems(terminalWaits, (id) => threads[id]?.title ?? "", clock),
     ]);
-  }, [terminalWaits, threads, clock, heldRows, stops.data, review.data, background.data, shared.data, refused.data, notices.data, areaRows, project, dismissed, dismissedAutonomy]);
+    return projectInbox(ranked, project, (id) => threads[id]?.project_id);
+  }, [remote, watched.data, terminalWaits, threads, clock, heldRows, stops.data, review.data, background.data, shared.data, refused.data, notices.data, areaRows, project, dismissed, dismissedAutonomy]);
   // Keep only the dismissals whose row is still in the service's list, so the stored list cannot grow without end. The twice rows arrive
   // with the shared read: until it answers, its entries stay.
   // A could-not-start row's hide is kept in the same list, so it is pruned only once its own read has answered too.
@@ -268,6 +290,7 @@ export function useNeedsYou(project: string | null): NeedsState {
   }, [heldRows, held]);
 
   const reads = [
+    ...(!remote ? [{ name: "watched checks", failed: watched.status === "error", error: watched.error }] : []),
     { name: "held commands", failed: held.failure !== null, error: held.failure },
     // The stops ledger only words a trip wire row of the field, so its failure hides no row; it is still named as unread.
     { name: "stops", failed: stops.status === "error", error: stops.error },
@@ -283,7 +306,7 @@ export function useNeedsYou(project: string | null): NeedsState {
   // The held read has no loading flag of its own: the inbox waits for the other sources, and held commands join when they arrive.
   // Without a repository there is no areas read to wait for. While any source is still reading and nothing is listed yet the inbox is
   // loading, never empty: a first read that answered "nothing" must not say "Nothing needs you" before the others have answered.
-  const pending = [stops, review, background, shared, refused, notices].some((read) => read.status === "loading") || (project !== null && areas.status === "loading");
+  const pending = [watched, stops, review, background, shared, refused, notices].some((read) => read.status === "loading") || (project !== null && areas.status === "loading");
   if (failed.length === reads.length) return { status: "error", failure: failed[0]!.error as ApiFailure, retry };
   if (pending && items.length === 0) return { status: "loading" };
   return { status: "ready", items, hold, partial: failed.map((one) => one.name), noticeFailure: notices.failure, dismissFailure, answering, answer, retry, reloadAreas: quietAreas, dismiss, areas: areaRows ?? [] };

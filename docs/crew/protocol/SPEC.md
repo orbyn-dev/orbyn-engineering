@@ -200,6 +200,15 @@ member tools with underscores, listed in the second column. The board tools keep
 `board` name, so `crew.fact.read` and `crew.fact.write` are `crew_board_read` and
 `crew_board_write`. The core-only tools are not exposed over MCP at all.
 
+Orbyn also provides a session-specific MCP extension, `crew_accept_step`.
+Only the worker bound to a claimed session plan step can acknowledge that
+assignment. The input is an empty object. The response contains the first
+`accepted_at` timestamp. This receipt is independent of the worker report
+and the verifier. A worker without this extension leaves acceptance unconfirmed.
+The bound worker can discover the tool during startup. Until the task is running
+and the engine start is recorded, an early call returns `invalid_transition`
+and can be retried. It writes no receipt.
+
 | Tool | MCP alias | Caller | Takes (a draft of) | Returns |
 | --- | --- | --- | --- | --- |
 | `crew.join` | `crew_join` | L0 harness | A join token | Reserved, not in the v0 cases |

@@ -4,7 +4,7 @@ import { serviceUrl } from "../../../api/origin";
 import type { PreferenceView } from "../../../api/types";
 import type { TranscriptDocument } from "../../../generated/TranscriptDocument";
 import type { TranscriptImportAnswer } from "../../../generated/TranscriptImportAnswer";
-import { TRANSCRIPT_EXTENSION, TRANSCRIPT_TYPE } from "../composer/transcriptDrop";
+import { TRANSCRIPT_EXTENSION, TRANSCRIPT_TYPE } from "../composer/transcripts/transcriptDrop";
 
 /** The service refuses a file over this (`413 file_too_large`); the page stops it before sending. */
 export const MAX_IMPORT_BYTES = 2 * 1024 * 1024;

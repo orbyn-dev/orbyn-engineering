@@ -284,13 +284,7 @@ pub(crate) fn proposed_plan_events(id: &str, plan: &str) -> Vec<EngineEvent> {
     ]
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct ItemRecord {
-    pub id: String,
-    pub kind: String,
-    pub raw: Value,
-    pub exit_code: Option<i64>,
-}
+pub use crate::util::primitives::run_types::{GoalAction, ItemRecord, RunKind};
 
 impl From<AgUiEvent> for EngineEvent {
     fn from(event: AgUiEvent) -> Self {
@@ -320,61 +314,6 @@ pub fn workflow_item_id(tool_call_id: &str) -> String {
 pub enum RunControl {
     /// Stop the engine's own workflow task that this tool call launched.
     StopWorkflow { tool_call_id: String },
-}
-
-/// What this run asks of the engine.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum RunKind {
-    Turn,
-    /// `/compact`.
-    Compact,
-    Goal(GoalAction),
-}
-
-/// What a `/goal` message asks for.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum GoalAction {
-    Set(String),
-    Clear,
-    Pause,
-    Resume,
-}
-
-fn compact_remainder(text: &str) -> Option<&str> {
-    let prefix = text.get(..8)?;
-    if !prefix.eq_ignore_ascii_case("/compact") {
-        return None;
-    }
-    let rest = &text[8..];
-    if rest.is_empty() || rest.starts_with(char::is_whitespace) {
-        Some(rest)
-    } else {
-        None
-    }
-}
-
-impl RunKind {
-    pub fn parse(prompt: &str) -> Self {
-        let text = prompt.trim();
-        if compact_remainder(text).is_some() {
-            return Self::Compact;
-        }
-        match text.strip_prefix("/goal ").map(str::trim) {
-            Some("clear") => Self::Goal(GoalAction::Clear),
-            Some("pause") => Self::Goal(GoalAction::Pause),
-            Some("resume") => Self::Goal(GoalAction::Resume),
-            Some(objective) if !objective.is_empty() => {
-                Self::Goal(GoalAction::Set(objective.to_owned()))
-            }
-            _ => Self::Turn,
-        }
-    }
-
-    /// Returns the trimmed non-empty remainder after `/compact` when `prompt` parses as `Self::Compact`.
-    pub fn compact_instructions(prompt: &str) -> Option<&str> {
-        let rest = compact_remainder(prompt.trim())?.trim();
-        (!rest.is_empty()).then_some(rest)
-    }
 }
 
 #[async_trait]
@@ -893,6 +832,8 @@ pub(crate) fn diff_activity(diff: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn a_probe_dir_is_created_private_and_removed_on_drop() {
@@ -902,7 +843,6 @@ mod tests {
         assert!(path.is_dir());
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
             let mode = std::fs::metadata(&path).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o700);
         }
@@ -917,15 +857,11 @@ mod tests {
         std::fs::create_dir_all(&path).unwrap();
         std::fs::write(path.join("agent-device-token"), "t").unwrap();
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         let dir = ProbeDir::create(path.clone()).unwrap();
         assert!(path.join("agent-device-token").is_file(), "the token stays");
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
             let mode = std::fs::metadata(&path).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o700);
         }
@@ -937,11 +873,13 @@ mod tests {
     #[test]
     fn a_probe_dir_refuses_a_symlink_at_its_path() {
         let root = crate::testing::TempDir::new();
-        let target = root.path().join("elsewhere");
+        let (target, link) = (root.path().join("elsewhere"), root.path().join("warm-3"));
         std::fs::create_dir_all(&target).unwrap();
-        let link = root.path().join("warm-3");
         std::os::unix::fs::symlink(&target, &link).unwrap();
-        assert!(ProbeDir::create(link).is_err());
+        let Err(crate::error::CoreError::Io(e)) = ProbeDir::create(link) else {
+            panic!()
+        };
+        assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists);
         assert!(target.is_dir(), "the link's target is left alone");
     }
 

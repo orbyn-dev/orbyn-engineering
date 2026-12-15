@@ -1,11 +1,13 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import "../../../app/routeScreens.test-support";
 import { App } from "../../../app/App";
 import { useUi } from "../../../product/state/ui";
 import { installMockFetch } from "../../../test-support";
+import { api } from "../api";
+import { CloneJobs, trackClone } from "./CloneJobs";
 
 let mock: MockApi;
 
@@ -85,8 +87,7 @@ describe("a clone that fails", () => {
     const user = await clone("https://example.com/team/repo.git");
     const toast = await failure();
     // Structural stand-in for a bounding box: jsdom lays nothing out, so assert the layers differ.
-    // The toast is in the fixed stack (anchored beside or away from the sidebar, see
-    // styles/toastLayer.test.ts); the Engines chip is the sidebar footer's update pill.
+    // The toast is in the fixed `.toasts` stack; the Engines chip is the sidebar footer's update pill.
     const chip = await screen.findByRole("button", { name: /Updates available/ });
     expect(chip).toHaveTextContent("Engines 1");
     expect(chip.closest(".sidebar")).not.toBeNull();
@@ -110,4 +111,59 @@ it("keeps a confirmation in the polite stack: no error mark and no alert", async
   expect(toast.querySelector(".toast-failed")).toBeNull();
   expect(toast.closest('[role="alert"]')).toBeNull();
   expect(toast.closest('[aria-live="assertive"]')).toBeNull();
+});
+
+describe("visibility-gated polling", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    Object.defineProperty(document, "hidden", { configurable: true, value: false });
+  });
+
+  it("does not poll while document.hidden is true and refreshes immediately on visibilitychange", async () => {
+    vi.useFakeTimers();
+    let hidden = true;
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
+    const job = {
+      id: "c-vis-1",
+      url: "https://example.com/team/vis.git",
+      name: "vis",
+      path: null,
+      state: "running" as const,
+      project: null,
+      error: null,
+      used_https: false,
+      started_at: "2026-01-01T00:00:00Z",
+    };
+    const clonesSpy = vi.spyOn(api, "clones").mockResolvedValue([{ ...job, state: "done", project: {
+      id: "p-vis",
+      name: "vis",
+      path: "/code/vis",
+      trusted: true,
+      is_git: true,
+      created_at: "2026-01-01T00:00:00Z",
+      managed: false,
+      scratch: false,
+    } }]);
+    const onDone = vi.fn();
+
+    render(<CloneJobs />);
+    act(() => trackClone(job, onDone));
+    expect(screen.getByText("Cloning vis")).toBeVisible();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(clonesSpy).not.toHaveBeenCalled();
+
+    hidden = false;
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(clonesSpy).toHaveBeenCalledTimes(1);
+    expect(onDone).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Cloning vis")).toBeNull();
+  });
 });

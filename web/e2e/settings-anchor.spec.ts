@@ -62,15 +62,18 @@ for (const width of [390, 1360]) {
     await page.setViewportSize({ width, height: 760 });
     await openSettings(page, "/settings/diffs?project=mock%3Ap-app&checkout=p-app");
     const nav = page.getByRole("navigation", { name: "Settings sections" });
-    await expect(nav.getByRole("group")).toHaveCount(6);
-    await expect(nav.getByRole("group", { name: "Projects & code review" }).getByRole("link", { name: "Diffs & pull requests" })).toHaveAttribute("aria-current", "page");
+    await expect(nav.getByRole("link")).toHaveCount(6);
+    await expect(nav.getByRole("link", { name: "Chat & Code", exact: true })).toHaveAttribute("aria-current", "page");
+    const pages = page.getByRole("navigation", { name: "Settings pages" });
+    await expect(pages.getByRole("link", { name: "Diffs & pull requests" })).toHaveAttribute("aria-current", "page");
     const row = page.locator("#diffs-open-pull-request-links-here");
     const selected = row.getByRole("radio", { checked: true });
     const before = await selected.innerText();
     const search = page.getByRole("searchbox", { name: "Search settings" });
     await search.fill("PR");
     const link = page.getByRole("link", { name: "Open pull request links here · Diffs & pull requests" });
-    await expect(link).toContainText("Projects & code review › Diffs & pull requests");
+    await expect(link).toContainText("Chat & Code › Diffs & pull requests");
+    await expect(link).toHaveAttribute("href", "#/settings/diffs/open-pull-request-links-here?project=mock%3Ap-app&checkout=p-app");
     await expect(link).toBeInViewport();
     await search.press("Enter");
     await expect(row).toBeFocused();
@@ -78,6 +81,9 @@ for (const width of [390, 1360]) {
     await expect(selected).toHaveText(before);
     await expect(page).toHaveURL(/project=mock%3Ap-app&checkout=p-app/);
     await expect(search).toHaveValue("");
+    await page.reload();
+    await expect(row).toBeFocused();
+    await expect(selected).toHaveText(before);
     await search.fill("shortcut");
     await expect(page.getByLabel("Search results").getByRole("link", { name: "Keybindings" })).toBeVisible();
     await page.getByRole("button", { name: "Clear search", exact: true }).click();
@@ -193,12 +199,12 @@ test("the phone chip row keeps a tabbed chip's focus ring inside its scroller", 
   expect(first!.overflowY).toBe("hidden");
   expect(first!.outlineStyle).toBe("solid");
   expect(fits(first!)).toBe(true);
-  let last: Measured | null = null;
-  for (let press = 0; press < 40 && last === null; press += 1) {
-    await page.keyboard.press("Tab");
-    const one = await measured();
-    if (one?.text === "Labs") last = one;
-  }
+  const chips = page.getByRole("navigation", { name: "Settings sections" }).getByRole("link");
+  await expect(chips.last()).toHaveAccessibleName("Account & usage");
+  const count = await chips.count();
+  for (let i = 1; i < count; i += 1) await page.keyboard.press("Tab");
+  await expect(chips.last()).toBeFocused();
+  const last = await measured();
   expect(last, "keyboard focus reaches the last section chip").not.toBeNull();
   expect(fits(last!)).toBe(true);
 });

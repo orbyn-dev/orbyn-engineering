@@ -1,9 +1,12 @@
 import { Check, Copy, Loader2 } from "lucide-react";
 import {
+  useEffect,
   useId,
+  useRef,
   useState,
   type AnchorHTMLAttributes,
   type ButtonHTMLAttributes,
+  type HTMLAttributes,
   type ReactNode,
   type Ref,
 } from "react";
@@ -37,7 +40,7 @@ export function Button({
       {...rest}
       className={buttonClass(tone, small, className)}
       disabled={disabled || busy}
-      aria-busy={busy || undefined}
+      aria-busy={busy ? true : rest["aria-busy"]}
     >
       {busy ? <Loader2 size={16} className="spin" aria-hidden /> : icon}
       {children}
@@ -64,16 +67,19 @@ interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   ref?: Ref<HTMLButtonElement>;
   label: string;
   pressed?: boolean;
+  busy?: boolean;
 }
 
-export function IconButton({ label, pressed, title, children, className, ...rest }: IconButtonProps) {
+export function IconButton({ label, pressed, busy, title, children, className, disabled, ...rest }: IconButtonProps) {
   return (
     <button
       type="button"
       {...rest}
       className={["icon-btn", className ?? ""].filter(Boolean).join(" ")}
-      aria-label={label}
+      disabled={disabled || busy}
+      aria-label={rest["aria-label"] ?? label}
       aria-pressed={pressed}
+      aria-busy={busy ? true : rest["aria-busy"]}
       title={title ?? label}
     >
       {children}
@@ -114,9 +120,14 @@ export function Field({ label, hint, error, children }: FieldProps) {
 
 export type PillTone = "neutral" | "accent" | "warn" | "danger" | "info";
 
-export function Pill({ tone = "neutral", children, title }: { tone?: PillTone; children: ReactNode; title?: string }) {
+interface PillProps extends HTMLAttributes<HTMLSpanElement> {
+  tone?: PillTone;
+  children: ReactNode;
+}
+
+export function Pill({ tone = "neutral", children, className, ...rest }: PillProps) {
   return (
-    <span className={`pill pill-${tone}`} title={title}>
+    <span {...rest} className={["pill", `pill-${tone}`, className ?? ""].filter(Boolean).join(" ")}>
       {children}
     </span>
   );
@@ -124,13 +135,29 @@ export function Pill({ tone = "neutral", children, title }: { tone?: PillTone; c
 
 export function CopyCommand({ command, label }: { command: string; label: string }) {
   const [copied, setCopied] = useState(false);
+  const resetTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      clearTimeout(resetTimer.current);
+    };
+  }, []);
+
   const copy = async () => {
+    clearTimeout(resetTimer.current);
     try {
       await navigator.clipboard.writeText(command);
+      if (!mounted.current) return;
       setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
+      resetTimer.current = setTimeout(() => {
+        resetTimer.current = undefined;
+        setCopied(false);
+      }, 1500);
     } catch {
-      setCopied(false);
+      if (mounted.current) setCopied(false);
     }
   };
   return (

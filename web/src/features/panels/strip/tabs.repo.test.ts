@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from "vitest";
 import { fileTabId } from "../../../product/state/ui";
 import { fileTabFolders, tabOf } from "./tabs";

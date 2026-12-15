@@ -71,6 +71,9 @@ async fn background_hold_defers_close_session_until_task_ends() {
         custom_events(&events, "background.task.ended").is_empty(),
         "held task must not be marked failed on RunFrame::Done"
     );
+    // Flush earlier requests through the same host before checking its log.
+    let connection = rig.pool.acquire().await.unwrap();
+    connection.request("ping", Value::Null).await.unwrap();
     // closeSession must not have been sent yet while the task is still open.
     assert!(
         !rig.log()
@@ -79,22 +82,21 @@ async fn background_hold_defers_close_session_until_task_ends() {
         "closeSession must be deferred while task-hold-1 is open"
     );
 
-    // Wait for the stand-in's delayed ended frame to arrive on the post-run observer.
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
-    loop {
-        let saw_ended = post_run.lock().unwrap().iter().any(|(tid, ev)| {
-            tid == &expected_thread
-                && matches!(ev, AgUiEvent::Custom { name, value } if name == "background.task.ended" && value["taskId"] == "task-hold-1")
-        });
-        if saw_ended {
-            break;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "timed out waiting for post-run background.task.ended"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    // Only now may the stand-in deliver the post-run ended frame.
+    connection.fire("releaseHeldTask", Value::Null);
+    crate::testing::poll_until(Duration::from_secs(3), || {
+        post_run
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(tid, ev)| {
+                tid == &expected_thread
+                    && matches!(ev, AgUiEvent::Custom { name, value } if name == "background.task.ended" && value["taskId"] == "task-hold-1")
+            })
+            .then_some(())
+    })
+    .await
+    .expect("timed out waiting for post-run background.task.ended");
 
     let ended = post_run
         .lock()
@@ -111,21 +113,14 @@ async fn background_hold_defers_close_session_until_task_ends() {
     assert_eq!(ended["exitCode"], 0);
 
     // Once the last open task ended, the deferred closeSession is sent.
-    let close_deadline = tokio::time::Instant::now() + Duration::from_secs(2);
-    loop {
-        if rig
-            .log()
+    crate::testing::poll_until(Duration::from_secs(2), || {
+        rig.log()
             .iter()
             .any(|entry| entry["type"] == "closeSession")
-        {
-            break;
-        }
-        assert!(
-            tokio::time::Instant::now() < close_deadline,
-            "expected deferred closeSession after last task ended"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+            .then_some(())
+    })
+    .await
+    .expect("expected deferred closeSession after last task ended");
 
     rig.pool.shutdown().await;
 }
@@ -238,21 +233,19 @@ async fn stop_task_routes_cleanly_to_open_background_task() {
         "expected stopTask request in host log"
     );
 
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
-    loop {
-        let saw_stopped = post_run.lock().unwrap().iter().any(|(tid, ev)| {
-            tid == &thread_id
-                && matches!(ev, AgUiEvent::Custom { name, value } if name == "background.task.ended" && value["state"] == "stopped")
-        });
-        if saw_stopped {
-            break;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "timed out waiting for stopped background.task.ended"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    crate::testing::poll_until(Duration::from_secs(2), || {
+        post_run
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(tid, ev)| {
+                tid == &thread_id
+                    && matches!(ev, AgUiEvent::Custom { name, value } if name == "background.task.ended" && value["state"] == "stopped")
+            })
+            .then_some(())
+    })
+    .await
+    .expect("timed out waiting for stopped background.task.ended");
 
     rig.pool.shutdown().await;
 }

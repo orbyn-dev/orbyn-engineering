@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { checkCloneSource, cloneAddress } from "./cloneSource";
 

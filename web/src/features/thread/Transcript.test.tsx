@@ -4,20 +4,20 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useUi } from "../../product/state/ui";
 import { Transcript } from "./Transcript";
-import { Minimap } from "./Minimap";
-import { ThreadFind } from "./ThreadFind";
+import { Minimap } from "./view/Minimap";
+import { ThreadFind } from "./view/ThreadFind";
 import type { Approval } from "../../api/types";
 import { forgetOpenState } from "../../ui/openState";
 import { useWorkspace } from "../../product/state/workspace";
-import { LedgerPin } from "./LedgerPin";
-import { findMatches } from "./threadSearch";
-import { rangesIn } from "./ThreadFind";
+import { LedgerPin } from "./session/LedgerPin";
+import { findMatches } from "./view/threadSearch";
+import { rangesIn } from "./view/ThreadFind";
 import { emptyLog } from "../../product/timeline/projection";
 import type { ApprovalItem, MessageItem, ThreadItem, ToolItem } from "../../product/timeline/types";
 import { useThreadLogs } from "../../product/state/threadLogs";
 import { arrangeTimeline } from "../../product/timeline/timeline";
-import { transcriptFor } from "./transcriptRegistry";
-import { estimateRow, sizesFor } from "./windowing";
+import { transcriptFor } from "./timeline/transcriptRegistry";
+import { estimateRow, sizesFor } from "./timeline/windowing";
 
 /**
  * jsdom has no layout, so this gives the transcript a small one: every `.item` is HEIGHT tall
@@ -149,11 +149,11 @@ afterEach(() => {
 });
 
 describe("Transcript windowing", () => {
-  it("mounts only the rows near the view and keeps the full scroll height", () => {
-    const items = turns(500); // 1,000 rows
+  it("keeps the full scroll height with fewer than 40 mounted rows across 10,000 messages", () => {
+    const items = turns(5_000);
     load("t-window", items);
     render(<Transcript threadId="t-window" active={false} />);
-    expect(mountedRows()).toBeGreaterThan(0);
+    expect(mountedKeys()).toContain("msg:a4999");
     expect(mountedRows()).toBeLessThan(40);
     // The page is as tall as if every row were mounted: each row at its measured height, or at its
     // estimate until it has been on screen, with the 16px gaps and the column's 24px padding.

@@ -174,9 +174,9 @@ describe("terminal input", () => {
     expect(within(modes).getByRole("button", { name: "Suggest" })).toHaveAttribute("aria-pressed", "true");
     expect(field).toHaveAttribute("placeholder", "Type a command, or ask a question");
     expect(screen.getByRole("button", { name: /History/ })).toBeVisible();
-    expect(screen.getByText(/Shift\+Enter new line · Tab complete · Ctrl\+R history · Ctrl\+\/ mode/)).toBeVisible();
+    expect(screen.getByText(/↵ Run · (?:⌘K|Ctrl\+K) Clear/)).toBeVisible();
     await user.type(field, "git push");
-    expect(document.querySelector(".term-input-chip")).toHaveTextContent("Shell");
+    expect(document.querySelector(".term-input-chip")).toBeNull();
     // The rest of the earlier command follows the cursor in grey, and the right arrow takes it.
     expect(document.querySelector(".term-input-ghost")).toHaveTextContent("origin fix/login");
     await user.keyboard("{ArrowRight}");
@@ -250,7 +250,7 @@ describe("terminal input", () => {
       expect(document.querySelector(".term-input-chip")).toHaveTextContent("Prompt to Claude");
       expect(screen.getByText(/Reads like a question\. Enter sends it as a prompt to Claude \(Sonnet\); Esc keeps it in the shell\./)).toBeTruthy();
       await user.keyboard("{Escape}");
-      expect(document.querySelector(".term-input-chip")).toHaveTextContent("Shell");
+      expect(document.querySelector(".term-input-chip")).toBeNull();
       expect(screen.getByText(/Nothing is sent to Claude/)).toBeTruthy();
       await user.keyboard("{Enter}");
       expect(write).toHaveBeenCalledExactlyOnceWith("why does the redirect test fail?\r");
@@ -274,7 +274,7 @@ describe("terminal input", () => {
       expect(options).toHaveLength(1);
       expect(options[0]).toHaveTextContent("checkout");
       expect(options[0]).toHaveTextContent("Switch branch or restore files");
-      expect(screen.getByText(/Enter runs/)).toBeVisible();
+      expect(screen.getByText(/↵ Run · (?:⌘K|Ctrl\+K) Clear/)).toBeVisible();
 
       const css = readFileSync(join(process.cwd(), "src/styles/terminalInput.css"), "utf8");
       expect(css).toMatch(/\.term-input-pop\s*\{[^}]*left:\s*0;[^}]*right:\s*0;/s);

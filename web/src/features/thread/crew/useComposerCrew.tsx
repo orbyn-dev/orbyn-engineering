@@ -331,7 +331,6 @@ export function useComposerCrew(
       <div className="crew-reply-bar" role="status" aria-label={`Replying to ${replyTarget.botName}`}>
         <span className="crew-reply-bar-copy">
           Replying to <strong>{replyTarget.botName}</strong>
-          <span className="crew-rtask">{replyTarget.taskId}</span>
         </span>
         <button
           type="button"

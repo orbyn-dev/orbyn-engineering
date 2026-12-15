@@ -1,5 +1,6 @@
 import { useState } from "react";
 import "./codemode.css";
+import { NativeButton } from "../../ui/native";
 import { LIMITS, scriptLines, scriptMeta, shortHash, sizeLabel } from "./model";
 
 const EXCERPT_LINES = 5;
@@ -39,16 +40,16 @@ export function ScriptBox({ script, sha, defaultOpen = false }: { script: string
       </pre>
       {more > 0 ? (
         <div className="cm-sf">
-          <button type="button" onClick={() => setPages((count) => count + 1)}>
+          <NativeButton variant="ghost" size="sm" onClick={() => setPages((count) => count + 1)}>
             Show {Math.min(more, LIMITS.scriptPage)} more lines
-          </button>
+          </NativeButton>
         </div>
       ) : null}
       {canOpen ? (
         <div className="cm-sf">
-          <button type="button" aria-expanded={open} onClick={() => { setOpen(!open); setPages(1); }}>
+          <NativeButton variant="ghost" size="sm" aria-expanded={open} onClick={() => { setOpen(!open); setPages(1); }}>
             {open ? "Hide script" : openLabel}
-          </button>
+          </NativeButton>
         </div>
       ) : null}
     </div>

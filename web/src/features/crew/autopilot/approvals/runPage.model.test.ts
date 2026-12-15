@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { BackgroundCrew } from "../../../../generated/BackgroundCrew";
 import type { BackgroundRun } from "../../../../generated/BackgroundRun";

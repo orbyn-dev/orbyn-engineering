@@ -133,8 +133,8 @@ test("a thread in two repositories gets one task folder and one branch in each, 
   const boxes = picks.getByRole("checkbox");
   await expect(boxes.nth(0)).toBeChecked();
   await expect(boxes.nth(1)).toBeChecked();
-  await expect(dialog.getByLabel("Branch in my-repo")).toHaveValue("main");
-  await expect(dialog.getByLabel("Branch in second-repo")).toHaveValue("main");
+  await expect(dialog.getByLabel("Branch in my-repo")).toHaveText("main");
+  await expect(dialog.getByLabel("Branch in second-repo")).toHaveText("main");
 
   // Start is one write: the service makes the thread, the task folder and a worktree per repository.
   const started = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === `/api/projects/${projectId}/repo-threads`);

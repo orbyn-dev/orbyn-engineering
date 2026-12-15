@@ -18,7 +18,7 @@ describe("saved-preference migration", () => {
   it("moves the old default width and turns folders on, once", async () => {
     put({ sidebarWidth: 208, projectFolders: false });
     const first = await load();
-    expect(first.getState().sidebarWidth).toBe(224);
+    expect(first.getState().sidebarWidth).toBe(248);
     expect(first.getState().projectFolders).toBe(true);
     expect(first.getState().foldersNotice).toBe(true);
     expect(localStorage.getItem(MARKER)).toBe("1");
@@ -40,7 +40,7 @@ describe("saved-preference migration", () => {
   it("migrates a 208 width silently when folders were already on", async () => {
     put({ sidebarWidth: 208, projectFolders: true });
     const ui = await load();
-    expect(ui.getState().sidebarWidth).toBe(224);
+    expect(ui.getState().sidebarWidth).toBe(248);
     expect(ui.getState().foldersNotice).toBe(false);
   });
 
@@ -56,14 +56,14 @@ describe("saved-preference migration", () => {
   it("does not announce itself on a first run", async () => {
     const ui = await load();
     expect(ui.getState().foldersNotice).toBe(false);
-    expect(ui.getState().sidebarWidth).toBe(224);
+    expect(ui.getState().sidebarWidth).toBe(248);
     expect(localStorage.getItem(MARKER)).toBe("1");
   });
 
   it.each([["not json{"], ["[1,2]"], ['"text"'], ["null"]])("ignores corrupt or non-object prefs: %s", async (raw) => {
     localStorage.setItem(KEY, raw);
     const ui = await load();
-    expect(ui.getState().sidebarWidth).toBe(224);
+    expect(ui.getState().sidebarWidth).toBe(248);
     expect(ui.getState().foldersNotice).toBe(false);
   });
 
@@ -85,7 +85,7 @@ describe("saved-preference migration", () => {
     vi.restoreAllMocks();
     expect(localStorage.getItem(MARKER)).toBeNull();
     // Storage works again: the migration runs on the next load.
-    expect((await load()).getState().sidebarWidth).toBe(224);
+    expect((await load()).getState().sidebarWidth).toBe(248);
   });
 
   it("survives an old build rewriting the prefs without any marker of its own", async () => {

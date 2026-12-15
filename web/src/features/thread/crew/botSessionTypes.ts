@@ -12,13 +12,6 @@ export interface BotToolCallItem {
   running?: boolean;
 }
 
-export interface BotSubWorkerItem {
-  id: string;
-  label: string;
-  status: string;
-  depth: 1;
-}
-
 /**
  * Structural alias of `DelegatedBotSummary` including the live delegation bridge fields
  * (`worker_thread_id`, `worktree`, `owned_paths`, `context_percent`,
@@ -38,7 +31,6 @@ export interface BotSessionPanelProps {
   contextPercent?: number | null;
   subagents?: FlowSubagents | null;
   helpers?: readonly FlowSubagentRow[];
-  subWorkers?: readonly BotSubWorkerItem[];
   toolCalls?: readonly BotToolCallItem[];
   onStop?: (botId: string) => void;
   onViewDiff?: () => void;

@@ -2,7 +2,6 @@
  * The app is an application, not a page: dragging across its chrome selects nothing and the pointer stays an
  * arrow. Text people read and copy opts back in below. user-select is not inherited past an explicit value, so an
  * opted-in container keeps any inner element (a diff's line numbers) that sets none itself.
- * Keep the opt-in list in sync with selection.test.ts.
  */
 html,
 body,
@@ -23,9 +22,12 @@ body,
   user-select: none !important;
 }
 
-/* Transcript, markdown, code, tool output, diffs and previews. */
+/* Transcript, markdown, code, tool output, diffs, tables and previews. */
 .msg-bubble,
 .md,
+pre,
+code,
+table,
 .code-card,
 .tool-output,
 .tool-inspect,
@@ -65,8 +67,27 @@ body,
 .terminal-host,
 /* Command blocks: the command and its output are text people copy. */
 .cb-cmd,
-.cb-out,
-/* Fields. */
+.cb-out {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+/* UI chrome stays non-selectable even when nested inside selectable containers. */
+.sidebar,
+.topbar,
+.btn,
+.icon-btn,
+.menu,
+.popup-menu,
+.segmented,
+.segment,
+.native-disclosure-head,
+.pill {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Fields remain selectable even inside chrome regions such as sidebars and topbars. */
 input,
 textarea,
 [contenteditable]:not([contenteditable="false"]),

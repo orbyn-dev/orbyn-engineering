@@ -6,13 +6,12 @@ import type { Scenario } from "../../../mock/api";
 import { installMockFetch } from "../../test-support";
 import { useConnection } from "../../product/state/connection";
 import { CrewSettingsSection } from "./autopilot/approvals/CrewSettings";
-import { FlowZoom } from "./flow/live/FlowZoom";
 import { NeedsYouInbox } from "./needsyou/NeedsYouInbox";
 import { auditA11y } from "./shared/a11yAudit.test-support";
 
 /**
- * The accessibility pass over the live Crew screens: the Inbox with its question rows and chips, the task
- * zoom, and Settings › Crew. Each is rendered on the real routes (the mock service) and audited for what a
+ * The accessibility pass over the live Crew screens: the Inbox with its question rows and chips, and
+ * Settings › Crew. Each is rendered on the real routes (the mock service) and audited for what a
  * keyboard or a screen reader meets that needs no layout: names on every control, heading order, ids and references that
  * resolve, no positive tabindex. The chips are then driven by keyboard alone.
  */
@@ -34,12 +33,6 @@ describe("the live Crew screens pass the structural audit", () => {
     const { container } = open("crew-inbox-question", <NeedsYouInbox />);
     const list = await screen.findByRole("list", { name: "Needs you" });
     await within(list).findAllByRole("listitem");
-    expect(auditA11y(container)).toEqual([]);
-  });
-
-  it("Task zoom", async () => {
-    const { container } = open("crew", <FlowZoom id="task-redirect" onBack={() => undefined} />);
-    await screen.findByRole("list", { name: "Stages" });
     expect(auditA11y(container)).toEqual([]);
   });
 

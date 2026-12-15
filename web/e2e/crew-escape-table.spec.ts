@@ -42,8 +42,9 @@ async function pageSurface(page: Page) {
 /** Opens the table and walks the window until the container query measures `target` px across. */
 async function openAtWidth(page: Page, target: number) {
   await page.setViewportSize({ width: 640, height: 900 });
-  await page.goto(`/__mock/scenario/${SCENARIO}`, { waitUntil: "domcontentloaded" });
-  await page.goto(`/${ROUTE}`, { waitUntil: "domcontentloaded" });
+  // Enter the intended deep link on first boot, before the root route can restore another page.
+  const to = encodeURIComponent(`/${ROUTE}`);
+  await page.goto(`/__mock/scenario/${SCENARIO}?to=${to}`, { waitUntil: "domcontentloaded" });
   await expect(page.locator(".cx-esc-table")).toBeVisible();
   for (let step = 0; step < 8; step += 1) {
     const { content, query } = await pageSurface(page);

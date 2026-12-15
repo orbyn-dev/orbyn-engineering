@@ -1,5 +1,6 @@
 // The Needs you inbox's row. Every source (held commands, stops, the Review queue, background runs) maps to one
 // `NeedsItem`; the screens draw nothing else. A field a source does not state is null, never a guess.
+import type { StepWatch } from "../../../generated/StepWatch";
 import type { Risk } from "../autopilot/approvals/model";
 import type { NeedsYouKind } from "../../../generated/NeedsYouKind";
 
@@ -59,6 +60,7 @@ export interface NeedsAction {
 }
 
 export interface NeedsItem {
+  stepWatch?: StepWatch;
   /** Stable across reads: `<source>:<id>`. */
   id: string;
   kind: NeedsKind;

@@ -1,59 +1,44 @@
 name: CI
+run-name: CI • ${{ inputs.mode == 'diagnose-web' && 'diagnose-web (diagnostic only)' || inputs.mode || 'full' }} requested • ${{ github.ref_name }}
 
-# Time budget: a pull request runs a light set and should turn green within about 8
-# minutes. Estimates until measured on a real run: Cheap checks about 1.4, Web about 3,
-# Engine host about 1, Rust build (nextest and doc tests) about 6.6 from the start of the
-# run, Rust clippy about 2.5, all in parallel. Measured before this change: 10.8 minute median over 30 pull request runs,
-# with changes, Cheap checks and Rust in series (about 9.1 minutes on the critical path).
-# Expect about 8.3 minutes now (estimate). A run over the budget is a defect to fix at its
-# slowest step, not drift to accept. Each Rust shard also installs the E2E headless shell for
-# the browser tests (#1575), about a minute more per shard (estimate): `npm ci` in web is
-# cached and the shell download is the E2E one.
+# Option A CI split: this heavy workflow runs on manual `workflow_dispatch` only — e.g. from
+# the GitHub Actions UI or `gh workflow run ci.yml --ref <branch>` — defaulting to the full multi-OS
+# suite (Rust on Linux/macOS/Windows, Web, Engine host, E2E, desktop builds, and packaged smoke).
 #
-# On a pull request: Cheap checks, Web, Engine host and Rust on Linux (clippy and tests as two parallel jobs), each scoped by
-# the changes job to what the diff can affect. Nothing else builds: no browser suite, no
-# Windows or macOS Rust, no desktop build, no packaged app.
-# On push to main, the nightly schedule and manual runs: the full suite on every OS, as
-# release gates need. A pull request that risks more than the light set (desktop shell,
-# packaging, Windows or macOS only code) gets the same full run on demand: add the
-# `full-ci` label, or run this workflow by hand on the branch. The label runs everything
-# on every OS on each push while it stays on the pull request.
+# Fast PR checks run automatically on every pull request in separate lightweight workflows:
+#   - Title (`.github/workflows/pr-title.yml`)
+#   - Commit trailers (`.github/workflows/pr-commit-trailers.yml`)
+#   - PR AI usage (`.github/workflows/pr-ai-usage.yml`)
+#   - Arch guardrails (`.github/workflows/arch-guardrails.yml`)
+#   - Real-spec smoke (`.github/workflows/real-smoke.yml`, informational)
+#   - Contributor licence agreement (`.github/workflows/cla.yml`)
+#
 # The ruleset on main requires one code-owner approval and no status checks, so no check
-# name below gates a merge; the names below are the ones these jobs report, and each passes
-# when its heavy job was left out by design. If a merge turns main red, the person who
-# merged it fixes or reverts it.
-# Disabled on GitHub at the moment (#2186): none of the triggers below fire, so nothing here runs on a
-# pull request, a push to main, the nightly schedule or by hand, and each paragraph above says what it
-# does once it is enabled again. The local commands in CONTRIBUTING.md are the checks in the meantime.
+# name below gates a merge; the aggregate names below are kept intact for manual full runs
+# (`scripts/check_ci_required_names.py`). If a merge turns main red, the person who merged
+# it fixes or reverts it.
 on:
-  push:
-    branches: [main]
-  pull_request:
-    types: [opened, synchronize, reopened, labeled]
-  schedule:
-    - cron: "17 3 * * *"
   workflow_dispatch:
+    inputs:
+      mode:
+        description: Verification scope (affected compares the entire branch with main)
+        type: choice
+        default: full
+        options:
+          - full
+          - affected
+          - diagnose-web
 
 permissions:
   contents: read
 
-# A new push to a pull request cancels its older run. Runs on main never cancel.
+# Keep explicit full runs independent of scoped requests at the same revision.
 concurrency:
-  # A label other than full-ci gets a group of its own, so labelling a pull request never cancels its running checks.
-  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}{1}', github.event.pull_request.number, (github.event.action == 'labeled' && github.event.label.name != 'full-ci') && format('-label-{0}', github.run_id) || '') || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.sha }}-${{ inputs.mode || 'full' }}
+  cancel-in-progress: false
 
 jobs:
-  # Decides which checks a pull request can affect. A heavy job the change cannot affect
-  # is skipped at the job level, so it never takes a runner or waits in the queue. A
-  # skipped matrix job reports under its unexpanded name, so no aggregate name is a heavy
-  # job: each aggregate name belongs to a small always-running job (the "aggregate checks"
-  # below) that passes when the heavy job succeeded or was skipped by the scope, and fails
-  # when it failed, was cancelled, or was skipped although the scope asked for it.
-  # scripts/check_ci_required_names.py keeps each of these names produced exactly once.
-  # Pushes to main, nightly, manual runs, a pull request with the `full-ci` label and any
-  # path this does not recognise run everything on every OS. Any other pull request runs the
-  # light set: only the Rust (Linux), Web and Engine host scopes below can be true.
+  # Aggregates require successful selected jobs. Only out-of-scope jobs may skip.
   changes:
     name: Changes
     # Local runner only when the repository variable CI_RUNNER is 'local', the pull request is not from a fork and the actor is not Dependabot. A pull request can still edit this expression for its own run: the real controls are the runner group's repository access and the fork approval policy.
@@ -76,43 +61,9 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - id: scope
-        shell: bash
         env:
-          EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.pull_request.base.sha }}
-          FULL_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
-        run: |
-          mac='{"os":"macos-15","bundles":"app","codex":"codex"}'
-          win='{"os":"windows-2022","bundles":"nsis","codex":"codex.cmd"}'
-          all() { for k in rust web engine_host e2e desktop windows windows_rust rust_macos full; do echo "$k=true" >> "$GITHUB_OUTPUT"; done; echo "desktop_matrix={\"include\":[$mac,$win]}" >> "$GITHUB_OUTPUT"; echo "desktop_lint=false" >> "$GITHUB_OUTPUT"; echo "Running every check: $1"; }
-          if [ "$EVENT" != "pull_request" ]; then all "not a pull request"; exit 0; fi
-          if [ "$FULL_LABEL" = true ]; then all "the full-ci label"; exit 0; fi
-          if ! files=$(git diff --no-renames --name-only "$BASE"...HEAD); then all "could not compare with the base"; exit 0; fi
-          docs='^(docs/|[^/]+\.md$|\.github/ISSUE_TEMPLATE/|\.github/pull_request_template\.md$|\.github/(CODEOWNERS|labeler\.yml|labels\.json|dependabot\.yml)$)'
-          rust='^(crates/|Cargo\.(toml|lock)$|desktop/src-tauri/|scripts/|web/src/generated/|\.github/workflows/|docs/crew/protocol/|engine-host/entitlements\.plist$)'
-          # The Crew Protocol's schemas, examples and cases are documentation, but a Rust test
-          # (crates/orbyn-contracts/tests/crew_protocol/main.rs) validates them, so they count as code.
-          protocol='^docs/crew/protocol/'
-          web='^(web/|\.github/workflows/)'
-          engine_host='^(engine-host/|\.github/workflows/)'
-          desktop='^(desktop/|scripts/)'
-          code=$(printf '%s\n' "$files" | grep -Ev "$docs" | grep -v '^$' || true)
-          code=$(printf '%s\n%s\n' "$code" "$(printf '%s\n' "$files" | grep -E "$protocol" || true)" | grep -v '^$' || true)
-          unknown=$(printf '%s\n' "$code" | grep -Ev "$rust|$web|$desktop|$engine_host" | grep -v '^$' || true)
-          if [ -n "$unknown" ]; then all "unrecognised paths: $(echo $unknown)"; exit 0; fi
-          has() { printf '%s\n' "$code" | grep -Eq "$1" && echo true || echo false; }
-          r=$(has "$rust"); w=$(has "$web"); eh=$(has "$engine_host")
-          # The shell crate is outside the Cargo workspace, so the Linux clippy job never sees it (#1966). A pull request that
-          # changes it gets the macOS lint alone; the full runs lint it inside the desktop build.
-          l=$(has '^desktop/src-tauri/')
-          # A pull request without the full-ci label runs the light set only: Cheap checks, Web,
-          # Engine host and Rust on Linux. The browser suite, the desktop build, Windows and macOS Rust are
-          # left to main, the nightly run, manual runs and the label. The matrix keeps its macOS
-          # leg so it stays a valid matrix; its job is skipped.
-          e=false; k=false; x=false; y=false; m="[$mac]"
-          printf 'rust=%s\nweb=%s\nengine_host=%s\ne2e=%s\ndesktop=%s\nwindows=%s\nwindows_rust=%s\nrust_macos=false\nfull=false\ndesktop_matrix={"include":%s}\ndesktop_lint=%s\n' "$r" "$w" "$eh" "$e" "$k" "$x" "$y" "$m" "$l" >> "$GITHUB_OUTPUT"
-          echo "light pull request: rust=$r web=$w engine_host=$eh (add the full-ci label for the full suite)"
-          printf '%s\n' "$files"
+          MODE: ${{ inputs.mode }}
+        run: python3 scripts/ci/ci_scope.py
 
   # Format, types and lint, in about a minute and a half. The Linux Rust and Web jobs no longer
   # wait for it: they start with it, which takes it off the critical path (they used to start
@@ -127,8 +78,9 @@ jobs:
     env:
       RUST: ${{ needs.changes.outputs.rust }}
       WEB: ${{ needs.changes.outputs.web }}
+      ENGINE_HOST: ${{ needs.changes.outputs.engine_host }}
     steps:
-      - if: env.RUST == 'true' || env.WEB == 'true'
+      - if: env.RUST == 'true' || env.WEB == 'true' || env.ENGINE_HOST == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -140,12 +92,14 @@ jobs:
         run: cargo fmt --all --check
       - if: env.RUST == 'true'
         run: python3 scripts/test_check_rust_arch.py && python3 scripts/check_rust_arch.py
+      - if: env.RUST == 'true' || env.WEB == 'true' || env.ENGINE_HOST == 'true'
+        run: python3 scripts/test_structure_audit.py && python3 scripts/structure_audit.py --check scripts/structure-baseline.json
       - if: env.RUST == 'true'
-        run: python3 scripts/test_check_ci_required_names.py && python3 scripts/check_ci_required_names.py
+        run: python3 scripts/ci/test_ci_scope.py && python3 scripts/test_check_ci_required_names.py && python3 scripts/check_ci_required_names.py
       # The parity counter's own tests: scripts/ is Rust scope, so this runs whenever the counter changes.
       - if: env.RUST == 'true'
         run: python3 scripts/test_count_parity.py
-      - if: env.RUST == 'true' || env.WEB == 'true'
+      - if: env.RUST == 'true' || env.WEB == 'true' || env.ENGINE_HOST == 'true'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
@@ -156,6 +110,8 @@ jobs:
       # light pull request, so this guard runs here too, wherever scripts/ changes.
       - if: env.RUST == 'true'
         run: node --test scripts/macos-signing-config.test.mjs
+      - if: env.ENGINE_HOST == 'true' && env.WEB != 'true'
+        run: node web/scripts/arch-check.mjs
       - if: env.WEB == 'true'
         run: npm ci
         working-directory: web
@@ -193,6 +149,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           components: clippy
+      - name: Enable lld linker
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          if ! command -v ld.lld >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends lld
+          fi
+          if command -v ld.lld >/dev/null 2>&1; then
+            echo "RUSTFLAGS=${RUSTFLAGS:+$RUSTFLAGS }-C link-arg=-fuse-ld=lld" >> "$GITHUB_ENV"
+          fi
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: rust-linux
@@ -207,8 +174,27 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: npm ci
         working-directory: web
-      - run: npm run test:e2e:install
+      - name: Resolve Playwright version
+        id: pw
+        shell: bash
+        run: echo "version=$(node -p 'require("./web/node_modules/playwright-core/package.json").version')" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright browser
+        id: playwright-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: web/node_modules/playwright-core/.local-browsers
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-chromium-headless-shell-${{ steps.pw.outputs.version }}
+      - name: Install Playwright browser on cache miss
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: npm run test:e2e:install
         working-directory: web
+      - name: Verify Playwright browser binary
+        shell: bash
+        working-directory: web
+        run: |
+          if [ -z "$(find node_modules/playwright-core/.local-browsers -type f -name chrome-headless-shell 2>/dev/null | head -n 1)" ]; then
+            npm run test:e2e:install
+          fi
       # The nine browser tests in crates/orbynd (preview, service, web_links) need a browser.
       # This is the only Rust job that gets one: it runs on every Rust change, and its Linux
       # flags are the ones the browser suite already uses. ubuntu-24.04 restricts unprivileged
@@ -264,6 +250,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           components: clippy
+      - name: Enable lld linker
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          if ! command -v ld.lld >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends lld
+          fi
+          if command -v ld.lld >/dev/null 2>&1; then
+            echo "RUSTFLAGS=${RUSTFLAGS:+$RUSTFLAGS }-C link-arg=-fuse-ld=lld" >> "$GITHUB_ENV"
+          fi
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: rust-linux-clippy
@@ -351,10 +348,7 @@ jobs:
           need() { if [ "$2" = true ]; then [ "$1" = success ]; else [ "$1" = success ] || [ "$1" = skipped ]; fi; }
           [ "$CHANGES" = success ] && [ "$LINT" = success ] && need "$BUILD" "$SCOPE"
 
-  # Windows Rust tests, split into shards by test count (nextest --partition). One job took
-  # about 22 minutes (3.7 of them compiling, 19 running 1,600 tests on four cores); the test
-  # time divides almost linearly. Three shards (not six) keep one pull request's hosted-job count
-  # low: the Free plan allows 20 concurrent hosted jobs, so a run that fills them queues every other run.
+  # Split Windows Rust tests by count across three hosted jobs to limit runner contention.
   # Every shard compiles the same tests, so they share one cache that shard 1 saves.
   # CARGO_PROFILE_DEV_DEBUG=0 drops the debug info the tests never read (the linker writes
   # a large .pdb per test binary otherwise), and rust-lld links the 61 test binaries faster
@@ -363,8 +357,8 @@ jobs:
     name: Rust Windows shard ${{ matrix.shard }}/3
     needs: [changes, lint]
     if: needs.changes.outputs.rust == 'true' && needs.changes.outputs.windows_rust == 'true'
-    # Running time only. A shard took 14-16 minutes in a measured run; the cap is over twice that, so a hang fails early instead of after the default 360.
-    timeout-minutes: 35
+    # Hosted Windows runners reached about 1,300 of 2,800 tests per shard in 35 minutes.
+    timeout-minutes: 100
     # The two Rust jobs run on the local Windows runner only when the repository variable CI_RUNNER_WINDOWS is 'local', the pull request is not from a fork and the actor is not Dependabot. Unset means the hosted windows-2022 runner. A pull request can still edit this expression for its own run: the real controls are the runner group's repository access and the fork approval policy, and the runner should be a dedicated low-privilege user or VM with no other credentials. Set the variable only after the group serves this repository, and unset it when the machine is down: a job with no runner waits in the queue. The desktop build and packaged jobs stay hosted because their smoke test installs the app on the machine, and the cache warm job stays hosted so its cache matches hosted builds.
     runs-on: ${{ (vars.CI_RUNNER_WINDOWS == 'local' && github.event.pull_request.head.repo.fork != true && github.actor != 'dependabot[bot]') && fromJSON('["self-hosted","windows","orbyn-win"]') || 'windows-2022' }}
     env:
@@ -539,6 +533,16 @@ jobs:
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - name: Enable lld linker
+        shell: bash
+        run: |
+          if ! command -v ld.lld >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends lld
+          fi
+          if command -v ld.lld >/dev/null 2>&1; then
+            echo "RUSTFLAGS=${RUSTFLAGS:+$RUSTFLAGS }-C link-arg=-fuse-ld=lld" >> "$GITHUB_ENV"
+          fi
       # Same cache the shards used before, so the first build on a branch still restores it.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
@@ -612,8 +616,27 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: npm ci
         working-directory: web
-      - run: npm run test:e2e:install
+      - name: Resolve Playwright version
+        id: pw
+        shell: bash
+        run: echo "version=$(node -p 'require("./web/node_modules/playwright-core/package.json").version')" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright browser
+        id: playwright-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: web/node_modules/playwright-core/.local-browsers
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-chromium-headless-shell-${{ steps.pw.outputs.version }}
+      - name: Install Playwright browser on cache miss
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: npm run test:e2e:install
         working-directory: web
+      - name: Verify Playwright browser binary
+        shell: bash
+        working-directory: web
+        run: |
+          if [ -z "$(find node_modules/playwright-core/.local-browsers -type f -name chrome-headless-shell 2>/dev/null | head -n 1)" ]; then
+            npm run test:e2e:install
+          fi
       # No apt step: the runner image already carries Chrome's libraries, and
       # `playwright install-deps` took from 10 seconds to over 8 minutes on the apt
       # mirrors. If the headless shell ever lacks a library, it fails at launch.
@@ -690,6 +713,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # apple-metal's Swift bridge needs the macOS 26 SDK. The runner defaults to Xcode 16.
+      - name: Select the macOS SDK for Metal
+        if: runner.os == 'macOS'
+        run: echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           components: clippy, rustfmt

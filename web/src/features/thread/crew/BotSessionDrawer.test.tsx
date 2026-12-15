@@ -1218,7 +1218,7 @@ describe("Interactive BotSessionPanel", () => {
     expect(within(details).queryByText(/0 helpers/i)).toBeNull();
   });
 
-  it("reads bot.subagents and bot.helpers directly and suppresses legacy subWorkers when structured helpers exist", async () => {
+  it("reads bot.subagents and bot.helpers directly when structured helpers exist", async () => {
     const user = userEvent.setup();
     render(
       <BotSessionPanel
@@ -1237,7 +1237,6 @@ describe("Interactive BotSessionPanel", () => {
         }}
         threadId="thread-main"
         projectId="proj-1"
-        subWorkers={[{ id: "legacy-1", label: "Legacy Sub", status: "Running", depth: 1 }]}
       />,
     );
 
@@ -1246,6 +1245,5 @@ describe("Interactive BotSessionPanel", () => {
 
     expect(within(panel).getByText("Helpers (1)")).toBeInTheDocument();
     expect(within(panel).getByText("Verify Crew attribution helper")).toBeInTheDocument();
-    expect(within(panel).queryByText("Legacy Sub")).toBeNull();
   });
 });

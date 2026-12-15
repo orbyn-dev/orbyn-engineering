@@ -1,10 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { pullsApi } from "../../../api/pulls";
-import { api, ApiFailure } from "../../../api/client";
 import { dataChanged } from "../../../api/shell";
 import { COALESCE_MS, startDataRefresh } from "../../../lib/dataRefresh";
-import type { PullCheck, PullRequestDetail } from "../../../api/types";
+import type { PullCheck, PullDetailsResponse, PullRequestDetail } from "../../../api/types";
 import { useConnection } from "../../../product/state/connection";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
@@ -12,107 +10,73 @@ import { setRunLinkClient } from "../../crew";
 import { resetMergeOptions } from "../model/mergeOptions";
 import { PullDetail } from "./PullDetail";
 import { PullRepoScope } from "./pullRepo";
-
-const pull = (over: Record<string, unknown> = {}): PullRequestDetail["pull"] =>
-  ({
-    number: 142,
-    title: "Return to the page people came from",
-    url: "https://github.com/o/r/pull/142",
-    state: "open",
-    head: "fix/login",
-    base: "main",
-    author: "riley",
-    draft: false,
-    updated_at: null,
-    labels: [],
-    review_state: null,
-    checks_state: "pass",
-    checks: { total: 4, passing: 4, failing: 0, running: 0, failing_names: [] },
-    ...over,
-  }) as PullRequestDetail["pull"];
+import {
+  createPullsServer,
+  type FakePullsServer,
+  jsonResponse,
+  makePullDetail,
+  makeRecorder,
+} from "./support/fakePullsServer";
 
 const detail = (over: Record<string, unknown> = {}, mergeable = "mergeable"): PullRequestDetail =>
-  ({
-    pull: pull(over),
-    body: "Login now returns people back.",
-    checks: [],
-    comments: [],
-    mergeable,
-    reviewers: ["sam"],
-    head_sha: "abc",
-    base_sha: "def",
-    additions: 4,
-    deletions: 3,
-    changed_files: 2,
-    maintainer_can_modify: null,
-    auto_merge: false,
-  }) as PullRequestDetail;
+  makePullDetail(over as Partial<PullRequestDetail["pull"]>, { mergeable });
 
 const checks: PullCheck[] = [
   { name: "lint", state: "pass", url: null, workflow: null, description: null },
   { name: "e2e (macOS)", state: "fail", url: "https://example.com/log", workflow: null, description: "login ignores unsafe next values" },
 ];
 
-const show = async (response: PullRequestDetail | Promise<PullRequestDetail>) => {
-  vi.mocked(pullsApi.detail).mockImplementation(() => Promise.resolve(response));
+const flush = () => act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+
+let server: FakePullsServer;
+
+const show = async (response: PullRequestDetail) => {
+  server.detail = response;
   render(<PullDetail layout="page" projectId="p" number={142} />);
   // The detail loads first, then the extras read for its revision.
-  await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
-  await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+  await flush();
+  await flush();
 };
 
 /** The page opened the way the list's Crew run marker opens it: on the Run tab. */
 const showOnRun = async (response: PullRequestDetail = detail()) => {
-  vi.mocked(pullsApi.detail).mockImplementation(() => Promise.resolve(response));
+  server.detail = response;
   render(<PullDetail layout="page" projectId="p" number={142} initialTab="run" />);
-  await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
-  await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+  await flush();
+  await flush();
 };
-
-/** The run link read names a run; the Run page's own read has no service here, which is not what these tests are about. */
-const runLinkRead = () =>
-  vi.fn((input: unknown) =>
-    String(input).includes("/api/crew/flow/run-link")
-      ? Promise.resolve(new Response(JSON.stringify({ task: "task-redirect" }), { status: 200 }))
-      : Promise.resolve(new Response(JSON.stringify({ code: "not_found", message: "no run read here" }), { status: 404 })),
-  );
 
 beforeEach(() => {
   vi.useFakeTimers();
+  resetMergeOptions();
   useConnection.setState({ offline: false, serviceDown: false });
-  vi.spyOn(pullsApi, "detail");
-  vi.spyOn(pullsApi, "checks").mockResolvedValue(checks);
-  vi.spyOn(pullsApi, "breakdown").mockResolvedValue({ files: 1n, added: 1n, modified: 0n, deleted: 0n, renamed: 0n, additions: 3n, deletions: 0n });
-  vi.spyOn(pullsApi, "linkedThreads").mockResolvedValue([]);
-  vi.spyOn(pullsApi, "files").mockResolvedValue([
+  server = createPullsServer();
+  server.checks = checks;
+  server.files = [
     { path: "auth/redirect.ts", previous_path: null, status: "modified", additions: 2, deletions: 1, patch: null, viewed: false, viewed_synced: false },
-  ]);
-  vi.spyOn(pullsApi, "details").mockResolvedValue({ details: [{ project_id: "p", number: 142, comment_count: 3 }], paused: [] } as never);
-  vi.spyOn(pullsApi, "forges").mockResolvedValue([{ id: "github", name: "GitHub", program: "gh", installed: true, version: null, signed_in: true, enabled: true, accounts: ["me"], viewer: "me", problem: null }]);
-  vi.spyOn(pullsApi, "projectRepos").mockResolvedValue([]);
-  vi.spyOn(pullsApi, "stack").mockResolvedValue({ layers: [], position: 0 } as never);
-  vi.spyOn(pullsApi, "reviewerCandidates").mockResolvedValue([]);
-  vi.spyOn(pullsApi, "labelCandidates").mockResolvedValue([]);
-  vi.spyOn(pullsApi, "update").mockResolvedValue(undefined);
-  vi.spyOn(pullsApi, "mergeMethodSetting").mockResolvedValue(null);
-  vi.spyOn(pullsApi, "timeline").mockResolvedValue([1, 2, 3].map((id) => ({ id: String(id), kind: "commented", actor: "sam", created_at: null, text: `Comment ${id}` })) as never);
+  ];
+  server.details = { details: [{ project_id: "p", number: 142, comment_count: 3 }], paused: [] } as never;
+  server.timeline = [1, 2, 3].map((id) => ({ id: String(id), kind: "commented", actor: "sam", created_at: null, text: `Comment ${id}` })) as never;
 });
+
 afterEach(() => {
   vi.useRealTimers();
-  vi.restoreAllMocks();
 });
 
 const merge = () => screen.getByRole("button", { name: /^Merge$/ });
 
 describe("one pull request as a page", () => {
-  it.each([[0, "Approved"], [1, "1 approval"], [3, "3 approvals"], [undefined, "Approved"]] as const)("shows the known approval count %s (a known zero reads as unknown) in all three approved placements", async (count, words) => {
-    vi.mocked(pullsApi.details).mockResolvedValue({ details: [{ project_id: "p", number: 142, approval_count: count }], paused: [] });
-    await show(detail({ review_state: "approved" }));
-    expect(screen.getByText("Review").nextElementSibling).toHaveTextContent(words);
-    expect(document.querySelector(".pulls-banner")).toHaveTextContent(`${words}. Checks passed and there are no conflicts.`);
-    expect(document.querySelector(".pull-merge-hint")).toHaveTextContent(count ? `${words} · No conflicts` : "No conflicts");
-    expect(merge()).toBeEnabled();
-  });
+  it.each([[0, "Approved"], [1, "1 approval"], [3, "3 approvals"], [undefined, "Approved"]] as const)(
+    "shows the known approval count %s (a known zero reads as unknown) in all three approved placements",
+    async (count, words) => {
+      server.details = { details: [{ project_id: "p", number: 142, approval_count: count }], paused: [] };
+      await show(detail({ review_state: "approved" }));
+      expect(screen.getByText("Review").nextElementSibling).toHaveTextContent(words);
+      expect(document.querySelector(".pulls-banner")).toHaveTextContent(`${words}. Checks passed and there are no conflicts.`);
+      expect(document.querySelector(".pull-merge-hint")).toHaveTextContent(count ? `${words} · No conflicts` : "No conflicts");
+      expect(merge()).toBeEnabled();
+    },
+  );
 
   it.each([
     [{ draft: true }, "mergeable", "Not requested", false],
@@ -120,7 +84,7 @@ describe("one pull request as a page", () => {
     [{ review_state: "review_required" }, "mergeable", "Not requested", false],
     [{ review_state: "approved" }, "unknown", "2 approvals", true],
   ] as const)("keeps approval counts separate from precedence and merge eligibility %j", async (over, mergeable, words, enabled) => {
-    vi.mocked(pullsApi.details).mockResolvedValue({ details: [{ project_id: "p", number: 142, approval_count: 2 }], paused: [] });
+    server.details = { details: [{ project_id: "p", number: 142, approval_count: 2 }], paused: [] };
     await show({ ...detail(over, mergeable), reviewers: [] });
     expect(screen.getByText("Review").nextElementSibling).toHaveTextContent(words);
     expect(merge().hasAttribute("disabled")).toBe(!enabled);
@@ -129,29 +93,32 @@ describe("one pull request as a page", () => {
   });
 
   it("names the person's own requested changes on the merge row, and keeps Merge disabled", async () => {
-    vi.mocked(pullsApi.details).mockResolvedValue({ details: [{ project_id: "p", number: 142, viewer_review_state: "changes_requested" }], paused: [] });
+    server.details = { details: [{ project_id: "p", number: 142, viewer_review_state: "changes_requested" }], paused: [] };
     await show(detail({ review_state: "changes_requested" }));
     expect(document.querySelector(".pull-merge-hint")).toHaveTextContent("You requested changes. Merge needs an approval.");
     expect(merge()).toBeDisabled();
   });
 
   it("uses the current revision and forces a count read after approving", async () => {
-    vi.spyOn(pullsApi, "review").mockResolvedValue(undefined);
-    vi.mocked(pullsApi.details).mockResolvedValue({ details: [{ project_id: "p", number: 142, requested_reviewers: [{ name: "me", kind: "user" }], approval_count: 0 }], paused: [] });
+    server.details = { details: [{ project_id: "p", number: 142, requested_reviewers: [{ name: "me", kind: "user" }], approval_count: 0 }], paused: [] };
     await show(detail({ review_state: "review_required", updated_at: "t1" }));
     // The read waits for the loaded revision: no request ever carries a null one.
-    expect(vi.mocked(pullsApi.details).mock.calls.map(([body]) => body.pulls[0]?.updated_at)).toEqual(["t1"]);
-    expect(pullsApi.details).toHaveBeenLastCalledWith({ pulls: [{ project_id: "p", number: 142, updated_at: "t1" }], fresh: false }, expect.any(AbortSignal));
-    vi.mocked(pullsApi.detail).mockResolvedValue(detail({ review_state: "approved", updated_at: "t1" }));
-    vi.mocked(pullsApi.details).mockResolvedValue({ details: [{ project_id: "p", number: 142, approval_count: 1 }], paused: [] });
+    const detailCalls = () => server.calls("POST", "/api/pulls/details");
+    expect(detailCalls().map((call) => (call.body as { pulls: { updated_at?: string }[] }).pulls[0]?.updated_at)).toEqual(["t1"]);
+    expect(server.lastCall("POST", "/api/pulls/details")?.body).toEqual({
+      pulls: [{ project_id: "p", number: 142, updated_at: "t1" }],
+      fresh: false,
+    });
+    server.detail = detail({ review_state: "approved", updated_at: "t1" });
+    server.details = { details: [{ project_id: "p", number: 142, approval_count: 1 }], paused: [] };
     fireEvent.click(screen.getByRole("button", { name: "Approve" }));
-    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
-    expect(pullsApi.details).toHaveBeenLastCalledWith(expect.objectContaining({ fresh: true }), expect.any(AbortSignal));
+    await flush();
+    expect(server.lastCall("POST", "/api/pulls/details")?.body).toEqual(expect.objectContaining({ fresh: true }));
     expect(screen.getByText("Review").nextElementSibling).toHaveTextContent("1 approval");
   });
 
   it("keeps the unknown fallback while approval details are paused", async () => {
-    vi.mocked(pullsApi.details).mockResolvedValue({ details: [], paused: ["approval_count"] });
+    server.details = { details: [], paused: ["approval_count"] };
     await show(detail({ review_state: "approved" }));
     expect(screen.getByText("Review").nextElementSibling).toHaveTextContent("Approved");
     expect(document.querySelector(".pulls-banner")).toHaveTextContent("Approved. Checks passed and there are no conflicts.");
@@ -160,51 +127,64 @@ describe("one pull request as a page", () => {
   });
 
   it("fences delayed details when the selected project and number change", async () => {
-    let oldReply!: (value: Awaited<ReturnType<typeof pullsApi.details>>) => void;
-    vi.mocked(pullsApi.detail).mockImplementation(async (projectId, number) => detail({ number, review_state: "approved", updated_at: projectId }));
-    vi.mocked(pullsApi.details).mockImplementation(async (body) => body.pulls[0]?.project_id === "p"
-      ? new Promise((resolve) => { oldReply = resolve; })
-      : { details: [{ project_id: "q", number: 143, approval_count: 2 }], paused: [] });
+    let oldReply!: (value: PullDetailsResponse) => void;
+    server.on("GET", /^\/api\/projects\/([^/]+)\/pulls\/(\d+)$/, (call) => {
+      const [, projectId, num] = call.path.match(/^\/api\/projects\/([^/]+)\/pulls\/(\d+)$/)!;
+      return jsonResponse(detail({ number: Number(num), review_state: "approved", updated_at: projectId }));
+    });
+    server.on("POST", "/api/pulls/details", (call) => {
+      const body = call.body as { pulls: { project_id: string }[] };
+      return body.pulls[0]?.project_id === "p"
+        ? new Promise<Response>((resolve) => { oldReply = (value) => resolve(jsonResponse(value)); })
+        : jsonResponse({ details: [{ project_id: "q", number: 143, approval_count: 2 }], paused: [] });
+    });
     const view = render(<PullDetail layout="page" projectId="p" number={142} />);
-    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    await flush();
     view.rerender(<PullDetail layout="page" projectId="q" number={143} />);
-    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    await flush();
     expect(screen.getByText("Review").nextElementSibling).toHaveTextContent("2 approvals");
     await act(async () => oldReply({ details: [{ project_id: "p", number: 142, approval_count: 8 }], paused: [] }));
     expect(screen.getByText("Review").nextElementSibling).toHaveTextContent("2 approvals");
-    expect(pullsApi.details).toHaveBeenLastCalledWith({ pulls: [{ project_id: "q", number: 143, updated_at: "q" }], fresh: false }, expect.any(AbortSignal));
+    expect(server.lastCall("POST", "/api/pulls/details")?.body).toEqual({
+      pulls: [{ project_id: "q", number: 143, updated_at: "q" }],
+      fresh: false,
+    });
   });
 
   it("bypasses the details cache on a manual offline retry", async () => {
     useConnection.setState({ offline: true });
     await show(detail({ updated_at: "t1" }));
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
-    expect(pullsApi.details).toHaveBeenLastCalledWith({ pulls: [{ project_id: "p", number: 142, updated_at: "t1" }], fresh: true }, expect.any(AbortSignal));
+    await flush();
+    expect(server.lastCall("POST", "/api/pulls/details")?.body).toEqual({
+      pulls: [{ project_id: "p", number: 142, updated_at: "t1" }],
+      fresh: true,
+    });
   });
 
   it("keeps a fresh approval after a delayed background reply and rereads changed revisions", async () => {
     const stop = startDataRefresh();
     try {
-      vi.spyOn(pullsApi, "review").mockResolvedValue(undefined);
-      vi.mocked(pullsApi.details).mockResolvedValue({ details: [{ project_id: "p", number: 142, requested_reviewers: [{ name: "me", kind: "user" }], approval_count: 0 }], paused: [] });
+      server.details = { details: [{ project_id: "p", number: 142, requested_reviewers: [{ name: "me", kind: "user" }], approval_count: 0 }], paused: [] };
       await show(detail({ review_state: "review_required", updated_at: "t1" }));
-      let oldReply!: (value: Awaited<ReturnType<typeof pullsApi.details>>) => void;
-      vi.mocked(pullsApi.details).mockImplementationOnce(() => new Promise((resolve) => { oldReply = resolve; }));
+      const oldReply = server.defer("POST", "/api/pulls/details", { once: true });
       act(() => dataChanged("pull:p:142"));
       await act(async () => void (await vi.advanceTimersByTimeAsync(COALESCE_MS)));
-      vi.mocked(pullsApi.detail).mockResolvedValue(detail({ review_state: "approved", updated_at: "t1" }));
-      vi.mocked(pullsApi.details).mockResolvedValue({ details: [{ project_id: "p", number: 142, approval_count: 1 }], paused: [] });
+      server.detail = detail({ review_state: "approved", updated_at: "t1" });
+      server.details = { details: [{ project_id: "p", number: 142, approval_count: 1 }], paused: [] };
       fireEvent.click(screen.getByRole("button", { name: "Approve" }));
-      await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+      await flush();
       expect(screen.getByText("Review").nextElementSibling).toHaveTextContent("1 approval");
-      await act(async () => oldReply({ details: [{ project_id: "p", number: 142, approval_count: 0 }], paused: [] }));
+      await act(async () => oldReply.resolveJson({ details: [{ project_id: "p", number: 142, approval_count: 0 }], paused: [] }));
       expect(screen.getByText("Review").nextElementSibling).toHaveTextContent("1 approval");
-      vi.mocked(pullsApi.detail).mockResolvedValue(detail({ review_state: "approved", updated_at: "t2" }));
-      vi.mocked(pullsApi.details).mockResolvedValue({ details: [{ project_id: "p", number: 142, approval_count: 2 }], paused: [] });
+      server.detail = detail({ review_state: "approved", updated_at: "t2" });
+      server.details = { details: [{ project_id: "p", number: 142, approval_count: 2 }], paused: [] };
       act(() => dataChanged("pull:p:142"));
       await act(async () => void (await vi.advanceTimersByTimeAsync(COALESCE_MS)));
-      expect(pullsApi.details).toHaveBeenLastCalledWith({ pulls: [{ project_id: "p", number: 142, updated_at: "t2" }], fresh: false }, expect.any(AbortSignal));
+      expect(server.lastCall("POST", "/api/pulls/details")?.body).toEqual({
+        pulls: [{ project_id: "p", number: 142, updated_at: "t2" }],
+        fresh: false,
+      });
       expect(screen.getByText("Review").nextElementSibling).toHaveTextContent("2 approvals");
     } finally {
       stop();
@@ -212,10 +192,9 @@ describe("one pull request as a page", () => {
   });
 
   it("pr-detail-failed: names the failing check in a banner, links its log, offers Fix in a thread, and blocks Merge", async () => {
-    const refreshAll = vi.fn(() => Promise.resolve());
+    const refreshAll = makeRecorder(() => Promise.resolve());
     useWorkspace.setState({ engines: { status: "ready", data: [{ id: "claude", name: "Claude Code", installed: true }], error: null }, refreshAll, threads: {} } as never);
-    const createThread = vi.spyOn(api, "createThread").mockResolvedValue({ id: "t-fix", project_id: "p" } as never);
-    const startRun = vi.spyOn(api, "startRun").mockResolvedValue({ id: "r-fix" } as never);
+    server.createdThread = { id: "t-fix", project_id: "p" } as never;
     window.location.hash = "";
     await show(detail({ checks_state: "fail", checks: { total: 4, passing: 3, failing: 1, running: 0, failing_names: ["e2e (macOS)"] } }));
     const banner = screen.getByText("e2e (macOS) failed", { selector: "b" }).closest(".pulls-banner") as HTMLElement;
@@ -232,13 +211,15 @@ describe("one pull request as a page", () => {
     expect(screen.getByText("Review").nextElementSibling).toHaveTextContent("Requested from @sam");
 
     fireEvent.click(fixButton);
-    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
-    expect(createThread).toHaveBeenCalledWith(expect.objectContaining({ project_id: "p", engine: "claude", title: "Fix e2e (macOS) on #142" }));
-    expect(startRun).not.toHaveBeenCalled();
+    await flush();
+    expect(server.lastCall("POST", "/api/threads")?.body).toEqual(
+      expect.objectContaining({ project_id: "p", engine: "claude", title: "Fix e2e (macOS) on #142" }),
+    );
+    expect(server.calls("POST", /^\/api\/threads\/[^/]+\/runs$/)).toHaveLength(0);
     expect(useUi.getState().drafts["t-fix"]).toContain("Return to the page people came from");
     expect(useUi.getState().drafts["t-fix"]).toContain("login ignores unsafe next values");
     expect(useUi.getState().drafts["t-fix"]).toContain("https://example.com/log");
-    expect(refreshAll).toHaveBeenCalled();
+    expect(refreshAll.calls.length).toBeGreaterThan(0);
     expect(window.location.hash).toBe("#/threads/t-fix");
   });
 
@@ -283,7 +264,8 @@ describe("one pull request as a page", () => {
     expect(screen.getByText("Mark it ready for review to merge.")).toBeInTheDocument();
     expect(merge()).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Ready for review" }));
-    expect(pullsApi.update).toHaveBeenCalledWith("p", 142, { draft: false });
+    await flush();
+    expect(server.lastCall("PATCH", "/api/projects/p/pulls/142")?.body).toEqual({ draft: false });
   });
 
   it("titles the Summary card only when the description does not open with that heading", async () => {
@@ -295,32 +277,40 @@ describe("one pull request as a page", () => {
   });
 
   it("pr-detail-loading: shapes the loading page like the frame: a title bar, two cards of lines and a side card, drawn after the wait", async () => {
-    let finish: (value: PullRequestDetail) => void = () => {};
-    await show(new Promise<PullRequestDetail>((resolve) => { finish = resolve; }));
+    const pending = server.defer("GET", "/api/projects/p/pulls/142", { once: true });
+    render(<PullDetail layout="page" projectId="p" number={142} />);
+    await flush();
+    await flush();
     expect(document.querySelector(".pull-skel-card")).toBeNull();
     await act(async () => void (await vi.advanceTimersByTimeAsync(600)));
-    const cards = [...document.querySelectorAll(".pull-skel-card")].map((card) => [...card.querySelectorAll("i")].map((line) => (line as HTMLElement).style.width));
+    const cards = [...document.querySelectorAll(".pull-skel-card")].map((card) =>
+      [...card.querySelectorAll("i")].map((line) => (line as HTMLElement).style.width),
+    );
     expect(cards).toEqual([["40%", "100%", "82%"], ["30%", "90%", "64%"], ["100%", "100%", "100%", "100%"]]);
-    finish(detail());
+    pending.resolveJson(detail());
   });
 
   it("keeps the page bar mounted from loading through an error and a retry to the loaded page", async () => {
-    let finish: (value: PullRequestDetail) => void = () => {};
-    vi.mocked(pullsApi.detail)
-      .mockRejectedValueOnce(new ApiFailure("unreachable", "bad gateway", 502))
-      .mockImplementationOnce(() => new Promise<PullRequestDetail>((resolve) => { finish = resolve; }));
+    server.fail("GET", "/api/projects/p/pulls/142", 502, "unreachable", "bad gateway", { once: true });
+    const second = server.defer("GET", "/api/projects/p/pulls/142", { once: true });
     render(<PullDetail layout="page" projectId="p" number={142} />);
     const bar = document.querySelector(".page-bar") as HTMLElement;
-    expect([...document.querySelectorAll(".pull-page-tabs button")].map((tab) => tab.textContent)).toEqual(["Summary", "Guide", "Conversation", "Files changed", "Checks"]);
-    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    expect([...document.querySelectorAll(".pull-page-tabs button")].map((tab) => tab.textContent)).toEqual([
+      "Summary",
+      "Guide",
+      "Conversation",
+      "Files changed",
+      "Checks",
+    ]);
+    await flush();
     expect(document.querySelector(".page-bar")).toBe(bar);
     bar.tabIndex = -1;
     bar.focus();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    await flush();
     expect(document.querySelector(".page-bar")).toBe(bar);
-    finish(detail());
-    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    second.resolveJson(detail());
+    await flush();
     expect(screen.getByRole("button", { name: /^Merge$/ })).toBeInTheDocument();
     expect(document.querySelector(".page-bar")).toBe(bar);
     expect(document.activeElement).toBe(bar);
@@ -352,50 +342,54 @@ describe("one pull request as a page", () => {
 
   it("reads the activity only when the Conversation tab opens, and keeps its own count after", async () => {
     // Five events against a comment_count of three, so the two sources cannot be mistaken for each other.
-    vi.mocked(pullsApi.timeline).mockResolvedValue(
-      [1, 2, 3, 4, 5].map((id) => ({ id: String(id), kind: "commented", actor: "sam", created_at: null, text: `Item ${id}` })) as never,
-    );
+    server.timeline = [1, 2, 3, 4, 5].map((id) => ({ id: String(id), kind: "commented", actor: "sam", created_at: null, text: `Item ${id}` })) as never;
     await show(detail());
-    expect(pullsApi.timeline).not.toHaveBeenCalled();
+    expect(server.calls("GET", "/api/projects/p/pulls/142/timeline")).toHaveLength(0);
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toContain("Conversation · 3");
     fireEvent.click(screen.getByRole("tab", { name: /^Conversation/ }));
-    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
-    expect(pullsApi.timeline).toHaveBeenCalledTimes(1);
+    await flush();
+    expect(server.calls("GET", "/api/projects/p/pulls/142/timeline")).toHaveLength(1);
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toContain("Conversation · 5");
     fireEvent.click(screen.getByRole("tab", { name: /^Summary/ }));
     // Back on another tab the count stays the activity's, not the comments'.
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toContain("Conversation · 5");
-    expect(pullsApi.timeline).toHaveBeenCalledTimes(1);
+    expect(server.calls("GET", "/api/projects/p/pulls/142/timeline")).toHaveLength(1);
   });
 
   it("counts the Conversation tab from everything it lists, commits included", async () => {
-    vi.mocked(pullsApi.timeline).mockResolvedValue([
+    server.timeline = [
       { id: "a1", kind: "committed", actor: "Ada", created_at: "2026-11-05T01:05:00Z", text: "Fix the redirect" },
       { id: "b2", kind: "committed", actor: "Ada", created_at: "2026-11-05T01:06:00Z", text: "Add a test" },
       { id: "7", kind: "commented", actor: "sam", created_at: "2026-11-05T02:00:00Z", text: "Looks good" },
       { id: "8", kind: "reviewed", actor: "sam", created_at: "2026-11-05T03:00:00Z", text: "approved" },
-    ] as never);
+    ] as never;
     await show({ ...detail(), pull: { ...detail().pull } });
     fireEvent.click(screen.getByRole("tab", { name: /^Conversation/ }));
-    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
-    const tabs = screen.getAllByRole("tab").map((tab) => tab.textContent);
-    expect(tabs).toContain("Conversation · 4");
+    await flush();
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toContain("Conversation · 4");
   });
 
   it("counts files, checks and comments in the tab names", async () => {
     await show(detail());
-    const tabs = screen.getAllByRole("tab").map((tab) => tab.textContent);
-    expect(tabs).toEqual(["Summary", "Guide", "Conversation · 3", "Files changed · 2", "Checks · 4"]);
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+      "Summary",
+      "Guide",
+      "Conversation · 3",
+      "Files changed · 2",
+      "Checks · 4",
+    ]);
   });
 
   it("shows the change breakdown and the linked threads on the Summary, and asks for both once", async () => {
-    vi.mocked(pullsApi.linkedThreads).mockResolvedValue([{ id: "t9", project_id: "p", title: "Fix login redirect", engine: "claude", worktree: null, active_run: null, last_run_state: "completed", updated_at: new Date().toISOString() } as never]);
+    server.linkedThreads = [
+      { id: "t9", project_id: "p", title: "Fix login redirect", engine: "claude", worktree: null, active_run: null, last_run_state: "completed", updated_at: new Date().toISOString() } as never,
+    ];
     await show(detail());
     expect(screen.getByText("Change breakdown")).toBeInTheDocument();
     expect(screen.getByText("Linked threads · 1")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Fix login redirect/ })).toBeInTheDocument();
-    expect(pullsApi.breakdown).toHaveBeenCalledWith("p", 142, expect.anything());
-    expect(pullsApi.linkedThreads).toHaveBeenCalledTimes(1);
+    expect(server.calls("GET", "/api/projects/p/pulls/142/breakdown")).toHaveLength(1);
+    expect(server.calls("GET", "/api/projects/p/pulls/142/linked-threads")).toHaveLength(1);
   });
 
   it("pr-detail-merge-menu: chooses the merge method and options from the Merge method menu", async () => {
@@ -409,33 +403,34 @@ describe("one pull request as a page", () => {
   });
 
   it("starts the merge menu and its dialog on the project's merge method", async () => {
-    vi.mocked(pullsApi.mergeMethodSetting).mockResolvedValue("rebase");
+    server.setPreference("pull_request_merge_method", "rebase");
     await show(detail({ review_state: "approved" }));
-    expect(pullsApi.mergeMethodSetting).toHaveBeenCalledWith("p", expect.anything());
+    expect(server.calls("GET", "/api/preferences").some((call) => call.query.get("project_id") === "p")).toBe(true);
     expect(screen.getByRole("button", { name: /Rebase and merge/ })).toBeInTheDocument();
     fireEvent.click(merge());
-    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    await flush();
     // The page's menu chose the method, so the dialog only says which.
     expect(screen.getByText("Rebase and merge #142 into main.")).toBeInTheDocument();
-    expect(screen.queryByRole("combobox", { name: "Merge method" })).toBeNull();
+    expect(screen.queryByLabelText("Merge method")).toBeNull();
   });
 
   it("waits for the project's merge method before the page dialog opens", async () => {
-    let release: (value: string | null) => void = () => undefined;
-    const setting = new Promise<string | null>((resolve) => { release = resolve; });
-    vi.mocked(pullsApi.mergeMethodSetting).mockReturnValue(setting);
+    const pref = server.defer("GET", "/api/preferences");
     await show(detail({ review_state: "approved" }));
     // The setting is still loading, so Merge waits for it instead of opening on the fallback.
     fireEvent.click(merge());
-    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    await flush();
     expect(screen.queryByText("Merge pull request")).toBeNull();
-    await act(async () => { release("rebase"); await Promise.resolve(); });
-    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    await act(async () => {
+      pref.resolveJson([{ key: "pull_request_merge_method", value: "rebase" }]);
+      await Promise.resolve();
+    });
+    await flush();
     expect(screen.getByText("Rebase and merge #142 into main.")).toBeInTheDocument();
   });
 
   it("shares Merge when checks pass and Delete branch after merge between the menu and the dialog", async () => {
-    vi.spyOn(pullsApi, "creditsSetting").mockResolvedValue(false);
+    server.setPreference("remove_agent_credits_on_merge", false);
     resetMergeOptions();
     await show(detail({ review_state: "approved" }));
     fireEvent.click(screen.getByRole("button", { name: /Squash and merge/ }));
@@ -443,7 +438,7 @@ describe("one pull request as a page", () => {
     fireEvent.click(within(screen.getByRole("menu", { name: "Merge method" })).getByRole("menuitemcheckbox", { name: "Merge when checks pass" }));
     expect(screen.queryByRole("menu", { name: "Merge method" })).toBeNull();
     fireEvent.click(merge());
-    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    await flush();
     expect(screen.getByRole("checkbox", { name: "Merge when checks pass" })).toBeChecked();
     // Ticking in the dialog shows ticked in the menu.
     fireEvent.click(screen.getByRole("checkbox", { name: "Delete the branch" }));
@@ -464,17 +459,18 @@ describe("one pull request as a page", () => {
   });
 
   it("pr-detail-error-uncached: says the details did not load when nothing is cached, and Try again asks again", async () => {
-    vi.mocked(pullsApi.detail).mockRejectedValue(new ApiFailure("bad_gateway", "no", 502));
+    server.fail("GET", "/api/projects/p/pulls/142", 502, "bad_gateway", "no");
     render(<PullDetail layout="page" projectId="p" number={142} />);
-    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    await flush();
     expect(screen.getByRole("heading", { name: "Pull request #142" })).toBeInTheDocument();
     expect(screen.getByText("Couldn’t load details.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(pullsApi.detail).toHaveBeenCalledTimes(2);
+    await flush();
+    expect(server.calls("GET", "/api/projects/p/pulls/142")).toHaveLength(2);
   });
 
   it("shows nothing for 400 ms while it loads, then quiet cards", async () => {
-    vi.mocked(pullsApi.detail).mockReturnValue(new Promise(() => {}));
+    server.hang("GET", "/api/projects/p/pulls/142");
     render(<PullDetail layout="page" projectId="p" number={142} />);
     expect(document.querySelectorAll(".pull-skel-card")).toHaveLength(0);
     act(() => void vi.advanceTimersByTime(400));
@@ -482,10 +478,9 @@ describe("one pull request as a page", () => {
   });
 
   it("filters the changed files, and says what the pull request does change when none match", async () => {
-    vi.spyOn(pullsApi, "revisions").mockResolvedValue([]);
     await show({ ...detail(), changed_files: 1 });
     fireEvent.click(screen.getByRole("tab", { name: /^Files changed/ }));
-    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    await flush();
     expect(screen.getByRole("status", { name: "" })).toHaveTextContent("0 of 1 files viewed");
     fireEvent.change(screen.getByRole("textbox", { name: "Filter files" }), { target: { value: "migrations" } });
     expect(screen.getByText("No files match \u201cmigrations\u201d")).toBeInTheDocument();
@@ -495,37 +490,42 @@ describe("one pull request as a page", () => {
   });
 
   it("shows GitHub's own viewed state for the files and marks a file", async () => {
-    vi.mocked(pullsApi.files).mockResolvedValue([
+    server.files = [
       { path: "auth/login.ts", previous_path: null, status: "modified", additions: 1, deletions: 0, patch: null, viewed: true, viewed_synced: true },
       { path: "auth/redirect.ts", previous_path: null, status: "modified", additions: 2, deletions: 1, patch: null, viewed: false, viewed_synced: false },
-    ]);
-    const setViewed = vi.spyOn(pullsApi, "setViewed").mockResolvedValue(undefined);
+    ];
     await show(detail());
     fireEvent.click(screen.getByRole("tab", { name: /^Files changed/ }));
-    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    await flush();
     expect(screen.getByRole("status", { name: "" })).toHaveTextContent("1 of 2 files viewed");
     expect(screen.getByRole("checkbox", { name: "Viewed auth/login.ts" })).toBeChecked();
     fireEvent.click(screen.getByRole("checkbox", { name: "Viewed auth/redirect.ts" }));
-    expect(setViewed).toHaveBeenCalledWith("p", 142, ["auth/redirect.ts"], true);
+    await flush();
+    expect(server.lastCall("POST", "/api/projects/p/pulls/142/viewed")?.body).toEqual({ paths: ["auth/redirect.ts"], viewed: true });
   });
 
   it("keeps a mark GitHub did not save, says so, and re-reads the files", async () => {
     const unmarked = { path: "auth/redirect.ts", previous_path: null, status: "modified", additions: 2, deletions: 1, patch: null, viewed: false, viewed_synced: false };
     const kept = { ...unmarked, viewed: true, viewed_synced: false };
-    vi.mocked(pullsApi.files).mockResolvedValueOnce([unmarked]).mockResolvedValue([kept]);
-    vi.spyOn(pullsApi, "setViewed").mockRejectedValue(
-      new ApiFailure("viewed_unsynced", "GitHub did not save the viewed mark for auth/redirect.ts. It is kept in Orbyn. HTTP 403: Resource not accessible by integration", 502),
+    server.once("GET", "/api/projects/p/pulls/142/files", () => jsonResponse([unmarked]));
+    server.files = [kept];
+    server.fail(
+      "POST",
+      "/api/projects/p/pulls/142/viewed",
+      502,
+      "viewed_unsynced",
+      "GitHub did not save the viewed mark for auth/redirect.ts. It is kept in Orbyn. HTTP 403: Resource not accessible by integration",
     );
     useUi.setState({ toasts: [] });
     await show({ ...detail(), changed_files: 1 });
     fireEvent.click(screen.getByRole("tab", { name: /^Files changed/ }));
-    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    await flush();
     fireEvent.click(screen.getByRole("checkbox", { name: "Viewed auth/redirect.ts" }));
-    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    await flush();
     expect(useUi.getState().toasts.map((toast) => toast.text)).toEqual([
       "Couldn't mark that. GitHub did not save the viewed mark for auth/redirect.ts. It is kept in Orbyn. HTTP 403: Resource not accessible by integration",
     ]);
-    expect(pullsApi.files).toHaveBeenCalledTimes(2);
+    expect(server.calls("GET", "/api/projects/p/pulls/142/files")).toHaveLength(2);
     expect(screen.getByRole("checkbox", { name: "Viewed auth/redirect.ts" })).toBeChecked();
     expect(screen.getByRole("status", { name: "" })).toHaveTextContent("1 of 1 files viewed");
   });
@@ -538,32 +538,30 @@ describe("one pull request as a page", () => {
   });
 
   it("asks before closing, and closes only on the confirmation", async () => {
-    vi.spyOn(pullsApi, "action").mockResolvedValue(undefined);
     await show(detail());
     fireEvent.click(screen.getByRole("button", { name: "More actions" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Close pull request" }));
-    expect(pullsApi.action).not.toHaveBeenCalled();
+    expect(server.calls("POST", "/api/projects/p/pulls/142/action")).toHaveLength(0);
     fireEvent.click(within(screen.getByRole("dialog", { hidden: true })).getByRole("button", { name: "Close pull request" }));
-    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
-    expect(pullsApi.action).toHaveBeenCalledWith("p", 142, "close");
+    await flush();
+    expect(server.lastCall("POST", "/api/projects/p/pulls/142/action")?.body).toEqual({ action: "close" });
   });
 
   it("reads the review request again after Approve, so the banner goes", async () => {
-    vi.spyOn(pullsApi, "review").mockResolvedValue(undefined);
-    vi.mocked(pullsApi.details).mockResolvedValue({ details: [{ project_id: "p", number: 142, requested_reviewers: [{ name: "me", kind: "user" }], comment_count: 3 }], paused: [] } as never);
+    server.details = { details: [{ project_id: "p", number: 142, requested_reviewers: [{ name: "me", kind: "user" }], comment_count: 3 }], paused: [] } as never;
     await show(detail({ review_state: "review_required" }));
     expect(screen.getByText("Your review is requested")).toBeInTheDocument();
-    vi.mocked(pullsApi.details).mockResolvedValue({ details: [{ project_id: "p", number: 142, requested_reviewers: [], comment_count: 3 }], paused: [] } as never);
+    server.details = { details: [{ project_id: "p", number: 142, requested_reviewers: [], comment_count: 3 }], paused: [] } as never;
     fireEvent.click(screen.getByRole("button", { name: "Approve" }));
-    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    await flush();
     expect(screen.queryByText("Your review is requested")).toBeNull();
   });
-
 });
 
 describe("Request changes", () => {
-  const asked = () =>
-    vi.mocked(pullsApi.details).mockResolvedValue({ details: [{ project_id: "p", number: 142, requested_reviewers: [{ name: "me", kind: "user" }], comment_count: 3 }], paused: [] } as never);
+  const asked = () => {
+    server.details = { details: [{ project_id: "p", number: 142, requested_reviewers: [{ name: "me", kind: "user" }], comment_count: 3 }], paused: [] } as never;
+  };
   const open = async (over: Record<string, unknown> = {}) => {
     asked();
     await show(detail({ review_state: "review_required", ...over }));
@@ -572,37 +570,92 @@ describe("Request changes", () => {
   const note = () => screen.getByRole("textbox", { name: "What needs to change?" });
   const card = () => within(screen.getByRole("region", { name: "Request changes" }));
   const send = () => card().getByRole("button", { name: /^(Request changes|Try again)$/ });
-  const flushAll = () => act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+
+  it.each([
+    ["another project", "q", "first", 142],
+    ["another repository", "p", "second", 142],
+    ["another pull", "p", "first", 143],
+  ] as const)("clears an unsent note when the same view shows %s, even at the same SHA", async (_, projectId, repoId, number) => {
+    server.on("GET", /^\/api\/projects\/[^/]+\/pulls\/(\d+)$/, (call) => {
+      const selected = Number(call.path.match(/\/pulls\/(\d+)$/)![1]);
+      return jsonResponse(detail({ number: selected, review_state: "review_required" }));
+    });
+    server.on("POST", "/api/pulls/details", (call) => {
+      const body = call.body as { pulls: Record<string, unknown>[] };
+      return jsonResponse({
+        details: [{ ...body.pulls[0], requested_reviewers: [{ name: "me", kind: "user" }], comment_count: 3 }],
+        paused: [],
+      });
+    });
+    const page = (project: string, repo: string, selected: number) => (
+      <PullRepoScope repoId={repo}><PullDetail layout="page" projectId={project} number={selected} /></PullRepoScope>
+    );
+    const view = render(page("p", "first", 142));
+    await flush();
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Request changes" }));
+    fireEvent.change(note(), { target: { value: "Keep this private" } });
+    view.rerender(page(projectId, repoId, number));
+    expect(screen.queryByDisplayValue("Keep this private")).toBeNull();
+    await flush();
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Request changes" }));
+    expect(note()).toHaveValue("");
+  });
 
   it("pr-review-open, pr-review-filled: opens a card under the merge row, and sends only once there is a note", async () => {
-    vi.spyOn(pullsApi, "review").mockResolvedValue(undefined);
     await open();
     expect(screen.getByText("Your note is sent to the author.")).toBeInTheDocument();
     expect(send()).toBeDisabled();
     fireEvent.change(note(), { target: { value: "Reject //evil.com" } });
     expect(send()).toBeEnabled();
     fireEvent.click(send());
-    await flushAll();
-    expect(pullsApi.review).toHaveBeenCalledWith("p", 142, "request_changes", "Reject //evil.com");
+    await flush();
+    expect(server.lastCall("POST", "/api/projects/p/pulls/142/review")?.body).toEqual({
+      event: "request_changes",
+      body: "Reject //evil.com",
+      comments: [],
+      expected_head: "abc",
+    });
+  });
+
+  it("keeps a stale review and requires confirmation of the new commit before a manual resend", async () => {
+    server.fail("POST", "/api/projects/p/pulls/142/review", 409, "pull_head_changed", "changed", { once: true });
+    await open();
+    fireEvent.change(note(), { target: { value: "Keep this note" } });
+    server.detail = { ...detail({ review_state: "review_required" }), head_sha: "def" };
+    fireEvent.click(send());
+    await flush();
+    expect(note()).toHaveValue("Keep this note");
+    expect(send()).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "I reviewed def" }));
+    expect(server.calls("POST", "/api/projects/p/pulls/142/review")).toHaveLength(1);
+    fireEvent.click(send());
+    await flush();
+    expect(server.lastCall("POST", "/api/projects/p/pulls/142/review")?.body).toEqual({
+      event: "request_changes",
+      body: "Keep this note",
+      comments: [],
+      expected_head: "def",
+    });
   });
 
   it("pr-review-busy: shows a spinner and Requesting… while it waits, with the note and Cancel locked", async () => {
-    vi.spyOn(pullsApi, "review").mockReturnValue(new Promise(() => {}));
+    server.hang("POST", "/api/projects/p/pulls/142/review");
     await open();
     fireEvent.change(note(), { target: { value: "x" } });
     fireEvent.click(send());
-    await flushAll();
+    await flush();
     expect(screen.getByRole("button", { name: "Requesting…" })).toBeDisabled();
     expect(note()).toBeDisabled();
     expect(card().getByRole("button", { name: "Cancel" })).toBeDisabled();
   });
 
   it("pr-review-done: becomes a timeline entry, labels the title, and says so on the merge row", async () => {
-    vi.spyOn(pullsApi, "review").mockResolvedValue(undefined);
     await open();
     fireEvent.change(note(), { target: { value: "Fix this" } });
     fireEvent.click(send());
-    await flushAll();
+    await flush();
     expect(screen.getByRole("region", { name: "You requested changes" })).toBeInTheDocument();
     expect(screen.getByText("Fix this")).toBeInTheDocument();
     expect(screen.getByText("Changes requested", { selector: ".pull-changes-label" })).toBeInTheDocument();
@@ -611,22 +664,22 @@ describe("Request changes", () => {
   });
 
   it("pr-review-error: keeps the note and says nothing was sent when the forge refuses", async () => {
-    vi.spyOn(pullsApi, "review").mockRejectedValue(new ApiFailure("git_failed", "boom", 409));
+    server.fail("POST", "/api/projects/p/pulls/142/review", 409, "git_failed", "boom");
     await open();
     fireEvent.change(note(), { target: { value: "Keep me" } });
     fireEvent.click(send());
-    await flushAll();
+    await flush();
     expect(screen.getByText("Couldn’t submit the review. Nothing was sent.")).toBeInTheDocument();
     expect(note()).toHaveValue("Keep me");
     expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
   });
 
   it("names the forge when it cannot take a review", async () => {
-    vi.spyOn(pullsApi, "review").mockRejectedValue(new ApiFailure("unsupported", "no", 422));
+    server.fail("POST", "/api/projects/p/pulls/142/review", 422, "unsupported", "no");
     await open();
     fireEvent.change(note(), { target: { value: "x" } });
     fireEvent.click(send());
-    await flushAll();
+    await flush();
     expect(screen.getByText("GitHub doesn’t provide that here.")).toBeInTheDocument();
   });
 
@@ -649,7 +702,7 @@ describe("Request changes", () => {
     fireEvent.keyDown(note(), { key: "Escape" });
     expect(note()).toBeInTheDocument();
     fireEvent.click(within(screen.getByRole("dialog", { hidden: true })).getByRole("button", { name: "Discard" }));
-    await flushAll();
+    await flush();
     expect(screen.queryByRole("textbox", { name: "What needs to change?" })).toBeNull();
   });
 
@@ -670,29 +723,27 @@ describe("Request changes", () => {
     fireEvent.change(note(), { target: { value: "Remember me" } });
     fireEvent.click(card().getByRole("button", { name: "Cancel" }));
     fireEvent.click(within(screen.getByRole("dialog", { hidden: true })).getByRole("button", { name: "Discard" }));
-    await flushAll();
+    await flush();
     fireEvent.click(screen.getByRole("button", { name: "Request changes" }));
     expect(note()).toHaveValue("Remember me");
   });
 
   it("dims the merge row while the card is open, and expands the checks again once it is sent", async () => {
-    vi.spyOn(pullsApi, "review").mockResolvedValue(undefined);
     await open();
     expect(document.querySelector(".pull-merge")).toHaveAttribute("data-dim");
     expect(screen.queryByText("lint")).toBeNull();
     fireEvent.change(note(), { target: { value: "x" } });
     fireEvent.click(send());
-    await flushAll();
+    await flush();
     expect(document.querySelector(".pull-merge")).not.toHaveAttribute("data-dim");
     expect(screen.getByText("lint")).toBeInTheDocument();
   });
 
   it("puts the sent note in the left column as an entry, and the label as a neutral pill", async () => {
-    vi.spyOn(pullsApi, "review").mockResolvedValue(undefined);
     await open();
     fireEvent.change(note(), { target: { value: "Fix this" } });
     fireEvent.click(send());
-    await flushAll();
+    await flush();
     const entry = screen.getByRole("region", { name: "You requested changes" });
     expect(entry.closest(".pull-main")).not.toBeNull();
     expect(entry).toHaveTextContent("You requested changes · just now");
@@ -700,31 +751,30 @@ describe("Request changes", () => {
   });
 
   it("says Changes requested by you in the Review row, and counts the review in the Conversation tab", async () => {
-    vi.spyOn(pullsApi, "review").mockResolvedValue(undefined);
     asked();
     await show({ ...detail({ review_state: "review_required" }), reviewers: ["me"] });
     fireEvent.click(screen.getByRole("button", { name: "Request changes" }));
     expect(screen.getByText("Requested from you")).toBeInTheDocument();
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toContain("Conversation · 3");
     // Once the review is in, the conversation lists it as a fourth entry.
-    vi.mocked(pullsApi.timeline).mockResolvedValue([1, 2, 3, 4].map((id) => ({ id: String(id), kind: "commented", actor: "sam", created_at: null, text: `Item ${id}` })) as never);
+    server.timeline = [1, 2, 3, 4].map((id) => ({ id: String(id), kind: "commented", actor: "sam", created_at: null, text: `Item ${id}` })) as never;
     fireEvent.change(note(), { target: { value: "Fix this" } });
     fireEvent.click(send());
-    await flushAll();
+    await flush();
     expect(screen.getByText("Changes requested by you")).toBeInTheDocument();
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toContain("Conversation · 4");
     expect(document.querySelector(".pull-status b[data-tone=warn]")).toBeNull();
   });
 
   it("says the review may have been sent when the forge did not answer, and reads the reviews again", async () => {
-    vi.spyOn(pullsApi, "review").mockRejectedValue(new ApiFailure("bad_gateway", "no", 504));
+    server.fail("POST", "/api/projects/p/pulls/142/review", 504, "bad_gateway", "no");
     await open();
-    const reads = vi.mocked(pullsApi.detail).mock.calls.length;
+    const reads = server.calls("GET", "/api/projects/p/pulls/142").length;
     fireEvent.change(note(), { target: { value: "x" } });
     fireEvent.click(send());
-    await flushAll();
+    await flush();
     expect(screen.getByText(/It may have been sent/)).toBeInTheDocument();
-    expect(vi.mocked(pullsApi.detail).mock.calls.length).toBeGreaterThan(reads);
+    expect(server.calls("GET", "/api/projects/p/pulls/142").length).toBeGreaterThan(reads);
   });
 });
 
@@ -732,7 +782,6 @@ describe("the Run tab", () => {
   afterEach(() => {
     setRunLinkClient(null);
     useConnection.setState({ crewPreview: false });
-    vi.unstubAllGlobals();
   });
 
   it("is absent while Crew Preview is off, so no Crew route is asked", async () => {
@@ -741,46 +790,41 @@ describe("the Run tab", () => {
   });
 
   it("runpage: is drawn from the service's own run link when Crew Preview is on", async () => {
-    const fetch = vi.fn(() => Promise.resolve(new Response(JSON.stringify({ task: "task-redirect" }), { status: 200 })));
-    vi.stubGlobal("fetch", fetch);
+    server.crewRunLink = { task: "task-redirect" };
     useConnection.setState({ crewPreview: true });
     await show(detail());
-    expect(fetch).toHaveBeenCalledWith("/api/crew/flow/run-link?project=p&number=142", expect.anything());
+    expect(server.lastCall("GET", "/api/crew/flow/run-link")?.url).toBe("/api/crew/flow/run-link?project=p&number=142");
     expect(screen.getByRole("tab", { name: "Run" })).toBeInTheDocument();
   });
 
   it("is drawn when Crew Preview turns on while the page is open", async () => {
-    const fetch = vi.fn(() => Promise.resolve(new Response(JSON.stringify({ task: "task-redirect" }), { status: 200 })));
-    vi.stubGlobal("fetch", fetch);
+    server.crewRunLink = { task: "task-redirect" };
     await show(detail());
     expect(screen.queryByRole("tab", { name: "Run" })).toBeNull();
-    expect(fetch).not.toHaveBeenCalled();
+    expect(server.calls("GET", "/api/crew/flow/run-link")).toHaveLength(0);
     act(() => useConnection.setState({ crewPreview: true }));
-    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
-    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
-    expect(fetch).toHaveBeenCalledWith("/api/crew/flow/run-link?project=p&number=142", expect.anything());
+    await flush();
+    await flush();
+    expect(server.lastCall("GET", "/api/crew/flow/run-link")?.url).toBe("/api/crew/flow/run-link?project=p&number=142");
     expect(screen.getByRole("tab", { name: "Run" })).toBeInTheDocument();
   });
 
   it("runpage-none: is absent when the service says no Crew task made the pull request", async () => {
-    const fetch = vi.fn(() => Promise.resolve(new Response(JSON.stringify({ code: "not_found", message: "no task made it" }), { status: 404 })));
-    vi.stubGlobal("fetch", fetch);
     useConnection.setState({ crewPreview: true });
     await show(detail());
     expect(screen.queryByRole("tab", { name: "Run" })).toBeNull();
   });
 
   it("is drawn only when the client says a Crew task made the pull request", async () => {
-    const forPull = vi.fn().mockResolvedValue({ task: "task-redirect" });
+    const forPull = makeRecorder(async (_project: string, _number: number, _signal?: AbortSignal) => ({ task: "task-redirect" }));
     setRunLinkClient({ forPull });
     await show(detail());
-    expect(forPull).toHaveBeenCalledWith("p", 142, expect.anything());
+    expect(forPull.last()?.slice(0, 2)).toEqual(["p", 142]);
     expect(screen.getByRole("tab", { name: "Run" })).toBeInTheDocument();
   });
 
   it("marks the header between the title and the sub line when a crew run made the pull request", async () => {
-    const fetch = vi.fn(() => Promise.resolve(new Response(JSON.stringify({ task: "task-redirect" }), { status: 200 })));
-    vi.stubGlobal("fetch", fetch);
+    server.crewRunLink = { task: "task-redirect" };
     useConnection.setState({ crewPreview: true });
     await show(detail());
     const mark = screen.getByRole("button", { name: /^Crew run/ });
@@ -792,7 +836,7 @@ describe("the Run tab", () => {
   });
 
   it("opens the run page when the header's marker is pressed", async () => {
-    vi.stubGlobal("fetch", runLinkRead());
+    server.crewRunLink = { task: "task-redirect" };
     useConnection.setState({ crewPreview: true });
     await show(detail());
     expect(screen.getByRole("tab", { name: "Run" })).toHaveAttribute("aria-selected", "false");
@@ -804,25 +848,18 @@ describe("the Run tab", () => {
   });
 
   it("opens on the run page when the way in asked for it", async () => {
-    vi.stubGlobal("fetch", runLinkRead());
+    server.crewRunLink = { task: "task-redirect" };
     useConnection.setState({ crewPreview: true });
     await showOnRun();
     expect(screen.getByRole("tab", { name: "Run" })).toHaveAttribute("aria-selected", "true");
   });
 
   it("leaves the requested Run tab for the Summary when the run link read fails, as the doc says", async () => {
-    const fetch = vi.fn((input: unknown) =>
-      Promise.resolve(
-        String(input).includes("/api/crew/flow/run-link")
-          ? new Response(JSON.stringify({ code: "unavailable", message: "The service is not answering." }), { status: 503 })
-          : new Response(JSON.stringify({ code: "not_found", message: "no run read here" }), { status: 404 }),
-      ),
-    );
-    vi.stubGlobal("fetch", fetch);
+    server.fail("GET", "/api/crew/flow/run-link", 503, "unavailable", "The service is not answering.");
     useConnection.setState({ crewPreview: true });
     await showOnRun();
     // A failed read names no run: the tab is left out, no empty page is drawn, and the Summary is what the page shows.
-    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    await flush();
     expect(screen.queryByRole("tab", { name: "Run" })).toBeNull();
     expect(screen.getByRole("tab", { name: /^Summary/ })).toHaveAttribute("aria-selected", "true");
     expect(screen.queryByText("Opening the run page")).toBeNull();
@@ -831,7 +868,7 @@ describe("the Run tab", () => {
 
   it("keeps the requested Run tab drawn and selected while its lookup is pending", async () => {
     // A run link read that never answers: the tab the way in asked for stays drawn, selected and tabbable meanwhile.
-    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
+    server.hang("GET", "/api/crew/flow/run-link");
     useConnection.setState({ crewPreview: true });
     await showOnRun();
     const run = screen.getByRole("tab", { name: "Run" });
@@ -841,8 +878,6 @@ describe("the Run tab", () => {
   });
 
   it("leaves the run page for the Summary when no run link names a run", async () => {
-    const fetch = vi.fn(() => Promise.resolve(new Response(JSON.stringify({ code: "not_found", message: "no task made it" }), { status: 404 })));
-    vi.stubGlobal("fetch", fetch);
     useConnection.setState({ crewPreview: true });
     await showOnRun();
     expect(screen.queryByRole("tab", { name: "Run" })).toBeNull();
@@ -850,52 +885,39 @@ describe("the Run tab", () => {
   });
 
   it("draws no header mark when no crew task made the pull request", async () => {
-    const fetch = vi.fn(() => Promise.resolve(new Response(JSON.stringify({ code: "not_found", message: "no task made it" }), { status: 404 })));
-    vi.stubGlobal("fetch", fetch);
     useConnection.setState({ crewPreview: true });
     await show(detail());
     expect(screen.queryByText("Crew run")).toBeNull();
   });
 
   it("proof-pr: renders Proof from Crew on Summary when Crew Preview is on and opens Run tab via Open the full report", async () => {
-    const fetch = vi.fn((input: unknown) => {
-      const url = String(input);
-      if (url.includes("/api/crew/flow/run-link")) {
-        return Promise.resolve(new Response(JSON.stringify({ task: "task-redirect" }), { status: 200 }));
-      }
-      if (url.endsWith("/api/crew/flow/tasks/task-redirect/run")) {
-        return Promise.resolve(new Response(JSON.stringify({
-          task: "task-redirect",
-          crew: "crew-redirect",
-          state: "passed",
-          finished: true,
-          checks: [{ label: "pnpm lint", outcome: "pass", exit_code: 0, duration_ms: 1000, proves: "Style.", commit: "abc1234" }],
-          not_verified: ["Mobile callers."],
-          commit: "abc1234",
-          pull: { number: 142, branch: "fix/login", commit: "abc1234", head: "abc1234" },
-          truncated: false,
-        }), { status: 200 }));
-      }
-      if (url.endsWith("/api/crew/flow/tasks/task-redirect")) {
-        return Promise.resolve(new Response(JSON.stringify({
-          crew: "crew-redirect",
-          row: {
-            id: "task-redirect", name: "Fix redirect", kind: "implement", engine: "claude", owner: "Lead",
-            state: "passed", could_not_start: false, resumed: false, round: 1,
-            cells: [{ stage: "checks", state: "done", passed: 1, of: 1 }],
-            created_at: "2026-11-07T12:00:00Z", updated_at: "2026-11-07T12:10:00Z",
-          },
-          brief: { purpose: "Fix redirect", files: [], budget_turns: 10, budget_minutes: 10 },
-          lanes: [{ lane: "Correctness", group: "code", task: "l1", round: 1, state: "passed", engine: "codex", findings: 0, confirmed: 0, unconfirmed: 0 }],
-          findings: [],
-          gates: [],
-          rounds: [{ n: 1, task: "task-redirect", state: "passed" }],
-          truncated: false,
-        }), { status: 200 }));
-      }
-      return Promise.resolve(new Response(JSON.stringify({ code: "not_found", message: "missing" }), { status: 404 }));
-    });
-    vi.stubGlobal("fetch", fetch);
+    server.crewRunLink = { task: "task-redirect" };
+    server.crewTaskRuns["task-redirect"] = {
+      task: "task-redirect",
+      crew: "crew-redirect",
+      state: "passed",
+      finished: true,
+      checks: [{ label: "pnpm lint", outcome: "pass", exit_code: 0, duration_ms: 1000, proves: "Style.", commit: "abc1234" }],
+      not_verified: ["Mobile callers."],
+      commit: "abc1234",
+      pull: { number: 142, branch: "fix/login", commit: "abc1234", head: "abc1234" },
+      truncated: false,
+    };
+    server.crewTasks["task-redirect"] = {
+      crew: "crew-redirect",
+      row: {
+        id: "task-redirect", name: "Fix redirect", kind: "implement", engine: "claude", owner: "Lead",
+        state: "passed", could_not_start: false, resumed: false, round: 1,
+        cells: [{ stage: "checks", state: "done", passed: 1, of: 1 }],
+        created_at: "2026-11-07T12:00:00Z", updated_at: "2026-11-07T12:10:00Z",
+      },
+      brief: { purpose: "Fix redirect", files: [], budget_turns: 10, budget_minutes: 10 },
+      lanes: [{ lane: "Correctness", group: "code", task: "l1", round: 1, state: "passed", engine: "codex", findings: 0, confirmed: 0, unconfirmed: 0 }],
+      findings: [],
+      gates: [],
+      rounds: [{ n: 1, task: "task-redirect", state: "passed" }],
+      truncated: false,
+    };
     useConnection.setState({ crewPreview: true });
     await show(detail({ head_sha: "abc1234" }));
 
@@ -906,12 +928,10 @@ describe("the Run tab", () => {
   });
 
   it("proof-none: renders nothing when Crew Preview is off, and renders No proof from Crew on Summary when run-link returns 404", async () => {
-    const fetch = vi.fn(() => Promise.resolve(new Response(JSON.stringify({ code: "not_found", message: "no task made it" }), { status: 404 })));
-    vi.stubGlobal("fetch", fetch);
     await show(detail());
     expect(screen.queryByRole("heading", { name: "Proof from Crew" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "No proof from Crew" })).toBeNull();
-    expect(fetch).not.toHaveBeenCalled();
+    expect(server.calls("GET", "/api/crew/flow/run-link")).toHaveLength(0);
 
     cleanup();
     useConnection.setState({ crewPreview: true });
@@ -925,36 +945,36 @@ describe("the Run tab", () => {
 
 describe("one pull request of the project's second repository", () => {
   const open = async () => {
-    vi.mocked(pullsApi.detail).mockImplementation(() => Promise.resolve(detail()));
+    server.detail = detail();
     render(
       <PullRepoScope repoId="r2">
         <PullDetail layout="page" projectId="p" number={142} />
       </PullRepoScope>,
     );
-    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
-    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    await flush();
+    await flush();
   };
 
   it("reads its detail, files, checks, breakdown and linked threads from that repository", async () => {
     await open();
-    expect(vi.mocked(pullsApi.detail).mock.calls[0]?.[5]).toBe("r2");
-    expect(vi.mocked(pullsApi.files).mock.calls[0]?.[3]).toBe("r2");
-    expect(vi.mocked(pullsApi.checks).mock.calls[0]?.[3]).toBe("r2");
-    expect(vi.mocked(pullsApi.breakdown).mock.calls[0]?.[3]).toBe("r2");
-    expect(vi.mocked(pullsApi.linkedThreads).mock.calls[0]?.[3]).toBe("r2");
+    expect(server.calls("GET", "/api/projects/p/pulls/142")[0]?.query.get("repo_id")).toBe("r2");
+    expect(server.calls("GET", "/api/projects/p/pulls/142/files")[0]?.query.get("repo_id")).toBe("r2");
+    expect(server.calls("GET", "/api/projects/p/pulls/142/checks")[0]?.query.get("repo_id")).toBe("r2");
+    expect(server.calls("GET", "/api/projects/p/pulls/142/breakdown")[0]?.query.get("repo_id")).toBe("r2");
+    expect(server.calls("GET", "/api/projects/p/pulls/142/linked-threads")[0]?.query.get("repo_id")).toBe("r2");
   });
 
   it("asks the batched details for that repository, not the project's own", async () => {
     await open();
-    const [body] = vi.mocked(pullsApi.details).mock.calls[0]!;
+    const body = server.calls("POST", "/api/pulls/details")[0]?.body as { pulls: unknown[] };
     expect(body.pulls).toEqual([expect.objectContaining({ project_id: "p", repo_id: "r2", number: 142 })]);
   });
 
   it("pull-detail-repo: names the repository under the title, first in the status card, and in the merge/review note", async () => {
-    vi.spyOn(pullsApi, "projectRepos").mockResolvedValue([
+    server.repos = [
       { id: "p", name: "orbyn-engineering", path: "/w/p", primary: true, trusted: true, is_git: true, has_remote: true, branch: "main", branches: ["main"], clone: null },
       { id: "r2", name: "orbyn-planner", path: "/w/r2", primary: false, trusted: true, is_git: true, has_remote: true, branch: "main", branches: ["main"], clone: null },
-    ]);
+    ];
     await open();
     expect(document.querySelector(".pull-sub")).toHaveTextContent("#142 · orbyn-planner");
     const status = document.querySelector(".pull-status")!;
@@ -966,21 +986,23 @@ describe("one pull request of the project's second repository", () => {
   });
 
   it("marks viewed files with that repository's repo_id", async () => {
-    vi.mocked(pullsApi.files).mockResolvedValue([
+    server.files = [
       { path: "auth/redirect.ts", previous_path: null, status: "modified", additions: 2, deletions: 1, patch: null, viewed: false, viewed_synced: false },
-    ]);
-    const setViewed = vi.spyOn(pullsApi, "setViewed").mockResolvedValue(undefined);
+    ];
     await open();
     fireEvent.click(screen.getByRole("tab", { name: /^Files changed/ }));
-    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    await flush();
     fireEvent.click(screen.getByRole("checkbox", { name: "Viewed auth/redirect.ts" }));
-    expect(setViewed).toHaveBeenCalledWith("p", 142, ["auth/redirect.ts"], true, "r2");
+    await flush();
+    const call = server.lastCall("POST", "/api/projects/p/pulls/142/viewed");
+    expect(call?.query.get("repo_id")).toBe("r2");
+    expect(call?.body).toEqual({ paths: ["auth/redirect.ts"], viewed: true });
   });
 });
 
 it("keeps denied Azure checks distinct from a successful empty read, and links to the same PR", async () => {
   const url = "https://dev.azure.com/org/Tools/_git/app/pullrequest/142";
-  vi.mocked(pullsApi.checks).mockRejectedValue(new ApiFailure("denied", "Denied", 403));
+  server.fail("GET", "/api/projects/p/pulls/142/checks", 403, "denied", "Denied");
   await show({ ...detail({ url }), forge: "azure", capabilities: ["merge", "base", "draft"] });
   expect(screen.getByText("Checks unavailable")).toBeVisible();
   expect(screen.getByText(/Check your account and permissions/)).toBeVisible();
@@ -995,12 +1017,15 @@ it("keeps denied Azure checks distinct from a successful empty read, and links t
 
 it("retries unavailable Forgejo evidence without presenting unsupported mutations", async () => {
   const url = "https://code.example.org/forge/o/r/pulls/142";
-  vi.mocked(pullsApi.checks).mockRejectedValueOnce(new ApiFailure("unavailable", "Timeout", 503)).mockResolvedValue([]);
+  server.fail("GET", "/api/projects/p/pulls/142/checks", 503, "unavailable", "Timeout", { once: true });
+  server.checks = [];
   await show({ ...detail({ url, checks: null }), forge: "forgejo", capabilities: ["merge"] });
   expect(screen.getByRole("link", { name: "Open in Forgejo" })).toHaveAttribute("href", url);
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
-  expect(pullsApi.checks).toHaveBeenLastCalledWith("p", 142, expect.any(AbortSignal), undefined, true, "abc");
+  await flush();
+  const last = server.lastCall("GET", "/api/projects/p/pulls/142/checks");
+  expect(last?.query.get("refresh")).toBe("1");
+  expect(last?.query.get("expected_head")).toBe("abc");
   expect(screen.getByText("No checks")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Change reviewers" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "More actions" }));
@@ -1013,20 +1038,27 @@ it("forces a scoped read for each displayed commit and disables merge until that
   try {
     const host = { ...detail({ url: "https://code.example.org/o/r/pulls/142" }), forge: "forgejo", capabilities: ["merge"] };
     const passing = { ...checks[0]!, name: "Old commit" };
-    vi.mocked(pullsApi.checks).mockResolvedValue([passing]);
+    server.checks = [passing];
     await show(host);
-    expect(pullsApi.checks).toHaveBeenLastCalledWith("p", 142, expect.any(AbortSignal), undefined, true, "abc");
+    const initial = server.lastCall("GET", "/api/projects/p/pulls/142/checks");
+    expect(initial?.query.get("refresh")).toBe("1");
+    expect(initial?.query.get("expected_head")).toBe("abc");
     expect(screen.getByText("Old commit")).toBeVisible();
     expect(merge()).toBeEnabled();
 
     let finish!: (rows: PullCheck[]) => void;
-    vi.mocked(pullsApi.checks).mockImplementation(async (_project, _number, _signal, _repo, force) =>
-      force ? new Promise<PullCheck[]>((resolve) => { finish = resolve; }) : [passing]);
-    vi.mocked(pullsApi.detail).mockResolvedValue({ ...host, head_sha: "new-sha" });
+    server.on("GET", "/api/projects/p/pulls/142/checks", (call) =>
+      call.query.get("refresh") === "1"
+        ? new Promise<Response>((resolve) => { finish = (rows) => resolve(jsonResponse(rows)); })
+        : jsonResponse([passing]),
+    );
+    server.detail = { ...host, head_sha: "new-sha" };
     act(() => dataChanged("pull:p:142"));
     await act(async () => void (await vi.advanceTimersByTimeAsync(COALESCE_MS)));
-    expect(pullsApi.checks).toHaveBeenCalledWith("p", 142, expect.any(AbortSignal), undefined, false, "abc");
-    expect(pullsApi.checks).toHaveBeenLastCalledWith("p", 142, expect.any(AbortSignal), undefined, true, "new-sha");
+    const checkCalls = server.calls("GET", "/api/projects/p/pulls/142/checks");
+    expect(checkCalls.some((call) => call.query.get("refresh") === null && call.query.get("expected_head") === "abc")).toBe(true);
+    expect(checkCalls[checkCalls.length - 1]?.query.get("refresh")).toBe("1");
+    expect(checkCalls[checkCalls.length - 1]?.query.get("expected_head")).toBe("new-sha");
     expect(screen.queryByText("Old commit")).toBeNull();
     expect(merge()).toBeDisabled();
     await act(async () => finish([{ ...passing, name: "New commit", state: "fail" }]));
@@ -1039,11 +1071,11 @@ it("forces a scoped read for each displayed commit and disables merge until that
 
 it("displays optional Azure policies and their builds without making them merge gates", async () => {
   const host = { ...detail({ url: "https://dev.azure.com/acme/tools/_git/web/pullrequest/142" }), forge: "azure", capabilities: ["merge"] };
-  vi.mocked(pullsApi.checks).mockResolvedValue([
+  server.checks = [
     { ...checks[0]!, name: "Required validation", blocking: true },
     { ...checks[0]!, name: "Docs review", blocking: false, state: "fail" },
     { ...checks[0]!, name: "Docs build", blocking: false, state: "pending" },
-  ]);
+  ];
   await show(host);
   expect(screen.getByText("Docs review (optional)")).toBeVisible();
   expect(screen.getByText("Docs build (optional)")).toBeVisible();
@@ -1052,24 +1084,33 @@ it("displays optional Azure policies and their builds without making them merge 
 
 it("refreshes the detail before fetching checks after a head mismatch", async () => {
   const host = { ...detail({ url: "https://dev.azure.com/acme/tools/_git/web/pullrequest/142" }), forge: "azure", capabilities: ["merge"] };
-  vi.mocked(pullsApi.checks).mockRejectedValueOnce(new ApiFailure("pull_head_changed", "Changed", 409)).mockResolvedValue([]);
+  server.fail("GET", "/api/projects/p/pulls/142/checks", 409, "pull_head_changed", "Changed", { once: true });
+  server.checks = [];
   await show(host);
   expect(merge()).toBeDisabled();
-  vi.mocked(pullsApi.detail).mockResolvedValue({ ...host, head_sha: "latest" });
+  server.detail = { ...host, head_sha: "latest" };
   fireEvent.click(screen.getByRole("button", { name: "Refresh pull request" }));
-  await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
-  expect(pullsApi.detail).toHaveBeenLastCalledWith("p", 142, expect.any(AbortSignal), { priority: "foreground" }, true);
-  expect(pullsApi.checks).toHaveBeenLastCalledWith("p", 142, expect.any(AbortSignal), undefined, true, "latest");
+  await flush();
+  expect(server.lastCall("GET", "/api/projects/p/pulls/142")?.query.get("refresh")).toBe("1");
+  const lastCheck = server.lastCall("GET", "/api/projects/p/pulls/142/checks");
+  expect(lastCheck?.query.get("refresh")).toBe("1");
+  expect(lastCheck?.query.get("expected_head")).toBe("latest");
   expect(merge()).toBeEnabled();
 });
 
 it("keeps the legacy GitHub checks request and file review progress when a daemon omits provider metadata", async () => {
   await show({ ...detail(), changed_files: 1 });
-  expect(pullsApi.checks).toHaveBeenCalledWith("p", 142, expect.any(AbortSignal));
+  expect(server.lastCall("GET", "/api/projects/p/pulls/142/checks")?.query.toString()).toBe("");
   fireEvent.click(screen.getByRole("tab", { name: /^Files changed/ }));
-  await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+  await flush();
   expect(screen.getByRole("status")).toHaveTextContent("0 of 1 files viewed");
   expect(screen.getByRole("checkbox", { name: "Viewed auth/redirect.ts" })).toBeEnabled();
+});
+
+it("omits Review on the forge in the review revision notice when a scoped host link fails validation", async () => {
+  await show({ ...detail({ url: "http://evil.example/pullrequest/142" }), forge: "azure", head_sha: null });
+  const notice = screen.getByRole("region", { name: "Review revision" });
+  expect(within(notice).queryByRole("link", { name: "Review on the forge" })).toBeNull();
 });
 
 it.each(["azure", "forgejo", "github", "gitlab"])("shows native Azure Boards only for Azure PRs (%s)", async (forge) => {

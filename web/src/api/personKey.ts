@@ -1,7 +1,7 @@
 // The person key (#441, docs/worker-token-isolation.md): a per-launch secret only the desktop shell holds. The page asks the
 // shell for it through one Tauri command and sends it as `x-orbyn-person` on the routes that need the person, and on no other.
 // It is kept in this module's memory only: never in storage, a URL or a log.
-import { bridge } from "./bridge";
+import { bridge } from "./bridge.ts";
 
 /** The header the service reads. */
 export const PERSON_HEADER = "x-orbyn-person";
@@ -100,6 +100,10 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["POST", "/api/crew/projects/{id}/pinned-ref/reset"],
   ["POST", "/api/crew/projects/{id}/worker-provider/set"],
   ["PUT", "/api/crew/settings"],
+  ["POST", "/api/crew/projects/{id}/decisions"],
+  ["POST", "/api/crew/projects/{id}/decisions/{decision_id}/supersede"],
+  ["POST", "/api/crew/projects/{id}/decisions/{decision_id}/evidence"],
+  ["DELETE", "/api/crew/projects/{id}/decisions/{decision_id}"],
   ["PUT", "/api/crew/projects/{id}/futures"],
   ["POST", "/api/crew/projects/{id}/futures/preview"],
   ["POST", "/api/crew/projects/{id}/futures/{experiment}/start"],
@@ -226,6 +230,9 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["PUT", "/api/threads/{id}/files/content"],
   ["POST", "/api/threads/{id}/pulls/{number}/merge"],
   ["POST", "/api/threads/{id}/pulls/{number}/review"],
+  ["POST", "/api/threads/{id}/pulls/{number}/step-watch"],
+  ["DELETE", "/api/threads/{id}/pulls/{number}/step-watch"],
+  ["POST", "/api/threads/{id}/pulls/{number}/step-watch/review"],
   ["POST", "/api/threads/{id}/scripts"],
   ["DELETE", "/api/threads/{id}/terminals/{terminal}/blocks"],
   ["POST", "/api/threads/{id}/terminals"],
@@ -234,6 +241,14 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   // Field-level routes (`FIELD_LEVEL` in classes.rs): `Local` as a whole, and the service reads the key for part of the body only.
   // File actions: the key is read for every action except a plain read.
   ["POST", "/api/projects/{id}/worktrees/{worktree}/file-actions"],
+  ["PUT", "/api/projects/{id}/worktrees/{worktree}/files/content"],
+  ["POST", "/api/projects/{id}/worktrees/{worktree}/stage"],
+  ["GET", "/api/projects/{id}/worktrees/{worktree}/terminals"],
+  ["POST", "/api/projects/{id}/worktrees/{worktree}/terminals"],
+  ["PATCH", "/api/projects/{id}/worktrees/{worktree}/terminals/{terminal}"],
+  ["DELETE", "/api/projects/{id}/worktrees/{worktree}/terminals/{terminal}"],
+  ["GET", "/api/projects/{id}/worktrees/{worktree}/terminals/{terminal}/scrollback"],
+  ["GET", "/ws/projects/{id}/worktrees/{worktree}/terminals/{terminal}"],
   // Pull checkout: only when the body has `worktree: false`, which switches the project's own checkout. The web sends the key for both.
   ["POST", "/api/projects/{id}/pulls/{number}/checkout"],
   // Runs and AG-UI resume: only when the body raises `permission_mode` (or has a non-empty `resume`).
@@ -300,12 +315,24 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["POST", "/api/threads/{id}/transcripts"],
   // Snap Shot source (docs/snapshots.md): the window text that reaches the next prompt as untrusted text.
   ["PUT", "/api/attachments/{id}/source"],
+  // Session plans influence future prompts. Only the write needs the person key.
+  ["POST", "/api/threads/{id}/session-plan"],
+  ["POST", "/api/threads/{id}/session-plan/continue"],
   // Persistent memory: every write, approve, forget and restore is Person-class; reads are Local.
   ["POST", "/api/memory"],
   ["PATCH", "/api/memory/{id}"],
   ["POST", "/api/memory/{id}/approve"],
   ["DELETE", "/api/memory/{id}"],
   ["POST", "/api/memory/{id}/restore"],
+  // Local artifact inspection: Person-class because it reads a local file path on this device.
+  ["POST", "/api/tools/inspect-artifact"],
+  // Private security reviews (migration 127): owner-only local reports; every read and write is Person-class.
+  ["POST", "/api/projects/{id}/security-reviews/preview"],
+  ["GET", "/api/projects/{id}/security-reviews"],
+  ["POST", "/api/projects/{id}/security-reviews"],
+  ["GET", "/api/projects/{id}/security-reviews/{report_id}"],
+  ["DELETE", "/api/projects/{id}/security-reviews/{report_id}"],
+  ["PATCH", "/api/projects/{id}/security-reviews/{report_id}/findings/{finding_id}"],
 ];
 
 /**

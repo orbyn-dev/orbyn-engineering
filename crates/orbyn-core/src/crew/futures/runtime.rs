@@ -1,9 +1,11 @@
 use std::{collections::HashSet, path::Path, sync::Arc, time::Duration};
 
 use orbyn_contracts::{
-    FuturesChoice as Choice, FuturesDecision, FuturesExperiment as Experiment, FuturesFixture,
-    FuturesModel, FuturesOperation as Operation, FuturesPolicy, FuturesPreview, FuturesProject,
-    FuturesReadBehavior, FuturesStart, FuturesStatus as Status, FuturesStorage, Project,
+    CrewDecisionScopeInput, DecisionEvidenceCheckKind, DecisionEvidenceResult, DecisionSaveKind,
+    DecisionScopeKind, DecisionSourceKind, FuturesChoice as Choice, FuturesDecision,
+    FuturesExperiment as Experiment, FuturesFixture, FuturesModel, FuturesOperation as Operation,
+    FuturesPolicy, FuturesPreview, FuturesProject, FuturesReadBehavior, FuturesStart,
+    FuturesStatus as Status, FuturesStorage, Project, RecordDecisionRequest,
 };
 use serde_json::{Value, json};
 use tokio::time::{Instant, timeout_at};
@@ -178,16 +180,11 @@ fn replay_decision(record: &mut Experiment, choice: Choice) -> Result<()> {
 }
 
 impl Core {
-    fn futures_access(&self, project: &str, require_enabled: bool) -> Result<Project> {
+    fn futures_access(&self, project: &str) -> Result<Project> {
         self.crew_preview_only()?;
         let owner = self.store.project(project)?;
         if !owner.trusted {
             return Err(CoreError::FolderUntrusted);
-        }
-        if require_enabled && !self.store.futures_enabled(project)? {
-            return Err(CoreError::PolicyDenied(
-                "Enable Futures for this project first.".into(),
-            ));
         }
         Ok(owner)
     }
@@ -199,7 +196,7 @@ impl Core {
         thread_id: Option<&str>,
         model: Option<&FuturesModel>,
     ) -> Result<Inputs> {
-        let mut owner = self.futures_access(project, true)?;
+        let mut owner = self.futures_access(project)?;
         if let Some(thread_id) = thread_id {
             let thread = self.store.thread(thread_id)?;
             if thread.project_id != project {
@@ -226,7 +223,7 @@ impl Core {
         .await
         .map_err(|_| CoreError::Internal("Could not resolve project skills.".into()))?;
         // Skill discovery can overlap a permission change. Check again before reading Git.
-        self.futures_access(project, true)?;
+        self.futures_access(project)?;
         let revision = revision(&owner).await?;
         let fixture_kind = match operation {
             Operation::Paradox { fixture }
@@ -258,14 +255,19 @@ impl Core {
     }
 
     pub fn crew_futures_project(&self, project: &str) -> Result<FuturesProject> {
-        self.futures_access(project, false)?;
+        self.futures_access(project)?;
         self.store.futures_project(project)
     }
 
+    /// Older clients can still request access, but cannot disable built-in Crew behavior.
     pub fn crew_futures_configure(&self, project: &str, enabled: bool) -> Result<FuturesProject> {
-        self.futures_access(project, false)?;
-        self.store.futures_configure(project, enabled)?;
-        self.crew_futures_project(project)
+        self.futures_access(project)?;
+        if !enabled {
+            return Err(CoreError::Invalid(
+                "Futures is built into Crew. Cancel individual experiments instead.".into(),
+            ));
+        }
+        self.store.futures_project(project)
     }
 
     pub async fn crew_futures_preview(
@@ -310,7 +312,7 @@ impl Core {
     }
 
     pub fn crew_futures_inspect(&self, project: &str, id: &str) -> Result<Experiment> {
-        self.futures_access(project, false)?;
+        self.futures_access(project)?;
         self.store.futures_get(project, id)
     }
 
@@ -410,7 +412,7 @@ impl Core {
             if Instant::now() >= deadline {
                 return Ok(incomplete(TIMEOUT));
             }
-            self.futures_access(&current.project_id, true)?;
+            self.futures_access(&current.project_id)?;
             let output = tokio::task::spawn_blocking(move || replay(&operation, model.as_ref()))
                 .await
                 .map_err(|_| CoreError::Internal("The local replay failed.".into()))??;
@@ -483,7 +485,7 @@ impl Core {
             .map_err(|_| {
                 CoreError::Stale("The decision could not be verified in time.".into())
             })??;
-        self.store.futures_transition(project, id, "decide", |row| {
+        self.store.futures_transition_in_tx(project, id, "decide", |tx, row| {
             if row.decision.as_ref() == Some(&body) {
                 return Ok(());
             }
@@ -496,13 +498,94 @@ impl Core {
             } else {
                 Status::Recorded
             };
+            let should_promote = body.save_kind == Some(DecisionSaveKind::ProjectRule)
+                && matches!(body.choice, Choice::Preserve | Choice::Policy | Choice::Custom);
+            if should_promote {
+                let fixture_kind = match &row.operation {
+                    Operation::Paradox { fixture }
+                    | Operation::Rehearse { fixture }
+                    | Operation::Combine { fixture, .. }
+                    | Operation::Stress { fixture } => *fixture,
+                };
+                let setting_key = match fixture_kind {
+                    FuturesFixture::Theme => "theme",
+                    FuturesFixture::Notifications => "notifications",
+                    FuturesFixture::Permissions => "permissions",
+                };
+                let (choice_kind, rule_summary) = match body.choice {
+                    Choice::Preserve => (
+                        "preserve".to_owned(),
+                        format!("Preserve explicit user choice for {setting_key} over default changes"),
+                    ),
+                    Choice::Policy => (
+                        "policy".to_owned(),
+                        format!("Follow current default policy for {setting_key}"),
+                    ),
+                    Choice::Custom => (
+                        "custom".to_owned(),
+                        body.rule.clone().unwrap_or_default(),
+                    ),
+                    Choice::Defer | Choice::Dismiss => unreachable!(),
+                };
+                let title = row
+                    .model
+                    .as_ref()
+                    .map(|m| m.label.clone())
+                    .unwrap_or_else(|| format!("{setting_key} policy decision"));
+                let decision_req = RecordDecisionRequest {
+                    domain: "settings".into(),
+                    setting_key: Some(setting_key.into()),
+                    title,
+                    rule_summary,
+                    choice_kind,
+                    rationale: Some(format!("Promoted from Futures experiment {}", row.id)),
+                    assumptions: Some(vec!["Synthetic settings model replay".into()]),
+                    invalidation_conditions: Some(vec![format!(
+                        "Re-check when {setting_key} storage or default policy changes"
+                    )]),
+                    source_kind: Some(DecisionSourceKind::FuturesExperiment),
+                    source_ref_id: Some(row.id.clone()),
+                    origin_revision: Some(row.revision.clone()),
+                    scopes: Some(vec![CrewDecisionScopeInput {
+                        scope_kind: DecisionScopeKind::SettingKey,
+                        scope_value: setting_key.into(),
+                    }]),
+                };
+                let replay_outcome = row
+                    .report
+                    .as_ref()
+                    .and_then(|r| r.get("decisionReplay"))
+                    .and_then(|d| d.get("outcome"))
+                    .and_then(Value::as_str);
+                let evidence_result = match replay_outcome {
+                    Some("settled" | "preserved" | "completed") => DecisionEvidenceResult::Pass,
+                    Some("regression") => DecisionEvidenceResult::Fail,
+                    _ => DecisionEvidenceResult::Unknown,
+                };
+                let check_id = format!("futures:{}", row.id);
+                let initial_evidence = crate::store::crew_decisions::InitialEvidence {
+                    check_id: &check_id,
+                    check_kind: DecisionEvidenceCheckKind::FuturesReplay,
+                    tested_revision: &row.revision,
+                    config_digest: &row.digest,
+                    result: evidence_result,
+                    evidence_uri: None,
+                };
+                crate::store::crew_decisions::record_decision_in_tx(
+                    tx,
+                    project,
+                    &decision_req,
+                    "person",
+                    Some(initial_evidence),
+                )?;
+            }
             row.decision = Some(body);
             Ok(())
         })
     }
 
     pub fn crew_futures_cancel(&self, project: &str, id: &str) -> Result<Experiment> {
-        self.futures_access(project, false)?;
+        self.futures_access(project)?;
         self.store.futures_transition(project, id, "cancel", |row| {
             match row.status {
                 Status::Running
@@ -517,7 +600,7 @@ impl Core {
     }
 
     pub fn crew_futures_delete(&self, project: &str, id: &str) -> Result<()> {
-        self.futures_access(project, false)?;
+        self.futures_access(project)?;
         self.store.futures_delete(project, id)
     }
 }

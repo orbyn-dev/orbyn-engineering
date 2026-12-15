@@ -9,6 +9,11 @@ export const scopedHost = (detail: Detail) => detail?.forge === "azure" || detai
 
 export const reviewHead = (detail: Detail) => scopedHost(detail) ? detail?.head_sha ?? undefined : undefined;
 
+// A provider-bound client must not override a different commit the person reviewed.
+export function matchedReviewHead(detail: Detail, reviewed: string | undefined) {
+  return !detail || detail.head_sha === reviewed ? reviewed : undefined;
+}
+
 export const hostName = (detail: Detail) => detail?.forge === "azure" ? "Azure DevOps"
   : detail?.forge === "forgejo" ? "Forgejo" : forgeName(detail?.pull.url);
 
@@ -16,6 +21,14 @@ export const hostName = (detail: Detail) => detail?.forge === "azure" ? "Azure D
 export function allows(detail: Detail, action: string) {
   if (scopedHost(detail) && !detail?.head_sha && ["review", "comment", "reply", "merge"].includes(action)) return false;
   return detail?.capabilities?.includes(action) ?? !scopedHost(detail);
+}
+
+/** GitLab accepts approvals and comments, but not the request_changes review event. */
+export function canRequestChanges(detail: Detail) {
+  if (!allows(detail, "review")) return false;
+  if (detail?.forge) return detail.forge !== "gitlab";
+  const url = detail?.pull?.url;
+  return forgeName(url) !== "GitLab" && !url?.includes("/-/merge_requests/");
 }
 
 export function hostLink(detail: Detail) {

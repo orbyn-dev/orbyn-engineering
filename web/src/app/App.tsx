@@ -1,3 +1,4 @@
+import { CodeQuitGuard } from "./shell/quit/CodeQuitGuard";
 import { Suspense, lazy, useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { ApiFailure, api, setUnauthorizedHandler } from "../api/client";
 import { followEnvironmentTheme } from "../api/environmentEvents";
@@ -8,18 +9,70 @@ import { useUi, applyTheme } from "../product/state/ui";
 import { ErrorState, Splash } from "../product/ui/states";
 import { onShellEvent, ScreenBoundary, Shell } from "./shell";
 import { useConnection, watchConnection } from "../product/state/connection";
+import { useIdeMode } from "../features/ide";
 import { upgradeToast } from "../product/state/healthToasts";
-import { AttentionPreview, attentionPreviewRoute, CommandBlocksPreview, commandBlocksPreviewRoute, PreviewWindow, previewWindowRoute } from "../features/panels";
-import { CrewPreview, crewPreviewRoute } from "../features/crew";
-import { PreviewScreen, previewScreenRoute } from "../features/platform";
-import { SnapshotPreview, SnapshotRuntime, snapshotPreviewRoute } from "../features/snapshot";
+import { SnapshotRuntime } from "../features/snapshot";
 import { LauncherRuntime, LauncherWindowHost, launcherWindowRoute } from "../features/launcher";
-import { DevicesPreview, devicesPreviewRoute } from "../features/devices";
-import { ConnectionsPreview, connectionsPreviewRoute } from "../features/settings";
-import { MemoryPreview, memoryPreviewRoute } from "../features/memory";
 
 /** The sign-in screen is a boot screen as well as a page: it is fetched when a service asks for a key. */
 const SignIn = lazy(() => import("../features/onboarding").then((module) => ({ default: module.SignIn })));
+/** Detached preview window: only fetched when the window hash opens a preview route. */
+const PreviewWindow = lazy(() =>
+  import("../features/panels").then((module) => ({ default: module.PreviewWindow })),
+);
+
+/** Matches `#/preview/<threadId>/<tabId>` without statically pulling in the panels feature barrel. */
+function matchPreviewWindowRoute(hash: string): { threadId: string; tabId: string } | null {
+  const match = /^#\/preview\/([A-Za-z0-9_-]{1,128})\/([A-Za-z0-9_-]{1,128})$/.exec(hash);
+  return match?.[1] && match[2] ? { threadId: match[1], tabId: match[2] } : null;
+}
+
+/** Dev-only preview screens: dynamically loaded only when `__ORBYN_PREVIEWS__` is true and the hash targets a preview route. */
+function DevPreviewHost({ hash, fallback }: { hash: string; fallback: React.ReactNode }) {
+  const [matched, setMatched] = useState<{ hash: string; node: React.ReactNode | null } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      let node: React.ReactNode | null = null;
+      if (/^#\/preview\/(?:connections|settings)\//.test(hash)) {
+        const { connectionsPreviewRoute, ConnectionsPreview } = await import("../features/settings");
+        const frame = connectionsPreviewRoute(hash);
+        if (frame && ConnectionsPreview) node = <ConnectionsPreview frame={frame} />;
+      } else if (hash.startsWith("#/preview/snapshot")) {
+        const { snapshotPreviewRoute, SnapshotPreview } = await import("../features/snapshot");
+        if (snapshotPreviewRoute(hash) && SnapshotPreview) node = <SnapshotPreview />;
+      } else if (hash.startsWith("#/preview/crew/")) {
+        const { crewPreviewRoute, CrewPreview } = await import("../features/crew");
+        const name = crewPreviewRoute(hash);
+        if (name && CrewPreview) node = <CrewPreview name={name} />;
+      } else if (hash.startsWith("#/preview/devices")) {
+        const { devicesPreviewRoute, DevicesPreview } = await import("../features/devices");
+        if (devicesPreviewRoute(hash) && DevicesPreview) node = <DevicesPreview />;
+      } else if (hash === "#/preview/memory" || hash.startsWith("#/preview/memory/") || hash.startsWith("#/preview/memory?")) {
+        const { memoryPreviewRoute, MemoryPreview } = await import("../features/memory");
+        const frame = memoryPreviewRoute(hash);
+        if (frame && MemoryPreview) node = <MemoryPreview frame={frame} />;
+      } else if (hash.startsWith("#/preview/command-blocks") || hash.startsWith("#/preview/attention")) {
+        const { commandBlocksPreviewRoute, CommandBlocksPreview, attentionPreviewRoute, AttentionPreview } = await import("../features/panels");
+        if (commandBlocksPreviewRoute(hash) && CommandBlocksPreview) node = <CommandBlocksPreview />;
+        else if (attentionPreviewRoute(hash) && AttentionPreview) node = <AttentionPreview />;
+      } else if (/^#\/preview\/[a-z-]+$/.test(hash)) {
+        const { previewScreenRoute, PreviewScreen } = await import("../features/platform");
+        const name = previewScreenRoute(hash);
+        if (name && PreviewScreen) node = <PreviewScreen name={name} />;
+      }
+      if (active) setMatched({ hash, node });
+    })();
+    return () => {
+      active = false;
+    };
+  }, [hash]);
+
+  if (!matched || matched.hash !== hash) return null;
+  if (matched.node) return <Suspense fallback={null}>{matched.node}</Suspense>;
+  return <>{fallback}</>;
+}
 
 type Boot =
   | { state: "loading" }
@@ -36,69 +89,13 @@ const readHash = () => window.location.hash;
 /** A platform design screen (dev builds only) skips the boot and makes no request. */
 export function App() {
   const hash = useSyncExternalStore(subscribeHash, readHash);
-  const screen = previewScreenRoute(hash);
-  const crewScreen = crewPreviewRoute(hash);
-  const snapshotScreen = snapshotPreviewRoute(hash);
-  const devicesScreen = devicesPreviewRoute(hash);
-  const connectionsScreen = connectionsPreviewRoute(hash);
-  if (connectionsScreen && ConnectionsPreview) {
-    return (
-      <Suspense fallback={null}>
-        <ConnectionsPreview frame={connectionsScreen} />
-      </Suspense>
-    );
+  if (__ORBYN_PREVIEWS__ && hash.startsWith("#/preview/")) {
+    return <DevPreviewHost hash={hash} fallback={<BootedApp />} />;
   }
-  const memoryScreen = memoryPreviewRoute(hash);
-  if (snapshotScreen && SnapshotPreview) {
-    return (
-      <Suspense fallback={null}>
-        <SnapshotPreview />
-      </Suspense>
-    );
-  }
-  if (crewScreen && CrewPreview) {
-    return (
-      <Suspense fallback={null}>
-        <CrewPreview name={crewScreen} />
-      </Suspense>
-    );
-  }
-  if (devicesScreen && DevicesPreview) {
-    return (
-      <Suspense fallback={null}>
-        <DevicesPreview />
-      </Suspense>
-    );
-  }
-  if (memoryScreen && MemoryPreview) {
-    return (
-      <Suspense fallback={null}>
-        <MemoryPreview frame={memoryScreen} />
-      </Suspense>
-    );
-  }
-  if (commandBlocksPreviewRoute(hash) && CommandBlocksPreview) {
-    return (
-      <Suspense fallback={null}>
-        <CommandBlocksPreview />
-      </Suspense>
-    );
-  }
-  if (attentionPreviewRoute(hash) && AttentionPreview) {
-    return (
-      <Suspense fallback={null}>
-        <AttentionPreview />
-      </Suspense>
-    );
-  }
-  if (screen && PreviewScreen) {
-    return (
-      <Suspense fallback={null}>
-        <PreviewScreen name={screen} />
-      </Suspense>
-    );
-  }
-  return <BootedApp />;
+  return <>
+    {!matchPreviewWindowRoute(hash) && !launcherWindowRoute(hash) ? <CodeQuitGuard /> : null}
+    <BootedApp />
+  </>;
 }
 
 function BootedApp() {
@@ -167,7 +164,8 @@ function BootedApp() {
   useEffect(() => {
     if (!ready) return;
     void readShellStatus().catch(() => undefined);
-    const preview = previewWindowRoute(window.location.hash);
+    void useIdeMode.getState().load();
+    const preview = matchPreviewWindowRoute(window.location.hash);
     const auxiliary = Boolean(preview || launcherWindowRoute(window.location.hash));
     return followShell((event) => {
       if (auxiliary && event.type === "show_preview") return;
@@ -198,10 +196,24 @@ function BootedApp() {
         </main>
       );
     case "ready": {
-      const preview = previewWindowRoute(window.location.hash);
+      const preview = matchPreviewWindowRoute(window.location.hash);
       const launcherSurface = launcherWindowRoute(window.location.hash);
       if (launcherSurface) return <LauncherWindowHost surface={launcherSurface} />;
-      return <><SnapshotRuntime />{preview ? <PreviewWindow {...preview} /> : <><LauncherRuntime /><Shell /></>}</>;
+      return (
+        <>
+          <SnapshotRuntime />
+          {preview ? (
+            <Suspense fallback={null}>
+              <PreviewWindow {...preview} />
+            </Suspense>
+          ) : (
+            <>
+              <LauncherRuntime />
+              <Shell />
+            </>
+          )}
+        </>
+      );
     }
   }
 }

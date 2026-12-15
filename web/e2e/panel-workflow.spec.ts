@@ -93,9 +93,9 @@ for (const [name, theme] of themes) {
       await context.screenshot({ path, animations: "disabled" });
       await info.attach(`${name}-${state}`, { path, contentType: "image/png" });
     };
-    await expect(context.getByRole("heading", { name: "No tabs open" })).toBeVisible();
+    await expect(context.getByRole("heading", { name: "Open a workspace tool" })).toBeVisible();
     await capture("empty");
-    for (const tool of ["Details", "Memory", "Activity", "Review", "Browser", "Changes"]) await openTool(page, tool);
+    for (const tool of ["Terminal", "Tools", "Activity", "Review", "Browser", "Changes"]) await openTool(page, tool);
     await expect(context.getByRole("group", { name: "Patch" })).toBeVisible();
     const handle = context.getByRole("separator", { name: "Resize panel" });
     for (const width of [320, 380, 520, 720]) {

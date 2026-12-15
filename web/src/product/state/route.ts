@@ -76,6 +76,7 @@ export type Route =
       row?: string;
       /** The page name an address carried that Settings does not have: General opens with a note. Never written back to an address. */
       unknown?: string;
+      unknownCrewPage?: boolean;
       selection?: ProjectSettingsSelection;
       machine?: string;
       task?: string;
@@ -95,13 +96,16 @@ export type Route =
       /** The escape, backtest run or lesson an `escape`, `report` or `lesson` page names. */
       id?: string;
     }
+  | { name: "archive" }
   | { name: "usage" }
   /** The Welcome page: open or clone a project, connect a tracker, pick the engine, go back to a project. */
   | { name: "welcome" }
-  | { name: "skills"; skill?: string }
-  | { name: "tasks" }
-  | { name: "memory" }
+  | { name: "skills"; skill?: string; projectId?: string }
+  | { name: "tasks"; task?: string; edit?: boolean }
+  | { name: "memory"; projectId?: string }
   | { name: "gate" }
+  | { name: "inspect" }
+  | { name: "security-review"; reportId?: string; findingId?: string }
   /** Crew Preview: drawn only while the service says Crew is on. `view` is a sub-view of the tab it sits in, `repo` the project a sub-view or setup opens for, and `filter` narrows Activity (e.g. `reviewer`). */
   | { name: "crew"; tab: CrewTab; goal?: string; task?: string; view?: CrewReviewView; repo?: string; days?: 30 | 60 | 90; filter?: "reviewer" }
   /** The list, or one pull request of one project, or a branch that has no pull request yet (the `pr-detail-none` page of issue 506, read through `GET /api/projects/{id}/branches/detail`). `number` and `branch` are mutually exclusive. `run` names the tab the way in asked for (`?run=1`): the list's Crew run marker opens the pull request on its Run page. */
@@ -148,10 +152,10 @@ export function canonicalCrewRoute(
   switch (route.tab) {
     case "team":
     case "trust":
-      return { name: "crew", tab: "team" };
+      return { name: "crew", tab: "team", ...(route.repo ? { repo: route.repo } : {}) };
     case "inbox":
     case "approvals":
-      return { name: "crew", tab: "inbox" };
+      return { name: "crew", tab: "inbox", ...(route.repo ? { repo: route.repo } : {}) };
     case "setup":
       return { name: "crew", tab: "setup", ...(route.repo ? { repo: route.repo } : {}) };
     case "review":
@@ -198,26 +202,44 @@ export function routeHref(route: Route): string {
       return `#/projects/${enc(route.projectId)}`;
     case "trust":
       return `#/trust/${enc(route.projectId)}${route.threadId ? `/${enc(route.threadId)}` : ""}`;
+    case "archive":
+      return "#/archive";
     case "usage":
       return "#/usage";
     case "welcome":
       return "#/welcome";
     case "skills":
-      return route.skill === undefined ? "#/skills" : `#/skills/${enc(route.skill)}`;
-    case "tasks":
-      return "#/tasks";
+      return (route.skill === undefined ? "#/skills" : `#/skills/${enc(route.skill)}`) +
+        (route.projectId ? `?project=${enc(route.projectId)}` : "");
+    case "tasks": {
+      const params = new URLSearchParams();
+      if (route.task !== undefined) {
+        params.set("task", route.task);
+        if (route.edit) params.set("edit", "1");
+      }
+      return params.size ? `#/tasks?${params}` : "#/tasks";
+    }
     case "memory":
-      return "#/memory";
+      return route.projectId ? `#/memory?project=${enc(route.projectId)}` : "#/memory";
     case "gate":
       return "#/gate";
+    case "inspect":
+      return "#/inspect";
+    case "security-review":
+      if (route.reportId !== undefined && route.findingId !== undefined) {
+        return `#/security-review/${enc(route.reportId)}/findings/${enc(route.findingId)}`;
+      }
+      if (route.reportId !== undefined) {
+        return `#/security-review/${enc(route.reportId)}`;
+      }
+      return "#/security-review";
     case "crew": {
       if (route.task !== undefined && !isCrewTaskId(route.task)) return "#/";
       const canonical = canonicalCrewRoute(route);
       switch (canonical.tab) {
         case "team":
-          return "#/crew/team";
         case "inbox":
-          return "#/crew/inbox";
+          return `#/crew/${canonical.tab}${canonical.repo ? `?project=${enc(canonical.repo)}` : ""}`;
         case "setup":
           return canonical.repo ? `#/crew/setup?project=${enc(canonical.repo)}` : "#/crew/setup";
         case "activity": {
@@ -243,6 +265,10 @@ export function routeHref(route: Route): string {
     case "issues":
       return route.tracker !== undefined && route.scope !== undefined && route.key !== undefined ? `#/issues/${enc(route.tracker)}/${enc(route.scope)}/${enc(route.key)}` : "#/issues";
     case "settings": {
+      if (route.section === "archive") return "#/archive";
+      if (route.section === "tasks" && route.task !== undefined) {
+        return routeHref({ name: "tasks", task: route.task, edit: route.edit });
+      }
       const base = route.section ? `#/settings/${route.section}` : "#/settings";
       const path = route.section === "crew" && route.crewPage ? `${base}/${CREW_PAGE_PATH[route.crewPage]}`
         : route.section && route.sub && SETTINGS_SUBPAGES.get(route.section)?.includes(route.sub) ? `${base}/${route.sub}`
@@ -263,16 +289,17 @@ export function routeHref(route: Route): string {
 }
 
 /** The Settings › Crew page an address names, with the project or id it carries; an unknown page is the Crew page itself. */
-function crewPageOf(second: string | undefined, third: string | undefined, params: URLSearchParams): { crewPage?: CrewSettingsPage; repo?: string; from?: CrewOrigin; area?: string; id?: string } {
+function crewPageOf(second: string | undefined, third: string | undefined, params: URLSearchParams): { unknownCrewPage?: boolean; crewPage?: CrewSettingsPage; repo?: string; from?: CrewOrigin; area?: string; id?: string } {
   const both = [second, third].filter(Boolean).join("/");
   // A longer address wins; an unknown sub-page is its parent (`areas/xyz` is Autopilot by area).
   const page = CREW_SETTINGS_PAGES.find((entry) => CREW_PAGE_PATH[entry] === both) ?? CREW_SETTINGS_PAGES.find((entry) => CREW_PAGE_PATH[entry] === second);
-  if (!page) return {};
+  if (!page) return both ? { unknownCrewPage: true } : {};
   const origin = CREW_ORIGINS.find((entry) => entry === params.get("from"));
   const rawArea = params.get("area");
   const area = rawArea !== null && rawArea !== "" ? rawArea : undefined;
   return {
     crewPage: page,
+    ...(CREW_PAGE_PATH[page] !== both ? { unknownCrewPage: true } : {}),
     ...(CREW_PAGES_WITH_ORIGIN.includes(page) && origin ? { from: origin } : {}),
     ...(CREW_PAGES_WITH_AREA.includes(page) && area !== undefined ? { area } : {}),
     ...(CREW_PAGES_WITH_REPO.includes(page) && params.has("repo") ? { repo: params.get("repo") ?? "" } : {}),
@@ -326,19 +353,31 @@ export function parseRoute(hash: string): Route {
       return first ? { name: "project", projectId: first } : { name: "home" };
     case "trust":
       return first ? { name: "trust", projectId: first, threadId: second ?? null } : { name: "home" };
+    case "archive":
+      return { name: "archive" };
     case "usage":
       return { name: "usage" };
     case "welcome":
       return { name: "welcome" };
     case "skills":
-      return first ? { name: "skills", skill: first } : { name: "skills" };
+      return { name: "skills", ...(first ? { skill: first } : {}), ...(params.get("project") ? { projectId: params.get("project")! } : {}) };
     case "tasks":
-      return { name: "tasks" };
+      return { name: "tasks", ...(params.has("task") ? { task: params.get("task") ?? "", ...(params.get("edit") === "1" ? { edit: true } : {}) } : {}) };
     case "memory":
-      return { name: "memory" };
+      return { name: "memory", ...(params.get("project") ? { projectId: params.get("project")! } : {}) };
     case "gate":
     case "review-gate":
       return { name: "gate" };
+    case "inspect":
+      return { name: "inspect" };
+    case "security-review":
+      if (first && second === "findings" && third) {
+        return { name: "security-review", reportId: first, findingId: third };
+      }
+      if (first) {
+        return { name: "security-review", reportId: first };
+      }
+      return { name: "security-review" };
     case "crew": {
       if (first === "review-gate" || first === "review_gate") {
         return { name: "crew", tab: "activity", filter: "reviewer" };
@@ -367,7 +406,7 @@ export function parseRoute(hash: string): Route {
       return canonicalCrewRoute({
         name: "crew",
         tab,
-        ...(tab === "review" && repo ? { repo } : {}),
+        ...((tab === "review" || tab === "team" || tab === "inbox") && repo ? { repo } : {}),
       });
     }
     case "pulls": {
@@ -380,13 +419,18 @@ export function parseRoute(hash: string): Route {
     case "issues":
       return first && second && third ? { name: "issues", tracker: first, scope: second, key: third } : { name: "issues" };
     case "settings": {
+      if (first === "archive") return { name: "archive" };
+      if (first === "tasks" && params.has("task")) {
+        return { name: "tasks", task: params.get("task") ?? "", ...(params.get("edit") === "1" ? { edit: true } : {}) };
+      }
       // Presence matters: stale and empty IDs remain explicit instead of widening scope.
       const selection: ProjectSettingsSelection | undefined = params.has("checkout")
         ? { kind: "checkout", group_key: params.get("project") ?? "", project_id: params.get("checkout") ?? "" }
         : params.has("project") ? { kind: "project_group", group_key: params.get("project") ?? "" } : undefined;
-      const section = SETTINGS_SECTIONS.find((entry) => entry === first) ?? null;
+      const movedSidebar = first === "labs" && second === "multiline-rows";
+      const section = movedSidebar ? "appearance" : SETTINGS_SECTIONS.find((entry) => entry === first) ?? null;
       const sub = section && second ? SETTINGS_SUBPAGES.get(section)?.find((entry) => entry === second) : undefined;
-      const row = section && section !== "crew" && !sub && second && ROW_KEY.test(second) ? second : undefined;
+      const row = movedSidebar ? "wrap-titles" : section && section !== "crew" && !sub && second && ROW_KEY.test(second) ? second : undefined;
       return {
         name: "settings",
         section,
@@ -396,6 +440,7 @@ export function parseRoute(hash: string): Route {
         ...(selection ? { selection } : {}),
         ...(params.has("machine") ? { machine: params.get("machine") ?? "" } : {}),
         ...(first === "crew" ? crewPageOf(second, third, params) : {}),
+        ...(first === "crew" && legacy.length > 4 ? { unknownCrewPage: true } : {}),
         ...(params.has("task") ? { task: params.get("task") ?? "", ...(params.get("edit") === "1" ? { edit: true } : {}) } : {}),
       };
     }
@@ -460,6 +505,7 @@ export function goToHash(hash: string): void {
  * nothing under it) swaps the entry for the page instead, so closing never leaves an entry to back out of.
  */
 export function closeSettings(underneath: Route): void {
+  if (deferNavigation(() => closeSettings(underneath))) return;
   if (holdsSettingsEntry(window.history.state)) window.history.back();
   else redirect(underneath);
 }

@@ -293,7 +293,7 @@ impl Core {
         target: &MergeTarget,
         now: i64,
     ) -> Result<Vec<MergeOutcome>> {
-        let _one_at_a_time = self.crew_merges.lock().await;
+        let _one_at_a_time = self.crew.merges.lock().await;
         let (repo, branch) = (
             target.repo.to_string_lossy().into_owned(),
             target.branch.clone(),

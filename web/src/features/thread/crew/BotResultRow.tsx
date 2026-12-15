@@ -6,7 +6,7 @@ import { botReviewNotice } from "../../../product/timeline/botResult";
 import type { BotResultItem } from "../../../product/timeline/types";
 import { Markdown } from "../../content";
 import { BotFace, useBotSessionFocus } from "../../crew";
-import { TimelineThread, useThreadOfTimeline } from "../timelineThread";
+import { TimelineThread, useThreadOfTimeline } from "../timeline/timelineThread";
 import { botFaceRoleOf } from "./botMapping";
 import { useCrewReplyTargets } from "./useComposerCrew";
 import "./crewThread.css";
@@ -97,6 +97,7 @@ export function BotResultRow({ item }: { item: BotResultItem }) {
         <div className="crew-rwho">
           <BotFace
             role={role}
+            phaseSeed={item.botId}
             state={item.status === "Failed" ? "failed" : "idle"}
             size={24}
             halo
@@ -104,7 +105,6 @@ export function BotResultRow({ item }: { item: BotResultItem }) {
           />
           <span className="crew-rname">{item.botName}</span>
           {worktree ? <span className="crew-worktree-pill">{worktree}</span> : null}
-          <span className="crew-rtask">{item.taskId}</span>
         </div>
         <div className="crew-racts">
           {item.status === "Done" ? (
@@ -127,7 +127,7 @@ export function BotResultRow({ item }: { item: BotResultItem }) {
             <button
               type="button"
               className="crew-ropen"
-              aria-label={`Reply to ${item.botName} task ${item.taskId}`}
+              aria-label={`Reply to ${item.botName} about this task`}
               onClick={() =>
                 setReplyTarget(threadId, {
                   taskId: item.taskId,

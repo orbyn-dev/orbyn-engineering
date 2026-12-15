@@ -262,6 +262,9 @@ impl Spawned {
         ] {
             command.env_remove(name);
         }
+        if !env.iter().any(|(key, _)| key == "ORBYN_TEST_FAST_SQLITE") {
+            command.env("ORBYN_TEST_FAST_SQLITE", "1");
+        }
         for (key, value) in defaults {
             command.env(key, value);
         }
@@ -325,6 +328,28 @@ fn effective_env(env: &[(String, String)]) -> BTreeMap<&str, &str> {
         .collect()
 }
 
+/// Polls `check` immediately and then with exponential backoff (`1ms -> 2ms -> 4ms -> 8ms -> 15ms` cap)
+/// until it returns `Some` or `timeout` elapses.
+pub async fn poll_until<T, F, Fut>(timeout: Duration, mut check: F) -> Option<T>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Option<T>>,
+{
+    let deadline = Instant::now() + timeout;
+    let mut delay = Duration::from_millis(1);
+    loop {
+        if let Some(value) = check().await {
+            return Some(value);
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return None;
+        }
+        tokio::time::sleep(delay.min(remaining)).await;
+        delay = (delay * 2).min(Duration::from_millis(15));
+    }
+}
+
 /// How often a wait looks. The budget below is wall clock; this only decides the interval,
 /// so a poll's round trip no longer silently changes how long a case may wait.
 const POLL_PAUSE: Duration = Duration::from_millis(10);
@@ -383,37 +408,30 @@ impl Wait {
         }
     }
 
-    fn waited(&self) -> Duration {
-        self.start.elapsed()
+    fn spent(&self) -> bool {
+        self.start.elapsed() >= self.budget
     }
 
-    fn spent(&self) -> bool {
-        self.waited() >= self.budget
+    fn report(&self, kind: &str) -> String {
+        format!(
+            "{kind} after {:.1?} (budget {:.1?}) waiting for {}",
+            self.start.elapsed(),
+            self.budget,
+            self.what
+        )
     }
 
     /// Fails the case when the budget is spent, so a genuine hang still fails and the message
     /// carries the elapsed time and the state that never arrived.
-    fn check(&self) {
-        if self.spent() {
-            panic!(
-                "timed out after {:.1?} (budget {:.1?}) waiting for {}",
-                self.waited(),
-                self.budget,
-                self.what
-            );
-        }
+    fn fail(&self) -> ! {
+        panic!("{}", self.report("timed out"));
     }
 
     /// Says the wait gave up, for a wait whose case does not assert on the outcome: never panic
     /// here, because a panic would turn a slow host into a red case that this harness's own
     /// tidying should not decide.
     fn give_up(&self) {
-        eprintln!(
-            "gave up after {:.1?} (budget {:.1?}) waiting for {}",
-            self.waited(),
-            self.budget,
-            self.what
-        );
+        eprintln!("{}", self.report("gave up"));
     }
 }
 
@@ -441,13 +459,7 @@ impl Service {
     pub fn try_start(data: &Path, options: Options) -> Result<Self, String> {
         // Person routes need the desktop shell's key. Most tests have no shell, so the development
         // override (debug builds only) is on; a test of the key itself sets it to "0".
-        let mut spawned = Spawned::start(
-            ORBYND,
-            data,
-            &options.args,
-            options.env.clone(),
-            &[("ORBYN_DEV_DISABLE_PERSON_KEY", "1")],
-        );
+        let mut spawned = spawn_service(data, &options);
         let start = spawned.ready()?;
         Ok(Self::adopt(data, options, &start, &mut spawned))
     }
@@ -562,11 +574,7 @@ impl Service {
                 .await
         };
         assert_eq!(status, 201, "{body}");
-        let project = if body.get("project").is_some() {
-            body["project"].clone()
-        } else {
-            body
-        };
+        let project = body.get("project").unwrap_or(&body);
         let id = project["id"].as_str().unwrap().to_owned();
         if trusted {
             let (status, _) = self
@@ -613,26 +621,26 @@ impl Service {
             format!("the run on thread {thread} to reach a terminal state"),
             RUN_BUDGET,
         );
-        loop {
+        poll_until(RUN_BUDGET, || async {
             let thread_body = self.json(&format!("/api/threads/{thread}")).await;
-            if thread_body["active_run"].is_null() {
-                return thread_body["last_run_state"].as_str().unwrap().to_owned();
-            }
-            wait.check();
-            tokio::time::sleep(POLL_PAUSE).await;
-        }
+            thread_body["active_run"]
+                .is_null()
+                .then(|| thread_body["last_run_state"].as_str().unwrap().to_owned())
+        })
+        .await
+        .unwrap_or_else(|| wait.fail())
     }
 
     pub async fn pending(&self) -> Value {
         let wait = Wait::new("a pending approval to appear", APPROVAL_BUDGET);
-        loop {
+        poll_until(APPROVAL_BUDGET, || async {
             let approvals = self.json("/api/approvals?state=pending").await;
-            if approvals.as_array().is_some_and(|list| !list.is_empty()) {
-                return approvals[0].clone();
-            }
-            wait.check();
-            tokio::time::sleep(POLL_PAUSE).await;
-        }
+            approvals
+                .as_array()
+                .and_then(|list| (!list.is_empty()).then(|| approvals[0].clone()))
+        })
+        .await
+        .unwrap_or_else(|| wait.fail())
     }
 
     pub async fn decide(&self, approval: &str, allow: bool) -> (u16, Value) {
@@ -750,18 +758,12 @@ impl Service {
             let _ = Command::new("kill").args(["-TERM", &pid]).status();
         }
         let wait = Wait::new("the service to exit", STOP_BUDGET);
-        loop {
-            if self.child.try_wait().unwrap().is_some() {
-                return;
-            }
-            if wait.spent() {
-                // Not a failed case: the guard below still kills what is left, exactly as the
-                // exhausted count did, but a service that outlives its budget is worth saying
-                // out loud instead of passing silently.
-                wait.give_up();
-                return;
-            }
-            tokio::time::sleep(POLL_PAUSE).await;
+        let exited = || std::future::ready(self.child.try_wait().unwrap().map(|_| ()));
+        if poll_until(STOP_BUDGET, exited).await.is_none() {
+            // Not a failed case: the guard below still kills what is left, exactly as the
+            // exhausted count did, but a service that outlives its budget is worth saying
+            // out loud instead of passing silently.
+            wait.give_up();
         }
     }
 
@@ -811,17 +813,10 @@ impl Service {
             format!("the fake engine to record a {mode} launch"),
             LAUNCH_BUDGET,
         );
-        loop {
-            if let Some(record) = self
-                .launches()
-                .into_iter()
-                .find(|record| record["mode"] == mode)
-            {
-                return record;
-            }
-            wait.check();
-            tokio::time::sleep(POLL_PAUSE).await;
-        }
+        let find = || std::future::ready(self.launches().into_iter().find(|r| r["mode"] == mode));
+        poll_until(LAUNCH_BUDGET, find)
+            .await
+            .unwrap_or_else(|| wait.fail())
     }
 
     /// The path of a record file this service's options give the fake engine.
@@ -909,37 +904,30 @@ pub fn descendants(_pid: u32) -> Vec<u32> {
 }
 
 /// Ends one process, if it is still there.
+#[cfg(unix)]
 pub fn end(pid: u32) {
-    #[cfg(unix)]
-    {
-        let _ = Command::new("kill")
-            .args(["-KILL", &pid.to_string()])
-            .status();
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = pid;
-    }
+    let _ = Command::new("kill")
+        .args(["-KILL", &pid.to_string()])
+        .status();
 }
+#[cfg(not(unix))]
+pub fn end(_pid: u32) {}
 
 /// Whether the process is still running (a zombie waiting for its parent does not count).
+#[cfg(unix)]
 pub fn running(pid: u32) -> bool {
-    #[cfg(unix)]
-    {
-        Command::new("ps")
-            .args(["-p", &pid.to_string(), "-o", "stat="])
-            .output()
-            .map(|out| {
-                let stat = String::from_utf8_lossy(&out.stdout);
-                !stat.trim().is_empty() && !stat.trim().starts_with('Z')
-            })
-            .unwrap_or(false)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = pid;
-        false
-    }
+    Command::new("ps")
+        .args(["-p", &pid.to_string(), "-o", "stat="])
+        .output()
+        .map(|out| {
+            let stat = String::from_utf8_lossy(&out.stdout);
+            !stat.trim().is_empty() && !stat.trim().starts_with('Z')
+        })
+        .unwrap_or(false)
+}
+#[cfg(not(unix))]
+pub fn running(_pid: u32) -> bool {
+    false
 }
 
 pub fn text_of(events: &[Value]) -> String {
@@ -1008,18 +996,22 @@ pub async fn setup(dir: &TempDir, options: Options, engine: &str) -> (Service, S
     project_and_thread(dir, service, engine).await
 }
 
+fn spawn_service(data: &Path, options: &Options) -> Spawned {
+    Spawned::start(
+        ORBYND,
+        data,
+        &options.args,
+        options.env.clone(),
+        &[("ORBYN_DEV_DISABLE_PERSON_KEY", "1")],
+    )
+}
+
 /// The same setup, but the case spawns the process itself and adopts it: the options it hands
 /// `adopt` are the environment a restart re-applies, so a case that restarts proves the adopted
 /// service keeps it.
 pub async fn setup_adopted(dir: &TempDir, options: Options, engine: &str) -> (Service, String) {
     let data = dir.path().join("data");
-    let mut spawned = Spawned::start(
-        ORBYND,
-        &data,
-        &options.args,
-        options.env.clone(),
-        &[("ORBYN_DEV_DISABLE_PERSON_KEY", "1")],
-    );
+    let mut spawned = spawn_service(&data, &options);
     let ready = spawned.ready().expect("the adopted service listens");
     let service = Service::adopt(&data, options, &ready, &mut spawned);
     project_and_thread(dir, service, engine).await

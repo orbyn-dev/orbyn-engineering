@@ -5,6 +5,7 @@ import { createServer } from "node:net";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Buffer } from "node:buffer";
+import { URL } from "node:url";
 import { createRequire } from "node:module";
 
 export const THEMES = ["light", "dark", "dim"];
@@ -110,6 +111,9 @@ async function run(page, step) {
       await (step.selector ? page.locator(step.selector, step.text ? { hasText: step.text } : {}) : page.getByRole(step.role, { name: nameOf(step), exact: step.exact })).first().hover();
       await page.waitForTimeout(700);
       return;
+    case "select":
+      await page.getByRole("combobox", { name: step.label, exact: true }).selectOption(step.value);
+      return;
     case "fill":
       await page.getByLabel(step.label, { exact: step.exact }).fill(step.value);
       return;
@@ -161,13 +165,18 @@ async function run(page, step) {
       await locatorFor(page, step).click({ button: "right" });
       await page.waitForTimeout(400);
       return;
-    case "file":
+    case "file": {
+      // A private draft must name the mock service that opened this editor, including its assigned port.
+      const content = step.sessionDraft
+        ? JSON.stringify({ ...step.sessionDraft, origin: new URL(page.url()).origin })
+        : step.content ?? "";
       await page
         .locator(step.selector ?? 'input[data-transcript-file]')
         .first()
-        .setInputFiles({ name: step.name, mimeType: step.mime ?? "application/json", buffer: Buffer.from(step.content ?? "") });
+        .setInputFiles({ name: step.name, mimeType: step.mime ?? "application/json", buffer: Buffer.from(content) });
       await page.waitForTimeout(600);
       return;
+    }
     case "drag":
       await fileDrag(page, step, false);
       return;

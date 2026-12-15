@@ -1,4 +1,4 @@
-import { cloneElement, Fragment, isValidElement, useState, type ReactElement } from "react";
+import { cloneElement, Fragment, isValidElement, useRef, useState, type ReactElement } from "react";
 import { useLingering } from "../lib/lingering";
 import { MOTION } from "../lib/motion";
 import { usePrefersReducedMotion } from "../lib/useLayout";
@@ -29,13 +29,27 @@ export function Presence({ children, exitMs }: { children: Closable | null | fal
   const element = isValidElement(children) ? (children as Closable) : null;
   const open = element !== null;
   const shown = useLingering(open, exitMs ?? fallback);
-  const [kept, setKept] = useState<{ element: Closable | null; open: boolean; generation: number }>({ element, open, generation: 0 });
+  const [kept, setKept] = useState<{ element: Closable | null; open: boolean; generation: number }>({
+    element: null,
+    open,
+    generation: 0,
+  });
+  const latestOpen = useRef<Closable | null>(element);
+  if (element) latestOpen.current = element;
+
   // Taken while rendering, like `useLingering`, so the surface never unmounts for a frame.
-  if (element && (kept.element !== element || !kept.open)) {
-    setKept({ element, open: true, generation: kept.generation + (kept.open ? 0 : 1) });
-  } else if (!element && kept.open) {
-    setKept({ ...kept, open: false });
+  // While open, render the incoming element directly without calling setState on every parent render.
+  if (open && !kept.open) {
+    setKept({ element: null, open: true, generation: kept.generation + 1 });
+  } else if (!open && kept.open) {
+    setKept({ element: latestOpen.current, open: false, generation: kept.generation });
+  } else if (!shown && !open && (kept.element !== null || latestOpen.current !== null)) {
+    latestOpen.current = null;
+    if (kept.element !== null) {
+      setKept({ element: null, open: false, generation: kept.generation });
+    }
   }
-  if (!shown || !kept.element) return null;
-  return <Fragment key={kept.generation}>{cloneElement(kept.element, { closing: !open })}</Fragment>;
+  const rendered = open ? element : kept.element;
+  if (!shown || !rendered) return null;
+  return <Fragment key={kept.generation}>{cloneElement(rendered, { closing: !open })}</Fragment>;
 }

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { markdownText, parseBlocks, parseInline } from "./markdown";
 import { decodeHtmlEntities } from "./markdownHtml";

@@ -99,10 +99,14 @@ test("selected routes follow lifecycle sections and limit recovery keeps snooze 
     await expect.poll(async () => (await thread(running.id)).active_run?.state).toBe("running");
     const row = (id: string) => page.locator(`li[data-thread-item="${id}"]`);
     await page.goto(`http://localhost:${port}/?token=${ready.token}#/threads/${running.id}`);
-    await expect(row(running.id)).toHaveAttribute("data-section", "working");
+    const live = row(running.id).getByRole("link", { name: "Selected running thread Working" });
+    await expect(live).toBeVisible();
+    await expect(row(running.id)).toHaveCount(1);
+    await expect(row(running.id)).toHaveAttribute("data-section", "active");
     await expect(page).toHaveURL(new RegExp(running.id));
     await api("POST", `/api/threads/${running.id}/force-stop`, {});
     await expect.poll(async () => (await thread(running.id)).active_run).toBeNull();
+    await expect(live).toHaveCount(0);
     await expect(row(running.id)).toHaveAttribute("data-section", "active");
     await api("PATCH", `/api/threads/${running.id}`, { settled: true });
     await expect(row(running.id)).toHaveAttribute("data-section", "settled");

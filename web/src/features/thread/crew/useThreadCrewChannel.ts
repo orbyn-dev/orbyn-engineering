@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { handoffWindow, type LiveHandoff } from "./liveHandoff";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import type { ThreadBotsResponse } from "../../../generated/ThreadBotsResponse";
 import type { ThreadChannelState } from "../../../generated/ThreadChannelState";
@@ -17,6 +18,7 @@ import {
 } from "../../crew";
 
 export interface ThreadCrewChannel {
+  handoff?: LiveHandoff;
   bots: DelegatedBotSummary[];
   goal?: ThreadBotsResponse["goal"];
   channelState: ThreadChannelState;
@@ -48,6 +50,7 @@ export function useThreadCrewChannel(
 ): ThreadCrewChannel {
   const crewFlag = useCrewFlag();
   const enabled = enabledOverride ?? crewFlag;
+  const [handoff, setHandoff] = useState<LiveHandoff>();
   const [goalSnapshot, setGoalSnapshot] = useState<ThreadBotsResponse>();
   const [bots, setBots] = useState<DelegatedBotSummary[]>([]);
   const [channelState, setChannelState] = useState<ThreadChannelState>("idle");
@@ -94,6 +97,7 @@ export function useThreadCrewChannel(
   }, [enabled, threadId, applyBots]);
 
   useEffect(() => {
+    setHandoff(undefined);
     setSelectedBotId(null);
     lastWaitingRef.current = "";
     appliedSeqRef.current = 0;
@@ -110,21 +114,36 @@ export function useThreadCrewChannel(
 
     refresh();
     let timer: number | undefined;
+    const live = handoffWindow(threadId);
+    let active = true;
+    const reset = () => {
+      if (!active) return;
+      live.reset();
+      setHandoff(undefined);
+    };
     const stop = subscribeThreadChannel(threadId, {
+      onReset: reset,
+      onError: reset,
       onSnapshot: (event, seq) => {
+        if (!active || event.thread_id !== threadId) return;
         appliedSeqRef.current = typeof seq === "number" ? seq : 0;
         hasSseSnapshotRef.current = true;
         sseEpochRef.current += 1;
+        live.snapshot(event);
+        setHandoff(undefined);
         applyBots(event.bots, event.state);
       },
       onUpdate: (event, seq) => {
+        if (!active || event.thread_id !== threadId) return;
         if (typeof seq === "number" && seq <= appliedSeqRef.current) return;
         if (typeof seq === "number") appliedSeqRef.current = seq;
         sseEpochRef.current += 1;
+        const pair = live.update(event);
+        if (pair) setHandoff(pair);
         applyBots(event.bots, event.state);
       },
       onEvent: () => {
-        if (timer !== undefined) return;
+        if (!active || timer !== undefined) return;
         timer = window.setTimeout(() => {
           timer = undefined;
           refresh();
@@ -133,6 +152,7 @@ export function useThreadCrewChannel(
     });
 
     return () => {
+      active = false;
       window.clearTimeout(timer);
       refreshAbortRef.current?.abort();
       refreshAbortRef.current = null;
@@ -171,6 +191,7 @@ export function useThreadCrewChannel(
 
   return {
     bots,
+    handoff: enabled && handoff?.threadId === threadId ? handoff : undefined,
     goal: enabled && goalSnapshot?.thread_id === threadId ? goalSnapshot.goal : null,
     channelState,
     selectedBotId,

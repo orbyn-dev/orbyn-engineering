@@ -5,9 +5,10 @@ import type { TimelineEntry } from "../../../product/timeline/timeline";
 import type { RunSpan, ToolHeartbeat, ToolItem } from "../../../product/timeline/types";
 import { OpenStateScope } from "../../../ui/openState";
 import { Markdown } from "../../content";
-import { TimelineRow } from "../items";
-import { ThreadScope } from "../MessageActions";
-import { TimelineRuns, TimelineThread } from "../timelineThread";
+import { TimelineRow } from "../timeline/items";
+import { ChatSourceLinks } from "../messages/ChatSourceLinks";
+import { ThreadScope } from "../messages/MessageActions";
+import { TimelineRuns, TimelineThread } from "../timeline/timelineThread";
 import type { BotToolCallItem, DelegatedBotSummaryExt } from "./botSessionTypes";
 
 export interface BotSessionTranscriptProps {
@@ -134,6 +135,7 @@ export function BotSessionTranscript({
         )
       ) : (
         <TimelineThread.Provider value={workerThreadId}>
+          <ChatSourceLinks threadId={workerThreadId}>
           <TimelineRuns.Provider value={runs ?? null}>
           <ThreadScope.Provider value={workerThreadId}>
             <OpenStateScope.Provider value={`bot-panel:${workerThreadId ?? bot.bot_id}`}>
@@ -181,6 +183,7 @@ export function BotSessionTranscript({
             </OpenStateScope.Provider>
           </ThreadScope.Provider>
           </TimelineRuns.Provider>
+          </ChatSourceLinks>
         </TimelineThread.Provider>
       )}
     </div>

@@ -3,7 +3,7 @@ import { useModelStore } from "../../../product/state/modelStore";
 import { navigate, routeHref, useRoute } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
-import { Button } from "../../../ui/controls";
+import { NativeButton, NativeSelect } from "../../../ui/native";
 import { BotFace } from "../bot-faces";
 import { CrewGoalSetup } from "./CrewGoalSetup";
 import { SetupRulesCard } from "./CrewProjectSetupRules";
@@ -28,6 +28,7 @@ import {
 } from "./crewProfileStore";
 import { CrewSetupRoleTable } from "./CrewSetupRoleTable";
 import "./crewHome.css";
+import "../redesign/crewRedesign.css";
 
 function cloneDraft(profile: ProjectCrewProfile): ProjectCrewProfile {
   return {
@@ -281,17 +282,6 @@ function CrewProjectSetupForm({
     }));
   };
 
-  const handleProviderChange = (role: CrewRoleConfig, provider: string) => {
-    const nextModel = defaultModelForProvider(liveModelsFor(provider));
-    const nextEffort = defaultEffortForModel(
-      provider,
-      nextModel,
-      role.effort,
-      byEngine[toWireProvider(provider)],
-    );
-    updateRole(role.id, { provider, model: nextModel, effort: nextEffort });
-  };
-
   const setWorkMode = (workMode: CrewWorkMode) => {
     userEditedRef.current = true;
     setDraft((current) => ({ ...current, workMode }));
@@ -378,25 +368,26 @@ function CrewProjectSetupForm({
           <span>Team setup</span>
         </div>
         <div className="ch-header-actions">
-          <Button
-            tone="quiet"
-            small
+          <NativeButton
+            variant="ghost"
+            size="sm"
             disabled={saving}
             onClick={handleCancel}
           >
             Cancel
-          </Button>
+          </NativeButton>
         </div>
       </header>
 
       <div className="ch-body">
         <section
-          className="ch-proposal-banner"
+          className="ch-proposal-banner cr-proposal-banner"
           aria-label="Chief of Staff proposal"
         >
           <BotFace
             role="chief_of_staff"
-            state="thinking"
+            phaseSeed="chief"
+            state={probing ? "thinking" : "idle"}
             size={28}
             halo
             animated={animated}
@@ -412,17 +403,23 @@ function CrewProjectSetupForm({
             </span>
           </div>
           <div className="ch-banner-actions">
-            <Button
-              tone="secondary"
-              small
+            <NativeButton
+              variant="secondary"
+              size="sm"
               disabled={locked}
               onClick={() => void handleRescan()}
             >
               {probing ? "Scanning…" : "Re-scan"}
-            </Button>
-            <Button tone="primary" small disabled={locked} busy={saving} onClick={() => void handleSave()}>
+            </NativeButton>
+            <NativeButton
+              variant="primary"
+              size="sm"
+              disabled={locked}
+              busy={saving}
+              onClick={() => void handleSave()}
+            >
               Save team setup
-            </Button>
+            </NativeButton>
           </div>
         </section>
 
@@ -430,34 +427,39 @@ function CrewProjectSetupForm({
         {loading === "failed" && (
           <div className="ch-partial-error" role="alert">
             <span>Couldn’t load team setup. Reload it before editing.</span>
-            <Button small onClick={() => {
-              setLoading("reading");
-              setReadAttempt((attempt) => attempt + 1);
-            }}>Retry</Button>
+            <NativeButton
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setLoading("reading");
+                setReadAttempt((attempt) => attempt + 1);
+              }}
+            >
+              Retry
+            </NativeButton>
           </div>
         )}
         {saveFailed && <p role="alert" className="field-error">Couldn’t save team setup. Review your changes and try again.</p>}
 
         <fieldset className="ch-setup-fields" disabled={locked}>
-          <section className="ch-section-card ch-setup-roles" aria-label="Role mapping">
+          <section
+            className="ch-section-card ch-setup-roles cr-setup-card"
+            aria-label="Role mapping"
+          >
             <div className="ch-section-head">
               <h2>Team roles</h2>
               <div className="ch-role-add">
-                <select
-                  aria-label="New role type"
+                <NativeSelect
+                  ariaLabel="New role type"
                   className="ch-role-type-add"
+                  options={CUSTOM_BOT_ROLE_OPTIONS}
                   value={newRoleType}
-                  onChange={(event) => setNewRoleType(event.target.value as CustomBotRole)}
-                >
-                  {CUSTOM_BOT_ROLE_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-                <Button tone="quiet" small onClick={() => handleAddRole(newRoleType)}>
+                  disabled={locked}
+                  onChange={(value) => setNewRoleType(value as CustomBotRole)}
+                />
+                <NativeButton variant="ghost" size="sm" onClick={() => handleAddRole(newRoleType)}>
                   + Add role
-                </Button>
+                </NativeButton>
               </div>
             </div>
             <CrewGoalSetup
@@ -474,7 +476,6 @@ function CrewProjectSetupForm({
                 byEngine={byEngine}
                 animated={animated}
                 liveModelsFor={liveModelsFor}
-                onProviderChange={handleProviderChange}
                 onUpdateRole={updateRole}
                 onRemoveRole={handleRemoveRole}
               />

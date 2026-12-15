@@ -1,5 +1,5 @@
 import { Check, ChevronRight, Copy } from "lucide-react";
-import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, memo, useContext, useMemo, useState, type ReactNode } from "react";
 import { useRoute } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
@@ -7,9 +7,9 @@ import { IconButton } from "../../../ui/controls";
 import { Collapsible } from "../../../ui/Collapsible";
 import { CodeBlock } from "../code/CodeBlock";
 import { MarkdownMedia, MarkdownThreadContext } from "./MarkdownMedia";
-import { ExternalLink, FileLink, MarkdownProjectContext, ThreadLink } from "./MarkdownLink";
+import { ExternalLink, FileLink, MarkdownProjectContext, MarkdownSourceContext, ThreadLink } from "./MarkdownLink";
 import { inlineText, parseBlocks, parseInline, type Block, type InlineNode } from "../../../lib/markdown";
-import { fileLinkTarget, safeHref, threadLinkId } from "../../../lib/links";
+import { fileLinkTarget, inlineCodeFileTarget, safeHref, threadLinkId } from "../../../lib/links";
 import { Mermaid } from "./Mermaid";
 import { Tex } from "./Tex";
 
@@ -34,14 +34,41 @@ function MathBlock({ source }: { source: string }) {
   return enabled ? <Tex source={source} block /> : <p dir="auto">{`$$${source}$$`}</p>;
 }
 
-function linkFor(key: string, rawHref: string, label: ReactNode, fallback: string): ReactNode {
+function MarkdownLinkNode({
+  rawHref,
+  fallback,
+  insideInteractive = false,
+  children,
+}: {
+  rawHref: string;
+  fallback: string;
+  insideInteractive?: boolean;
+  children: ReactNode;
+}) {
+  const cwd = useContext(MarkdownThreadContext)?.cwd ?? null;
   const thread = threadLinkId(rawHref);
-  if (thread) return <ThreadLink key={key} id={thread}>{label}</ThreadLink>;
+  if (thread) return <ThreadLink id={thread}>{children}</ThreadLink>;
   const href = safeHref(rawHref);
-  if (href) return <ExternalLink key={key} href={href}>{label}</ExternalLink>;
-  const file = fileLinkTarget(rawHref);
-  if (file) return <FileLink key={key} path={file.path} line={file.line}>{label}</FileLink>;
-  return fallback;
+  if (href) return <ExternalLink href={href}>{children}</ExternalLink>;
+  const file = fileLinkTarget(rawHref, cwd);
+  if (file) {
+    return insideInteractive ? <>{children}</> : <FileLink path={file.path} line={file.line} raw={rawHref}>{children}</FileLink>;
+  }
+  return <>{fallback}</>;
+}
+
+function InlineCodeNode({ text, insideInteractive }: { text: string; insideInteractive: boolean }) {
+  const cwd = useContext(MarkdownThreadContext)?.cwd ?? null;
+  if (insideInteractive) return <code>{text}</code>;
+  const file = inlineCodeFileTarget(text, cwd);
+  if (file) {
+    return (
+      <FileLink path={file.path} line={file.line} raw={text} inlineCode>
+        <code>{text}</code>
+      </FileLink>
+    );
+  }
+  return <code>{text}</code>;
 }
 
 const RemoteImages = createContext<"render" | "link">("render");
@@ -55,7 +82,7 @@ function InlineMedia({ source, alt, fallback }: { source: string; alt: string; f
   return <MarkdownMedia source={source} alt={alt} fallback={fallback} />;
 }
 
-function renderNodes(nodes: InlineNode[], keyPrefix = ""): ReactNode[] {
+function renderNodes(nodes: InlineNode[], keyPrefix = "", insideInteractive = false): ReactNode[] {
   return nodes.map((node, index) => {
     const key = `${keyPrefix}${index}`;
     switch (node.type) {
@@ -64,35 +91,44 @@ function renderNodes(nodes: InlineNode[], keyPrefix = ""): ReactNode[] {
       case "break":
         return <br key={key} />;
       case "code":
-        return <code key={key}>{node.text}</code>;
+        return <InlineCodeNode key={key} text={node.text} insideInteractive={insideInteractive} />;
       case "strong":
-        return <strong key={key}>{renderNodes(node.children, `${key}-`)}</strong>;
+        return <strong key={key}>{renderNodes(node.children, `${key}-`, insideInteractive)}</strong>;
       case "em":
-        return <em key={key}>{renderNodes(node.children, `${key}-`)}</em>;
+        return <em key={key}>{renderNodes(node.children, `${key}-`, insideInteractive)}</em>;
       case "del":
-        return <del key={key}>{renderNodes(node.children, `${key}-`)}</del>;
+        return <del key={key}>{renderNodes(node.children, `${key}-`, insideInteractive)}</del>;
       case "sup":
-        return <sup key={key}>{renderNodes(node.children, `${key}-`)}</sup>;
+        return <sup key={key}>{renderNodes(node.children, `${key}-`, insideInteractive)}</sup>;
       case "sub":
-        return <sub key={key}>{renderNodes(node.children, `${key}-`)}</sub>;
+        return <sub key={key}>{renderNodes(node.children, `${key}-`, insideInteractive)}</sub>;
       case "kbd":
-        return <kbd key={key}>{renderNodes(node.children, `${key}-`)}</kbd>;
+        return <kbd key={key}>{renderNodes(node.children, `${key}-`, insideInteractive)}</kbd>;
       case "math":
         return <InlineMath key={key} source={node.source} />;
       case "image":
         return <InlineMedia key={key} source={node.src} alt={node.alt} fallback={node.fallback} />;
       case "link": {
-        const children = renderNodes(node.children, `${key}-`);
+        const children = renderNodes(node.children, `${key}-`, true);
         return node.htmlOnly
           ? <ExternalLink key={key} href={node.href}>{children}</ExternalLink>
-          : linkFor(key, node.href, children, node.fallback);
+          : (
+            <MarkdownLinkNode
+              key={key}
+              rawHref={node.href}
+              fallback={node.fallback}
+              insideInteractive={insideInteractive}
+            >
+              {children}
+            </MarkdownLinkNode>
+          );
       }
     }
   });
 }
 
-function renderInline(text: string, keyPrefix = "", fromHtml = false): ReactNode[] {
-  return renderNodes(parseInline(text, fromHtml), keyPrefix);
+function renderInline(text: string, keyPrefix = "", fromHtml = false, insideInteractive = false): ReactNode[] {
+  return renderNodes(parseInline(text, fromHtml), keyPrefix, insideInteractive);
 }
 
 function withBreaks(text: string, fromHtml = false): ReactNode[] {
@@ -113,7 +149,7 @@ function Details({ block, path }: { block: Extract<Block, { type: "details" }>; 
       summary={
         <>
           <ChevronRight size={14} className="chev" aria-hidden />
-          <span className="trace-label">{renderInline(block.summary, "", Boolean(block.fromHtml))}</span>
+          <span className="trace-label">{renderInline(block.summary, "", Boolean(block.fromHtml), true)}</span>
         </>
       }
     >
@@ -226,10 +262,73 @@ function renderBlock(block: Block, key: number, path: string): ReactNode {
   }
 }
 
+function blocksEqual(a: Block, b: Block): boolean {
+  if (a === b) return true;
+  if (a.type !== b.type) return false;
+  switch (a.type) {
+    case "heading":
+      return b.type === "heading" && a.level === b.level && a.text === b.text && a.fromHtml === b.fromHtml;
+    case "paragraph":
+      return b.type === "paragraph" && a.text === b.text && a.fromHtml === b.fromHtml;
+    case "code":
+      return b.type === "code" && a.lang === b.lang && a.text === b.text;
+    case "math":
+      return b.type === "math" && a.source === b.source;
+    case "rule":
+      return true;
+    case "quote":
+      return b.type === "quote" && blockListEqual(a.blocks, b.blocks);
+    case "details":
+      return (
+        b.type === "details" &&
+        a.summary === b.summary &&
+        a.open === b.open &&
+        a.fromHtml === b.fromHtml &&
+        blockListEqual(a.blocks, b.blocks)
+      );
+    case "list":
+      return (
+        b.type === "list" &&
+        a.ordered === b.ordered &&
+        a.start === b.start &&
+        a.tasks.length === b.tasks.length &&
+        a.tasks.every((task, i) => task === b.tasks[i]) &&
+        a.items.length === b.items.length &&
+        a.items.every((item, i) => blockListEqual(item, b.items[i]!))
+      );
+    case "table":
+      return (
+        b.type === "table" &&
+        a.fromHtml === b.fromHtml &&
+        a.aligns.length === b.aligns.length &&
+        a.aligns.every((al, i) => al === b.aligns[i]) &&
+        a.head.length === b.head.length &&
+        a.head.every((cell, i) => cell === b.head[i]) &&
+        a.rows.length === b.rows.length &&
+        a.rows.every((row, i) => {
+          const other = b.rows[i]!;
+          return row.length === other.length && row.every((cell, j) => cell === other[j]);
+        })
+      );
+  }
+}
+
+function blockListEqual(a: Block[], b: Block[]): boolean {
+  return a.length === b.length && a.every((block, i) => blocksEqual(block, b[i]!));
+}
+
+const MarkdownBlock = memo(
+  function MarkdownBlock({ block, path }: { block: Block; path: string }) {
+    return <>{renderBlock(block, 0, path)}</>;
+  },
+  (prev, next) => prev.path === next.path && blocksEqual(prev.block, next.block),
+);
+
 export function Markdown({ text, projectId = null, remoteImages = "render", repoId }: { text: string; projectId?: string | null; remoteImages?: "render" | "link"; /** The repository whose file is drawn: its relative media and links are that repository's, never the thread's folder's. */ repoId?: string }) {
   const blocks = useMemo(() => parseBlocks(text.split(/\r\n|\n|\r/)), [text]);
   const route = useRoute();
-  const threadId = route.name === "thread" ? route.id : null;
+  const source = useContext(MarkdownSourceContext);
+  const threadId = source ? source.threadId : route.name === "thread" ? route.id : null;
   const cwd = useWorkspace((state) => (threadId === null ? null : (state.threads[threadId]?.cwd ?? null)));
   const thread = useMemo(
     () => (threadId === null ? null : { id: threadId, cwd, ...(repoId === undefined ? {} : { repoId }) }),
@@ -239,7 +338,7 @@ export function Markdown({ text, projectId = null, remoteImages = "render", repo
     <MarkdownProjectContext.Provider value={projectId}>
       <MarkdownThreadContext.Provider value={thread}>
         <RemoteImages.Provider value={remoteImages}>
-          <div className="md">{blocks.map((block, at) => renderBlock(block, at, String(at)))}</div>
+          <div className="md">{blocks.map((block, at) => <MarkdownBlock key={at} block={block} path={String(at)} />)}</div>
         </RemoteImages.Provider>
       </MarkdownThreadContext.Provider>
     </MarkdownProjectContext.Provider>

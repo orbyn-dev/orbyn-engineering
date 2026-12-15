@@ -66,7 +66,10 @@ it("Back from the ready state starts nothing (frame welcome-history-importing)",
 
 it("welcome-history-importing: imports each session, shows progress and the heading takes focus (frame welcome-history-importing)", async () => {
   const user = userEvent.setup();
-  render(<HistoryImportStep onScanAgain={async () => undefined} sessions={[session("h1"), session("h2")]} onBack={() => undefined} onFinish={() => undefined} />);
+  // Deliberately supply oldest first so this also verifies newest-first import order.
+  const older = { ...session("h2"), updated_at: "2026-11-01T09:00:00Z" };
+  const newer = { ...session("h1"), updated_at: "2026-11-01T10:00:00Z" };
+  render(<HistoryImportStep onScanAgain={async () => undefined} sessions={[older, newer]} onBack={() => undefined} onFinish={() => undefined} />);
   await user.click(screen.getByRole("button", { name: "Import 2 sessions" }));
   // Focus moves to the progress-step heading for screen-reader and keyboard users.
   expect(screen.getByRole("heading", { name: "Bringing in your agent history" })).toHaveFocus();

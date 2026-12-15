@@ -29,15 +29,19 @@ const DEFAULTS = [
 vi.setConfig({ testTimeout: 20_000 });
 
 let mock: MockApi;
+let keymapRequested = false;
 
 beforeEach(() => {
   mock = installMockFetch();
+  keymapRequested = false;
   const inner = globalThis.fetch;
-  vi.stubGlobal("fetch", (input: string, init?: RequestInit) =>
-    input === "/api/keybindings"
-      ? Promise.resolve(new Response(JSON.stringify({ path: "keybindings.json", rules: DEFAULTS, issues: [] })))
-      : inner(input, init),
-  );
+  vi.stubGlobal("fetch", (input: string, init?: RequestInit) => {
+    if (input === "/api/keybindings") {
+      keymapRequested = true;
+      return Promise.resolve(new Response(JSON.stringify({ path: "keybindings.json", rules: DEFAULTS, issues: [] })));
+    }
+    return inner(input, init);
+  });
   window.matchMedia = ((query: string) => ({
     matches: query.includes("min-width"),
     media: query,
@@ -54,14 +58,22 @@ const chord = (user: ReturnType<typeof userEvent.setup>, key: string, shift = tr
   user.keyboard(`{Control>}${shift ? "{Shift>}" : ""}${key}${shift ? "{/Shift}" : ""}{/Control}`);
 const effortLabel = () => screen.getByRole("button", { name: /^Effort:/ }).getAttribute("aria-label");
 
+const waitForKeymap = async () => {
+  await waitFor(() => expect(keymapRequested).toBe(true));
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+};
+
 async function openThread(id: string) {
   go(`#/threads/${id}`);
   render(<App />);
   const box = await screen.findByRole("textbox", { name: /^Message/ });
   await screen.findByRole("button", { name: /^Effort:/ });
   // The dispatcher needs the keymap, which loads asynchronously.
-  // Real wait: the keymap is ready when its request has been answered and applied; nothing on screen shows it, so give it a moment.
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  await waitForKeymap();
   return box;
 }
 
@@ -167,8 +179,7 @@ describe("composer menu shortcuts (K41)", () => {
     render(<App />);
     // The key lives on the thread's header, so it works with the Details popover closed.
     await screen.findByRole("button", { name: "Thread menu" });
-    // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    await waitForKeymap();
     await chord(user, "g");
     const dialog = await screen.findByRole("dialog", { name: "Switch branch" });
     expect(within(dialog).getByRole("list", { name: "Branches" })).toBeInTheDocument();
@@ -181,8 +192,7 @@ describe("composer menu shortcuts (K41)", () => {
     render(<App />);
     // The key lives on the thread's header, so it works with the Details popover closed.
     await screen.findByRole("button", { name: "Thread menu" });
-    // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    await waitForKeymap();
     await chord(user, "g");
     const dialog = await screen.findByRole("dialog", { name: "Switch branch" });
     expect(within(dialog).getByRole("textbox", { name: "Search branches" })).toHaveAttribute("placeholder", "Find a branch");
@@ -197,8 +207,7 @@ describe("composer menu shortcuts (K41)", () => {
       render(<App />);
       await screen.findByRole("heading", { name: /What should we build in/ });
       await screen.findByRole("button", { name: "Current checkout" });
-      // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
-      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+      await waitForKeymap();
     };
 
     it("composer.workspace opens the checkout menu", async () => {

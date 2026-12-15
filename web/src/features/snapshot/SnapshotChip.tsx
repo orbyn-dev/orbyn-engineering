@@ -1,7 +1,7 @@
 import { Check, X } from "lucide-react";
 import { useState } from "react";
-import { Button } from "../../ui/controls";
 import { Dialog } from "../../ui/Dialog";
+import { NativeButton } from "../../ui/native";
 import { ACCESSIBILITY_TEXT_WARNING, type SnapShotSource } from "./types";
 import "./snapshot.css";
 
@@ -52,12 +52,17 @@ export function SnapshotDraftChip({
           </b>
           <small>{smallLine(source)}</small>
         </div>
-        <button type="button" className="snapshot-chip-remove" aria-label={`Remove ${title}`} onClick={onRemove}>
-          <X size={13} aria-hidden />
-        </button>
+        <NativeButton
+          variant="ghost"
+          size="sm"
+          className="snapshot-chip-remove"
+          aria-label={`Remove ${title}`}
+          icon={<X size={13} aria-hidden />}
+          onClick={onRemove}
+        />
       </div>
       {open ? (
-        <Dialog title="Snap Shot details" onClose={() => setOpen(false)} footer={<Button onClick={() => setOpen(false)}>Done</Button>}>
+        <Dialog title="Snap Shot details" onClose={() => setOpen(false)} footer={<NativeButton onClick={() => setOpen(false)}>Done</NativeButton>}>
           <div className="snapshot-detail-head">
             <span className="snapshot-detail-thumb">{preview ? <img src={preview} alt="" width={120} height={78} /> : null}</span>
             <span>
@@ -76,7 +81,7 @@ export function SnapshotDraftChip({
             <div className="snapshot-accessibility">
               <div className="snapshot-accessibility-head">
                 <b>Accessibility text</b>
-                <Button small onClick={() => { setTextGone(true); onRemoveText?.(); }}>Remove text</Button>
+                <NativeButton size="sm" onClick={() => { setTextGone(true); onRemoveText?.(); }}>Remove text</NativeButton>
               </div>
               <pre tabIndex={0}>{text}</pre>
               <small>{ACCESSIBILITY_TEXT_WARNING}</small>
@@ -97,9 +102,14 @@ export function SnapshotCapturingChip({ onCancel }: { onCancel(): void }) {
         <b>Snap Shot</b>
         <small>Capturing · gives up after 10 seconds</small>
       </div>
-      <button type="button" className="snapshot-chip-remove" aria-label="Cancel capture" onClick={onCancel}>
-        <X size={13} aria-hidden />
-      </button>
+      <NativeButton
+        variant="ghost"
+        size="sm"
+        className="snapshot-chip-remove"
+        aria-label="Cancel capture"
+        icon={<X size={13} aria-hidden />}
+        onClick={onCancel}
+      />
     </div>
   );
 }

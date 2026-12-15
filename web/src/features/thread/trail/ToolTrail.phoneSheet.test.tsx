@@ -7,8 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ToolItem } from "../../../product/timeline/types";
 import { setViewportWidth } from "../../../test-support";
 import { forgetOpenState, OpenStateScope } from "../../../ui/openState";
-import { TimelineThread } from "../timelineThread";
-import { callRuns } from "../toolCalls";
+import { TimelineThread } from "../timeline/timelineThread";
+import { callRuns } from "../tools/toolCalls";
 import { TrailRun } from "./ToolTrail";
 
 const BASE = Date.parse("2026-11-08T10:00:00.000Z");
@@ -95,7 +95,7 @@ describe("tc-phone-sheet: tool-call bottom sheet below 600 px", () => {
     // Sticky header holds title, Failed status, Copy and Close.
     const head = sheet.querySelector<HTMLElement>(".tc-sheet-head")!;
     expect(head.querySelector("b")).toHaveTextContent("npm test -- --reporter=dot");
-    expect(head.querySelector(".tc-sheet-status.fail")).toHaveTextContent("Failed · exit code 1");
+    expect(head.querySelector('.native-status-pill[data-tone="failed"]')).toHaveTextContent("Failed · exit code 1");
     const copyButton = within(head).getByRole("button", { name: "Copy" });
     const closeButton = within(head).getByRole("button", { name: "Close" });
     expect(copyButton).toBeInTheDocument();

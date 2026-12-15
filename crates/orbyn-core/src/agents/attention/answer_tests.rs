@@ -5,7 +5,7 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use orbyn_contracts::{
     TerminalAnswerYesNo, TerminalAttentionAnswer, TerminalAttentionEvent, TerminalAttentionKind,
@@ -50,26 +50,27 @@ async fn waiting(
         store: core.store.clone(),
         shell: core.shell.clone(),
         session: core.terminals.named(thread, TERMINAL).unwrap(),
+        on_output: None,
     };
     tokio::spawn(run(watch));
-    let deadline = Instant::now() + Duration::from_secs(15);
-    loop {
-        if let Some(TerminalAttentionEvent::Waiting { id, kind, .. }) =
-            core.terminal_attention(thread).unwrap().into_iter().next()
-        {
-            return (id, kind);
-        }
-        assert!(Instant::now() < deadline, "no item appeared");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    crate::testing::poll_until(Duration::from_secs(15), || {
+        core.terminal_attention(thread)
+            .unwrap()
+            .into_iter()
+            .next()
+            .and_then(|event| match event {
+                TerminalAttentionEvent::Waiting { id, kind, .. } => Some((id, kind)),
+                _ => None,
+            })
+    })
+    .await
+    .expect("no item appeared")
 }
 
 async fn until(what: &str, mut done: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(15);
-    while !done() {
-        assert!(Instant::now() < deadline, "{what}");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    crate::testing::poll_until(Duration::from_secs(15), || done().then_some(()))
+        .await
+        .unwrap_or_else(|| panic!("{what}"));
 }
 
 fn text(item: &str, text: &str) -> TerminalAttentionAnswer {
@@ -177,6 +178,8 @@ async fn a_secret_is_refused_before_anything_is_written_and_stays_open() {
     );
     let (item, kind) = waiting(&core, &thread, dir.path(), &script).await;
     assert_eq!(kind, TerminalAttentionKind::Secret);
+    let writes = core.terminals.named(&thread, TERMINAL).unwrap().writes();
+    let before = *writes.borrow();
     let refused = core
         .answer_terminal_attention(&thread, TERMINAL, &text(&item, "hunter2-secret"), "tester")
         .unwrap_err();
@@ -184,7 +187,11 @@ async fn a_secret_is_refused_before_anything_is_written_and_stays_open() {
         matches!(&refused, CoreError::Invalid(m) if m == "Open the terminal to answer this one."),
         "{refused:?}"
     );
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(
+        *writes.borrow(),
+        before,
+        "something was written to the secret prompt"
+    );
     assert!(!out.exists(), "something was written to the secret prompt");
     assert_eq!(core.terminal_attention(&thread).unwrap().len(), 1);
     assert!(audit_rows(&core).is_empty());
@@ -299,11 +306,17 @@ async fn a_thread_over_its_limit_is_refused_with_the_item_open_and_nothing_writt
     for _ in 0..answer::ANSWERS_PER_WINDOW {
         core.take_answer_slot(&thread).unwrap();
     }
+    let writes = core.terminals.named(&thread, TERMINAL).unwrap().writes();
+    let before = *writes.borrow();
     let refused = core
         .answer_terminal_attention(&thread, TERMINAL, &text(&item, "x"), "tester")
         .unwrap_err();
     assert!(matches!(refused, CoreError::RateLimited(_)), "{refused:?}");
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(
+        *writes.borrow(),
+        before,
+        "a refused answer reached the program"
+    );
     assert!(!out.exists(), "a refused answer reached the program");
     assert_eq!(core.terminal_attention(&thread).unwrap().len(), 1);
     // Another thread's window is its own.
@@ -327,6 +340,8 @@ async fn an_answer_the_store_cannot_audit_is_not_typed_and_the_item_stays_open()
             "CREATE TRIGGER refuse_answer_audit BEFORE INSERT ON audit_events WHEN NEW.action = 'terminal.attention_answer' BEGIN SELECT RAISE(ABORT, 'test audit failure'); END;",
         )
         .unwrap();
+    let writes = core.terminals.named(&thread, TERMINAL).unwrap().writes();
+    let before = *writes.borrow();
     assert!(
         core.answer_terminal_attention(
             &thread,
@@ -336,7 +351,11 @@ async fn an_answer_the_store_cannot_audit_is_not_typed_and_the_item_stays_open()
         )
         .is_err()
     );
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(
+        *writes.borrow(),
+        before,
+        "nothing reached the program without its audit row"
+    );
     assert!(
         !out.exists(),
         "nothing reached the program without its audit row"

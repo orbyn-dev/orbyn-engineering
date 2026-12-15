@@ -17,14 +17,13 @@ import { BotSessionTranscript } from "./BotSessionTranscript";
 import {
   isBotActiveState,
   type BotSessionPanelProps,
-  type BotSubWorkerItem,
   type BotToolCallItem,
   type DelegatedBotSummaryExt,
 } from "./botSessionTypes";
 import { useBotSessionTranscript } from "./useBotSessionTranscript";
 import "./crewThread.css";
 
-export type { BotSessionPanelProps, BotSubWorkerItem, BotToolCallItem, DelegatedBotSummaryExt };
+export type { BotSessionPanelProps, BotToolCallItem, DelegatedBotSummaryExt };
 
 /** Flush interactive Bot Session view rendered inside a `PanelHost` `bot:<botId>` tab. */
 export function BotSessionPanel({
@@ -36,7 +35,6 @@ export function BotSessionPanel({
   contextPercent,
   subagents,
   helpers,
-  subWorkers,
   toolCalls,
   onStop,
   onViewDiff,
@@ -104,15 +102,13 @@ export function BotSessionPanel({
   const canStop = Boolean(onStop && isBotActiveState(bot.state));
   const resolvedSubagents = subagents !== undefined ? subagents : (bot.subagents ?? null);
   const resolvedHelpers = helpers !== undefined ? helpers : bot.helpers;
-  const hasStructuredHelpers =
-    (resolvedHelpers !== undefined && resolvedHelpers.length > 0) ||
-    resolvedSubagents === "not_reported";
 
   return (
     <div className="crew-bpanel" role="region" aria-label={`${bot.bot_name} bot session`}>
       <div className="crew-dhd">
         <div className="crew-dhd-main">
-          <BotFace role={role} state={state} size={24} halo animated={animated} />
+          <BotFace role={role} state={state} size={28} halo animated={animated} phaseSeed={bot.bot_id}
+            activity={bot.active_tool_calls?.find((tool) => tool.running)?.kind} />
           <span className="crew-dhd-name">{bot.bot_name}</span>
           <span className={pillClass}>
             <i className={botDotClassOf(role, bot)} aria-hidden="true" />
@@ -207,20 +203,6 @@ export function BotSessionPanel({
           </div>
 
           <BotHelpersSection subagents={resolvedSubagents} helpers={resolvedHelpers} />
-
-          {!hasStructuredHelpers && subWorkers && subWorkers.length > 0 ? (
-            <div className="crew-dsub">
-              <span className="crew-dlabel">Sub-workers (max depth 1)</span>
-              <div className="crew-tcalls">
-                {subWorkers.map((worker) => (
-                  <div key={worker.id} className="crew-tc">
-                    <span className="crew-tc-code">{worker.label}</span>
-                    <span>{worker.status}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ) : null}
         </div>
       ) : null}
 

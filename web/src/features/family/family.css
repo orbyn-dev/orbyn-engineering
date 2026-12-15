@@ -5,28 +5,32 @@
   margin: 1px;
 }
 .fam-head {
-  padding: 6px 10px 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--color-border);
   color: var(--color-muted);
   font-size: var(--text-meta);
 }
 .fam-tree {
   display: flex;
   flex-direction: column;
-  gap: 2px;
 }
 .fam-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 2px 12px;
-  padding: 8px 10px;
-  border-radius: var(--radius-md);
+  gap: 3px 12px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--color-border);
   color: var(--color-text);
   font-size: var(--text-small);
   cursor: pointer;
+  transition: background-color var(--m-fast) var(--m-io);
+}
+.fam-row:last-child {
+  border-bottom: 0;
 }
 .fam-row:hover {
-  background: var(--color-hover);
+  background: var(--color-rowHover, var(--color-hover));
 }
 .fam-row[aria-current="true"] {
   background: var(--color-selected);
@@ -60,30 +64,14 @@
   font-size: var(--text-label);
 }
 .fam-quiet,
-.fam-engine,
-.fam-status {
+.fam-engine {
   flex: none;
   color: var(--color-muted);
   font-size: var(--text-label);
 }
-.fam-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+.fam-status-pill {
   justify-self: end;
   font-variant-numeric: tabular-nums;
-}
-.fam-status[data-kind="failed"] {
-  color: var(--color-danger);
-}
-.fam-status[data-kind="waiting"] {
-  color: var(--color-text);
-}
-.fam-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--color-blueSolid);
 }
 .fam-engine {
   grid-column: 1;

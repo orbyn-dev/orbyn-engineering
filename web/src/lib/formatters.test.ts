@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { agoWords, callDuration, compactAge, elapsed, formatBytes, formatTokens, mebibytes, relativeTime, uptime, waitLeft, workDuration } from "./format";
 

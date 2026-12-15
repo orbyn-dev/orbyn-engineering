@@ -1,3 +1,5 @@
+import { CrewDiskGuard } from "./storage/CrewDiskGuard";
+import { useCleanupSafety } from "./CleanupSafety";
 import { settingsLabel } from "../settingsSearch";
 import { Copy, RefreshCw } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
@@ -5,7 +7,7 @@ import { ConfirmDialog } from "../../../ui/Dialog";
 import { api, type ApiFailure, pauseServiceProcess, queryPreferences, readCleanupReport, readDiagnostics, repairDatabase, resumeServiceProcess, runCleanup, stopServiceProcess, updatePreferences } from "../api";
 import type { CleanupReport, JsonValue } from "../../../api/types";
 import type { ServiceProcess } from "../../../generated/ServiceProcess";
-import { fullTime, mebibytes, sizeWords } from "../../../lib/format";
+import { fullTime, mebibytes, plural, sizeWords } from "../../../lib/format";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useWorkspace } from "../../../product/state/workspace";
 import { useUi } from "../../../product/state/ui";
@@ -13,7 +15,7 @@ import { ErrorState, Loading } from "../../../product/ui/states";
 import type { ProjectScopesQuery } from "../../../generated/ProjectScopesQuery";
 import type { ScopedPreferencesChange } from "../../../generated/ScopedPreferencesChange";
 import { useSettingsScope } from "../rows/SettingsScopeContext";
-import { Button } from "../../../ui/controls";
+import { NativeButton, NativeSelect, ToggleSwitch } from "../../../ui/native";
 import { Collapsible } from "../../../ui/Collapsible";
 import { ConfirmFacts } from "../rows/ConfirmFacts";
 import { LibraryChoice } from "../projects/LibraryChoice";
@@ -63,6 +65,7 @@ export function EnvironmentCleanup({ query, disabled }: { query: ProjectScopesQu
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const safety = useCleanupSafety(confirming ? preview.data : null);
   const pending = useRef(false);
   const mounted = useRef(true);
   useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
@@ -124,7 +127,7 @@ export function EnvironmentCleanup({ query, disabled }: { query: ProjectScopesQu
     void save(key, days);
   };
   const run = async () => {
-    if (pending.current || busy) return;
+    if (pending.current || busy || preview.status !== "ready" || preview.refreshing || safety.blockedNow()) return;
     pending.current = true;
     setDeleting(true);
     setError(null);
@@ -185,17 +188,36 @@ export function EnvironmentCleanup({ query, disabled }: { query: ProjectScopesQu
         </span>
       </SettingRow>)}
       <SettingRow title="Run automatically" description="Removes what the rules above allow, on its own. Off by default.">
-        <select aria-label="Run automatically" disabled={busy} value={saved("auto_every_days") ?? ""} onChange={(event) => void save("auto_every_days", event.target.value === "" ? null : Number(event.target.value))}><option value="">Off</option>{[1, 3, 7, 14, 30].map((days) => <option key={days} value={days}>Every {days} {days === 1 ? "day" : "days"}</option>)}</select>
+        <NativeSelect
+          ariaLabel="Run automatically"
+          disabled={busy}
+          value={saved("auto_every_days") === null ? "" : String(saved("auto_every_days"))}
+          options={[
+            { value: "", label: "Off" },
+            ...[1, 3, 7, 14, 30].map((days) => ({
+              value: String(days),
+              label: `Every ${days} ${days === 1 ? "day" : "days"}`,
+            })),
+          ]}
+          onChange={(next) => void save("auto_every_days", next === "" ? null : Number(next))}
+        />
       </SettingRow>
     </SettingGroup>
     <SettingGroup>
       <SettingRow title={settingsLabel("maintenance-run-the-rules")} description={!hasRules ? "Turn on a cleanup rule to use this." : previewLine(counts)}>
-        <Button small tone="danger" disabled={busy || !hasRules || hasDraft} onClick={() => setConfirming(true)}>{deleting ? "Deleting…" : "Delete now…"}</Button>
+        <NativeButton size="sm" variant="danger" disabled={busy || !hasRules || hasDraft} onClick={() => { setConfirming(true); void preview.reload(); }}>{deleting ? "Deleting…" : "Delete now…"}</NativeButton>
       </SettingRow>
       {confirming ? (
         <ConfirmDialog title="Delete old files now?" confirmLabel="Delete now" tone="danger" cancelFocus onClose={() => setConfirming(false)}
+          confirmDisabled={busy || preview.status !== "ready" || preview.refreshing || safety.blocked}
           onConfirm={async () => { await run(); preview.reload(); }}>
           <p>They are removed from disk. This can’t be undone.</p>
+          {preview.refreshing ? <p role="status">Checking affected paths…</p> : preview.status === "error"
+            ? <p role="alert">Couldn’t refresh affected paths. <NativeButton size="sm" onClick={preview.reload}>Retry</NativeButton></p>
+            : <>{safety.warning}
+                <ul aria-label="Affected paths">{preview.data?.entries.filter((entry) => entry.eligible).map((entry) =>
+                  <li key={entry.kind + entry.path}><code style={{ overflowWrap: "anywhere" }}>{entry.path}</code></li>)}</ul>
+              </>}
           <ConfirmFacts facts={[
             ...(saved("browser_artifacts_after_days") !== null ? [{ label: `Browser artifacts older than ${saved("browser_artifacts_after_days")} days`, value: factLine(counts.artifact) }] : []),
             ...(saved("logs_after_days") !== null ? [{ label: `Rotated logs older than ${saved("logs_after_days")} days`, value: factLine(counts.log) }] : []),
@@ -219,7 +241,6 @@ export function EnvironmentCleanup({ query, disabled }: { query: ProjectScopesQu
 }
 
 type Found = { count: number; size: string | null };
-const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 const factLine = ({ count, size }: Found) => (size ? `${count} · ${size}` : String(count));
 /** "Would delete 3 browser artifacts (48 MB) and 1 log (2 MB)": only what the dry run finds. */
 const previewLine = (counts: { artifact: Found; log: Found; worktree: Found }) => {
@@ -302,9 +323,9 @@ function DiagnosticsGroup() {
     <SettingGroup title="Diagnostics">
       {offline ? <SettingsBanner>You’re offline. These figures are from this computer and are still current.</SettingsBanner> : null}
       <div className="set-facts" role="group" aria-label="Service">
-        <div className="set-facts-head"><b>Orbyn service</b><Button small tone="quiet" icon={<Copy size={14} aria-hidden />} onClick={copy}>Copy report</Button></div>
+        <div className="set-facts-head"><b>Orbyn service</b><NativeButton size="sm" variant="ghost" icon={<Copy size={14} strokeWidth={1.5} aria-hidden />} onClick={copy}>Copy report</NativeButton></div>
         {facts.map(([label, value]) => <div key={label}><span>{label}</span><b>{value}</b></div>)}
-        <div className="set-facts-foot"><Button small onClick={() => setRepairing(true)}>Repair database</Button></div>
+        <div className="set-facts-foot"><NativeButton size="sm" onClick={() => setRepairing(true)}>Repair database</NativeButton></div>
       </div>
       {repairing ? <ConfirmDialog title="Repair the database?" confirmLabel="Repair database" cancelFocus onClose={() => setRepairing(false)}
         onConfirm={async () => { await run(repairDatabase, "Database repaired"); }}>
@@ -312,7 +333,7 @@ function DiagnosticsGroup() {
       </ConfirmDialog> : null}
       {recent.length === 0 ? <SettingsEmpty title="No problems">Nothing went wrong in the last 24 hours.</SettingsEmpty> : <>
         <SettingRow title="Recent problems" description={`${recent.length} in the last 24 hours`}>
-          <Button small aria-expanded={showProblems} onClick={() => setShowProblems(!showProblems)}>{showProblems ? "Hide" : "Show"}</Button>
+          <NativeButton size="sm" aria-expanded={showProblems} onClick={() => setShowProblems(!showProblems)}>{showProblems ? "Hide" : "Show"}</NativeButton>
         </SettingRow>
         {showProblems ? <div className="set-tbl" role="table" aria-label="Recent problems">
           {recent.map((event, at) => <ProblemLine key={"id" in event ? event.id : at} row={event} time={problemTime(event.at)} open={"id" in event && openCrash === event.id} onToggle={() => setOpenCrash("id" in event && openCrash !== event.id ? event.id : null)} />)}
@@ -395,6 +416,7 @@ export function MaintenanceSection() {
   return (
     <>
       <DiagnosticsGroup />
+      <CrewDiskGuard />
       <CleanupGroup />
       <TelemetryGroup />
       {library?.native_skills === false && !library.problem ? <FallbackNotice /> : null}
@@ -405,7 +427,7 @@ export function MaintenanceSection() {
           <SettingRow title="App updates" description="Updates aren't set up for this build." />
         ) : null}
         {offline && !available ? <SettingsBanner>You’re offline. Updates are checked when you’re back.</SettingsBanner> : null}
-        {failure ? <SettingsBanner tone="err" actions={<Button small icon={<RefreshCw size={14} aria-hidden />} disabled={checking} onClick={() => void check()}>Retry</Button>}>
+        {failure ? <SettingsBanner tone="err" actions={<NativeButton size="sm" icon={<RefreshCw size={14} strokeWidth={1.5} aria-hidden />} disabled={checking} onClick={() => void check()}>Retry</NativeButton>}>
           Couldn’t check for updates. {failure}
         </SettingsBanner> : null}
         {available && offline ? <SettingsBanner>You’re offline. Connect to download the update.</SettingsBanner> : null}
@@ -423,10 +445,10 @@ export function MaintenanceSection() {
               <span className="set-pct">{percent}%</span>
             </> : <i className="set-update-spinner spin" aria-hidden />}
           </span>
-            : ready || installing ? <><span className="sr-only" role="status">{installing ? `Installing ${app?.latest}…` : "Update downloaded"}</span>{installing ? <i className="set-update-spinner spin" aria-hidden /> : null}<Button tone="primary" small disabled={updating || installing || !app?.can_apply} onClick={() => void act(true)}>Restart to update</Button></>
-            : available ? <Button small disabled={updating || offline || !app?.can_apply} onClick={() => void act(false)}>{app?.failed_phase === "downloading" ? "Retry download" : "Download update"}</Button>
+            : ready || installing ? <><span className="sr-only" role="status">{installing ? `Installing ${app?.latest}…` : "Update downloaded"}</span>{installing ? <i className="set-update-spinner spin" aria-hidden /> : null}<NativeButton variant="primary" size="sm" disabled={updating || installing || !app?.can_apply} onClick={() => void act(true)}>Restart to update</NativeButton></>
+            : available ? <NativeButton size="sm" disabled={updating || offline || !app?.can_apply} onClick={() => void act(false)}>{app?.failed_phase === "downloading" ? "Retry download" : "Download update"}</NativeButton>
             : checking ? <span className="set-checking" role="status"><i className="set-update-spinner spin" aria-hidden />Checking…</span>
-            : <Button small disabled={offline} onClick={() => void check()}>Check for updates</Button>}
+            : <NativeButton size="sm" disabled={offline} onClick={() => void check()}>Check for updates</NativeButton>}
         </SettingRow>
         <SemStatusCard />
         <UpdateTrack
@@ -440,15 +462,13 @@ export function MaintenanceSection() {
           onCheckNow={() => void check()}
         />
         <SettingRow title={settingsLabel("maintenance-background-checks")} description="Look for updates while the app runs">
-          <input
-            type="checkbox"
-            role="switch"
-            aria-label="Background checks"
+          <ToggleSwitch
             checked={settings.data?.background_update_checks !== false}
             disabled={!settings.data}
-            onChange={(event) => {
+            label="Background checks"
+            className="setting-toggle-bare"
+            onChange={(on) => {
               if (!settings.data) return;
-              const on = event.target.checked;
               void api.updateSettings((current) => ({ ...current, background_update_checks: on })).then(settings.setData, (failure: unknown) => {
                 setError(toFailure(failure).message);
               });

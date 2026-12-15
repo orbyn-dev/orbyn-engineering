@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { openDetails, startProject, type Service } from "./service";
+import { openPanelTab, startProject, type Service } from "./service";
 
 let service: Service;
 let projectId = "";
@@ -69,7 +69,7 @@ test("E17: staged and partly staged hunks disable hunk edits with tooltips while
 
   await page.setViewportSize({ width: 1500, height: 900 });
   await page.goto(`${service.page}#/threads/${id}`);
-  await (await openDetails(page)).getByRole("button", { name: /^Changes/ }).click();
+  await openPanelTab(page, "Changes");
 
   await page.locator("[data-diff-row='a-two-hunks.txt']").click();
   const fileA = page.locator("[data-diff-file='a-two-hunks.txt']");
@@ -196,7 +196,7 @@ test("Pass 504 changes-staged: Staged scope shows staged-only hunks with Unstage
 
   await page.setViewportSize({ width: 1500, height: 900 });
   await page.goto(`${service.page}#/threads/${id}`);
-  await (await openDetails(page)).getByRole("button", { name: /^Changes/ }).click();
+  await openPanelTab(page, "Changes");
 
   await page.getByRole("button", { name: "Scope: Working tree" }).click();
   await page.getByRole("menuitem", { name: "Staged", exact: true }).click();

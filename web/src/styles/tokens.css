@@ -26,11 +26,12 @@
   --color-background: #ffffff;
   --color-surface: #ffffff;
   --color-raised: #ffffff;
-  --color-sidebar: #f6f6f6;
+  --color-sidebar: #f9f9fa;
   --color-sunken: rgb(0 0 0 / 3.5%);
-  --color-border: rgb(0 0 0 / 7%);
-  --color-divider: rgb(0 0 0 / 7%);
-  --color-borderStrong: rgb(0 0 0 / 12%);
+  --color-border: rgb(0 0 0 / 6.5%);
+  --color-divider: rgb(0 0 0 / 6.5%);
+  --color-borderStrong: rgb(0 0 0 / 11%);
+  --color-btn-border: rgb(0 0 0 / 8%);
   --color-borderHover: rgb(0 0 0 / 22%);
   --color-outline: rgb(0 0 0 / 9%);
   --color-text: rgb(0 0 0 / 92%);
@@ -150,6 +151,10 @@
   --m-stag: calc(60ms * var(--motion-k));
   --m-out: cubic-bezier(0.2, 0.8, 0.2, 1);
   --m-io: cubic-bezier(0.4, 0, 0.2, 1);
+  --spring-snappy: cubic-bezier(0.22, 1.12, 0.36, 1);
+  --spring-drawer: cubic-bezier(0.2, 0.9, 0.25, 1);
+  --spring-handoff: cubic-bezier(0.32, 0.72, 0, 1);
+  --m-reduce: 120ms linear;
   /* Older names, kept as aliases until every rule uses the --m-* names. */
   --motion-fast: var(--m-fast);
   --motion-base: var(--m-base);
@@ -157,7 +162,7 @@
   --ease-drawer: var(--m-out);
   --panel-duration: var(--m-slow);
 
-  --font-sans: "Geist Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font-sans: "Geist", "Geist Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 
   --sidebar-w: 224px;
@@ -169,7 +174,7 @@
   --panel-overlay-top: var(--topbar-h);
   --drawer-w: 380px;
   --lights-w: 64px;
-  --reading-w: 736px;
+  --reading-w: 760px;
   --color-warnText: #8f5004;
   --color-green: #046c4e;
   --color-greenSoft: rgb(16 185 129 / 9%);
@@ -230,6 +235,13 @@
   --sem-del: #c22020;
   --sem-del-bg: rgba(239, 68, 68, 0.09);
   --sem-del-bd: rgba(194, 32, 32, 0.24);
+
+  /* Native desktop primitives: popovers, sheets, and pane splitters. */
+  --surface-popover: rgb(255 255 255 / 96%);
+  --shadow-popover: 0 10px 28px rgba(0, 0, 0, 0.1), 0 1px 3px rgba(0, 0, 0, 0.06);
+  --shadow-sheet: 0 18px 44px rgba(0, 0, 0, 0.13), 0 2px 6px rgba(0, 0, 0, 0.06);
+  --splitter-active: var(--color-blue);
+  --splitter-active-bg: rgba(29, 78, 216, 0.12);
 }
 
 @media (max-width: 640px), (pointer: coarse) {
@@ -263,14 +275,15 @@
   --ansi-bright-magenta: #f0abfc;
   --ansi-bright-cyan: #67e8f9;
   --ansi-bright-white: #3f3f46;
-  --color-background: #0a0a0a;
+  --color-background: #000000;
   --color-surface: #0a0a0a;
   --color-raised: #0a0a0a;
-  --color-sidebar: #000000;
+  --color-sidebar: #0a0a0a;
   --color-sunken: rgb(255 255 255 / 5%);
   --color-border: rgb(255 255 255 / 7.5%);
   --color-divider: rgb(255 255 255 / 7.5%);
   --color-borderStrong: rgb(255 255 255 / 14%);
+  --color-btn-border: rgb(255 255 255 / 10%);
   --color-borderHover: rgb(255 255 255 / 22%);
   --color-outline: rgb(255 255 255 / 12%);
   --color-text: rgb(255 255 255 / 94%);
@@ -375,6 +388,12 @@
   --sem-del: #f05252;
   --sem-del-bg: rgba(239, 68, 68, 0.13);
   --sem-del-bd: rgba(240, 82, 82, 0.3);
+
+  --surface-popover: rgba(18, 18, 20, 0.92);
+  --shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --shadow-sheet: 0 22px 48px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.07);
+  --splitter-active: var(--color-blue);
+  --splitter-active-bg: rgba(96, 165, 250, 0.15);
 }
 
 /* Dim: a neutral dark preset, set by applyTheme on <html data-preset="dim">. It only
@@ -477,6 +496,12 @@
   --sem-del: hsl(4 82% 67%);
   --sem-del-bg: hsl(4 72% 54% / 15%);
   --sem-del-bd: hsl(4 82% 67% / 32%);
+
+  --surface-popover: rgba(26, 26, 28, 0.94);
+  --shadow-popover: 0 12px 30px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --shadow-sheet: 0 20px 44px rgba(0, 0, 0, 0.56), 0 0 0 1px rgba(255, 255, 255, 0.07);
+  --splitter-active: var(--color-blue);
+  --splitter-active-bg: rgba(147, 197, 253, 0.14);
 }
 
 /* Project palette: Tailwind 4.3.3, the frozen reference's dependency.

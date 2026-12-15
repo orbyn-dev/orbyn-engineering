@@ -40,7 +40,7 @@ function open() {
   const trigger = screen.getByRole("button", { name: /^Filter threads by project/ });
   trigger.getBoundingClientRect = () => rect(100, 100);
   fireEvent.click(trigger);
-  return { trigger, input: screen.getByRole("textbox", { name: "Search projects" }) };
+  return { trigger, input: screen.getByRole("searchbox", { name: "Search projects" }) };
 }
 
 describe("popupPlace", () => {
@@ -139,6 +139,16 @@ describe("ProjectFilter", () => {
     expect(useUi.getState().projectFilter).toEqual([]);
     expect(screen.getByRole("listbox", { name: "Projects" })).toBeVisible();
     expect(option("Alpha")).toHaveAttribute("aria-selected", "false");
+  });
+
+  it.each(["Skills", "Memory"])("opens %s for the highlighted project without changing the filter", (label) => {
+    render(<ProjectFilter projects={[alpha, beta]} />);
+    const { input } = open();
+    expect(screen.getByRole("button", { name: label })).toBeDisabled();
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.click(screen.getByRole("button", { name: label }));
+    expect(window.location.hash).toBe("#/" + label.toLowerCase() + "?project=p1");
+    expect(useUi.getState().projectFilter).toEqual([]);
   });
 
   it("clears the filter from All projects", () => {

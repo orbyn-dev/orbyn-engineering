@@ -27,7 +27,7 @@ test("the model picker's search is one pill", async ({ page }) => {
 
 test("the quick jump search in the sidebar is one pill", async ({ page }) => {
   await page.goto("/#/threads/t-done");
-  await page.getByRole("button", { name: /Quick jump/ }).click();
+  await page.getByRole("button", { name: "Search", exact: true }).click();
   await bare(page.locator(".palette-search input").first());
 });
 
@@ -44,6 +44,7 @@ const filled = async (input: Locator) => {
 
 test("the thread find input keeps its fill and padding", async ({ page }) => {
   await page.goto("/#/threads/t-done");
+  await expect(page.getByRole("button", { name: "Thread menu", exact: true })).toBeVisible();
   await page.keyboard.press("ControlOrMeta+f");
   await filled(page.locator(".thread-find input").first());
 });
