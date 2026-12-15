@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 exclude = ["desktop/src-tauri", "desktop/src-gpui"]
-members = ["crates/orbyn-contracts", "crates/orbyn-util", "crates/orbyn-host", "crates/orbyn-store", "crates/orbyn-redaction", "crates/orbyn-scm", "crates/orbyn-core", "crates/orbyn-code-sandbox", "crates/orbynd"]
+members = ["crates/orbyn-contracts", "crates/orbyn-util", "crates/orbyn-host", "crates/orbyn-store", "crates/orbyn-redaction", "crates/orbyn-scm", "crates/orbyn-issues", "crates/orbyn-core", "crates/orbyn-code-sandbox", "crates/orbynd"]
 
 [workspace.package]
 version = "0.1.0"

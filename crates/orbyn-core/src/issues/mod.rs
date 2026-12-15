@@ -4,35 +4,37 @@
 //! Azure DevOps and Linear. Everything a tracker returns is untrusted text and is never fed to an engine except in the framed
 //! first message; issue text going in travels as a field value, never as an argument.
 
-mod azure;
 mod connect;
-#[cfg(test)]
-pub(crate) mod fake_http;
-mod forgejo;
-mod github;
-mod gitlab;
-mod linear;
 mod read;
 mod shared;
 mod write;
 
-pub use shared::host::validate_host;
-pub(crate) use shared::query::MAX_LIMIT;
-pub use shared::query::{AssigneeFilter, IssueQuery, StateFilter};
+pub(crate) use orbyn_issues::MAX_LIMIT;
 #[cfg(test)]
-pub(crate) use {azure::Azure, forgejo::Forgejo, gitlab::GitLab};
-
-pub(crate) use shared::desk::IssueDesk;
+pub(crate) use orbyn_issues::fake_http;
 #[allow(unused_imports)]
-pub(crate) use shared::source::github_repo_of_remote;
-pub(crate) use shared::source::{
+pub(crate) use orbyn_issues::github_repo_of_remote;
+pub use orbyn_issues::{AssigneeFilter, IssueQuery, StateFilter, validate_host};
+#[cfg(test)]
+pub(crate) use orbyn_issues::{Azure, Forgejo, GitLab};
+#[allow(unused_imports)]
+pub(crate) use orbyn_issues::{
     DependencyFeed, DependencyUpdate, IssueEdit, IssueSource, LabelEvent, LabelFeed, NewIssue,
     ProjectReader, ScopeList, display_name, possibly_created,
 };
-pub(in crate::issues) use shared::source::{
-    MAX_SCOPE_BYTES, MAX_TEMPLATE_BODY_BYTES, MAX_TEMPLATES,
-};
-pub(in crate::issues) use shared::{frame, host, query, template};
+pub(in crate::issues) use orbyn_issues::{azure, forgejo, github, gitlab, linear};
+pub(crate) use shared::desk::IssueDesk;
+pub(in crate::issues) use shared::frame;
+#[cfg(test)]
+pub(in crate::issues) use shared::query;
+
+impl crate::app::Core {
+    /// An issue body for an agent tool: the framing markers are removed and the text is cut at
+    /// [`frame::MAX_BODY_BYTES`], so the tracker's text can only ever be a JSON string value.
+    pub(crate) fn issue_body_for_tool(&self, body: &str) -> String {
+        frame::issue_body_for_tool(body)
+    }
+}
 
 #[cfg(test)]
 use {
@@ -48,7 +50,5 @@ use {
     std::sync::{Arc, Mutex},
 };
 
-#[cfg(test)]
-mod contract_matrix;
 #[cfg(test)]
 mod tests;
