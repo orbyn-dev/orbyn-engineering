@@ -364,10 +364,10 @@ describe("Transcript windowing", () => {
   it("lets the prompts strip reach a prompt that is not mounted", async () => {
     load("t-mini", turns(400));
     render(<Transcript threadId="t-mini" active={false} />);
-    const ticks = screen.getAllByRole("button", { name: /^Go to prompt: Question/ });
-    expect(ticks.length).toBe(400);
+    const range = screen.getByRole("slider", { name: "Go to prompt" });
+    expect(range).toHaveAttribute("max", "399");
     expect(screen.queryByText("Question 3")).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Go to prompt: Question 3" }));
+    fireEvent.change(range, { target: { value: "3" } });
     await waitFor(() => expect(document.querySelector('[data-entry="msg:u3"]')).not.toBeNull());
     const top = document.querySelector<HTMLElement>('[data-entry="msg:u3"]')!.getBoundingClientRect().top;
     expect(Math.abs(top)).toBeLessThan(HEIGHT);

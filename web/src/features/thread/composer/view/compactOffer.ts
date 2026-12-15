@@ -20,6 +20,10 @@ export function promptCacheMs(usage: JsonValue | null | undefined): number {
   return typeof long === "number" && long > 0 ? LONG_PROMPT_CACHE_MS : PROMPT_CACHE_MS;
 }
 
+// Immutable transcript snapshots are shared across composer renders. A live assistant
+// can replace the tail often, so reject recent turns before walking older messages.
+const newest = new WeakMap<readonly Pick<ThreadItem, "ts">[], number>();
+
 /**
  * The compact chip is offered when someone comes back to an idle Claude thread
  * after its prompt cache has gone cold: the next turn then pays for the whole
@@ -44,12 +48,18 @@ export function offerCompact({
   now?: number;
 }): boolean {
   if (engine !== "claude" || activeRun || items.length === 0) return false;
-  const last = items.reduce((latest, item) => {
-    const at = Date.parse(item.ts);
-    return Number.isNaN(at) ? latest : Math.max(latest, at);
-  }, 0);
+  const age = promptCacheMs(usage);
+  if (arrivedAt - Date.parse(items.at(-1)!.ts) <= age) return false;
+  let last = newest.get(items);
+  if (last === undefined) {
+    last = items.reduce((latest, item) => {
+      const at = Date.parse(item.ts);
+      return Number.isNaN(at) ? latest : Math.max(latest, at);
+    }, 0);
+    newest.set(items, last);
+  }
   if (last === 0) return false;
   // The cache must have expired before this visit; a thread still warm on
   // arrival is not offered anything, even after sitting open for a while.
-  return arrivedAt - last > promptCacheMs(usage) && now >= arrivedAt;
+  return arrivedAt - last > age && now >= arrivedAt;
 }

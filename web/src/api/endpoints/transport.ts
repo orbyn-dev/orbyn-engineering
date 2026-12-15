@@ -139,7 +139,8 @@ export function request<T>(
   // settles, so a read awaited after it never joins one sent before or while it ran.
   const write = method !== "GET" && options.share !== true;
   // Stream subscription changes and preference queries are reads, not user mutations.
-  const mutation = method !== "GET" && !path.startsWith("/api/stream/") && path !== "/api/settings/preferences/query";
+  const mutation = method !== "GET" && !path.startsWith("/api/stream/") &&
+    path !== "/api/settings/preferences/query" && !/^\/api\/threads\/[^/]+\/paths\/resolve$/.test(path);
   if (mutation) clearChatHints();
   let sent: Promise<T>;
   if (options.share === true && options.fresh !== true) {

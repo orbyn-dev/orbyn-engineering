@@ -48,7 +48,7 @@ const REVEAL_MS = 2000;
 const scrollMemory = new Map<string, Anchor>();
 const Row = memo(TimelineRow);
 
-const turnPromptsCache = new WeakMap<readonly ThreadItem[], MinimapItem[]>();
+const turnPromptsCache = new WeakMap<ReadonlyMap<string, number>, MinimapItem[]>();
 export { isCrewWakePrompt };
 
 function isOmittedInternalPrompt(item: ThreadItem): boolean {
@@ -59,8 +59,9 @@ function isOmittedInternalPrompt(item: ThreadItem): boolean {
   );
 }
 
-function cachedTurnPrompts(items: readonly ThreadItem[]): MinimapItem[] {
-  const cached = turnPromptsCache.get(items);
+// The row index survives only a pure assistant-tail edit. Prompt text, failures and decisions stay unchanged.
+function cachedTurnPrompts(items: readonly ThreadItem[], index: ReadonlyMap<string, number>): MinimapItem[] {
+  const cached = turnPromptsCache.get(index);
   if (cached) return cached;
   const out: MinimapItem[] = [];
   for (const item of items) {
@@ -73,7 +74,7 @@ function cachedTurnPrompts(items: readonly ThreadItem[]): MinimapItem[] {
       out.push({ key: item.key, text: item.approval.summary, kind: "ask" });
     }
   }
-  turnPromptsCache.set(items, out);
+  turnPromptsCache.set(index, out);
   return out;
 }
 
@@ -162,7 +163,7 @@ export function Transcript({
   const run = thread?.id === threadId ? thread.active_run : null;
   const tools = useMemo(() => active && run?.id === activeRunId ? liveRunTools(log, run, threadId) : [],
     [active, activeRunId, log, run, threadId]);
-  const turnPrompts = useMemo(() => cachedTurnPrompts(items), [items]);
+  const turnPrompts = cachedTurnPrompts(items, indexByKey);
 
   const [arrivedAt] = useState(() => new Date().toISOString());
   const spoken = useAnnounce(items, arrivedAt);
