@@ -127,6 +127,7 @@ export const SETTINGS: readonly SettingSearchItem[] = [
   {"id": "maintenance-logs", "title": "Logs", "section": "maintenance"},
   {"id": "worktrees-automatic-cleanup", "title": "Automatic worktree cleanup", "section": "worktrees"},
   {"id": "worktrees-delete-settled", "title": "Delete settled worktrees", "section": "worktrees"},
+  {"id": "maintenance-crew-free-disk-space", "title": "Free disk space Crew needs", "section": "maintenance", "keywords": "storage minimum GB worktrees"},
   {"id": "maintenance-browser-artifacts-days", "title": "Delete old browser artifacts", "section": "maintenance"},
   {"id": "maintenance-logs-days", "title": "Delete old rotated logs", "section": "maintenance"},
   {"id": "maintenance-run-the-rules", "title": "Delete now", "section": "maintenance"},

@@ -22,7 +22,7 @@ it("s-search: finds a specific label regardless of word order and excludes deskt
   expect(searchSettings("Accessibility", true, new Set(["accessibility"]))).toHaveLength(1);
   expect(searchSettings("App updates", true, new Set())).toEqual([]);
   expect(searchSettings("Worktree location", true)).toEqual([]);
-  expect(searchSettings("free disk space", false)).toEqual([]);
+  expect(searchSettings("free disk space", false).map(item => item.id)).toEqual(["maintenance-crew-free-disk-space"]);
   expect(new Set(SETTINGS.map((item) => item.id)).size).toBe(SETTINGS.length);
 });
 
@@ -161,7 +161,7 @@ it("finds Keybindings by shortcut and only offers the bot destination when Crew 
   expect(within(screen.getByLabelText("Search results")).queryByRole("link", { name: "Crew" })).toBeNull();
 });
 
-it("indexes all 9 Settings → Crew rows while keeping general-crew-turn-budget and omitting retired crew-free-disk-space", () => {
+it("indexes Crew rows and keeps the turn budget in General and disk space in Maintenance", () => {
   const expected: readonly [string, string][] = [
     ["Default mode for new threads", "crew-default-new-thread-mode"],
     ["Auto-setup new projects", "crew-auto-setup-new-projects"],
@@ -178,7 +178,7 @@ it("indexes all 9 Settings → Crew rows while keeping general-crew-turn-budget 
     expect(matches.some((item) => item.id === id && item.section === "crew")).toBe(true);
   }
   expect(searchSettings("Crew turn budget", false).map((item) => item.id)).toContain("general-crew-turn-budget");
-  expect(searchSettings("Free disk space Crew needs", false)).toEqual([]);
+  expect(searchSettings("Free disk space Crew needs", false).map(item => item.section)).toEqual(["maintenance"]);
 });
 
 it("hides Crew settings search results in SettingsPage while Crew Preview is off", async () => {

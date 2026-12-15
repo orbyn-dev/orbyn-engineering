@@ -6,7 +6,7 @@ import type { BackgroundRunList } from "../../src/generated/BackgroundRunList";
 import { startProject, type Service } from "./service";
 
 /**
- * KC4 (M24), the disk guard, against the real service: the person sets the floor in Settings › Crew, so the
+ * KC4 (M24), the disk guard, against the real service: the person sets the floor in Settings › Maintenance, so the
  * floor is person-settable; a background crew's start under it is refused with the free space and the floor in
  * the reason, and the refusal keeps one stopped history row (`reason_code` disk_low, no stop reason, nothing
  * spent) that Crew Activity (`#/crew/activity`) draws as `Failed` with the service's own sentence.
@@ -40,16 +40,16 @@ test("a person's disk floor refuses a background start with the free space in th
   test.setTimeout(180_000);
   await page.setViewportSize(WINDOW);
 
-  // The person sets the floor through Settings › Crew; the service holds it and answers the read.
-  await page.goto(`${service.page}#/settings/crew`);
-  const field = page.getByRole("textbox", { name: "Free disk space Crew needs" });
+  // The person sets the floor through Settings › Maintenance; the service holds it and answers the read.
+  await page.goto(`${service.page}#/settings/maintenance`);
+  const field = page.getByRole("spinbutton", { name: "Free disk space Crew needs" });
   await expect(field).toBeVisible({ timeout: PAGE_READY });
   await field.fill(String(FLOOR_GB));
   const saved = page.waitForResponse(
     (response) => response.request().method() === "PUT" && new URL(response.url()).pathname === "/api/settings/preferences",
     { timeout: PAGE_READY },
   );
-  await page.locator('section[aria-label="Free disk space Crew needs"]').getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByRole("form", { name: "Free disk space Crew needs" }).getByRole("button", { name: "Save", exact: true }).click();
   expect((await saved).status(), "PUT /api/settings/preferences").toBe(200);
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
   const preferences = await service.api<{ key: string; value: unknown }[]>("GET", "/api/preferences");

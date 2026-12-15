@@ -1,3 +1,4 @@
+import { CrewDiskGuard } from "./CrewDiskGuard";
 import { useCleanupSafety } from "./CleanupSafety";
 import { settingsLabel } from "../settingsSearch";
 import { Copy, RefreshCw } from "lucide-react";
@@ -415,6 +416,7 @@ export function MaintenanceSection() {
   return (
     <>
       <DiagnosticsGroup />
+      <CrewDiskGuard />
       <CleanupGroup />
       <TelemetryGroup />
       {library?.native_skills === false && !library.problem ? <FallbackNotice /> : null}
