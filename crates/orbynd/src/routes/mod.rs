@@ -21,6 +21,8 @@ mod checkout;
 #[path = "threads/checkpoints.rs"]
 mod checkpoints;
 mod classes;
+#[path = "engines/claude_auth.rs"]
+mod claude_auth;
 #[path = "threads/code_mode.rs"]
 mod code_mode;
 #[path = "threads/composer.rs"]
@@ -335,7 +337,8 @@ pub fn router(state: AppState) -> Router {
         .merge(source_control::routes())
         .merge(sem::routes())
         .merge(pulls::routes())
-        .merge(usage::routes())
+        .merge(usage::routes(state.clone()))
+        .merge(claude_auth::routes(state.clone()))
         .merge(engines::routes(state.clone()))
         .merge(automations::routes())
         .merge(blocks::routes())

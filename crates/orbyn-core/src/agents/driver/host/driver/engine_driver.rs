@@ -122,8 +122,12 @@ impl EngineDriver for HostDriver {
         &self,
         instance: &orbyn_contracts::ProviderInstance,
     ) -> Option<Arc<dyn EngineDriver>> {
-        // Named instances keep the Rust driver: the host is one process per family.
-        self.inner.instance(instance)
+        let inner = self.inner.instance(instance)?;
+        if self.pool.family == "claude" {
+            return Some(self.claude_instance(inner, instance));
+        }
+        // Non-Claude named instances keep the Rust driver: the host is one process per family.
+        Some(inner)
     }
 
     fn resolves_from_checkout(&self) -> bool {
@@ -209,7 +213,7 @@ impl EngineDriver for HostDriver {
             None
         };
         let options = match family.as_str() {
-            "claude" => options::claude(&spec, claude_path.as_deref()),
+            "claude" => self.claude_options(&spec, claude_path.as_deref(), &engine),
             "cursor" => options::cursor(&spec),
             "muse" => options::muse(&spec),
             "pi" => options::pi(&spec, &self.program, &self.args)?,
@@ -380,6 +384,9 @@ impl EngineDriver for HostDriver {
         tool: &str,
         arguments: &Value,
     ) -> Result<Value> {
+        if self.pool.family == "claude" && (self.path)()? == EnginePath::Sdk {
+            return self.claude_mcp_call(cwd, server, tool, arguments).await;
+        }
         self.inner
             .mcp_app_tool_call(cwd, server, tool, arguments)
             .await
@@ -391,6 +398,9 @@ impl EngineDriver for HostDriver {
         server: &str,
         tool: &str,
     ) -> Result<Option<Value>> {
+        if self.pool.family == "claude" && (self.path)()? == EnginePath::Sdk {
+            return self.claude_mcp_tool_info(cwd, server, tool).await;
+        }
         self.inner.mcp_app_tool_info(cwd, server, tool).await
     }
 
@@ -431,21 +441,7 @@ impl EngineDriver for HostDriver {
                 "The Claude CLI path cannot rewind its saved session natively.".into(),
             ));
         }
-        let engine = self.inner.descriptor().id;
-        #[cfg(test)]
-        if let Some(root) = self.history_root.as_deref() {
-            let at = crate::agents::claude_history::resume_point_in(
-                root,
-                session,
-                before_turn,
-                Some(cwd),
-            )?;
-            self.pool.note_resume_at(&engine, session, &at)?;
-            return Ok(None);
-        }
-        let at = crate::agents::claude_history::resume_point(session, before_turn, Some(cwd))?;
-        self.pool.note_resume_at(&engine, session, &at)?;
-        Ok(None)
+        self.revert_claude_session(cwd, session, before_turn)
     }
 
     async fn fork_session(

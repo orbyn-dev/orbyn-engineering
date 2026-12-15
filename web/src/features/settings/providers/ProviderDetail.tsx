@@ -22,6 +22,8 @@ import type { InstanceStore } from "./ProviderInstances";
 import { patchInstance } from "./providerInstanceData";
 import { EngineHostBanner, EngineHostCard } from "../engineHost/HostCard";
 import { ClaudePathBanner, ClaudePathSettings } from "./ClaudePath";
+import { ClaudeRouterTokenRow } from "./claude/ClaudeRouterTokenRow";
+import { ClaudeSignInPanel } from "./claude/ClaudeSignInPanel";
 import { GEMINI_ACP_DETAIL_NOTICE } from "./providerDetailFamily";
 import { KeyStorageRow } from "../engineHost/KeyStorage";
 import { EngineGapCard } from "../engineHost/NeedsAttention";
@@ -119,7 +121,18 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
           </>}
         </SettingRow>
         {failed ? null : <InstallBody view={install} />}
-        <SettingRow title="Login" description={engine.auth === "logged_out" ? "Not signed in" : engine.auth === "logged_in" && engine.account ? `Signed in as ${engine.account}` : authLabels[engine.auth]}>
+        <SettingRow
+          title="Login"
+          stacked={family === "claude"}
+          description={engine.auth === "logged_out" ? "Not signed in" : engine.auth === "logged_in" && engine.account ? `Signed in as ${engine.account}` : authLabels[engine.auth]}
+        >
+          {family === "claude" ? (
+            <ClaudeSignInPanel
+              engineId={engine.id}
+              signedIn={engine.auth === "logged_in"}
+              onChanged={() => void recheck()}
+            />
+          ) : null}
           {signIn && engine.sign_in_command ? <CopyCommand command={engine.sign_in_command} label="Copy sign-in command" /> : null}
           {engine.auth === "logged_out" ? <NativeButton size="sm" busy={checking} onClick={() => void recheck()}>Check again</NativeButton> : null}
         </SettingRow>
@@ -135,6 +148,7 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
         ) : (
           <KeyStorageRow engineId={engine.id} />
         )}
+        {family === "claude" ? <ClaudeRouterTokenRow engineId={engine.id} /> : null}
         <SettingRow title="Location"><code className="set-path" title={engine.path ?? undefined}>{engine.path ?? "Not found"}</code></SettingRow>
         {claudePath ? <ClaudePathSettings /> : null}
       </SettingGroup>

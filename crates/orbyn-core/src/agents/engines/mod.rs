@@ -157,7 +157,12 @@ impl EngineManager {
                         )?,
                     )
                 });
-                hub.wrap_with("claude", claude, config.claude_program.clone(), path)
+                hub.wrap_claude(
+                    claude,
+                    config.claude_program.clone(),
+                    path,
+                    config.claude_task_tools,
+                )
             }
             None => claude,
         };
@@ -233,6 +238,11 @@ impl EngineManager {
     /// The Cursor engine-host pool, when the Cursor host is active.
     pub fn cursor_host_pool(&self) -> Option<Arc<crate::agents::driver::host::Pool>> {
         self.host.as_ref().and_then(|hub| hub.cursor_pool().cloned())
+    }
+
+    /// The active engine host hub, when running with `ORBYN_ENGINE_HOST`.
+    pub fn host(&self) -> Option<&crate::agents::driver::host::HostHub> {
+        self.host.as_deref()
     }
 }
 

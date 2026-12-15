@@ -264,4 +264,32 @@ impl Core {
     pub fn take_instance_secrets_for_spawn(&self, instance_id: &str) -> Vec<(String, SpawnSecret)> {
         self.instance_secrets_store().take_for_spawn(instance_id)
     }
+
+    /// Whether a Claude router auth token is saved in the keychain for `instance_id`.
+    pub fn claude_router_token_saved(&self, instance_id: &str) -> Result<bool, CredentialError> {
+        self.credentials.claude_router_token_saved(instance_id)
+    }
+
+    /// Saves or replaces a Claude router auth token in the keychain for `instance_id`.
+    pub fn claude_router_token_save(
+        &self,
+        instance_id: &str,
+        token: &str,
+    ) -> Result<(), CredentialError> {
+        self.credentials
+            .claude_router_token_save(instance_id, token)
+    }
+
+    /// Removes the saved Claude router auth token for `instance_id`.
+    pub fn claude_router_token_remove(&self, instance_id: &str) -> Result<(), CredentialError> {
+        self.credentials.claude_router_token_remove(instance_id)
+    }
+
+    /// Reads the Claude router auth token for child spawn (`ANTHROPIC_AUTH_TOKEN`).
+    pub fn claude_router_token_for_spawn(
+        &self,
+        instance_id: &str,
+    ) -> Result<Option<SpawnSecret>, CredentialError> {
+        self.credentials.claude_router_token_for_spawn(instance_id)
+    }
 }

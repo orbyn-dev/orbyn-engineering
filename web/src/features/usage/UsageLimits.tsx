@@ -6,6 +6,7 @@ import { ProviderLogo } from "../../product/ui/ProviderLogo";
 import { routeHref } from "../../product/state/route";
 import { formatBilledCents } from "./usageModel";
 import "./support/usageLimitsHead.css";
+import { ClaudeResetCredits } from "./support/ClaudeResetCredits";
 
 /** How long Limits may load before the page stops waiting for the engine. */
 export const LIMITS_WAIT_MS = 8000;
@@ -141,6 +142,15 @@ export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsVi
   const present = (id: string) => known.get(id)?.installed === true || reported.has(id) || failed.has(id);
 
   const claude = present("claude");
+  const claudeInstances = [
+    ...new Set([
+      ...(engines ?? []).filter((engine) => engine.installed && engine.instance_of === "claude").map((engine) => engine.id),
+      ...data.engines.map((entry) => entry.engine).filter((id) => known.get(id)?.instance_of === "claude"),
+      ...data.unavailable.map((entry) => entry.engine).filter((id) => known.get(id)?.instance_of === "claude"),
+    ]),
+  ].filter((id) => id !== "claude");
+  const claudeIds = [...(claude ? ["claude"] : []), ...claudeInstances];
+  const claudeIdSet = new Set(claudeIds);
   const codex = present(WINDOW_ENGINE);
   const codexWindows = reported.get(WINDOW_ENGINE)?.windows ?? [];
   const cursorLimits = reported.get("cursor");
@@ -152,18 +162,19 @@ export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsVi
   const signedOut = codex && known.get(WINDOW_ENGINE)?.auth === "logged_out";
   const codexFailed = codex && !signedOut && failed.has(WINDOW_ENGINE);
   // The short line only where Codex has no window to show (signed out or unreadable); the full line everywhere else.
-  const claudeNote = signedOut || codexFailed
-    ? `${nameOf("claude")} doesn\u2019t report one.`
-    : `${nameOf("claude")} doesn\u2019t report one. Usage is on the Usage tab.`;
+  const claudeNote = (id: string) =>
+    signedOut || codexFailed
+      ? `${nameOf(id)} doesn\u2019t report one.`
+      : `${nameOf(id)} doesn\u2019t report one. Usage is on the Usage tab.`;
   const others = [
     ...new Set([
       ...(engines ?? []).filter((engine) => engine.installed).map((engine) => engine.id),
       ...data.engines.map((entry) => entry.engine),
       ...data.unavailable.map((entry) => entry.engine),
     ]),
-  ].filter((id) => id !== "claude" && id !== WINDOW_ENGINE && !(id === "cursor" && (cursorHasReport || cursorFailed)));
+  ].filter((id) => !claudeIdSet.has(id) && id !== WINDOW_ENGINE && !(id === "cursor" && (cursorHasReport || cursorFailed)));
   const listed = others.length > 0 || codexFailed || cursorFailed;
-  const empty = !claude && !codex && !cursorHasReport && !listed;
+  const empty = claudeIds.length === 0 && !codex && !cursorHasReport && !listed;
   const plan = (id: string) => reported.get(id)?.plan;
   const title = (id: string) => (plan(id) ? `${nameOf(id)} · ${plan(id)}` : nameOf(id));
   const cursorBilled = formatBilledCents(cursorLimits?.billed_cents);
@@ -171,12 +182,22 @@ export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsVi
   return (
     <div className="usage-body limits" data-limits>
       {empty ? <p className="usage-note">No engine reports limits.</p> : null}
-      {claude ? (
-        <section className="limit-group" aria-label={title("claude")}>
-          <h2>{title("claude")}</h2>
-          <NotReportedRow label="Subscription window" note={claudeNote} />
-        </section>
-      ) : null}
+      {claudeIds.map((id) => {
+        const windows = reported.get(id)?.windows ?? [];
+        return (
+          <section key={id} className="limit-group" aria-label={title(id)}>
+            <h2>{title(id)}</h2>
+            {windows.length > 0 ? (
+              windows.map((entry) => (
+                <WindowRow onCheck={onCheck} key={entry.id} name={windowName(entry.label, entry.window_minutes)} used={entry.used_percent} resets={entry.resets_at} />
+              ))
+            ) : (
+              <NotReportedRow label="Subscription window" note={claudeNote(id)} />
+            )}
+            <ClaudeResetCredits engineId={id} onRedeemed={onCheck} />
+          </section>
+        );
+      })}
       {codex && !codexFailed ? (
         <section className="limit-group" aria-label={title(WINDOW_ENGINE)}>
           <h2>{title(WINDOW_ENGINE)}</h2>
