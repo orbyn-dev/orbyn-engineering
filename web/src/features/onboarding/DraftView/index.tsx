@@ -19,6 +19,7 @@ import { Menu } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
 import { ErrorState, Loading, NarrowBack } from "../../../product/ui/states";
 import { ACCESS, shownAccess } from "../../../product/composer/access";
+import { pasteFiles, UNREADABLE_IMAGE } from "../../../product/composer/pasteFiles";
 import { UnmanagedLabel } from "../../../product/engines/UnmanagedLabel";
 import { isUnmanaged } from "../../../product/engines/unmanaged";
 import { ModelPickerTrigger, sizeComposerField } from "../../thread";
@@ -35,6 +36,17 @@ import { DRAFT_DISPATCHED_ATTACHMENT_WARNING, useDraftCrewControls } from "./Dra
 import { branchNameSeed, recentWorktreePurposes, uniquePurpose, uploadDraftAttachments, useThreadList, type ModelChoice, type OpenMenu } from "./draftHelpers";
 
 export { SCRATCH } from "../../../product/state/draftStore";
+
+function DraftThumbnail({ file }: { file: File }) {
+  const image = useRef<HTMLImageElement>(null);
+  useLayoutEffect(() => {
+    if (!image.current) return;
+    const url = URL.createObjectURL(file);
+    image.current.src = url;
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+  return <img ref={image} alt="" className="attachment-thumb" width={28} height={28} />;
+}
 
 /** The default screen: a composer for a thread that doesn't exist until you send. */
 export function DraftView({ projectId }: { projectId: string | null }) {
@@ -182,6 +194,10 @@ export function DraftView({ projectId }: { projectId: string | null }) {
 
   const branch = targets?.find((target) => target.project_id === project?.id)?.branch ?? null;
   const setPrompt = (text: string) => setDraft(DRAFT_KEY, text);
+  const appendFiles = (added: File[]) => {
+    setFiles([...useDraftStore.getState().files, ...added]);
+    if (error === UNREADABLE_IMAGE) setError(null);
+  };
   const AccessIcon = ACCESS[access].icon;
 
   const earlier = recentWorktreePurposes(threads, project?.id ?? null);
@@ -394,7 +410,8 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                   {files.length > 0 ? (
                     <ul className="attachment-strip" aria-label="Attachments">
                       {files.map((file, at) => (
-                        <li key={`${file.name}:${at}`}>
+                        <li key={`${file.name}:${at}`} data-photo={file.type.startsWith("image/") ? "" : undefined}>
+                          {file.type.startsWith("image/") ? <DraftThumbnail file={file} /> : null}
                           <span>{file.name}</span>
                           <button
                             type="button"
@@ -415,6 +432,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                     aria-label="Message"
                     placeholder="Ask Orbyn…"
                     onChange={(event) => setPrompt(event.target.value)}
+                    onPaste={(event) => pasteFiles(event, appendFiles, setError)}
                     onKeyDown={(event) => {
                       if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
                       const enterSends = sendShortcut === "enter" || (sendShortcut === "mod-enter-multiline" && !prompt.includes("\n"));
@@ -435,7 +453,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                         hidden
                         aria-label="Attach files"
                         onChange={(event) => {
-                          setFiles([...files, ...(event.target.files ?? [])]);
+                          appendFiles(Array.from(event.target.files ?? []));
                           event.target.value = "";
                         }}
                       />

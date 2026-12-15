@@ -201,7 +201,7 @@ export function Composer({
     });
 
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) =>
-    handleComposerPaste(event, { thread, shiftPaste, addChips, upload });
+    handleComposerPaste(event, { thread, shiftPaste, addChips, upload, setError });
 
   const droppedHere = useDraftStore((state) => state.dropped[thread.id]);
   useEffect(() => {

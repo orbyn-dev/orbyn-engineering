@@ -1,5 +1,6 @@
 import type { ClipboardEvent, MutableRefObject } from "react";
 import { readThreadFile } from "../../api";
+import { pasteFiles } from "../../../../product/composer/pasteFiles";
 import {
   CHIP_MIME,
   chipsFromClipboard,
@@ -18,11 +19,13 @@ export function handleComposerPaste(
     shiftPaste,
     addChips,
     upload,
+    setError,
   }: {
     thread: { id: string };
     shiftPaste: MutableRefObject<boolean>;
     addChips(threadId: string, chips: ComposerChip[]): void;
     upload(files: FileList | File[] | null): void;
+    setError(message: string): void;
   },
 ) {
   const carried = chipsFromClipboard({
@@ -37,12 +40,7 @@ export function handleComposerPaste(
     }).then((filled) => addChips(thread.id, filled));
     return;
   }
-  const files = [...event.clipboardData.files];
-  if (files.length > 0) {
-    event.preventDefault();
-    upload(files);
-    return;
-  }
+  if (pasteFiles(event, upload, setError)) return;
   const text = event.clipboardData.getData("text/plain");
   if (text.length >= LARGE_PASTE_BYTES && !shiftPaste.current) {
     event.preventDefault();

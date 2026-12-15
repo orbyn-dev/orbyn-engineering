@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi, type Mock } from "vitest";
+import { useUi } from "../product/state/ui";
 import { WindowMenu } from "./WindowMenu";
 
 type Invoke = (command: string, args?: Record<string, unknown>) => unknown;
@@ -103,7 +104,6 @@ it("runs the Edit items in the page and keeps their shortcuts", async () => {
     ["Redo", "redo"],
     ["Cut", "cut"],
     ["Copy", "copy"],
-    ["Paste", "paste"],
     ["Select All", "selectAll"],
   ] as const;
   render(<WindowMenu />);
@@ -125,6 +125,60 @@ it("runs the Edit items in the page and keeps their shortcuts", async () => {
   expect(within(menu).getByText("Ctrl+=")).toBeInTheDocument();
   expect(within(menu).getByText("Ctrl+-")).toBeInTheDocument();
   expect(within(menu).getByText("Ctrl+M")).toBeInTheDocument();
+});
+
+it.each(["pointer", "keyboard"])("pastes once into the original field and selection via %s", async (method) => {
+  const user = userEvent.setup();
+  const toast = vi.spyOn(useUi.getState(), "pushToast");
+  render(<><textarea defaultValue="a draft" /><WindowMenu /></>);
+  const field = screen.getByRole<HTMLTextAreaElement>("textbox");
+  field.focus();
+  field.setSelectionRange(2, 5, "backward");
+  if (method === "keyboard") {
+    await user.tab();
+    await user.keyboard("{Enter}");
+  } else {
+    await user.click(screen.getByRole("button", { name: "Menu" }));
+  }
+  const paste = await screen.findByRole("menuitem", { name: "Paste" });
+  field.setSelectionRange(0, 0);
+  exec.mockImplementation(() => {
+    expect(field).toHaveFocus();
+    expect([field.selectionStart, field.selectionEnd, field.selectionDirection]).toEqual([2, 5, "backward"]);
+    return true;
+  });
+  if (method === "keyboard") {
+    paste.focus();
+    await user.keyboard("{Enter}");
+  } else await user.click(paste);
+  expect(exec).toHaveBeenCalledExactlyOnceWith("paste");
+  expect(toast).not.toHaveBeenCalled();
+});
+
+it.each(["missing", "refused", "throws"])("explains the Ctrl+V fallback when menu paste is %s", async (mode) => {
+  const toast = vi.spyOn(useUi.getState(), "pushToast").mockReturnValue(1);
+  render(<><input /><WindowMenu /></>);
+  const field = screen.getByRole("textbox");
+  field.focus();
+  if (mode === "missing") Object.defineProperty(document, "execCommand", { configurable: true, value: undefined });
+  else if (mode === "throws") exec.mockImplementation(() => { throw new DOMException("denied"); });
+  else exec.mockReturnValue(false);
+  const { user, menu } = await openMenu();
+  await user.click(within(menu).getByRole("menuitem", { name: "Paste" }));
+  expect(field).toHaveFocus();
+  expect(toast).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("Ctrl+V"));
+  expect(exec).toHaveBeenCalledTimes(mode === "missing" ? 0 : 1);
+});
+
+it("does not redirect a paste after the original editor disappears", async () => {
+  const toast = vi.spyOn(useUi.getState(), "pushToast").mockReturnValue(1);
+  const { rerender } = render(<><textarea /><WindowMenu /></>);
+  screen.getByRole("textbox").focus();
+  const { user, menu } = await openMenu();
+  rerender(<><input /><WindowMenu /></>);
+  await user.click(within(menu).getByRole("menuitem", { name: "Paste" }));
+  expect(exec).not.toHaveBeenCalled();
+  expect(toast).toHaveBeenCalledWith(expect.stringContaining("Ctrl+V"));
 });
 
 it("does not show Chat actions over the Code workspace", async () => {

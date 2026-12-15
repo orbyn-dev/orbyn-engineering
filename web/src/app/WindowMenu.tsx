@@ -1,5 +1,6 @@
 import { ChevronDown } from "lucide-react";
 import { useRef, useState } from "react";
+import { useUi } from "../product/state/ui";
 import { Menu, type MenuItem } from "../ui/Menu";
 import { runWindowMenuItem } from "./windowControlsApi";
 
@@ -19,7 +20,33 @@ const pageItem = (label: string, command: string): MenuItem => ({
   },
 });
 
-const groups: { heading: string; items: MenuItem[] }[] = [
+type PasteTarget = (() => boolean) | null;
+
+function pasteTarget(from: EventTarget | null): PasteTarget {
+  if (!(from instanceof HTMLTextAreaElement || from instanceof HTMLInputElement)) return null;
+  const { selectionStart, selectionEnd, selectionDirection } = from;
+  const route = window.location.href;
+  return () => {
+    if (!from.isConnected || from.disabled || from.readOnly || window.location.href !== route) return false;
+    from.focus({ preventScroll: true });
+    if (document.activeElement !== from) return false;
+    if (selectionStart !== null && selectionEnd !== null) {
+      from.setSelectionRange(selectionStart, selectionEnd, selectionDirection ?? "none");
+    }
+    return document.execCommand?.("paste") === true;
+  };
+}
+
+function pasteInto(target: PasteTarget) {
+  try {
+    if (target?.()) return;
+  } catch {
+    // WebView2 can reject scripted paste by throwing or returning false.
+  }
+  useUi.getState().pushToast("Couldn’t paste from the menu. Focus the field and press Ctrl+V.");
+}
+
+const groups = (target: PasteTarget): { heading: string; items: MenuItem[] }[] => [
   {
     heading: "File",
     items: [
@@ -36,7 +63,7 @@ const groups: { heading: string; items: MenuItem[] }[] = [
       pageItem("Redo", "redo"),
       pageItem("Cut", "cut"),
       pageItem("Copy", "copy"),
-      pageItem("Paste", "paste"),
+      { label: "Paste", onSelect: () => pasteInto(target) },
       shellItem("Paste as Text", "paste-text", "Ctrl+Shift+V"),
       pageItem("Select All", "selectAll"),
     ],
@@ -64,7 +91,7 @@ const groups: { heading: string; items: MenuItem[] }[] = [
 ];
 
 const codeOmissions = new Set(["New chat", "Toggle Sidebar", "Command Palette"]);
-const menuItems = (code: boolean): MenuItem[] => groups.flatMap(({ heading, items }, group) =>
+const menuItems = (code: boolean, target: PasteTarget): MenuItem[] => groups(target).flatMap(({ heading, items }, group) =>
   items.filter(item => !code || !codeOmissions.has(item.label)).map((item, index) => ({
     ...item,
     heading: index === 0 ? heading : undefined,
@@ -79,21 +106,21 @@ const menuItems = (code: boolean): MenuItem[] => groups.flatMap(({ heading, item
  */
 export function WindowMenu({ code = false }: { code?: boolean }) {
   const trigger = useRef<HTMLButtonElement>(null);
-  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
-  const [open, setOpen] = useState(false);
+  const previous = useRef<PasteTarget>(null);
+  const [at, setAt] = useState<{ x: number; y: number; target: PasteTarget } | null>(null);
 
   const toggle = () => {
-    if (open) {
+    if (at) {
       trigger.current?.focus();
-      setOpen(false);
+      setAt(null);
       return;
     }
     const box = trigger.current?.getBoundingClientRect();
     // Taken before the Menu mounts, so Escape and choosing an item return here even when the
     // opener was not focused by a synthetic click.
     trigger.current?.focus();
-    setAt({ x: box?.left ?? 8, y: box ? box.bottom + 4 : 8 });
-    setOpen(true);
+    setAt({ x: box?.left ?? 8, y: box ? box.bottom + 4 : 8, target: previous.current });
+    previous.current = null;
   };
 
   return (
@@ -103,21 +130,23 @@ export function WindowMenu({ code = false }: { code?: boolean }) {
         type="button"
         className="window-menu-trigger"
         aria-haspopup="menu"
-        aria-expanded={open}
+        aria-expanded={!!at}
+        // Focus moves to this button before click, whether by pointer or Tab.
+        onFocus={(event) => { previous.current = pasteTarget(event.relatedTarget); }}
         onClick={toggle}
       >
         Menu
         <ChevronDown size={13} aria-hidden />
       </button>
-      {open && at ? (
+      {at ? (
         <Menu
           x={at.x}
           y={at.y}
           origin="top left"
           label="Menu"
           minWidth={236}
-          items={menuItems(code)}
-          onClose={() => setOpen(false)}
+          items={menuItems(code, at.target)}
+          onClose={() => setAt(null)}
         />
       ) : null}
     </>
