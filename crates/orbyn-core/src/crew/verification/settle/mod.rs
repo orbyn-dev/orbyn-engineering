@@ -241,7 +241,7 @@ impl Core {
             tracing::warn!(%error, "could not release a crew task's leases");
         }
         // A `crew_ask` waiting for this run's member stops waiting (H7).
-        self.crew_bus.wake_all();
+        self.crew.bus.wake_all();
         let run = self.store.crew_run(&task.id).ok().flatten();
         if let Some(run) = &run
             && let Some(active) = run

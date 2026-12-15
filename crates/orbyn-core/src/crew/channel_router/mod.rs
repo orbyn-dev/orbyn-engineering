@@ -14,7 +14,7 @@
 mod delegation;
 mod dispatch;
 mod handoff;
-mod mentions;
+pub(super) use orbyn_crew::channel_router::mentions;
 mod post;
 mod review;
 mod state;

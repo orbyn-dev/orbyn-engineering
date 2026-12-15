@@ -78,9 +78,11 @@ async fn crew_delegate_registers_before_dispatch_cleans_up_on_error_and_warns_no
     };
 
     // 1. Dispatch failure (retired bot session) cleans up pre-registered wake entry.
-    core.crew_bot_drain
+    core.crew
+        .bot_drain
         .register_dormant(&parent.id, &project.id, &bot.id);
-    core.crew_bot_drain
+    core.crew
+        .bot_drain
         .retire_session(&parent.id, &bot.id)
         .unwrap();
     let err = core
@@ -90,7 +92,8 @@ async fn crew_delegate_registers_before_dispatch_cleans_up_on_error_and_warns_no
     assert!(err.message.contains("retired"), "{err:?}");
     assert!(
         !core
-            .crew_channel_runs
+            .crew
+            .channel_runs
             .lock()
             .unwrap()
             .wake
@@ -141,7 +144,8 @@ async fn crew_delegate_registers_before_dispatch_cleans_up_on_error_and_warns_no
     // Wait for background StubDriver drain failure to settle cleanly before shutdown.
     wait_for_drained_failures(&core, &parent2.id, 1).await;
     assert!(
-        core.crew_channel_runs
+        core.crew
+            .channel_runs
             .lock()
             .unwrap()
             .wake
@@ -281,14 +285,15 @@ async fn chief_bot_is_excluded_from_context_delegation_and_syncs_parent_defaults
 
     // #3184: retiring thread clears channel bot sessions and persistent_child entries.
     {
-        let mut reg = core.crew_channel_runs.lock().unwrap();
+        let mut reg = core.crew.channel_runs.lock().unwrap();
         reg.persistent_child
             .insert((thread.id.clone(), "review".into()), "child-1".into());
     }
     core.retire_crew_channel_thread(&thread.id, &project.id);
-    assert!(core.crew_channels.active_bots(&thread.id).is_empty());
+    assert!(core.crew.channels.active_bots(&thread.id).is_empty());
     assert!(
-        core.crew_channel_runs
+        core.crew
+            .channel_runs
             .lock()
             .unwrap()
             .persistent_child
@@ -416,7 +421,8 @@ async fn crew_delegate_validates_owned_paths_supports_target_repo_and_persists_w
         bad_glob.message
     );
     assert!(
-        core.crew_bot_drain
+        core.crew
+            .bot_drain
             .queued_items(&parent.id, "builder")
             .is_empty(),
         "failed upfront validation must not enqueue a doomed task"

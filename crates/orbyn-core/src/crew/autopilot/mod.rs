@@ -2,20 +2,21 @@
 //! the lead may approve, and the person reviews what reached main. See the [README](README.md).
 
 mod areas;
-mod blast;
+pub(in crate::crew::autopilot) use orbyn_crew::autopilot::blast;
 mod engine;
 mod hard;
 mod held;
-mod hosts;
+pub(in crate::crew::autopilot) use orbyn_crew::autopilot::hosts;
 pub(super) mod ledger;
 pub(super) mod merge;
 mod review;
 mod runtime;
-mod shell;
+pub(in crate::crew::autopilot) use orbyn_crew::autopilot::shell;
 mod targets;
-mod tier;
-mod tripwire;
+pub(in crate::crew::autopilot) use orbyn_crew::autopilot::tier;
+pub(in crate::crew::autopilot) use orbyn_crew::autopilot::tripwire;
 
+#[allow(unused_imports)]
 pub(in crate::crew::autopilot) use hard::tools as hard_tools;
 #[allow(unused_imports)]
 pub(in crate::crew::autopilot) use runtime::{chain, comment, exit, notices, presence, screen};
@@ -33,40 +34,11 @@ pub use merge::{
     ReviewAnswer, ReviewItem, ReviewQueue, Risk, Scored, WatchOutcome, area_of, areas_of,
     check_words, lane_ran, owed_lanes, review_window, score, sensitive, valid_id,
 };
+pub use orbyn_crew::autopilot::Mode;
 pub use review::{Autopilot, ModeScope};
 pub(crate) use review::{GateReview, validate_channel_owned_path};
 pub(crate) use screen::Screened;
 pub use tier::{Grants, Need, tier_of};
+#[allow(unused_imports)]
 pub(crate) use tripwire::hidden;
 pub use tripwire::{IN_A_ROW, IN_A_RUN, injection_in};
-
-/// How much Autopilot does for a repository or crew. The person chooses; the default is `Full`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Mode {
-    /// Nothing is approved by the lead. A person answers every request, and nothing merges by itself.
-    Off,
-    /// The lead approves. A high-risk diff waits for a person before it merges.
-    On,
-    /// The lead approves, and a high-risk diff merges and goes to the top of the person's queue.
-    #[default]
-    Full,
-}
-
-impl Mode {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Off => "off",
-            Self::On => "on",
-            Self::Full => "full",
-        }
-    }
-
-    pub fn parse(text: &str) -> Option<Self> {
-        match text {
-            "off" => Some(Self::Off),
-            "on" => Some(Self::On),
-            "full" => Some(Self::Full),
-            _ => None,
-        }
-    }
-}

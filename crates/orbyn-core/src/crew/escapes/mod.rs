@@ -12,8 +12,8 @@
 //! count in v1).
 
 mod check;
-mod check_brief;
-pub mod check_paths;
+pub(super) use orbyn_crew::escapes::check_brief;
+pub use orbyn_crew::escapes::check_paths;
 mod check_proof;
 mod counts;
 mod person;

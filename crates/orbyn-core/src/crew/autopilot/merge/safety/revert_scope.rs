@@ -99,7 +99,7 @@ impl Core {
         target: &MergeTarget,
         now: i64,
     ) -> Result<Vec<(String, String)>> {
-        let _one_at_a_time = self.crew_merges.lock().await;
+        let _one_at_a_time = self.crew.merges.lock().await;
         let record = self
             .store
             .crew_merge(task_id)?

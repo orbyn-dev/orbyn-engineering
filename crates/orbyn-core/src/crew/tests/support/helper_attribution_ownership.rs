@@ -697,7 +697,7 @@ async fn duplicate_and_late_events_are_idempotent_and_unlinked_events_are_ignore
         );
     }
     {
-        let mut reg = core.crew_channel_runs.lock().unwrap();
+        let mut reg = core.crew.channel_runs.lock().unwrap();
         reg.active_by_child.insert(
             "active-helper-thread".into(),
             ActiveChannelBotRun {

@@ -12,12 +12,14 @@ use crate::error::CoreError;
 impl Core {
     pub(super) fn persist_crew_wake_state(&self) {
         let _persist = self
-            .crew_wake_persist_lock
+            .crew
+            .wake_persist_lock
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let snapshot = {
             let reg = self
-                .crew_channel_runs
+                .crew
+                .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             reg.wake.snapshot()
@@ -80,7 +82,8 @@ impl Core {
                 );
                 let keep_batch = !matches!(err, CoreError::ThreadArchived | CoreError::NotFound(_));
                 let mut reg = self
-                    .crew_channel_runs
+                    .crew
+                    .channel_runs
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 reg.wake
@@ -107,7 +110,8 @@ impl Core {
             && let Ok(Some(goal)) = self.store.crew_goal(thread)
         {
             transition.ready = self
-                .crew_channel_runs
+                .crew
+                .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .wake
@@ -133,12 +137,13 @@ impl Core {
                 .collect::<Vec<_>>()
                 .join("\n");
             self.record_goal_outcome(parent_thread_id, &outcome.task_id, state, Some(&evidence));
-            self.crew_channels.notify_goal(parent_thread_id);
+            self.crew.channels.notify_goal(parent_thread_id);
         }
         let cap = self.max_consecutive_wakes_for_project(project_id);
         let mut transition = {
             let mut reg = self
-                .crew_channel_runs
+                .crew
+                .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             reg.wake.on_bot_settled(parent_thread_id, outcome, cap)
@@ -154,7 +159,8 @@ impl Core {
     pub(super) fn crew_parent_run_ended(self: &Arc<Self>, thread_id: &str, run_id: &str) {
         {
             let mut reg = self
-                .crew_channel_runs
+                .crew
+                .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             reg.cos_edited_files.remove(run_id);
@@ -170,13 +176,14 @@ impl Core {
         if self.store.crew_goal(thread_id).is_ok_and(|goal| {
             goal.is_some_and(|g| matches!(g.state.as_str(), "plan_failed" | "stopped"))
         }) {
-            self.crew_channels.notify_goal(thread_id);
+            self.crew.channels.notify_goal(thread_id);
         }
         let state = self.store.run(run_id).map_or(RunState::Failed, |r| r.state);
         let cap = self.max_consecutive_wakes_for_project(&thread.project_id);
         let mut transition = {
             let mut reg = self
-                .crew_channel_runs
+                .crew
+                .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             reg.wake.on_parent_run_ended(thread_id, run_id, state, cap)
@@ -197,10 +204,10 @@ impl Core {
         }
         // Region B: `CoSDirect -> Idle` once the parent Chief of Staff turn ends with no live bots.
         if !had_wake
-            && self.crew_channels.active_bots(thread_id).is_empty()
-            && self.crew_channels.thread_bots(thread_id).state == ThreadChannelState::CoSDirect
+            && self.crew.channels.active_bots(thread_id).is_empty()
+            && self.crew.channels.thread_bots(thread_id).state == ThreadChannelState::CoSDirect
         {
-            let _ = self.crew_channels.complete_cos_direct(thread_id);
+            let _ = self.crew.channels.complete_cos_direct(thread_id);
         }
     }
 
@@ -213,7 +220,7 @@ impl Core {
             tracing::error!(%error, "could not reconcile Crew goal attempts before draining");
             return;
         }
-        let projects = self.crew_bot_drain.queued_projects();
+        let projects = self.crew.bot_drain.queued_projects();
         if projects.is_empty() {
             return;
         }
@@ -228,7 +235,8 @@ impl Core {
     pub(crate) fn clear_crew_channel_wakes(&self, thread_id: &str) {
         let changed = {
             let mut reg = self
-                .crew_channel_runs
+                .crew
+                .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let mut changed = reg.wake.clear_thread(thread_id);
@@ -252,7 +260,8 @@ impl Core {
     pub(crate) fn note_crew_human_message(&self, thread_id: &str) {
         let changed = {
             let mut reg = self
-                .crew_channel_runs
+                .crew
+                .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             reg.goal_reminders.remove(thread_id);

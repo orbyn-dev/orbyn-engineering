@@ -116,7 +116,8 @@ impl Core {
 
         let caller_active = {
             let reg = self
-                .crew_channel_runs
+                .crew
+                .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             reg.active_by_child.get(&binding.scope.thread_id).cloned()
@@ -279,13 +280,14 @@ impl Core {
         // No await between slot selection and insertion. Concurrent tool calls must
         // see each other's queued identities before they claim a goal step.
         let dispatch_guard = self
-            .crew_bot_drain
+            .crew
+            .bot_drain
             .dispatch_guard
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let allocated = if parallel {
             parallel::allocate(
-                &self.crew_bot_drain,
+                &self.crew.bot_drain,
                 &profile,
                 &thread.id,
                 bot_cfg,
@@ -305,7 +307,8 @@ impl Core {
         // immediately settles or fails this task never races ahead of wake registration.
         {
             let mut reg = self
-                .crew_channel_runs
+                .crew
+                .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(ref tr) = target_repo {
@@ -330,7 +333,7 @@ impl Core {
             DirectCaller::authenticated(self, binding, &target_parent_thread_id, &profile, bot_arg)
         });
         let is_cos_origin = matches!(origin, DelegationOrigin::ChiefOfStaff);
-        let (task_id, snap, _) = match self.crew_channels.dispatch_bot_delegation_with_id(
+        let (task_id, snap, _) = match self.crew.channels.dispatch_bot_delegation_with_id(
             task_id.clone(),
             &target_parent_thread_id,
             &profile,
@@ -347,7 +350,8 @@ impl Core {
             Err(err) => {
                 {
                     let mut reg = self
-                        .crew_channel_runs
+                        .crew
+                        .channel_runs
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
                     reg.task_target_repo.remove(&task_id);
@@ -364,7 +368,7 @@ impl Core {
                         "failed",
                         Some(&err.public_message()),
                     );
-                    self.crew_channels.notify_goal(&target_parent_thread_id);
+                    self.crew.channels.notify_goal(&target_parent_thread_id);
                 }
                 return Err(invalid(err.public_message()));
             }

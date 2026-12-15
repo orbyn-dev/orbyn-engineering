@@ -294,9 +294,10 @@ impl Core {
         // Region B: transition threads waiting in `SetupGate` out to `Routing` once `Ready`,
         // and kick any persisted/queued bot work for this project.
         if saved.state == ProjectCrewProfileState::Ready {
-            self.crew_channels.on_project_profile_ready(project_id);
+            self.crew.channels.on_project_profile_ready(project_id);
             if !self
-                .crew_bot_drain
+                .crew
+                .bot_drain
                 .queued_sessions_for_project(project_id)
                 .is_empty()
             {
@@ -368,7 +369,7 @@ impl Core {
     }
 
     pub fn crew_bot_drain(&self) -> &std::sync::Arc<crate::crew::bot_drain::BotDrainScheduler> {
-        &self.crew_bot_drain
+        &self.crew.bot_drain
     }
 }
 

@@ -155,7 +155,7 @@ impl Core {
             return Err(CoreError::Invalid("reason is 1 to 1000 characters".into()));
         }
         refuse_secret(body).map_err(core_error)?;
-        let _held = self.crew_starts.lock().await;
+        let _held = self.crew.starts.lock().await;
         let run = self
             .store
             .crew_run(subject)?
@@ -230,7 +230,7 @@ impl Core {
             Some(_) => return Err(CoreError::Invalid("reason must be a string".into())),
         };
         refuse_secret(body).map_err(core_error)?;
-        let _held = self.crew_starts.lock().await;
+        let _held = self.crew.starts.lock().await;
         let stored = self
             .store
             .crew_finding(finding.as_str())?

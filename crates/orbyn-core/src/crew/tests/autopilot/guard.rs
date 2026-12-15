@@ -153,7 +153,7 @@ async fn in_full_two_keys_that_agree_allow_it_with_both_reasons_in_the_ledger() 
     assert_eq!(guard_of(&allowed)["category"], "database");
 
     // Its exit status lands in the ledger when the engine reports it, once.
-    assert_eq!(w.core.crew_autopilot.exits.len(), 1);
+    assert_eq!(w.core.crew.autopilot.exits.len(), 1);
     w.core
         .guard_exit_seen(&w.worker(&id), &finished(DROP, Some(0)));
     let exit = one_event(&w, &id, "command_exit");
@@ -168,7 +168,7 @@ async fn in_full_two_keys_that_agree_allow_it_with_both_reasons_in_the_ledger() 
         1,
         "one status per command"
     );
-    assert_eq!(w.core.crew_autopilot.exits.len(), 0);
+    assert_eq!(w.core.crew.autopilot.exits.len(), 0);
 }
 
 #[tokio::test]
@@ -257,7 +257,7 @@ async fn a_local_target_is_not_guarded_and_goes_to_the_lead_alone() {
     assert_eq!((lead.calls(), second.calls()), (1, 0));
     assert!(one_event(&w, &id, "allowed").body.get("guard").is_none());
     assert_eq!(
-        w.core.crew_autopilot.exits.len(),
+        w.core.crew.autopilot.exits.len(),
         0,
         "only guarded commands are watched"
     );
@@ -416,7 +416,7 @@ async fn an_exit_status_that_never_arrives_is_written_as_unknown() {
         request(&w, &id, ActionKind::Command, DROP).await,
         Verdict::Allow
     );
-    assert_eq!(w.core.crew_autopilot.exits.len(), 1);
+    assert_eq!(w.core.crew.autopilot.exits.len(), 1);
 
     // An item with no exit code does not end the watch.
     w.core
@@ -429,7 +429,7 @@ async fn an_exit_status_that_never_arrives_is_written_as_unknown() {
     let exit = one_event(&w, &id, "command_exit");
     assert_eq!(exit.body["exit_code"], "unknown");
     assert_eq!(exit.body["hold"], hold);
-    assert_eq!(w.core.crew_autopilot.exits.len(), 0);
+    assert_eq!(w.core.crew.autopilot.exits.len(), 0);
     w.core.exit_sweep(unix_now() + 100_000);
     assert_eq!(events(&w, &id, "command_exit").len(), 1, "written once");
 }
@@ -785,7 +785,7 @@ async fn only_guard_holds_are_watched_and_only_for_exactly_their_command() {
         request(&w, &id, ActionKind::Command, "make deploy").await,
         Verdict::Allow
     );
-    assert_eq!(w.core.crew_autopilot.exits.len(), 0);
+    assert_eq!(w.core.crew.autopilot.exits.len(), 0);
 
     // A guard hold: a command that merely contains the watched one is not it; the exact one, wrapped in a shell, is.
     let (w, id) = held_world().await;
@@ -800,7 +800,7 @@ async fn only_guard_holds_are_watched_and_only_for_exactly_their_command() {
         request(&w, &id, ActionKind::Command, DROP).await,
         Verdict::Allow
     );
-    assert_eq!(w.core.crew_autopilot.exits.len(), 1);
+    assert_eq!(w.core.crew.autopilot.exits.len(), 1);
     let thread = w.worker(&id);
     w.core.guard_exit_seen(
         &thread,

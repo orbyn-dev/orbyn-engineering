@@ -36,7 +36,7 @@ impl Core {
         prompt: &str,
     ) -> crate::error::Result<String> {
         self.runs.ensure_crew_bound(self);
-        let (task_id, _, _) = self.crew_channels.dispatch_bot_delegation(
+        let (task_id, _, _) = self.crew.channels.dispatch_bot_delegation(
             thread_id,
             profile,
             bot,
@@ -57,8 +57,8 @@ impl Core {
     /// `max_parallel_bots`, `StrictDepthOne`, `NoSilentModelSwap`, `SingleWriteLease`, and
     /// `never_asks` non-interactive execution.
     pub(crate) async fn drain_project_queues(self: &Arc<Self>, project_id: &str) {
-        let _guard = self.crew_drain_lock.lock().await;
-        let candidates = self.crew_bot_drain.queued_sessions_for_project(project_id);
+        let _guard = self.crew.drain_lock.lock().await;
+        let candidates = self.crew.bot_drain.queued_sessions_for_project(project_id);
         if candidates.is_empty() {
             return;
         }
@@ -83,7 +83,7 @@ impl Core {
         }
 
         for (thread_id, bot_id) in candidates {
-            let acq_snap = match self.crew_bot_drain.try_acquire(
+            let acq_snap = match self.crew.bot_drain.try_acquire(
                 &thread_id,
                 &bot_id,
                 profile.max_parallel_bots,
@@ -96,10 +96,11 @@ impl Core {
                     continue;
                 }
             };
-            self.crew_channels
+            self.crew
+                .channels
                 .sync_bot_acquiring(&thread_id, &bot_id, &acq_snap);
 
-            let Some(item) = self.crew_bot_drain.peek_active_item(&thread_id, &bot_id) else {
+            let Some(item) = self.crew.bot_drain.peek_active_item(&thread_id, &bot_id) else {
                 self.fail_acquiring(
                     &thread_id,
                     project_id,
@@ -252,7 +253,8 @@ impl Core {
 
             let (target_repo, caller_thread_id) = {
                 let reg = self
-                    .crew_channel_runs
+                    .crew
+                    .channel_runs
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 (
@@ -296,7 +298,7 @@ impl Core {
                             );
                             continue;
                         }
-                        if let Err(err) = self.crew_bot_drain.set_active_worktree(
+                        if let Err(err) = self.crew.bot_drain.set_active_worktree(
                             &thread_id,
                             &bot_id,
                             Some(wt.path.clone()),
@@ -368,7 +370,8 @@ impl Core {
 
             // Region C: enforce per-task `turn_budget` (`TurnBudgetHit -> Stopped/Paused`).
             let prior_turns = self
-                .crew_channels
+                .crew
+                .channels
                 .task_turns_used(&thread_id, &item.task_id);
             if profile.turn_budget > 0 && prior_turns >= profile.turn_budget {
                 self.pause_turn_budget_exceeded(TurnBudgetPause {
@@ -446,7 +449,8 @@ impl Core {
         let key = (parent_thread_id.to_owned(), bot_id.to_owned());
         let cached_id = {
             let reg = self
-                .crew_channel_runs
+                .crew
+                .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             reg.persistent_child.get(&key).cloned()
@@ -469,7 +473,8 @@ impl Core {
         for candidate_id in candidate_ids {
             {
                 let reg = self
-                    .crew_channel_runs
+                    .crew
+                    .channel_runs
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 if reg.active_by_child.contains_key(&candidate_id) {
@@ -490,7 +495,8 @@ impl Core {
                 && thread.active_run.is_none()
             {
                 let mut reg = self
-                    .crew_channel_runs
+                    .crew
+                    .channel_runs
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 reg.persistent_child.insert(key, thread.id.clone());

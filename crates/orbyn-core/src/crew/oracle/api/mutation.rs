@@ -120,7 +120,7 @@ impl Core {
             });
         };
 
-        if let Some(hook) = self.crew_oracle.get() {
+        if let Some(hook) = self.crew.oracle.get() {
             let outcome = hook.run(settings, task_id, commit_sha, checks);
             return Ok(self.record_from_gate_result(
                 settings,

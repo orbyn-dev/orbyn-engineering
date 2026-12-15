@@ -703,7 +703,7 @@ async fn a_withdraw_works_once_a_crash_left_entry_is_recovered_and_stays_refused
         .unwrap()
         .expect_moved();
     {
-        let _live = r.w.core.crew_merges.lock().await;
+        let _live = r.w.core.crew.merges.lock().await;
         let waiting = tokio::time::timeout(
             std::time::Duration::from_millis(200),
             r.w.core.recover_crew_merging(unix_now()),

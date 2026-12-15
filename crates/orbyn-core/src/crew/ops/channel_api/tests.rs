@@ -237,7 +237,8 @@ fn reconciles_persisted_subagent_bots_across_restart_with_names_worker_ids_and_s
     let restarted = test_core(dir.path());
     assert!(
         restarted
-            .crew_channels
+            .crew
+            .channels
             .thread_bots(&parent_id)
             .bots
             .is_empty()

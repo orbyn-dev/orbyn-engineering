@@ -262,7 +262,7 @@ async fn two_projects_in_one_core_keep_their_own_post_limits_and_host_ceiling() 
     let task = started["task"].as_str().unwrap();
     let worker = d.w.worker(task);
     let token = bind(&d.w.core, &worker, "other-worker");
-    d.w.core.crew_bus.lower(None, Some(2));
+    d.w.core.crew.bus.lower(None, Some(2));
     for (token, n) in [(&d.ta, 1), (&token, 1), (&token, 2)] {
         let (answer, error) =
             d.w.call(
@@ -283,7 +283,7 @@ async fn two_projects_in_one_core_keep_their_own_post_limits_and_host_ceiling() 
             .await,
         "post_limit_exceeded"
     );
-    assert_eq!(d.w.core.crew_bus.limits().posts, 2);
+    assert_eq!(d.w.core.crew.bus.limits().posts, 2);
     d.w.core.shutdown().await;
 }
 

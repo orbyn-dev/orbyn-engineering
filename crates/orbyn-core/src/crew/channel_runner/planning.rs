@@ -25,7 +25,8 @@ impl Core {
             (None, Vec::new(), prompt)
         } else {
             let runs = self
-                .crew_channel_runs
+                .crew
+                .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let run = runs.active_by_child.get(&thread.id)?;

@@ -792,7 +792,7 @@ async fn a_revert_that_lands_while_the_person_waits_makes_the_choice_stale() {
     let holder = r.w.core.clone();
     let body = choose(&r.project, "src/a", "keep_ceiling", seen(5, 1, Some(NOW)));
     // A merge is being checked: it holds the merge lock while the person's choice waits for it.
-    let guard = holder.crew_merges.lock().await;
+    let guard = holder.crew.merges.lock().await;
     let waiting = tokio::spawn(async move { core.autopilot_area_override(&body, NOW + 1).await });
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     // A merge the fixture left unreverted does; this one is named by the brief it carried.

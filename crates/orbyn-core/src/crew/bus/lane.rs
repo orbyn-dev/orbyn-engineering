@@ -49,7 +49,7 @@ impl Core {
         if trimmed.is_empty() {
             return Err(CoreError::Invalid("body: message body is required".into()));
         }
-        let limits = self.crew_bus.limits();
+        let limits = self.crew.bus.limits();
         if trimmed.chars().count() > limits.body_chars {
             return Err(CoreError::Invalid(format!(
                 "body: at most {} characters",
@@ -58,7 +58,7 @@ impl Core {
         }
         let kind = body.kind.unwrap_or(MessageKind::Fact);
 
-        let guard = self.crew_bus.lock.lock().await;
+        let guard = self.crew.bus.lock.lock().await;
         let members = self.store.crew_tasks_in_crew(&body.crew)?;
         if members.is_empty() {
             return Err(CoreError::NotFound(format!("crew {}", body.crew)));
@@ -139,7 +139,7 @@ impl Core {
             .unwrap_or_else(|| "none".to_owned());
 
         drop(guard);
-        self.crew_bus.wake.notify_waiters();
+        self.crew.bus.wake.notify_waiters();
 
         let target = Target {
             recipient: run.member.clone(),

@@ -88,7 +88,8 @@ async fn channel_bot_autopilot_approves_in_lease_writes_and_checks_and_denies_ou
 
     {
         let mut reg = core
-            .crew_channel_runs
+            .crew
+            .channel_runs
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         reg.active_by_child.insert(
@@ -197,7 +198,8 @@ async fn channel_bot_autopilot_approves_in_lease_writes_and_checks_and_denies_ou
         .unwrap();
     {
         let mut reg = core
-            .crew_channel_runs
+            .crew
+            .channel_runs
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         reg.active_by_child
@@ -254,7 +256,8 @@ async fn channel_bot_autopilot_approves_in_lease_writes_and_checks_and_denies_ou
     // 7. Unparseable owned_paths fail closed on FileChange even in FullAccess.
     {
         let mut reg = core
-            .crew_channel_runs
+            .crew
+            .channel_runs
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         reg.active_by_child

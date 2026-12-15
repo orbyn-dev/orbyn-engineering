@@ -60,7 +60,8 @@ impl Core {
     fn live_channel_bots_led_by(&self, thread_id: &str) -> Vec<(String, ActiveChannelBotRun)> {
         let mut active: Vec<(String, ActiveChannelBotRun)> = {
             let reg = self
-                .crew_channel_runs
+                .crew
+                .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             reg.active_by_child
@@ -85,7 +86,8 @@ impl Core {
         exclude_task_ids: &BTreeSet<String>,
     ) -> Vec<(String, String, String, String)> {
         let mut queued: Vec<(String, String, String, String)> = self
-            .crew_channels
+            .crew
+            .channels
             .active_bots(thread_id)
             .into_iter()
             .filter(|bot| {
@@ -288,13 +290,14 @@ impl Core {
                     })?;
                 }
                 self.clear_crew_channel_wakes(thread_id);
-                self.crew_channels.stop_all(thread_id);
+                self.crew.channels.stop_all(thread_id);
                 for (child_thread_id, bot) in active_bots {
                     tried.insert(bot.task_id.clone());
                     match self.stop_channel_bot_worker(&child_thread_id, actor).await {
                         Ok(()) => {
                             let mut reg = self
-                                .crew_channel_runs
+                                .crew
+                                .channel_runs
                                 .lock()
                                 .unwrap_or_else(std::sync::PoisonError::into_inner);
                             if reg

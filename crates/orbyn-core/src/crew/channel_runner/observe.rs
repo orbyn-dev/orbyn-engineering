@@ -20,7 +20,8 @@ impl Core {
             );
         let live_helpers = {
             let mut reg = self
-                .crew_channel_runs
+                .crew
+                .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let ChannelRunRegistry {
@@ -49,7 +50,7 @@ impl Core {
             let scrub_title = |raw: &str| scrub_display_text(person.as_deref(), raw, 160);
             let scrub_engine = |raw: &str| scrub_display_text(person.as_deref(), raw, 60);
             let rows = tracker.to_rows(&engine, &scrub_title, &scrub_engine);
-            self.crew_channels.record_bot_helpers(
+            self.crew.channels.record_bot_helpers(
                 &parent_thread_id,
                 &bot_id,
                 Some(FlowSubagents::Reported),
@@ -61,7 +62,7 @@ impl Core {
                 tool_call_id,
                 tool_call_name,
             } => {
-                self.crew_channels.record_bot_tool_start(
+                self.crew.channels.record_bot_tool_start(
                     &parent_thread_id,
                     &bot_id,
                     tool_call_id,
@@ -69,23 +70,28 @@ impl Core {
                 );
             }
             AgUiEvent::ToolCallEnd { tool_call_id } => {
-                self.crew_channels
+                self.crew
+                    .channels
                     .record_bot_tool_end(&parent_thread_id, &bot_id, tool_call_id);
             }
             AgUiEvent::Custom { name, .. } if name == "context.compacting" => {
                 let _ = self
-                    .crew_bot_drain
+                    .crew
+                    .bot_drain
                     .begin_compacting(&parent_thread_id, &bot_id);
-                self.crew_channels
+                self.crew
+                    .channels
                     .sync_bot_compacting(&parent_thread_id, &bot_id, true);
             }
             AgUiEvent::Custom { name, .. }
                 if name == "context.compacted" || name == "context.compaction_failed" =>
             {
                 let _ = self
-                    .crew_bot_drain
+                    .crew
+                    .bot_drain
                     .finish_compacting(&parent_thread_id, &bot_id);
-                self.crew_channels
+                self.crew
+                    .channels
                     .sync_bot_compacting(&parent_thread_id, &bot_id, false);
             }
             AgUiEvent::Custom { name, value } if name == "background.task.started" => {
@@ -101,7 +107,7 @@ impl Core {
                         .or_else(|| value.get("tool").and_then(Value::as_str))
                         .or_else(|| value.get("kind").and_then(Value::as_str))
                         .unwrap_or("background");
-                    self.crew_channels.record_bot_tool_start(
+                    self.crew.channels.record_bot_tool_start(
                         &parent_thread_id,
                         &bot_id,
                         &call_id,
@@ -119,7 +125,8 @@ impl Core {
                 } else {
                     format!("Background · {elapsed}s")
                 };
-                self.crew_channels
+                self.crew
+                    .channels
                     .record_bot_status_progress(&parent_thread_id, &bot_id, &label);
             }
             AgUiEvent::Custom { name, value } if name == "background.task.ended" => {
@@ -129,7 +136,8 @@ impl Core {
                         .and_then(Value::as_str)
                         .map(str::to_owned)
                         .unwrap_or_else(|| format!("bg:{task_id}"));
-                    self.crew_channels
+                    self.crew
+                        .channels
                         .record_bot_tool_end(&parent_thread_id, &bot_id, &call_id);
                 }
             }
@@ -150,7 +158,8 @@ impl Core {
                     format!("{elapsed}s")
                 };
                 let label = format!("Working · {tool} ({duration})");
-                self.crew_channels
+                self.crew
+                    .channels
                     .record_bot_status_progress(&parent_thread_id, &bot_id, &label);
             }
             _ => {}
@@ -171,7 +180,8 @@ impl Core {
         });
         let (parent_thread_id, bot_id, hit_budget) = {
             let mut reg = self
-                .crew_channel_runs
+                .crew
+                .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let Some(entry) = reg.active_by_child.get_mut(child_thread_id) else {
@@ -200,7 +210,8 @@ impl Core {
             }
             _ => None,
         });
-        self.crew_channels
+        self.crew
+            .channels
             .record_bot_context_percent(&parent_thread_id, &bot_id, percent);
         if hit_budget
             && let Ok(child) = self.store.thread(child_thread_id)
@@ -215,7 +226,8 @@ impl Core {
     pub(crate) fn crew_channel_observe_approval(&self, child_thread_id: &str, waiting: bool) {
         let (parent_thread_id, bot_id, changed) = {
             let mut reg = self
-                .crew_channel_runs
+                .crew
+                .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let Some(entry) = reg.active_by_child.get_mut(child_thread_id) else {
@@ -234,14 +246,17 @@ impl Core {
         }
         if waiting {
             let _ = self
-                .crew_bot_drain
+                .crew
+                .bot_drain
                 .mark_waiting_approval(&parent_thread_id, &bot_id);
         } else {
             let _ = self
-                .crew_bot_drain
+                .crew
+                .bot_drain
                 .approve_waiting_task(&parent_thread_id, &bot_id);
         }
-        self.crew_channels
+        self.crew
+            .channels
             .sync_bot_approval(&parent_thread_id, &bot_id, waiting);
     }
 }

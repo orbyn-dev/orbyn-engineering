@@ -1,6 +1,7 @@
 //! Assembles the core from its parts and owns process-wide startup rules.
 
 mod config;
+mod crew_runtime;
 mod facade;
 mod owner_lock;
 mod threads;
@@ -29,6 +30,7 @@ use crate::util::new_id;
 
 pub use config::{CoreConfig, DEFAULT_APPROVAL_TIMEOUT, default_data_dir};
 
+use crew_runtime::CrewRuntime;
 use owner_lock::{OwnerLock, clean_stale_run_dirs, restrict_data_dir, take_owner_lock};
 
 pub struct Core {
@@ -94,48 +96,14 @@ pub struct Core {
     /// One workspace restore at a time: a second one could snapshot the folders the first has already moved and not
     /// the rest, recording half a restore as the point to come back to.
     pub(crate) workspace_restores: tokio::sync::Mutex<()>,
-    /// Crew Preview: one `crew_start` at a time, so two briefs cannot both be granted a path.
-    pub(crate) crew_starts: tokio::sync::Mutex<()>,
-    /// Crew Preview: the last unix second a person started a task from a brief in a project, for the five second gap. In memory
-    /// only: it is a guard against a double click, not a record.
-    pub(crate) crew_brief_starts: std::sync::Mutex<std::collections::HashMap<String, i64>>,
-    /// Crew Preview: one lease step at a time, so the live-lease read and the grant or terminal
-    /// objects it allows are one step, whether a member's request, a start, a correction or a
-    /// release writes it.
-    pub(crate) crew_lease_grants: tokio::sync::Mutex<()>,
-    /// Crew Preview: serialises creation/reading of the device's run-proof signing key file.
-    pub(crate) run_signing_lock: std::sync::Mutex<()>,
-    /// The desktop app's browser for Crew page checks, when this device has one (`crew::BrowserHost`).
-    pub(crate) browser_host: std::sync::Mutex<Option<std::sync::Arc<dyn crate::crew::BrowserHost>>>,
-    /// Crew Preview: the bus's guards, its wake-up for a waiting `crew_ask` and who is waited on.
-    pub(crate) crew_bus: crate::crew::Bus,
+    /// Crew Preview runtime locks, schedulers, channel state, and test hooks (`app::crew_runtime`).
+    pub(crate) crew: CrewRuntime,
     /// Code Mode: the live and finished script runs (`tools::mcp::code`).
     pub(crate) code_runs: crate::tools::mcp::code::CodeRuns,
     /// Issue trackers: the keychain tokens, the sources and a short read cache (`issues`).
     pub(crate) issues: crate::issues::IssueDesk,
     /// Project repositories: the clones in flight (`repos`).
     pub(crate) repos: crate::repos::RepoDesk,
-    /// Crew Preview: who approves for the lead and who may be a second key (Autopilot).
-    pub(crate) crew_autopilot: crate::crew::Autopilot,
-    /// Crew Preview: one merge or revert at a time, so the queue moves a branch in order.
-    pub(crate) crew_merges: tokio::sync::Mutex<()>,
-    /// Crew Preview: the progress of the bisect a watch is running now. In memory only; the outcome is stored.
-    pub(crate) crew_bisect: std::sync::Mutex<Option<orbyn_contracts::AutopilotBisect>>,
-    /// Crew Preview: the reviewer replay's runner and its run in progress.
-    pub(crate) crew_backtest: crate::crew::backtest::Slot,
-    /// Crew Preview: optional test hook for independent oracle probing and execution.
-    pub(crate) crew_oracle: crate::crew::oracle::Slot,
-    /// Crew Preview: per-(thread, bot) FIFO drain scheduler (Region D).
-    pub(crate) crew_bot_drain: Arc<crate::crew::bot_drain::BotDrainScheduler>,
-    /// Crew Preview: Chief of Staff thread channel router & delegated bot summaries (Region B).
-    pub(crate) crew_channels: Arc<crate::crew::channel_router::ThreadChannelService>,
-    /// Crew Preview: serialises draining queued channel bot sessions per project.
-    pub(crate) crew_drain_lock: tokio::sync::Mutex<()>,
-    /// Crew Preview: tracks active and reusable persistent child threads for channel bots.
-    pub(crate) crew_channel_runs:
-        Arc<std::sync::Mutex<crate::crew::channel_runner::ChannelRunRegistry>>,
-    /// Crew Preview: serialises persisting `ChannelWakeCoordinator` snapshots to SQLite.
-    pub(crate) crew_wake_persist_lock: Arc<std::sync::Mutex<()>>,
     /// Engine API keys, kept in the OS keychain only (`credentials`).
     pub(crate) credentials: crate::credentials::Credentials,
     /// Personal-library environment-set values, kept in the OS keychain only, in their own service (`credentials::env_sets`).
@@ -254,42 +222,7 @@ impl Core {
             keybinding_writer.clone(),
         ));
         account.set_host_id(usage.host_id());
-        let crew_bot_drain = Arc::new(crate::crew::bot_drain::BotDrainScheduler::with_store(
-            store.clone(),
-        )?);
-        let crew_channels = Arc::new(crate::crew::channel_router::ThreadChannelService::new(
-            crew_bot_drain.clone(),
-        ));
-        crew_channels.rehydrate_persisted_queues(&store);
-        let crew_channel_runs = Arc::new(std::sync::Mutex::new(
-            crate::crew::channel_runner::ChannelRunRegistry::load(&store),
-        ));
-        let crew_wake_persist_lock = Arc::new(std::sync::Mutex::new(()));
-        {
-            let stop_runs = Arc::clone(&crew_channel_runs);
-            let stop_persist = Arc::clone(&crew_wake_persist_lock);
-            let stop_store = Arc::clone(&store);
-            crew_channels.set_on_stop_all(Arc::new(move |thread_id| {
-                let changed = {
-                    let mut reg = stop_runs
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    reg.wake.clear_thread(thread_id)
-                };
-                if changed {
-                    let _persist = stop_persist
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    let snapshot = {
-                        let reg = stop_runs
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        reg.wake.snapshot()
-                    };
-                    crate::crew::channel_wake::save_wake_snapshot(&stop_store, &snapshot);
-                }
-            }));
-        }
+        let crew = CrewRuntime::open(&store)?;
         let core = Self {
             config,
             timings,
@@ -356,25 +289,10 @@ impl Core {
             tool_probes: Mutex::new(Default::default()),
             cleanup_policy_gate: tokio::sync::RwLock::new(()),
             workspace_restores: tokio::sync::Mutex::new(()),
-            crew_starts: tokio::sync::Mutex::new(()),
-            crew_brief_starts: std::sync::Mutex::new(std::collections::HashMap::new()),
-            crew_lease_grants: tokio::sync::Mutex::new(()),
-            run_signing_lock: std::sync::Mutex::new(()),
-            browser_host: std::sync::Mutex::new(None),
-            crew_bus: crate::crew::Bus::default(),
+            crew,
             code_runs: crate::tools::mcp::code::CodeRuns::new(),
             issues: crate::issues::IssueDesk::new(Self::issue_credentials()),
             repos: crate::repos::RepoDesk::default(),
-            crew_autopilot: crate::crew::Autopilot::default(),
-            crew_merges: tokio::sync::Mutex::new(()),
-            crew_bisect: std::sync::Mutex::new(None),
-            crew_backtest: Default::default(),
-            crew_oracle: Default::default(),
-            crew_bot_drain,
-            crew_channels,
-            crew_drain_lock: tokio::sync::Mutex::new(()),
-            crew_channel_runs,
-            crew_wake_persist_lock,
             credentials: Self::system_credentials(),
             env_sets: Self::issue_env_sets(),
             _lock: lock,

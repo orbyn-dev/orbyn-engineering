@@ -40,7 +40,8 @@ impl Core {
         }
         if let DelegationOrigin::Bot { bot_id } = origin {
             let reg = self
-                .crew_channel_runs
+                .crew
+                .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(child_id) = reg
@@ -69,17 +70,19 @@ impl Core {
             profile.state
         );
         for (thread_id, bot_id) in candidates {
-            let Ok(acq_snap) = self.crew_bot_drain.try_acquire(
+            let Ok(acq_snap) = self.crew.bot_drain.try_acquire(
                 &thread_id,
                 &bot_id,
                 profile.max_parallel_bots.max(1),
             ) else {
                 continue;
             };
-            self.crew_channels
+            self.crew
+                .channels
                 .sync_bot_acquiring(&thread_id, &bot_id, &acq_snap);
             let task_id = self
-                .crew_bot_drain
+                .crew
+                .bot_drain
                 .peek_active_item(&thread_id, &bot_id)
                 .map(|item| item.task_id)
                 .unwrap_or_else(|| "unknown".to_owned());
@@ -103,7 +106,7 @@ impl Core {
             "Turn budget ({turn_budget}) reached for task '{}'. Reply \"continue\" to grant another turn window and resume.",
             item.task_id
         );
-        let _ = self.crew_channels.pause_bot_task(
+        let _ = self.crew.channels.pause_bot_task(
             thread_id,
             bot_id,
             &item.task_id,
@@ -161,25 +164,28 @@ impl Core {
     ) {
         let scrubbed = redact(reason);
         let caller_run_id = self
-            .crew_bot_drain
+            .crew
+            .bot_drain
             .peek_active_item(thread_id, bot_id)
             .and_then(|item| item.batch_run_id);
         let caller_thread_id = {
             let mut reg = self
-                .crew_channel_runs
+                .crew
+                .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             reg.task_target_repo.remove(task_id);
             reg.helper_caller_by_task.remove(task_id)
         };
         let mut should_rekick = false;
-        if let Ok(snap) = self.crew_bot_drain.abort_acquiring(thread_id, bot_id) {
+        if let Ok(snap) = self.crew.bot_drain.abort_acquiring(thread_id, bot_id) {
             should_rekick = snap.state == BotSessionState::Queued
                 || !self
-                    .crew_bot_drain
+                    .crew
+                    .bot_drain
                     .queued_sessions_for_project(project_id)
                     .is_empty();
-            self.crew_channels.sync_bot_finished(
+            self.crew.channels.sync_bot_finished(
                 thread_id,
                 bot_id,
                 &snap,
@@ -188,7 +194,7 @@ impl Core {
                 Some(scrubbed.clone()),
             );
         }
-        self.crew_channels.mark_task_failed(thread_id, task_id);
+        self.crew.channels.mark_task_failed(thread_id, task_id);
         self.sync_session_plan_step_status(thread_id, task_id, bot_id, "failed", None, false);
         let outcome_target = caller_thread_id.as_deref().unwrap_or(thread_id);
         let bot_name = bot_cfg.map_or(bot_id, |b| b.name.as_str());

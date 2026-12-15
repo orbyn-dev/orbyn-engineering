@@ -234,7 +234,8 @@ impl Core {
         let (live_trackers, active_by_caller) = {
             let worker_set: HashSet<&str> = all_worker_ids.iter().map(String::as_str).collect();
             let reg = self
-                .crew_channel_runs
+                .crew
+                .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let mut trackers = HashMap::new();
@@ -351,7 +352,8 @@ impl Core {
         require_non_empty_id("thread_id", thread_id)?;
         let persisted = self.persisted_channel_bots(thread_id);
         let mut snapshot = self
-            .crew_channels
+            .crew
+            .channels
             .merge_persisted_bots(thread_id, persisted);
         self.attach_bot_helpers(thread_id, &mut snapshot.bots)?;
         snapshot.goal = self.crew_goal_snapshot(thread_id)?;
@@ -373,6 +375,6 @@ impl Core {
 
     pub fn crew_subscribe_thread_channel(&self) -> Result<broadcast::Receiver<ThreadChannelEvent>> {
         self.crew_preview_only()?;
-        Ok(self.crew_channels.subscribe())
+        Ok(self.crew.channels.subscribe())
     }
 }

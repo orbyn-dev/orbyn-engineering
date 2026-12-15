@@ -56,7 +56,7 @@ impl Core {
     /// Removes the scratch checkouts a crash left in the merge lane, and their worktree records. Waits for the lane, so a
     /// live merge's checkout is never one of them.
     async fn clear_stale_scratch(&self) {
-        let _lane = self.crew_merges.lock().await;
+        let _lane = self.crew.merges.lock().await;
         let removed = gitops::clear_scratch(&self.config.data_dir.join("crew-merge")).await;
         if removed > 0 {
             tracing::info!(
@@ -67,7 +67,7 @@ impl Core {
     }
 
     async fn recover_merging_pass(self: &Arc<Self>, now: i64) -> Result<usize> {
-        let _lane = self.crew_merges.lock().await;
+        let _lane = self.crew.merges.lock().await;
         let mut moved = 0;
         for entry in self.store.merging_local_entries(PER_PASS)? {
             let verdict = match tokio::time::timeout(PER_ENTRY, self.merging_verdict(&entry)).await

@@ -132,7 +132,7 @@ impl Core {
         crate::crew::valid_id(project_id)?;
         self.store.project(project_id)?;
         // A start reads the setting while it holds this lock, so a save never lands between routing and its record.
-        let _held = self.crew_starts.lock().await;
+        let _held = self.crew.starts.lock().await;
         self.store
             .set_crew_worker_provider(project_id, change.worker_provider, "user")?;
         drop(_held);
@@ -173,7 +173,7 @@ impl Core {
                 "seen is nonnegative and assignments has at most 200 entries".into(),
             ));
         }
-        let _held = self.crew_starts.lock().await;
+        let _held = self.crew.starts.lock().await;
         let machine = self.crew_machine(None).await?;
         let mut assignments = BTreeMap::new();
         for entry in &change.assignments {

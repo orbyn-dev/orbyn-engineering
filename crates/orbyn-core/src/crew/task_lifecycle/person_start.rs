@@ -411,7 +411,8 @@ impl Core {
         }
         let now = crate::util::unix_now();
         let mut starts = self
-            .crew_brief_starts
+            .crew
+            .brief_starts
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let previous = starts.get(project).copied();
@@ -463,7 +464,8 @@ impl<'a> StartReservation<'a> {
     fn commit(mut self) {
         self.armed = false;
         self.core
-            .crew_brief_starts
+            .crew
+            .brief_starts
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(self.project.clone(), crate::util::unix_now());
@@ -477,7 +479,8 @@ impl Drop for StartReservation<'_> {
         }
         let mut starts = self
             .core
-            .crew_brief_starts
+            .crew
+            .brief_starts
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         match self.previous {

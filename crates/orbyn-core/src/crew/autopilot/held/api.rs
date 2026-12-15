@@ -21,7 +21,7 @@ use crate::util::unix_now;
 
 impl Core {
     pub(in crate::crew::autopilot) fn held_book(&self) -> MutexGuard<'_, HeldBook> {
-        lock(&self.crew_autopilot.held)
+        lock(&self.crew.autopilot.held)
     }
 
     /// Records a presence grant for a hold the way the shell would, without the describe step that an unreadable hold refuses, so a

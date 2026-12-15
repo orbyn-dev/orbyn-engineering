@@ -101,8 +101,8 @@ impl Core {
         now: i64,
     ) -> Result<ForgeCorrection> {
         self.crew_preview_only()?;
-        let _merges = self.crew_merges.lock().await;
-        let _starts = self.crew_starts.lock().await;
+        let _merges = self.crew.merges.lock().await;
+        let _starts = self.crew.starts.lock().await;
         let correction = match self.store.crew_forge_correction(parent)? {
             Some(correction) => correction,
             None => {
@@ -423,7 +423,7 @@ impl Core {
             .ok_or_else(|| CoreError::NotFound("corrective brief".into()))?;
         let member = CrewMember::new("core-correction").map_err(CoreError::Invalid)?;
         // H10: the live-lease check below and the grants it allows are one step with every other grant.
-        let _granting = self.crew_lease_grants.lock().await;
+        let _granting = self.crew.lease_grants.lock().await;
         self.refuse_lease_conflict(&brief, &member, now)
             .map_err(core_error)?;
         let _leases = Leases {
@@ -611,7 +611,7 @@ impl Core {
         for correction in self.store.crew_pending_corrections()? {
             if self.store.crew_merge(&correction.task_id)?.is_some() {
                 // The breaker and a person's area override share this owner. Live merge completion already holds it.
-                let _merges = self.crew_merges.lock().await;
+                let _merges = self.crew.merges.lock().await;
                 if let Err(error) = self.project_forge_correction(&correction.task_id, now) {
                     tracing::warn!(%error,"a corrective receipt or area projection needs another observation");
                 }
@@ -657,7 +657,7 @@ impl Core {
             return self.store.mark_crew_correction_retired(&correction.task_id);
         }
         // A review start takes this lock before it reads the checkout, so none is admitted between the check and the removal.
-        let _starts = self.crew_starts.lock().await;
+        let _starts = self.crew.starts.lock().await;
         if self.store.crew_correction_checkout_in_use(correction)? {
             return Ok(());
         }

@@ -175,7 +175,7 @@ async fn a_crew_message_starts_no_turn_and_is_never_the_persons_input() {
 #[tokio::test]
 async fn board_writes_count_as_posts_and_a_key_has_a_revision_cap() {
     let d = duo().await;
-    d.w.core.crew_bus.lower(None, Some(3));
+    d.w.core.crew.bus.lower(None, Some(3));
     let write =
         |rev: u64| json!({ "key": "k", "class": "observation", "value": rev, "base_rev": rev });
     for rev in 0..3 {

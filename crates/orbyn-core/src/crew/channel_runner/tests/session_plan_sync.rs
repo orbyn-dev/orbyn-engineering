@@ -106,7 +106,8 @@ async fn finish_fake_bot_run(
         .unwrap();
     let err = (state == RunState::Failed).then_some("test failure");
     core.store.finish_run(&run.id, state, err).unwrap();
-    core.crew_channel_runs
+    core.crew
+        .channel_runs
         .lock()
         .unwrap()
         .active_by_child

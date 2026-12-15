@@ -155,7 +155,7 @@ impl Core {
         // The bridge records the engine's steer id before the engine can refuse it, so a refusal
         // sent back at once cannot arrive before the bus knows which message it refuses.
         let handed = self.runs.steer_live(thread, &text, CREW_ROLE, |handed| {
-            self.crew_bus.live_steers.add(
+            self.crew.bus.live_steers.add(
                 thread,
                 &handed.message_id,
                 message.id.as_str(),
@@ -178,7 +178,7 @@ impl Core {
     /// crew hand-over; a steer the bus did not hand over writes no row rather than guess one.
     pub(crate) fn crew_steer_failed(&self, thread_id: &str, steer: &SteerMessage) {
         let Some((message_id, recipient)) =
-            self.crew_bus.live_steers.take(thread_id, &steer.message_id)
+            self.crew.bus.live_steers.take(thread_id, &steer.message_id)
         else {
             return;
         };
@@ -195,7 +195,7 @@ impl Core {
 
     /// A run ended: nothing its thread was handed live can be refused any more.
     pub(crate) fn crew_forget_live_steers(&self, thread_id: &str) {
-        self.crew_bus.live_steers.clear(thread_id);
+        self.crew.bus.live_steers.clear(thread_id);
     }
 
     /// The messages held for `recipient`, each checked again on the way out, as much as one
@@ -234,7 +234,7 @@ impl Core {
             thread: thread.to_owned(),
             mode,
             claims: Claims {
-                active: self.crew_bus.deliveries.clone(),
+                active: self.crew.bus.deliveries.clone(),
                 keys: Vec::new(),
             },
         };
@@ -250,7 +250,7 @@ impl Core {
         } else {
             Vec::new()
         };
-        let active = self.crew_bus.deliveries.clone();
+        let active = self.crew.bus.deliveries.clone();
         let mut claims = active
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
