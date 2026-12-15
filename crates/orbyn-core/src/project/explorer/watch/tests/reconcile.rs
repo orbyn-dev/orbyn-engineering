@@ -5,8 +5,8 @@ use notify::EventKind;
 use notify::event::ModifyKind;
 use tokio_util::sync::CancellationToken;
 
-use super::super::reconcile::{event_allowed, reconcile, scan, scan_root};
-use super::super::{MAX_DIRECTORIES, RECONCILE_GAP, WatchState};
+use super::super::reconcile::{event_allowed, reconcile, scan_root};
+use super::super::{RECONCILE_GAP, WatchState};
 use super::*;
 use crate::project::explorer::Guard;
 use crate::testing::TempDir;
@@ -14,6 +14,8 @@ use crate::testing::TempDir;
 #[cfg(not(any(windows, target_os = "macos")))]
 #[tokio::test]
 async fn guarded_roots_and_links_are_never_watched_and_directory_count_is_bounded() {
+    use super::super::MAX_DIRECTORIES;
+
     let dir = TempDir::new();
     let root = crate::util::canonicalize(dir.path()).unwrap();
     write(&root.join("data/token"), "private");
@@ -119,6 +121,8 @@ fn an_unchanged_tree_costs_no_native_call_and_a_change_costs_one_restart() {
 #[cfg(not(any(windows, target_os = "macos")))]
 #[test]
 fn a_folder_that_vanished_or_cannot_be_read_is_skipped_but_the_root_is_not() {
+    use super::super::reconcile::scan;
+
     let dir = TempDir::new();
     let root = crate::util::canonicalize(dir.path()).unwrap();
     std::fs::create_dir_all(root.join("kept/inner")).unwrap();

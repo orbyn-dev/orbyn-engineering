@@ -145,7 +145,7 @@ fn a_read_only_file_is_removed_by_the_walk() {
         "the fixture must start read-only"
     );
 
-    remove_path_no_follow(&tree).unwrap();
+    super::super::remove_path_no_follow(&tree).unwrap();
 
     assert!(!file.exists(), "the read-only file is gone");
     assert!(!tree.exists(), "the walk removes the folder too");
