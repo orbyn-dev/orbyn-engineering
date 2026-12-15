@@ -1,5 +1,27 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import type { ForgeStatus } from "../../../src/generated/ForgeStatus";
 import { startProject } from "../service";
+
+// Keep the real local repository, pull list and disconnected issue trackers.
+// Only forge discovery varies with the host's installed or signed-in CLIs.
+async function githubAccount(page: Page, signedIn: boolean) {
+  const forge: ForgeStatus = {
+    id: "github", name: "GitHub", program: "gh", installed: true, version: null,
+    enabled: true, signed_in: signedIn, problem: null, accounts: signedIn ? ["fixture"] : [],
+    ...(signedIn ? { viewer: "fixture" } : {}),
+  };
+  await page.route("**/api/forges", (route) => route.fulfill({ json: [forge] }));
+}
+
+async function expectReviewInset(page: Page, heading: string) {
+  const state = page.getByRole("heading", { name: heading, exact: true });
+  await expect(state).toBeInViewport({ ratio: 1 });
+  const title = await page.getByRole("heading", { name: "Reviews", exact: true }).boundingBox();
+  const rail = await page.getByRole("region", { name: "Pull requests list" }).boundingBox();
+  const notice = await state.boundingBox();
+  expect(Math.abs(title!.x - notice!.x)).toBeLessThanOrEqual(1);
+  expect(notice!.x - rail!.x - rail!.width).toBeGreaterThanOrEqual(16);
+}
 
 test("Chat, Work, Inbox and preferences fit the active desktop and phone theme", async ({ page }, info) => {
   test.setTimeout(150_000);
@@ -7,6 +29,7 @@ test("Chat, Work, Inbox and preferences fit the active desktop and phone theme",
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   try {
+    await githubAccount(page, true);
     await page.goto(`${service.page}#/new/${projectId}`);
     await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
     // The shell and the loading announcement can be present before the
@@ -49,21 +72,38 @@ test("Chat, Work, Inbox and preferences fit the active desktop and phone theme",
           }
           if (label === "reviews") {
             await expect(content).toBeInViewport({ ratio: 1 });
-            if (width === 1440) {
-              const empty = page.getByRole("heading", { name: "No pull requests yet.", exact: true });
-              await expect(empty).toBeInViewport();
-              const title = await page.getByRole("heading", { name: "Reviews", exact: true }).boundingBox();
-              const rail = await page.getByRole("region", { name: "Pull requests list" }).boundingBox();
-              const notice = await empty.boundingBox();
-              expect(Math.abs(title!.x - notice!.x)).toBeLessThanOrEqual(1);
-              expect(notice!.x - rail!.x - rail!.width).toBeGreaterThanOrEqual(16);
-            }
+            if (width === 1440) await expectReviewInset(page, "No pull requests yet.");
           }
           await page.screenshot({ path: info.outputPath(`${theme}-${width}-${label}.png`), animations: "disabled" });
         }
       }
     }
     expect(errors).toEqual([]);
+  } finally {
+    await service.stop();
+  }
+});
+
+test("Reviews offers GitHub sign-in in the desktop detail and on the phone", async ({ page }) => {
+  const { service } = await startProject({ fakeEngines: true, builtUi: true });
+  try {
+    await githubAccount(page, false);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${service.page}#/pulls`);
+    const list = page.getByRole("region", { name: "Pull requests list" });
+    await expect(list.getByText("Sign in to see pull requests", { exact: true })).toBeInViewport({ ratio: 1 });
+    const signIn = "Sign in to GitHub";
+    await expectReviewInset(page, signIn);
+    const action = page.getByRole("button", { name: signIn, exact: true });
+    await expect(action).toBeInViewport({ ratio: 1 });
+    await page.setViewportSize({ width: 390, height: 800 });
+    await expect(list).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: signIn, exact: true })).toBeInViewport({ ratio: 1 });
+    await expect(action).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole("button", { name: "Not now" })).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await action.click();
+    await expect(page).toHaveURL(/#\/settings\/source-control$/);
   } finally {
     await service.stop();
   }
