@@ -71,6 +71,9 @@ async fn background_hold_defers_close_session_until_task_ends() {
         custom_events(&events, "background.task.ended").is_empty(),
         "held task must not be marked failed on RunFrame::Done"
     );
+    // Flush earlier requests through the same host before checking its log.
+    let connection = rig.pool.acquire().await.unwrap();
+    connection.request("ping", Value::Null).await.unwrap();
     // closeSession must not have been sent yet while the task is still open.
     assert!(
         !rig.log()
@@ -79,7 +82,8 @@ async fn background_hold_defers_close_session_until_task_ends() {
         "closeSession must be deferred while task-hold-1 is open"
     );
 
-    // Wait for the stand-in's delayed ended frame to arrive on the post-run observer.
+    // Only now may the stand-in deliver the post-run ended frame.
+    connection.fire("releaseHeldTask", Value::Null);
     crate::testing::poll_until(Duration::from_secs(3), || {
         post_run
             .lock()
