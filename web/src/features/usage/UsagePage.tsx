@@ -20,7 +20,7 @@ import { USAGE_PERIODS, defaultProviderLabel, formatOsLabel, orderedProviderIds,
 import { UsageView } from "./UsageView";
 import { Segment } from "./UsageParts";
 import { ScanLine, foundEngines, isStale } from "./UsageEnv";
-import { LIMITS_WAIT_MS, LimitsAsking, LimitsView } from "./UsageLimits";
+import { LIMITS_WAIT_MS, LimitsAsking, LimitsView, isAskingMeteredEngine } from "./UsageLimits";
 import { engineLimitsKey, forgetLimits, limitsRefreshOn, readLimits } from "../../lib/limitsStore";
 import { useLimitsChecked } from "../../lib/limitsChecked";
 import { LimitsAge, LimitsFailure, LimitsRefresh } from "../../product/ui/LimitsChecked";
@@ -237,8 +237,8 @@ export function UsagePage() {
                 <NativeButton size="sm" variant="secondary" onClick={limits.reload}>Try again</NativeButton>
               </p>
             </div>
-          ) : limitsChecking && engines?.some((engine) => engine.id === "codex" && engine.installed) ? (
-            // Codex is asked through its own app-server: its row waits, the others stay (usage-claude-windows-loading).
+          ) : limitsChecking && engines?.some(isAskingMeteredEngine) ? (
+            // Metered engines are asked through their CLI/session route: their rows wait, Claude stays (usage-claude-windows-loading).
             <LimitsAsking nameOf={nameOf} engines={engines} />
           ) : limitsChecking ? (
             // Limits can take a few seconds: after the 400 ms wait a line says so (usage-first-load).

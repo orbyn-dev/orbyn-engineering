@@ -27,6 +27,7 @@ import { DraftProjectPicker } from "../DraftProjectPicker";
 import { DRAFT_KEY, hasNewDraft, SCRATCH, useDraftStore } from "../../../product/state/draftStore";
 import { MissingDraftProject, ReviewLaunch } from "./DraftRecovery";
 import { DraftCheckoutFields } from "./DraftCheckoutFields";
+import { DraftFallbackBanner } from "./DraftFallbackBanner";
 import { DraftHero } from "./DraftHero";
 import { DraftModelControls } from "./DraftModelControls";
 import { SnapshotCapturingChip, SnapshotDraftChip, isSnapShotSource, useSnapshot, useSnapshotDraftFlow, withoutAccessibleText, type SnapShotSource } from "../../snapshot";
@@ -93,6 +94,12 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   const draftCrew = useDraftCrewControls(project?.id ?? null, busy);
   const modelDefaults = useDraftModelDefaults(project?.id ?? null, engines, lastModel, draftCrew.chief);
   const { installed, engine, model: pickedModel, effort: pickedEffort, choose: setChoice } = modelDefaults;
+  const [dismissedFallback, setDismissedFallback] = useState<string | null>(null);
+  const fallback = modelDefaults.fallback ?? null;
+  const fallbackKey = fallback
+    ? `${project?.id ?? ""}:${fallback.defaultSelection.engine}:${fallback.defaultSelection.model ?? ""}`
+    : null;
+  const activeFallback = fallback && fallbackKey !== dismissedFallback ? fallback : null;
   const chiefLabel = draftCrew.chief ? chiefSelectionLabel(engine?.name ?? draftCrew.chief.engine, pickedModel, pickedEffort) : null;
   const optionOwner = JSON.stringify([project?.id ?? null, engine?.id, pickedModel]);
   const extras = optionDraft?.owner === optionOwner ? optionDraft.values : {};
@@ -381,6 +388,14 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                   </p>
                 ) : null}
                 {draftCrew.setupBanner}
+                {activeFallback && engine ? (
+                  <DraftFallbackBanner
+                    engineName={engine.name}
+                    fallback={activeFallback}
+                    onUseDefault={() => setChoice(activeFallback.defaultSelection)}
+                    onDismiss={() => setDismissedFallback(fallbackKey)}
+                  />
+                ) : null}
                 <div className="composer-box">
                   {snapshot.capturing ? <SnapshotCapturingChip onCancel={snapshot.cancel} /> : null}
                   {snapShots.map((shot) => (

@@ -336,7 +336,7 @@ impl EngineDriver for HostDriver {
 
     async fn limits(&self) -> Result<Option<Value>> {
         match self.pool.family.as_str() {
-            "cursor" => crate::agents::driver::host::cursor::limits(&self.pool, None, None).await,
+            "cursor" => crate::agents::driver::host::cursor::limits_for(self).await,
             "muse" => muse_opencode::muse_limits(self).await,
             "opencode" => muse_opencode::opencode_limits(self).await,
             _ => self.inner.limits().await,

@@ -71,10 +71,6 @@ impl EngineDriver for FakeLimits {
         self.family.into()
     }
     async fn probe(&self) -> EngineProbe {
-        assert_ne!(
-            self.family, "claude",
-            "the overview must not probe Claude or its instances"
-        );
         EngineProbe {
             path: Some("fake-provider".into()),
             ..EngineProbe::default()
@@ -295,7 +291,7 @@ async fn cancelling_a_read_does_not_leave_a_shared_flight_or_held_entry() {
 }
 
 #[tokio::test]
-async fn overview_skips_claude_family_before_probe_and_reports_other_failures() {
+async fn overview_includes_claude_family_omits_unsupported_and_reports_failures() {
     let dir = TempDir::new();
     let core = core(&dir);
     let claude = FakeLimits::new("claude-work", "claude");
@@ -303,17 +299,34 @@ async fn overview_skips_claude_family_before_probe_and_reports_other_failures() 
     core.engines.register(claude.clone());
     core.engines.register(codex.clone());
     let first = core.limits_overview(false).await.unwrap();
-    assert_eq!(first.engines.len(), 1);
-    assert_eq!(first.engines[0].engine, codex.id);
-    assert_eq!(claude.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(first.engines.len(), 2);
+    assert!(first.engines.iter().any(|one| one.engine == claude.id));
+    assert!(first.engines.iter().any(|one| one.engine == codex.id));
+    assert_eq!(claude.calls.load(Ordering::SeqCst), 1);
+
+    claude.absent.store(true, Ordering::SeqCst);
     codex.failed.store(true, Ordering::SeqCst);
     let failed = core.limits_overview(false).await.unwrap();
     assert!(failed.engines.is_empty());
     assert!(failed.pooled.is_empty());
     assert!(failed.unavailable.iter().any(|one| one.engine == codex.id));
-    // An explicit Claude read remains supported and is never silently skipped.
-    assert!(core.engine_limits(claude.id, false).await.is_ok());
-    assert_eq!(claude.calls.load(Ordering::SeqCst), 1);
+    assert!(!failed.unavailable.iter().any(|one| one.engine == claude.id));
+
+    claude.absent.store(false, Ordering::SeqCst);
+    claude.failed.store(true, Ordering::SeqCst);
+    let both_failed = core.limits_overview(false).await.unwrap();
+    assert!(
+        both_failed
+            .unavailable
+            .iter()
+            .any(|one| one.engine == claude.id)
+    );
+    assert!(
+        both_failed
+            .unavailable
+            .iter()
+            .any(|one| one.engine == codex.id)
+    );
 }
 
 /// A person's refresh asks the engine again; it is never answered from a kept
@@ -387,11 +400,10 @@ async fn a_forced_read_refuses_an_engine_that_reports_no_subscription() {
     assert_eq!(driver.calls.load(Ordering::SeqCst), 1);
 }
 
-/// A forced overview still filters the Claude family before any status or usage
-/// probe: a person's refresh is not a way to start a provider the overview must
-/// never start. It also reports failures rather than masking them.
+/// A forced overview queries all installed metered engines (including Claude)
+/// and reports failures rather than masking them.
 #[tokio::test]
-async fn a_forced_overview_still_never_starts_claude() {
+async fn a_forced_overview_queries_claude_and_reports_failures() {
     let dir = TempDir::new();
     let core = core(&dir);
     let claude = FakeLimits::new("claude-work", "claude");
@@ -399,16 +411,18 @@ async fn a_forced_overview_still_never_starts_claude() {
     core.engines.register(claude.clone());
     core.engines.register(codex.clone());
     let overview = core.limits_overview(true).await.unwrap();
-    assert_eq!(overview.engines.len(), 1);
-    // FakeLimits::probe panics for the Claude family, so this also proves no probe ran.
-    assert_eq!(claude.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(overview.engines.len(), 2);
+    assert_eq!(claude.calls.load(Ordering::SeqCst), 1);
     assert_eq!(codex.calls.load(Ordering::SeqCst), 1);
     codex.failed.store(true, Ordering::SeqCst);
+    claude.failed.store(true, Ordering::SeqCst);
     let failed = core.limits_overview(true).await.unwrap();
     assert!(failed.engines.is_empty());
     assert!(failed.pooled.is_empty());
     assert!(failed.unavailable.iter().any(|one| one.engine == codex.id));
+    assert!(failed.unavailable.iter().any(|one| one.engine == claude.id));
     assert_eq!(codex.calls.load(Ordering::SeqCst), 2);
+    assert_eq!(claude.calls.load(Ordering::SeqCst), 2);
 }
 
 #[test]
@@ -521,6 +535,9 @@ fn pool_windows_excludes_split_buckets_and_individual_windows() {
         windows,
         plan: None,
         billed_cents: None,
+        credential_fingerprint: None,
+        zero_spend_cap: None,
+        retained_last_good: None,
         limits: report,
     }]);
 

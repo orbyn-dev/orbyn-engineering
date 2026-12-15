@@ -14,6 +14,9 @@ use tokio::process::Command;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
+#[cfg(test)]
+pub(in crate::agents::usage) use super::limits_parse::parse_usage_output;
+#[cfg(not(test))]
 use super::limits_parse::parse_usage_output;
 use crate::error::{CoreError, Result};
 use crate::util::{new_id, sha256_hex};
@@ -341,6 +344,16 @@ fn file_fingerprint(path: &Path) -> Option<[u8; 32]> {
     Some(Sha256::digest(&bytes).into())
 }
 
+pub(in crate::agents::usage) fn current_fingerprint(
+    engine_id: &str,
+    data_dir: &Path,
+) -> Option<String> {
+    let profile = profile_acp_dir(data_dir, engine_id);
+    let token_name = active_token_name(&profile)?;
+    let fp = file_fingerprint(&profile.join(token_name))?;
+    Some(format!("antigravity:fp:{}", sha256_hex(&fp)))
+}
+
 #[cfg(target_os = "linux")]
 fn linux_ca_bundle() -> Option<PathBuf> {
     if std::env::var_os("SSL_CERT_FILE").is_some() || std::env::var_os("SSL_CERT_DIR").is_some() {
@@ -491,7 +504,11 @@ async fn probe_antigravity_limits(
             return Err(CoreError::EngineUnavailable(FAILED_MESSAGE.into()));
         }
         if code == 0 {
-            return parse_usage_output(engine_id, &stdout);
+            let mut limits = parse_usage_output(engine_id, &stdout)?;
+            if let Some(fp) = copied_fp {
+                limits.credential_fingerprint = Some(format!("antigravity:fp:{}", sha256_hex(&fp)));
+            }
+            return Ok(limits);
         }
         if stderr.to_ascii_lowercase().contains("please sign in") {
             return Err(CoreError::Unsupported(SIGN_IN_MESSAGE.into()));
