@@ -122,6 +122,13 @@ async fn tree(
     let path = param(&query, "path");
     let filter = param(&query, "filter");
     let refresh = refresh_of(&query);
+    if let Some(revision) = query.get("checkout_revision") {
+        let checkout = state
+            .core
+            .code_checkout(&id, &worktree, repo_id_of(&query), revision)
+            .await?;
+        return Ok(Json(checkout.tree(path, filter, refresh).await?));
+    }
     Ok(Json(
         orbyn_core::in_repo(
             repo_id_of(&query),

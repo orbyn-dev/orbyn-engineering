@@ -493,10 +493,13 @@ impl Core {
             .collect();
         let mut worktrees = Vec::with_capacity(targets.len());
         for (index, target) in targets.into_iter().enumerate() {
+            let owner = checkout::listed_owner(self, &target);
             let here: Vec<_> = threads
                 .iter()
                 .zip(&homes)
-                .filter(|(_, home)| **home == Some(index))
+                .filter(|(thread, home)| {
+                    **home == Some(index) || owner.as_deref() == Some(thread.id.as_str())
+                })
                 .map(|(thread, _)| thread)
                 .collect();
             let reason = target.reason().or_else(|| {
@@ -559,29 +562,7 @@ impl Core {
     ) -> Result<ExplorerTree> {
         let target = self.explorer_target(project_id, worktree_id).await?;
         let guard = self.explorer_guard(&target)?;
-        let wait = if refresh {
-            Duration::from_secs(30)
-        } else {
-            COLD_WAIT
-        };
-        let (snapshot, changes) = self.explorer_status(&target, refresh, wait).await;
-        let (raw, filter) = (path.to_owned(), filter.to_owned());
-        let shown = snapshot.clone();
-        let level = tokio::task::spawn_blocking(move || {
-            tree::list(&guard, &raw, &filter, shown.as_deref())
-        })
-        .await
-        .map_err(|_| CoreError::Internal("The read stopped.".into()))??;
-        Ok(ExplorerTree {
-            worktree_id: target.id.clone(),
-            path: guard::clean(path, cfg!(windows))?,
-            entries: level.entries,
-            truncated: level.truncated,
-            total: level.total,
-            total_at_least: level.total_at_least,
-            changes,
-            read_only: target.reason().is_some(),
-        })
+        self.list_tree(&target, guard, path, filter, refresh).await
     }
 
     /// One file of a worktree for the explorer's tab: its text up to a cap, or a marker

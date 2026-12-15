@@ -1,5 +1,6 @@
-//! A short-lived Code request. No thread lookup, selection or conversation creation.
+//! A short-lived Code request. Never selects or creates a conversation.
 mod files;
+mod managed;
 mod terminal;
 
 use std::path::Path;
@@ -31,6 +32,13 @@ pub(super) fn revision(path: &Path) -> Result<String> {
     ))
 }
 
+/// A managed thread works from the parent of its registered checkouts.
+pub(super) fn listed_owner(core: &Core, target: &Target) -> Option<String> {
+    managed::owner(core, target, crate::repos::asked_repo().as_deref())
+        .ok()
+        .flatten()
+}
+
 fn missing() -> CoreError {
     CoreError::NotFound("checkout".into())
 }
@@ -41,6 +49,7 @@ pub struct CodeCheckout {
     guard: Guard,
     repo: Option<String>,
     revision: String,
+    managed_owner: Option<String>,
 }
 
 impl Core {
@@ -53,6 +62,16 @@ impl Core {
     ) -> Result<CodeCheckout> {
         let target = crate::in_repo(repo.clone(), self.fresh_target(project, worktree)).await?;
         let guard = self.explorer_guard(&target)?;
+        let managed_owner = managed::owner(self, &target, repo.as_deref())?;
+        let guard = match &managed_owner {
+            Some(id) => Guard::with_library_for_thread(
+                &target.path,
+                &self.config.data_dir,
+                id,
+                self.workspace.root().ok(),
+            )?,
+            None => guard,
+        };
         guard.resolve("")?;
         let checkout = CodeCheckout {
             core: self.clone(),
@@ -60,6 +79,7 @@ impl Core {
             guard,
             repo,
             revision: expected.to_owned(),
+            managed_owner,
         };
         checkout.check()?;
         Ok(checkout)
@@ -88,12 +108,28 @@ impl CodeCheckout {
             project.path
         };
         if path != self.target.project.path
+            || self.guard.root() != self.target.path
+            || managed::owner(&self.core, &self.target, self.repo.as_deref())? != self.managed_owner
             || crate::util::canonicalize(Path::new(&path)).ok().as_deref() != Some(Path::new(&path))
             || revision(&self.target.path)? != self.revision
         {
             return Err(missing());
         }
         Ok(())
+    }
+
+    pub async fn tree(
+        self,
+        path: &str,
+        filter: &str,
+        refresh: bool,
+    ) -> Result<orbyn_contracts::ExplorerTree> {
+        let level = self
+            .core
+            .list_tree(&self.target, self.guard.clone(), path, filter, refresh)
+            .await?;
+        self.check()?;
+        Ok(level)
     }
 
     fn writable(&self) -> Result<()> {
