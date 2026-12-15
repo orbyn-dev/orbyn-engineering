@@ -99,17 +99,29 @@ where
     /// A sign-in's outcome as the app's.
     async fn outcome(&self, outcome: dc::SignInOutcome) -> Result<SignInOutcome, DeviceError> {
         match outcome {
-            dc::SignInOutcome::SignedIn(_) => Ok(SignInOutcome::Signed(self.signed().await?)),
+            dc::SignInOutcome::SignedIn(info) => {
+                let session = self.signed().await?;
+                if session.device_id != info.device_id || session.email != info.email {
+                    return Err(DeviceError::ReauthRequired);
+                }
+                *self.joining.lock().await = None;
+                Ok(SignInOutcome::Signed(session))
+            }
             // Pending until a trusted device lets it in. The request is this device's own id.
             dc::SignInOutcome::NeedsApproval(info) => {
                 drop(self.shared.engine().await?);
-                *self.joining.lock().await =
-                    Some(super::approval::Joining::new(info.device_id.clone()));
+                *self.joining.lock().await = Some(super::approval::Joining::new(
+                    info.device_id.clone(),
+                    super::current::Binding::load(self.shared.client.store())?
+                        .ok_or(DeviceError::Unauthorized)?,
+                ));
                 Ok(SignInOutcome::AwaitingApproval(PendingApproval {
+                    elapsed: Duration::ZERO,
                     request_id: info.device_id,
                 }))
             }
             dc::SignInOutcome::SecondFactor(challenge) => {
+                *self.joining.lock().await = None;
                 *self.factor.lock().await = Some(challenge);
                 Ok(SignInOutcome::SecondFactor)
             }
@@ -129,6 +141,31 @@ where
     S: dc::KeyStore + 'static,
     C: dc::Clock + 'static,
 {
+    async fn restore_session(&self) -> Result<Option<SignInOutcome>, DeviceError> {
+        self.restored().await
+    }
+
+    async fn validate_session(&self, expected: &SessionInfo) -> Result<(), DeviceError> {
+        let binding = super::current::Binding::load(self.shared.client.store())?
+            .ok_or(DeviceError::Unauthorized)?;
+        if binding.session(&self.device_name) != *expected {
+            return Err(DeviceError::ReauthRequired);
+        }
+        if self.current(&binding).await?.device.state != dc::DeviceState::Trusted {
+            return Err(DeviceError::Unauthorized);
+        }
+        Ok(())
+    }
+
+    async fn discard_pending(&self) {
+        let mut joining = self.joining.lock().await;
+        if let Some(pending) = joining.take()
+            && pending.binding.check(self.shared.client.store()).is_ok()
+        {
+            let _ = self.shared.forget().await;
+        }
+    }
+
     /// The Engine is invite-only for now (D2), and the client has no call that says otherwise.
     fn invite_required(&self) -> bool {
         true

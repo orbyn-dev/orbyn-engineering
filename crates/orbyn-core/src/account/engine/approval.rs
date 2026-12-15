@@ -21,6 +21,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use orbyn_device_client as dc;
 
 use super::account::EngineAccount;
+use super::current::Binding;
 use super::errors::map;
 use crate::account::api::{ApprovalDigits, ApprovalStatus, IncomingApproval, SessionInfo};
 use crate::account::device_api::DeviceError;
@@ -32,6 +33,8 @@ const LISTED_FOR: std::time::Duration = crate::account::APPROVAL_LIFETIME;
 /// This computer's own request to sign in, as the new device.
 pub(super) struct Joining {
     request_id: String,
+    pub(super) binding: Binding,
+    approval_id: Option<String>,
     joined: Option<dc::JoinedApproval>,
     /// What the trusted device shows, with the tries left for the typed check.
     digits: Option<Issued>,
@@ -47,9 +50,11 @@ pub(super) struct Joining {
 static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 impl Joining {
-    pub(super) fn new(request_id: String) -> Self {
+    pub(super) fn new(request_id: String, binding: Binding) -> Self {
         Self {
             request_id,
+            binding,
+            approval_id: None,
             joined: None,
             digits: None,
             engine_text: None,
@@ -117,7 +122,10 @@ where
     /// A test plays the sign-in that left this device pending: the request is its own id.
     #[cfg(test)]
     pub(crate) async fn expect_approval(&self, request_id: &str) {
-        *self.joining.lock().await = Some(Joining::new(request_id.to_owned()));
+        *self.joining.lock().await = Some(Joining::new(
+            request_id.to_owned(),
+            Binding::load(self.shared.client.store()).unwrap().unwrap(),
+        ));
     }
 
     pub(super) async fn poll_joined(
@@ -132,29 +140,49 @@ where
             return Ok(ApprovalStatus::Waiting);
         }
         let client = &self.shared.client;
-        let view = match client.pending_approval().await {
-            Ok(view) => view,
-            // A removed device, or a session the Engine ended, is a request that is over.
-            Err(dc::DeviceError::SessionExpired | dc::DeviceError::NotSignedIn) => {
-                return Err(DeviceError::RequestGone);
-            }
-            Err(error) => return Err(map(error)),
+        let current = match self.current(&joining.binding).await {
+            Err(DeviceError::Unauthorized) => return Err(DeviceError::RequestGone),
+            result => result?,
         };
-        let Some(view) = view else {
+        if current.device.id != request_id {
+            return Err(DeviceError::RequestGone);
+        }
+        if current.device.state == dc::DeviceState::Trusted {
+            return Ok(ApprovalStatus::Trusted(
+                joining.binding.session(&self.device_name),
+            ));
+        }
+        let Some(view) = current.approval else {
             // Nothing is started yet, or it was cancelled, answered or timed out after we joined.
-            return if joining.joined.is_some() {
+            return if joining.approval_id.is_some() {
                 Err(DeviceError::RequestGone)
             } else {
                 Ok(ApprovalStatus::Waiting)
             };
         };
+        if joining
+            .approval_id
+            .as_ref()
+            .is_some_and(|id| *id != view.id)
+        {
+            return Err(DeviceError::RequestGone);
+        }
+        if joining.approval_id.is_some() && joining.joined.is_none() {
+            return Err(DeviceError::RequestGone);
+        }
         if joining.joined.is_none() {
             let guard = self.shared.engine().await?;
             let Some(engine) = guard.as_ref() else {
                 return Err(DeviceError::Unauthorized);
             };
             match client.join_approval(engine).await.map_err(map)? {
-                Some(joined) => joining.joined = Some(joined),
+                Some(joined) => {
+                    if joined.id() != view.id {
+                        return Err(DeviceError::RequestGone);
+                    }
+                    joining.approval_id = Some(view.id.clone());
+                    joining.joined = Some(joined);
+                }
                 None => return Ok(ApprovalStatus::Waiting),
             }
         }
@@ -175,6 +203,7 @@ where
                 None => return Ok(ApprovalStatus::Waiting),
             }
         }
+        joining.binding.check(client.store())?;
         let locked = joining.digits.as_ref().is_some_and(|d| d.tries_left() == 0);
         Ok(if locked {
             ApprovalStatus::Locked
@@ -195,6 +224,9 @@ where
         // Before the Engine's approval was joined there is nothing on the server to cancel;
         // after a cancel it did not take, the handle is spent and the approval ends on its own.
         let Some(joined) = joining.joined.take() else {
+            if joining.binding.check(self.shared.client.store()).is_ok() {
+                let _ = self.shared.forget().await;
+            }
             *slot = None;
             return Ok(());
         };
@@ -213,6 +245,9 @@ where
             match &result {
                 // An approval that is over needs nothing more.
                 Ok(()) | Err(DeviceError::RequestGone | DeviceError::ApprovalRefused) => {
+                    if joining.binding.check(self.shared.client.store()).is_ok() {
+                        let _ = self.shared.forget().await;
+                    }
                     *slot = None;
                 }
                 // Told to the caller, and kept so the person is not shown it as cancelled.
@@ -236,6 +271,7 @@ where
         if joining.cancel.waiting() {
             return Err(DeviceError::Server { retryable: true });
         }
+        joining.binding.check(self.shared.client.store())?;
         let Some(issued) = joining.digits.as_mut() else {
             return Err(DeviceError::RequestGone);
         };
@@ -245,7 +281,7 @@ where
             Check::Accepted => {}
             Check::Wrong { tries_left } => return Err(DeviceError::WrongDigits { tries_left }),
             Check::Locked | Check::Expired => {
-                let joined = slot.take().and_then(|j| j.joined);
+                let joined = joining.joined.take();
                 drop(slot);
                 if let Some(joined) = joined {
                     let _ = self.shared.client.deny_joined(joined).await;
@@ -253,11 +289,10 @@ where
                 return Err(DeviceError::DigitsLocked);
             }
         }
-        let Some(taken) = slot.take() else {
-            return Err(DeviceError::RequestGone);
-        };
-        drop(slot);
-        let (Some(joined), Some(text)) = (taken.joined, taken.engine_text) else {
+        joining.digits = None;
+        // Keep the binding for reconciliation if the code was accepted but the response
+        // was lost. Never submit the spent comparison or its digits twice.
+        let (Some(joined), Some(text)) = (joining.joined.take(), joining.engine_text.take()) else {
             return Err(DeviceError::RequestGone);
         };
         let mut guard = self.shared.engine().await?;
@@ -274,7 +309,8 @@ where
             .map_err(map)?;
         self.shared.save(engine);
         drop(guard);
-        self.shared.session(&self.device_name)
+        joining.binding.check(self.shared.client.store())?;
+        Ok(joining.binding.session(&self.device_name))
     }
 
     // ---- the trusted device ----
