@@ -160,7 +160,7 @@ describe("Code", () => {
     await useIdeMode.getState().openInIde(request);
     render(<IdeWorkspace />);
     await screen.findByRole("textbox", { name: "a.ts" });
-    expect(sessionFor({ ...root, worktreeId: linked.id }).find("a.ts")?.jump).toEqual({ line: 7, column: 9 });
+    expect(sessionFor({ ...root, worktreeId: linked.id }).find("a.ts")?.jump).toEqual({ line: 7, column: 9, claimFocus: expect.any(Function) });
     expect(sessionFor(root).find("a.ts")).toBeUndefined();
   });
 

@@ -425,7 +425,7 @@ test("merge takes a method from the menu, strips credits and can wait for checks
   expect(service.ghPull(2).mergeBody).toBe("Second layer");
 
   // Back to the list the way a person goes: the sidebar.
-  await page.getByRole("link", { name: /^Pull requests/ }).click();
+  await page.getByRole("link", { name: /^Reviews/ }).click();
   await expect(page.locator(".pull-rows > li").first()).toBeVisible();
 });
 

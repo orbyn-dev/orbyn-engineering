@@ -19,4 +19,4 @@ export { Sidebar } from "./sidebar/Sidebar";
 export { useDrawnOrder } from "./sidebar/drawnOrder";
 export { copyReference, pinThreads, unpinThreads } from "./sidebar/threadActions";
 export { releaseUndoShortcut, undoHasShortcut, undoLatest, useUndoNotice } from "./sidebar/threadUndo";
-export { ChangeLetter, MiddleName, canStartThreadIn, readExplorerFile, startThreadIn, threadPathOf, levelKey, useExplorer, useFileTabNames, useOnBranchChange, useThreadBranch } from "./explorer";
+export { cappedLabel, PAGE as EXPLORER_PAGE, ChangeLetter, MiddleName, canStartThreadIn, readExplorerFile, startThreadIn, threadPathOf, levelKey, useExplorer, useFileTabNames, useOnBranchChange, useThreadBranch } from "./explorer";

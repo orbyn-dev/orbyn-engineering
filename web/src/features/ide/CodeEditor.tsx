@@ -71,7 +71,7 @@ export function CodeEditor({ session, doc, locked, onFocus, focusRequest }: Prop
         basicSetup, colors, keymap.of([indentWithTab]), language.of([]), listener.of([]),
         mode.of(readMode(true)), EditorState.tabSize.of(2),
         EditorState.lineSeparator.of(current.text.includes("\r\n") ? "\r\n" : "\n"),
-        EditorView.contentAttributes.of({ "aria-label": path, spellcheck: "false" }),
+        EditorView.contentAttributes.of({ "aria-label": path, spellcheck: "false", tabindex: "0" }),
       ],
     });
     const view = new EditorView({ parent: mount, state });
@@ -120,10 +120,18 @@ export function CodeEditor({ session, doc, locked, onFocus, focusRequest }: Prop
   useLayoutEffect(() => {
     editor.current?.dispatch({ effects: mode.reconfigure(readMode(locked)) });
   }, [locked, path]);
-  useLayoutEffect(() => {
-    // CodeMirror starts noneditable. Request focus only after the mode compartment is ready.
+  useEffect(() => {
     const view = editor.current;
-    if (view && focusRequest?.path === path && focusRequest.claim() && !view.dom.closest("[inert]")) view.focus();
+    if (!view || focusRequest?.path !== path) return;
+    // Strict Mode recreates the view during mount. Only the surviving view can
+    // consume the one-shot request, after the editor mode has been configured.
+    let disposed = false;
+    queueMicrotask(() => {
+      if (!disposed && view === editor.current && !view.dom.closest("[inert], [hidden]") && focusRequest.claim()) {
+        view.focus();
+      }
+    });
+    return () => { disposed = true; };
   }, [focusRequest, path]);
   useEffect(() => {
     const view = editor.current;
@@ -137,8 +145,18 @@ export function CodeEditor({ session, doc, locked, onFocus, focusRequest }: Prop
     const line = view.state.doc.line(Math.max(1, Math.min(doc.jump.line, view.state.doc.lines)));
     const anchor = Math.min(line.to, line.from + Math.max(0, doc.jump.column - 1));
     view.dispatch({ selection: { anchor }, scrollIntoView: true });
-    if (!doc.jump.restored && session.store.getState().active === path && !view.dom.closest("[inert]") &&
-        document.activeElement === document.body && !document.querySelector("dialog[open], [role=dialog]")) view.focus();
+    const claim = doc.jump.claimFocus;
+    const allowed = claim ? claim() : document.activeElement === document.body;
+    if (allowed && !doc.jump.restored && session.store.getState().active === path && !view.dom.closest("[inert], [hidden]") &&
+        !document.querySelector("dialog[open], [role=dialog]")) {
+      view.focus();
+      if (claim && view.hasFocus) {
+        // The route's late focus handoff respects this marker until the user leaves the editor.
+        const input = view.contentDOM;
+        input.setAttribute("data-focus-kept", "true");
+        input.addEventListener("blur", () => input.removeAttribute("data-focus-kept"), { once: true });
+      }
+    }
     session.update(path, { jump: undefined });
   }, [doc.jump, path, session]);
   return <div className="code-editor" ref={host} />;

@@ -55,6 +55,7 @@ export function ContextMenu({
   className,
 }: ContextMenuProps): JSX.Element | null {
   const menuRef = useRef<HTMLDivElement>(null);
+  const [host, setHost] = useState<HTMLElement | null>(null);
   const [coords, setCoords] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
 
   const { dismiss } = usePopover({
@@ -70,6 +71,13 @@ export function ContextMenu({
 
   useLayoutEffect(() => {
     if (!open) return;
+    // A modal makes the rest of the document inert. Measure and focus the
+    // menu only after it has mounted in the trigger's own dialog.
+    const owner = anchorRef?.current?.closest<HTMLDialogElement>("dialog[open]") ?? document.body;
+    if (host !== owner) {
+      setHost(owner);
+      return;
+    }
     const menu = menuRef.current;
     if (!menu) return;
 
@@ -101,9 +109,9 @@ export function ContextMenu({
     });
 
     menu.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus();
-  }, [open, posX, posY, anchorRef]);
+  }, [open, posX, posY, anchorRef, host]);
 
-  if (!open) return null;
+  if (!open || !host) return null;
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const items = [
@@ -175,6 +183,6 @@ export function ContextMenu({
         </Fragment>
       ))}
     </div>,
-    document.body,
+    host,
   );
 }

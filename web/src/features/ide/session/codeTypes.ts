@@ -9,5 +9,5 @@ export type Document = {
   saving?: boolean;
   conflict?: FileContent;
   recoveryBase?: string;
-  jump?: Point & { restored?: boolean };
+  jump?: Point & { restored?: boolean; claimFocus?(): boolean };
 };

@@ -11,6 +11,8 @@ import { dirty, errorText, nameOf, type CodeSession } from "../session/codeSessi
 import type { OpenFile } from "./useExplorerOpen";
 import { useExplorerMenu } from "./useExplorerMenu";
 import type { FileHandoff } from "./useFileHandoff";
+import { cappedLabel, ChangeLetter, EXPLORER_PAGE, MiddleName } from "../../workspace";
+import { moveTreeFocus } from "./moveTreeFocus";
 import { useExplorerDrag } from "./useExplorerDrag";
 
 type Props = { openFile?: OpenFile; files?: FileHandoff; session: CodeSession; locked: boolean; reveal(): void; refreshCheckout?(): void };
@@ -21,6 +23,7 @@ function Tree({ session, reveal, openFile, folder, level, select, selected, drag
   const [tree, setTree] = useState<(ExplorerTree & { version: number })>();
   const [failure, setFailure] = useState("");
   const [filter, setFilter] = useState("");
+  const [limit, setLimit] = useState(EXPLORER_PAGE);
   const expanded = useStore(session.store, s => s.expanded);
   const version = useStore(session.store, s => s.version);
   const active = useStore(session.store, s => s.active);
@@ -34,16 +37,16 @@ function Tree({ session, reveal, openFile, folder, level, select, selected, drag
   if (failure) return <p role="alert">{failure}</p>;
   if (!tree) return <p role="status">Loading files…</p>;
   return <>
-    {(tree.truncated || filter) && <input aria-label="Filter this folder" className="code-input" placeholder="Filter this folder" value={filter} onChange={e => setFilter(e.target.value)} />}
+    {(tree.truncated || filter) && <input aria-label="Filter this folder" className="code-input" placeholder="Filter this folder" value={filter} onChange={e => { setFilter(e.target.value); setLimit(EXPLORER_PAGE); }} />}
     {tree.entries.length === 0 && <p className="code-muted">No files here</p>}
-    {tree.entries.map(entry => {
+    {tree.entries.slice(0, limit).map(entry => {
       const dir = entry.kind === "directory";
       const unavailable = entry.kind === "symlink" || entry.change === "deleted";
       const open = expanded.includes(entry.path);
       const Glyph = dir ? open ? ChevronDown : ChevronRight : File;
       return <div key={entry.path}>
         <button type="button" className="code-row" style={{ paddingInlineStart: 10 + level * 14 }}
-          title={entry.path} data-current={entry.path === (drag.hover ?? (selected || active))} aria-expanded={dir ? open : undefined}
+          data-change={entry.change ?? undefined} title={entry.path} data-current={entry.path === (drag.hover ?? (selected || active))} aria-expanded={dir ? open : undefined}
           {...(!dir && !unavailable ? drag.fileMenu(entry.path) : {})}
           disabled={unavailable} {...drag.row(entry.path, dir, unavailable || tree.read_only || tree.version !== version)}
           onDoubleClick={e => { if (!dir) openFile(entry.path, e.currentTarget, true); }}
@@ -52,12 +55,15 @@ function Tree({ session, reveal, openFile, folder, level, select, selected, drag
             if (dir) session.store.setState({ expanded: open ? expanded.filter(item => item !== entry.path) : [...expanded, entry.path] });
             else { openFile(entry.path, e.currentTarget); reveal(); }
           }}>
-          <Glyph size={14} />{dir && <Folder size={14} />}<span>{entry.name}</span>
-          {entry.change && <small title={entry.change}>{entry.change === "conflicted" ? "!" : entry.change[0]?.toUpperCase()}</small>}
+          <Glyph size={14} />{dir && <Folder size={14} />}<MiddleName text={entry.name} middle />
+          {entry.change && <ChangeLetter change={entry.change} />}
         </button>
         {dir && open && <Tree {...{ session, reveal, select, selected, drag, openFile }} folder={entry.path} level={level + 1} />}
       </div>;
     })}
+    {tree.entries.length > limit
+      ? <Button small tone="quiet" onClick={() => setLimit(limit + EXPLORER_PAGE)}>Show {tree.entries.length - limit} more</Button>
+      : tree.truncated && <p role="status">{cappedLabel(tree)}</p>}
   </>;
 }
 
@@ -136,7 +142,9 @@ export function ExplorerTool({ files, session, locked, reveal, refreshCheckout, 
     <button type="button" className="code-row" data-current={drag.hover === ""} {...drag.row("", true)}
       onClick={() => select("", false)}><Folder size={14} />Checkout root</button>
     {!action && error && <p role="alert">{error}</p>}
-    <Tree session={session} openFile={openFile} reveal={reveal} drag={{ ...drag, fileMenu }} folder="" level={0} selected={path} select={select} />
+    <div role="group" aria-label="Checkout files" onKeyDown={moveTreeFocus}>
+      <Tree session={session} openFile={openFile} reveal={reveal} drag={{ ...drag, fileMenu }} folder="" level={0} selected={path} select={select} />
+    </div>
     {popup}
     {blocked && <Dialog title={path + " can’t be deleted"} onClose={() => setBlocked("")}
       footer={<Button onClick={() => setBlocked("")}>OK</Button>}><p>{blocked}</p></Dialog>}

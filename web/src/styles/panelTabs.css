@@ -31,6 +31,20 @@
   .term-head-status {
     margin-inline-end: auto;
   }
+  /* Changing the terminal height clears xterm's selection. Share the connected
+     pill's space with its action so selecting text never wraps the toolbar. */
+  .term-head-status:has(.term-conn-pill[data-state="open"]):has(.term-add-selection) {
+    display: grid;
+    align-items: center;
+  }
+  .term-head-status:has(.term-conn-pill[data-state="open"]) > :is(.term-conn-pill, .term-add-selection) {
+    grid-area: 1 / 1;
+    justify-self: center;
+  }
+  .term-head-status:has(.term-add-selection:enabled) .term-conn-pill[data-state="open"] {
+    opacity: 0;
+    pointer-events: none;
+  }
 }
 .term-head .terminal-tab-tip {
   position: absolute;

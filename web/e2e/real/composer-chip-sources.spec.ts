@@ -106,7 +106,9 @@ test("diff, file, terminal and page-element chips are sent as labelled blocks", 
   const place = await line.boundingBox();
   if (!place) throw new Error("no terminal line");
   await page.mouse.dblclick(place.x + 6, place.y + place.height / 2);
-  await page.getByRole("button", { name: "Add selection", exact: true }).click();
+  const add = page.getByRole("button", { name: "Add selection", exact: true });
+  await expect(add).toBeVisible();
+  await add.click();
   await expect(chips(page).locator("li[data-kind=terminal]")).toHaveCount(1);
   await toggleTerminal(page);
 

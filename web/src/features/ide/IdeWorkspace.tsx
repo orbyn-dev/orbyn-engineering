@@ -12,6 +12,7 @@ import { codeRoots } from "./api";
 import { errorText, rootKey, sessionFor } from "./session/codeSession";
 import { useIdeMode, type OpenCodeLocation } from "./ideModeStore";
 import { RootPicker } from "./RootPicker";
+import { linkJump, useLinkFocus } from "./useLinkFocus";
 import { Workbench } from "./Workbench";
 import "./ideWorkspace.css";
 
@@ -96,6 +97,7 @@ function ProjectRoot({ project, choice, remember, switchFolder, request }: {
   const [message, setMessage] = useState("");
   const [refresh, setRefresh] = useState(0);
   const rows = data?.repo === repo ? data?.rows : undefined;
+  const linkFocus = useLinkFocus(request);
   const located = rows && request ? locate(rows.worktrees, request) : null;
   const active = request ? located?.row : rows?.worktrees.find(row => choice.worktree ? row.id === choice.worktree : row.is_main);
   const revision = active?.checkout_revision;
@@ -138,12 +140,12 @@ function ProjectRoot({ project, choice, remember, switchFolder, request }: {
     if (request && located) {
       useIdeMode.setState({ location: null });
       const session = sessionFor(root);
-      void session.open(located.path, true, { line: request.line ?? 1, column: request.column ?? 1 }).then(() => {
+      void session.open(located.path, true, linkJump(request, linkFocus.current)).then(() => {
         if (window.innerWidth < 900) session.store.setState({ tool: null, terminal: false });
       });
     }
     if (request || !choice.revision) remember({ project: project.id, repo, worktree: root.worktreeId, revision: root.revision });
-  }, [root, request, located, stale, choice.revision, remember, project.id, repo, trusted]);
+  }, [root, request, located, linkFocus, stale, choice.revision, remember, project.id, repo, trusted]);
   function refreshCheckout() {
     if (root && !stale) sessionFor(root).refresh();
     setRefresh(value => value + 1);
@@ -165,7 +167,7 @@ function ProjectRoot({ project, choice, remember, switchFolder, request }: {
         options={repos.map(item => ({ label: item.name, value: item.id, disabled: !!item.clone }))}
         onChange={id => choose({ project: project.id, repo: id === project.id ? undefined : id })} />}
       {rows && rows.worktrees.length > 1 && <NativeSelect aria-label="Checkout" value={active?.id ?? ""}
-        options={rows.worktrees.map(row => ({ value: row.id, label: row.name, description: row.branch ?? row.path, disabled: !row.checkout_revision }))}
+        options={rows.worktrees.map(row => ({ value: row.id, label: row.name, description: [row.branch ?? row.path, row.read_only_reason === "missing" ? "Missing" : row.read_only_reason === "locked" ? "Locked" : ""].filter(Boolean).join(" · "), disabled: !row.checkout_revision }))}
         onChange={id => choose({ project: project.id, repo, worktree: id })} />}
       <IconButton label="Refresh checkout" onClick={refreshCheckout}><RotateCw size={14} /></IconButton>
     </div>

@@ -39,7 +39,12 @@ test("Code filters 10,000 files, bounds previews, saves 1 MiB and navigates a la
     await row("many").click();
     const filter = code.getByLabel("Filter this folder");
     await expect(filter).toBeVisible({ timeout: 15_000 });
-    await expect(code.locator('.code-tools button[title^="many/"]')).toHaveCount(1000);
+    const listed = code.locator('.code-tools button[title^="many/"]');
+    await expect(listed).toHaveCount(200);
+    for (const remaining of [800, 600, 400, 200]) {
+      await code.getByRole("button", { name: `Show ${remaining} more` }).click();
+    }
+    await expect(listed).toHaveCount(1000);
     await filter.fill("row-9999");
     await row("many/row-9999.txt").click();
     await expect(code.getByRole("textbox", { name: "many/row-9999.txt" })).toContainText("last entry");

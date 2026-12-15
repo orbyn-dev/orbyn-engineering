@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { AutopilotModes } from "../../src/generated/AutopilotModes";
 import type { CapacityState } from "../../src/generated/CapacityState";
+import type { CrewGlobalSettings } from "../../src/generated/CrewGlobalSettings";
 import type { FlowCrewList } from "../../src/generated/FlowCrewList";
 import type { ReviewCoverage } from "../../src/generated/ReviewCoverage";
 import { startProject, type Service } from "./service";
@@ -10,16 +11,16 @@ import { startProject, type Service } from "./service";
  * startup choice (`ORBYN_CREW_PREVIEW=1`): with it off every Crew route answers 404 and nothing of Crew is drawn, so a
  * run whose service reports it off fails loudly in `beforeAll` rather than skipping.
  *
- * Covered here: Crew Home renders its 3-tab bar (`Team`, `Activity`, `Inbox`) without the retired 9-tab views; Activity
+ * Covered here: Crew Home exposes Team, Activity and Inbox through the workspace sidebar without the retired 9-tab views; Activity
  * renders its real, empty state and Reviewer ledger from the real crew list read; legacy 9-tab hashes redirect cleanly
  * into `#/crew/team`, `#/crew/activity`, `#/crew/activity?filter=reviewer`, and `#/crew/inbox`; the Needs you inbox
  * renders from its real sources; the Review capacity and coverage screens read their real routes from the Preview hash;
- * and one person action, the Autopilot mode, is saved through Settings and read back from the service.
+ * and the bot animation preference is saved through Settings and read back from the service.
  *
  * What is not driven through the UI, honestly:
  * - The Review capacity editor is not driven here. `LiveSettings` opens its Set a limit and Change the limit editor, whose
  *   Save writes `POST /api/crew/capacity/settings`, so this spec reads the live capacity and coverage screens but saves no
- *   capacity settings. The person write above is the Autopilot mode instead.
+ *   capacity settings. Autopilot mode persistence is checked directly through the API.
  * - Activity and Needs you have no rows on a fresh service. A task needs a real crew run and an engine (this suite never
  *   starts a live engine), and a held command needs one too, so both surfaces are asserted as the real empty state of real
  *   reads.
@@ -65,17 +66,21 @@ async function answered<T extends { status(): number }>(pending: Promise<T>, pat
   return response;
 }
 
-test("Crew Home opens on Team with only the 3-tab bar and no legacy 9-tab bar", async ({ page }) => {
+const workspace = (page: Page) => page.getByRole("navigation", { name: "Workspace", exact: true });
+
+test("Crew Home opens on Team with Activity and Inbox in the workspace sidebar", async ({ page }) => {
   await page.setViewportSize(WINDOW);
   const list = read(page, "/api/crew/flow/crews");
   await page.goto(`${service.page}#/crew/team`);
   const listResponse = await answered(list, "/api/crew/flow/crews");
   expect(((await listResponse.json()) as { crews: unknown[] }).crews).toEqual([]);
-  await expect(page.getByRole("heading", { name: "Crew", level: 1 })).toBeVisible({ timeout: PAGE_READY });
-  const tabs = page.getByRole("tablist", { name: "Crew" });
-  await expect(tabs.getByRole("tab")).toHaveText(["Team", "Activity", "Inbox"]);
-  await expect(tabs.getByRole("tab", { name: "Team", exact: true })).toHaveAttribute("aria-selected", "true");
-  await expect(tabs.getByRole("tab", { name: /^(Flow|Board|Map|Approvals)$/ })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Project Crew", level: 1 })).toBeVisible({ timeout: PAGE_READY });
+  const nav = workspace(page);
+  await expect(nav.getByRole("link", { name: "Team", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(nav.getByRole("link", { name: "Activity", exact: true })).toBeVisible();
+  await expect(nav.getByRole("link", { name: /^Inbox/ })).toBeVisible();
+  await expect(nav.getByRole("link", { name: /^(Flow|Board|Map|Approvals)$/ })).toHaveCount(0);
+  await expect(page.getByRole("tablist", { name: "Crew", exact: true })).toBeHidden();
   await expect(page.getByRole("list", { name: "Crew team" })).toBeVisible();
 });
 
@@ -88,13 +93,13 @@ test("Activity renders the real, empty crew list and Reviewer ledger", async ({ 
   expect(body.crews).toEqual([]);
   expect(body.total).toBe(0);
   expect(body.next_offset ?? null).toBeNull();
-  await expect(page.getByRole("heading", { name: "Crew", level: 1 })).toBeVisible({ timeout: PAGE_READY });
-  await expect(page.getByRole("tab", { name: /^Activity/, exact: false })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("heading", { name: "Project activity", level: 1 })).toBeVisible({ timeout: PAGE_READY });
+  await expect(workspace(page).getByRole("link", { name: "Activity", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(page.locator('section[aria-label="Reviewer ledger"]')).toBeVisible();
   await expect(page.getByText("No delegated runs yet", { exact: true })).toBeVisible();
 });
 
-test("legacy 9-tab Crew hashes redirect into the 3-tab Crew Home", async ({ page }) => {
+test("legacy Crew hashes redirect to the current workspace destinations", async ({ page }) => {
   await page.setViewportSize(WINDOW);
   const cases: readonly { hash: string; expectedHash: RegExp; tab: RegExp; reviewerOnly?: boolean }[] = [
     { hash: "#/crew/flow", expectedHash: /#\/crew\/activity$/, tab: /^Activity/ },
@@ -108,7 +113,7 @@ test("legacy 9-tab Crew hashes redirect into the 3-tab Crew Home", async ({ page
   for (const entry of cases) {
     await page.goto(`${service.page}${entry.hash}`);
     await expect(page).toHaveURL(entry.expectedHash, { timeout: PAGE_READY });
-    await expect(page.getByRole("tablist", { name: "Crew" }).getByRole("tab", { name: entry.tab })).toHaveAttribute("aria-selected", "true");
+    await expect(workspace(page).getByRole("link", { name: entry.tab })).toHaveAttribute("aria-current", "page");
     if (entry.reviewerOnly) {
       await expect(page.getByRole("group", { name: "Filter activity" }).getByRole("button", { name: "Reviewer" })).toHaveAttribute("aria-pressed", "true");
       await expect(page.getByText("No Reviewer runs yet", { exact: true })).toBeVisible();
@@ -163,27 +168,38 @@ test("Review capacity and coverage read their real routes", async ({ page }) => 
   await expect(page.getByText("No agent-written lines are recorded yet", { exact: true })).toBeVisible();
 });
 
-test("the Autopilot mode a person picks is saved by the service", async ({ page }) => {
-  await page.setViewportSize(WINDOW);
+test("the service persists a default Autopilot mode independently of the Crew profile", async () => {
   const before = await service.api<AutopilotModes>("GET", "/api/crew/autopilot");
   expect(before.effective_default).toBe("full");
   expect(before.entries.some((entry) => entry.scope === "default")).toBe(false);
+  await service.api("PUT", "/api/crew/autopilot/mode", { scope: "default", mode: "on" });
+  const saved = await service.api<AutopilotModes>("GET", "/api/crew/autopilot");
+  expect(saved.effective_default).toBe("on");
+  expect(saved.entries.find((entry) => entry.scope === "default")?.mode).toBe("on");
+});
 
+test("Crew settings saves bot face animations and restores the saved choice after reload", async ({ page }) => {
+  await page.setViewportSize(WINDOW);
+  const path = "/api/crew/settings";
+  const initial = read(page, path);
   await page.goto(`${service.page}#/settings/crew`);
-  const picker = page.getByRole("radiogroup", { name: "Autopilot" });
-  await expect(picker).toBeVisible({ timeout: PAGE_READY });
-  const write = page.waitForResponse(
-    (response) => response.request().method() === "PUT" && new URL(response.url()).pathname === "/api/crew/autopilot/mode",
-    { timeout: READ_TIMEOUT },
-  );
-  await picker.getByRole("radio", { name: /^On\b/ }).click();
-  expect((await write).status(), "PUT /api/crew/autopilot/mode").toBe(200);
-  // The write reached the service: its own read of the saved modes now names the default the person chose.
-  await expect
-    .poll(async () => (await service.api<AutopilotModes>("GET", "/api/crew/autopilot")).entries.find((entry) => entry.scope === "default")?.mode)
-    .toBe("on");
-
-  // A reload reads that saved choice back from the service, not from the page's optimistic state.
+  const before = await (await answered(initial, path)).json() as CrewGlobalSettings;
+  const labels = { full: "Expressive", reduced: "Subtle", off: "Off" };
+  const next = before.bot_animations === "full" ? "reduced" : "full";
+  const picker = page.getByRole("tablist", { name: "Bot face animations" });
+  const choice = (mode: CrewGlobalSettings["bot_animations"]) =>
+    picker.getByRole("tab", { name: labels[mode], exact: true });
+  await expect(choice(before.bot_animations)).toHaveAttribute("aria-selected", "true");
+  const write = page.waitForResponse((response) =>
+    response.request().method() === "PUT" && new URL(response.url()).pathname === path);
+  await choice(next).click();
+  const response = await answered(write, path);
+  expect(response.request().postDataJSON()).toMatchObject({ bot_animations: next });
+  const saved = await service.api<CrewGlobalSettings>("GET", path);
+  expect(saved.bot_animations).toBe(next);
+  expect(saved.default_thread_mode).toBe(before.default_thread_mode);
+  const refreshed = read(page, path);
   await page.reload();
-  await expect(page.getByRole("radiogroup", { name: "Autopilot" }).getByRole("radio", { name: /^On\b/ })).toHaveAttribute("aria-checked", "true", { timeout: PAGE_READY });
+  expect(await (await answered(refreshed, path)).json()).toMatchObject({ bot_animations: next });
+  await expect(choice(next)).toHaveAttribute("aria-selected", "true", { timeout: PAGE_READY });
 });

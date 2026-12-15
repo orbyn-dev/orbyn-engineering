@@ -29,6 +29,10 @@ export async function openChatSource(threadId: string | null, path: string, line
   const hash = window.location.hash;
   const cancel = () => lookup.abort();
   window.addEventListener("hashchange", cancel);
+  // Don't navigate away from a new interaction while a Chat link is still resolving.
+  for (const type of ["pointerdown", "keydown", "input"]) {
+    document.addEventListener(type, cancel, { capture: true, signal: lookup.signal });
+  }
   const stop = useIdeMode.subscribe((next, previous) => {
     if (next.localMode !== previous.localMode || next.location !== previous.location ||
         effectiveMode(next) !== effectiveMode(previous)) cancel();
@@ -68,6 +72,7 @@ export async function openChatSource(threadId: string | null, path: string, line
     if (current()) unavailable();
   } finally {
     stop();
+    lookup.abort();
     window.removeEventListener("hashchange", cancel);
     if (pending === lookup) pending = null;
   }

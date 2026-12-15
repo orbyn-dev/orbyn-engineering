@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Thread } from "../../../api/types";
@@ -72,6 +72,15 @@ it("neither guesses a missing checkout nor opens an absolute path outside it", a
   await userEvent.click(screen.getByRole("button", { name: "Show /other/src/lib.ts" }));
   useWorkspace.setState({ threads: {} });
   await userEvent.click(screen.getByRole("button", { name: "Show src/main.ts:2:4" }));
+  expect(open).not.toHaveBeenCalled();
+});
+
+it("leaves the user in Chat if they start typing while the file link resolves", async () => {
+  const open = vi.spyOn(useIdeMode.getState(), "openInIde").mockResolvedValue(undefined);
+  render(<input aria-label="Draft" />);
+  const pending = openChatSource("t", "notes.txt", 3);
+  fireEvent.input(screen.getByLabelText("Draft"), { target: { value: "new draft" } });
+  await pending;
   expect(open).not.toHaveBeenCalled();
 });
 

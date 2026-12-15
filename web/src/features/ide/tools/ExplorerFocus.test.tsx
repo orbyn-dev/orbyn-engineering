@@ -1,3 +1,4 @@
+import { StrictMode } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -21,7 +22,7 @@ beforeEach(() => {
   if (!rects) Object.defineProperty(Range.prototype, "getClientRects", { configurable: true, value: () => [] });
   vi.resetAllMocks();
   session = sessionFor({ projectId: "focus" + ++id, worktreeId: "main", revision: "rev" });
-  api.tree.mockResolvedValue({ truncated: true, entries: ["a.txt", "b.txt"].map(path => ({ path, name: path, kind: "file" })) });
+  api.tree.mockResolvedValue({ truncated: true, total: 4, total_at_least: false, entries: ["a.txt", "b.txt"].map(path => ({ path, name: path, kind: "file" })) });
   api.read.mockImplementation(async (path: string) => file(path));
 });
 afterEach(() => {
@@ -29,12 +30,12 @@ afterEach(() => {
   if (!rects) Reflect.deleteProperty(Range.prototype, "getClientRects");
 });
 
-function Host() {
+function Host({ locked = false }: { locked?: boolean }) {
   const { request, openFile } = useExplorerOpen(session);
   const doc = useStore(session.store, s => s.docs.find(d => d.file.path === s.active));
   return <>
-    <ExplorerTool session={session} locked={false} openFile={openFile} reveal={() => {}} />
-    {doc && <CodeEditor key={doc.file.path} session={session} doc={doc} locked={false} focusRequest={request} onFocus={() => {}} />}
+    <ExplorerTool session={session} locked={locked} openFile={openFile} reveal={() => {}} />
+    {doc && <CodeEditor key={doc.file.path} session={session} doc={doc} locked={locked} focusRequest={request} onFocus={() => {}} />}
   </>;
 }
 
@@ -57,6 +58,18 @@ it("focuses the editable preview on click and refocuses an open file with Enter,
   await waitFor(() => expect(input).toHaveFocus());
   fireEvent.doubleClick(row("a.txt"));
   await waitFor(() => expect(session.find("a.txt")?.pinned).toBe(true));
+});
+
+it("focuses the surviving read-only preview after Strict Mode repeats mount effects", async () => {
+  const user = userEvent.setup();
+  render(<StrictMode><Host locked /></StrictMode>);
+  const file = await screen.findByRole("button", { name: "a.txt" });
+  expect(screen.getByText("2 of 4 shown")).toBeVisible();
+  file.focus();
+  await user.keyboard("{Enter}");
+  const input = await editor("a.txt");
+  await waitFor(() => expect(input).toHaveFocus());
+  expect(input).toHaveAttribute("contenteditable", "false");
 });
 
 function deferRead() {

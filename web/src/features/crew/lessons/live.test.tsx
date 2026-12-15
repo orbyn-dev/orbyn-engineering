@@ -141,7 +141,7 @@ describe("the lessons list on the real route", () => {
     answers.list = { status: 200, body: list({ counts: { active: 0, disabled: 0, hidden: 0 }, lessons: [] }) };
     render(<LiveLessons view="list" />);
     expect(await screen.findByText("Nothing learned yet")).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "Add a lesson" }).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByRole("button", { name: "Add a lesson" })).toBeVisible();
   });
 
   it("says No hidden lessons when the Hidden filter is empty", async () => {

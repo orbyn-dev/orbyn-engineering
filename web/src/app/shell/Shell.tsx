@@ -181,7 +181,8 @@ export function Shell() {
     sync();
     return () => observer.disconnect();
   }, [overlay]);
-  const ownsNavigation = !((overlay && !inspecting) || integratedIde || nativeCode || focused);
+  const settingsVisible = overlay && !inspecting;
+  const ownsNavigation = !(settingsVisible || integratedIde || nativeCode || focused);
   const docked = !navDrawer && !phone;
   const showNav = ownsNavigation && (docked ? !collapsed : drawerOpen);
   const navMounted = ownsNavigation && (showNav || docked);
@@ -248,7 +249,7 @@ export function Shell() {
       }}>
         Skip to content
       </a>
-      <TitleBar layout={layout} navShown={showNav} drawerNav={navDrawer} code={integratedIde} settings={overlay} />
+      <TitleBar layout={layout} navShown={showNav} drawerNav={navDrawer} code={integratedIde} settings={settingsVisible} />
       {navDrawer && overlaid ? <div className="drawer-scrim" aria-hidden onClick={dismissDrawer} /> : null}
       {navMounted ? (
         navDrawer ? (
