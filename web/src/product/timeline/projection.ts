@@ -3,27 +3,15 @@ import { botReviewNotice, matchesLegacyBotResultMessage, readBotResult } from ".
 import { compactedUsage, compactingActivity, compactionSettledNotice, isRunningCompactionActivity } from "./compaction";
 import { readMcpAppMarker } from "./mcpAppBridge";
 import { readPiNotify } from "./piNotify";
+import { createFold, emptyLog, extendSeen, logMeta, mutableBackgroundTasks, mutableItems, mutableRuns, mutableSent, mutableTimeline, patch, put, removeItemByKey, type Fold, type LogMeta } from "./state/projectionState";
 import { approvalFromContent, diffFiles, outcomeType, planSteps } from "./snapshots";
 import { applySubagentActivity, settleSubagentForTool } from "./subagent";
-import type { BackgroundTaskState, RunSpan, SentAttachment, SubagentActivity, ThreadItem, ThreadLog, TimelineEntry, ToolHeartbeat, WorkflowState } from "./types";
+import type { RunSpan, SentAttachment, ThreadLog, TimelineEntry, WorkflowState } from "./types";
 import type { AgUiEvent, JsonValue, WireThreadEvent } from "../../api/types";
 
-export { approvalFromContent };
+export { approvalFromContent, emptyLog };
 
 const WORKFLOW_STATES: readonly string[] = ["running", "completed", "failed", "stopped"];
-export const emptyLog: ThreadLog = {
-  events: [],
-  seen: new Set(),
-  lastSeq: 0,
-  items: [],
-  timeline: [],
-  runs: {},
-  subagents: [],
-  backgroundTasks: {},
-  toolHeartbeat: null,
-  usage: null,
-  sent: {},
-};
 
 function record(value: JsonValue | undefined): { [key in string]?: JsonValue } | null {
   if (value === undefined) return null;
@@ -64,31 +52,6 @@ function isWireSource(value: JsonValue | undefined): boolean {
     && typeof source.window_title === "string";
 }
 
-/** Mutable working copy used while folding one batch. */
-interface Fold {
-  threadId: string;
-  items: ThreadItem[];
-  index: Map<string, number>;
-  timeline: TimelineEntry[];
-  runs: Record<string, RunSpan>;
-  subagents: SubagentActivity[];
-  backgroundTasks: Record<string, BackgroundTaskState>;
-  toolHeartbeat: ToolHeartbeat | null;
-  usage: JsonValue | null;
-  /** What each run's message carried, by run id. */
-  sent: Record<string, readonly SentAttachment[]>;
-  suppressedMessages: Set<string>;
-  botResultTaskIds: Set<string>;
-}
-
-function removeItemByKey(fold: Fold, key: string): void {
-  const at = fold.index.get(key);
-  if (at === undefined) return;
-  fold.items.splice(at, 1);
-  fold.index.clear();
-  for (let i = 0; i < fold.items.length; i += 1) fold.index.set(fold.items[i]!.key, i);
-}
-
 /** A note that is the same every time, or one worded from the event and the thread's engine. */
 type LifecycleNote = string | ((value: JsonValue, engineName: string | null) => string);
 
@@ -117,30 +80,6 @@ function lifecycleNote(name: string, value: JsonValue, engineName: string | null
   return typeof note === "string" ? note : note(value, engineName);
 }
 
-function put(fold: Fold, item: ThreadItem): void {
-  const at = fold.index.get(item.key);
-  if (at === undefined) {
-    fold.index.set(item.key, fold.items.length);
-    fold.items.push(item);
-  } else {
-    fold.items[at] = item;
-  }
-}
-
-function patch<K extends ThreadItem["kind"]>(
-  fold: Fold,
-  key: string,
-  kind: K,
-  update: (item: Extract<ThreadItem, { kind: K }>) => Extract<ThreadItem, { kind: K }>,
-): void {
-  const at = fold.index.get(key);
-  if (at === undefined) return;
-  const item = fold.items[at];
-  if (item?.kind === kind) {
-    fold.items[at] = update(item as Extract<ThreadItem, { kind: K }>);
-  }
-}
-
 function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null): void {
   // Terminal runs are immutable: late or duplicate frames for a closed run_id cannot revive or mutate it.
   if (wire.run_id && fold.runs[wire.run_id]?.endedAt != null) return;
@@ -149,17 +88,18 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
   // Engines reuse ids between runs; each run keeps its own rows.
   const scoped = (kind: string, id: string) => `${kind}:${wire.run_id ?? ""}:${id}`;
   const log = (label: string, detail: string | null, tone: TimelineEntry["tone"] = "neutral", call?: string) =>
-    fold.timeline.push({ seq: wire.seq, ts: wire.ts, label, detail, tone, ...(call ? { call } : {}) });
+    mutableTimeline(fold).push({ seq: wire.seq, ts: wire.ts, label, detail, tone, ...(call ? { call } : {}) });
   const endRun = (outcome: RunSpan["outcome"]) => {
     const id = wire.run_id;
     if (!id) return;
-    const span = fold.runs[id];
-    fold.runs[id] = { startedAt: span?.startedAt ?? wire.ts, endedAt: wire.ts, outcome };
+    const runs = mutableRuns(fold);
+    const span = runs[id];
+    runs[id] = { startedAt: span?.startedAt ?? wire.ts, endedAt: wire.ts, outcome };
   };
 
   switch (event.type) {
     case "RUN_STARTED":
-      if (wire.run_id) fold.runs[wire.run_id] = { startedAt: wire.ts, endedAt: null, outcome: null };
+      if (wire.run_id) mutableRuns(fold)[wire.run_id] = { startedAt: wire.ts, endedAt: null, outcome: null };
       log("Run started", null);
       break;
     case "RUN_FINISHED": {
@@ -341,14 +281,14 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
             }]
             : [];
         });
-        if (wire.run_id) fold.sent[wire.run_id] = sent;
+        if (wire.run_id) mutableSent(fold)[wire.run_id] = sent;
         if (sent.length > 0) {
           const at = fold.items.findIndex(
             (item) => item.kind === "message" && item.role === "user" && item.runId === wire.run_id,
           );
           if (at >= 0) {
             const item = fold.items[at];
-            if (item?.kind === "message") fold.items[at] = { ...item, attachments: sent };
+            if (item?.kind === "message") mutableItems(fold)[at] = { ...item, attachments: sent };
           }
         }
       } else if (event.name === "crew.bot_result") {
@@ -456,6 +396,7 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
       } else if (event.name === "context.compacted" || event.name === "context.compaction_failed") {
         if (fold.items.some(isRunningCompactionActivity)) {
           fold.items = fold.items.filter((item) => !isRunningCompactionActivity(item));
+          fold.itemsCloned = true;
           fold.index = new Map(fold.items.map((item, at) => [item.key, at]));
         }
         const notice = compactionSettledNotice(event.name, event.value);
@@ -465,7 +406,7 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
       } else if (event.name === "usage") {
         fold.usage = event.value;
       } else if (event.name === "background.task.started" || event.name === "background.task.progress" || event.name === "background.task.ended") {
-        const res = applyBackgroundTaskEvent(fold.backgroundTasks, event.name, event.value, wire.ts);
+        const res = applyBackgroundTaskEvent(mutableBackgroundTasks(fold), event.name, event.value, wire.ts);
         if (res?.notice) put(fold, { ...base, key: `notice:${wire.seq}`, ...res.notice });
         if (res?.timeline) log(res.timeline.label, res.timeline.detail, res.timeline.tone);
       } else if (event.name === "tool.heartbeat") {
@@ -474,11 +415,11 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
         const task = readStoppedTask(event.value);
         if (task) {
           const key = "stopped:" + (wire.run_id ?? "");
-          const at = fold.items.findIndex((item) => item.key === key);
-          if (at === -1) put(fold, { ...base, key, kind: "stopped", tasks: [task] });
+          const at = fold.index.get(key);
+          if (at === undefined) put(fold, { ...base, key, kind: "stopped", tasks: [task] });
           else {
             const item = fold.items[at];
-            if (item?.kind === "stopped") fold.items[at] = { ...item, tasks: [...item.tasks, task] };
+            if (item?.kind === "stopped") mutableItems(fold)[at] = { ...item, tasks: [...item.tasks, task] };
           }
         }
       }
@@ -516,41 +457,31 @@ export function withoutRewound(events: readonly WireThreadEvent[]): readonly Wir
   return events.filter((wire) => !ranges.some(({ after, before }) => wire.seq > after && wire.seq < before));
 }
 
+interface FoldResult {
+  projected: Pick<ThreadLog, "items" | "timeline" | "runs" | "subagents" | "backgroundTasks" | "toolHeartbeat" | "usage" | "sent">;
+  itemIndex: Map<string, number>;
+  suppressedMessages: Set<string>;
+  botResultTaskIds: Set<string>;
+}
+
 function fold(
   threadId: string,
   log: ThreadLog,
   events: readonly WireThreadEvent[],
   incremental: boolean,
   engineName: string | null,
-): Pick<ThreadLog, "items" | "timeline" | "runs" | "subagents" | "backgroundTasks" | "toolHeartbeat" | "usage" | "sent"> {
-  const suppressedMessages = new Set<string>();
-  const botResultTaskIds = new Set<string>();
-  if (incremental) {
-    for (const item of log.items) {
-      if (item.kind === "bot_result") {
-        botResultTaskIds.add(item.taskId);
-        if (item.fallbackMessageId) suppressedMessages.add(item.fallbackMessageId);
-      }
-    }
-  }
-  const baseLog = incremental ? log : emptyLog;
-  const working: Fold = {
-    threadId,
-    items: [...baseLog.items],
-    index: new Map(baseLog.items.map((item, at) => [item.key, at])),
-    timeline: [...baseLog.timeline],
-    runs: { ...baseLog.runs },
-    subagents: [...baseLog.subagents],
-    backgroundTasks: { ...baseLog.backgroundTasks },
-    toolHeartbeat: baseLog.toolHeartbeat,
-    usage: baseLog.usage,
-    sent: { ...baseLog.sent },
-    suppressedMessages,
-    botResultTaskIds,
-  };
-  for (const event of withoutRewound(events)) applyEvent(working, event, engineName);
+  reusedMeta: LogMeta | null,
+): FoldResult {
+  const working = createFold(threadId, log, incremental, reusedMeta);
+  const activeEvents = incremental ? events : withoutRewound(events);
+  for (let i = 0; i < activeEvents.length; i += 1) applyEvent(working, activeEvents[i]!, engineName);
   const { items, timeline, runs, subagents, backgroundTasks, toolHeartbeat, usage, sent } = working;
-  return { items, timeline, runs, subagents, backgroundTasks, toolHeartbeat, usage, sent };
+  return {
+    projected: { items, timeline, runs, subagents, backgroundTasks, toolHeartbeat, usage, sent },
+    itemIndex: working.index,
+    suppressedMessages: working.suppressedMessages,
+    botResultTaskIds: working.botResultTaskIds,
+  };
 }
 
 /**
@@ -565,34 +496,72 @@ export function applyEvents(
   incoming: readonly WireThreadEvent[],
   engineName: string | null = null,
 ): ThreadLog {
-  const seen = new Set(log.seen);
-  const fresh: WireThreadEvent[] = [];
-  for (const event of incoming) {
-    if (seen.has(event.seq)) continue;
-    seen.add(event.seq);
-    fresh.push(event);
-  }
-  if (fresh.length === 0) return log;
-  fresh.sort((a, b) => a.seq - b.seq);
+  if (incoming.length === 0) return log;
 
-  const first = fresh[0];
-  const inOrder = first !== undefined && first.seq > log.lastSeq;
+  // Fast path: incoming seqs are strictly ascending and all greater than `log.lastSeq`.
+  let monotonic = true;
+  let prevSeq = log.lastSeq;
+  for (let i = 0; i < incoming.length; i += 1) {
+    const seq = incoming[i]!.seq;
+    if (seq <= prevSeq) {
+      monotonic = false;
+      break;
+    }
+    prevSeq = seq;
+  }
+
+  let fresh: readonly WireThreadEvent[];
+  let inOrder: boolean;
+  if (monotonic) {
+    fresh = incoming;
+    inOrder = true;
+  } else {
+    const accepted: WireThreadEvent[] = [];
+    const batchSeen = incoming.length > 1 ? new Set<number>() : null;
+    for (let i = 0; i < incoming.length; i += 1) {
+      const event = incoming[i]!;
+      if (log.seen.has(event.seq) || batchSeen?.has(event.seq)) continue;
+      batchSeen?.add(event.seq);
+      accepted.push(event);
+    }
+    if (accepted.length === 0) return log;
+    if (accepted.length > 1) accepted.sort((a, b) => a.seq - b.seq);
+    fresh = accepted;
+    inOrder = fresh[0]!.seq > log.lastSeq;
+  }
+
+  const meta = logMeta.get(log);
+  const canTakeOwnership = meta?.owned === true;
+  if (canTakeOwnership) meta.owned = false;
+
+  const seen = extendSeen(log.seen, fresh);
   const rewound = fresh.some((event) => rewoundThrough(event) !== null);
   const events = inOrder
-    ? [...log.events, ...fresh]
-    : [...log.events, ...fresh].sort((a, b) => a.seq - b.seq);
-  const projected = inOrder && !rewound
-    ? fold(threadId, log, fresh, true, engineName)
-    : fold(threadId, emptyLog, events, false, engineName);
+    ? log.events.concat(fresh)
+    : log.events.concat(fresh).sort((a, b) => a.seq - b.seq);
+
+  const incremental = inOrder && !rewound;
+  const { projected, itemIndex, suppressedMessages, botResultTaskIds } = incremental
+    ? fold(threadId, log, fresh, true, engineName, canTakeOwnership ? meta : null)
+    : fold(threadId, emptyLog, events, false, engineName, null);
+
   const priorSkills = inOrder ? log.skillEvents : undefined;
   const stamps = (priorSkills ? fresh : events).filter(({ event }) =>
     event.type === "RUN_STARTED" || event.type === "RUN_FINISHED" || event.type === "RUN_ERROR" ||
     (event.type === "CUSTOM" && (event.name === "skill.loaded" || event.name === "thread.rewound")));
-  return {
+
+  const next: ThreadLog = {
     events,
     skillEvents: !priorSkills ? stamps : stamps.length ? [...priorSkills, ...stamps] : priorSkills,
     seen,
     lastSeq: Math.max(log.lastSeq, fresh.at(-1)?.seq ?? 0),
     ...projected,
   };
+  logMeta.set(next, {
+    owned: true,
+    itemIndex,
+    suppressedMessages,
+    botResultTaskIds,
+  });
+  return next;
 }

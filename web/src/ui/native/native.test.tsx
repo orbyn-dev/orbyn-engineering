@@ -335,6 +335,33 @@ describe("NativeSelect", () => {
     expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
     expect(document.activeElement).toBe(trigger);
   });
+
+  it("portals its listbox into an ancestor open dialog so top-layer modals remain interactive", () => {
+    function DialogSelectHarness() {
+      const [val, setVal] = useState("fast");
+      return (
+        <dialog open data-testid="modal-host">
+          <NativeSelect options={OPTIONS} value={val} onChange={setVal} ariaLabel="Dialog effort" />
+        </dialog>
+      );
+    }
+
+    render(<DialogSelectHarness />);
+    const dialog = screen.getByTestId("modal-host");
+    const trigger = screen.getByRole("button", { name: "Dialog effort" });
+
+    fireEvent.click(trigger);
+
+    const listbox = screen.getByRole("listbox", { name: "Dialog effort" });
+    expect(dialog.contains(listbox)).toBe(true);
+    expect(listbox.parentElement).toBe(dialog);
+    expect(listbox.parentElement).not.toBe(document.body);
+
+    fireEvent.click(screen.getByRole("option", { name: "Balanced" }));
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    expect(trigger).toHaveTextContent("Balanced");
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+  });
 });
 
 describe("ContextMenu", () => {
