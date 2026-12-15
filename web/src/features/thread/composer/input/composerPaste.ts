@@ -1,6 +1,6 @@
 import type { ClipboardEvent, MutableRefObject } from "react";
 import { readThreadFile } from "../../api";
-import { pasteFiles } from "../../../../product/composer/pasteFiles";
+import { pasteFiles } from "../../../../product/composer/clipboard/pasteFiles";
 import {
   CHIP_MIME,
   chipsFromClipboard,

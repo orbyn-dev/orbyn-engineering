@@ -19,7 +19,7 @@ import { Menu } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
 import { ErrorState, Loading, NarrowBack } from "../../../product/ui/states";
 import { ACCESS, shownAccess } from "../../../product/composer/access";
-import { pasteFiles, UNREADABLE_IMAGE } from "../../../product/composer/pasteFiles";
+import { pasteFiles, UNREADABLE_IMAGE } from "../../../product/composer/clipboard/pasteFiles";
 import { UnmanagedLabel } from "../../../product/engines/UnmanagedLabel";
 import { isUnmanaged } from "../../../product/engines/unmanaged";
 import { ModelPickerTrigger, sizeComposerField } from "../../thread";

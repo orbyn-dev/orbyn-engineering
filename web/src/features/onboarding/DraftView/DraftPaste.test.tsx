@@ -1,13 +1,13 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { EngineStatus, Project } from "../../api/types";
-import { installMockFetch } from "../../test-support";
-import { wire, wireWrites } from "../../wire.test-support";
-import { useUi } from "../../product/state/ui";
-import { useWorkspace } from "../../product/state/workspace";
-import { DRAFT_KEY, useDraftStore } from "../../product/state/draftStore";
-import { DraftView } from "./DraftView";
+import type { EngineStatus, Project } from "../../../api/types";
+import { installMockFetch } from "../../../test-support";
+import { wire, wireWrites } from "../../../wire.test-support";
+import { useUi } from "../../../product/state/ui";
+import { useWorkspace } from "../../../product/state/workspace";
+import { DRAFT_KEY, useDraftStore } from "../../../product/state/draftStore";
+import { DraftView } from "./index";
 
 const created = () => wireWrites().filter((call) => call.method === "POST" && call.path === "/api/threads");
 const uploads = () => wire().filter((call) => /^\/api\/threads\/[^/]+\/attachments\?/.test(call.path));
