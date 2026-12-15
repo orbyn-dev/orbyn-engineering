@@ -84,20 +84,59 @@ fn cursor_options_carry_model_mode_runtime_policy_and_mcp() {
 }
 
 #[test]
-fn muse_options_are_model_and_effort_only() {
+fn muse_options_carry_model_effort_mode_sandbox_and_mcp_url() {
     let mut spec = run_spec();
     spec.model = Some("muse-spark-1.3-contributor".into());
+    spec.mode = PermissionMode::Supervised;
     assert_eq!(
         muse(&spec),
-        json!({"model": "muse-spark-1.3-contributor", "effort": "high"})
+        json!({
+            "model": "muse-spark-1.3-contributor",
+            "effort": "high",
+            "mode": "supervised",
+            "disableSandbox": false,
+            "mcpUrl": "http://127.0.0.1:1/mcp/x",
+        })
     );
 
+    spec.mode = PermissionMode::Auto;
+    let auto_opts = muse(&spec);
+    assert_eq!(auto_opts["mode"], "auto");
+    assert_eq!(auto_opts["disableSandbox"], false);
+
     spec.mode = PermissionMode::FullAccess;
-    let options = muse(&spec);
-    assert!(
-        options.get("mode").is_none(),
-        "the host states the ask mode; the core never sends one that skips approvals"
+    spec.mcp_url = None;
+    let full_opts = muse(&spec);
+    assert_eq!(full_opts["mode"], "full-access");
+    assert_eq!(full_opts["disableSandbox"], true);
+    assert!(full_opts.get("mcpUrl").is_none());
+}
+
+#[test]
+fn opencode_options_carry_model_effort_mcp_disabled_skills_and_compaction() {
+    let mut spec = run_spec();
+    spec.model = Some("anthropic/claude-sonnet-4".into());
+    let options = super::opencode(&spec);
+    assert_eq!(
+        options,
+        json!({
+            "model": "anthropic/claude-sonnet-4",
+            "effort": "high",
+            "mcpUrl": "http://127.0.0.1:1/mcp/x",
+            "disableBackgroundCompaction": true,
+        })
     );
+    assert!(options.get("disabledSkills").is_none());
+
+    spec.options
+        .insert("disabledSkills".into(), "skill-a, skill-b".into());
+    spec.options
+        .insert("disableBackgroundCompaction".into(), "false".into());
+    spec.mcp_url = None;
+    let custom = super::opencode(&spec);
+    assert_eq!(custom["disabledSkills"], json!(["skill-a", "skill-b"]));
+    assert_eq!(custom["disableBackgroundCompaction"], false);
+    assert!(custom.get("mcpUrl").is_none());
 }
 
 #[test]

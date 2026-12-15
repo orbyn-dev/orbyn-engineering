@@ -8,6 +8,7 @@ mod limits;
 #[cfg(test)]
 #[path = "usage/limits_tests.rs"]
 pub(crate) mod limits_tests;
+mod opencode_usage;
 mod profile;
 mod report;
 mod scan;
@@ -106,6 +107,7 @@ pub(crate) enum Engine {
     Codex,
     Muse,
     Pi,
+    Opencode,
 }
 
 pub struct UsageCenter {
@@ -114,7 +116,7 @@ pub struct UsageCenter {
     /// The scan in flight, if any. A read that finds one waits for it instead of starting a
     /// second; this lock is never held while scanning, so the progress read can take it.
     inflight: Arc<Mutex<Option<ScanFlight>>>,
-    progress: Arc<[EngineProgress; 4]>,
+    progress: Arc<[EngineProgress; 5]>,
     #[cfg(test)]
     scans_started: std::sync::atomic::AtomicU32,
     #[cfg(test)]

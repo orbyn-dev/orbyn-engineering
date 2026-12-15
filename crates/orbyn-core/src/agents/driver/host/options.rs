@@ -162,9 +162,11 @@ pub fn cursor(spec: &RunSpec) -> Value {
     super::cursor::open_options(spec, None, None)
 }
 
-/// Muse Code: the model id and effort its session and turn start accept. The approval
-/// mode is the family's own ask setting, so no mode is sent from here.
+/// Muse Code: model, effort, approval mode (`supervised`, `auto`, `full-access`),
+/// sandbox override (`disableSandbox` for full-access), and the run's MCP endpoint.
 pub fn muse(spec: &RunSpec) -> Value {
+    use orbyn_contracts::PermissionMode;
+
     let mut options = Map::new();
     if let Some(model) = &spec.model {
         options.insert("model".into(), json!(model));
@@ -172,6 +174,64 @@ pub fn muse(spec: &RunSpec) -> Value {
     if let Some(effort) = &spec.effort {
         options.insert("effort".into(), json!(effort));
     }
+    let mode = match spec.mode {
+        PermissionMode::Auto => "auto",
+        PermissionMode::FullAccess => "full-access",
+        PermissionMode::Supervised | PermissionMode::AutoEdits | PermissionMode::NoApprovals => {
+            "supervised"
+        }
+    };
+    options.insert("mode".into(), json!(mode));
+    options.insert(
+        "disableSandbox".into(),
+        json!(spec.mode == PermissionMode::FullAccess),
+    );
+    if let Some(url) = &spec.mcp_url {
+        options.insert("mcpUrl".into(), json!(url));
+    }
+    Value::Object(options)
+}
+
+/// OpenCode: model, effort, the run's MCP endpoint, optional `disabledSkills`,
+/// and `disableBackgroundCompaction` (on by default unless explicitly set to `false`/`0`).
+pub fn opencode(spec: &RunSpec) -> Value {
+    let mut options = Map::new();
+    if let Some(model) = &spec.model {
+        options.insert("model".into(), json!(model));
+    }
+    if let Some(effort) = &spec.effort {
+        options.insert("effort".into(), json!(effort));
+    }
+    if let Some(url) = &spec.mcp_url {
+        options.insert("mcpUrl".into(), json!(url));
+    }
+    if let Some(raw) = spec
+        .options
+        .get("disabledSkills")
+        .or_else(|| spec.options.get("disabled_skills"))
+    {
+        let skills: Vec<String> = serde_json::from_str::<Vec<String>>(raw)
+            .ok()
+            .unwrap_or_else(|| {
+                raw.split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .collect()
+            });
+        if !skills.is_empty() {
+            options.insert("disabledSkills".into(), json!(skills));
+        }
+    }
+    let disable_bg_compaction = spec
+        .options
+        .get("disableBackgroundCompaction")
+        .or_else(|| spec.options.get("disable_background_compaction"))
+        .is_none_or(|value| !matches!(value.as_str(), "0" | "false"));
+    options.insert(
+        "disableBackgroundCompaction".into(),
+        json!(disable_bg_compaction),
+    );
     Value::Object(options)
 }
 
