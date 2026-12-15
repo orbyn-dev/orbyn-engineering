@@ -1,82 +1,12 @@
+import { reviewSwitch } from "./workspace/reviewSwitch";
+import { fixtures, PATCH } from "./workspace/reviewFixtures";
 import { expect, test, type Locator, type Page, type Response } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { openDetails, startProject, threadIdOf, type PullFixture, type Service } from "./service";
+import { openDetails, startProject, threadIdOf, type Service } from "./service";
 
 /** The pull request surface through the real service and a stand-in `gh` that keeps state. */
-
-const PATCH = "@@ -1,2 +1,3 @@\n keep\n-old\n+new\n+more";
-const fixtures: PullFixture[] = [
-  {
-    number: 1,
-    title: "First layer",
-    changedFiles: 2,
-    createdAt: "2026-08-01T00:00:00Z",
-    body: "Why this exists.",
-    headRefName: "feat-one",
-    baseRefName: "main",
-    author: { login: "ada" },
-    labels: [{ name: "bug" }],
-    reviewDecision: "APPROVED",
-    statusCheckRollup: [{ conclusion: "SUCCESS", status: "COMPLETED" }],
-    checks: [
-      { name: "unit", state: "SUCCESS", bucket: "pass", link: "https://example.com/1", workflow: "CI", description: "" },
-      { name: "fork", state: "PENDING", bucket: "pending", link: "https://github.com/o/r/actions/runs/555", workflow: "CI", description: "Awaiting approval" },
-    ],
-    issueComments: [{ id: 11, body: "Looks close.", user: { login: "grace" }, created_at: "2026-10-01T00:00:00Z" }],
-    threads: [
-      {
-        id: "T_1",
-        isResolved: false,
-        path: "src/a.ts",
-        line: 2,
-        comments: { nodes: [{ databaseId: 21, body: "Rename this.", author: { login: "grace" }, createdAt: "2026-10-01T00:00:00Z" }] },
-      },
-    ],
-    timeline: [
-      { id: 31, event: "labeled", actor: { login: "ada" }, created_at: "2026-10-01T00:00:00Z" },
-      { id: 32, event: "reviewed", user: { login: "grace" }, submitted_at: "2026-10-02T00:00:00Z" },
-    ],
-    files: [
-      { filename: "src/a.ts", status: "modified", additions: 2, deletions: 1, patch: PATCH },
-      { filename: "src/b.ts", status: "added", additions: 1, deletions: 0, patch: "@@ -0,0 +1 @@\n+b" },
-    ],
-    // GitHub's own state: the viewer marked the first file viewed on GitHub itself.
-    viewed: ["src/a.ts"],
-    commits: [
-      {
-        sha: "a1b2c3d4e5f6",
-        commit: { message: "Rename the helper\n\nWith more detail.", committer: { date: "2026-10-01T00:00:00Z" } },
-        author: { login: "ada" },
-        files: [{ filename: "src/a.ts", status: "modified", additions: 2, deletions: 1, patch: PATCH }],
-      },
-      {
-        sha: "f6e5d4c3b2a1",
-        commit: { message: "Add the second file", committer: { date: "2026-10-02T00:00:00Z" } },
-        author: { login: "grace" },
-        files: [{ filename: "src/b.ts", status: "added", additions: 1, deletions: 0, patch: "@@ -0,0 +1 @@\n+b" }],
-      },
-    ],
-  },
-  { number: 2, title: "Second layer", createdAt: "2026-08-02T00:00:00Z", headRefName: "feat-two", baseRefName: "feat-one", isDraft: true, author: { login: "grace" }, labels: [{ name: "docs" }] },
-  // The viewer is asked to review it, so its page offers the review.
-  { number: 3, title: "Unrelated fix", createdAt: "2026-08-03T00:00:00Z", headRefName: "fix-three", author: { login: "ada" }, reviewers: ["me"] },
-  { number: 4, title: "Old idea", createdAt: "2026-08-04T00:00:00Z", headRefName: "old-four", state: "CLOSED", author: { login: "ada" } },
-  { number: 5, title: "Shipped work", createdAt: "2026-08-05T00:00:00Z", headRefName: "shipped-five", state: "MERGED", author: { login: "ada" } },
-  {
-    number: 6,
-    title: "Marked later",
-    createdAt: "2026-08-06T00:00:00Z",
-    headRefName: "feat-six",
-    state: "MERGED",
-    author: { login: "ada" },
-    files: [
-      { filename: "src/g.ts", status: "modified", additions: 2, deletions: 1, patch: PATCH },
-      { filename: "src/h.ts", status: "added", additions: 1, deletions: 0, patch: "@@ -0,0 +1 @@\n+h" },
-    ],
-  },
-];
 
 let service: Service;
 let projectId = "";
@@ -85,7 +15,7 @@ let ambientForgeCalls = "";
 const detail = (page: Page, title: string) => page.getByRole("article", { name: title });
 const openPull = async (page: Page, title: string) => {
   await page.goto(`${service.page}#/pulls`);
-  await page.getByRole("button", { name: new RegExp(title) }).click();
+  await page.getByRole("option", { name: new RegExp(title) }).click();
   await expect(detail(page, title)).toBeVisible();
   return detail(page, title);
 };
@@ -126,8 +56,14 @@ test("the GitHub fixture keeps unselected ambient forge CLIs out of discovery", 
   expect(readFileSync(ambientForgeCalls, "utf8")).toBe("");
 });
 
+test("Reviews opens inline and keeps the same filter and list through delayed switches", async ({ page }) => {
+  await reviewSwitch(page, `${service.page}#/pulls`);
+});
+
 test("the list filters by author, label, checks and draft, and by a label typed in the search", async ({ page }) => {
   await page.goto(`${service.page}#/pulls`);
+  await page.getByRole("button", { name: "More review options" }).click();
+  await page.getByRole("menuitem", { name: "Table view" }).click();
   const rows = page.locator(".pull-rows > li");
   await expect(rows).toHaveCount(3);
   const panel = page.getByRole("dialog", { name: "Filters" });
@@ -184,6 +120,8 @@ test("the list filters by author, label, checks and draft, and by a label typed 
 
 test("a row's comment count comes from the service's details, review comments included", async ({ page }) => {
   await page.goto(`${service.page}#/pulls`);
+  await page.getByRole("button", { name: "More review options" }).click();
+  await page.getByRole("menuitem", { name: "Table view" }).click();
   const first = page.locator(".pull-rows > li", { hasText: "First layer" });
   // The tooltip shows on hover; its words are in the page, hidden until then.
   await expect(first.locator('.pull-comments-cell [role="tooltip"]')).toHaveText("2 comments, including review comments");
@@ -191,6 +129,8 @@ test("a row's comment count comes from the service's details, review comments in
 
 test("the list sorts, switches state from the pills and comes back from a pull request", async ({ page }) => {
   await page.goto(`${service.page}#/pulls`);
+  await page.getByRole("button", { name: "More review options" }).click();
+  await page.getByRole("menuitem", { name: "Table view" }).click();
   const rows = page.locator(".pull-rows > li");
   await expect(rows).toHaveCount(3);
   const panel = page.getByRole("dialog", { name: "Filters" });
@@ -426,7 +366,7 @@ test("merge takes a method from the menu, strips credits and can wait for checks
 
   // Back to the list the way a person goes: the sidebar.
   await page.getByRole("link", { name: /^Reviews/ }).click();
-  await expect(page.locator(".pull-rows > li").first()).toBeVisible();
+  await expect(page.getByRole("option").first()).toBeVisible();
 });
 
 test("a merge is refused when the branch moved after the page was read, and Reload reads it again", async ({ page }) => {
@@ -480,13 +420,15 @@ test("a merge is refused when the branch moved after the page was read, and Relo
 test("a merged pull request can be reverted", async ({ page }) => {
   await page.goto(`${service.page}#/pulls`);
   await page.getByRole("button", { name: "Merged", exact: true }).click();
-  await page.getByRole("button", { name: /Shipped work/ }).click();
+  await page.getByRole("option", { name: /Shipped work/ }).click();
   await moreAction(page, detail(page, "Shipped work"), "Revert changes");
   await expect.poll(() => service.ghCalls().some((call) => call.join(" ") === "pr revert 5")).toBe(true);
 });
 
 test("rows close and reopen, one at a time or selected together", async ({ page }) => {
   await page.goto(`${service.page}#/pulls`);
+  await page.getByRole("button", { name: "More review options" }).click();
+  await page.getByRole("menuitem", { name: "Table view" }).click();
   await page.getByRole("button", { name: "Close #1" }).click();
   await page.getByRole("dialog", { name: "Close #1?" }).getByRole("button", { name: "Close pull request" }).click();
   await expect.poll(() => service.ghPull(1).state).toBe("CLOSED");

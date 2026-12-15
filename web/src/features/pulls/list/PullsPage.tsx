@@ -19,12 +19,11 @@ import { ConfirmDialog } from "../../../ui/Dialog";
 import { PageBar } from "../../../product/ui/PageBar";
 import { ErrorState } from "../../../product/ui/states";
 import { BranchNoPull } from "../detail/BranchNoPull";
-import { PullDetail } from "../detail/PullDetail";
-import { PullRepoScope } from "../detail/pullRepo";
+import { ReviewWorkspace } from "../rail/ReviewWorkspace";
 import { RowMergeDialog } from "../detail/MergeDialog";
 import { PullsToolbar } from "./PullsToolbar";
 import type { ToolbarRepository } from "./toolbarTypes";
-import { PullListRail } from "../rail/PullListRail";
+import { matchesRail } from "../rail/PullListRail";
 import { PullRows, PullsHead, PullsSkeleton } from "./PullRows";
 import { DetailsBanner, NoPulls, NoRepoPulls, OfflineBanner, RateLimitBanner, RepoReadFailedBanner, SignedOut, Unreachable } from "./PullStates";
 import { useProjectRepoPulls } from "./useProjectRepoPulls";
@@ -58,7 +57,7 @@ interface PullPlace {
 
 const createPullPlace = (): PullPlace => ({ row: { current: null } });
 
-export function PullsPage() {
+export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews" | "table" }) {
   const place = useQueuePlace(createPullPlace);
   const [text, setText] = useState(place.query?.text ?? "");
   const [tokens, setTokens] = useState<string[]>(place.query?.tokens ?? []);
@@ -66,10 +65,9 @@ export function PullsPage() {
   const [sort, setSort] = useState<PullSort>(place.query?.sort ?? defaultSort);
   const [filters, setFilters] = useState<PullFilters>(place.query?.filters ?? noFilters);
   const route = useRoute();
-  const selected = route.name === "pulls" && route.project !== undefined && route.number !== undefined ? { project: route.project, number: route.number, repo: route.repo } : null;
-  // A row's Crew run marker names the Run tab in the address, because the shell keys the page by that address and the
-  // navigation remounts it: a state held here would be gone by the time the detail page mounts. Every other way in
-  // names no tab, so it opens the page on its first one.
+  const [table, setTable] = useState(initialView === "table");
+  const [needle, setNeedle] = useState("");
+  const addressed = route.name === "pulls" && route.project !== undefined && route.number !== undefined ? { project: route.project, number: route.number, repo: route.repo } : null;
   const openOnRun = route.name === "pulls" && route.run === true;
   const setSelected = (next: { project: string; number: number; run?: boolean; repo?: string } | null) =>
     navigate(next ? { name: "pulls", project: next.project, number: next.number, ...(next.run ? { run: true } : {}), ...(next.repo ? { repo: next.repo } : {}) } : { name: "pulls" });
@@ -86,11 +84,11 @@ export function PullsPage() {
   const asked = useMemo(() => statesToAsk(filters.states), [filters.states]);
   const projectReposRead = useAsync(
     filters.project ? `pulls:project-repos:${filters.project}` : "pulls:project-repos:none",
-    (signal) => (filters.project ? pullsApi.projectRepos(filters.project, signal) : Promise.resolve([])),
+    async (signal) => ({ project: filters.project, repos: filters.project ? await pullsApi.projectRepos(filters.project, signal) : [] }),
     { keep: true },
   );
   const projectRepos = useMemo(
-    () => (filters.project ? (projectReposRead.data ?? []) : []),
+    () => (filters.project && projectReposRead.data?.project === filters.project ? projectReposRead.data.repos : []),
     [filters.project, projectReposRead.data],
   );
   const multiRepo = filters.project !== null && projectRepos.length > 1;
@@ -156,7 +154,7 @@ export function PullsPage() {
   };
   // Coming back from a pull request, by any way, reads the list again: what it did may have changed a row.
   const wasOpen = useRef(false);
-  const open = selected !== null;
+  const open = addressed !== null;
   useEffect(() => {
     if (wasOpen.current && !open) refresh();
     wasOpen.current = open;
@@ -189,8 +187,8 @@ export function PullsPage() {
   const partialLoading = repoPulls.active && repoPulls.anyReady && repoPulls.loadingRepos > 0;
   const refreshing = repoPulls.active ? repoPulls.refreshing : list.status === "ready" && list.refreshing;
   // Until repository discovery settles, the general list can show the same number in a different repository.
-  const scopeReady = !filters.project || (projectReposRead.status === "ready" && !projectReposRead.refreshing);
-  const rememberRow = useQueueReturn(".pull-rows .pull-open", scopeReady && !open && !loading && !refreshing && !filterWaiting && !partialLoading, place.row);
+  const scopeReady = !filters.project || (projectReposRead.status === "ready" && projectReposRead.data.project === filters.project && !projectReposRead.refreshing);
+  const rememberRow = useQueueReturn(table ? ".pull-rows .pull-open" : ".pulls-rail-item", scopeReady && !open && !loading && !refreshing && !filterWaiting && !partialLoading, place.row);
   const openRow = (entry: PullRowEntry, run = false) => {
     place.query = { text, tokens, submitted, sort, filters, repoByProject };
     rememberRow(detailsKey(entry.project_id, entry.pull.number, entry.repo_id));
@@ -326,35 +324,27 @@ export function PullsPage() {
       </div>
     );
   }
-  if (selected) {
-    const detailPane = (
-      <PullRepoScope repoId={selected.repo} key={`${selected.project}:${selected.repo ?? ""}:${selected.number}`}>
-        <PullDetail
-          layout="page"
-          projectId={selected.project}
-          number={selected.number}
-          initialTab={openOnRun ? "run" : undefined}
-          onOpen={(number) => setSelected({ project: selected.project, number, repo: selected.repo })}
-        />
-      </PullRepoScope>
-    );
-    if (!threeCol) return <div className="pulls-page">{detailPane}</div>;
+  // A plain Reviews address previews the first match without adding a history entry.
+  // Direct links keep their exact repository even when the list is still arriving.
+  const split = threeCol && (!table || open);
+  const first = split && scopeReady && !signedOut ? rows.find((entry) => matchesRail(entry, needle, nameOf)) : undefined;
+  const selected = addressed ?? (first ? { project: first.project_id, number: first.pull.number, repo: first.repo_id } : null);
+  if (selected || !table) {
     return (
-      <div className="pulls-page pulls-workspace" data-layout="list-detail">
-        <PullListRail
-          rows={rows}
-          selected={selected}
-          filters={filters}
-          onFilters={setFilters}
-          openCount={count((pull) => pull.state === "open")}
-          draftCount={count((pull) => pull.state === "open" && pull.draft)}
-          loading={loading}
-          onRetry={failure || unreachable ? refreshByPerson : undefined}
-          projectName={nameOf}
-          onSelect={(entry) => openRow(entry)}
-        />
-        <div className="pulls-workspace-detail">{detailPane}</div>
-      </div>
+      <ReviewWorkspace
+        wide={threeCol} selected={selected} run={openOnRun}
+        onOpen={(number) => { if (selected) setSelected({ ...selected, number }); }}
+        signedOut={signedOut} forge={forgeLabel} checking={forges.status === "loading"}
+        unfiltered={!needle && !criteria.length && filters.states.includes("open")}
+        rows={scopeReady && !signedOut ? rows : []} needle={needle} onNeedle={setNeedle}
+        onTable={() => { setTable(true); if (open) setSelected(null); }}
+        onRefresh={refreshByPerson} refreshing={refreshing} filters={filters}
+        onFilters={(next) => { setFilters(next); setTable(false); if (open) setSelected(null); }}
+        openCount={count((pull) => pull.state === "open")}
+        draftCount={count((pull) => pull.state === "open" && pull.draft)}
+        loading={loading || !scopeReady} onRetry={failure || unreachable ? refreshByPerson : undefined}
+        projectName={nameOf} onSelect={(entry) => openRow(entry)}
+      />
     );
   }
 
@@ -362,8 +352,9 @@ export function PullsPage() {
     <div className="pulls-page">
       <PageBar
         actions={
-          phone ? undefined : (
+          phone ? <button type="button" className="btn btn-small" onClick={() => setTable(false)}>Reviews</button> : (
             <>
+              <button type="button" className="btn btn-small" onClick={() => setTable(false)}>Back to Reviews</button>
               {details.status === "failed" ? (
                 <span className="pulls-upd pulls-upd-details">
                   Details unavailable {"\u00b7"}{" "}

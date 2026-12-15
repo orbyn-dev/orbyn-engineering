@@ -1,4 +1,4 @@
-import { readProjects } from "../../../lib/readProjects";
+import { readProjects } from "../../../lib/async/readProjects";
 import { ChevronRight, Lock } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useModelStore } from "../../../product/state/modelStore";

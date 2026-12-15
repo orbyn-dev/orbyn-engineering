@@ -1,4 +1,4 @@
-import { readProjects } from "../../lib/readProjects";
+import { readProjects } from "../../lib/async/readProjects";
 import { forgetProjectImages, invalidateProjectImages } from "../projects/projectImages";
 import { useMemo } from "react";
 import { create } from "zustand";

@@ -63,12 +63,13 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
   const repoId = usePullRepo(), api = pullsIn(repoId);
   // Quiet refreshes normally preserve the previous result, even on error. Keep the page
   // visible, but never use that result as proof that Forgejo dependencies are clear.
+  const [validated, setValidated] = useState(false);
   const [quietRead, setQuietRead] = useState<"checking" | "unknown" | null>(null);
   const detail = useAsync(`pull:${projectId}${repoPart(repoId)}:${number}`, async (signal, how) => {
     if (how.background) setQuietRead("checking");
     try {
       const next = await api.detail(projectId, number, signal, how.background ? undefined : { priority: "foreground" }, how.force);
-      if (!signal.aborted) setQuietRead(null);
+      if (!signal.aborted) { setValidated(true); setQuietRead(null); }
       return next;
     } catch (error) {
       if (!signal.aborted) setQuietRead("unknown");
@@ -91,7 +92,7 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
   const projects = useVisibleProjects();
   const [confirm, setConfirm] = useState<"close" | "delete_branch" | null>(null);
   // The merge menu and the merge dialog offer the same two options: one state, for this pull request.
-  const { auto: savedAuto, setAuto, deleteBranch: deleteAfter, setDeleteBranch: setDeleteAfter } = useMergeOptions(projectId, number);
+  const { auto: savedAuto, setAuto, deleteBranch: deleteAfter, setDeleteBranch: setDeleteAfter } = useMergeOptions(projectId, number, repoId);
   const [mergeMenu, setMergeMenu] = useState<{ x: number; y: number } | null>(null);
   const loadedAt = useMemo(() => (detail.data ? Date.now() : null), [detail.data]);
   // The pull request's Crew run: the Run tab and the header's marker are the run link read's one answer.
@@ -157,6 +158,19 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
     void extras.reloadNow();
   } });
   const loaded = detail.data as PullRequestDetail;
+  if (page && !validated) {
+    return (
+      <article className="pull-page" aria-label={loaded.pull.title}>
+        {pageHead(<h1 tabIndex={-1} data-page-title>{loaded.pull.title}</h1>)}
+        <div className="pull-page-body">
+          {detail.status === "error" || quietRead === "unknown" ? (
+            <div role="alert">Couldn’t refresh this review. <button className="btn btn-small" type="button" onClick={() => void detail.reloadNow()}>Retry</button></div>
+          ) : <div role="status">Checking for updates…</div>}
+          <p className="pull-summary">{loaded.body}</p>
+        </div>
+      </article>
+    );
+  }
   // A cached approval must not enable either Merge surface during a fresh dependency check.
   const pending = detail.refreshing ? "checking" : detail.status === "error" ? "unknown" : quietRead;
   const current = loaded.forge === "forgejo" && pending ? { ...loaded, mergeable: pending } : loaded;
@@ -168,7 +182,8 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
   const waitingForChecks = scoped && checkList.status !== "ready";
   const failedCheck = checkList.data?.find((check) => check.state === "fail" && check.blocking !== false);
   const offline = connection === "offline";
-  const gate = waitingForChecks ? { enabled: false, hint: checkList.error ? "Check the pull request before merging." : "Loading checks…" }
+  const gate = pending && loaded.forge !== "forgejo" ? { enabled: false, hint: pending === "checking" ? "Checking for updates…" : "Refresh this review before merging." }
+    : waitingForChecks ? { enabled: false, hint: checkList.error ? "Check the pull request before merging." : "Loading checks…" }
     : mergeGate(pull, mergeable, { offline, auto, forge: forgeLabel });
   const open = pull.state === "open";
   const { run, update, act, work, checkout } = createPullActions({

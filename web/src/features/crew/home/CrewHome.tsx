@@ -1,4 +1,4 @@
-import { readProjects } from "../../../lib/readProjects";
+import { readProjects } from "../../../lib/async/readProjects";
 import { useEffect, useId, useMemo, useState, type JSX } from "react";
 import type { ApiFailure } from "../../../api/client";
 import type { Project } from "../../../api/types";

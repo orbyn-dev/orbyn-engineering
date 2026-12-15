@@ -3,6 +3,8 @@ import { expect, test } from "@playwright/test";
 test("resume the first unread file, then return to the same PR queue", async ({ page }) => {
   await page.goto("/__mock/scenario/pulls-resume");
   await page.goto("/#/pulls");
+  await page.getByRole("button", { name: "More review options" }).click();
+  await page.getByRole("menuitem", { name: "Table view" }).click();
   await page.getByRole("button", { name: "Review requested", exact: true }).click();
   const row = page.locator(".pull-open").filter({ hasText: "Return to the page people came from" });
   await row.press("Enter");
@@ -36,4 +38,53 @@ test("review linked work and cancel an editable investigation without sending it
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await page.goBack();
   await expect(issue).toBeFocused();
+});
+
+test("Issues opens directly into the filtered desktop queue and safely replaces delayed detail", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1440, height: 820 });
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/api/issues/item?*", async (route) => {
+    if (new URL(route.request().url()).searchParams.get("key") === "409") await gate;
+    await route.continue();
+  });
+  await page.goto("/__mock/scenario/issue-triage?to=/%23/issues");
+  const rail = page.getByRole("region", { name: "Issues list" });
+  const detail = page.getByRole("region", { name: "Issue details" });
+  const first = rail.getByRole("button", { name: /Login sends/ });
+  await expect(first).toHaveAttribute("aria-current", "true");
+  await expect(detail.getByRole("heading", { name: /Login sends/ })).toBeVisible();
+  await expect(rail.locator(".iss-open[aria-current=true]")).toHaveCount(1);
+  expect((await rail.locator(".iss-toolbar").boundingBox())!.height).toBeLessThan(135);
+  await page.screenshot({ path: info.outputPath("desktop-issues.png") });
+  const filter = rail.getByRole("searchbox");
+  await filter.fill("picker");
+  await expect(rail.locator(".iss-open")).toHaveCount(2);
+  await expect(detail.getByRole("heading", { name: "Issue #409" })).toBeVisible();
+  await expect(detail.getByRole("link", { name: "Open on GitHub" })).toHaveCount(0);
+  await rail.getByRole("button", { name: /Icon picker search/ }).click();
+  await expect(detail.getByRole("heading", { name: /Icon picker search/ })).toBeVisible();
+  release();
+  await expect(detail.getByRole("link", { name: "Open on Linear" })).toHaveAttribute("href", /ORB-91/);
+  await expect(filter).toHaveValue("picker");
+  for (const width of [1440, 1160]) {
+    await page.setViewportSize({ width, height: 820 });
+    const left = await rail.boundingBox();
+    const right = await detail.boundingBox();
+    expect(left!.x + left!.width).toBeLessThanOrEqual(right!.x + 1);
+    expect(left!.width).toBeGreaterThanOrEqual(228);
+    for (const pane of [rail, detail, rail.locator(".iss-table")]) {
+      expect(await pane.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+    }
+  }
+  await page.setViewportSize({ width: 390, height: 820 });
+  await expect(rail).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: /Icon picker search/ })).toBeVisible();
+  await page.getByRole("link", { name: "Back to Issues" }).click();
+  await expect(page.getByRole("searchbox", { name: "Search issues" })).toHaveValue("picker");
+  await expect(page.locator(".iss-open")).toHaveCount(2);
+  await page.setViewportSize({ width: 900, height: 760 });
+  for (const row of await page.locator(".iss-rows .iss-sub, .iss-rows .iss-open").all()) {
+    expect(await row.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+  }
 });
