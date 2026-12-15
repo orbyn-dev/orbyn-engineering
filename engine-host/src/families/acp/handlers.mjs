@@ -69,7 +69,10 @@ export function createRequestHandlers({
       throw acpError(cause);
     }
     sessions.set(session.id, session);
-    return { engineSessionId: session.engineSessionId };
+    return {
+      engineSessionId: session.engineSessionId,
+      ...(session.permissionModes === undefined ? {} : { permissionModes: session.permissionModes }),
+    };
   };
 
   /**
@@ -212,6 +215,17 @@ export function createRequestHandlers({
         return { outcome: "rejected", messageId: request.messageId };
       }
     }
+    const hasPendingRequest = () => {
+      if ((session.inFlightRuntimeRequests ?? 0) > 0) return true;
+      for (const entry of pending.values()) {
+        if (entry.session === session) return true;
+      }
+      return false;
+    };
+    const promptSteer = session.hooks.steersWithPrompt?.(session.init) === true;
+    if (promptSteer && hasPendingRequest()) {
+      return { outcome: "rejected", messageId: request.messageId };
+    }
     let blocks;
     try {
       blocks = await promptBlocks(session, request.text, undefined);
@@ -221,6 +235,36 @@ export function createRequestHandlers({
     }
     if (run.done || session.broken || session.processGone || session.closing || session.run !== run || run.steering) {
       return { outcome: "rejected", messageId: request.messageId };
+    }
+    if (promptSteer) {
+      if (hasPendingRequest()) return { outcome: "rejected", messageId: request.messageId };
+      run.steering = true;
+      try {
+        const decision = run.steerBoundary?.onSteerQueued({
+          previousPromptSettled: run.promptSettled === true,
+          hasPendingSteers: (run.pendingSteers?.length ?? 0) > 0,
+          hasAssistantReply: run.hasAssistantReply === true,
+        });
+        if (decision === "defer") (run.pendingSteers ??= []).push(request.messageId);
+        else if (decision === "finalize_prior_reply") {
+          run.hasAssistantReply = false;
+          run.completedPreSteerReply = false;
+        }
+        run.generation += 1;
+        const generation = run.generation;
+        run.promptSettled = false;
+        run.lastErrorDetail = undefined;
+        const promise = session.connection.request("session/prompt", { sessionId: session.engineSessionId, prompt: blocks }, { timeoutMs: 0 });
+        run.prompt = promise;
+        trackPrompt(session, run, promise, generation);
+        return { outcome: "accepted", messageId: request.messageId };
+      } catch (cause) {
+        ctx.log({ type: "steerRejected", kind: acpError(cause).kind });
+        failRun(session, run, cause);
+        return { outcome: "rejected", messageId: request.messageId };
+      } finally {
+        run.steering = false;
+      }
     }
     run.steering = true;
     try {
@@ -310,7 +354,7 @@ export function createRequestHandlers({
       return null;
     }
     if (decision.behavior === "deny" || !isRecord(decision.answers)) {
-      answerAsk(entry, { action: "cancel" });
+      answerAsk(entry, entry.cancelResult ?? { action: "cancel" });
       return null;
     }
     const answers = formAnswers(entry.form, decision);
@@ -370,7 +414,10 @@ export function createRequestHandlers({
     const session = makeSessionState(`models-${request.id}`, {}, agent, spawn);
     try {
       await startSession(request, session);
-      const sessionNewMeta = mergeSessionMeta(request.options?._meta, session.hooks.sessionMeta);
+      const hookMeta = typeof session.hooks.sessionMetaFor === "function"
+        ? session.hooks.sessionMetaFor(session.init, request.options, [])
+        : session.hooks.sessionMeta;
+      const sessionNewMeta = mergeSessionMeta(request.options?._meta, hookMeta);
       const result = await session.connection.request(
         "session/new",
         {
@@ -382,7 +429,7 @@ export function createRequestHandlers({
       );
       session.engineSessionId = text(result?.sessionId);
       const configOptions = normalizeConfigOptions(result?.configOptions) ?? [];
-      return withInitializeMetadata(acpModelCatalog({ configOptions, models: result?.models }, agent.id), session.init);
+      return withInitializeMetadata(acpModelCatalog({ configOptions, models: result?.models, modes: result?.modes }, agent.id), session.init);
     } catch (cause) {
       throw acpError(cause);
     } finally {

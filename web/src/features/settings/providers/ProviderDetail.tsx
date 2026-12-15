@@ -25,6 +25,7 @@ import { ClaudePathBanner, ClaudePathSettings } from "./ClaudePath";
 import { GEMINI_ACP_DETAIL_NOTICE } from "./providerDetailFamily";
 import { KeyStorageRow } from "../engineHost/KeyStorage";
 import { EngineGapCard } from "../engineHost/NeedsAttention";
+import { AntigravityCard } from "./antigravity/AntigravityCard";
 import "./providersUnified.css";
 
 /** True when an OpenCode version string reports a major version below the 2.0.0 minimum. */
@@ -138,6 +139,7 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
         {claudePath ? <ClaudePathSettings /> : null}
       </SettingGroup>
       {family === "gemini" ? <p className="setting-line-desc">{GEMINI_ACP_DETAIL_NOTICE}</p> : null}
+      {family === "antigravity" ? <AntigravityCard instanceId={engine.id} onRefresh={() => void recheck()} /> : null}
       {claudePath ? null : <EngineHostCard engineId={family} />}
       <EngineGapCard engine={engine} />
       {engine.installed && !engine.update_command && engine.manual_hint && !engine.compatibility ? <p className="setting-line-desc">{engine.manual_hint}</p> : null}

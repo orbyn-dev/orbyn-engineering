@@ -35,6 +35,27 @@
 // The `default` entry has no quirks, so the generic parser, the agent's own tool naming and the
 // generic model catalog apply.
 
+import {
+  ANTIGRAVITY_CLIENT_CAPABILITIES,
+  ANTIGRAVITY_DEFAULT_ENV,
+  ANTIGRAVITY_STRIPPED_ENV,
+  antigravityAdvertisedModes,
+  antigravityPermissionDisposition,
+  antigravitySessionMeta,
+  antigravitySessionMode,
+  antigravitySteersWithPrompt,
+  createAntigravityPromptSteerBoundary,
+  isAntigravityUserInputRequest,
+  makeAntigravityUserInputForm,
+  normalizeAntigravityLogicalMode,
+  normalizeAntigravitySessionUpdate,
+  normalizeAntigravityToolCall,
+  readAntigravityProfileMcpNames,
+  waitForProfileMcpServers,
+  withAntigravityPermissionWarnings,
+} from "./acp/antigravity.mjs";
+import { extractAntigravityElicitationForm } from "./acp/forms.mjs";
+
 const isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 const trimmed = (value) => (typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined);
 
@@ -315,12 +336,29 @@ export const ACP_AGENTS = Object.freeze({
     backendSeparator: ":",
   }),
   antigravity: Object.freeze({
-    extractElicitationForm: undefined,
-    normalizeToolCall: undefined,
+    extractElicitationForm: extractAntigravityElicitationForm,
+    normalizeToolCall: normalizeAntigravityToolCall,
+    normalizeSessionUpdate: normalizeAntigravitySessionUpdate,
     launchArgsFor: antigravityLaunchArgs,
     defaultModelSentinel: "antigravity-default",
-    stripAmbientEnv: Object.freeze(["GOOGLE_API_KEY", "GEMINI_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS"]),
-    modeMap: Object.freeze({ supervised: "default", auto_edits: "auto_edit", full_access: "yolo" }),
+    modelEfforts: "current-model",
+    stripAmbientEnv: ANTIGRAVITY_STRIPPED_ENV,
+    stripAmbientEnvCaseInsensitive: true,
+    defaultEnv: ANTIGRAVITY_DEFAULT_ENV,
+    clientCapabilities: ANTIGRAVITY_CLIENT_CAPABILITIES,
+    acceptsUnadvertisedHttpMcp: true,
+    sessionMetaFor: antigravitySessionMeta,
+    normalizeLogicalMode: normalizeAntigravityLogicalMode,
+    resolveWireMode: antigravitySessionMode,
+    advertisedModes: antigravityAdvertisedModes,
+    permissionDisposition: antigravityPermissionDisposition,
+    permissionWarnings: withAntigravityPermissionWarnings,
+    isUserInputRequest: isAntigravityUserInputRequest,
+    extractUserInputForm: makeAntigravityUserInputForm,
+    steersWithPrompt: antigravitySteersWithPrompt,
+    createPromptSteerBoundary: createAntigravityPromptSteerBoundary,
+    readProfileMcpNames: readAntigravityProfileMcpNames,
+    waitForProfileMcpServers,
   }),
   grok: Object.freeze({
     extractElicitationForm: undefined,

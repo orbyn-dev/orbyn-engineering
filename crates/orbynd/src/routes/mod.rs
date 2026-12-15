@@ -8,6 +8,8 @@ pub mod account;
 mod agent_device;
 #[path = "engines/agent_mcp.rs"]
 mod agent_mcp;
+#[path = "engines/antigravity.rs"]
+mod antigravity;
 #[path = "devices/assets.rs"]
 mod assets;
 #[path = "account/auth.rs"]
@@ -144,6 +146,9 @@ mod account_logging_tests;
 #[cfg(test)]
 #[path = "account/account_tests.rs"]
 mod account_tests;
+#[cfg(test)]
+#[path = "engines/antigravity_tests.rs"]
+mod antigravity_tests;
 #[cfg(test)]
 #[path = "crew_ops/crew_add_check_tests.rs"]
 mod crew_add_check_tests;
@@ -331,6 +336,7 @@ pub fn router(state: AppState) -> Router {
         .merge(pulls::routes())
         .merge(usage::routes())
         .merge(engines::routes(state.clone()))
+        .merge(antigravity::routes(state.clone()))
         .merge(automations::routes())
         .merge(blocks::routes())
         .merge(preview::routes())

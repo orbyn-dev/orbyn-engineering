@@ -127,7 +127,7 @@ async fn the_progress_read_never_waits_on_a_scan_and_a_second_read_joins_it() {
         .unwrap();
     let progress = center.scan_progress();
     assert!(progress.running);
-    assert_eq!(progress.engines.len(), 4);
+    assert_eq!(progress.engines.len(), 5);
     // A refresh while it runs joins it.
     let second = {
         let (center, settings) = (center.clone(), settings.clone());
@@ -177,9 +177,9 @@ async fn a_second_scan_starts_every_engine_from_zero() {
     let settings = crate::store::default_settings();
     center.report(None, &settings, None).await.unwrap();
     // The first scan left a finished count on the last engine (as a scan of 20 files would).
-    center.progress[3].set_total(20);
+    center.progress[4].set_total(20);
     for _ in 0..20 {
-        center.progress[3].file_done();
+        center.progress[4].file_done();
     }
     center.forget();
     let second = {

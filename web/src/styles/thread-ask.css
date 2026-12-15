@@ -417,3 +417,20 @@
 .approval[data-pending] .approval-target code { white-space: pre-wrap; overflow-wrap: anywhere; }
 .approval-scope { align-self: flex-end; color: var(--color-muted); font-size: var(--text-meta); }
 .approval[data-pending] .approval-line button:disabled { opacity: .6; cursor: not-allowed; }
+.approval-security-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-warnBorder);
+  border-radius: var(--radius-10);
+  background: var(--color-warnSoft);
+  color: var(--color-warnText);
+  font-size: var(--text-small);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.approval-security-warning svg {
+  flex: none;
+  margin-top: 2px;
+}

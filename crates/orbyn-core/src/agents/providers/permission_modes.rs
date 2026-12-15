@@ -26,6 +26,23 @@ pub fn offered(family: &str) -> Vec<PermissionMode> {
     }
 }
 
+/// Modes a provider offers when its live session advertises ACP `availableModes`.
+/// Antigravity exposes `Auto` only when `"auto"` is advertised in `availableModes`.
+pub fn offered_for_session(family: &str, available_modes: &[&str]) -> Vec<PermissionMode> {
+    let mut modes = offered(family);
+    if family == "antigravity"
+        && available_modes.iter().any(|mode| *mode == "auto")
+        && !modes.contains(&Auto)
+    {
+        let pos = modes
+            .iter()
+            .position(|mode| *mode == FullAccess)
+            .unwrap_or(modes.len());
+        modes.insert(pos, Auto);
+    }
+    modes
+}
+
 /// Whether an engine offers no approvals, the one mode of an engine that never asks (Cursor on the host).
 /// Such an engine refuses a run start in any other saved mode instead of falling back to Supervised.
 pub fn never_asks(modes: &[PermissionMode]) -> bool {
@@ -91,5 +108,28 @@ mod tests {
         // The run start refuses these; the override runs the turn without approvals.
         assert_eq!(effective(&cursor, Supervised), NoApprovals);
         assert_eq!(effective(&cursor, AutoEdits), NoApprovals);
+    }
+
+    #[test]
+    fn antigravity_exposes_auto_only_when_advertised_in_available_modes() {
+        assert_eq!(
+            offered_for_session("antigravity", &["default"]),
+            [Supervised, AutoEdits, FullAccess]
+        );
+        assert_eq!(
+            offered_for_session("antigravity", &["default", "auto"]),
+            [Supervised, AutoEdits, Auto, FullAccess]
+        );
+        assert_eq!(
+            effective(
+                &offered_for_session("antigravity", &["default", "auto"]),
+                Auto
+            ),
+            Auto
+        );
+        assert_eq!(
+            offered_for_session("opencode", &["default", "auto"]),
+            [Supervised, AutoEdits, FullAccess]
+        );
     }
 }

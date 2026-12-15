@@ -15,6 +15,7 @@ use crate::util::{now, parse_time};
 pub(super) struct LimitsReads {
     generation: Arc<AtomicU64>,
     notify: OnceLock<Notify>,
+    pub(super) antigravity: super::antigravity_limits::AntigravityLimitsCache,
 }
 
 impl LimitsReads {
@@ -27,6 +28,7 @@ impl LimitsReads {
     /// configuration change does not fence either.
     pub(super) fn forget(&self) {
         self.generation.fetch_add(1, Ordering::SeqCst);
+        self.antigravity.forget();
         if let Some(notify) = self.notify.get() {
             notify("limits");
         }
@@ -43,16 +45,35 @@ impl Core {
     /// `force` is a person's refresh: it asks the driver again and skips nothing else.
     /// There is no kept report to skip, and the fences below hold either way, so a
     /// refresh can never answer with another account's figures.
-    pub async fn engine_limits(&self, id: &str, _force: bool) -> Result<EngineLimits> {
+    pub async fn engine_limits(&self, id: &str, force: bool) -> Result<EngineLimits> {
         // Observe invalidation before lookup can resolve an older configuration.
         let epoch = self.engines.change_epoch();
         let generation = self.usage.limits.generation();
         let driver = self.engines.driver(id)?;
+        let family = driver.family();
         let report = driver.limits().await;
         if generation != self.usage.limits.generation() || epoch != self.engines.change_epoch() {
             return Err(CoreError::EngineUnavailable(
                 "The engine's limits changed while they were being read. Read them again.".into(),
             ));
+        }
+        if family == "antigravity" && matches!(report, Ok(None)) {
+            let probe = driver.probe().await;
+            return self
+                .usage
+                .limits
+                .antigravity
+                .read(
+                    id,
+                    probe.path,
+                    &self.config.data_dir,
+                    generation,
+                    epoch,
+                    force,
+                    || self.usage.limits.generation(),
+                    || self.engines.change_epoch(),
+                )
+                .await;
         }
         let report = report?.ok_or_else(|| {
             CoreError::Unsupported("This engine does not report its limits.".into())
@@ -82,7 +103,19 @@ impl Core {
     pub async fn limits_overview(&self, force: bool) -> Result<LimitsOverview> {
         let mut engines = Vec::new();
         let mut unavailable = Vec::new();
-        let installed = self.engines.limits_engine_ids().await?;
+        let mut installed = self.engines.limits_engine_ids().await?;
+        let antigravity_allowed = self
+            .config
+            .engines
+            .known_engine_ids
+            .as_ref()
+            .is_none_or(|ids| ids.iter().any(|id| id == "antigravity"));
+        if !installed.iter().any(|id| id == "antigravity")
+            && antigravity_allowed
+            && super::antigravity_limits::has_managed_runtime(&self.config.data_dir)
+        {
+            installed.push("antigravity".to_owned());
+        }
         let reads = installed.iter().map(|id| self.engine_limits(id, force));
         for (id, read) in installed
             .iter()

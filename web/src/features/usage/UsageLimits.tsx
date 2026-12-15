@@ -15,8 +15,9 @@ const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const two = (n: number) => String(n).padStart(2, "0");
 
-/** The window's name as the design words it: "5-hour window", "Weekly limit". */
-function windowName(label: string, minutes: number | null | undefined): string {
+/** The window's name: Codex maps durations ("5-hour window", "Weekly limit"); other engines keep their descriptive labels. */
+function windowName(engineId: string, label: string, minutes: number | null | undefined): string {
+  if (engineId !== WINDOW_ENGINE && label.trim() !== "") return label.trim();
   const m = minutes === null || minutes === undefined ? null : Number(minutes);
   if (m === 10080) return "Weekly limit";
   if (m && m >= 1440 && m % 1440 === 0) return `${m / 1440}-day window`;
@@ -140,15 +141,19 @@ export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsVi
   const claudeNote = signedOut || codexFailed
     ? `${nameOf("claude")} doesn\u2019t report one.`
     : `${nameOf("claude")} doesn\u2019t report one. Usage is on the Usage tab.`;
+  const windowEngines = data.engines.filter(
+    (entry) => entry.engine !== "claude" && entry.engine !== WINDOW_ENGINE && entry.windows.length > 0,
+  );
+  const windowEngineIds = new Set(windowEngines.map((entry) => entry.engine));
   const others = [
     ...new Set([
       ...(engines ?? []).filter((engine) => engine.installed).map((engine) => engine.id),
       ...data.engines.map((entry) => entry.engine),
       ...data.unavailable.map((entry) => entry.engine),
     ]),
-  ].filter((id) => id !== "claude" && id !== WINDOW_ENGINE);
+  ].filter((id) => id !== "claude" && id !== WINDOW_ENGINE && !windowEngineIds.has(id));
   const listed = others.length > 0 || codexFailed;
-  const empty = !claude && !codex && !listed;
+  const empty = !claude && !codex && windowEngines.length === 0 && !listed;
   const plan = (id: string) => reported.get(id)?.plan;
   const title = (id: string) => (plan(id) ? `${nameOf(id)} · ${plan(id)}` : nameOf(id));
 
@@ -183,13 +188,27 @@ export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsVi
             </div>
           ) : codexWindows.length > 0 ? (
             codexWindows.map((entry) => (
-              <WindowRow onCheck={onCheck} key={entry.id} name={windowName(entry.label, entry.window_minutes)} used={entry.used_percent} resets={entry.resets_at} />
+              <WindowRow onCheck={onCheck} key={entry.id} name={windowName(WINDOW_ENGINE, entry.label, entry.window_minutes)} used={entry.used_percent} resets={entry.resets_at} />
             ))
           ) : (
             <NotReportedRow label="Subscription window" />
           )}
         </section>
       ) : null}
+      {windowEngines.map((entry) => (
+        <section key={entry.engine} className="limit-group" aria-label={title(entry.engine)}>
+          <h2>{title(entry.engine)}</h2>
+          {entry.windows.map((window) => (
+            <WindowRow
+              onCheck={onCheck}
+              key={window.id}
+              name={windowName(entry.engine, window.label, window.window_minutes)}
+              used={window.used_percent}
+              resets={window.resets_at}
+            />
+          ))}
+        </section>
+      ))}
       {listed ? (
         <section className="limit-group" aria-label="Reported by each engine">
           <h2>Reported by each engine</h2>

@@ -182,6 +182,13 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/engines/{id}/install-recommended"),
     ("POST", "/api/engines/{id}/native-sessions/delete"),
     ("POST", "/api/engines/{id}/update"),
+    ("PUT", "/api/engines/antigravity/config"),
+    ("POST", "/api/engines/antigravity/auth/start"),
+    ("POST", "/api/engines/antigravity/auth/submit"),
+    ("POST", "/api/engines/antigravity/auth/cancel"),
+    ("POST", "/api/engines/antigravity/auth/logout"),
+    ("POST", "/api/engines/antigravity/runtime/install"),
+    ("DELETE", "/api/engines/antigravity/runtime"),
     (
         "POST",
         "/api/projects/{project_id}/engines/{engine}/notice/acknowledge",

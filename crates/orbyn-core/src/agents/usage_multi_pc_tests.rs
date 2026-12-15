@@ -497,7 +497,7 @@ async fn three_pcs_merge_all_providers_filter_devices_and_preserve_privacy() {
     assert_approx(local_total_cost, 120.0, "pc1 local cost");
     assert!(local_report.engines.iter().all(|e| !matches!(
         e.engine.as_str(),
-        "opencode" | "fx" | "acp" | "acme-acp" | "antigravity" | "grok"
+        "opencode" | "fx" | "acp" | "acme-acp" | "grok"
     )));
 
     // 3. Per-peer filters (`pc-workstation` and `pc-linux`), while `devices` lists all 3 PCs.

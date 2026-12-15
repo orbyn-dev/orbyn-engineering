@@ -192,7 +192,7 @@ impl UsageCenter {
                     .map(|((day, model, tier), tokens)| {
                         let resolved = resolve_model(settings, &model);
                         let estimated_cost = price_for(settings, &resolved, &tier)
-                            .map(|price| split_total(&cost_split(tokens, price)));
+                            .map(|price| split_total(&cost_split(tokens, price.as_ref())));
                         SyncedUsageEntry {
                             day,
                             model,

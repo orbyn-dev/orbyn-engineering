@@ -12,8 +12,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{ChildStdin, ChildStdout};
 use tokio::time::Instant;
 
-use super::UpdateMapper;
-use crate::agents::driver::pipes::spawn_engine_with;
+use super::{UpdateMapper, spawn_confined_for};
 use crate::agents::driver::{EngineEvent, NativeSessionReplay, ProbeDir};
 use crate::error::{CoreError, Result};
 use crate::host::process::{ManagedChild, ResolvedCommand};
@@ -64,10 +63,10 @@ pub(super) fn offer(v2: bool) -> Value {
 /// all optional there; a version 2 agent reads `info` and `capabilities`.
 pub(super) fn initialize_params() -> Value {
     let client = json!({"name":"orbyn","version":env!("CARGO_PKG_VERSION")});
-    json!({"protocolVersion":2,"info":client,"capabilities":{"auth":{"terminal":{}}},
+    json!({"protocolVersion":2,"info":client,"capabilities":{"auth":{"terminal":{}},"elicitation":{"form":{}}},
         "clientInfo":client,
         "clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false,
-            "auth":{"terminal":true}}})
+            "auth":{"terminal":true},"elicitation":{"form":{}}}})
 }
 
 /// Whether an `initialize` failure is the agent's own refusal (an error reply or a version
@@ -350,10 +349,11 @@ impl Connection {
         command: &ResolvedCommand,
         engine: &CustomEngine,
         env: &[(&str, &str)],
+        family: &str,
         dir: &Path,
     ) -> Result<Self> {
         let args: Vec<OsString> = engine.args.iter().map(OsString::from).collect();
-        let process = spawn_engine_with(command, &args, dir, env)?;
+        let process = spawn_confined_for(family, command, &args, dir, env, None)?;
         Ok(Self {
             child: process.child,
             stdin: process.stdin,
@@ -501,6 +501,7 @@ pub(super) async fn perform(
     command: ResolvedCommand,
     engine: &CustomEngine,
     env: &[(&str, &str)],
+    family: &str,
     op: Operation<'_>,
 ) -> Result<Output> {
     match &op {
@@ -529,13 +530,11 @@ pub(super) async fn perform(
         Operation::Capabilities => {}
     }
     let dir = ProbeDir::new()?;
-    let mut connection = Connection::start(&command, engine, env, dir.path())?;
+    let mut connection = Connection::start(&command, engine, env, family, dir.path())?;
     let result = async {
         let v2 = v2_enabled();
-        let first = match connection.call("initialize", offer(v2), None, None).await {
-            Ok((init, _)) => accept_version(init, v2),
-            Err(error) => Err(error),
-        };
+        let init = connection.call("initialize", offer(v2), None, None).await;
+        let first = init.and_then(|(v, _)| accept_version(v, v2));
         let init = match first {
             Ok(init) => {
                 tracing::debug!(version = ?init.get("protocolVersion"), "ACP handshake");
@@ -568,11 +567,10 @@ pub(super) async fn perform(
                 let (_, mut events) = connection
                     .call(call.method, call.params, Some(&mut mapper), Some(id))
                     .await?;
-                for event in mapper.close() {
-                    if let EngineEvent::Agui(event) = event {
-                        events.push(event);
-                    }
-                }
+                events.extend(mapper.close().into_iter().filter_map(|e| match e {
+                    EngineEvent::Agui(ev) => Some(ev),
+                    _ => None,
+                }));
                 if !call.replays && !events.is_empty() {
                     return Err(CoreError::EngineUnavailable(
                         "The agent replayed history while resuming.".into(),

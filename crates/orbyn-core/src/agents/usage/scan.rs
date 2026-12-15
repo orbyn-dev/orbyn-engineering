@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
+use super::antigravity_history::{CachedAntigravityDb, scan_antigravity};
 use super::profile::{display_path, history_home, history_root};
 use super::scanners::{Inference, scan_claude, scan_codex, scan_muse, scan_pi_with_stem};
 use super::{Engine, FileTotals, STANDARD_TIER};
@@ -73,6 +74,7 @@ impl Scan {
 #[derive(Default, Clone)]
 pub(super) struct ScanCache {
     pub(super) files: HashMap<PathBuf, Cached>,
+    pub(super) antigravity: HashMap<PathBuf, CachedAntigravityDb>,
 }
 
 /// How far one engine's scan has got, readable while it runs. `total` is 0 until the engine's
@@ -113,10 +115,14 @@ impl EngineProgress {
 
 pub(super) fn scan_engine(
     engine: Engine,
+    data_dir: Option<&Path>,
     cache: &mut ScanCache,
     stop: Option<&tokio_util::sync::CancellationToken>,
     progress: &EngineProgress,
 ) -> ScanResult {
+    if engine == Engine::Antigravity {
+        return scan_antigravity(data_dir, cache, stop, progress);
+    }
     let Some(root) = history_root(engine).filter(|root| root.is_dir()) else {
         progress.reset();
         return ("no_history".to_owned(), 0, 0, FileTotals::new(), None);
@@ -149,6 +155,7 @@ fn read_file(engine: Engine, path: &Path, cache: &mut ScanCache) -> Option<Scan>
                 .unwrap_or("pi");
             Scan::Inferences(scan_pi_with_stem(reader, stem))
         }
+        Engine::Antigravity => unreachable!("Antigravity uses SQLite scan_antigravity"),
     };
     cache.files.insert(
         path.to_path_buf(),
@@ -213,11 +220,12 @@ pub(super) fn scan_root(
 pub(super) type ScanResult = (String, u32, u32, FileTotals, Option<String>);
 
 /// The engines a scan reads, in the order a report lists them.
-pub(super) const SCANNED: [(&str, Engine); 4] = [
+pub(super) const SCANNED: [(&str, Engine); 5] = [
     ("claude", Engine::Claude),
     ("codex", Engine::Codex),
     ("muse", Engine::Muse),
     ("pi", Engine::Pi),
+    ("antigravity", Engine::Antigravity),
 ];
 
 /// What one scan read, shared by every read that joined it.

@@ -108,6 +108,8 @@ pub struct Core {
     pub(crate) repos: crate::repos::RepoDesk,
     /// Engine API keys, kept in the OS keychain only (`credentials`).
     pub(crate) credentials: crate::credentials::Credentials,
+    /// Option B Antigravity profile isolation, 4-method auth, and managed runtime.
+    pub antigravity: Arc<crate::agents::antigravity::AntigravityManager>,
     /// Personal-library environment-set values, kept in the OS keychain only, in their own service (`credentials::env_sets`).
     pub(crate) env_sets: crate::credentials::EnvSets,
     /// Pushes published global `default_theme` changes to streaming environment subscribers.
@@ -235,6 +237,13 @@ impl Core {
         )
         .0;
         account.set_environment_theme_tx(environment_theme_tx.clone());
+        let credentials = Self::system_credentials();
+        let antigravity = Arc::new(crate::agents::antigravity::AntigravityManager::new(
+            config.data_dir.clone(),
+            store.clone(),
+            credentials.clone(),
+            http.clone(),
+        ));
         let core = Self {
             config,
             timings,
@@ -306,7 +315,8 @@ impl Core {
             code_runs: crate::tools::mcp::code::CodeRuns::new(),
             issues: crate::issues::IssueDesk::new(Self::issue_credentials()),
             repos: crate::repos::RepoDesk::default(),
-            credentials: Self::system_credentials(),
+            credentials,
+            antigravity,
             env_sets: Self::issue_env_sets(),
             environment_theme_tx,
             _lock: lock,
