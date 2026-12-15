@@ -31,12 +31,16 @@ export function ReviewWorkspace({ wide, run, signedOut, forge, checking, unfilte
     : onRetry ? <div className="pulls-rail-empty" role="status">Reviews unavailable</div>
     : unfiltered ? <NoPulls />
     : <div className="pulls-rail-empty" role="status">No matching pull requests</div>;
+  const list = (
+    <PullListRail {...rail} loading={loading || checking}
+      emptyLabel={signedOut ? "Sign in to see pull requests" : unfiltered ? "No open pull requests" : undefined} />
+  );
   if (!wide) {
-    return <div className="pulls-page pulls-compact">{detail ?? <>{heading}{signedOut ? notice : <PullListRail {...rail} />}</>}</div>;
+    return <div className="pulls-page pulls-compact">{detail ?? <>{heading}{signedOut ? notice : list}</>}</div>;
   }
   return (
     <div className="pulls-page pulls-workspace" data-layout="list-detail">
-      <PullListRail {...rail} />
+      {list}
       <div key={JSON.stringify(selected)} className="pulls-workspace-detail">{detail ?? <>{heading}{notice}</>}</div>
     </div>
   );

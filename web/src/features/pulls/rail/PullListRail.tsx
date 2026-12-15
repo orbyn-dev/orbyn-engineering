@@ -19,6 +19,7 @@ export interface PullListRailProps {
   openCount: number;
   draftCount: number;
   loading: boolean;
+  emptyLabel?: string;
   onRetry?(): void;
   projectName(id: string): string;
   onSelect(entry: PullRowEntry): void;
@@ -57,6 +58,7 @@ export function PullListRail({
   openCount,
   draftCount,
   loading,
+  emptyLabel = "No matching pull requests",
   onRetry,
   projectName,
   onSelect,
@@ -161,7 +163,7 @@ export function PullListRail({
       >
         {visible.length === 0 && !onRetry ? (
           <li className="pulls-rail-empty" role="presentation">
-            {loading ? "Loading pull requests…" : "No matching pull requests"}
+            {loading ? "Loading pull requests…" : needle.trim() ? "No matching pull requests" : emptyLabel}
           </li>
         ) : (
           visible.map((entry, idx) => {

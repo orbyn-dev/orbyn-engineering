@@ -205,6 +205,10 @@
   font-size: var(--text-meta);
   text-align: center;
 }
+.pulls-workspace-detail > :is(.pulls-block, .pulls-rail-empty) {
+  padding: 20px 28px;
+  text-align: start;
+}
 .pulls-rail-item {
   display: flex;
   align-items: flex-start;

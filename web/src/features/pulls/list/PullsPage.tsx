@@ -338,7 +338,7 @@ export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews"
         wide={threeCol} selected={selected} run={openOnRun}
         onOpen={(number) => { if (selected) setSelected({ ...selected, number }); }}
         signedOut={signedOut} forge={forgeLabel} checking={forges.status === "loading"}
-        unfiltered={!needle && !criteria.length && filters.states.includes("open")}
+        unfiltered={!needle.trim() && !criteria.length && filters.states.includes("open")}
         rows={scopeReady && !signedOut ? rows : []} needle={needle} onNeedle={setNeedle}
         onTable={() => { setTable(true); if (open) setSelected(null); }}
         onRefresh={refreshByPerson} refreshing={refreshing} filters={filters}
