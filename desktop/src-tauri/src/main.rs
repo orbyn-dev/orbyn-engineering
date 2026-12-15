@@ -623,8 +623,7 @@ fn main() {
                     open_link(&handle, url.to_string());
                 }
             }
-            // The shell reports lock, battery and low-power state so the service can
-            // pause background refreshes; it starts before the service it tells.
+            // Report lock, battery and low-power state before the service starts.
             power::start(&handle);
             // Core schedules the app update check (startup, every six hours) and asks the
             // shell for it, so the setting and ORBYN_OFFLINE are honoured in one place.
@@ -672,9 +671,10 @@ fn main() {
     app.run(|app, event| match event {
         RunEvent::Exit => {
             app_update::shutdown(app);
+            browser::shutdown();
             app.state::<activity::KeepAwake>().set(false);
             if let Some(core) = app.state::<Core>().0.lock().expect("core slot").take() {
-                core.stop();
+                core.stop_on_exit();
             }
         }
         #[cfg(target_os = "macos")]

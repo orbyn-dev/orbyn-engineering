@@ -19,9 +19,11 @@ use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 use url::Url;
 
+mod limiter;
 mod page_js;
 mod policy;
 
+pub use limiter::shutdown;
 pub use policy::is_loopback;
 
 /// The most one image may weigh: the service's own limit, repeated here so an oversized capture
@@ -207,20 +209,19 @@ fn needs_page(request: &Request, serves_page_reads: bool) -> bool {
             && (request.console_ms.is_some() || request.metrics || request.probe.is_some()))
 }
 
-/// Loads one page for the service and answers it. The work runs on a thread of its own: a webview
-/// hands its callbacks to the thread that owns it, so the caller never waits here.
+/// Loads one page for the service and answers it. The work runs on a bounded worker thread:
+/// a webview hands its callbacks to the thread that owns it, so the caller never waits here,
+/// while `limiter` caps simultaneous active checks and queued waiters so bursts shed load
+/// immediately without spawning unbounded threads or WebViews.
 pub fn on_request(app: &AppHandle, request: Request) {
-    let app = app.clone();
-    std::thread::spawn(move || {
-        let answer = run(&app, &request);
-        crate::tell_core(&app, answer.line(&request.request_id));
-    });
+    let limit = deadline(request.allowed_ms);
+    limiter::dispatch(app, request, limit, run);
 }
 
 /// One job, from the address to the answer: refuse anything that is not this machine, then read
 /// the answer from one navigation — the image's own when one was asked for, and a plain document
 /// read when only the status was.
-fn run(app: &AppHandle, request: &Request) -> Answer {
+fn run(app: &AppHandle, request: &Request, deadline: Instant) -> Answer {
     let url = match Url::parse(&request.url) {
         Ok(url) => url,
         Err(_) => return Answer::Failed("The page's address is not a URL.".to_owned()),
@@ -228,10 +229,9 @@ fn run(app: &AppHandle, request: &Request) -> Answer {
     if !is_loopback(&url) {
         return Answer::Failed("The page's address is not on this machine.".to_owned());
     }
-    let Some(left) = time_left(deadline(request.allowed_ms)) else {
+    if time_left(deadline).is_none() {
         return Answer::Failed(TIMEOUT.to_owned());
-    };
-    let deadline = Instant::now() + left;
+    }
     // The status is the one the page's own navigation was answered with. When an image or a page
     // read is asked for, that navigation is the capture's: a second load of the same address could
     // answer with another status and describe a page that is not the one in the image or the read.
