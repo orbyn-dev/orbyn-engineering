@@ -32,7 +32,7 @@ import { DraftModelControls } from "./DraftModelControls";
 import { SnapshotCapturingChip, SnapshotDraftChip, isSnapShotSource, useSnapshot, useSnapshotDraftFlow, withoutAccessibleText, type SnapShotSource } from "../../snapshot";
 import { PermissionControl, RepoStart } from "./RepoStart";
 import { NamingBranch, useNamingWait } from "./NamingBranch";
-import { useDraftCrewControls } from "./DraftCrewControls";
+import { chiefSelectionLabel, useDraftCrewControls } from "./DraftCrewControls";
 import { branchNameSeed, recentWorktreePurposes, uniquePurpose, uploadDraftAttachments, useThreadList, type ModelChoice, type OpenMenu } from "./draftHelpers";
 
 export { SCRATCH } from "../../../product/state/draftStore";
@@ -93,6 +93,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   const draftCrew = useDraftCrewControls(project?.id ?? null, busy);
   const modelDefaults = useDraftModelDefaults(project?.id ?? null, engines, lastModel, draftCrew.chief);
   const { installed, engine, model: pickedModel, effort: pickedEffort, choose: setChoice } = modelDefaults;
+  const chiefLabel = draftCrew.chief ? chiefSelectionLabel(engine?.name ?? draftCrew.chief.engine, pickedModel, pickedEffort) : null;
   const optionOwner = JSON.stringify([project?.id ?? null, engine?.id, pickedModel]);
   const extras = optionDraft?.owner === optionOwner ? optionDraft.values : {};
   const setExtras = (values: Record<string, string>) => setOptionDraft({ owner: optionOwner, values });
@@ -446,8 +447,8 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                       {snapshot.button}
                       {draftCrew.modeToggle}
                     </span>
-                    {draftCrew.setupBlocked ? null : draftCrew.chief ? (
-                      <span className="composer-control">{[draftCrew.chief.engine, pickedModel, pickedEffort].filter(Boolean).join(" · ")}</span>
+                    {draftCrew.setupBlocked ? null : chiefLabel ? (
+                      <span className="composer-control composer-chief-selection" title={chiefLabel}><span>{chiefLabel}</span></span>
                     ) : engine ? (
                       <DraftModelControls
                         engines={installed}

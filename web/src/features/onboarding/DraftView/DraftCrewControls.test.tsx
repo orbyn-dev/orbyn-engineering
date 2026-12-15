@@ -31,7 +31,8 @@ describe("DraftCrewControls", () => {
   it("shows Chief in scratch without any recipient switch or project request", () => {
     function Scratch() { return useDraftCrewControls(null, false).modeToggle; }
     const { container } = render(<Scratch />);
-    expect(container.querySelector('[data-role="chief_of_staff"]')).toBeTruthy();
+    expect(container.querySelector('[data-role="chief_of_staff"]')).toHaveAccessibleName("Chief of Staff");
+    expect(screen.getByTitle("Chief of Staff")).toBeVisible();
     expect(screen.queryByRole("tab")).toBeNull();
     expect(fetch).not.toHaveBeenCalled();
   });

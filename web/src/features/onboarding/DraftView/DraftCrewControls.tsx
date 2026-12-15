@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { readPreferences } from "../api";
 import { useUi } from "../../../product/state/ui";
 import { BotFace, getCrewSettings, getProjectCrewProfile, postThreadChannel, useCrewFlag, useCrewProfiles } from "../../crew";
-import { rememberInitialThreadMode, type ChannelRouteOutcome } from "../../thread";
+import { rememberInitialThreadMode, toolbarEffort, toolbarModel, type ChannelRouteOutcome } from "../../thread";
 
 const unavailable = "Chief of Staff is unavailable. Check your project’s Crew settings.";
 const changed = "Chief of Staff settings changed. Review the updated draft and send again.";
@@ -23,6 +23,12 @@ export async function readChief(projectId: string, signal?: AbortSignal) {
 
 type Chief = Awaited<ReturnType<typeof readChief>>;
 export type DraftCrewControls = ReturnType<typeof useDraftCrewControls>;
+
+export function chiefSelectionLabel(provider: string, model?: string | null, effort?: string | null) {
+  const name = toolbarModel(model || "Default");
+  const qualified = name.toLowerCase().endsWith(` · ${provider.toLowerCase()}`);
+  return [name, qualified ? null : provider, toolbarEffort(effort || "Default")].filter(Boolean).join(" · ");
+}
 
 export function useDraftCrewControls(projectId: string | null, busy: boolean) {
   const enabled = useCrewFlag();
@@ -98,7 +104,11 @@ export function useDraftCrewControls(projectId: string | null, busy: boolean) {
   return {
     crewEnabled, chief, mode, loading,
     setupBlocked: !!reason, blockedMessage: reason ?? unavailable,
-    modeToggle: <BotFace role="chief_of_staff" size={28} label="Chief of Staff" state={busy ? "working" : loading ? "thinking" : current?.error ? "failed" : "idle"} />,
+    modeToggle: (
+      <span title="Chief of Staff" className="composer-chief">
+        <BotFace role="chief_of_staff" size={28} label="Chief of Staff" state={busy ? "working" : loading ? "thinking" : current?.error ? "failed" : "idle"} />
+      </span>
+    ),
     setupBanner: reason ? <div role="status">{reason} {current?.error ? <button type="button" onClick={() => setAttempt((value) => value + 1)}>Retry</button> : null}</div> : null,
     isBlockedFor: (_text: string) => !!reason,
     preLaunchBlockReason: (_text: string, _attachments: boolean) => reason,
