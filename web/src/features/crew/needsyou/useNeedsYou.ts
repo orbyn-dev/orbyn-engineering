@@ -14,6 +14,7 @@ import { autonomyItems, backgroundItems, couldNotStartItems, couldNotStopItems, 
 import { useSecondEngineNotices } from "./secondEngines";
 import { needsApi } from "./api";
 import type { NeedsItem } from "./model";
+import { invalidateHeldCache, invalidateNeedsYouSnapshot, registerNeedsYouSubscriber, startVisibilityPoll } from "./poll/coordinator";
 
 /** How often the inbox reads its routes again while the window is shown. Held commands refresh on their own timer. */
 export const NEEDS_REFRESH_MS = 30_000;
@@ -120,28 +121,34 @@ export function useNeedsYou(project: string | null): NeedsState {
     const refreshNow = () => {
       setClock(Date.now());
       // A read the timer starts keeps the list on screen and never turns a source into an error: only a person's retry does.
-      void quietWatched();
-      void quietStops();
-      void quietReview();
-      void quietBackground();
-      void quietShared();
-      void quietNotices();
-      void quietRefused();
-      void quietAreas();
+      return Promise.allSettled([
+        quietWatched(),
+        quietStops(),
+        quietReview(),
+        quietBackground(),
+        quietShared(),
+        quietNotices(),
+        quietRefused(),
+        quietAreas(),
+      ]);
     };
-    const timer = setInterval(() => {
-      if (document.visibilityState === "hidden") return;
-      refreshNow();
-    }, NEEDS_REFRESH_MS);
-    refreshListeners.add(refreshNow);
+    const unregister = registerNeedsYouSubscriber();
+    const stopPoll = startVisibilityPoll(NEEDS_REFRESH_MS, refreshNow);
+    const onManualRefresh = () => {
+      void refreshNow();
+    };
+    refreshListeners.add(onManualRefresh);
     return () => {
-      clearInterval(timer);
-      refreshListeners.delete(refreshNow);
+      stopPoll();
+      unregister();
+      refreshListeners.delete(onManualRefresh);
     };
   }, [quietWatched, quietStops, quietReview, quietBackground, quietShared, quietNotices, quietRefused, quietAreas]);
 
   const retry = useCallback(() => {
     setDismissFailure(null);
+    invalidateHeldCache();
+    invalidateNeedsYouSnapshot();
     void reloadWatched();
     void reloadHeld();
     void reloadStops();

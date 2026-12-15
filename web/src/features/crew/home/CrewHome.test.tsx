@@ -406,7 +406,7 @@ describe("CrewHome", () => {
     render(<CrewHome />);
 
     const activityTab = screen.getByRole("tab", { name: /^Activity/ });
-    await waitFor(() => expect(activityTab).toHaveTextContent(/Activity\s*\d+/));
+    // Activity fetching is deferred while on Team; switching to Activity loads rows and syncs the badge.
     await user.click(activityTab);
     expect(window.location.hash).toBe("#/crew/activity");
 
@@ -1268,9 +1268,9 @@ describe("CrewHome", () => {
     const user = userEvent.setup();
     render(<CrewHome />);
     const activityTab = screen.getByRole("tab", { name: /^Activity/ });
+    await user.click(activityTab);
     await waitFor(() => expect(activityTab).toHaveTextContent(/Activity\s*3/));
 
-    await user.click(activityTab);
     const list = await screen.findByRole("list", { name: "Crew activity" });
     expect(within(list).getAllByRole("listitem")).toHaveLength(3);
     expect(within(list).getByText("Codex auth expired")).toBeVisible();

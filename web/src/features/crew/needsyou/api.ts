@@ -24,7 +24,7 @@ import type { NeedsYouDismissBody } from "../../../generated/NeedsYouDismissBody
 import type { NeedsYouDismissed } from "../../../generated/NeedsYouDismissed";
 import type { NeedsYouItem } from "../../../generated/NeedsYouItem";
 import type { NeedsYouKind } from "../../../generated/NeedsYouKind";
-import type { NeedsYouList } from "../../../generated/NeedsYouList";
+import { fetchNeedsYouList, invalidateNeedsYouSnapshot } from "./poll/coordinator";
 
 const PAGE = 200;
 /** The most pages one read follows, so a very long queue cannot hold the inbox open. */
@@ -122,7 +122,7 @@ export const needsApi = {
   async sharedWaiting(signal?: AbortSignal): Promise<SharedWaiting> {
     let all: NeedsYouItem[];
     try {
-      all = (await get<NeedsYouList>("/api/crew/needs-you", signal)).items;
+      all = (await fetchNeedsYouList(signal, { maxAgeMs: 0 })).items;
     } catch (failure) {
       if (failure instanceof ApiFailure && failure.status === 404) return { watch: { items: [], names: {} }, stopped: { items: [] }, twice: { items: [] }, stops: { items: [] }, gate: { items: [] }, review: { items: [] }, questions: { items: [] }, manual: { items: [] }, couldNotStart: { items: [] } };
       throw failure;
@@ -150,13 +150,21 @@ export const needsApi = {
    * reads as "keep hiding it here".
    */
   dismissNeedsYou(kind: NeedsYouKind, id: string): Promise<NeedsYouDismissed> {
+    invalidateNeedsYouSnapshot();
     const body: NeedsYouDismissBody = { kind, id };
-    return request<NeedsYouDismissed>("POST", "/api/crew/needs-you/dismiss", body);
+    return request<NeedsYouDismissed>("POST", "/api/crew/needs-you/dismiss", body).then((result) => {
+      invalidateNeedsYouSnapshot();
+      return result;
+    });
   },
   /** Submits a person's direct reply to an open worker `crew_ask` question from the Needs you inbox. */
   answerNeedsYou(questionId: string, answer: string): Promise<NeedsYouAnswered> {
+    invalidateNeedsYouSnapshot();
     const body: NeedsYouAnswerBody = { question_id: questionId, answer };
-    return request<NeedsYouAnswered>("POST", "/api/crew/needs-you/answer", body);
+    return request<NeedsYouAnswered>("POST", "/api/crew/needs-you/answer", body).then((result) => {
+      invalidateNeedsYouSnapshot();
+      return result;
+    });
   },
   /** The background crews that have a run waiting for review, each with its runs. */
   async backgroundWaiting(signal?: AbortSignal): Promise<{ crew: BackgroundCrew; runs: BackgroundRun[] }[]> {
