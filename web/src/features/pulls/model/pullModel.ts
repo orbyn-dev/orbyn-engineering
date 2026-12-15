@@ -299,6 +299,10 @@ export function mergeGate(
   if (options.offline) return { enabled: false, hint: "Merge needs a connection." };
   if (mergeable === "conflicting") return { enabled: false, hint: "Resolve the conflict to merge." };
   if (mergeable === "blocked") return { enabled: false, hint: "Merge is blocked by an open dependency." };
+  if (options.forge === "Forgejo" && mergeable !== "mergeable") {
+    if (mergeable === "checking") return { enabled: false, hint: "Checking dependencies…" };
+    return { enabled: false, hint: "Couldn’t verify dependencies. Refresh the pull request." };
+  }
   const checks = checksOf(pull.checks_state);
   if (checks === "fail") return { enabled: false, hint: "Merge is blocked by a failing check." };
   if (checks === "pending" && !options.auto) return { enabled: false, hint: "Checks are still running.", tip: "Checks are still running." };

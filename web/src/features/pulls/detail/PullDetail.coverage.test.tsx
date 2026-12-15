@@ -1,5 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { dataChanged } from "../../../api/shell";
+import { COALESCE_MS, startDataRefresh } from "../../../lib/dataRefresh";
 import type { PullRequestDetail } from "../../../api/types";
 import { useConnection } from "../../../product/state/connection";
 import { useUi } from "../../../product/state/ui";
@@ -427,4 +429,24 @@ describe("the compact panel", () => {
     await flush();
     expect(server.calls("GET", "/api/projects/p/pulls/142").length).toBeGreaterThan(before);
   });
+});
+
+it("withholds a previous Forgejo merge decision while dependencies refresh", async () => {
+  const stop = startDataRefresh();
+  try {
+    const host = { ...detail({ url: "https://code.example.org/o/r/pulls/142" }), forge: "forgejo", capabilities: ["merge"] };
+    const merge = () => screen.getByRole("button", { name: "Merge" });
+    await show(host);
+    expect(merge()).toBeEnabled();
+    const pending = server.defer("GET", "/api/projects/p/pulls/142", { once: true });
+    act(() => dataChanged("pull:p:142"));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(COALESCE_MS)));
+    expect(merge()).toBeDisabled();
+    expect(screen.getByText("Checking dependencies…")).toBeVisible();
+    await act(async () => pending.fail(503, "unavailable", "Timeout"));
+    expect(merge()).toBeDisabled();
+    expect(screen.getByText(/Couldn’t verify dependencies/)).toBeVisible();
+  } finally {
+    stop();
+  }
 });

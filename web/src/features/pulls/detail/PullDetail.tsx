@@ -61,7 +61,20 @@ interface PullDetailProps {
 function PullDetailView({ projectId, number, layout = "panel", initialTab, onClose, onOpen }: PullDetailProps) {
   const changed = pullChanged(projectId, number);
   const repoId = usePullRepo(), api = pullsIn(repoId);
-  const detail = useAsync(`pull:${projectId}${repoPart(repoId)}:${number}`, (signal, how) => api.detail(projectId, number, signal, how.background ? undefined : { priority: "foreground" }, how.force), { keep: true, refreshOn: changed });
+  // Quiet refreshes normally preserve the previous result, even on error. Keep the page
+  // visible, but never use that result as proof that Forgejo dependencies are clear.
+  const [quietRead, setQuietRead] = useState<"checking" | "unknown" | null>(null);
+  const detail = useAsync(`pull:${projectId}${repoPart(repoId)}:${number}`, async (signal, how) => {
+    if (how.background) setQuietRead("checking");
+    try {
+      const next = await api.detail(projectId, number, signal, how.background ? undefined : { priority: "foreground" }, how.force);
+      if (!signal.aborted) setQuietRead(null);
+      return next;
+    } catch (error) {
+      if (!signal.aborted) setQuietRead("unknown");
+      throw error;
+    }
+  }, { keep: true, refreshOn: changed });
   const page = layout === "page";
   const head = detail.data?.head_sha ?? detail.data?.pull.updated_at ?? "";
   const fileList = useFileList(`pull-files:${projectId}${repoPart(repoId)}:${number}:${page}:${head}`, useFileReader(projectId, number, head, reviewHead(detail.data)), { enabled: page && !!detail.data, fresh: true, refreshOn: changed });
@@ -143,7 +156,10 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
     void detail.reloadNow();
     void extras.reloadNow();
   } });
-  const current = detail.data as PullRequestDetail;
+  const loaded = detail.data as PullRequestDetail;
+  // A cached approval must not enable either Merge surface during a fresh dependency check.
+  const pending = detail.refreshing ? "checking" : detail.status === "error" ? "unknown" : quietRead;
+  const current = loaded.forge === "forgejo" && pending ? { ...loaded, mergeable: pending } : loaded;
   const { mergeable, additions, deletions, changed_files: files } = current;
   const pull = scoped ? withCurrentChecks(current.pull, checkList.data) : current.pull;
   const link = hostLink(current);
