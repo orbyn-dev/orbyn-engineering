@@ -3,24 +3,22 @@
 
 mod areas;
 mod blast;
-mod chain;
-mod comment;
 mod engine;
-mod exit;
 mod hard;
-mod hard_tools;
 mod held;
 mod hosts;
 pub(super) mod ledger;
 pub(super) mod merge;
-mod notices;
-mod presence;
 mod review;
-mod screen;
+mod runtime;
 mod shell;
 mod targets;
 mod tier;
 mod tripwire;
+
+pub(in crate::crew::autopilot) use hard::tools as hard_tools;
+#[allow(unused_imports)]
+pub(in crate::crew::autopilot) use runtime::{chain, comment, exit, notices, presence, screen};
 
 pub(crate) use areas::{AreaCache, PROMOTE_WINDOW_DAYS, event_record};
 pub use chain::{Answer, Approver, Approvers, Outcome, Summary};
