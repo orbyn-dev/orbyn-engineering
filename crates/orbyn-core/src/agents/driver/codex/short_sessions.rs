@@ -393,7 +393,12 @@ async fn revert_after_turn(rpc: &RpcClient, forked_id: &str, kept_turn: &str) ->
         }
         cursor = Some(next);
     }
-    if found_kept && let Some(before) = oldest_reverted {
+    if !found_kept {
+        return Err(CoreError::EngineUnavailable(format!(
+            "Codex thread {forked_id} did not contain turn {kept_turn}."
+        )));
+    }
+    if let Some(before) = oldest_reverted {
         rpc.call(
             "thread/revert",
             json!({ "threadId": forked_id, "beforeTurnId": before }),

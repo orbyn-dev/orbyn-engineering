@@ -81,18 +81,27 @@ impl CodexAuthDesk {
             .map(|f| f.status.clone());
         let busy = snap.as_ref().is_some_and(|s| is_busy(s.phase));
         let live = if !busy && resolve_codex_executable(program, data_dir).is_ok() {
-            spawn_auth(program, shadow, data_dir, None)
-                .await
-                .ok()
-                .map(|s| async move { fetch_account(&s.rpc).await.ok() })
+            match spawn_auth(program, shadow, data_dir, None).await {
+                Ok(s) => fetch_account(&s.rpc).await.ok(),
+                Err(_) => None,
+            }
         } else {
             None
         };
-        let live = if let Some(f) = live { f.await } else { None };
         let mut st = snap.unwrap_or_else(|| empty_status(engine_id, shadow, managed.clone()));
         st.shadow_home = shadow.is_some();
         st.managed = managed;
+        let has_live = live.is_some();
         apply_account(&mut st, live);
+        if !busy && has_live {
+            let mut g = self.flows.lock().await;
+            if let Some(f) = g.get_mut(engine_id)
+                && !is_busy(f.status.phase)
+                && f.status.flow_id == st.flow_id
+            {
+                f.status = st.clone();
+            }
+        }
         st
     }
 
@@ -104,7 +113,13 @@ impl CodexAuthDesk {
         data_dir: Option<&Path>,
         req: CodexAuthStartRequest,
     ) -> Result<CodexAuthStatus> {
-        let key = Zeroizing::new(req.api_key.unwrap_or_default().trim().to_string());
+        let mut key = Zeroizing::new(req.api_key.unwrap_or_default());
+        let start = key.len() - key.trim_start().len();
+        if start > 0 {
+            key.drain(..start);
+        }
+        let end = key.trim_end().len();
+        key.truncate(end);
         if req.method == CodexAuthMethod::ApiKey && key.is_empty() {
             return Err(CoreError::Invalid("API key is required.".into()));
         }
@@ -299,12 +314,18 @@ fn apply_account(st: &mut CodexAuthStatus, live: Option<(Option<String>, Option<
     let Some((acc, plan)) = live else { return };
     if acc.is_some() {
         st.account = acc;
+        st.plan = plan;
         if st.phase == CodexAuthPhase::Idle {
             st.phase = CodexAuthPhase::Succeeded;
         }
-    }
-    if plan.is_some() {
-        st.plan = plan;
+    } else if !is_busy(st.phase) {
+        st.account = None;
+        st.plan = None;
+        if st.phase == CodexAuthPhase::Succeeded {
+            st.phase = CodexAuthPhase::Idle;
+            st.auth_url = None;
+            st.user_code = None;
+        }
     }
 }
 
@@ -349,38 +370,41 @@ async fn watch_login(
     let outcome = loop {
         tokio::select! {
             _ = &mut cancel_rx => break None,
-            _ = tokio::time::sleep_until(until) => break Some((CodexAuthPhase::Failed, None, None, Some("Sign-in timed out.".into()))),
+            _ = tokio::time::sleep_until(until) => break Some((CodexAuthPhase::Failed, None, Some("Sign-in timed out.".into()))),
             ev = s.inbound.recv() => match ev {
-                None => break Some((CodexAuthPhase::Failed, None, None, Some("Codex sign-in process exited.".into()))),
+                None => break Some((CodexAuthPhase::Failed, None, Some("Codex sign-in process exited.".into()))),
                 Some(Inbound::Notification { method, params }) if method == "account/login/completed" => {
                     let got = params.get("loginId").and_then(Value::as_str);
                     if let (Some(w), Some(g)) = (login_id.as_deref(), got) && w != g { continue; }
                     if params.get("success").and_then(Value::as_bool).unwrap_or(false) {
-                        let (acc, plan) = fetch_account(&s.rpc).await.unwrap_or((None, None));
-                        break Some((CodexAuthPhase::Succeeded, acc, plan, None));
+                        let live = fetch_account(&s.rpc).await.ok();
+                        break Some((CodexAuthPhase::Succeeded, live, None));
                     }
                     let msg = str_field(&params, "error").unwrap_or_else(|| "Codex sign-in failed.".into());
-                    break Some((CodexAuthPhase::Failed, None, None, Some(msg)));
+                    break Some((CodexAuthPhase::Failed, None, Some(msg)));
                 }
                 Some(_) => {}
             }
         }
     };
-    if let Some((phase, acc, plan, msg)) = outcome {
+    if let Some((phase, live, msg)) = outcome {
+        let mut updated = false;
         let mut g = flows.lock().await;
         if let Some(f) = g.get_mut(&engine_id)
             && f.status.flow_id.as_deref() == Some(&flow_id)
+            && is_busy(f.status.phase)
         {
+            apply_account(&mut f.status, live);
             f.status.phase = phase;
             f.status.auth_url = None;
             f.status.user_code = None;
-            apply_account(&mut f.status, Some((acc, plan)));
             f.status.message = msg;
             f.rpc = None;
             f.cancel_tx = None;
+            updated = true;
         }
         drop(g);
-        if let Some(h) = hook {
+        if updated && let Some(h) = hook {
             h();
         }
     }
@@ -492,5 +516,30 @@ mod tests {
         assert!(validate_code(Some(&"X".repeat(257))).is_err());
         let mapped = map_login_error(CodexAuthMethod::DeviceCode, &CoreError::EngineUnavailable("device code login is not enabled (403)".into()));
         assert!(mapped.to_string().contains("security settings"));
+    }
+
+    #[test]
+    fn apply_account_distinguishes_none_from_logged_out_and_clears_stale_plan() {
+        let mut st = empty_status("codex", None, managed_runtime_status("codex", None));
+        apply_account(&mut st, Some((Some("ada@example.com".into()), Some("pro".into()))));
+        assert_eq!(st.phase, CodexAuthPhase::Succeeded);
+        assert_eq!(st.plan.as_deref(), Some("pro"));
+        // Fetch failure (`None`) preserves current status.
+        apply_account(&mut st, None);
+        assert_eq!(st.phase, CodexAuthPhase::Succeeded);
+        // Switching to API key clears stale ChatGPT plan.
+        apply_account(&mut st, Some((Some("API key".into()), None)));
+        assert_eq!(st.plan, None);
+        // Explicit no-account (`Some((None, None))`) resets Succeeded -> Idle.
+        st.auth_url = Some("https://auth.openai.com/x".into());
+        st.user_code = Some("ABCD".into());
+        apply_account(&mut st, Some((None, None)));
+        assert_eq!(st.phase, CodexAuthPhase::Idle);
+        assert!(st.account.is_none() && st.plan.is_none() && st.auth_url.is_none() && st.user_code.is_none());
+        // Cancelled stays Cancelled when `!is_busy`.
+        st.phase = CodexAuthPhase::Cancelled;
+        assert!(!is_busy(st.phase));
+        apply_account(&mut st, Some((None, None)));
+        assert_eq!(st.phase, CodexAuthPhase::Cancelled);
     }
 }

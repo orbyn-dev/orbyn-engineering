@@ -60,9 +60,23 @@ export function CodexCard({ engine, onChanged }: { engine: EngineStatus; onChang
   const [mcpBusy, setMcpBusy] = useState<Record<string, boolean>>({});
   const prevPhaseRef = useRef<CodexAuthPhase | null>(null);
   const onChangedRef = useRef(onChanged);
+  const activeEngineRef = useRef(engine.id);
+  const mountedRef = useRef(true);
   onChangedRef.current = onChanged;
+  activeEngineRef.current = engine.id;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const isCurrentRequest = (requestEngineId: string) =>
+    mountedRef.current && activeEngineRef.current === requestEngineId;
 
   const applyStatus = (next: CodexAuthStatus | null | undefined, fromInitialLoad = false) => {
+    if (!mountedRef.current) return;
     if (!next || typeof next !== "object" || typeof next.phase !== "string") return;
     const prevPhase = prevPhaseRef.current;
     prevPhaseRef.current = next.phase;
@@ -74,24 +88,34 @@ export function CodexCard({ engine, onChanged }: { engine: EngineStatus; onChang
 
   useEffect(() => {
     const controller = new AbortController();
+    const requestEngineId = engine.id;
     prevPhaseRef.current = null;
     setStatus(null);
     setTools(null);
+    setBusyAction(null);
     setActionError(null);
     setMcpResults({});
     setMcpBusy({});
     setApiKey("");
 
-    void codexAuthStatus(engine.id, controller.signal)
+    void codexAuthStatus(requestEngineId, controller.signal)
       .then((next) => {
-        if (!controller.signal.aborted) applyStatus(next, true);
+        if (!controller.signal.aborted && isCurrentRequest(requestEngineId)) {
+          applyStatus(next, true);
+        }
       })
       .catch(() => undefined);
 
     void api
-      .engineTools(engine.id, false, controller.signal)
+      .engineTools(requestEngineId, false, controller.signal)
       .then((next) => {
-        if (!controller.signal.aborted && next && typeof next === "object" && Array.isArray(next.groups)) {
+        if (
+          !controller.signal.aborted &&
+          isCurrentRequest(requestEngineId) &&
+          next &&
+          typeof next === "object" &&
+          Array.isArray(next.groups)
+        ) {
           setTools(next);
         }
       })
@@ -103,32 +127,68 @@ export function CodexCard({ engine, onChanged }: { engine: EngineStatus; onChang
   const phase = status?.phase;
   useEffect(() => {
     if (!isPollingPhase(phase)) return;
+    let cancelled = false;
+    let timer: number | undefined;
     const controller = new AbortController();
-    const timer = window.setTimeout(() => {
-      void codexAuthStatus(engine.id, controller.signal)
-        .then((next) => {
-          if (!controller.signal.aborted) applyStatus(next, false);
-        })
-        .catch(() => undefined);
-    }, POLL_INTERVAL_MS);
+    const requestEngineId = engine.id;
+
+    const scheduleNext = () => {
+      if (cancelled || controller.signal.aborted) return;
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        void poll();
+      }, POLL_INTERVAL_MS);
+    };
+
+    const poll = async () => {
+      let nextPhase: CodexAuthPhase | undefined = phase;
+      try {
+        const next = await codexAuthStatus(requestEngineId, controller.signal);
+        if (!cancelled && !controller.signal.aborted && isCurrentRequest(requestEngineId)) {
+          if (next && typeof next === "object" && typeof next.phase === "string") {
+            nextPhase = next.phase;
+          }
+          applyStatus(next, false);
+        }
+      } catch {
+        // Keep polling across transient errors while still in an active auth phase.
+      } finally {
+        if (
+          !cancelled &&
+          !controller.signal.aborted &&
+          isCurrentRequest(requestEngineId) &&
+          isPollingPhase(nextPhase)
+        ) {
+          scheduleNext();
+        }
+      }
+    };
+
+    scheduleNext();
 
     return () => {
+      cancelled = true;
       controller.abort();
-      window.clearTimeout(timer);
+      if (timer !== undefined) window.clearTimeout(timer);
     };
   }, [engine.id, phase, status?.flow_id]);
 
   const runAuthAction = async (key: string, fn: () => Promise<CodexAuthStatus>) => {
     if (busyAction !== null) return;
+    const requestEngineId = engine.id;
     setBusyAction(key);
     setActionError(null);
     try {
       const next = await fn();
+      if (!isCurrentRequest(requestEngineId)) return;
       applyStatus(next, false);
     } catch (failure) {
+      if (!isCurrentRequest(requestEngineId)) return;
       setActionError(toFailure(failure).message);
     } finally {
-      setBusyAction(null);
+      if (isCurrentRequest(requestEngineId)) {
+        setBusyAction(null);
+      }
     }
   };
 
@@ -136,53 +196,69 @@ export function CodexCard({ engine, onChanged }: { engine: EngineStatus; onChang
     const trimmed = apiKey.trim();
     if (!trimmed || busyAction !== null) return;
     setApiKey("");
+    const requestEngineId = engine.id;
     await runAuthAction("api_key", () =>
-      startCodexAuth(engine.id, { method: "api_key", api_key: trimmed }),
+      startCodexAuth(requestEngineId, { method: "api_key", api_key: trimmed }),
     );
   };
 
   const handleSignOut = async () => {
     if (busyAction !== null) return;
+    const requestEngineId = engine.id;
     setBusyAction("logout");
     setActionError(null);
     try {
-      const next = await logoutCodexAuth(engine.id);
+      const next = await logoutCodexAuth(requestEngineId);
+      if (!isCurrentRequest(requestEngineId)) return;
       prevPhaseRef.current = next.phase;
       setStatus(next);
       onChangedRef.current?.();
     } catch (failure) {
+      if (!isCurrentRequest(requestEngineId)) return;
       setActionError(toFailure(failure).message);
     } finally {
-      setBusyAction(null);
+      if (isCurrentRequest(requestEngineId)) {
+        setBusyAction(null);
+      }
     }
   };
 
   const handleMcpSignIn = async (serverName: string) => {
     if (mcpBusy[serverName]) return;
+    const requestEngineId = engine.id;
     setMcpBusy((prev) => ({ ...prev, [serverName]: true }));
     setActionError(null);
     try {
-      const res = await startCodexMcpOauth(engine.id, { server: serverName });
+      const res = await startCodexMcpOauth(requestEngineId, { server: serverName });
+      if (!isCurrentRequest(requestEngineId)) return;
       setMcpResults((prev) => ({ ...prev, [serverName]: res }));
     } catch (failure) {
+      if (!isCurrentRequest(requestEngineId)) return;
       setActionError(toFailure(failure).message);
     } finally {
-      setMcpBusy((prev) => ({ ...prev, [serverName]: false }));
+      if (isCurrentRequest(requestEngineId)) {
+        setMcpBusy((prev) => ({ ...prev, [serverName]: false }));
+      }
     }
   };
 
   const handleInstallManaged = async () => {
     if (busyAction !== null) return;
+    const requestEngineId = engine.id;
     setBusyAction("managed");
     setActionError(null);
     try {
-      const managed = await installManagedCodex(engine.id);
+      const managed = await installManagedCodex(requestEngineId);
+      if (!isCurrentRequest(requestEngineId)) return;
       setStatus((prev) => (prev ? { ...prev, managed } : prev));
       onChangedRef.current?.();
     } catch (failure) {
+      if (!isCurrentRequest(requestEngineId)) return;
       setActionError(toFailure(failure).message);
     } finally {
-      setBusyAction(null);
+      if (isCurrentRequest(requestEngineId)) {
+        setBusyAction(null);
+      }
     }
   };
 

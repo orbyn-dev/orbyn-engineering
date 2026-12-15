@@ -438,3 +438,157 @@ fn managed_codex_install_resolves_fallback_and_reports_status() {
     assert_eq!(missing.source, "none");
     assert_eq!(missing.phase, "idle");
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn instance_probe_passes_shadow_home_and_handles_materialize_failure() {
+    use super::super::{CodexDriver, EngineDriver};
+    use orbyn_contracts::AuthState;
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = TempDir::new();
+    let data_dir = dir.path().join("data");
+    let log = dir.path().join("probe.log");
+    let script = dir.path().join("probe-codex");
+    let expected_shadow = shadow_home_dir(&data_dir, "work-1");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then printf 'codex 0.166.0\\n'; exit 0; fi\nprintf '%s\\n' \"$CODEX_HOME\" > '{log}'\nif [ \"$CODEX_HOME\" = '{want}' ]; then printf 'Logged in using ChatGPT\\n'; exit 0; fi\nprintf 'Not logged in\\n' >&2; exit 1\n",
+            log = log.display(),
+            want = expected_shadow.display(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let base = CodexDriver::new(
+        script.to_string_lossy().into_owned(),
+        "workspace-write".into(),
+    )
+    .with_data_dir(Some(data_dir));
+    let raw = serde_json::json!({ "id": "work-1", "driver": "codex" });
+    let inst = base
+        .instance(&serde_json::from_value(raw).unwrap())
+        .unwrap();
+
+    let probe = inst.probe().await;
+    assert_eq!(probe.auth, Some(AuthState::LoggedIn));
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap().trim(),
+        expected_shadow.to_string_lossy()
+    );
+
+    // Non-symlink file at a shared slot causes materialize_shadow_home to fail -> AuthState::Unknown.
+    std::fs::remove_file(expected_shadow.join("sessions")).unwrap();
+    std::fs::write(expected_shadow.join("sessions"), "conflict").unwrap();
+    let failed_probe = inst.probe().await;
+    assert_eq!(failed_probe.auth, Some(AuthState::Unknown));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn fork_fallback_errors_when_kept_turn_is_absent_from_turns_list() {
+    use super::super::{CodexDriver, EngineDriver};
+    use crate::error::CoreError;
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = TempDir::new();
+    let mode = dir.path().join("mode.txt");
+    let script = dir.path().join("fake-fork-missing");
+    std::fs::write(
+        &script,
+        format!(
+            r#"#!/bin/sh
+MODE='{mode}'
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  m=$(cat "$MODE")
+  case "$line" in
+    *'"method":"initialize"'*) printf '{{"id":%s,"result":{{}}}}\n' "$id" ;;
+    *'"method":"thread/fork"'*)
+      if printf '%s' "$line" | grep -q '"lastTurnId"'; then
+        printf '{{"id":%s,"error":{{"code":-32602,"message":"unknown field lastTurnId"}}}}\n' "$id"
+      else
+        printf '{{"id":%s,"result":{{"thread":{{"id":"forked-1"}}}}}}\n' "$id"
+      fi ;;
+    *'"method":"thread/turns/list"'*)
+      if [ "$m" = "empty" ]; then
+        printf '{{"id":%s,"result":{{"data":[],"nextCursor":null}}}}\n' "$id"
+      else
+        printf '{{"id":%s,"result":{{"data":[{{"id":"turn-2"}},{{"id":"turn-1"}}],"nextCursor":"loop"}}}}\n' "$id"
+      fi ;;
+    *) [ -n "$id" ] && printf '{{"id":%s,"result":{{}}}}\n' "$id" ;;
+  esac
+done"#,
+            mode = mode.display(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let driver = CodexDriver::new(
+        script.to_string_lossy().into_owned(),
+        "workspace-write".into(),
+    );
+    for m in ["empty", "loop"] {
+        std::fs::write(&mode, m).unwrap();
+        let err = driver
+            .fork_session(dir.path(), "sess-1", Some("turn-missing"))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CoreError::EngineUnavailable(_)), "{m}: {err}");
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn status_resets_to_idle_on_external_logout_and_clears_stale_plan_on_api_key() {
+    let dir = TempDir::new();
+    let log = dir.path().join("auth-ext.jsonl");
+    let state = dir.path().join("state.txt");
+    let mode = dir.path().join("mode.txt");
+    let prog = write_fake_codex(&dir, &log, &state, &mode);
+    let desk = CodexAuthDesk::new();
+    let changed = Arc::new(Notify::new());
+    let changed_hook = Arc::clone(&changed);
+    desk.set_on_changed(Arc::new(move || changed_hook.notify_one()));
+
+    std::fs::write(&mode, "chatgpt_complete").unwrap();
+    desk.start(
+        "codex",
+        &prog,
+        None,
+        None,
+        CodexAuthStartRequest {
+            method: CodexAuthMethod::Chatgpt,
+            api_key: None,
+        },
+    )
+    .await
+    .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), changed.notified())
+        .await
+        .unwrap();
+
+    let signed_in = desk.status("codex", &prog, None, None).await;
+    assert_eq!(signed_in.phase, CodexAuthPhase::Succeeded);
+    assert_eq!(signed_in.account.as_deref(), Some("ada@example.com"));
+    assert_eq!(signed_in.plan.as_deref(), Some("pro"));
+
+    // External switch to API key clears stale ChatGPT plan.
+    std::fs::write(&state, "apiKey").unwrap();
+    let api_status = desk.status("codex", &prog, None, None).await;
+    assert_eq!(api_status.phase, CodexAuthPhase::Succeeded);
+    assert_eq!(api_status.account.as_deref(), Some("API key"));
+    assert_eq!(api_status.plan, None);
+
+    // External CLI logout resets Succeeded -> Idle with cleared account & plan.
+    std::fs::write(&state, "none").unwrap();
+    let logged_out = desk.status("codex", &prog, None, None).await;
+    assert_eq!(logged_out.phase, CodexAuthPhase::Idle);
+    assert_eq!(logged_out.account, None);
+    assert_eq!(logged_out.plan, None);
+    assert_eq!(logged_out.auth_url, None);
+    assert_eq!(logged_out.user_code, None);
+}

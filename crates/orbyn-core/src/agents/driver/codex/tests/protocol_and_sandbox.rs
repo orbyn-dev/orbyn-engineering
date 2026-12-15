@@ -507,3 +507,68 @@ fn a_file_change_with_no_known_path_is_never_taken_for_one_in_the_checkout() {
     let request = classify_request("item/fileChange/requestApproval", &known, &mapper).unwrap();
     assert!(!request.has_no_known_path());
 }
+
+#[test]
+fn permanent_and_session_approval_fall_back_to_highest_offered_option() {
+    use crate::governance::approvals::ApprovalPersistence;
+
+    let session_only = json!({
+        "_meta": { "codex_approval_kind": "mcp_tool_call" },
+        "requestedSchema": {
+            "type": "object",
+            "required": ["choice"],
+            "properties": { "choice": { "type": "string", "enum": ["once", "session"] } }
+        }
+    });
+    assert_eq!(
+        approval_response(
+            "mcpServer/elicitation/request",
+            &session_only,
+            &Verdict::AllowWith(ApprovalPersistence::Permanent),
+        )["content"],
+        json!({ "choice": "session" })
+    );
+
+    let once_only = json!({
+        "_meta": { "codex_approval_kind": "mcp_tool_call" },
+        "requestedSchema": {
+            "type": "object",
+            "required": ["choice"],
+            "properties": { "choice": { "type": "string", "enum": ["once"] } }
+        }
+    });
+    for p in [ApprovalPersistence::Permanent, ApprovalPersistence::Session] {
+        let resp = approval_response(
+            "mcpServer/elicitation/request",
+            &once_only,
+            &Verdict::AllowWith(p),
+        );
+        assert_eq!(resp["action"], "accept");
+        assert_eq!(resp["content"], json!({ "choice": "once" }));
+    }
+
+    let no_once = json!({
+        "_meta": { "codex_approval_kind": "mcp_tool_call" },
+        "requestedSchema": {
+            "type": "object",
+            "required": ["choice"],
+            "properties": { "choice": { "type": "string", "enum": ["session", "always"] } }
+        }
+    });
+    assert_eq!(
+        approval_response(
+            "mcpServer/elicitation/request",
+            &no_once,
+            &Verdict::AllowWith(ApprovalPersistence::Once),
+        ),
+        json!({ "action": "cancel" })
+    );
+    assert_eq!(
+        approval_response(
+            "mcpServer/elicitation/request",
+            &session_only,
+            &Verdict::Deny("no".into()),
+        ),
+        json!({ "action": "decline", "content": null })
+    );
+}

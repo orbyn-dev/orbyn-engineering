@@ -522,18 +522,25 @@ pub(super) fn approval_content_for(
         return required.is_empty().then_some(Value::Null);
     };
     let mut content = Map::new();
+    let chain: &[Option<ApprovalPersistence>] = match persistence {
+        ApprovalPersistence::Permanent => &[
+            Some(ApprovalPersistence::Permanent),
+            Some(ApprovalPersistence::Session),
+            None,
+        ],
+        ApprovalPersistence::Session => &[Some(ApprovalPersistence::Session), None],
+        ApprovalPersistence::Once => &[None],
+    };
     for (name, field) in properties {
-        let chosen = field_options(field).into_iter().find_map(|(val, _)| {
-            let matched = match persistence {
-                ApprovalPersistence::Session => {
-                    persistence_scope(&val) == Some(ApprovalPersistence::Session)
-                }
-                ApprovalPersistence::Permanent => {
-                    persistence_scope(&val) == Some(ApprovalPersistence::Permanent)
-                }
-                ApprovalPersistence::Once => is_one_time_value(&val),
-            };
-            matched.then_some(val)
+        let opts = field_options(field);
+        let chosen = chain.iter().find_map(|target| {
+            opts.iter().find_map(|(val, _)| {
+                let matched = match target {
+                    Some(scope) => persistence_scope(val) == Some(*scope),
+                    None => is_one_time_value(val),
+                };
+                matched.then(|| val.clone())
+            })
         });
         if let Some(val) = chosen {
             content.insert(name.clone(), Value::String(val));

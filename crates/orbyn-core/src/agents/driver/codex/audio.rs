@@ -39,9 +39,9 @@ pub(super) fn build_turn_input(text: &str, attachments: &[PathBuf]) -> Vec<Value
     }
     if audio_bytes > CODEX_AUDIO_MAX_BYTES {
         items.retain(|item| item.get("type").and_then(Value::as_str) != Some("localAudio"));
-        if items.is_empty() {
-            items.push(json!({ "type": "text", "text": text, "text_elements": [] }));
-        }
+    }
+    if items.is_empty() {
+        items.push(json!({ "type": "text", "text": text, "text_elements": [] }));
     }
     items
 }

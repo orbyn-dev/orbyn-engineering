@@ -349,3 +349,157 @@ it("signs out, displays shadow-home badge, handles MCP OAuth, and installs manag
   await waitFor(() => expect(calls).toContain("POST /api/engines/codex-work/codex-auth/logout"));
   expect(onChanged).toHaveBeenCalledTimes(2);
 });
+
+it("keeps polling across identical waiting responses and transient errors until succeeded", async () => {
+  const onChanged = vi.fn();
+  let authPolls = 0;
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (method === "GET" && input === "/api/engines/codex/codex-auth") {
+        authPolls += 1;
+        if (authPolls <= 2) {
+          return json(
+            authStatus({
+              flow_id: "flow-same",
+              phase: "waiting",
+              method: "chatgpt",
+              auth_url: "https://auth.openai.com/authorize?flow=same",
+            }),
+          );
+        }
+        if (authPolls === 3) {
+          throw new Error("temporary network error");
+        }
+        return json(
+          authStatus({
+            flow_id: "flow-same",
+            phase: "succeeded",
+            method: "chatgpt",
+            account: "user@example.com",
+            plan: "Plus",
+          }),
+        );
+      }
+      if (method === "GET" && input === "/api/engines/codex/tools") {
+        return json({ engine: "codex", source: "check", groups: [], not_reported: [], reported: true, incomplete: false });
+      }
+      return json({}, 404);
+    }),
+  );
+
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    render(<CodexCard engine={stubEngine()} onChanged={onChanged} />);
+
+    // Flush initial load fetch microtasks without advancing the 1500ms poll timer.
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByText("Waiting for sign-in to complete…")).toBeVisible();
+    expect(authPolls).toBe(1);
+    expect(onChanged).not.toHaveBeenCalled();
+
+    // First 1500ms poll returns waiting with the exact same flow_id.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(authPolls).toBe(2);
+    expect(onChanged).not.toHaveBeenCalled();
+
+    // Second 1500ms poll rejects transiently; polling must continue.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(authPolls).toBe(3);
+    expect(onChanged).not.toHaveBeenCalled();
+
+    // Third 1500ms poll transitions to succeeded and notifies onChanged.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(authPolls).toBe(4);
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Signed in as user@example.com · Plus")).toBeVisible();
+
+    // Terminal phase stops further polling.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(authPolls).toBe(4);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("ignores stale async action updates after switching engine.id or unmounting", async () => {
+  const onChanged = vi.fn();
+  let resolveLogout!: (value: Response) => void;
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (method === "GET" && input.endsWith("/codex-auth")) {
+        const engineId = input.split("/")[3] ?? "codex";
+        return Promise.resolve(
+          json(
+            authStatus({
+              engine: engineId,
+              phase: "succeeded",
+              account: `${engineId}@example.com`,
+            }),
+          ),
+        );
+      }
+      if (method === "GET" && input.endsWith("/tools")) {
+        const engineId = input.split("/")[3] ?? "codex";
+        return Promise.resolve(
+          json({ engine: engineId, source: "check", groups: [], not_reported: [], reported: true, incomplete: false }),
+        );
+      }
+      if (method === "POST" && input === "/api/engines/codex/codex-auth/logout") {
+        return new Promise<Response>((resolve) => {
+          resolveLogout = resolve;
+        });
+      }
+      return Promise.resolve(json({}, 404));
+    }),
+  );
+
+  const { rerender, unmount } = render(
+    <CodexCard engine={stubEngine({ id: "codex", auth: "logged_in" })} onChanged={onChanged} />,
+  );
+
+  expect(await screen.findByText("Signed in as codex@example.com")).toBeVisible();
+  const signOutBtn = screen.getByRole("button", { name: "Sign out" });
+  await act(async () => {
+    signOutBtn.click();
+    await Promise.resolve();
+  });
+
+  // Switch engine.id before logout resolves.
+  rerender(
+    <CodexCard
+      engine={stubEngine({ id: "codex-work", name: "Codex · Work", auth: "logged_in" })}
+      onChanged={onChanged}
+    />,
+  );
+  expect(await screen.findByText("Signed in as codex-work@example.com")).toBeVisible();
+
+  await act(async () => {
+    resolveLogout(json(authStatus({ engine: "codex", phase: "idle" })));
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+
+  // Stale logout response from "codex" must not overwrite "codex-work" or call onChanged.
+  expect(screen.getByText("Signed in as codex-work@example.com")).toBeVisible();
+  expect(onChanged).not.toHaveBeenCalled();
+
+  unmount();
+});

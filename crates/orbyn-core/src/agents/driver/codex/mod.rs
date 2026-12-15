@@ -38,7 +38,7 @@ use super::{
 };
 use crate::agents::console::{ConsoleCommand, ConsoleSpec};
 use crate::agents::engines::maintenance;
-use crate::agents::engines::probe::{probe_cli, read_login};
+use crate::agents::engines::probe::probe_cli;
 use crate::error::{CoreError, Result};
 use limits::limit_fields;
 pub(crate) use protocol::is_invalid_encrypted_content;
@@ -204,7 +204,7 @@ impl EngineDriver for CodexDriver {
         let mut probe = probe_cli(&prog, &["--version"]).await;
         if probe.path.is_some() {
             let (auth, account) =
-                read_login(&prog, &["login", "status"], parse_login, |_| None).await;
+                runtime::probe_login(&prog, self.shadow_home.as_deref(), parse_login).await;
             probe.auth = Some(auth);
             probe.account = account;
         }

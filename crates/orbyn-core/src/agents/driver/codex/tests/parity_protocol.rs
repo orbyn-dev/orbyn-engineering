@@ -379,6 +379,12 @@ fn codex_audio_validates_containers_and_enforces_50mib_budget() {
         .unwrap();
     let items = build_turn_input("hi", &[img, small, huge]);
     assert!(items.len() == 2 && items.iter().all(|item| item["type"] != "localAudio"));
+    let invalid_wav = dir.path().join("invalid.wav");
+    std::fs::write(&invalid_wav, b"not-a-wav").unwrap();
+    assert_eq!(
+        build_turn_input("", &[invalid_wav]),
+        vec![json!({ "type": "text", "text": "", "text_elements": [] })]
+    );
 }
 
 #[cfg(unix)]
