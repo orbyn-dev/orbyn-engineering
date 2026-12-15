@@ -211,7 +211,7 @@ test("the hovered plus on a project row does not overlap the project name", asyn
 
 /**
  * A project row's waiting count is never covered by the plus that floats over the row's right end: the row reserves the
- * plus's footprint, so one digit and three stop at the same place, and the count stays part of the toggle it sits in.
+ * plus's footprint, so one digit and three stop at the same place, and the decision link remains independent of the toggle.
  */
 for (const [name, prefs] of [["default sidebar", {}], ["narrow sidebar", { sidebarWidth: 180 }]] as const) {
   test(`the hovered plus on a project row clears the waiting count (${name})`, async ({ page }) => {
@@ -240,13 +240,9 @@ for (const [name, prefs] of [["default sidebar", {}], ["narrow sidebar", { sideb
       expect(measured.count.left, "the count stays inside the row").toBeGreaterThanOrEqual(measured.row.left - 0.5);
       expect(measured.plus.right, "the plus stays inside the row").toBeLessThanOrEqual(measured.row.right + 0.5);
     }
-    // The count belongs to the toggle: clicking it folds the project rather than starting a thread in it.
-    const count = await head.locator(".folder-needs").boundingBox();
-    const expanded = await toggle.getAttribute("aria-expanded");
-    expect(count).not.toBeNull();
-    await page.mouse.click((count?.x ?? 0) + (count?.width ?? 0) / 2, (count?.y ?? 0) + (count?.height ?? 0) / 2);
-    await expect(toggle).toHaveAttribute("aria-expanded", expanded === "true" ? "false" : "true");
-    await expect(page).toHaveURL(/#\/threads\/t-done$/);
+    // The count opens Inbox. Folding still belongs to the project button.
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
     // Folded, the row shows its total in the same place: it stops short of the plus too.
     const totals = await head.evaluate((row) => {
       const plus = row.querySelector(".folder-new")!.getBoundingClientRect();
@@ -254,6 +250,11 @@ for (const [name, prefs] of [["default sidebar", {}], ["narrow sidebar", { sideb
       return { plusLeft: plus.left, totalRight: total.right };
     });
     expect(totals.totalRight).toBeLessThanOrEqual(totals.plusLeft);
+    const inbox = head.locator(".folder-needs");
+    const destination = await inbox.getAttribute("href");
+    expect(destination).toMatch(/^#\/crew\/inbox/);
+    await inbox.click();
+    expect(new URL(page.url()).hash).toBe(destination);
   });
 }
 

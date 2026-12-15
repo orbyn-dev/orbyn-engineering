@@ -92,9 +92,9 @@ export function SidebarTopBar({ route, onQuickJump }: { route: Route; onQuickJum
         <SquarePen size={16} aria-hidden />
         <span className="nav-row-label">New chat</span>
       </a>
-      <button type="button" className="nav-row" onClick={onQuickJump} title="Quick jump">
+      <button type="button" className="nav-row" onClick={onQuickJump} title={isMac ? "Search chats (⌘K)" : "Search chats (Ctrl+K)"} aria-keyshortcuts={isMac ? "Meta+K" : "Control+K"}>
         <Search size={16} aria-hidden />
-        <span className="nav-row-label">Search</span>
+        <span className="nav-row-label">Search chats</span>
         <kbd aria-hidden>{isMac ? "⌘K" : "Ctrl K"}</kbd>
       </button>
     </div>
@@ -143,35 +143,32 @@ function WorkLinks({ route }: { route: Route }) {
   );
 }
 
-export function SidebarNav({ route }: { route: Route; ledger?: boolean }) {
-  const [open, setOpen] = useState(false);
+export function SidebarNav({ route, returnTo }: { route: Route; returnTo?: Route; ledger?: boolean }) {
   const work = ["crew", "gate", "pulls", "issues", "tasks"].includes(route.name);
+  const [open, setOpen] = useState(work);
+  const canReturn = !["home", "new", "project", "thread"].includes(route.name);
+  useEffect(() => {
+    if (work) setOpen(true);
+  }, [work, route.name]);
   return (
     <div className="sidebar-nav">
       <CrewNavRow route={route} />
-      {work ? (
-        <>
-          <span className="side-label">Work</span>
-          <WorkLinks route={route} />
-        </>
-      ) : (
-        <DisclosureRow title={<><BriefcaseBusiness size={16} aria-hidden />Work</>} open={open} onOpenChange={setOpen} className="sidebar-ws-disclosure">
-          {open ? <div className="sidebar-ws-list"><WorkLinks route={route} /></div> : null}
-        </DisclosureRow>
-      )}
+      <DisclosureRow title={<><BriefcaseBusiness size={16} aria-hidden />Work</>} open={open} onOpenChange={setOpen} className="sidebar-ws-disclosure">
+        {open ? <div className="sidebar-ws-list"><WorkLinks route={route} /></div> : null}
+      </DisclosureRow>
+      {canReturn && returnTo ? <NavRow label="Back to Chat" icon={<ArrowLeft size={16} aria-hidden />} route={returnTo} current={false} /> : null}
     </div>
   );
 }
 
-export function WorkSidebar({ route, returnTo, inert }: { route: Route; returnTo: Route; inert: boolean }) {
+/** Keep the expanded tree mounted and inert so its scroll and filters survive. */
+export function SlimSidebar({ route }: { route: Route }) {
+  const setPalette = useUi((state) => state.setPalette);
   return (
-    <nav className="sidebar workspace-tools" aria-label="Workspace" aria-hidden={inert || undefined} inert={inert || undefined}>
-      <div className="sidebar-scroll">
-        <NavRow label="Back to Chat" icon={<ArrowLeft size={16} aria-hidden />} route={returnTo} current={false} />
-        <SidebarNav route={route} />
-      </div>
-      <SidebarFoot route={route} />
-      <SidebarRail />
+    <nav className="sidebar-slim" aria-label="Chat shortcuts">
+      <SidebarTopBar route={route} onQuickJump={() => setPalette("root")} />
+      <CrewNavRow route={route} />
+      <NavRow label="Settings" icon={<Settings size={16} aria-hidden />} route={{ name: "settings", section: null }} current={false} />
     </nav>
   );
 }

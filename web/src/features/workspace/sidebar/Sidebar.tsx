@@ -42,7 +42,7 @@ import { bulkMenuItems, CustomSnoozeDialog, RenameThreadDialog, snoozeChildren, 
 import { ThreadRow, type RowActions } from "./ThreadRow";
 import { useDrawnOrder } from "./drawnOrder";
 import { DragBoundary, DraftRow, DropPlaceholder, EmptyProjectRow, FolderHeader, Group } from "./listRows";
-import { SidebarFoot, SidebarNav, SidebarProjectsHeader, SidebarRail, SidebarTopBar, WorkSidebar } from "./SidebarChrome";
+import { SidebarFoot, SidebarNav, SidebarProjectsHeader, SidebarRail, SidebarTopBar, SlimSidebar } from "./SidebarChrome";
 import { dropTargetAt, finishDrop, mentionInComposer, sameTarget, sweepVerbs, threadIdAt, type DragState } from "./dragDrop";
 import { DeleteThreadsDialog } from "./DeleteThreadsDialog";
 import { folderMenuItems } from "./folderMenu";
@@ -66,13 +66,15 @@ interface SidebarProps {
 }
 
 export const Sidebar = memo(function Sidebar({ route, returnTo = { name: "home" }, inert = false }: SidebarProps) {
-  if (["pulls", "issues", "tasks", "crew", "gate", "skills", "memory", "usage", "inspect", "security-review"].includes(route.name)) {
-    return <WorkSidebar route={route} returnTo={returnTo} inert={inert} />;
-  }
-  return <ChatSidebar route={route} inert={inert} />;
+  return (
+    <>
+      <ChatSidebar route={route} returnTo={returnTo} inert={inert} />
+      {inert ? <SlimSidebar route={route} /> : null}
+    </>
+  );
 });
 
-function ChatSidebar({ route, inert }: SidebarProps) {
+function ChatSidebar({ route, inert, returnTo }: SidebarProps) {
   const waitingTerminals = useWaitingThreadIds();
   const jumpHeld = useJumpHeld();
   const projects = useWorkspace((state) => state.projects);
@@ -433,7 +435,7 @@ function ChatSidebar({ route, inert }: SidebarProps) {
   return (
     <nav ref={nav} className="sidebar" aria-label="Workspace" aria-hidden={inert || undefined} inert={inert || undefined}>
       <SidebarTopBar route={route} onQuickJump={() => setPalette("root")} />
-      <SidebarNav route={route} />
+      <SidebarNav route={route} returnTo={returnTo} />
       <SidebarProjectsHeader
         activeOnly={activeOnly}
         onActiveOnlyChange={setActiveOnly}

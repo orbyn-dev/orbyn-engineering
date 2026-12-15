@@ -164,7 +164,7 @@ export function Shell() {
   const underneath = overlay ? behindSettings.current : route;
   if (!overlay) behindSettings.current = route;
   const lastChat = useRef<PageRoute>({ name: "home" });
-  if (chatAddress(underneath)) lastChat.current = underneath;
+  if (chatAddress(underneath) && underneath.name !== "archive") lastChat.current = underneath;
   useLayoutEffect(() => {
     if (nativeCode) setScreenOnPage(null);
   }, [nativeCode]);

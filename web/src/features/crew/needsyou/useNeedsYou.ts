@@ -72,7 +72,7 @@ function writeDismissed(key: string, ids: ReadonlySet<string>): void {
 export type NeedsState =
   | { status: "loading" }
   | { status: "error"; failure: ApiFailure; retry(): void }
-  | { status: "ready"; checkedAt?: number; checking?: boolean; items: NeedsItem[]; hold(id: string): HoldControl | null; partial: string[]; noticeFailure: ApiFailure | null; dismissFailure: ApiFailure | null; answering: Record<string, { busy: boolean; error: string | null }>; answer(questionId: string, reply: string): Promise<boolean>; retry(): void; reloadAreas(): void; dismiss(id: string): void; areas: AutopilotAreaRow[] };
+  | { status: "ready"; globalCount?: number; checkedAt?: number; checking?: boolean; items: NeedsItem[]; hold(id: string): HoldControl | null; partial: string[]; noticeFailure: ApiFailure | null; dismissFailure: ApiFailure | null; answering: Record<string, { busy: boolean; error: string | null }>; answer(questionId: string, reply: string): Promise<boolean>; retry(): void; reloadAreas(): void; dismiss(id: string): void; areas: AutopilotAreaRow[] };
 
 /**
  * The inbox from the routes that exist. Mount it only while Crew Preview is on (`NeedsYouInbox` does): it reads at once. One source failing does not hide the others: the ones that read are listed, and the ones
@@ -170,7 +170,7 @@ export function useNeedsYou(project: string | null): NeedsState {
   useRefreshOn((what) => what === AWAKE || what === "crew" || what.startsWith("crew:") || what === "approvals", retry);
   const heldRows = held.rows;
   const areaRows = areas.data?.project === gitProject ? areas.data?.rows : undefined;
-  const items = useMemo(() => {
+  const { items, globalCount } = useMemo(() => {
     const now = Date.now();
     const refusedCardIds = new Set((refused.data ?? []).map((card) => card.id));
     const refusedOwners = new Map(shared.data?.couldNotStart.items.map((item) => [item.id, item.project_id]));
@@ -201,7 +201,12 @@ export function useNeedsYou(project: string | null): NeedsState {
     ]);
     const covered = new Set(ranked.filter((item) => item.kind === "questions").map((item) => item.thread));
     const additions = chatItems.filter((item) => item.kind !== "questions" || !covered.has(item.thread));
-    return projectInbox(additions.length ? rank([...ranked, ...additions]) : ranked, project, (id) => threads[id]?.project_id);
+    const owner = (id: string) => threads[id]?.project_id;
+    const all = projectInbox(additions.length ? rank([...ranked, ...additions]) : ranked, null, owner);
+    return {
+      items: project ? projectInbox(all, project, owner) : all,
+      globalCount: all.filter((item) => item.kind !== "autonomy").length,
+    };
   }, [chatItems, remote, watched.data, terminalWaits, threads, clock, heldRows, stops.data, review.data, background.data, shared.data, refused.data, notices.data, areaRows, project, dismissed, dismissedAutonomy]);
   // Keep only the dismissals whose row is still in the service's list, so the stored list cannot grow without end. The twice rows arrive
   // with the shared read: until it answers, its entries stay.
@@ -322,5 +327,5 @@ export function useNeedsYou(project: string | null): NeedsState {
   }, [complete, project]);
   if (checking && !items.length && !failed.length) return { status: "loading" };
   if (failed.length === reads.length && !items.length) return { status: "error", failure: failed[0]!.error as ApiFailure, retry };
-  return { status: "ready", checkedAt, checking, items, hold, partial: failed.map((one) => one.name), noticeFailure: notices.failure, dismissFailure, answering, answer, retry, reloadAreas: quietAreas, dismiss, areas: areaRows ?? [] };
+  return { status: "ready", checkedAt, checking, items, globalCount, hold, partial: failed.map((one) => one.name), noticeFailure: notices.failure, dismissFailure, answering, answer, retry, reloadAreas: quietAreas, dismiss, areas: areaRows ?? [] };
 }

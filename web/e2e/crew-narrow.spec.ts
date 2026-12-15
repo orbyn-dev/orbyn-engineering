@@ -334,7 +334,7 @@ test("keyboard navigation reaches Crew activity, Inbox and the team", async ({ p
   await expect(page).toHaveURL(/#\/crew\/activity\?project=p-app$/);
   await expect(page.getByRole("region", { name: "Reviewer ledger" })).toBeVisible();
   await nav.getByRole("link", { name: /^Inbox/ }).press("Enter");
-  await expect(page).toHaveURL(/#\/crew\/inbox\?project=p-app$/);
+  await expect(page).toHaveURL(/#\/crew\/inbox$/);
   await expect(page.getByRole("list", { name: "Needs you" })).toBeVisible();
   await nav.getByRole("link", { name: "Crew", exact: true }).press("Enter");
   await expect(page).toHaveURL(/#\/crew\/team\?project=p-app$/);
