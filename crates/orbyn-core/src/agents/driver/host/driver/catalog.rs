@@ -140,7 +140,7 @@ pub(super) fn has_cursor_login_env() -> bool {
 }
 
 /// A request that failed, as the error `start_run` returns.
-pub(super) fn refused(error: RequestError) -> CoreError {
+pub(in crate::agents::driver::host) fn refused(error: RequestError) -> CoreError {
     match error {
         RequestError::Closed => CoreError::EngineUnavailable(HOST_STOPPED.to_owned()),
         RequestError::Unsupported(kind) => {
@@ -281,7 +281,9 @@ pub(super) async fn begin(
     } else {
         raw_text.to_owned()
     };
-    let message = if matches!(family, "pi" | "cursor") && !spec.attachments.is_empty() {
+    let message = if crate::agents::driver::host::muse_opencode::supports_attachments(family)
+        && !spec.attachments.is_empty()
+    {
         let attachments: Vec<String> = spec
             .attachments
             .iter()

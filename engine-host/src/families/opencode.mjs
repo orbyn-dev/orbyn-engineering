@@ -8,5 +8,9 @@
 // The README says what ran against a real `opencode` and what did not.
 
 export { parseCompactCommand } from "./shared.mjs";
-export { SDK_VERSION, spawnServer } from "./opencode/server.mjs";
+export { SDK_VERSION, compareSemver, mergeDisableBackgroundCompactionEnv, parseSemver, serverCapabilities, spawnServer } from "./opencode/server.mjs";
+export { basicAuthHeader, probeExternalServer } from "./opencode/external.mjs";
+export { parseUsageLimits, readUsageLimits } from "./opencode/limits.mjs";
+export { buildSessionPermissions, mcpServerConfig, stripTrailingSlash } from "./opencode/mcpSkills.mjs";
+export { runOneShot } from "./opencode/textGen.mjs";
 export { opencodeFamily } from "./opencode/family.mjs";

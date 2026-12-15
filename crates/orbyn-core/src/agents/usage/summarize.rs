@@ -64,7 +64,32 @@ fn daily(days: BTreeMap<String, Day>) -> Vec<DailyUsage> {
         .collect()
 }
 
+fn zero_price() -> &'static ModelPrice {
+    static FREE: std::sync::OnceLock<ModelPrice> = std::sync::OnceLock::new();
+    FREE.get_or_init(|| ModelPrice {
+        model: String::new(),
+        input: 0.0,
+        output: 0.0,
+        cache_read: 0.0,
+        cache_write: 0.0,
+        tier: None,
+    })
+}
+
+fn price_for_engine<'a>(
+    engine: &str,
+    settings: &'a ServerSettings,
+    model: &str,
+    tier: &str,
+) -> Option<&'a ModelPrice> {
+    if engine == "opencode" && super::opencode_usage::is_free_model(model) {
+        return Some(zero_price());
+    }
+    price_for(settings, model, tier)
+}
+
 pub(super) fn model_usage(
+    engine: &str,
     model: String,
     tiers: BTreeMap<String, Tokens>,
     days: BTreeMap<String, Day>,
@@ -77,7 +102,8 @@ pub(super) fn model_usage(
         .into_iter()
         .map(|(tier, counted)| {
             tokens.add(counted);
-            let costs = price_for(settings, &model, &tier).map(|price| cost_split(counted, price));
+            let costs = price_for_engine(engine, settings, &model, &tier)
+                .map(|price| cost_split(counted, price));
             match &costs {
                 Some(costs) => {
                     let sum = split.get_or_insert(TokenCosts {
@@ -175,8 +201,8 @@ pub(super) fn summarize_entries(
         let model = resolve_model(settings, &model);
         // One source of cost for every engine: the configured price table. An amount the account
         // reports is not mixed in here, since a day row and its model row would then disagree.
-        let cost =
-            price_for(settings, &model, &tier).map(|price| split_total(&cost_split(tokens, price)));
+        let cost = price_for_engine(engine, settings, &model, &tier)
+            .map(|price| split_total(&cost_split(tokens, price)));
         model_days
             .entry(model.clone())
             .or_default()
@@ -201,7 +227,7 @@ pub(super) fn summarize_entries(
             .into_iter()
             .map(|(model, tiers)| {
                 let days = model_days.remove(&model).unwrap_or_default();
-                model_usage(model, tiers, days, settings)
+                model_usage(engine, model, tiers, days, settings)
             })
             .collect(),
         days: daily(days),

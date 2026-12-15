@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
+use super::opencode_usage;
 use super::profile::{display_path, history_home, history_root};
 use super::scanners::{Inference, scan_claude, scan_codex, scan_muse, scan_pi_with_stem};
 use super::{Engine, FileTotals, STANDARD_TIER};
@@ -30,11 +31,13 @@ pub(super) fn jsonl_files(root: &Path, name: Option<&str>, found: &mut Vec<PathB
     }
 }
 
-/// What a file held when last read, keyed by its size and modified time.
+/// What a file held when last read, keyed by its size, modified time, and optional SQLite WAL state.
 #[derive(Clone)]
 pub(super) struct Cached {
     size: u64,
     modified: Option<SystemTime>,
+    wal_size: Option<u64>,
+    wal_modified: Option<SystemTime>,
     scan: Scan,
 }
 
@@ -117,11 +120,80 @@ pub(super) fn scan_engine(
     stop: Option<&tokio_util::sync::CancellationToken>,
     progress: &EngineProgress,
 ) -> ScanResult {
+    if engine == Engine::Opencode {
+        return scan_opencode(cache, stop, progress);
+    }
     let Some(root) = history_root(engine).filter(|root| root.is_dir()) else {
         progress.reset();
         return ("no_history".to_owned(), 0, 0, FileTotals::new(), None);
     };
     scan_root(engine, &root, cache, stop, progress, &mut || {})
+}
+
+fn scan_opencode(
+    cache: &mut ScanCache,
+    stop: Option<&tokio_util::sync::CancellationToken>,
+    progress: &EngineProgress,
+) -> ScanResult {
+    progress.reset();
+    let dirs = opencode_usage::discover_data_dirs();
+    let existing_dirs: Vec<PathBuf> = dirs.into_iter().filter(|dir| dir.is_dir()).collect();
+    if existing_dirs.is_empty() {
+        return ("no_history".to_owned(), 0, 0, FileTotals::new(), None);
+    }
+    let dbs = opencode_usage::find_db_files(&existing_dirs);
+    let shown = opencode_usage::display_dirs(&existing_dirs);
+    if dbs.is_empty() {
+        return ("no_history".to_owned(), 0, 0, FileTotals::new(), shown);
+    }
+    progress.set_total(u32::try_from(dbs.len()).unwrap_or(u32::MAX));
+    let (mut scanned, mut skipped) = (0, 0);
+    let mut combined = FileTotals::new();
+    let mut counted = HashSet::new();
+    for db_path in dbs {
+        if stop.is_some_and(tokio_util::sync::CancellationToken::is_cancelled) {
+            break;
+        }
+        match read_opencode_db(&db_path, cache) {
+            Some(scan) => {
+                scanned += 1;
+                scan.add(&mut combined, &mut counted);
+            }
+            None => skipped += 1,
+        }
+        progress.file_done();
+    }
+    ("scanned".to_owned(), scanned, skipped, combined, shown)
+}
+
+fn read_opencode_db(path: &Path, cache: &mut ScanCache) -> Option<Scan> {
+    let stamp = opencode_usage::db_stamp(path)?;
+    let cached = cache
+        .files
+        .get(path)
+        .filter(|entry| {
+            entry.size == stamp.size
+                && entry.modified == stamp.modified
+                && entry.wal_size == stamp.wal_size
+                && entry.wal_modified == stamp.wal_modified
+        })
+        .map(|entry| entry.scan.clone());
+    if cached.is_some() {
+        return cached;
+    }
+    let rows = opencode_usage::scan_db(path)?;
+    let scan = Scan::Inferences(rows);
+    cache.files.insert(
+        path.to_path_buf(),
+        Cached {
+            size: stamp.size,
+            modified: stamp.modified,
+            wal_size: stamp.wal_size,
+            wal_modified: stamp.wal_modified,
+            scan: scan.clone(),
+        },
+    );
+    Some(scan)
 }
 
 /// One file's scan, from memory when its size and modified time are unchanged. `None` is a file
@@ -149,12 +221,15 @@ fn read_file(engine: Engine, path: &Path, cache: &mut ScanCache) -> Option<Scan>
                 .unwrap_or("pi");
             Scan::Inferences(scan_pi_with_stem(reader, stem))
         }
+        Engine::Opencode => return None,
     };
     cache.files.insert(
         path.to_path_buf(),
         Cached {
             size,
             modified,
+            wal_size: None,
+            wal_modified: None,
             scan: scan.clone(),
         },
     );
@@ -213,11 +288,12 @@ pub(super) fn scan_root(
 pub(super) type ScanResult = (String, u32, u32, FileTotals, Option<String>);
 
 /// The engines a scan reads, in the order a report lists them.
-pub(super) const SCANNED: [(&str, Engine); 4] = [
+pub(super) const SCANNED: [(&str, Engine); 5] = [
     ("claude", Engine::Claude),
     ("codex", Engine::Codex),
     ("muse", Engine::Muse),
     ("pi", Engine::Pi),
+    ("opencode", Engine::Opencode),
 ];
 
 /// What one scan read, shared by every read that joined it.
