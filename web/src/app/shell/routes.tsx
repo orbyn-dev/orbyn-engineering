@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useAsync } from "../../lib/useAsync";
 import { useLayoutWidth } from "../../lib/useLayout";
 import { QueueScope } from "../../lib/useQueueReturn";
 import { useConnection } from "../../product/state/connection";
@@ -34,7 +35,6 @@ const ArchiveSection = lazy(() => import("../../features/settings").then((module
 const ScheduledTasksPage = lazy(() => import("../../features/settings").then((module) => ({ default: module.ScheduledTasksPage })));
 // eslint-disable-next-line architecture/boundaries -- direct lazy subpath prevents static barrel imports in workspace from pulling SkillsPage into initial boot
 const SkillsPage = lazy(() => import("../../features/skills/SkillsPage").then((module) => ({ default: module.SkillsPage })));
-const ThreadView = lazy(() => import("../../features/thread").then((module) => ({ default: module.ThreadView })));
 const UsagePage = lazy(() => import("../../features/usage").then((module) => ({ default: module.UsagePage })));
 const MemoryPage = lazy(() => import("../../features/memory").then((module) => ({ default: module.MemoryPage })));
 // eslint-disable-next-line architecture/boundaries -- direct lazy subpath prevents static barrel imports in ide from pulling GateHistoryPage into initial boot
@@ -122,6 +122,31 @@ export function ScreenPainted({ screenKey, onScreen }: { screenKey: string; onSc
   return null;
 }
 
+// Retain only the imported component, never chat data. A warm route mounts
+// synchronously even when Code has unmounted the whole route frame.
+let loadedThread: typeof import("../../features/thread").ThreadView | undefined;
+
+// React can throttle consecutive Suspense reveals during launch. Resolve only
+// the requested chat chunk in a normal update, keeping the shell interactive
+// and reporting focus readiness after the conversation has actually mounted.
+function ThreadScreen({ id, screenKey, onScreen }: { id: string; screenKey: string; onScreen: (key: string) => void }) {
+  const [warm] = useState(() => loadedThread);
+  const screen = useAsync("thread-screen", async () => {
+    const module = await import("../../features/thread");
+    loadedThread = module.ThreadView;
+    return loadedThread;
+  }, { enabled: !warm });
+  if (screen.status === "error") throw screen.error;
+  const ThreadView = warm ?? screen.data;
+  if (!ThreadView) return <Loading label="Opening the page" />;
+  return (
+    <>
+      <ThreadView key={id} id={id} />
+      <ScreenPainted screenKey={screenKey} onScreen={onScreen} />
+    </>
+  );
+}
+
 export function RouteView({
   route,
   needsProject,
@@ -141,8 +166,14 @@ export function RouteView({
           sidebar stay put while a screen's chunk loads, and Loading draws nothing at all unless the
           wait outlasts 400 ms. */}
       <Suspense fallback={<Loading label="Opening the page" />}>
-        <PageScreen route={route} needsProject={needsProject} />
-        <ScreenPainted screenKey={routeHref(route)} onScreen={onScreen} />
+        {route.name === "thread" ? (
+          <ThreadScreen id={route.id} screenKey={routeHref(route)} onScreen={onScreen} />
+        ) : (
+          <>
+            <PageScreen route={route} needsProject={needsProject} />
+            <ScreenPainted screenKey={routeHref(route)} onScreen={onScreen} />
+          </>
+        )}
       </Suspense>
     </ScreenBoundary>
   );
@@ -155,7 +186,7 @@ export function RouteView({
   );
 }
 
-function PageScreen({ route, needsProject }: { route: PageRoute; needsProject: boolean }) {
+function PageScreen({ route, needsProject }: { route: Exclude<PageRoute, { name: "thread" }>; needsProject: boolean }) {
   switch (route.name) {
     case "archive":
       return <section className="archive-history"><h1 data-page-title tabIndex={-1}>Archived chats</h1><ArchiveSection /></section>;
@@ -183,8 +214,6 @@ function PageScreen({ route, needsProject }: { route: PageRoute; needsProject: b
       return <SecurityReviewPage />;
     case "crew":
       return <CrewSurface key={`${route.tab}:${route.task ?? ""}`} tab={route.tab} task={route.task} />;
-    case "thread":
-      return <ThreadView key={route.id} id={route.id} />;
     case "new":
       return <DraftView key={route.projectId ?? "draft"} projectId={route.projectId} />;
     case "project":

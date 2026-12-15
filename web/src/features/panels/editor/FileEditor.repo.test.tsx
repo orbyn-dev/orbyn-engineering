@@ -196,6 +196,15 @@ function RepoMenu({ tab, repoName }: { tab: string; repoName?: string }) {
   );
 }
 
+it("discovers outside editors only for a file that can open in one", async () => {
+  serve({ editors: [VSCODE] });
+  const { rerender } = render(<RepoMenu tab="changes" />);
+  rerender(<RepoMenu tab={fileTabId({ kind: "attachment", id: "id", name: "text", mime: "text/plain" })} />);
+  expect(fetch).not.toHaveBeenCalled();
+  rerender(<RepoMenu tab={fileTabId({ kind: "thread", path: "notes.txt" })} />);
+  expect(await screen.findByRole("button", { name: "VS Code" })).toBeVisible();
+});
+
 it("offers the outside editor on another repository's file tab, with its repo-relative path and repo_id", async () => {
   const served = serve({ editors: [VSCODE] });
   const tab = fileTabId({ kind: "thread", path: "notes.txt", repoId: REPO });
