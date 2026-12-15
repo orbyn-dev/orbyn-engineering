@@ -301,7 +301,7 @@
     "web/src/features/pulls/detail/PullDetail.test.tsx": 1116,
     "web/src/features/pulls/pulls.css": 1450,
     "web/src/features/pulls/pullsToolbar.css": 763,
-    "web/src/features/thread/Transcript.test.tsx": 970,
+    "web/src/features/thread/Transcript.test.tsx": 969,
     "web/src/features/thread/crew/BotSessionDrawer.test.tsx": 1068,
     "web/src/features/thread/crew/crewThread.css": 1272,
     "web/src/features/thread/crew/crewThread.test.tsx": 1014,

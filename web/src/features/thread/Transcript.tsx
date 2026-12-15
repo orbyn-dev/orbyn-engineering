@@ -28,7 +28,7 @@ import { engineById, useWorkspace } from "../../product/state/workspace";
 import { UnmanagedFirstAction } from "./banners/UnmanagedFirstAction";
 import { useAnnounce } from "./timeline/useAnnounce";
 import { useHeldRows } from "./timeline/useHeldRows";
-import { useRowWindow, type Anchor } from "./timeline/useRowWindow";
+import { NEAR_BOTTOM, useRowWindow, type Anchor } from "./timeline/useRowWindow";
 
 function entryHasTool(entry: TimelineEntry): boolean {
   if (entry.kind === "work") return entry.items.some((item) => item.kind === "tool");
@@ -38,7 +38,6 @@ function entryHasTool(entry: TimelineEntry): boolean {
 
 /** Farther than this many viewports from the end, a scroll has left it, whatever was last seen. */
 const FAR_FROM_END = 2;
-const NEAR_BOTTOM = 80;
 const NO_RUNS = {};
 const NO_ITEMS: readonly ThreadItem[] = [];
 const NO_PROMPTS: readonly LocalPrompt[] = [];
@@ -295,7 +294,7 @@ export function Transcript({
     const element = scroller.current;
     if (!element) return;
     setPinned(true);
-    stickToEnd();
+    stickToEnd(true);
   };
 
   const locate = useCallback(
