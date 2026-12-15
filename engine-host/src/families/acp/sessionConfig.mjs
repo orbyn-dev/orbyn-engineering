@@ -34,6 +34,19 @@ import { buildInitializeCapabilities } from "../acpRegistry/dispatch.mjs";
 
 const SENTINEL_MODELS = new Set(["default", "Default", "antigravity-default"]);
 
+const spawnArgValue = (args, flag) => {
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === flag && typeof args[i + 1] === "string" && args[i + 1]) return args[i + 1];
+    if (typeof args[i] === "string" && args[i].startsWith(`${flag}=`)) return args[i].slice(flag.length + 1) || undefined;
+  }
+  return undefined;
+};
+
+const withRuntimeRequest = async (session, fn) => {
+  session.inFlightRuntimeRequests = (session.inFlightRuntimeRequests ?? 0) + 1;
+  try { return await fn(); } finally { session.inFlightRuntimeRequests -= 1; }
+};
+
 export function createSessionConfigOps({
   ctx,
   spawn,
@@ -65,10 +78,13 @@ export function createSessionConfigOps({
       };
     });
     for (const model of models) {
-      if (model.efforts.length === 0) continue;
+      if (model.efforts.length === 0) {
+        if (model.id === currentId) session.modelEfforts.delete(model.id);
+        continue;
+      }
       session.modelEfforts.set(model.id, { efforts: model.efforts.map((effort) => ({ ...effort })), defaultEffort: model.defaultEffort });
     }
-    return { models };
+    return { ...next, models };
   };
 
   const refreshConfig = (session, configOptions, { preserveMissing = false } = {}) => {
@@ -79,8 +95,9 @@ export function createSessionConfigOps({
     session.configOptions = preserveMissing
       ? [...normalized, ...session.configOptions.filter((option) => !normalized.some((candidate) => candidate.id === option.id))]
       : normalized;
-    session.models = catalogFor(session, { configOptions: session.configOptions, models: session.modelState });
     session.modes = modeStateOf({ configOptions: session.configOptions }) ?? session.modes;
+    session.models = catalogFor(session, { configOptions: session.configOptions, models: session.modelState, modes: session.modes });
+    session.permissionModes = session.models.permissionModes;
     for (const [configId, waiters] of session.configWaiters) {
       const option = session.configOptions.find((candidate) => candidate.id === configId);
       if (option === undefined) continue;
@@ -118,7 +135,7 @@ export function createSessionConfigOps({
       }
     }
     const params = { sessionId: session.engineSessionId, configId, ...(typeof value === "boolean" ? { type: "boolean" } : {}), value };
-    const result = await session.connection.request("session/set_config_option", params);
+    const result = await withRuntimeRequest(session, () => session.connection.request("session/set_config_option", params));
     refreshConfig(session, result?.configOptions, { preserveMissing: isKiro(session) });
     return result;
   };
@@ -128,6 +145,7 @@ export function createSessionConfigOps({
     (typeof session.hooks.defaultModelSentinel === "string" && modelId === session.hooks.defaultModelSentinel);
 
   const resolveModeId = (session, modeId, availableValues) => {
+    if (typeof session.hooks.resolveWireMode === "function") return session.hooks.resolveWireMode(modeId, availableValues);
     if (availableValues.includes(modeId)) return modeId;
     const { modeMap, modeAliases } = session.hooks;
     if (isRecord(modeMap) && typeof modeMap[modeId] === "string") {
@@ -222,9 +240,12 @@ export function createSessionConfigOps({
         throw hostError("AcpModel", "The requested model is not available in this session.", "invalid_request");
       }
       if (session.modelState.currentModelId === candidateModel) return;
-      await session.connection.request("session/set_model", { sessionId: session.engineSessionId, modelId: candidateModel });
+      const result = await withRuntimeRequest(session, () =>
+        session.connection.request("session/set_model", { sessionId: session.engineSessionId, modelId: candidateModel }),
+      );
       session.modelState = { ...session.modelState, currentModelId: candidateModel };
-      session.models = catalogFor(session, { configOptions: session.configOptions, models: session.modelState });
+      if (Array.isArray(result?.configOptions)) refreshConfig(session, result.configOptions);
+      else session.models = catalogFor(session, { configOptions: session.configOptions, models: session.modelState, modes: session.modes });
     } catch (cause) {
       await rollbackProvider();
       throw cause;
@@ -250,6 +271,8 @@ export function createSessionConfigOps({
   };
 
   const setMode = async (session, modeId) => {
+    const logical = session.hooks.normalizeLogicalMode?.(modeId);
+    if (logical !== undefined) session.logicalMode = logical;
     if (isKiro(session)) {
       const option = session.configOptions.find((candidate) => candidate.id === KIRO_AGENT_CONFIG_ID) ??
         session.configOptions.find((candidate) => candidate?.category === "mode" && candidate.type === "select");
@@ -277,7 +300,9 @@ export function createSessionConfigOps({
       ? session.modes.availableModes.map((mode) => mode?.id).filter((id) => typeof id === "string")
       : [];
     const resolved = resolveModeId(session, modeId, availableModes);
-    await session.connection.request("session/set_mode", { sessionId: session.engineSessionId, modeId: resolved });
+    await withRuntimeRequest(session, () =>
+      session.connection.request("session/set_mode", { sessionId: session.engineSessionId, modeId: resolved }),
+    );
     session.modes = { ...session.modes, currentModeId: resolved };
   };
 
@@ -369,8 +394,10 @@ export function createSessionConfigOps({
     }
     const hooks = acpAgentHooks(agent.id);
     if (Array.isArray(hooks.stripAmbientEnv)) {
-      for (const key of hooks.stripAmbientEnv) deleteEnvKey(env, key, { platform });
+      const caseInsensitive = hooks.stripAmbientEnvCaseInsensitive === true || platform === "win32";
+      for (const key of hooks.stripAmbientEnv) deleteEnvKey(env, key, { platform, caseInsensitive });
     }
+    for (const [key, value] of Object.entries(hooks.defaultEnv ?? {})) env[key] = value;
     for (const [key, value] of Object.entries(agent.env ?? {})) env[key] = value;
     const cwd = confinement?.cwd ?? requestCwd ?? process.cwd();
     const launch = prefix === undefined ? resolveWindowsLaunch(agent.command, env) : { command: agent.command, args: [] };
@@ -412,7 +439,8 @@ export function createSessionConfigOps({
 
     const clientMeta = mergeSessionMeta(undefined, session.hooks.clientCapabilitiesMeta);
     let initialize;
-    const initCapabilities = buildInitializeCapabilities(session);
+    const extraCaps = session.hooks.clientCapabilities ?? {};
+    const initCapabilities = { ...buildInitializeCapabilities(session), ...extraCaps };
     try {
       initialize = await session.connection.request(
         "initialize",
@@ -427,12 +455,13 @@ export function createSessionConfigOps({
       );
     } catch (cause) {
       if (typeof cause?.code !== "number") throw cause;
+      const fallbackCaps = { ...(clientMeta === undefined ? {} : { _meta: clientMeta }), ...extraCaps };
       initialize = await session.connection.request(
         "initialize",
         {
           protocolVersion: 1,
           clientInfo: { name: "Orbyn", version: "1" },
-          clientCapabilities: clientMeta === undefined ? {} : { _meta: clientMeta },
+          clientCapabilities: fallbackCaps,
         },
         { timeoutMs: startTimeoutMs },
       );
@@ -448,8 +477,17 @@ export function createSessionConfigOps({
 
   const openSessionSetup = async (session, request, operand) => {
     const cwd = session.spawn.cwd;
-    const mcpServers = acpMcpServers(session, request.options?.mcpServers, (event) => ctx.log({ ...event, sessionId: session.id }));
-    const sessionNewMeta = mergeSessionMeta(request.options?._meta, session.hooks.sessionMeta);
+    const profileDir = text(request.options?.profileDirectory) ?? spawnArgValue(session.spawn.args, "--gemini-dir") ?? text(session.spawn.env?.GEMINI_HOME);
+    const logFile = text(request.options?.logFile) ?? spawnArgValue(session.spawn.args, "--log-file");
+    const profileMcpNames = profileDir && typeof session.hooks.readProfileMcpNames === "function"
+      ? new Set(await session.hooks.readProfileMcpNames(profileDir))
+      : new Set(Array.isArray(request.options?.profileMcpNames) ? request.options.profileMcpNames : []);
+    const allMcpServers = acpMcpServers(session, request.options?.mcpServers, (event) => ctx.log({ ...event, sessionId: session.id }));
+    const mcpServers = profileMcpNames.size === 0 ? allMcpServers : allMcpServers.filter((s) => !profileMcpNames.has(s.name));
+    const hookMeta = typeof session.hooks.sessionMetaFor === "function"
+      ? session.hooks.sessionMetaFor(session.init, request.options, mcpServers)
+      : session.hooks.sessionMeta;
+    const sessionNewMeta = mergeSessionMeta(request.options?._meta, hookMeta);
     const sessionNewParams = {
       cwd,
       mcpServers,
@@ -484,7 +522,7 @@ export function createSessionConfigOps({
         if (advertised.length > 0 && !advertised.some((method) => method?.id === methodId)) {
           throw hostError("AcpAuthMethod", "The agent did not advertise that sign-in method.", "auth");
         }
-        await session.connection.request("authenticate", { methodId }, { timeoutMs: requestTimeoutMs });
+        await withRuntimeRequest(session, () => session.connection.request("authenticate", { methodId }, { timeoutMs: requestTimeoutMs }));
         return await call();
       }
     };
@@ -498,7 +536,11 @@ export function createSessionConfigOps({
       session.modelState = isRecord(result?.models) ? result.models : null;
       session.configOptions = normalizeConfigOptions(result?.configOptions) ?? [];
       session.modes = modeStateOf(result);
-      session.models = catalogFor(session, { configOptions: session.configOptions, models: session.modelState });
+      if (session.logicalMode === undefined && typeof session.hooks.normalizeLogicalMode === "function") {
+        session.logicalMode = session.modes?.currentModeId === "auto" ? "auto" : "supervised";
+      }
+      session.models = catalogFor(session, { configOptions: session.configOptions, models: session.modelState, modes: session.modes });
+      session.permissionModes = session.models.permissionModes;
     };
     let result;
     if (operand === "fork" && isKiro(session)) {
@@ -533,6 +575,9 @@ export function createSessionConfigOps({
       adoptSetup(result, engineSessionId);
     } else {
       adoptSetup(result, text(result?.sessionId) ?? request.engineSessionId);
+    }
+    if (profileDir && logFile && typeof session.hooks.waitForProfileMcpServers === "function" && !session.closing) {
+      await session.hooks.waitForProfileMcpServers(profileDir, logFile);
     }
   };
 

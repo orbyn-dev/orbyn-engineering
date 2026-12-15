@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
+use super::antigravity::{CachedAntigravityDb, scan_antigravity};
 use super::opencode_usage;
 use super::profile::{display_path, history_home, history_root};
 use super::scanners::{
@@ -104,6 +105,7 @@ impl Scan {
 #[derive(Default, Clone)]
 pub(super) struct ScanCache {
     pub(super) files: HashMap<PathBuf, Cached>,
+    pub(super) antigravity: HashMap<PathBuf, CachedAntigravityDb>,
 }
 
 /// How far one engine's scan has got, readable while it runs. `total` is 0 until the engine's
@@ -144,10 +146,14 @@ impl EngineProgress {
 
 pub(super) fn scan_engine(
     engine: Engine,
+    data_dir: Option<&Path>,
     cache: &mut ScanCache,
     stop: Option<&tokio_util::sync::CancellationToken>,
     progress: &EngineProgress,
 ) -> ScanOutcome {
+    if engine == Engine::Antigravity {
+        return scan_antigravity(data_dir, cache, stop, progress);
+    }
     if engine == Engine::Opencode {
         return scan_opencode(cache, stop, progress);
     }
@@ -264,6 +270,7 @@ fn read_file(engine: Engine, path: &Path, cache: &mut ScanCache) -> Option<Scan>
                 .unwrap_or("pi");
             Scan::CostedInferences(scan_pi_records_with_stem(reader, stem))
         }
+        Engine::Antigravity => unreachable!("Antigravity uses SQLite scan_antigravity"),
         Engine::Opencode => return None,
     };
     cache.files.insert(
@@ -377,12 +384,13 @@ impl ScanOutcome {
 pub(super) type ScanResult = (String, u32, u32, FileTotals, Option<String>);
 
 /// The engines a scan reads, in the order a report lists them.
-pub(super) const SCANNED: [(&str, Engine); 5] = [
+pub(super) const SCANNED: [(&str, Engine); 6] = [
     ("claude", Engine::Claude),
     ("codex", Engine::Codex),
     ("muse", Engine::Muse),
     ("pi", Engine::Pi),
     ("opencode", Engine::Opencode),
+    ("antigravity", Engine::Antigravity),
 ];
 
 /// What one scan read, shared by every read that joined it.

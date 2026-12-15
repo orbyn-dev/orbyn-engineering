@@ -189,7 +189,9 @@ impl Core {
     }
 
     fn stop_cursor_instance_runs(&self, instance_id: Option<&str>) -> usize {
-        let Some(target) = instance_id.filter(|id| !id.is_empty() && *id != "default" && *id != "cursor") else {
+        let Some(target) =
+            instance_id.filter(|id| !id.is_empty() && *id != "default" && *id != "cursor")
+        else {
             return self.stop_engine_runs("cursor");
         };
         let Ok(runs) = self.store.active_run_engines() else {

@@ -39,6 +39,8 @@ impl Core {
     /// Replaces the keychain store, for tests: they use memory and never the real keychain.
     #[cfg(feature = "test-support")]
     pub fn with_credentials(mut self, credentials: Credentials) -> Self {
+        self.engines.set_credentials(credentials.clone());
+        self.antigravity.set_credentials(credentials.clone());
         self.credentials = credentials;
         self
     }

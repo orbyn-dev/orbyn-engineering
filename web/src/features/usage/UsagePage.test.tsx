@@ -6,17 +6,7 @@ import { dataChanged } from "../../api/shell";
 import { COALESCE_MS, startDataRefresh } from "../../lib/dataRefresh";
 import { LIMITS_STALE_MS, engineLimitsKey, limitsAnsweredAt, resetLimitsStore } from "../../lib/limitsStore";
 import { useWorkspace } from "../../product/state/workspace";
-import {
-  apiError,
-  codexLimits,
-  codexWindow,
-  createFakeUsageServer,
-  deferredResponse,
-  engine,
-  limitsOf,
-  report,
-  type FakeUsageServer,
-} from "./support/fakeUsageServer";
+import { apiError, codexLimits, codexWindow, createFakeUsageServer, deferredResponse, engine, limitsOf, report, type FakeUsageServer } from "./support/fakeUsageServer";
 import { LIMITS_WAIT_MS } from "./UsageLimits";
 import { UsagePage } from "./UsagePage";
 
@@ -600,7 +590,7 @@ it("usage-providers, usage-providers-unsupported: gives each provider a Not repo
   const group = await screen.findByRole("region", { name: "Reported by each engine" });
   expect(within(group).getByRole("heading", { name: "Reported by each engine" })).toBeVisible();
   expect(within(group).getByText(/Orbyn reads a limit through the engine\u2019s own CLI or a supported session protocol, not from token files or a provider\u2019s quota endpoint, so a provider with no such route says so\./)).toBeVisible();
-  for (const [name, brand] of [["OpenCode Go", "opencode"], ["Antigravity", "custom"], ["Cursor", "cursor"], ["Grok", "custom"]] as const) {
+  for (const [name, brand] of [["OpenCode Go", "opencode"], ["Antigravity", "antigravity"], ["Cursor", "cursor"], ["Grok", "custom"]] as const) {
     const rowOf = within(group).getByText(name).closest(".limit-prow") as HTMLElement;
     expect(within(rowOf).getByText("No supported route yet")).toBeVisible();
     expect(within(rowOf).getByText("Not reported")).toBeVisible();
@@ -612,34 +602,44 @@ it("usage-providers, usage-providers-unsupported: gives each provider a Not repo
 });
 
 it("#2747: omits reset sub-line, reset clock, and placeholder text when resets_at is null", async () => {
-  server.setLimits(
-    limitsOf([
-      {
-        engine: "codex", checked_at: "", limits: {}, plan: null,
-        windows: [
-          codexWindow({ id: "primary", label: "5 hours", used_percent: 42, window_minutes: 300, resets_at: null }),
-          codexWindow({ id: "secondary", label: "7 days", used_percent: 93, window_minutes: 10080, resets_at: null }),
-        ],
-      },
-    ]),
-  );
+  server.setLimits(limitsOf([{
+    engine: "codex", checked_at: "", limits: {}, plan: null,
+    windows: [
+      codexWindow({ id: "primary", label: "5 hours", used_percent: 42, window_minutes: 300, resets_at: null }),
+      codexWindow({ id: "secondary", label: "7 days", used_percent: 93, window_minutes: 10080, resets_at: null }),
+    ],
+  }]));
   setEngines(engine("codex", "Codex"));
   await openLimits();
-
   const five = await screen.findByRole("group", { name: "5-hour window" });
   expect(within(five).getByRole("meter", { name: "5-hour window" })).toHaveAttribute("aria-valuenow", "42");
   expect(five).toHaveTextContent("42% used");
-  expect(five.querySelector("small")).toBeNull();
-  expect(five.querySelector(".limit-at")).toBeNull();
+  expect(five.querySelector("small")).toBeNull(); expect(five.querySelector(".limit-at")).toBeNull();
   expect(five).not.toHaveTextContent(/Resets|Unknown|N\/A|—/);
-
   const week = screen.getByRole("group", { name: "Weekly limit" });
   expect(within(week).getByRole("meter", { name: "Weekly limit" })).toHaveAttribute("aria-valuenow", "93");
-  expect(week).toHaveTextContent("93% used");
-  expect(week).toHaveTextContent("Near the limit");
-  expect(week.querySelector("small")).toBeNull();
-  expect(week.querySelector(".limit-at")).toBeNull();
+  expect(week).toHaveTextContent("93% used"); expect(week).toHaveTextContent("Near the limit");
+  expect(week.querySelector("small")).toBeNull(); expect(week.querySelector(".limit-at")).toBeNull();
   expect(week).not.toHaveTextContent(/Resets|Unknown|N\/A|—/);
+});
+
+it("renders Antigravity Gemini and Claude/GPT quota windows without overwriting labels", async () => {
+  server.setLimits(limitsOf([{
+    engine: "antigravity", checked_at: "", limits: {}, plan: "Google AI Pro",
+    windows: [
+      { id: "g5", label: "Gemini session", used_percent: 28, window_minutes: 300, resets_at: null },
+      { id: "gw", label: "Gemini weekly", used_percent: 19, window_minutes: 10080, resets_at: null },
+      { id: "c5", label: "Claude and GPT session", used_percent: 54, window_minutes: 300, resets_at: null },
+      { id: "cw", label: "Claude and GPT weekly", used_percent: 42, window_minutes: 10080, resets_at: null },
+    ],
+  }]));
+  setEngines(engine("antigravity", "Antigravity"));
+  await openLimits();
+  const section = await screen.findByRole("region", { name: "Antigravity · Google AI Pro" });
+  for (const [label, pct] of [["Gemini session", "28"], ["Gemini weekly", "19"], ["Claude and GPT session", "54"], ["Claude and GPT weekly", "42"]] as const)
+    expect(within(section).getByRole("meter", { name: label })).toHaveAttribute("aria-valuenow", pct);
+  expect(within(section).queryByRole("meter", { name: "5-hour window" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Reported by each engine" })).toBeNull();
 });
 
 it("renders Connected computers and switches device when clicking a peer PC row", async () => {

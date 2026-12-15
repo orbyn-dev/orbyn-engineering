@@ -274,7 +274,11 @@ async fn cursor_host_parity_rpcs_limits_rollback_stop_task_one_shot_skills_and_a
         .revert_session(Path::new("/tmp"), "cur-sess-1", "turn-1")
         .await
         .unwrap();
-    assert!(cursor::stop_task(&pool, "run-1", "bg-shell-1", true).await.unwrap());
+    assert!(
+        cursor::stop_task(&pool, "run-1", "bg-shell-1", true)
+            .await
+            .unwrap()
+    );
     let answer = driver.one_shot("hi", Some("composer-2.5")).await.unwrap();
     assert_eq!(answer, "echo:hi:composer-2.5");
     let found_skills = cursor::skills(&pool, Some(dir.path())).await.unwrap();
@@ -282,24 +286,36 @@ async fn cursor_host_parity_rpcs_limits_rollback_stop_task_one_shot_skills_and_a
     assert_eq!(found_skills[0]["name"], "review-pr");
 
     // 4. Option B per-instance browser auth: status -> login (receives loginUrl) -> cancel -> logout.
-    let st = cursor::auth_status(&pool, Some("work-1"), None).await.unwrap();
+    let st = cursor::auth_status(&pool, Some("work-1"), None)
+        .await
+        .unwrap();
     assert_eq!(st.status, "logged_out");
     assert_eq!(st.instance_id.as_deref(), Some("work-1"));
 
-    let started = cursor::auth_login(&pool, Some("work-1"), None, false).await.unwrap();
+    let started = cursor::auth_login(&pool, Some("work-1"), None, false)
+        .await
+        .unwrap();
     assert_eq!(started.status, "pending");
     assert_eq!(
         started.login_url.as_deref(),
         Some("https://cursor.com/loginDeepControl?challenge=abc")
     );
-    let pending = cursor::auth_status(&pool, Some("work-1"), None).await.unwrap();
+    let pending = cursor::auth_status(&pool, Some("work-1"), None)
+        .await
+        .unwrap();
     assert_eq!(pending.status, "pending");
     assert_eq!(
         pending.login_url.as_deref(),
         Some("https://cursor.com/loginDeepControl?challenge=abc")
     );
-    assert!(cursor::auth_cancel(&pool, Some("work-1"), None).await.unwrap());
-    let (out_status, cleared) = cursor::auth_logout(&pool, Some("work-1"), None).await.unwrap();
+    assert!(
+        cursor::auth_cancel(&pool, Some("work-1"), None)
+            .await
+            .unwrap()
+    );
+    let (out_status, cleared) = cursor::auth_logout(&pool, Some("work-1"), None)
+        .await
+        .unwrap();
     assert_eq!(out_status, "logged_out");
     assert!(cleared);
 }
@@ -343,7 +359,8 @@ fn cursor_browser_auth_presence_and_oversized_generated_image_cap() {
     let instance_dir = cursor::ensure_state_dir(dir.path(), None).unwrap();
     std::fs::write(
         instance_dir.join("auth.json"),
-        json!({ "version": 1, "apiKey": "crsr_browser_1234", "apiKeyExpiresAtMs": u64::MAX }).to_string(),
+        json!({ "version": 1, "apiKey": "crsr_browser_1234", "apiKeyExpiresAtMs": u64::MAX })
+            .to_string(),
     )
     .unwrap();
     assert!(cursor::has_saved_browser_auth(&auth_dir, None));

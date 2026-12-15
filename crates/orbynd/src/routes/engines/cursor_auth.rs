@@ -58,7 +58,10 @@ async fn login(
 ) -> ApiResult<impl IntoResponse> {
     let started: CursorAuthLoginStart = state
         .core
-        .cursor_auth_login(body.instance_id.as_deref(), body.open_browser.unwrap_or(false))
+        .cursor_auth_login(
+            body.instance_id.as_deref(),
+            body.open_browser.unwrap_or(false),
+        )
         .await?;
     Ok(Json(started))
 }

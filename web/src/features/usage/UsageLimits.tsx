@@ -26,9 +26,10 @@ const CURSOR_WINDOW_LABELS: Record<string, string> = {
   apiPercentUsed: "API",
 };
 
-/** The window's name as the design words it: "5-hour window", "Weekly limit", or Cursor's "Total"/"Auto"/"API". */
-function windowName(label: string, minutes: number | null | undefined, id?: string): string {
+/** The window's name: Codex maps durations ("5-hour window", "Weekly limit"); Cursor uses short labels; other engines keep descriptive labels. */
+function windowName(label: string, minutes: number | null | undefined, id?: string, engineId?: string): string {
   if (id && id in CURSOR_WINDOW_LABELS) return CURSOR_WINDOW_LABELS[id]!;
+  if (engineId && engineId !== WINDOW_ENGINE && engineId !== "cursor" && label.trim() !== "") return label.trim();
   const m = minutes === null || minutes === undefined ? null : Number(minutes);
   if (m === 10080) return "Weekly limit";
   if (m && m >= 1440 && m % 1440 === 0) return `${m / 1440}-day window`;
@@ -217,11 +218,15 @@ export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsVi
     codexIds.length > 0 && !hasReadableCodex
       ? `${nameOf(id)} doesn\u2019t report one.`
       : `${nameOf(id)} doesn\u2019t report one. Usage is on the Usage tab.`;
+  const windowEngines = data.engines.filter(
+    (entry) => !isCodexId(entry.engine) && !claudeIdSet.has(entry.engine) && entry.engine !== "cursor" && entry.windows.length > 0,
+  );
+  const windowEngineIds = new Set(windowEngines.map((entry) => entry.engine));
   const others = allIds.filter(
-    (id) => !claudeIdSet.has(id) && !isCodexId(id) && !(id === "cursor" && (cursorHasReport || cursorFailed)),
+    (id) => !claudeIdSet.has(id) && !isCodexId(id) && !(id === "cursor" && (cursorHasReport || cursorFailed)) && !windowEngineIds.has(id),
   );
   const listed = others.length > 0 || failedCodexIds.length > 0 || cursorFailed;
-  const empty = claudeIds.length === 0 && codexIds.length === 0 && !cursorHasReport && !listed;
+  const empty = claudeIds.length === 0 && codexIds.length === 0 && !cursorHasReport && windowEngines.length === 0 && !listed;
   const plan = (id: string) => reported.get(id)?.plan;
   const title = (id: string) => (plan(id) ? `${nameOf(id)} · ${plan(id)}` : nameOf(id));
   const cursorBilled = formatBilledCents(cursorLimits?.billed_cents);
@@ -322,7 +327,7 @@ export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsVi
               <WindowRow
                 onCheck={onCheck}
                 key={entry.id}
-                name={windowName(entry.label, entry.window_minutes, entry.id)}
+                name={windowName(entry.label, entry.window_minutes, entry.id, "cursor")}
                 used={entry.used_percent}
                 resets={entry.resets_at}
               />
@@ -332,6 +337,20 @@ export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsVi
           )}
         </section>
       ) : null}
+      {windowEngines.map((entry) => (
+        <section key={entry.engine} className="limit-group" aria-label={title(entry.engine)}>
+          <h2>{title(entry.engine)}</h2>
+          {entry.windows.map((window) => (
+            <WindowRow
+              onCheck={onCheck}
+              key={window.id}
+              name={windowName(window.label, window.window_minutes, window.id, entry.engine)}
+              used={window.used_percent}
+              resets={window.resets_at}
+            />
+          ))}
+        </section>
+      ))}
       {listed ? (
         <section className="limit-group" aria-label="Reported by each engine">
           <h2>Reported by each engine</h2>

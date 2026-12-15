@@ -283,10 +283,8 @@ pub fn pi(spec: &RunSpec, program: &str, args: &[String]) -> Result<Value> {
 /// session rules decide the rest.
 pub fn acp(spec: &RunSpec, agent: &HostAcpAgent) -> Result<Value> {
     let mut agent = agent.clone();
-    let mode_env = crate::agents::engines::known::mode_env(
-        agent.known.map_or(agent.id.as_str(), |known| known.id),
-        spec.mode,
-    );
+    let family = agent.known.map_or(agent.id.as_str(), |known| known.id);
+    let mode_env = crate::agents::engines::known::mode_env(family, spec.mode);
     if !mode_env.is_empty() {
         crate::agents::agent_access::merge_env(
             &mut agent.env,
@@ -305,7 +303,15 @@ pub fn acp(spec: &RunSpec, agent: &HostAcpAgent) -> Result<Value> {
     if let Some(effort) = &spec.effort {
         options.insert("effort".into(), json!(effort));
     }
-    if let Some(mode) = spec
+    if family == "antigravity" {
+        let mode = crate::agents::driver::acp::antigravity_host_wire_mode(
+            spec.options
+                .get(crate::agents::selection::MODE)
+                .map(String::as_str),
+            spec.mode,
+        );
+        options.insert("mode".into(), json!(mode));
+    } else if let Some(mode) = spec
         .options
         .get(crate::agents::selection::MODE)
         .or_else(|| spec.options.get("config:mode"))
@@ -322,6 +328,34 @@ pub fn acp(spec: &RunSpec, agent: &HostAcpAgent) -> Result<Value> {
 #[cfg(test)]
 #[path = "options_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod antigravity_host_tests {
+    use orbyn_contracts::PermissionMode;
+
+    use super::acp;
+    use crate::agents::driver::host::HostAcpAgent;
+    use crate::agents::driver::host::support::run_spec;
+    use crate::agents::engines::known::known_engine;
+
+    #[test]
+    fn antigravity_host_options_never_send_yolo_or_auto_edit() {
+        let known = known_engine("antigravity").unwrap();
+        let mut engine = known.as_custom();
+        engine.target = std::env::current_exe()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let agent = HostAcpAgent::for_engine(&engine, Some(known));
+        let mut spec = run_spec();
+        spec.mode = PermissionMode::FullAccess;
+        spec.options.insert("mode".into(), "yolo".into());
+        assert_eq!(acp(&spec, &agent).unwrap()["mode"], "default");
+        spec.options.clear();
+        spec.mode = PermissionMode::Auto;
+        assert_eq!(acp(&spec, &agent).unwrap()["mode"], "auto");
+    }
+}
 
 #[cfg(test)]
 mod claude_parity_tests {

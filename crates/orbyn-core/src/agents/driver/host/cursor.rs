@@ -8,9 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use orbyn_contracts::{
-    CursorAuthLoginStart, CursorAuthStatus, LimitWindow, PermissionMode,
-};
+use orbyn_contracts::{CursorAuthLoginStart, CursorAuthStatus, LimitWindow, PermissionMode};
 use serde_json::{Map, Value, json};
 
 use super::connection::{Connection, RequestError};
@@ -108,11 +106,7 @@ fn parse_bool_option(spec: &RunSpec, keys: &[&str]) -> Option<bool> {
 }
 
 /// Builds `open` / `send` options for `@cursor/sdk 1.5.5`.
-pub fn open_options(
-    spec: &RunSpec,
-    instance_id: Option<&str>,
-    state_dir: Option<&Path>,
-) -> Value {
+pub fn open_options(spec: &RunSpec, instance_id: Option<&str>, state_dir: Option<&Path>) -> Value {
     let mut options = Map::new();
     if let Some(model) = &spec.model {
         options.insert("model".into(), json!({ "id": model }));
@@ -315,7 +309,9 @@ pub(in crate::agents::driver::host) async fn limits(
 }
 
 async fn close_session(connection: &Connection, session_id: &str) {
-    let _ = connection.request("closeSession", json!({ "sessionId": session_id })).await;
+    let _ = connection
+        .request("closeSession", json!({ "sessionId": session_id }))
+        .await;
 }
 
 /// Rewinds an idle Cursor session to `before_turn` via an ephemeral resumed host session.
@@ -332,7 +328,10 @@ pub(in crate::agents::driver::host) async fn revert_session(
     let mut open_options = instance_fields(instance_id, state_dir);
     open_options.insert("autoReview".into(), json!(true));
     if cfg!(windows) {
-        open_options.insert("local".into(), json!({ "sandboxOptions": { "enabled": false } }));
+        open_options.insert(
+            "local".into(),
+            json!({ "sandboxOptions": { "enabled": false } }),
+        );
     }
     let open = json!({
         "operation": "resume",
@@ -346,12 +345,17 @@ pub(in crate::agents::driver::host) async fn revert_session(
         return Err(map_error(error));
     }
     let reply = connection
-        .request("rollback", json!({ "sessionId": session_id, "toTurn": before_turn }))
+        .request(
+            "rollback",
+            json!({ "sessionId": session_id, "toTurn": before_turn }),
+        )
         .await;
     close_session(&connection, &session_id).await;
     let reply = reply.map_err(map_error)?;
     if !reply.get("ok").and_then(Value::as_bool).unwrap_or(false) {
-        return Err(CoreError::EngineUnavailable("Cursor refused to roll back the session.".into()));
+        return Err(CoreError::EngineUnavailable(
+            "Cursor refused to roll back the session.".into(),
+        ));
     }
     Ok(None)
 }
@@ -365,10 +369,16 @@ pub async fn stop_task(
 ) -> Result<bool> {
     let connection = acquire(pool).await?;
     let reply = connection
-        .request("stopTask", json!({ "sessionId": session_id, "taskId": task_id, "wait": wait }))
+        .request(
+            "stopTask",
+            json!({ "sessionId": session_id, "taskId": task_id, "wait": wait }),
+        )
         .await
         .map_err(map_error)?;
-    Ok(reply.get("stopped").and_then(Value::as_bool).unwrap_or(false))
+    Ok(reply
+        .get("stopped")
+        .and_then(Value::as_bool)
+        .unwrap_or(false))
 }
 
 /// Runs a single-turn `one_shot` text generation through the Cursor engine host.
@@ -411,14 +421,19 @@ pub async fn skills(pool: &Arc<Pool>, cwd: Option<&Path>) -> Result<Vec<Value>> 
         .request("skills", Value::Object(fields))
         .await
         .map_err(map_error)?;
-    Ok(reply.get("skills").and_then(Value::as_array).cloned().unwrap_or_default())
+    Ok(reply
+        .get("skills")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default())
 }
 
 fn parse_auth_status(reply: &Value, fallback_instance_id: Option<&str>) -> CursorAuthStatus {
     CursorAuthStatus {
         status: str_field(reply, "status").unwrap_or_else(|| "logged_out".into()),
         source: str_field(reply, "source").unwrap_or_else(|| "none".into()),
-        instance_id: str_field(reply, "instanceId").or_else(|| fallback_instance_id.map(str::to_owned)),
+        instance_id: str_field(reply, "instanceId")
+            .or_else(|| fallback_instance_id.map(str::to_owned)),
         email: str_field(reply, "email"),
         backend_url: str_field(reply, "backendUrl"),
         api_key_expires_at_ms: reply.get("apiKeyExpiresAtMs").and_then(Value::as_u64),
@@ -434,7 +449,10 @@ pub async fn auth_status(
 ) -> Result<CursorAuthStatus> {
     let connection = acquire(pool).await?;
     let reply = connection
-        .request("auth/status", Value::Object(instance_fields(instance_id, state_dir)))
+        .request(
+            "auth/status",
+            Value::Object(instance_fields(instance_id, state_dir)),
+        )
         .await
         .map_err(map_error)?;
     Ok(parse_auth_status(&reply, instance_id))
@@ -455,7 +473,8 @@ pub async fn auth_login(
     fields.insert("openBrowser".into(), json!(open_browser));
     let conn = connection.clone();
     let mut login_task = tokio::spawn(async move {
-        conn.request_as(req_id, "auth/login", Value::Object(fields)).await
+        conn.request_as(req_id, "auth/login", Value::Object(fields))
+            .await
     });
 
     let deadline = tokio::time::sleep(AUTH_LOGIN_URL_TIMEOUT);
@@ -514,11 +533,17 @@ pub async fn auth_logout(
 ) -> Result<(String, bool)> {
     let connection = acquire(pool).await?;
     let reply = connection
-        .request("auth/logout", Value::Object(instance_fields(instance_id, state_dir)))
+        .request(
+            "auth/logout",
+            Value::Object(instance_fields(instance_id, state_dir)),
+        )
         .await
         .map_err(map_error)?;
     let status = str_field(&reply, "status").unwrap_or_else(|| "logged_out".into());
-    let cleared = reply.get("cleared").and_then(Value::as_bool).unwrap_or(true);
+    let cleared = reply
+        .get("cleared")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
     Ok((status, cleared))
 }
 
@@ -530,8 +555,14 @@ pub async fn auth_cancel(
 ) -> Result<bool> {
     let connection = acquire(pool).await?;
     let reply = connection
-        .request("auth/cancel", Value::Object(instance_fields(instance_id, state_dir)))
+        .request(
+            "auth/cancel",
+            Value::Object(instance_fields(instance_id, state_dir)),
+        )
         .await
         .map_err(map_error)?;
-    Ok(reply.get("cancelled").and_then(Value::as_bool).unwrap_or(false))
+    Ok(reply
+        .get("cancelled")
+        .and_then(Value::as_bool)
+        .unwrap_or(false))
 }

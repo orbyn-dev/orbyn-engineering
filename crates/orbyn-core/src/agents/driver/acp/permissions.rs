@@ -6,6 +6,11 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use super::METHOD_NOT_FOUND;
+use super::antigravity::{
+    COMMAND_INPUT_KEYS, ClientDisposition, EDIT_PATH_KEYS, answer_elicitation, answer_user_input,
+    attach_security_warning, classify_error_message, client_disposition, current_run_context,
+    extract_elicitation_form, extract_user_input_question, first_non_blank_str,
+};
 use crate::agents::driver::rpc::RpcClient;
 use crate::agents::driver::{EngineEvent, EngineOutcome, ask_paths};
 use crate::governance::approvals::Verdict;
@@ -54,16 +59,18 @@ fn refusal_detail(reply: &Value) -> Option<String> {
 }
 
 fn refusal_outcome(reply: &Value) -> EngineOutcome {
-    let message = match refusal_detail(reply) {
-        Some(detail) => format!(
-            "The provider refused this request due to content-filter or policy restrictions ({detail}). \
-             Modify your prompt or run /compact to clear earlier context, then try again."
-        ),
+    let msg = match refusal_detail(reply) {
+        Some(detail) => classify_error_message(&detail).unwrap_or_else(|| {
+            format!(
+                "The provider refused this request due to content-filter or policy restrictions ({detail}). \
+                 Modify your prompt or run /compact to clear earlier context, then try again."
+            )
+        }),
         None => "The provider refused this request due to content-filter or policy restrictions. \
                  Modify your prompt or run /compact to clear earlier context, then try again."
             .to_owned(),
     };
-    EngineOutcome::Failed(message)
+    EngineOutcome::Failed(msg)
 }
 
 /// `stop_outcome`, told how many events the agent sent during the turn and which program it
@@ -111,26 +118,44 @@ pub(super) fn answer_request(
     params: Value,
 ) {
     let rpc = rpc.clone();
+    let run_ctx = current_run_context();
+    if matches!(
+        method.as_str(),
+        "elicitation/create" | "session/elicitation" | "unstable_session/elicitation"
+    ) && let Some(form) = extract_elicitation_form(&params)
+    {
+        let (events, cancel) = (events.clone(), cancel.clone());
+        tokio::spawn(async move { answer_elicitation(&rpc, id, form, &events, &cancel).await });
+        return;
+    }
     if method != "session/request_permission" {
         tokio::spawn(async move {
-            let text = format!("Orbyn does not serve {method}.");
-            let _ = rpc.respond_error(id, METHOD_NOT_FOUND, &text).await;
+            let _ = rpc
+                .respond_error(
+                    id,
+                    METHOD_NOT_FOUND,
+                    &format!("Orbyn does not serve {method}."),
+                )
+                .await;
         });
         return;
     }
-    let events = events.clone();
-    let cancel = cancel.clone();
-    let last_denial = last_denial.cloned();
+    let (events, cancel, last_denial) = (events.clone(), cancel.clone(), last_denial.cloned());
     tokio::spawn(async move {
+        if let Some(iq) = extract_user_input_question(&params) {
+            answer_user_input(&rpc, id, iq, &events, &cancel).await;
+            return;
+        }
         let (kind, target, summary) = classify(&params);
         let paths = gate_paths(&params, kind);
-        let verdict = if kind == ActionKind::FileChange && paths.is_empty() {
-            Verdict::Deny(
-                "Orbyn declined this change: the agent did not say which file it touches."
-                    .to_owned(),
-            )
-        } else {
-            ask_paths(&events, kind, target, summary, params.clone(), paths).await
+        let verdict = match client_disposition(run_ctx, &params, kind, &paths) {
+            ClientDisposition::Allow => Verdict::Allow,
+            ClientDisposition::Deny(reason) => Verdict::Deny(reason),
+            ClientDisposition::Ask => {
+                let mut detail = params.clone();
+                attach_security_warning(&mut detail);
+                ask_paths(&events, kind, target, summary, detail, paths).await
+            }
         };
         if let Verdict::Deny(reason) = &verdict
             && !cancel.is_cancelled()
@@ -141,22 +166,15 @@ pub(super) fn answer_request(
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(reason.clone());
             }
-            let tool_call_id = params
+            let id_str = params
                 .pointer("/toolCall/toolCallId")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            let _ = events
-                .send(
-                    AgUiEvent::Custom {
-                        name: "permission.denied".into(),
-                        value: json!({
-                            "toolCallId": tool_call_id,
-                            "reason": reason,
-                        }),
-                    }
-                    .into(),
-                )
-                .await;
+            let ev = AgUiEvent::Custom {
+                name: "permission.denied".into(),
+                value: json!({ "toolCallId": id_str, "reason": reason }),
+            };
+            let _ = events.send(ev.into()).await;
         }
         let outcome = permission_outcome(&params, &verdict, cancel.is_cancelled());
         let _ = rpc.respond(id, json!({ "outcome": outcome })).await;
@@ -285,10 +303,12 @@ pub(super) fn gate_paths(params: &Value, kind: ActionKind) -> Vec<String> {
             }
         }
     }
-    for field in ["filePath", "file_path", "path", "destination"] {
+    for field in EDIT_PATH_KEYS {
         if let Some(path) = params
             .pointer(&format!("/toolCall/rawInput/{field}"))
             .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
         {
             add(path);
         }
@@ -327,11 +347,9 @@ pub(super) fn classify(params: &Value) -> (ActionKind, String, String) {
     let path = call
         .pointer("/locations/0/path")
         .and_then(Value::as_str)
-        .map(str::to_owned);
-    let command = call
-        .pointer("/rawInput/command")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
+        .map(str::to_owned)
+        .or_else(|| first_non_blank_str(call.get("rawInput"), EDIT_PATH_KEYS).map(str::to_owned));
+    let command = first_non_blank_str(call.get("rawInput"), COMMAND_INPUT_KEYS).map(str::to_owned);
     let tool_kind = call.get("kind").and_then(Value::as_str);
     let (kind, target, summary) = match tool_kind {
         Some("execute") => (

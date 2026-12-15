@@ -225,6 +225,9 @@ impl Run {
         if let (Some(options), Some(detail)) = (ask.options, detail.as_object_mut()) {
             detail.insert("options".into(), options);
         }
+        if self.family == "acp" {
+            crate::agents::driver::acp::attach_security_warning(&mut detail);
+        }
         let (reply, verdict) = oneshot::channel();
         let request = PermissionRequest {
             kind: action.kind,

@@ -20,19 +20,65 @@ impl EngineManager {
     /// `engine`, launched the way the known engine `base` has to be, if it is one.
     pub(in crate::agents::engines) fn custom_driver_for(
         &self,
-        engine: CustomEngine,
+        mut engine: CustomEngine,
         base: &str,
     ) -> Result<Arc<dyn EngineDriver>> {
         let known = known_engine(base);
         if known.is_some_and(|known| known.id == "pi") {
             pi_args::check(&engine.args)?;
         }
+        let antigravity_launch = if known.is_some_and(|known| known.id == "antigravity")
+            && let Some(data_dir) = self.config.cache_dir.as_deref().and_then(|d| d.parent())
+        {
+            Some(crate::agents::antigravity::prepare_engine_launch(
+                data_dir,
+                &self.store,
+                &mut engine,
+            )?)
+        } else {
+            None
+        };
+        let (launch_env, secret_auth_method) = match antigravity_launch {
+            Some(launch) => (launch.env, launch.secret_auth_method),
+            None => (Vec::new(), None),
+        };
+        let creds = self.credentials();
+        let secret_method = match secret_auth_method {
+            Some(method)
+                if crate::agents::antigravity::auth::take_spawn_secret(
+                    &self.store,
+                    &creds,
+                    method,
+                )?
+                .is_some() =>
+            {
+                Some(method)
+            }
+            _ => None,
+        };
         let tier = engine.tier;
         let rust: Arc<dyn EngineDriver> = match tier {
-            EngineTier::Acp => Arc::new(match known {
-                Some(known) => AcpDriver::known(engine.clone(), known),
-                None => AcpDriver::new(engine.clone()),
-            }),
+            EngineTier::Acp => {
+                let mut acp = match known {
+                    Some(known) => AcpDriver::known(engine.clone(), known),
+                    None => AcpDriver::new(engine.clone()),
+                };
+                if !launch_env.is_empty() {
+                    acp = acp.with_launch_env(launch_env.clone());
+                }
+                if let Some(method) = secret_method {
+                    let store = self.store.clone();
+                    let creds = creds.clone();
+                    let source: crate::agents::driver::host::SecretSource = Arc::new(move || {
+                        crate::agents::antigravity::auth::take_spawn_secret(&store, &creds, method)
+                            .ok()
+                            .flatten()
+                    });
+                    acp = acp.with_secret_source(source);
+                    return Ok(Arc::new(acp));
+                }
+                Arc::new(acp)
+            }
             EngineTier::Agui => Arc::new(AguiDriver::new(engine.clone(), self.http.clone())),
             EngineTier::Terminal => {
                 Arc::new(TerminalDriver::new(engine.clone(), self.terminals.clone()))
@@ -43,16 +89,17 @@ impl EngineManager {
                 ));
             }
         };
-        Ok(self.hosted(rust, &engine, known))
+        Ok(self.hosted_with_env(rust, &engine, known, launch_env))
     }
 
     /// Every engine the native ACP driver serves goes through the ACP host when its flag
     /// is on. Cursor keeps its own family flag, and non-ACP tiers are untouched.
-    fn hosted(
+    fn hosted_with_env(
         &self,
         inner: Arc<dyn EngineDriver>,
         engine: &CustomEngine,
         known: Option<&'static KnownEngine>,
+        extra_env: Vec<(String, String)>,
     ) -> Arc<dyn EngineDriver> {
         if engine.tier != EngineTier::Acp || known.is_some_and(|known| known.id == "cursor") {
             return inner;
@@ -66,10 +113,20 @@ impl EngineManager {
         if known.is_some_and(|known| known.id == "pi") {
             return hub.wrap_args("pi", inner, engine.target.clone(), engine.args.clone());
         }
-        hub.wrap_acp(
-            inner,
-            crate::agents::driver::host::HostAcpAgent::for_engine(engine, known),
-        )
+        let mut agent = crate::agents::driver::host::HostAcpAgent::for_engine(engine, known);
+        if !extra_env.is_empty() {
+            crate::agents::agent_access::merge_env(&mut agent.env, extra_env);
+        }
+        hub.wrap_acp(inner, agent)
+    }
+
+    fn hosted(
+        &self,
+        inner: Arc<dyn EngineDriver>,
+        engine: &CustomEngine,
+        known: Option<&'static KnownEngine>,
+    ) -> Arc<dyn EngineDriver> {
+        self.hosted_with_env(inner, engine, known, Vec::new())
     }
 
     /// A known engine this manager can launch. Muse Code and Pi have no Rust driver, so each
@@ -277,7 +334,20 @@ impl EngineManager {
     }
 
     pub(in crate::agents::engines) fn all_drivers(&self) -> Result<Vec<Arc<dyn EngineDriver>>> {
-        self.all_drivers_with(|engine| engine.is_installed())
+        let has_managed_agy = self
+            .config
+            .cache_dir
+            .as_deref()
+            .and_then(|d| d.parent())
+            .is_some_and(|data_dir| {
+                crate::agents::antigravity::runtime::resolve_managed(data_dir)
+                    .ok()
+                    .flatten()
+                    .is_some()
+            });
+        self.all_drivers_with(|engine| {
+            engine.is_installed() || (engine.id == "antigravity" && has_managed_agy)
+        })
     }
 
     pub(in crate::agents::engines) fn all_drivers_with(

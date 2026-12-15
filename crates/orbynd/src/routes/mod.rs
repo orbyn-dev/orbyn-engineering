@@ -10,6 +10,8 @@ mod acp_registry;
 mod agent_device;
 #[path = "engines/agent_mcp.rs"]
 mod agent_mcp;
+#[path = "engines/antigravity/mod.rs"]
+mod antigravity;
 #[path = "devices/assets.rs"]
 mod assets;
 #[path = "account/auth.rs"]
@@ -348,6 +350,7 @@ pub fn router(state: AppState) -> Router {
         .merge(claude_auth::routes(state.clone()))
         .merge(acp_registry::routes(state.clone()))
         .merge(engines::routes(state.clone()))
+        .merge(antigravity::routes(state.clone()))
         .merge(codex_auth::routes(state.clone()))
         .merge(automations::routes())
         .merge(blocks::routes())

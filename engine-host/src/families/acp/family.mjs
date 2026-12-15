@@ -84,7 +84,7 @@ export function acpFamily({
           if (entry.session !== session) continue;
           if (run !== undefined && entry.run !== run) continue;
           const isElicitation = entry.kind === "question" || entry.kind === "elicitationUrl";
-          answerAsk(entry, isElicitation ? { action: "cancel" } : { outcome: { outcome: "cancelled" } });
+          answerAsk(entry, entry.cancelResult ?? (isElicitation ? { action: "cancel" } : { outcome: { outcome: "cancelled" } }));
         }
       };
 
@@ -202,10 +202,14 @@ export function acpFamily({
       const trackPrompt = (session, run, promise, generation) => {
         promise.then(
           (result) => {
-            if (run.generation === generation) settleRun(session, run, result);
+            if (run.generation !== generation) return;
+            run.promptSettled = true;
+            settleRun(session, run, result);
           },
           (cause) => {
-            if (run.generation === generation) failRun(session, run, cause);
+            if (run.generation !== generation) return;
+            run.promptSettled = true;
+            failRun(session, run, cause);
           },
         );
       };
@@ -215,6 +219,7 @@ export function acpFamily({
           id,
           cwd: spawnConfig.cwd,
           options: request.options ?? {},
+          confinement: request.confinement,
           agent,
           hooks: acpAgentHooks(agent.id),
           spawn: spawnConfig,
@@ -233,6 +238,9 @@ export function acpFamily({
           modelEfforts: new Map(),
           models: { models: [] },
           modes: undefined,
+          logicalMode: undefined,
+          permissionModes: undefined,
+          inFlightRuntimeRequests: 0,
           run: null,
           tools: new Map(),
           stderrTail: "",
@@ -252,7 +260,12 @@ export function acpFamily({
           done: false,
           generation: 0,
           prompt: undefined,
+          promptSettled: false,
           steering: false,
+          hasAssistantReply: false,
+          pendingSteers: [],
+          completedPreSteerReply: false,
+          steerBoundary: session.hooks.createPromptSteerBoundary?.(),
           lastErrorDetail: undefined,
           compact: false,
           compactId: undefined,

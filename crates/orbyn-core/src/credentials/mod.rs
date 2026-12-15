@@ -82,10 +82,20 @@ pub struct EngineKey {
 }
 
 /// The allowlist. Adding an engine is a code change and a security-review item, never a setting.
-pub const ENGINES: &[EngineKey] = &[EngineKey {
-    engine: "cursor",
-    env: "CURSOR_API_KEY",
-}];
+pub const ENGINES: &[EngineKey] = &[
+    EngineKey {
+        engine: "cursor",
+        env: "CURSOR_API_KEY",
+    },
+    EngineKey {
+        engine: "antigravity-gemini",
+        env: "GEMINI_API_KEY",
+    },
+    EngineKey {
+        engine: "antigravity-vertex",
+        env: "GOOGLE_API_KEY",
+    },
+];
 
 /// The issue trackers that read with a keychain token (docs/issues.md). GitHub reads through the person's own
 /// `gh` and keeps nothing. Adding one is a code change and a security-review item, never a setting.

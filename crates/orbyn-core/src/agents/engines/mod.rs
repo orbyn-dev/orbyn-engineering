@@ -91,6 +91,7 @@ impl Default for EngineConfig {
 
 pub struct EngineManager {
     store: Arc<Store>,
+    credentials: Mutex<crate::credentials::Credentials>,
     terminals: Arc<TerminalManager>,
     http: reqwest::Client,
     config: EngineConfig,
@@ -205,6 +206,9 @@ impl EngineManager {
         Self {
             catalog: CatalogCache::new(config.cache_dir.clone()),
             store,
+            credentials: Mutex::new(crate::credentials::Credentials::system(
+                crate::credentials::default_service(),
+            )),
             terminals,
             http,
             config,
@@ -235,6 +239,21 @@ impl EngineManager {
         }
     }
 
+    /// Replaces the credential store used by custom engine drivers (e.g., Core's shared store or test memory).
+    pub(crate) fn with_credentials(self, credentials: crate::credentials::Credentials) -> Self {
+        *lock(&self.credentials) = credentials;
+        self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(crate) fn set_credentials(&self, credentials: crate::credentials::Credentials) {
+        *lock(&self.credentials) = credentials;
+    }
+
+    pub(crate) fn credentials(&self) -> crate::credentials::Credentials {
+        lock(&self.credentials).clone()
+    }
+
     /// Adds a driver alongside the built-ins.
     pub fn register(&self, driver: Arc<dyn EngineDriver>) {
         lock(&self.drivers).push(driver);
@@ -242,7 +261,9 @@ impl EngineManager {
 
     /// The Cursor engine-host pool, when the Cursor host is active.
     pub fn cursor_host_pool(&self) -> Option<Arc<crate::agents::driver::host::Pool>> {
-        self.host.as_ref().and_then(|hub| hub.cursor_pool().cloned())
+        self.host
+            .as_ref()
+            .and_then(|hub| hub.cursor_pool().cloned())
     }
 
     /// The active engine host hub, when running with `ORBYN_ENGINE_HOST`.

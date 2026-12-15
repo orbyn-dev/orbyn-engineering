@@ -209,8 +209,9 @@ impl UsageCenter {
         let engines: Vec<SyncedEngineUsage> = local_engines
             .into_iter()
             .map(|item| {
-                let mut grouped: BTreeMap<(String, String, String), (Tokens, Tokens, Option<f64>)> =
-                    BTreeMap::new();
+                type DayGroupKey = (String, String, String);
+                type DayGroupTotals = (Tokens, Tokens, Option<f64>);
+                let mut grouped: BTreeMap<DayGroupKey, DayGroupTotals> = BTreeMap::new();
                 for entry in item.entries {
                     if !is_valid_snapshot_day(&entry.day)
                         || (entry.tokens.total() == 0 && entry.reported_cost.is_none())
@@ -229,31 +230,34 @@ impl UsageCenter {
                 }
                 let entries = grouped
                     .into_iter()
-                    .map(|((day, model, tier), (tokens, uncosted_tokens, reported_cost))| {
-                        let resolved = resolve_model(settings, &model);
-                        let table_cost = if uncosted_tokens.total() > 0 {
-                            price_for(settings, &resolved, &tier)
-                                .map(|price| split_total(&cost_split(uncosted_tokens, price)))
-                        } else {
-                            None
-                        };
-                        let estimated_cost = match (reported_cost, table_cost) {
-                            (Some(a), Some(b)) => Some(a + b),
-                            (Some(a), None) => Some(a),
-                            (None, Some(b)) => Some(b),
-                            (None, None) => None,
-                        };
-                        SyncedUsageEntry {
-                            day,
-                            model,
-                            tier,
-                            input: tokens.input,
-                            output: tokens.output,
-                            cache_read: tokens.cache_read,
-                            cache_write: tokens.cache_write,
-                            estimated_cost,
-                        }
-                    })
+                    .map(
+                        |((day, model, tier), (tokens, uncosted_tokens, reported_cost))| {
+                            let resolved = resolve_model(settings, &model);
+                            let table_cost = if uncosted_tokens.total() > 0 {
+                                price_for(settings, &resolved, &tier).map(|price| {
+                                    split_total(&cost_split(uncosted_tokens, price.as_ref()))
+                                })
+                            } else {
+                                None
+                            };
+                            let estimated_cost = match (reported_cost, table_cost) {
+                                (Some(a), Some(b)) => Some(a + b),
+                                (Some(a), None) => Some(a),
+                                (None, Some(b)) => Some(b),
+                                (None, None) => None,
+                            };
+                            SyncedUsageEntry {
+                                day,
+                                model,
+                                tier,
+                                input: tokens.input,
+                                output: tokens.output,
+                                cache_read: tokens.cache_read,
+                                cache_write: tokens.cache_write,
+                                estimated_cost,
+                            }
+                        },
+                    )
                     .collect();
                 SyncedEngineUsage {
                     engine: item.engine,
@@ -454,10 +458,8 @@ impl UsageCenter {
                 )
             })
             .collect();
-        let includes_local = matches!(
-            selector,
-            None | Some("all") | Some("local")
-        ) || selector == Some(self.host_id.as_str())
+        let includes_local = matches!(selector, None | Some("all") | Some("local"))
+            || selector == Some(self.host_id.as_str())
             || selector == Some(self_device_id.as_str());
         if includes_local
             && let Some(store) = store
@@ -469,8 +471,7 @@ impl UsageCenter {
                 .filter_map(|total| total.reported_cents)
                 .collect();
             if !billed.is_empty() {
-                cursor_row.billed_cents =
-                    Some(billed.into_iter().fold(0i64, i64::saturating_add));
+                cursor_row.billed_cents = Some(billed.into_iter().fold(0i64, i64::saturating_add));
             }
         }
         engines.sort_by(|a, b| engine_sort_key(&a.engine).cmp(&engine_sort_key(&b.engine)));

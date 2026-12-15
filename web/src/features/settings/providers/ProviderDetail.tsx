@@ -27,6 +27,7 @@ import { ClaudeSignInPanel } from "./claude/ClaudeSignInPanel";
 import { GEMINI_ACP_DETAIL_NOTICE } from "./providerDetailFamily";
 import { KeyStorageRow } from "../engineHost/KeyStorage";
 import { EngineGapCard } from "../engineHost/NeedsAttention";
+import { AntigravityCard } from "./antigravity/AntigravityCard";
 import { CursorCard } from "./cursor/CursorCard";
 import { CodexCard } from "./codex/CodexCard";
 import "./providersUnified.css";
@@ -156,6 +157,7 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
       {family === "cursor" ? <CursorCard engine={engine} store={store} /> : null}
       {family === "codex" ? <CodexCard engine={engine} onChanged={recheck} /> : null}
       {family === "gemini" ? <p className="setting-line-desc">{GEMINI_ACP_DETAIL_NOTICE}</p> : null}
+      {family === "antigravity" ? <AntigravityCard instanceId={engine.id} onRefresh={() => void recheck()} /> : null}
       {claudePath ? null : <EngineHostCard engineId={family} />}
       <EngineGapCard engine={engine} />
       {engine.installed && !engine.update_command && engine.manual_hint && !engine.compatibility ? <p className="setting-line-desc">{engine.manual_hint}</p> : null}

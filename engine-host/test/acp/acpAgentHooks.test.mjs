@@ -213,7 +213,7 @@ test("fx: merges sessionMeta, splits provider:model sequentially, resolves modeA
   );
 });
 
-test("antigravity: agy launches with ['acp'], strips ambient env unless explicit, skips sentinel model, and maps modes", async () => {
+test("antigravity: agy launches with ['acp'], strips 18 ambient env vars case-insensitively, sets auto-update off, skips sentinel model, and keeps wire mode default", async () => {
   const hooks = acpAgentHooks("antigravity");
   assert.deepEqual(hooks.launchArgsFor("agy"), ["acp"]);
   assert.deepEqual(hooks.launchArgsFor("/usr/local/bin/agy"), ["acp"]);
@@ -255,9 +255,11 @@ test("antigravity: agy launches with ['acp'], strips ambient env unless explicit
     confinement: {
       env: {
         PATH: "/usr/bin",
-        GOOGLE_API_KEY: "ambient-google",
+        google_api_key: "ambient-google",
         GEMINI_API_KEY: "ambient-gemini",
         GOOGLE_APPLICATION_CREDENTIALS: "/ambient/creds.json",
+        AGY_CLI_DISABLE_AUTO_UPDATE: "false",
+        browser: "firefox",
         KEEP_ME: "yes",
       },
     },
@@ -278,11 +280,12 @@ test("antigravity: agy launches with ['acp'], strips ambient env unless explicit
   assert.deepEqual(agent.state.spawnOptions.env, {
     PATH: "/usr/bin",
     KEEP_ME: "yes",
+    AGY_CLI_DISABLE_AUTO_UPDATE: "true",
     GEMINI_API_KEY: "explicit-gemini",
   });
   assert.deepEqual(
     agent.state.written.filter((frame) => frame.method === "session/set_config_option").map((frame) => [frame.params.configId, frame.params.value]),
-    [["mode", "auto_edit"]],
+    [["mode", "default"]],
   );
 });
 

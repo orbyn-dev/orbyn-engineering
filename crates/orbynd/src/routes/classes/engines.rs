@@ -102,6 +102,41 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "the person turns Code Mode on or off for an engine, which changes what the engine may call",
     ),
     (
+        "PUT",
+        "/api/engines/antigravity/config",
+        "changes how Antigravity signs in and saves or removes its API key in the keychain",
+    ),
+    (
+        "POST",
+        "/api/engines/antigravity/auth/start",
+        "starts a Google sign-in flow for Antigravity",
+    ),
+    (
+        "POST",
+        "/api/engines/antigravity/auth/submit",
+        "submits a Google sign-in code or callback URL for Antigravity",
+    ),
+    (
+        "POST",
+        "/api/engines/antigravity/auth/cancel",
+        "cancels an in-progress Google sign-in flow for Antigravity",
+    ),
+    (
+        "POST",
+        "/api/engines/antigravity/auth/logout",
+        "signs Antigravity out and clears its local tokens and keychain API keys",
+    ),
+    (
+        "POST",
+        "/api/engines/antigravity/runtime/install",
+        "downloads and activates the managed Antigravity runtime",
+    ),
+    (
+        "DELETE",
+        "/api/engines/antigravity/runtime",
+        "removes the managed Antigravity runtime",
+    ),
+    (
         "POST",
         "/api/engines/{id}/auth/login",
         "starts an interactive Claude Code sign-in flow for the person",

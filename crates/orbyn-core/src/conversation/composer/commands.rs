@@ -4,6 +4,7 @@ use orbyn_contracts::{EngineTier, SlashCommand};
 
 use crate::app::Core;
 use crate::error::Result;
+use crate::tools::antigravity_skills::{self, AntigravitySkill};
 use crate::tools::claude_skills::{self, ClaudeSkill};
 use crate::tools::fx_skills::{self, FxSkill};
 use crate::tools::pi_skills::{self, PiSkill};
@@ -97,6 +98,11 @@ impl Core {
         trusted: bool,
     ) -> Vec<(String, String)> {
         match family {
+            "antigravity" => self
+                .antigravity_skills(checkout, trusted)
+                .into_iter()
+                .map(|skill| (skill.display_name.unwrap_or(skill.name), skill.description))
+                .collect(),
             "claude" => self
                 .claude_skills(checkout)
                 .into_iter()
@@ -145,6 +151,24 @@ impl Core {
         let agent_dir = pi_skills::agent_dir(base.as_deref());
         let home = claude_skills::home();
         pi_skills::discover(agent_dir.as_deref(), home.as_deref(), checkout, trusted)
+    }
+
+    fn antigravity_skills(&self, checkout: &Path, trusted: bool) -> Vec<AntigravitySkill> {
+        let home = claude_skills::home();
+        let managed = self
+            .config
+            .data_dir
+            .join("providers")
+            .join("antigravity")
+            .join(crate::util::sha256_hex(b"antigravity"));
+        let profile = if managed.is_dir() {
+            managed
+        } else if let Some(h) = &home {
+            h.join(".gemini")
+        } else {
+            managed
+        };
+        antigravity_skills::discover(checkout, home.as_deref(), &profile, trusted, true)
     }
 }
 
@@ -227,4 +251,38 @@ fn front_matter_description(path: &Path) -> Option<String> {
             line.strip_prefix("description:")
                 .map(|text| text.trim().trim_matches(['"', '\'']).to_owned())
         })
+}
+
+#[cfg(test)]
+mod antigravity_tests {
+    use crate::app::{Core, CoreConfig};
+    use crate::testing::TempDir;
+
+    #[test]
+    fn antigravity_engine_skills_respects_trusted_checkout_flag() {
+        let dir = TempDir::new();
+        let checkout = dir.path().join("checkout");
+        let skill_dir = checkout.join(".gemini/skills/local-agy");
+        std::fs::create_dir_all(&skill_dir).unwrap();
+        std::fs::write(
+            skill_dir.join("SKILL.md"),
+            "---\nname: local-agy\ndescription: Local skill\n---\n",
+        )
+        .unwrap();
+
+        let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+        config.engines.lookup_latest = false;
+        config.engines.known_engine_ids = Some(Vec::new());
+        let core = Core::open(config).unwrap();
+
+        let untrusted = core.engine_skills("antigravity", &checkout, false);
+        assert!(!untrusted.iter().any(|(name, _)| name == "local-agy"));
+
+        let trusted = core.engine_skills("antigravity", &checkout, true);
+        assert!(
+            trusted
+                .iter()
+                .any(|(name, desc)| name == "local-agy" && desc == "Local skill")
+        );
+    }
 }

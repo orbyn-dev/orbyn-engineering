@@ -43,6 +43,7 @@ pub(crate) struct HistoryEnv {
     pub(crate) claude_config_dir: Option<PathBuf>,
     pub(crate) codex_home: Option<PathBuf>,
     pub(crate) pi_agent_dir: Option<PathBuf>,
+    pub(crate) antigravity_data_dir: Option<String>,
     pub(crate) pi_session_dir: Option<PathBuf>,
     pub(crate) xdg_data_home: Option<PathBuf>,
     pub(crate) home: Option<PathBuf>,
@@ -50,7 +51,7 @@ pub(crate) struct HistoryEnv {
 }
 
 impl HistoryEnv {
-    fn from_process() -> Self {
+    pub(super) fn from_process() -> Self {
         let var = |name: &str| std::env::var_os(name).map(PathBuf::from);
         Self {
             profile: HistoryProfile::current(),
@@ -58,6 +59,7 @@ impl HistoryEnv {
             claude_config_dir: var("CLAUDE_CONFIG_DIR"),
             codex_home: var("CODEX_HOME"),
             pi_agent_dir: var("PI_CODING_AGENT_DIR"),
+            antigravity_data_dir: std::env::var("ANTIGRAVITY_DATA_DIR").ok(),
             pi_session_dir: var("PI_CODING_AGENT_SESSION_DIR"),
             xdg_data_home: var("XDG_DATA_HOME"),
             home: crate::util::home_dir(),
@@ -84,6 +86,9 @@ impl HistoryEnv {
             Engine::Opencode => self
                 .base(self.xdg_data_home.as_deref(), ".local/share")
                 .map(|root| root.join("opencode")),
+            Engine::Antigravity => self
+                .base(None, ".gemini")
+                .map(|root| root.join("antigravity")),
         }
     }
 
@@ -138,7 +143,7 @@ impl HistoryEnv {
     /// Whether a relocated path is this launch's own. The smoke profile owns its
     /// sandbox; a personal launch owns nothing inside a sandbox it did not declare, so a
     /// harness profile inherited from a launcher never becomes the person's history.
-    fn owns(&self, path: &Path) -> bool {
+    pub(super) fn owns(&self, path: &Path) -> bool {
         self.profile == HistoryProfile::Smoke
             || self
                 .sandbox
@@ -149,7 +154,7 @@ impl HistoryEnv {
     /// The home this launch reads: the declared sandbox for the smoke profile; for a
     /// person, the home the environment names while it is this launch's own, else the
     /// account's own home from the user database.
-    fn own_home(&self) -> Option<PathBuf> {
+    pub(super) fn own_home(&self) -> Option<PathBuf> {
         if self.profile == HistoryProfile::Smoke {
             return self.home.clone();
         }
@@ -280,6 +285,7 @@ mod tests {
             claude_config_dir: Some(home.join(".claude")),
             codex_home: Some(home.join(".codex")),
             pi_agent_dir: Some(home.join(".pi").join("agent")),
+            antigravity_data_dir: None,
             pi_session_dir: None,
             xdg_data_home: Some(home.join(".local").join("share")),
             home: Some(home),
@@ -297,13 +303,14 @@ mod tests {
         path
     }
 
-    fn engines() -> [(&'static str, Engine); 5] {
+    fn engines() -> [(&'static str, Engine); 6] {
         [
             ("Claude", Engine::Claude),
             ("Codex", Engine::Codex),
             ("Muse", Engine::Muse),
             ("Pi", Engine::Pi),
             ("Opencode", Engine::Opencode),
+            ("Antigravity", Engine::Antigravity),
         ]
     }
 
@@ -414,6 +421,7 @@ mod tests {
             xdg_data_home: None,
             home: Some(home.clone()),
             account_home: None,
+            antigravity_data_dir: None,
         };
 
         // Default falls back to ~/.pi/agent/sessions.
@@ -433,10 +441,7 @@ mod tests {
             r#"{"sessionDir":"~/custom-pi-sessions"}"#,
         )
         .unwrap();
-        assert_eq!(
-            base_env().pi_root(),
-            Some(home.join("custom-pi-sessions"))
-        );
+        assert_eq!(base_env().pi_root(), Some(home.join("custom-pi-sessions")));
 
         // Relative PI_CODING_AGENT_SESSION_DIR is ignored (falls back to settings.json / default).
         let mut with_rel_env = base_env();

@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use orbyn_contracts::{
@@ -5,6 +6,7 @@ use orbyn_contracts::{
     TokenCosts,
 };
 
+use super::antigravity::antigravity_rate_model;
 #[cfg(test)]
 use super::scan::ScanResult;
 use super::{FIRST_CLASS_PROVIDERS, STANDARD_TIER, Tokens};
@@ -23,6 +25,26 @@ pub(super) fn split_total(costs: &TokenCosts) -> f64 {
     costs.input + costs.output + costs.cache_read + costs.cache_write
 }
 
+/// Built-in fallback standard-tier pricing (USD per 1M tokens) for Gemini 4 and 3.8 Flash.
+fn built_in_antigravity_price(model: &str) -> Option<ModelPrice> {
+    let (input, output, cache_read) = match model {
+        "gemini-4-neon" => (2.0, 12.0, 0.2),
+        "gemini-4-carbon" => (2.0, 10.0, 0.2),
+        "gemini-4-hydrogen" => (1.5, 7.5, 0.15),
+        "gemini-4-argon" => (2.0, 10.0, 0.1),
+        "gemini-3.8-flash" => (0.75, 3.75, 0.075),
+        _ => return None,
+    };
+    Some(ModelPrice {
+        model: model.to_owned(),
+        input,
+        output,
+        cache_read,
+        cache_write: 0.0,
+        tier: None,
+    })
+}
+
 /// A tier's own rate, or the model's standard rate for the standard tier. Another
 /// tier never borrows the standard rate, since engines bill those differently.
 /// Provider-prefixed ids (`<provider>/<rateModel>`, such as Pi's) fall back to
@@ -31,20 +53,30 @@ pub(super) fn price_for<'a>(
     settings: &'a ServerSettings,
     model: &str,
     tier: &str,
-) -> Option<&'a ModelPrice> {
-    let tier_of_price =
-        |price: &ModelPrice| price.tier.as_deref().unwrap_or(STANDARD_TIER).to_owned();
-    settings
-        .model_prices
-        .iter()
-        .find(|price| price.model == model && tier_of_price(price) == tier)
-        .or_else(|| {
-            let (_, rate_model) = model.split_once('/')?;
-            settings
-                .model_prices
-                .iter()
-                .find(|price| price.model == rate_model && tier_of_price(price) == tier)
+) -> Option<Cow<'a, ModelPrice>> {
+    let find_user = |name: &str| {
+        settings.model_prices.iter().find(|price| {
+            price.model == name && price.tier.as_deref().unwrap_or(STANDARD_TIER) == tier
         })
+    };
+    if let Some(price) = find_user(model) {
+        return Some(Cow::Borrowed(price));
+    }
+    let normalized = antigravity_rate_model(model);
+    if normalized != model
+        && let Some(price) = find_user(&normalized)
+    {
+        return Some(Cow::Borrowed(price));
+    }
+    if let Some((_, rate_model)) = model.split_once('/')
+        && let Some(price) = find_user(rate_model)
+    {
+        return Some(Cow::Borrowed(price));
+    }
+    if tier == STANDARD_TIER {
+        return built_in_antigravity_price(&normalized).map(Cow::Owned);
+    }
+    None
 }
 
 /// One day's tokens and the priced part of their cost.
@@ -90,9 +122,9 @@ fn price_for_engine<'a>(
     settings: &'a ServerSettings,
     model: &str,
     tier: &str,
-) -> Option<&'a ModelPrice> {
+) -> Option<Cow<'a, ModelPrice>> {
     if engine == "opencode" && super::opencode_usage::is_free_model(model) {
-        return Some(zero_price());
+        return Some(Cow::Borrowed(zero_price()));
     }
     price_for(settings, model, tier)
 }
@@ -156,7 +188,7 @@ fn model_usage_accum(
             tokens.add(accum.tokens);
             let table_costs = if accum.table_tokens.total() > 0 {
                 price_for_engine(engine, settings, &model, &tier)
-                    .map(|price| cost_split(accum.table_tokens, price))
+                    .map(|price| cost_split(accum.table_tokens, price.as_ref()))
             } else {
                 None
             };
@@ -273,7 +305,7 @@ pub(super) fn summarize_entries(
         let model = resolve_model(settings, &model);
         let cost = reported_cost.or_else(|| {
             price_for_engine(engine, settings, &model, &tier)
-                .map(|price| split_total(&cost_split(tokens, price)))
+                .map(|price| split_total(&cost_split(tokens, price.as_ref())))
         });
         model_days
             .entry(model.clone())

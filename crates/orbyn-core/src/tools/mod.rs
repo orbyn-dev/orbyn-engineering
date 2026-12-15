@@ -1,5 +1,6 @@
 //! MCP, skills and workflow scripts.
 
+pub mod antigravity_skills;
 pub mod claude_skills;
 pub mod fx_skills;
 pub mod inspect_artifact;

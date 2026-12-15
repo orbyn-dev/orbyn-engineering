@@ -405,6 +405,33 @@ fn a_release_build_ignores_the_no_keychain_variable() {
 }
 
 #[test]
+fn antigravity_gemini_and_vertex_keys_round_trip_without_leaking() {
+    let (c, _) = store();
+    for (engine, expected_env, secret_val) in [
+        (
+            "antigravity-gemini",
+            "GEMINI_API_KEY",
+            "AIza-gemini-secret-1",
+        ),
+        (
+            "antigravity-vertex",
+            "GOOGLE_API_KEY",
+            "AIza-vertex-secret-2",
+        ),
+    ] {
+        assert_eq!(c.status(engine, true), Ok(Status::NotSaved));
+        c.save(engine, true, secret_val).unwrap();
+        assert_eq!(c.status(engine, true), Ok(Status::Saved));
+        let spawn = c.take_for_spawn(engine, true).unwrap().unwrap();
+        assert_eq!(spawn.env, expected_env);
+        assert_eq!(spawn.expose(), secret_val);
+        assert!(!format!("{spawn:?}").contains(secret_val));
+        c.remove(engine).unwrap();
+        assert_eq!(c.status(engine, true), Ok(Status::NotSaved));
+    }
+}
+
+#[test]
 fn claude_router_token_roundtrip_and_validation() {
     let backend = Arc::new(MemoryBackend::default());
     let creds = Credentials::new(backend, DEV_SERVICE);
