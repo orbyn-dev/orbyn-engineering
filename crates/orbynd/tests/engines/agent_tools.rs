@@ -510,38 +510,37 @@ async fn a_tool_with_an_effect_asks_and_a_denial_changes_nothing() {
 async fn full_access_passes_and_a_delegated_thread_cannot_delegate_again() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, engines(), "codex").await;
-    let (code, _) = service
-        .patch(&thread, json!({ "permission_mode": "full_access" }))
-        .await;
-    assert_eq!(code, 200);
-    let prompt = call(
-        "orbyn_delegate_task",
-        json!({ "prompt": "work", "title": "Child" }),
-    );
+    full_access(&service, &thread).await;
+    // Escape the inner directive so only the delegated engine executes it.
+    let nested = call("orbyn_delegate_task", json!({ "prompt": "more" }));
+    let args = json!({ "prompt": nested, "title": "Child" })
+        .to_string()
+        .replace('[', r"\u005b");
+    let prompt = format!("[mcp-call:orbyn_delegate_task]{args}[/mcp-call]");
     let text = one_turn(&service, &thread, &prompt).await;
     assert!(text.contains("tool error=false"), "{text}");
     let reply: Value =
         serde_json::from_str(text.rsplit("tool error=false ").next().unwrap().trim()).unwrap();
     let child = reply["thread_id"].as_str().unwrap();
+    // The depth check must still refuse the tool after explicit approval.
+    let approval = service.pending().await;
+    assert_eq!(approval["thread_id"], child);
+    assert_eq!(approval["kind"], "tool");
+    assert_eq!(approval["detail"]["prompt"], "more");
+    let id = approval["id"].as_str().unwrap();
+    assert_eq!(service.decide(id, true).await.0, 200);
     assert_eq!(service.finished(child).await, "completed");
-    assert_eq!(
-        service
-            .patch(child, json!({ "permission_mode": "full_access" }))
-            .await
-            .0,
-        200
-    );
-    let first = service.all_events(child).await;
-    let seen = first.last().unwrap()["seq"].as_i64();
-    let nested = call("orbyn_delegate_task", json!({ "prompt": "more" }));
-    service.admit(child, &nested).await;
-    let later = service
-        .events_until(child, seen, |event| {
-            event["event"]["type"] == "RUN_FINISHED"
-        })
-        .await;
-    let text = text_of(&later);
+    let text = text_of(&service.all_events(child).await);
+    assert!(text.contains("tool error=true"), "{text}");
     assert!(text.contains("cannot delegate further"), "{text}");
+
+    full_access(&service, child).await;
+    let path = format!("/api/threads/{child}/runs");
+    let (status, error) = service.send(&path, json!({ "prompt": nested })).await;
+    assert_eq!(status, 400, "{error}");
+    assert_eq!(error["code"], "invalid_input");
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains("Chief of Staff"), "{message}");
     service.stop().await;
 }
 
