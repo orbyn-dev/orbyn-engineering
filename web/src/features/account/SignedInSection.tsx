@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { AccountView } from "../../generated/AccountView";
 import { accountApi } from "./api";
 import { BackLink, Failure } from "./Card";
@@ -8,6 +8,7 @@ import { DevicesPage } from "./DevicesPage";
 import { SignedInPage } from "./SignedInPage";
 import { SignOutDialog, SignOutEverywhere } from "./SignOutDialogs";
 import { useDevices } from "./useDevices";
+import { useVisibilityPoll } from "./useCountdown";
 
 type Dialog = "sign-out" | "everywhere" | null;
 
@@ -29,12 +30,10 @@ export function SignedInSection({ view, stale, reload, onSignedOut }: { view: Ac
   const [joined, setJoined] = useState(false);
   useEffect(() => { if (view.connect === "connected") setJoined(false); }, [view.connect]);
   // While the first sync runs, read the account again until it says it is done.
+  const reloadRef = useRef(reload);
+  reloadRef.current = reload;
   const waitingForSummary = connecting && view.connect === "connected" && !view.connect_summary;
-  useEffect(() => {
-    if (!waitingForSummary) return;
-    const timer = setInterval(reload, 2000);
-    return () => clearInterval(timer);
-  }, [waitingForSummary, reload]);
+  useVisibilityPoll(waitingForSummary, 2000, () => reloadRef.current());
   const devices = useDevices();
 
   if (page === "devices") {

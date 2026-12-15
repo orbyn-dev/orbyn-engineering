@@ -2,8 +2,8 @@ import { useEffect, useState } from "react";
 import type { AccountApprovalRequest } from "../../generated/AccountApprovalRequest";
 import { relativeTime } from "../../lib/format";
 import { useAsync } from "../../lib/useAsync";
-import { Button } from "../../ui/controls";
 import { Dialog } from "../../ui/Dialog";
+import { NativeButton, StatusPill } from "../../ui/native";
 import { accountApi } from "./api";
 import { onAccountChange } from "./changes";
 import { appLabel } from "./deviceCopy";
@@ -11,6 +11,7 @@ import { Failure } from "./Card";
 import { useCountdown, type Wait } from "./useCountdown";
 import { ConfirmItsYou } from "./ConfirmItsYou";
 import { NETWORK_TEXT, problemOf } from "./problem";
+import { useVisibilityPoll } from "./useCountdown";
 
 const POLL_MS = 5000;
 
@@ -19,10 +20,7 @@ function useApprovals() {
   const read = useAsync("account-approvals", (signal) => accountApi.approvals(signal));
   const { reload } = read;
   useEffect(() => onAccountChange(reload), [reload]);
-  useEffect(() => {
-    const timer = setInterval(reload, POLL_MS);
-    return () => clearInterval(timer);
-  }, [reload]);
+  useVisibilityPoll(true, POLL_MS, () => reload());
   return read;
 }
 
@@ -70,9 +68,9 @@ export function ApprovalRequests() {
               <small>asks to sign in</small>
               <small>Waiting for approval{request.near ? ` · ${request.near}` : ""} · {relativeTime(request.asked_at)}</small>
             </div>
-            <span className="ac-tags"><span className="ac-tag">{appLabel(request)}</span></span>
-            <Button small disabled={busy !== null} onClick={() => void deny(request)}>Don’t allow</Button>
-            <Button small tone="primary" disabled={busy !== null || request.allowed} onClick={() => setReviewing(request)}>Review</Button>
+            <span className="ac-tags"><StatusPill tone="idle" label={appLabel(request)} /></span>
+            <NativeButton size="sm" disabled={busy !== null} onClick={() => void deny(request)}>Don’t allow</NativeButton>
+            <NativeButton size="sm" variant="primary" disabled={busy !== null || request.allowed} onClick={() => setReviewing(request)}>Review</NativeButton>
           </li>
         ))}
       </ul>
@@ -128,8 +126,8 @@ function ApprovePrompt({ request, ended, onClose }: { request: AccountApprovalRe
       onClose={onClose}
       footer={
         <>
-          <Button disabled={refusing} onClick={() => void refuse()}>Don’t allow</Button>
-          <Button tone="primary" disabled={refusing} onClick={() => setConfirming(true)}>Allow</Button>
+          <NativeButton disabled={refusing} onClick={() => void refuse()}>Don’t allow</NativeButton>
+          <NativeButton variant="primary" disabled={refusing} onClick={() => setConfirming(true)}>Allow</NativeButton>
         </>
       }
     >
@@ -160,7 +158,7 @@ const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds
 function DigitsDialog({ request, digits, wait, refusing, problem, onCancel }: { request: AccountApprovalRequest; digits: string; wait: Wait | null; refusing: boolean; problem: string | null; onCancel(): void }) {
   const left = useCountdown(wait);
   return (
-    <Dialog title="Type these digits on the new device" onClose={onCancel} footer={<Button disabled={refusing} onClick={onCancel}>Cancel</Button>}>
+    <Dialog title="Type these digits on the new device" onClose={onCancel} footer={<NativeButton disabled={refusing} onClick={onCancel}>Cancel</NativeButton>}>
       <p>Type these six digits on the {request.device_name} to finish the sign-in. Nothing is signed in until you do.</p>
       <div className="ac-digits">
         <b aria-label={spoken(digits)}>{digits}</b>

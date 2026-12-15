@@ -1,4 +1,5 @@
-import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useLayoutEffect, useRef, type KeyboardEvent } from "react";
+import { PaneSplitter } from "../../ui/native";
 
 export const TERMINAL_HEIGHT_KEY = "orbyn.ide.terminalHeight";
 export const TERMINAL_MIN_HEIGHT = 120;
@@ -51,94 +52,64 @@ export function TerminalResizer({
   onCommit,
   onReset,
 }: TerminalResizerProps) {
-  const [dragging, setDragging] = useState(false);
-  const dragRef = useRef<{
-    pointerId: number;
-    startY: number;
-    startHeight: number;
-    latest: number;
-  } | null>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const dragLatestRef = useRef<number | null>(null);
 
   const clamp = (value: number) => Math.min(max, Math.max(min, Math.round(value)));
   const current = clamp(height);
 
-  const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.pointerType === "mouse" && event.button !== 0) return;
-    event.preventDefault();
-    try {
-      event.currentTarget.setPointerCapture?.(event.pointerId);
-    } catch {
-      // Synthetic pointer events in tests may not map to an active pointer id.
-    }
-    dragRef.current = {
-      pointerId: event.pointerId,
-      startY: event.clientY,
-      startHeight: current,
-      latest: current,
-    };
-    setDragging(true);
-  };
+  useLayoutEffect(() => {
+    const separator = wrapRef.current?.querySelector<HTMLElement>('[role="separator"]');
+    if (!separator) return;
+    separator.setAttribute("aria-valuemin", String(min));
+    separator.setAttribute("aria-valuemax", String(max));
+    separator.setAttribute("aria-valuenow", String(current));
+  }, [min, max, current]);
 
-  const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
-    const drag = dragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    const next = clamp(drag.startHeight + (drag.startY - event.clientY));
-    drag.latest = next;
+  const handleDelta = (delta: number) => {
+    const base = dragLatestRef.current ?? current;
+    const next = clamp(base - delta);
+    dragLatestRef.current = next;
     onResize(next);
   };
 
-  const finishDrag = (event: PointerEvent<HTMLDivElement>) => {
-    const drag = dragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    dragRef.current = null;
-    setDragging(false);
-    try {
-      if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
-        event.currentTarget.releasePointerCapture(event.pointerId);
-      }
-    } catch {
-      // Ignore capture release errors on synthetic events.
-    }
-    onCommit(drag.latest);
+  const handleResizeEnd = () => {
+    const committed = dragLatestRef.current ?? current;
+    dragLatestRef.current = null;
+    onCommit(committed);
   };
 
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const step = event.shiftKey ? 48 : 16;
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     let next: number | null = null;
-    if (event.key === "ArrowUp") next = clamp(current + step);
-    else if (event.key === "ArrowDown") next = clamp(current - step);
-    else if (event.key === "Home") next = min;
+    if (event.key === "Home") next = min;
     else if (event.key === "End") next = max;
     else if (event.key === "Enter") {
       event.preventDefault();
+      dragLatestRef.current = null;
       onReset();
       return;
     }
     if (next === null) return;
     event.preventDefault();
+    dragLatestRef.current = null;
     onResize(next);
     onCommit(next);
   };
 
   return (
     <div
-      role="separator"
-      aria-orientation="horizontal"
-      aria-label="Resize terminal"
-      aria-valuemin={min}
-      aria-valuemax={max}
-      aria-valuenow={current}
-      tabIndex={0}
-      className="term-resizer"
-      data-dragging={dragging || undefined}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={finishDrag}
-      onPointerCancel={finishDrag}
+      ref={wrapRef}
+      className="term-resizer-host"
       onDoubleClick={onReset}
-      onKeyDown={onKeyDown}
+      onKeyDown={handleKeyDown}
     >
-      <span className="term-resizer-pill" aria-hidden="true" />
+      <PaneSplitter
+        orientation="horizontal"
+        label="Resize terminal"
+        className="term-resizer"
+        onDelta={handleDelta}
+        onResizeEnd={handleResizeEnd}
+      />
     </div>
   );
 }

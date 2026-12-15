@@ -103,6 +103,8 @@ export function TerminalPanel({
   terminalId,
   observe = false,
   autoFocus = false,
+  embedded = false,
+  showInput = true,
   statusSlot,
 }: {
   threadId: string;
@@ -111,6 +113,10 @@ export function TerminalPanel({
   autoFocus?: boolean;
   /** Shows the output and sends nothing, so it can sit beside a running script. */
   observe?: boolean;
+  /** Minimal IDE presentation: hides empty Add selection button and wraps status text. */
+  embedded?: boolean;
+  /** Shows the slim command input bar when connected and interactive. */
+  showInput?: boolean;
   /** Optional portal target in the header bar for single-pane status controls. */
   statusSlot?: HTMLElement | null;
 }) {
@@ -266,7 +272,11 @@ export function TerminalPanel({
           const hear = search.onDidChangeResults(({ resultIndex, resultCount }) => listener({ index: resultIndex, count: resultCount }));
           return () => hear.dispose();
         },
-        clear: () => terminal.clear(),
+        clear: () => {
+          marks.clear();
+          clearReportedCommands(key);
+          terminal.clear();
+        },
         fit: resize,
         write: (data) => {
           if (!observe && socket.readyState === WebSocket.OPEN) socket.send(encoder.encode(data));
@@ -306,6 +316,7 @@ export function TerminalPanel({
         socket.onclose = null;
         socket.close();
         applyThemeRef.current = () => undefined;
+        marks.dispose();
         terminal.dispose();
       };
     });
@@ -320,14 +331,16 @@ export function TerminalPanel({
     <>
       <span className="term-conn-pill" data-state={connection}>
         <i className="term-conn-dot" aria-hidden="true" />
-        {connection === "open" ? "Connected" : connection === "closed" ? "Disconnected" : "Connecting"}
+        <span className="term-conn-text">
+          {connection === "open" ? "Connected" : connection === "closed" ? "Disconnected" : "Connecting"}
+        </span>
       </span>
       {connection === "closed" ? (
         <Button small icon={<RotateCw size={16} aria-hidden />} onClick={() => setAttempt(attempt + 1)}>
           Reconnect
         </Button>
       ) : null}
-      {observe ? null : (
+      {observe || (embedded && selection === null) ? null : (
         <Button
           small
           tone="quiet"
@@ -366,7 +379,7 @@ export function TerminalPanel({
     <div className="terminal-panel">
       {statusSlot ? createPortal(statusControls, statusSlot) : <div className="panel-bar">{statusControls}</div>}
       <div ref={host} className="terminal-host" role="group" aria-label="Terminal" />
-      {observe || connection !== "open" ? null : <TerminalInput threadId={threadId} keyOf={terminalKey(threadId, terminalId)} />}
+      {!observe && connection === "open" && showInput ? <TerminalInput threadId={threadId} keyOf={terminalKey(threadId, terminalId)} /> : null}
     </div>
   );
 }

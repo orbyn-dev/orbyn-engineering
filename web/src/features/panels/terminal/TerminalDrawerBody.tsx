@@ -1,11 +1,12 @@
 import { useCommand } from "../../../product/shell/shortcuts";
-import { ChevronDown, Columns2, Eye, Maximize2, Minimize2, MessageSquare, Play, Plus, RotateCw, Rows2, SlidersHorizontal, Square, SquareTerminal, Trash2, X } from "lucide-react";
+import { ChevronDown, Columns2, Eye, Maximize2, Minimize2, MessageSquare, Play, Plus, RotateCw, Rows2, SlidersHorizontal, Sparkles, Square, SquareTerminal, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type RefObject } from "react";
 import { closeTerminal, listTerminals, listThreadScripts, startConsole, startTerminal } from "../api";
 import type { TerminalInfo } from "../../../api/types";
 import { elapsed } from "../../../lib/format";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useNow } from "../../../lib/useNow";
+import { useDocumentVisible } from "./perf/visibility";
 import { useUi } from "../../../product/state/ui";
 import { Button, IconButton } from "../../../ui/controls";
 import { Menu, type MenuItem } from "../../../ui/Menu";
@@ -60,18 +61,15 @@ export function TerminalDrawerBody({
   /** Hides the drawer; what runs keeps running. */
   onClose(): void;
 }) {
-  const terminals = useAsync(`terminals:${threadId}`, (signal) =>
-    listTerminals(threadId, signal),
-  );
-  const scripts = useAsync(`scripts:${threadId}`, (signal) =>
-    listThreadScripts(threadId, signal),
-  );
+  const terminals = useAsync(`terminals:${threadId}`, (signal) => listTerminals(threadId, signal));
+  const scripts = useAsync(`scripts:${threadId}`, (signal) => listThreadScripts(threadId, signal));
   const [active, setActive] = useState(() => selection?.current?.threadId === threadId ? selection.current.group : MAIN);
   // A terminal opened here takes focus when it loads; one that was already there does not.
   const [focusId, setFocusId] = useState<string | null>(null);
   const [mainHidden, setMainHidden] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [watching, setWatching] = useState(false);
+  const [commandBarOpen, setCommandBarOpen] = useState(false);
   const [searching, setSearching] = useState(false);
   const [searchFocus, setSearchFocus] = useState(0);
   const [statusSlot, setStatusSlot] = useState<HTMLSpanElement | null>(null);
@@ -287,7 +285,8 @@ export function TerminalDrawerBody({
   const [tabMenu, setTabMenu] = useState<{ x: number; y: number; group: TerminalInfo[] } | null>(null);
   const currentTerminal = shown?.[0] && shown[0].id !== MAIN ? shown[0] : null;
   const running = currentTerminal !== null && currentTerminal.alive && currentTerminal.script !== null;
-  const now = useNow(running);
+  const visible = useDocumentVisible();
+  const now = useNow(running && visible);
   const keyOf = (terminal: TerminalInfo) => terminalKey(threadId, terminal.id === MAIN ? undefined : terminal.id);
   const keysOf = (group: TerminalInfo[]) => (group.length > 0 ? group.map(keyOf) : [terminalKey(threadId, undefined)]);
   const outputOf = (terminal: TerminalInfo) => controlsOf(keyOf(terminal))?.output() ?? "";
@@ -329,6 +328,9 @@ export function TerminalDrawerBody({
       // The thread's own shell keeps blocks but the service does not list it as a terminal, so its tab's group is empty: clear `main`.
       ...clearAll.itemsFor(group.length === 0 ? [{ id: MAIN } as TerminalInfo] : group),
       { label: "Watch only", selected: watching, onSelect: () => setWatching(!watching) },
+      ...(embedded ? [
+        { label: "Collapse terminal", icon: <ChevronDown size={14} aria-hidden />, onSelect: onClose },
+      ] : []),
       ...(first && first.id !== MAIN && group.some((pane) => pane.alive)
         ? [{ label: "End process", icon: <Square size={14} aria-hidden />, destructive: true, separatorBefore: true, onSelect: () => endTab(group) }]
         : []),
@@ -396,20 +398,16 @@ export function TerminalDrawerBody({
           onTabKey={onTabKey}
         />
         {hideSingleMainTab ? <span className="term-head-label">Terminal</span> : null}
-        <IconButton className="padd" label="New terminal" onClick={() => void open({})}>
-          <Plus size={14} aria-hidden />
-        </IconButton>
+        <IconButton className="padd" label="New terminal" onClick={() => void open({})}><Plus size={14} aria-hidden /></IconButton>
         <span className="terminal-tabs-gap" />
         <span ref={setStatusSlot} className="term-head-status" />
-        <IconButton label="Clear terminal" onClick={() => keysOf(shown ?? mainGroup).forEach((key) => controlsOf(key)?.clear())}>
-          <Trash2 size={14} aria-hidden />
-        </IconButton>
-        <IconButton label="Watch only" pressed={watching} onClick={() => setWatching(!watching)}>
-          <Eye size={14} aria-hidden />
-        </IconButton>
-        <IconButton label="Open engine console" onClick={() => void openConsole()}>
-          <SquareTerminal size={14} aria-hidden />
-        </IconButton>
+        {embedded ? null : (
+          <>
+            <IconButton label="Clear terminal" onClick={() => keysOf(shown ?? mainGroup).forEach((key) => controlsOf(key)?.clear())}><Trash2 size={14} aria-hidden /></IconButton>
+            <IconButton label="Watch only" pressed={watching} onClick={() => setWatching(!watching)}><Eye size={14} aria-hidden /></IconButton>
+          </>
+        )}
+        <IconButton label="Open engine console" onClick={() => void openConsole()}><SquareTerminal size={14} aria-hidden /></IconButton>
         {scriptList.length > 0 ? (
           <IconButton
             label="Run a script"
@@ -423,32 +421,28 @@ export function TerminalDrawerBody({
             <Play size={14} aria-hidden />
           </IconButton>
         ) : null}
-        <IconButton label="Split pane" disabled={!canSplit("horizontal")} onClick={() => void split("horizontal")}>
-          <Columns2 size={14} aria-hidden />
-        </IconButton>
-        {hideSingleMainTab ? (
-          <IconButton
-            label="Terminal menu"
-            aria-haspopup="menu"
-            aria-expanded={tabMenu !== null}
-            onClick={(event) => {
-              const rect = event.currentTarget.getBoundingClientRect();
-              setTabMenu({ x: Math.max(8, rect.right - 220), y: rect.bottom + 4, group: mainGroup });
-            }}
-          >
-            <SlidersHorizontal size={14} aria-hidden />
-          </IconButton>
-        ) : null}
-        {embedded ? null : (
+        {embedded ? (
           <>
-            <IconButton label={maximized ? "Restore" : "Maximise terminal"} onClick={onToggleMaximize}>
-              {maximized ? <Minimize2 size={14} aria-hidden /> : <Maximize2 size={14} aria-hidden />}
-            </IconButton>
-            <IconButton label="Collapse terminal" onClick={onClose}>
-              <ChevronDown size={14} aria-hidden />
+            <IconButton label={commandBarOpen ? "Hide command bar" : "Toggle command bar"} pressed={commandBarOpen} onClick={() => setCommandBarOpen((open) => !open)}><Sparkles size={14} aria-hidden /></IconButton>
+            <IconButton
+              label="Terminal menu"
+              aria-haspopup="menu"
+              aria-expanded={tabMenu !== null}
+              onClick={(event) => {
+                const rect = event.currentTarget.getBoundingClientRect();
+                setTabMenu({ x: Math.max(8, rect.right - 220), y: rect.bottom + 4, group: shown ?? mainGroup });
+              }}
+            >
+              <SlidersHorizontal size={14} aria-hidden />
             </IconButton>
           </>
+        ) : (
+          <>
+            <IconButton label="Split pane" disabled={!canSplit("horizontal")} onClick={() => void split("horizontal")}><Columns2 size={14} aria-hidden /></IconButton>
+            <IconButton label={maximized ? "Restore" : "Maximise terminal"} onClick={onToggleMaximize}>{maximized ? <Minimize2 size={14} aria-hidden /> : <Maximize2 size={14} aria-hidden />}</IconButton>
+          </>
         )}
+        <IconButton label="Collapse terminal" onClick={onClose}><ChevronDown size={14} aria-hidden /></IconButton>
       </div>
       <SilenceStrip threadId={threadId} terminalIds={shown?.map((terminal) => terminal.id) ?? []} />
       {searching && !empty ? <TerminalSearch keyOf={searchKey} focusSignal={searchFocus} onClose={() => setSearching(false)} /> : null}
@@ -502,6 +496,8 @@ export function TerminalDrawerBody({
                   threadId={threadId}
                   observe={watching}
                   autoFocus={terminal.id === focusId}
+                  embedded={embedded}
+                  showInput={!embedded || commandBarOpen}
                   statusSlot={shown.length > 1 ? null : statusSlot}
                   {...(terminal.id === MAIN ? {} : { terminalId: terminal.id })}
                 />
@@ -522,10 +518,10 @@ export function TerminalDrawerBody({
                   interrupt={watching ? undefined : () => controlsOf(terminalKey(threadId, undefined))?.interrupt()}
                 />
               ) : null}
-              <TerminalPanel threadId={threadId} observe={watching} statusSlot={statusSlot} />
+              <TerminalPanel threadId={threadId} observe={watching} embedded={embedded} showInput={!embedded || commandBarOpen} statusSlot={statusSlot} />
             </div>
           ) : (
-            <TerminalPanel threadId={threadId} observe={watching} statusSlot={statusSlot} />
+            <TerminalPanel threadId={threadId} observe={watching} embedded={embedded} showInput={!embedded || commandBarOpen} statusSlot={statusSlot} />
           )}
         </div>
       )}

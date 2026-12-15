@@ -1,7 +1,7 @@
-import { Check, ChevronRight, Download, Folder, GitBranch, Plus } from "lucide-react";
+import { ChevronRight, Download, Folder, GitBranch, Plus } from "lucide-react";
 import { Fragment, useEffect, useState } from "react";
 import type { FsEntry } from "../../../api/types";
-import { Button } from "../../../ui/controls";
+import { NativeButton, StatusPill } from "../../../ui/native";
 import { buildBreadcrumbs, fullParentPath, pathName, shortParentPath } from "./pathInput";
 
 export function PathBreadcrumbs({
@@ -90,7 +90,7 @@ export function CurrentFolderStrip({
         <div className="add-project-current-text">
           <div className="add-project-current-title">
             <span className="add-project-current-name">{name}</span>
-            {isGit ? <span className="add-project-git-badge">Git repo</span> : null}
+            {isGit ? <StatusPill tone="idle" label="Git repo" /> : null}
           </div>
           {parentLabel ? (
             <span className="add-project-current-parent" title={fullParentLabel ?? undefined}>
@@ -101,13 +101,11 @@ export function CurrentFolderStrip({
       </div>
       <div className="add-project-current-action">
         {alreadyAdded ? (
-          <span className="add-project-added-pill">
-            <Check size={12} aria-hidden /> Added
-          </span>
+          <StatusPill tone="done" label="Added" />
         ) : (
-          <Button small tone="primary" busy={adding} disabled={busy} onClick={onAdd}>
+          <NativeButton size="sm" variant="primary" busy={adding} disabled={busy} onClick={onAdd}>
             Add &ldquo;{name}&rdquo;
-          </Button>
+          </NativeButton>
         )}
       </div>
     </div>
@@ -136,17 +134,15 @@ export function SubfolderRow({
   onAdd(): void;
 }) {
   return (
-    <div className="add-project-entry" data-active={active || undefined} onMouseMove={onHover}>
+    <div className="add-project-entry" data-active={active || undefined} onMouseEnter={onHover}>
       <button type="button" className="add-project-entry-open" onClick={onOpen} title={shortPath}>
         {entry.is_git ? <GitBranch size={15} aria-hidden /> : <Folder size={15} aria-hidden />}
         <span className="palette-title add-project-entry-name">{entry.name}</span>
-        {entry.is_git ? <span className="add-project-git-badge">Git repo</span> : null}
+        {entry.is_git ? <StatusPill tone="idle" label="Git repo" /> : null}
         {!entry.is_git && !alreadyAdded ? <ChevronRight size={14} className="add-project-chevron" aria-hidden /> : null}
       </button>
       {alreadyAdded ? (
-        <span className="add-project-added-pill">
-          <Check size={12} aria-hidden /> Added
-        </span>
+        <StatusPill tone="done" label="Added" />
       ) : entry.is_git ? (
         <button
           type="button"
@@ -189,7 +185,7 @@ export function SecondaryActionsFooter({
           type="button"
           className="add-project-secondary"
           data-active={activeIndex === baseIndex + at || undefined}
-          onMouseMove={() => onHover(baseIndex + at)}
+          onMouseEnter={() => onHover(baseIndex + at)}
           onClick={action.run}
         >
           {action.icon}

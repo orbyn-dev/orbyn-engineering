@@ -108,6 +108,9 @@ pub struct Core {
     pub(crate) credentials: crate::credentials::Credentials,
     /// Personal-library environment-set values, kept in the OS keychain only, in their own service (`credentials::env_sets`).
     pub(crate) env_sets: crate::credentials::EnvSets,
+    /// Pushes published global `default_theme` changes to streaming environment subscribers.
+    pub(crate) environment_theme_tx:
+        tokio::sync::watch::Sender<Option<orbyn_contracts::EnvironmentTheme>>,
     _lock: OwnerLock,
 }
 
@@ -223,6 +226,13 @@ impl Core {
         ));
         account.set_host_id(usage.host_id());
         let crew = CrewRuntime::open(&store)?;
+        let environment_theme_tx = tokio::sync::watch::channel(
+            crate::settings::environment::read_environment_theme(&store)
+                .ok()
+                .flatten(),
+        )
+        .0;
+        account.set_environment_theme_tx(environment_theme_tx.clone());
         let core = Self {
             config,
             timings,
@@ -295,6 +305,7 @@ impl Core {
             repos: crate::repos::RepoDesk::default(),
             credentials: Self::system_credentials(),
             env_sets: Self::issue_env_sets(),
+            environment_theme_tx,
             _lock: lock,
         };
         // No verification is alive yet, so a Crew claim found now is from one that died. Cleared

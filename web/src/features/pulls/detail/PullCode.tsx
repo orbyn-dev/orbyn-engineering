@@ -11,7 +11,7 @@ import { parseRoute } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Button, IconButton } from "../../../ui/controls";
-import { DisclosureRow } from "../../../ui/native";
+import { DisclosureRow, NativeSelect } from "../../../ui/native";
 import { Segmented } from "../../../ui/Segmented";
 import { ErrorState, Loading } from "../../../product/ui/states";
 import { pullsApi, pullsIn } from "../api";
@@ -399,14 +399,18 @@ export function PullCode({
   return (
     <div className="pull-files" ref={root}>
       {revisions.data && revisions.data.length > 1 ? (
-        <select aria-label="Revision" value={revision} onChange={(event) => setRevision(event.target.value)}>
-          <option value="">All changes</option>
-          {revisions.data.map((commit, at) => (
-            <option key={commit.sha} value={commit.sha}>
-              {at + 1}. {commit.message} ({commit.sha.slice(0, 7)})
-            </option>
-          ))}
-        </select>
+        <NativeSelect
+          ariaLabel="Revision"
+          value={revision}
+          options={[
+            { value: "", label: "All changes" },
+            ...revisions.data.map((commit, at) => ({
+              value: commit.sha,
+              label: `${at + 1}. ${commit.message} (${commit.sha.slice(0, 7)})`,
+            })),
+          ]}
+          onChange={setRevision}
+        />
       ) : null}
       <div className="pull-filter">
         <label className="pull-filter-field">
@@ -432,8 +436,11 @@ export function PullCode({
             {canMark && !partial && files.data.length > 0 ? <progress aria-label="Review progress" value={viewed} max={files.data.length} /> : null}
           </p>
         )}
+        {!revision && !partial && canMark && files.data.length > 0 && nextFile >= 0 ? (
+          <Button small tone="primary" onClick={jump}>{viewed ? "Continue review" : "Start review"}</Button>
+        ) : null}
       </div>
-      {!revision && (canMark || partial || !files.data.length) ? (
+      {!revision && (partial || files.data.length === 0 || (canMark && (nextFile < 0 || query))) ? (
         <div className="pull-resume">
           {partial ? (
             <>
@@ -443,10 +450,7 @@ export function PullCode({
           ) : files.data.length === 0 ? (
             <span>No changed files</span>
           ) : nextFile >= 0 ? (
-            <>
-              <Button small tone="primary" onClick={jump}>{viewed ? "Continue review" : "Start review"}</Button>
-              {query ? <span>{viewed} of {files.data.length} files viewed</span> : null}
-            </>
+            <span>{viewed} of {files.data.length} files viewed</span>
           ) : viewed === files.data.length ? (
             <span>All files viewed</span>
           ) : (

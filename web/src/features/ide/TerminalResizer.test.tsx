@@ -249,7 +249,7 @@ describe("TerminalResizer", () => {
     stop();
   });
 
-  it("portals connection status into the single 36px header bar in embedded mode, clears on Trash click, and restores .panel-bar on split", async () => {
+  it("portals connection status into the single 36px header bar in embedded mode, clears and splits via Terminal menu, and restores .panel-bar on split", async () => {
     const mock: MockApi = installMockFetch();
     mock.terminals.seed("th", [
       { id: "main", thread_id: "th", title: "Terminal", group: "main", direction: null, alive: true, exit_code: null, clients: 1, script: null, created_at: new Date().toISOString() },
@@ -259,24 +259,33 @@ describe("TerminalResizer", () => {
     const user = userEvent.setup();
 
     render(<TerminalDrawerBody threadId="th" embedded onClose={() => undefined} />);
-    await waitFor(() => expect(screen.getByRole("button", { name: "Split pane" })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Terminal menu" })).toBeEnabled());
     await waitFor(() => expect(FakeSocket.instances.length).toBeGreaterThanOrEqual(1));
     await waitFor(() => expect(controlsOf(terminalKey("th", undefined))).toBeDefined());
 
     const head = document.querySelector(".term-head")!;
     expect(head.querySelector(".term-head-label")).toHaveTextContent("Terminal");
-    expect(head.querySelector(".term-conn-pill")).toHaveTextContent("Connecting");
+    expect(head.querySelector(".term-conn-pill .term-conn-text")).toHaveTextContent("Connecting");
+    expect(screen.getByRole("button", { name: "Toggle command bar" })).toHaveAttribute("aria-pressed", "false");
     expect(document.querySelector(".terminal-panel .panel-bar")).toBeNull();
 
     act(() => FakeSocket.instances.at(-1)!.open());
     expect(head.querySelector(".term-conn-pill")).toHaveAttribute("data-state", "open");
-    expect(head.querySelector(".term-conn-pill")).toHaveTextContent("Connected");
+    expect(head.querySelector(".term-conn-pill .term-conn-text")).toHaveTextContent("Connected");
+    expect(screen.queryByRole("button", { name: "Add selection" })).toBeNull();
+    expect(document.querySelector(".term-input")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Toggle command bar" }));
+    expect(screen.getByRole("button", { name: "Hide command bar" })).toHaveAttribute("aria-pressed", "true");
+    expect(document.querySelector(".term-input")).not.toBeNull();
 
     const clearSpy = vi.spyOn(controlsOf(terminalKey("th", undefined))!, "clear");
-    await user.click(screen.getByRole("button", { name: "Clear terminal" }));
+    await user.click(screen.getByRole("button", { name: "Terminal menu" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Clear output" }));
     expect(clearSpy).toHaveBeenCalledTimes(1);
 
-    await user.click(screen.getByRole("button", { name: "Split pane" }));
+    await user.click(screen.getByRole("button", { name: "Terminal menu" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Split right" }));
     await waitFor(() => expect(document.querySelectorAll(".terminal-panel .panel-bar")).toHaveLength(2));
     expect(head.querySelector(".term-head-status")?.childElementCount).toBe(0);
   });

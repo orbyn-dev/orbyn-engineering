@@ -20,6 +20,7 @@ export interface UseDiffDataArgs {
   resume: DiffBookmark | null;
   threadRepos: ReturnType<typeof useThreadRepos>;
   choice: ReturnType<typeof usePickedRepo>;
+  turnPickerOpen: boolean;
 }
 
 export function useDiffData({
@@ -30,6 +31,7 @@ export function useDiffData({
   resume,
   threadRepos,
   choice,
+  turnPickerOpen,
 }: UseDiffDataArgs) {
   const repoId = choice.repoId;
   const repoSuffix = repoId === undefined ? "" : `:${repoId}`;
@@ -44,7 +46,23 @@ export function useDiffData({
   // repository adds nothing and a repository whose read fails is left out, and the row says how many were not counted.
   const projectId = useWorkspace((state) => state.threads[threadId]?.project_id ?? "");
   const totalsRepos = threadRepos.repos;
-  const totals = useAsync(`turn-totals:${threadId}:${version}:${turns.map((turn) => turn.run_id).join(",")}:${totalsRepos ? totalsRepos.map((repo) => `${repo.repo_id}${repo.trusted ? "" : "!"}`).join(",") : ""}`, (signal) => {
+  const turnIds = turns.map((turn) => turn.run_id).join(",");
+  const totalsReposKey = totalsRepos ? totalsRepos.map((repo) => `${repo.repo_id}${repo.trusted ? "" : "!"}`).join(",") : "";
+  const totalsKey = `turn-totals:${threadId}:${version}:${turnIds}:${totalsReposKey}`;
+  // Fetch per-turn totals lazily when the Turn picker is actually opened, and latch the current key so
+  // closing/reopening the picker or unrelated re-renders do not re-fetch unchanged turns.
+  const [openedTotalsKey, setOpenedTotalsKey] = useState<string | null>(null);
+  const totalsEnabled = source === "turn" && turns.length > 0 && (turnPickerOpen || openedTotalsKey === totalsKey);
+  useEffect(() => {
+    if (source !== "turn") {
+      if (openedTotalsKey !== null) setOpenedTotalsKey(null);
+      return;
+    }
+    if (turnPickerOpen && turns.length > 0 && openedTotalsKey !== totalsKey) {
+      setOpenedTotalsKey(totalsKey);
+    }
+  }, [source, turnPickerOpen, turns.length, totalsKey, openedTotalsKey]);
+  const totals = useAsync(totalsKey, (signal) => {
     if (source !== "turn" || turns.length === 0) return Promise.resolve([]);
     const sumOf = (files: FileDiff[]) => ({ added: files.reduce((sum, file) => sum + file.additions, 0), removed: files.reduce((sum, file) => sum + file.deletions, 0), files: files.length });
     return Promise.all(turns.map(async (turn): Promise<TurnTotals | null> => {
@@ -56,7 +74,7 @@ export function useDiffData({
       if (counted.length === 0) return null;
       return { added: counted.reduce((sum, one) => sum + one.added, 0), removed: counted.reduce((sum, one) => sum + one.removed, 0), files: counted.reduce((sum, one) => sum + one.files, 0), skipped: totalsRepos.length - counted.length };
     }));
-  });
+  }, { enabled: totalsEnabled });
   const thread = useWorkspace((state) => state.threads[threadId]);
   // The chosen repository's linked pull request: a link in another repository is not this one's, so the footer offers
   // Create pull request per repository, and leaves it off only where this repository already has one.

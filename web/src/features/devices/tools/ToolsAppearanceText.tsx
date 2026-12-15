@@ -31,34 +31,40 @@ export function AppearancePane({ state, busy, canWrite, onChange }: PaneProps) {
       ) : null}
       {hasControl(state, "increase_contrast") ? (
         <div className="dt-row">
-          <div className="dt-row-label">
-            <b>Increase contrast</b>
-            <ValueText value={onOff(appearance.increase_contrast)} />
-          </div>
           {canWrite ? (
             <Switch
+              className="dt-toggle"
               label="Increase contrast"
+              description={onOff(appearance.increase_contrast) ?? "Unknown"}
               on={appearance.increase_contrast ?? false}
               disabled={busy}
               onChange={(on) => onChange({ type: "increase_contrast", on })}
             />
-          ) : null}
+          ) : (
+            <div className="dt-row-label">
+              <b>Increase contrast</b>
+              <ValueText value={onOff(appearance.increase_contrast)} />
+            </div>
+          )}
         </div>
       ) : null}
       {hasControl(state, "reduce_motion") ? (
         <div className="dt-row">
-          <div className="dt-row-label">
-            <b>Reduce motion</b>
-            <ValueText value={onOff(appearance.reduce_motion)} />
-          </div>
           {canWrite ? (
             <Switch
+              className="dt-toggle"
               label="Reduce motion"
+              description={onOff(appearance.reduce_motion) ?? "Unknown"}
               on={appearance.reduce_motion ?? false}
               disabled={busy}
               onChange={(on) => onChange({ type: "reduce_motion", on })}
             />
-          ) : null}
+          ) : (
+            <div className="dt-row-label">
+              <b>Reduce motion</b>
+              <ValueText value={onOff(appearance.reduce_motion)} />
+            </div>
+          )}
         </div>
       ) : null}
     </>
@@ -115,17 +121,21 @@ export function TextPane({ state, platform, busy, canWrite, onChange }: PaneProp
       ) : null}
       {showBold ? (
         <div className="dt-row">
-          <div className="dt-row-label">
-            <b>Bold text</b>
-            <ValueText value={onOff(text.bold)} />
-          </div>
           {canWrite ? (
             <Switch
+              className="dt-toggle"
               label="Bold text"
+              description={onOff(text.bold) ?? "Unknown"}
               on={text.bold ?? false}
               disabled={busy}
-              onChange={(on) => onChange({ type: "bold", on })} />
-          ) : null}
+              onChange={(on) => onChange({ type: "bold", on })}
+            />
+          ) : (
+            <div className="dt-row-label">
+              <b>Bold text</b>
+              <ValueText value={onOff(text.bold)} />
+            </div>
+          )}
         </div>
       ) : null}
     </>

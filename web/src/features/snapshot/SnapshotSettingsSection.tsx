@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
-import { Button } from "../../ui/controls";
 import { Dialog } from "../../ui/Dialog";
+import { NativeButton, NativeSelect, ToggleSwitch } from "../../ui/native";
 import { useUi } from "../../product/state/ui";
 import { useSnapshot } from "./runtime";
 import {
@@ -57,7 +57,7 @@ const Setup = ({ state, onOpen }: { state: SnapShotState; onOpen(): void }) => {
         : "Screen Recording is allowed. Check the shortcut and try a capture.";
   return (
     <Row title="Set up" description={description}>
-      <Button small onClick={onOpen}>Set up Snap Shot…</Button>
+      <NativeButton size="sm" onClick={onOpen}>Set up Snap Shot…</NativeButton>
     </Row>
   );
 };
@@ -96,7 +96,7 @@ function ShortcutRecorder({ platform, onDone, onCancel }: { platform: SnapShotSt
         {shortcutKeys(preview, platform).map((key) => <kbd key={key.aria}>{key.label}</kbd>)}
       </span>
       <span className="snapshot-recorder-line">Press the new shortcut</span>
-      <Button small onClick={onCancel}>Cancel</Button>
+      <NativeButton size="sm" onClick={onCancel}>Cancel</NativeButton>
       {error ? <p className="snapshot-recorder-error" role="alert">{error}</p> : null}
     </div>
   );
@@ -118,7 +118,7 @@ function ExclusionDialog({ onClose }: { onClose(): void }) {
     setProblem(null);
   };
   return (
-    <Dialog title="Apps to skip" onClose={onClose} footer={<Button onClick={onClose}>Done</Button>}>
+    <Dialog title="Apps to skip" onClose={onClose} footer={<NativeButton onClick={onClose}>Done</NativeButton>}>
       <p className="snapshot-excluded-intro">Snap Shot skips these apps. It says so and keeps nothing.</p>
       <ul className="snapshot-excluded-list">
         {BUILT_IN_EXCLUDED_APPS.map((name) => (
@@ -131,7 +131,7 @@ function ExclusionDialog({ onClose }: { onClose(): void }) {
           {excluded.map((id) => (
             <li key={id}>
               <span><b>{id}</b><small>You can remove it.</small></span>
-              <Button small onClick={() => setPrefs({ snapshotExcludedApps: excluded.filter((entry) => entry !== id) })}>Remove {id}</Button>
+              <NativeButton size="sm" onClick={() => setPrefs({ snapshotExcludedApps: excluded.filter((entry) => entry !== id) })}>Remove {id}</NativeButton>
             </li>
           ))}
         </ul>
@@ -139,7 +139,7 @@ function ExclusionDialog({ onClose }: { onClose(): void }) {
       <div className="snapshot-excluded-add">
         <input aria-label="App id" placeholder="App id, for example com.example.app" value={value}
           maxLength={MAX_EXCLUDED_APP_LENGTH + 1} onChange={(event) => { setValue(event.target.value); setProblem(null); }} />
-        <Button onClick={add}>Add</Button>
+        <NativeButton onClick={add}>Add</NativeButton>
       </div>
       <p className="snapshot-excluded-count">{excluded.length} of {MAX_EXCLUDED_APPS} added. The built-in apps stay on the list.</p>
       {problem ? <p className="snapshot-excluded-error" role="alert">{problem}</p> : null}
@@ -188,14 +188,17 @@ export function SnapshotSettingsSection() {
 
   return (
     <Group title="Snap Shot">
-      <Row
-        title="Snap Shot"
-        description={enabled
-          ? "Capture the window in front of Orbyn and add it to a draft. You send it yourself."
-          : `Off. Orbyn registers no shortcut and asks ${mac ? "macOS" : "Windows"} for nothing until you turn this on.`}
-      >
-        <input type="checkbox" role="switch" aria-label="Snap Shot" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} />
-      </Row>
+      <div className="setting-line">
+        <ToggleSwitch
+          className="snapshot-toggle-row"
+          label="Snap Shot"
+          description={enabled
+            ? "Capture the window in front of Orbyn and add it to a draft. You send it yourself."
+            : `Off. Orbyn registers no shortcut and asks ${mac ? "macOS" : "Windows"} for nothing until you turn this on.`}
+          checked={enabled}
+          onChange={setEnabled}
+        />
+      </div>
 
       {enabled ? (
         <>
@@ -212,14 +215,14 @@ export function SnapshotSettingsSection() {
               <span className="pb-keys">
                 {shortcutKeys(shortcut, state.platform).map((key) => <kbd key={key.aria}>{key.label}</kbd>)}
               </span>
-              {!state.shortcut_registered ? <Button small onClick={() => void setupAction("retry_shortcut")}>Try again</Button> : null}
-              <Button small tone="quiet" onClick={() => setRecording(true)}>Change</Button>
+              {!state.shortcut_registered ? <NativeButton size="sm" onClick={() => void setupAction("retry_shortcut")}>Try again</NativeButton> : null}
+              <NativeButton variant="ghost" size="sm" onClick={() => setRecording(true)}>Change</NativeButton>
             </Row>
           )}
           {recording ? (
             <Row title="Other kinds" description="Both Shift keys, or one modifier pair. Unavailable in this build.">
-              <Button small disabled>Both Shift keys</Button>
-              <Button small disabled>Modifier pair</Button>
+              <NativeButton size="sm" disabled>Both Shift keys</NativeButton>
+              <NativeButton size="sm" disabled>Modifier pair</NativeButton>
             </Row>
           ) : null}
           {!state.shortcut_registered ? (
@@ -229,40 +232,65 @@ export function SnapshotSettingsSection() {
             </p>
           ) : null}
 
-          <Row
-            title="Include accessibility text"
-            description={mac
-              ? "Also read the window's text and attach it. Off by default: it sends what is in another app's window. Needs Accessibility."
-              : "Unavailable on Windows. Captures carry the image only."}
-          >
-            <input type="checkbox" role="switch" aria-label="Include accessibility text" checked={mac && includeAccessibility}
-              disabled={!mac} onChange={(event) => setAccessibility(event.target.checked)} />
-          </Row>
+          <div className="setting-line">
+            <ToggleSwitch
+              className="snapshot-toggle-row"
+              label="Include accessibility text"
+              description={mac
+                ? "Also read the window's text and attach it. Off by default: it sends what is in another app's window. Needs Accessibility."
+                : "Unavailable on Windows. Captures carry the image only."}
+              checked={mac && includeAccessibility}
+              disabled={!mac}
+              onChange={setAccessibility}
+            />
+          </div>
           {accessibilityMissing ? (
             <p className="banner snapshot-warn">
               Accessibility is not allowed for Orbyn, so no text is read. Captures still work without it. Turn
               Orbyn on under System Settings › Privacy & Security › Accessibility; Orbyn never grants it itself.
               {waiting ? <span className="snapshot-waiting"><i className="spin" aria-label="Waiting" />Waiting</span> : null}
-              {SNAPSHOT_ACCESSIBILITY_SETUP_AVAILABLE ? <Button small tone="primary" onClick={() => void setupAction("allow_accessibility")}>Allow Accessibility</Button> : null}
+              {SNAPSHOT_ACCESSIBILITY_SETUP_AVAILABLE ? <NativeButton variant="primary" size="sm" onClick={() => void setupAction("allow_accessibility")}>Allow Accessibility</NativeButton> : null}
             </p>
           ) : null}
 
           <Row title="Sound" description="Played when a window is captured.">
-            <select aria-label="Sound" value={sound} onChange={(event) => setPrefs({ snapshotSound: event.target.value === "camera-shutter" ? "camera-shutter" : "soft-pop" })}>
-              <option value="soft-pop">Soft pop</option>
-              <option value="camera-shutter">Shutter</option>
-            </select>
-            <input type="checkbox" role="switch" aria-label="Play a sound" checked={playSound} onChange={(event) => setPrefs({ snapshotPlaySound: event.target.checked })} />
+            <NativeSelect
+              ariaLabel="Sound"
+              value={sound}
+              onChange={(value) => setPrefs({ snapshotSound: value === "camera-shutter" ? "camera-shutter" : "soft-pop" })}
+              options={[
+                { value: "soft-pop", label: "Soft pop" },
+                { value: "camera-shutter", label: "Shutter" },
+              ]}
+            />
+            <ToggleSwitch
+              className="snapshot-inline-toggle"
+              label="Play a sound"
+              checked={playSound}
+              onChange={(checked) => setPrefs({ snapshotPlaySound: checked })}
+            />
           </Row>
-          <Row title="Flash" description="Flash the screen once when a window is captured.">
-            <input type="checkbox" role="switch" aria-label="Flash" checked={flash} onChange={(event) => setPrefs({ snapshotFlash: event.target.checked })} />
-          </Row>
-          <Row title="Animations" description="Animate the capture into the draft. Off when Reduce motion is on.">
-            <input type="checkbox" role="switch" aria-label="Animations" checked={animations} onChange={(event) => setPrefs({ snapshotAnimations: event.target.checked })} />
-          </Row>
+          <div className="setting-line">
+            <ToggleSwitch
+              className="snapshot-toggle-row"
+              label="Flash"
+              description="Flash the screen once when a window is captured."
+              checked={flash}
+              onChange={(checked) => setPrefs({ snapshotFlash: checked })}
+            />
+          </div>
+          <div className="setting-line">
+            <ToggleSwitch
+              className="snapshot-toggle-row"
+              label="Animations"
+              description="Animate the capture into the draft. Off when Reduce motion is on."
+              checked={animations}
+              onChange={(checked) => setPrefs({ snapshotAnimations: checked })}
+            />
+          </div>
           <Row title="Apps to skip" description="Orbyn and password managers are skipped. Add other apps here.">
             <span className="snapshot-added-count">{excluded.length === 0 ? "None added" : `${excluded.length} added`}</span>
-            <Button small tone="quiet" onClick={() => setEditingExclusions(true)}>Edit list…</Button>
+            <NativeButton variant="ghost" size="sm" onClick={() => setEditingExclusions(true)}>Edit list…</NativeButton>
           </Row>
           {SNAPSHOT_SETUP_AVAILABLE ? <Setup state={state} onOpen={() => openSetup("all")} /> : null}
         </>

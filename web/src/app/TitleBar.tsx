@@ -175,6 +175,7 @@ export function TitleBar({ layout, navShown, drawerNav }: { layout: LayoutWidth;
   const row = phone;
   return (
     <header className="titlebar"
+      aria-label="Window bar"
       data-nav={shown && !useDrawer && !(reading && !phone) ? "shown" : "hidden"}
       data-bar={row ? "row" : "float"}
       data-lights={lights || undefined}

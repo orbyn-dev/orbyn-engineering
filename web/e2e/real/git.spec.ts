@@ -41,7 +41,8 @@ test("the Git menu commits, pushes and opens a pull request, phase by phase", as
   await dialog.getByLabel("Commit message").fill("Add the change");
   await dialog.getByLabel("Pull request title").fill("Add the change");
   await dialog.getByLabel("Description").fill("Why it matters");
-  await dialog.getByLabel("Base branch").selectOption("main");
+  await dialog.getByLabel("Base branch").click();
+  await page.getByRole("option", { name: "main", exact: true }).click();
   await dialog.getByRole("button", { name: "Commit, push and create pull request" }).click();
   const phases = dialog.getByRole("list", { name: "Result" }).getByRole("listitem");
   await expect(phases).toHaveCount(3);

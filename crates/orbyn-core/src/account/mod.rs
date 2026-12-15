@@ -124,6 +124,8 @@ pub struct AccountCenter {
     ended: Mutex<flow::Ended>,
     host_id: OnceLock<String>,
     active_api: Arc<Mutex<Option<Arc<dyn DeviceApi>>>>,
+    environment_theme_tx:
+        OnceLock<tokio::sync::watch::Sender<Option<orbyn_contracts::EnvironmentTheme>>>,
     /// The nonce the last confirmation answered with, so a test can play the window that typed it.
     #[cfg(test)]
     last_nonce: Mutex<String>,
@@ -214,6 +216,7 @@ impl AccountCenter {
             ended: Mutex::new(flow::Ended::default()),
             host_id: OnceLock::new(),
             active_api: Arc::new(Mutex::new(None)),
+            environment_theme_tx: OnceLock::new(),
             #[cfg(test)]
             last_nonce: Mutex::new(String::new()),
         }
@@ -311,6 +314,13 @@ impl AccountCenter {
         self.status.set_notify(notify.clone());
     }
 
+    pub(crate) fn set_environment_theme_tx(
+        &self,
+        tx: tokio::sync::watch::Sender<Option<orbyn_contracts::EnvironmentTheme>>,
+    ) {
+        let _ = self.environment_theme_tx.set(tx);
+    }
+
     pub fn status(&self) -> AccountStatus {
         self.status.current()
     }
@@ -378,6 +388,7 @@ impl AccountCenter {
                 status: self.status.clone(),
                 keybindings: self.keybindings.clone(),
                 timing,
+                environment_theme_tx: self.environment_theme_tx.get().cloned(),
             },
             self_device_id,
         ))

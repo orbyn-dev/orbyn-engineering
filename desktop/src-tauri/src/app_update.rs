@@ -4,7 +4,7 @@ use ownership::{Ownership, Settlement};
 use serde_json::{Value, json};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
@@ -95,8 +95,9 @@ fn epoch(app: &AppHandle) -> u64 {
         .0
         .load(Ordering::SeqCst)
 }
-fn slot(updates: &Updates) -> std::sync::MutexGuard<'_, Slot> {
-    updates
+fn slot(app: &AppHandle) -> std::sync::MutexGuard<'_, Slot> {
+    app.state::<Updates>()
+        .inner()
         .0
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -123,8 +124,7 @@ fn failed(
 
 /// Called before stopping/replacing a service. An install owns exclusion until its blocking effect settles.
 pub fn prepare_service(app: &AppHandle) -> Option<u64> {
-    let state = app.state::<Updates>();
-    let mut state = slot(&state);
+    let mut state = slot(app);
     if !state.owner.request_restart() {
         return None;
     }
@@ -158,8 +158,7 @@ pub fn service_exited(app: &AppHandle, generation: u64) -> bool {
         return false;
     }
     let download = {
-        let state = app.state::<Updates>();
-        let mut state = slot(&state);
+        let mut state = slot(app);
         state.owner.exited(generation);
         state.candidate = None;
         state.staged = None;
@@ -175,8 +174,7 @@ pub fn shutdown(app: &AppHandle) {
         .0
         .fetch_add(1, Ordering::SeqCst);
     let download = {
-        let state = app.state::<Updates>();
-        let mut state = slot(&state);
+        let mut state = slot(app);
         state.owner.shutdown();
         state.download.take()
     };
@@ -194,8 +192,7 @@ fn settlement(
 ) -> Settlement<impl FnOnce(bool)> {
     Settlement::new(move |reported| {
         let (restart, report) = {
-            let state = app.state::<Updates>();
-            let mut state = slot(&state);
+            let mut state = slot(&app);
             if !state.owner.owns(generation, effect) {
                 return;
             }
@@ -259,8 +256,7 @@ pub fn check(app: &AppHandle, generation: u64) {
         return;
     }
     let check = {
-        let state = app.state::<Updates>();
-        let mut state = slot(&state);
+        let mut state = slot(app);
         if !state.owner.current(generation) {
             return;
         }
@@ -279,8 +275,7 @@ pub fn check(app: &AppHandle, generation: u64) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let result = read_release(&app).await;
-        let state = app.state::<Updates>();
-        let mut state = slot(&state);
+        let mut state = slot(&app);
         if !state.owner.current(generation) || epoch(&app) != generation || state.check != check {
             return;
         }
@@ -356,8 +351,7 @@ pub fn download(app: &AppHandle, generation: u64, release_id: String, operation:
         return;
     }
     let (update, effect, preflight) = {
-        let state = app.state::<Updates>();
-        let mut state = slot(&state);
+        let mut state = slot(app);
         if !state.owner.current(generation) {
             return;
         }
@@ -417,8 +411,7 @@ pub fn download(app: &AppHandle, generation: u64, release_id: String, operation:
         let mut guard = guard;
         let fresh = read_release(&app).await;
         let superseded = {
-            let state = app.state::<Updates>();
-            let state = slot(&state);
+            let state = slot(&app);
             state.check != preflight
                 || !state.owner.current(generation)
                 || state.pending_report.is_some()
@@ -447,8 +440,7 @@ pub fn download(app: &AppHandle, generation: u64, release_id: String, operation:
             .is_some_and(|fresh| same_release(fresh, &update));
         if !same {
             let message = {
-                let state = app.state::<Updates>();
-                let mut state = slot(&state);
+                let mut state = slot(&app);
                 if !state.owner.current(generation)
                     || epoch(&app) != generation
                     || state.check != preflight
@@ -494,8 +486,7 @@ pub fn download(app: &AppHandle, generation: u64, release_id: String, operation:
             return;
         }
         let revoked = {
-            let state = app.state::<Updates>();
-            let state = slot(&state);
+            let state = slot(&app);
             !state.owner.current(generation)
                 || state.pending_report.is_some()
                 || state
@@ -508,18 +499,27 @@ pub fn download(app: &AppHandle, generation: u64, release_id: String, operation:
             drop(guard);
             return;
         }
-        let progress = app.clone();
-        let preparing = app.clone();
-        let progress_id = release_id.clone();
-        let preparing_id = release_id.clone();
-        let mut downloaded = 0u64;
-        let result=update.download(move |chunk,total| {
-            downloaded=downloaded.saturating_add(chunk as u64);
-            send(&progress,generation,json!({"type":"app_update_progress","release_id":progress_id,"operation":operation,"downloaded":downloaded,"total":total}));
-        },move || {send(&preparing,generation,json!({"type":"app_update_preparing","release_id":preparing_id,"operation":operation}));}).await;
+        let (progress, preparing) = (app.clone(), app.clone());
+        let (progress_id, preparing_id) = (release_id.clone(), release_id.clone());
+        let (mut downloaded, mut last_progress) = (0u64, None::<Instant>);
+        let result = update
+            .download(
+                move |chunk, total| {
+                    downloaded = downloaded.saturating_add(chunk as u64);
+                    let now = Instant::now();
+                    if total.is_some_and(|t| downloaded >= t)
+                        || last_progress
+                            .is_none_or(|p| now.duration_since(p) >= Duration::from_millis(100))
+                    {
+                        last_progress = Some(now);
+                        send(&progress, generation, json!({"type":"app_update_progress","release_id":progress_id,"operation":operation,"downloaded":downloaded,"total":total}));
+                    }
+                },
+                move || send(&preparing, generation, json!({"type":"app_update_preparing","release_id":preparing_id,"operation":operation})),
+            )
+            .await;
         let message = {
-            let state = app.state::<Updates>();
-            let mut state = slot(&state);
+            let mut state = slot(&app);
             if !state.owner.current(generation)
                 || epoch(&app) != generation
                 || state.pending_report.is_some()
@@ -558,8 +558,7 @@ pub fn download(app: &AppHandle, generation: u64, release_id: String, operation:
     });
     let mut task = Some(task);
     {
-        let state = app.state::<Updates>();
-        let mut state = slot(&state);
+        let mut state = slot(app);
         if state.owner.current(generation)
             && state.owner.owns(generation, effect)
             && state.pending_report.is_none()
@@ -576,8 +575,7 @@ pub fn install(app: &AppHandle, generation: u64, release_id: String, operation: 
         return;
     }
     let (payload, effect) = {
-        let state = app.state::<Updates>();
-        let mut state = slot(&state);
+        let mut state = slot(app);
         if !state.owner.current(generation) {
             return;
         }

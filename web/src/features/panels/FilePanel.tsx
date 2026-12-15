@@ -34,7 +34,7 @@ function Title({ tab }: { tab: FileTabId }) {
  */
 const fileDomId = (id: string) => `f${[...id].reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) >>> 0, 7).toString(36)}`;
 
-export function WithFilePanel({ children }: { children: ReactNode }) {
+export function FilePanelAside() {
   const ideIntegrated = useUi((state) => state.ideIntegrated);
   const open = useUi((state) => state.panelOpen);
   const order = useUi((state) => state.panelTabOrder);
@@ -56,7 +56,7 @@ export function WithFilePanel({ children }: { children: ReactNode }) {
   useEscapeClose(shown && mode === "overlay", closePanel, () =>
     document.querySelector<HTMLElement>("[data-panel-toggle]"),
   );
-  if (!shown) return <>{children}</>;
+  if (!shown) return null;
 
   const focusTab = (id: FileTabId) => requestAnimationFrame(() => list.current?.querySelector<HTMLElement>(`[data-tab="${CSS.escape(id)}"] [role="tab"]`)?.focus());
   const selectFile = (id: FileTabId) => {
@@ -86,10 +86,7 @@ export function WithFilePanel({ children }: { children: ReactNode }) {
   };
 
   return (
-    <div className="thread-layout">
-      <div className="thread-main" hidden={sheet}>
-        {children}
-      </div>
+    <>
       {mode === "overlay" ? (
         <button
           type="button"
@@ -138,6 +135,24 @@ export function WithFilePanel({ children }: { children: ReactNode }) {
           </div>
         </div>
       </aside>
+    </>
+  );
+}
+
+export function WithFilePanel({ children }: { children: ReactNode }) {
+  const ideIntegrated = useUi((state) => state.ideIntegrated);
+  const open = useUi((state) => state.panelOpen);
+  const hasFileTab = useUi((state) => state.panelTabOrder.some(isFileTab));
+  const layout = useLayoutWidth();
+  const shown = !ideIntegrated && open && hasFileTab;
+  if (!shown) return <>{children}</>;
+  const sheet = !ideIntegrated && layout === "phone";
+  return (
+    <div className="thread-layout">
+      <div className="thread-main" hidden={sheet}>
+        {children}
+      </div>
+      <FilePanelAside />
     </div>
   );
 }

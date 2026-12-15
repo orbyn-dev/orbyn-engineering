@@ -728,7 +728,7 @@ fn watch_exit(
         close_exit(job);
         // The runtime has released its resources, the user data folder included, by the time it
         // reports the exit: every folder still waiting can go now.
-        sweep_pending();
+        tauri::async_runtime::spawn_blocking(sweep_pending);
         let _ = process.send(());
         Ok(())
     }));

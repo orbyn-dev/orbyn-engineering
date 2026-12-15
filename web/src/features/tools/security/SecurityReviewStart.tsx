@@ -1,4 +1,5 @@
 import { shortSha } from "../../../lib/format";
+import { NativeSelect } from "../../../ui/native";
 import type { SecurityReviewPreview } from "./securityApi";
 
 export interface SecurityProjectOption {
@@ -91,21 +92,18 @@ export function SecurityReviewStart({
           <label className="psr-label" htmlFor="psr-project-select">
             Project
           </label>
-          <select
+          <NativeSelect
             id="psr-project-select"
             className="psr-select"
             value={selectedProjectId}
-            onChange={(e) => onSelectProject(e.target.value)}
             disabled={submitting || projects.length === 0}
-          >
-            {projects.length === 0 && <option value="">No projects available</option>}
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-                {p.trusted ? "" : " (Untrusted)"}
-              </option>
-            ))}
-          </select>
+            options={
+              projects.length === 0
+                ? [{ value: "", label: "No projects available" }]
+                : projects.map((p) => ({ value: p.id, label: `${p.name}${p.trusted ? "" : " (Untrusted)"}` }))
+            }
+            onChange={onSelectProject}
+          />
         </div>
 
         {untrusted && (

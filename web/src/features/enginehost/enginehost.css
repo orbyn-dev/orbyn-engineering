@@ -34,14 +34,6 @@
   gap: 6px;
   max-width: 45%;
 }
-.eh-gap .set-pill.info {
-  background: var(--color-infoSoft);
-  color: var(--color-info);
-}
-.eh-gap .set-pill.err {
-  background: var(--color-dangerSoft);
-  color: var(--color-danger);
-}
 .eh-line {
   container-type: inline-size;
   display: flex;

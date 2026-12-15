@@ -2,6 +2,7 @@ import { usePullChecks, withCurrentChecks } from "./usePullChecks";
 import { allows, hostLink, hostName, PullHost, reviewHead, scopedHost } from "./pullHost";
 import { Ellipsis, EllipsisVertical, X } from "lucide-react";
 import "../pulls.css";
+import "../pullsWorkspace.css";
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { usePageLabel } from "./pageLabel";
 import type { PullRequestDetail } from "../../../api/types";
@@ -11,7 +12,8 @@ import { pullChanged } from "../model/pullTopics";
 import { useAsync } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
-import { IconButton, Pill } from "../../../ui/controls";
+import { IconButton } from "../../../ui/controls";
+import { StatusPill, type StatusPillTone } from "../../../ui/native";
 import { usePullReview } from "./usePullReview";
 import { PullCode } from "./PullCode";
 import { PullGuide } from "./PullGuide";
@@ -124,7 +126,16 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
   const signedOut = forges.status === "ready" && forges.data.some((one) => one.installed) && !forges.data.some((one) => one.signed_in);
   const forgeLabel = forge === "The host" ? (forges.data?.find((one) => one.signed_in || one.installed)?.name ?? "GitHub") : forge;
   const pageHead = (title: ReactNode, pill?: ReactNode) => (
-    <PullPageHead title={title} mark={runMark} sub={<>{`#${number}`} {"\u00b7"} {subTitle}{pill}</>} />
+    <PullPageHead
+      title={title}
+      mark={runMark}
+      sub={
+        <>
+          <span className="pull-sub-meta" title={`#${number} · ${subTitle}`}>{`#${number}`} {"\u00b7"} {subTitle}</span>
+          {pill}
+        </>
+      }
+    />
   );
   if (detail.status === "loading") return pullDetailLoading({ page, number, pageHead });
   if (detail.status === "error" && !detail.data) return pullDetailError({ page, number, pageHead, signedOut, forgeLabel, failure: detail.error, onRetry: () => {
@@ -263,8 +274,8 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
     code: files === null ? undefined : Number(files),
     checks: scoped ? checkList.data?.length : pull.checks?.total,
   };
-  const pillTone = open && !pull.draft ? "info" : pull.state === "merged" ? "accent" : "neutral";
-  const statusWord = pull.draft ? "Draft" : pull.state[0]!.toUpperCase() + pull.state.slice(1);
+  const statusTone: StatusPillTone = open && !pull.draft ? "working" : pull.state === "merged" ? "done" : "idle";
+  const statusWord = open && pull.draft ? "Draft" : pull.state[0]!.toUpperCase() + pull.state.slice(1);
   const failing = pull.checks?.failing ?? 0;
   const side = (
     <PullSideColumn
@@ -288,8 +299,10 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
         mark={runMark}
         sub={
           <>
-            {numberLabel(pull)} {"\u00b7"} {subTitle}
-            <Pill tone={pillTone}>{statusWord}</Pill>
+            <span className="pull-sub-meta" title={`${numberLabel(pull)} · ${subTitle}`}>
+              {numberLabel(pull)} {"\u00b7"} {subTitle}
+            </span>
+            <StatusPill tone={statusTone} label={statusWord} />
             {requested !== null ? <span className="pull-changes-label">Changes requested</span> : null}
           </>
         }

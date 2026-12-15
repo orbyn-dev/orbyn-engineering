@@ -5,7 +5,7 @@ import type { ProviderInstance } from "../../../generated/ProviderInstance";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
-import { Button } from "../../../ui/controls";
+import { NativeButton } from "../../../ui/native";
 import { Dialog } from "../../../ui/Dialog";
 import { useSettingsScope } from "../rows/SettingsScopeContext";
 import { formatArgs, INSTANCE_COLORS, newInstanceId, parseArgs, patchInstance, readInstance, validCompactWindow, validInstanceId, accentColor } from "./providerInstanceData";
@@ -137,7 +137,7 @@ export function InstanceEditor({ store, engines, instance, create, onClose, onSa
   const colors = draft.accent && !(INSTANCE_COLORS as readonly string[]).includes(draft.accent) ? [...INSTANCE_COLORS, draft.accent] : INSTANCE_COLORS;
   return (
     <Dialog title={create?.title ?? `Edit ${driver?.name ?? instance.driver}${instance.name ? ` · ${instance.name}` : ""}`} onClose={onClose} busy={saving} className="provider-dialog"
-      footer={<><Button data-dialog-focus onClick={onClose} disabled={saving}>Cancel</Button><Button tone="primary" disabled={!ready} onClick={() => void submit()}>Save</Button></>}>
+      footer={<><NativeButton data-dialog-focus onClick={onClose} disabled={saving}>Cancel</NativeButton><NativeButton variant="primary" disabled={!ready} onClick={() => void submit()}>Save</NativeButton></>}>
       <div className="fld">
         <label htmlFor="instance-name">Display name</label>
         <input id="instance-name" value={draft.name} spellCheck={false} onChange={(event) => set({ name: event.target.value })} />

@@ -1,6 +1,17 @@
 /* Snap Shot (K49 and the draft flow, docs/snapshots.md). Values follow the snapshot-* design frames. */
 .snapshot-button {
   position: relative;
+  gap: 0;
+}
+
+.snapshot-button:hover:not(:disabled) {
+  background: var(--color-hover);
+}
+
+.snapshot-button .native-btn-label {
+  width: 0;
+  height: 0;
+  overflow: visible;
 }
 
 .snapshot-button.on {
@@ -21,6 +32,7 @@
   background: var(--btn);
   color: var(--btnt);
   font: 11.5px var(--mono);
+  font-variant-ligatures: none;
   white-space: nowrap;
   pointer-events: none;
   z-index: 8;
@@ -73,7 +85,23 @@
   overflow: hidden;
   border-radius: 6px;
   background: var(--raise);
-  border: 1px solid var(--line);
+  border: 1px solid var(--color-border);
+}
+
+button.snapshot-thumb {
+  padding: 0;
+  cursor: pointer;
+  transition: border-color var(--m-fast) var(--m-out), opacity var(--m-fast) var(--m-out);
+}
+
+button.snapshot-thumb:hover {
+  border-color: var(--color-borderHover);
+  opacity: 0.9;
+}
+
+button.snapshot-thumb:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
 }
 
 .snapshot-thumb img,
@@ -116,6 +144,17 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  cursor: pointer;
+}
+
+.snapshot-chip-title:hover {
+  text-decoration: underline;
+}
+
+.snapshot-chip-title:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+  border-radius: 2px;
 }
 
 .snapshot-chip-text small {
@@ -133,13 +172,15 @@
   justify-content: center;
   width: 24px;
   height: 24px;
+  padding: 0;
   border: 0;
   border-radius: 6px;
   background: none;
   color: var(--t3);
+  cursor: pointer;
 }
 
-.snapshot-chip-remove:hover { background: var(--raise); color: var(--t1); }
+.snapshot-chip-remove:hover:not(:disabled) { background: var(--raise); color: var(--t1); }
 
 .snapshot-capturing .snapshot-thumb { position: relative; }
 .snapshot-spin { width: 14px; height: 14px; border-color: var(--t3); border-top-color: var(--t1); }
@@ -191,6 +232,7 @@
   background: var(--raise);
   color: var(--t2);
   font: 11.5px var(--mono);
+  font-variant-ligatures: none;
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -218,11 +260,12 @@
 .pb-keys kbd {
   min-width: 20px;
   padding: 2px 5px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--color-border);
   border-radius: 5px;
   background: var(--raise);
   color: var(--t1);
   font: 11.5px var(--mono);
+  font-variant-ligatures: none;
   text-align: center;
 }
 .pb-keys.rec kbd { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
@@ -303,3 +346,24 @@
 
 .pb-snap { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .snapshot-preview-settings { padding-top: 0; }
+
+.snapshot-toggle-row {
+  width: 100%;
+}
+
+.snapshot-inline-toggle {
+  gap: 0;
+}
+
+.snapshot-inline-toggle .native-toggle-copy {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.snapshot-works {
+  border: none;
+}

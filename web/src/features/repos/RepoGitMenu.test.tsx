@@ -152,7 +152,8 @@ it("reviews with this repository's repo_id, once, and needs a note for requested
   await openMenu(user);
   await user.click(screen.getByRole("menuitem", { name: "Review…" }));
   const dialog = await screen.findByRole("dialog", { name: "Review pull request #7 in orbyn-planner" });
-  await user.selectOptions(within(dialog).getByRole("combobox", { name: "Review" }), "request_changes");
+  await user.click(within(dialog).getByLabelText("Review"));
+  await user.click(screen.getByRole("option", { name: "Request changes" }));
   expect(within(dialog).getByRole("button", { name: "Submit review" })).toBeDisabled();
   await user.type(within(dialog).getByRole("textbox", { name: "Note" }), "Handle the empty feed");
   await user.dblClick(within(dialog).getByRole("button", { name: "Submit review" }));
@@ -168,7 +169,8 @@ it("merges with this repository's repo_id, with the method and branch choice, an
   await openMenu(user);
   await user.click(screen.getByRole("menuitem", { name: "Merge…" }));
   const dialog = await screen.findByRole("dialog", { name: "Merge pull request #7 in orbyn-planner" });
-  await user.selectOptions(within(dialog).getByRole("combobox", { name: "Merge method" }), "rebase");
+  await user.click(within(dialog).getByLabelText("Merge method"));
+  await user.click(screen.getByRole("option", { name: "Rebase and merge" }));
   await user.click(within(dialog).getByRole("checkbox", { name: "Delete the branch" }));
   await user.dblClick(within(dialog).getByRole("button", { name: "Merge" }));
   await waitFor(() => expect(merge).toHaveBeenCalledTimes(1));
@@ -233,7 +235,7 @@ it("submits one GitLab approval for the displayed repository head without offeri
 it("withholds repository review choices when GitLab only allows comments", async () => {
   const { user, dialog, submit, review } = await openGitLabReview(["comment"]);
   expect(await dialog.findByText(/Reviews aren.t available for this pull request/)).toBeVisible();
-  expect(dialog.queryByRole("combobox", { name: "Review" })).toBeNull();
+  expect(dialog.queryByLabelText("Review")).toBeNull();
   expect(submit).toBeDisabled();
   await user.click(submit);
   expect(review).not.toHaveBeenCalled();

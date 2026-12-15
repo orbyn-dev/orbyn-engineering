@@ -75,9 +75,9 @@
 }
 
 .crew-delcard {
-  border: 1px solid var(--color-borderStrong);
-  border-radius: 10px;
-  background: var(--color-background);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-14);
+  background: var(--color-surface);
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -89,8 +89,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 12px;
-  background: var(--color-sunken);
+  padding: 8px 14px;
+  background: transparent;
   border-bottom: 1px solid var(--color-border);
 }
 
@@ -104,20 +104,22 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 22px;
-  padding: 0 8px;
-  border-radius: 6px;
-  border: 1px solid var(--color-dangerBorder);
-  background: var(--color-dangerSoft);
+  height: 24px;
+  padding: 0 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-border);
+  background: transparent;
   color: var(--color-danger);
   font: inherit;
   font-size: 11px;
   font-weight: 500;
   cursor: pointer;
+  transition: background-color var(--m-fast) var(--m-io), border-color var(--m-fast) var(--m-io);
 }
 
 .crew-stop-all:hover:not(:disabled) {
-  filter: brightness(0.96);
+  background: var(--color-dangerSoft);
+  border-color: var(--color-borderStrong);
 }
 
 .crew-stop-all:disabled {
@@ -177,12 +179,13 @@
 .crew-worktree-pill {
   display: inline-flex;
   align-items: center;
-  height: 19px;
-  padding: 0 7px;
-  border-radius: 999px;
-  background: var(--color-sunken);
-  border: 1px solid var(--color-border);
+  height: 20px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  background: var(--color-chip);
+  border: 0;
   font-family: var(--font-mono);
+  font-variant-ligatures: none;
   font-size: 10.5px;
   color: var(--color-textSoft);
   white-space: nowrap;
@@ -195,12 +198,12 @@
   gap: 5px;
   height: 22px;
   padding: 0 9px;
-  border-radius: 999px;
-  background: var(--color-surface);
-  border: 1px solid var(--color-borderStrong);
+  border-radius: var(--radius-pill);
+  background: var(--color-chip);
+  border: 0;
   font-size: 11px;
   font-weight: 500;
-  color: var(--color-text);
+  color: var(--color-textSoft);
   white-space: nowrap;
   flex: none;
 }
@@ -211,17 +214,16 @@
 
 .crew-fpill-warn {
   background: var(--color-warnSoft);
-  border-color: var(--color-warnBorder);
-  color: var(--color-warn);
+  color: var(--color-warnText);
 }
 
 .crew-fpill-err {
   background: var(--color-dangerSoft);
-  border-color: var(--color-dangerBorder);
   color: var(--color-danger);
 }
 
 .crew-fpill-idle {
+  background: var(--color-sunken);
   color: var(--color-muted);
 }
 
@@ -808,11 +810,11 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-  padding: 10px 12px;
+  padding: 12px 14px;
   margin-bottom: 8px;
-  border-radius: 10px;
+  border-radius: var(--radius-14);
   background: var(--color-warnSoft);
-  border: 1px solid var(--color-warnBorder);
+  border: 1px solid var(--color-border);
   font-size: var(--text-small);
   color: var(--color-text);
 }
@@ -897,8 +899,8 @@
 /* Pass 605: structured crew.bot_result timeline cards (#crew-thread-bot-results) */
 
 .crew-rcard {
-  border: 1px solid var(--color-borderStrong);
-  border-radius: 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-14);
   background: var(--color-sidebar);
   display: flex;
   flex-direction: column;
@@ -962,7 +964,6 @@
 
 .crew-fpill-ok {
   background: var(--color-greenSoft);
-  border-color: color-mix(in srgb, var(--color-green) 32%, transparent);
   color: var(--color-green);
 }
 
@@ -1243,9 +1244,9 @@
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  padding: 1px 6px;
+  padding: 1px 7px;
   border-radius: var(--radius-pill);
-  border: 1px solid var(--color-border);
+  border: 0;
   font-size: 10.5px;
   font-weight: 500;
   line-height: 1.4;
@@ -1254,25 +1255,21 @@
 
 .crew-helper-state.is-ok {
   background: var(--sem-add-bg);
-  border-color: var(--sem-add-bd);
   color: var(--sem-add);
 }
 
 .crew-helper-state.is-run {
   background: var(--sem-mod-bg);
-  border-color: var(--sem-mod-bd);
   color: var(--sem-mod);
 }
 
 .crew-helper-state.is-fail {
   background: var(--sem-del-bg);
-  border-color: var(--sem-del-bd);
   color: var(--sem-del);
 }
 
 .crew-helper-state.is-muted {
   background: var(--color-chip);
-  border-color: var(--color-border);
   color: var(--color-muted);
 }
 
@@ -1290,7 +1287,7 @@
   align-items: center;
   padding: 1px 7px;
   border-radius: var(--radius-pill);
-  border: 1px solid var(--sem-mod-bd);
+  border: 0;
   background: var(--sem-mod-bg);
   color: var(--sem-mod);
   font-size: 10.5px;
@@ -1366,6 +1363,9 @@
   .crew-ropen,
   .crew-rdisc-chv,
   .crew-helpers-tri {
+    transition: none;
+  }
+  .crew-stop-all {
     transition: none;
   }
 }

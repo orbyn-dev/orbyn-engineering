@@ -53,7 +53,8 @@ it("draws the chooser with the primary selected, switches on a pick and checks t
   render(<Harness />);
   const chip = await screen.findByRole("button", { name: "Repository: app" });
   await user.click(chip);
-  expect(screen.getByRole("menuitem", { name: "app" })).toHaveAttribute("aria-current", "true");
+  expect(screen.getByRole("menuitem", { name: "app" }).querySelector('[data-selected-check="true"]')).not.toBeNull();
+  expect(screen.getByRole("menuitem", { name: "planner" }).querySelector('[data-selected-check="true"]')).toBeNull();
   await user.click(screen.getByRole("menuitem", { name: "planner" }));
   expect(await screen.findByRole("button", { name: "Repository: planner" })).toBeVisible();
   expect(screen.getByRole("status")).toHaveTextContent("planner");

@@ -6,7 +6,7 @@ import { useLayoutWidth } from "../../lib/useLayout";
 import { DRAFT_KEY } from "../../product/state/draftStore";
 import { navigate, routeHref } from "../../product/state/route";
 import { useUi } from "../../product/state/ui";
-import { Button } from "../../ui/controls";
+import { NativeButton, SearchPill, StatusPill } from "../../ui/native";
 import { ErrorState, NarrowBack } from "../../product/ui/states";
 import { useSkills } from "./skillsStore";
 import { useCrewSkills } from "./crewSkills";
@@ -199,9 +199,9 @@ export function SkillsPage({ skill }: { skill?: string }) {
           <span className="skills-subtitle">{label ? `Built in · ${label}` : "Built in"}</span>
           {selected.enabled ? (
             <div className="skills-actions">
-              <Button tone="primary" onClick={() => startThreadWithSkill(selected)}>
+              <NativeButton variant="primary" onClick={() => startThreadWithSkill(selected)}>
                 Use in a new thread
-              </Button>
+              </NativeButton>
             </div>
           ) : null}
         </header>
@@ -233,7 +233,7 @@ export function SkillsPage({ skill }: { skill?: string }) {
           {crewReady && crew.proposed.length > 0 ? <ProposedGroup items={crew.proposed} /> : null}
           {crewReady && crew.added.length > 0 ? <AddedGroup items={crew.added} /> : null}
           <div className="skills-empty">
-            <Book size={16} aria-hidden />
+            <Book size={16} strokeWidth={1.5} aria-hidden />
             <p role="status">No skills in this workspace yet.</p>
           </div>
         </div>
@@ -262,13 +262,13 @@ export function SkillsPage({ skill }: { skill?: string }) {
             ))}
           </div>
         ) : null}
-        <label className="skills-search">
-          <Search size={13} aria-hidden />
-          <span className="skills-search-field">
-            <span aria-hidden>Search skills</span>
-            <input aria-label="Search skills" placeholder="Search skills" value={search} onChange={(event) => setSearch(event.target.value)} />
-          </span>
-        </label>
+        <SearchPill
+          className="skills-search"
+          ariaLabel="Search skills"
+          placeholder="Search skills"
+          value={search}
+          onChange={setSearch}
+        />
       </div>
       <div className="skills-content" ref={content}>
         {showCrew && crew.proposed.length > 0 ? <ProposedGroup items={crew.proposed} /> : null}
@@ -279,20 +279,20 @@ export function SkillsPage({ skill }: { skill?: string }) {
         {showCrew ? (
           <h5 className="skills-group-head">
             Built in
-            <span className="skills-group-count">{entries.length}</span>
+            <StatusPill tone="idle" label={String(entries.length)} className="skills-group-count" />
           </h5>
         ) : null}
         <div role="status">
           {shown.length === 0 ? (
             <div className="skills-empty">
-              <Search size={16} aria-hidden />
+              <Search size={16} strokeWidth={1.5} aria-hidden />
               {query ? (
                 <>
                   <b>{`No skills match \u201c${search.trim()}\u201d${category === "All" ? "" : ` in ${category}`}`}</b>
                   <p>Try a skill name or a word from what it does.</p>
-                  <Button icon={<X size={14} aria-hidden />} onClick={() => setSearch("")}>
+                  <NativeButton size="sm" variant="secondary" icon={<X size={14} strokeWidth={1.5} aria-hidden />} onClick={() => setSearch("")}>
                     Clear search
-                  </Button>
+                  </NativeButton>
                 </>
               ) : (
                 <b>{`No skills in ${category}`}</b>
@@ -308,11 +308,13 @@ export function SkillsPage({ skill }: { skill?: string }) {
                 rememberOpened(entry.name, content.current?.scrollTop ?? 0);
                 navigate({ name: "skills", skill: entry.name });
               }}>
-              <strong>{entry.name}</strong>
-              <span className="skills-description">{entry.description}</span>
+              <span className="skills-row-main">
+                <strong>{entry.name}</strong>
+                <span className="skills-description">{entry.description}</span>
+              </span>
               {entry.category.trim() ? (
                 <span className="skills-foot">
-                  <span className="skills-category">{entry.category.trim()}</span>
+                  <StatusPill tone="idle" label={entry.category.trim()} />
                 </span>
               ) : null}
             </button>

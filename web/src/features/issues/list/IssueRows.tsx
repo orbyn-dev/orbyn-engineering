@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { LinkedThreadsChip } from "../linking/LinkedThreadsChip";
 import { useIssueLinkIndex } from "../model/links";
 import type { IssueSummary } from "../contract";
@@ -84,8 +84,23 @@ function IssueWork({ issue, ids }: { issue: IssueSummary; ids: string[] | undefi
 
 export function IssueRows({ issues, onOpen }: { issues: IssueSummary[]; onOpen(issue: IssueSummary): void }) {
   const links = useIssueLinkIndex();
+  const listRef = useRef<HTMLUListElement>(null);
+
+  const onListKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
+    const target = event.target as HTMLElement | null;
+    if (target?.closest("input, textarea, select, [contenteditable='true'], [role='dialog']")) return;
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const buttons = listRef.current?.querySelectorAll<HTMLButtonElement>(".iss-open");
+    if (!buttons || buttons.length === 0) return;
+    const current = Array.from(buttons).findIndex((btn) => btn === document.activeElement || btn.closest("li")?.contains(document.activeElement));
+    if (current < 0) return;
+    event.preventDefault();
+    const next = event.key === "ArrowDown" ? Math.min(current + 1, buttons.length - 1) : Math.max(current - 1, 0);
+    buttons[next]?.focus();
+  };
+
   return (
-    <ul className="iss-rows">
+    <ul ref={listRef} className="iss-rows" aria-label="Issues" onKeyDown={onListKeyDown}>
       {issues.map((issue) => (
         <li key={refKey(issue)} onClick={(event) => {
           if (!(event.target as HTMLElement).closest("button, a, [role=dialog]")) onOpen(issue);

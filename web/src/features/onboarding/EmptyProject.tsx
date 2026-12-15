@@ -2,7 +2,7 @@ import { Plus } from "lucide-react";
 import { useEffect } from "react";
 import { redirect, navigate, routeHref } from "../../product/state/route";
 import { useWorkspace, useVisibleProjects } from "../../product/state/workspace";
-import { Button } from "../../ui/controls";
+import { NativeButton } from "../../ui/native";
 import { Logo } from "../../product/ui/Logo";
 import { ErrorState, Loading } from "../../product/ui/states";
 import "./onboarding.css";
@@ -66,9 +66,9 @@ export function EmptyProject({ projectId }: { projectId: string }) {
         No threads yet
       </h1>
       <p>{project.name}</p>
-      <Button tone="primary" small icon={<Plus size={13} aria-hidden />} onClick={() => navigate({ name: "new", projectId })}>
+      <NativeButton variant="primary" size="sm" icon={<Plus size={13} strokeWidth={1.5} aria-hidden />} onClick={() => navigate({ name: "new", projectId })}>
         New thread
-      </Button>
+      </NativeButton>
     </div>
   );
 }

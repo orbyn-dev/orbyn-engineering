@@ -4,6 +4,7 @@ import type { SessionPlanState } from "../../../generated/SessionPlanState";
 import { checkLimitProblem } from "../../../lib/planChecks";
 import { Button, Field } from "../../../ui/controls";
 import { Dialog } from "../../../ui/Dialog";
+import { NativeSelect } from "../../../ui/native";
 
 export interface CorrectionSource {
   text: string;
@@ -38,10 +39,18 @@ export function PlanCorrection({ current, message, onClose, onReview }: {
     <p className="sp-note">Current revision {current.revision}</p>
     <strong>{plan.title}</strong>
     <Field label="Plan step">
-      {(props) => <select {...props} data-dialog-focus value={selected} onChange={(event) => setSelected(event.target.value)}>
-        <option value="" disabled>Choose a step</option>
-        {plan.steps.map((item, index) => <option key={item.id} value={item.id}>{index + 1}. {item.title}</option>)}
-      </select>}
+      {(props) => (
+        <NativeSelect
+          {...props}
+          data-dialog-focus
+          value={selected}
+          options={[
+            { value: "", label: "Choose a step", disabled: true },
+            ...plan.steps.map((item, index) => ({ value: item.id, label: `${index + 1}. ${item.title}` })),
+          ]}
+          onChange={setSelected}
+        />
+      )}
     </Field>
     {step && <div className="sp-correction-current"><strong>Current acceptance check</strong><br />
       {step.acceptance?.trim() ? step.acceptance : "None"}</div>}

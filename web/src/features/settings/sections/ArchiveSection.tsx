@@ -3,14 +3,14 @@ import { api } from "../api";
 import type { Thread } from "../../../api/types";
 import { toFailure } from "../../../lib/useAsync";
 import { useVisibleProjects } from "../../../product/state/workspace";
-import { Button } from "../../../ui/controls";
+import { NativeButton, StatusPill } from "../../../ui/native";
 import { Empty, Loading } from "../../../product/ui/states";
 import { unarchiveThread } from "../../workspace";
 import { ConfirmDialog } from "../../../ui/Dialog";
 
 /** The project's name over its archived threads. A project that was removed keeps its group, with a neutral Removed tag. */
 export function ArchiveGroupHead({ name, removed }: { name: string; removed: boolean }) {
-  return <p className="set-grp set-grp-tight">{name}{removed ? <span className="set-pill">Removed</span> : null}</p>;
+  return <p className="set-grp set-grp-tight">{name}{removed ? <StatusPill tone="idle" label="Removed" /> : null}</p>;
 }
 
 export function ArchiveSection() {
@@ -65,22 +65,22 @@ export function ArchiveSection() {
                       <span role="cell" className="row-actions">
                         {group.removed ? (
                           <span title="Add the project back to unarchive">
-                            <Button small disabled>Unarchive</Button>
+                            <NativeButton size="sm" disabled>Unarchive</NativeButton>
                           </span>
                         ) : (
-                          <Button
-                            small
+                          <NativeButton
+                            size="sm"
                             onClick={() => {
                               void unarchiveThread(thread);
                               setThreads(threads.filter((entry) => entry.id !== thread.id));
                             }}
                           >
                             Unarchive
-                          </Button>
+                          </NativeButton>
                         )}
-                        <Button small tone="danger" onClick={() => setDeleting(thread)}>
+                        <NativeButton size="sm" variant="danger" onClick={() => setDeleting(thread)}>
                           Delete
-                        </Button>
+                        </NativeButton>
                       </span>
                     </div>
                     ))}

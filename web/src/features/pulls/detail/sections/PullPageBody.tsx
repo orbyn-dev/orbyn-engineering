@@ -81,22 +81,30 @@ export function PullPageBody({
 }: PullPageBodyProps) {
   return (
     <>
-      <div className="pull-page-tabs" role="tablist" aria-label="Pull request" onKeyDown={(event) => tabKeys(event, (at) => setTab(pageOrder[at] ?? "summary"))}>
-        {pageOrder.map((entry) => (
-          <button
-            key={entry}
-            type="button"
-            role="tab"
-            id={`${tabsId}-${entry}`}
-            aria-controls={`${tabsId}-panel`}
-            aria-selected={tab === entry}
-            tabIndex={tab === entry ? 0 : -1}
-            onClick={() => setTab(entry)}
-          >
-            {PAGE_LABELS[entry]}
-            {counts[entry] !== undefined && counts[entry] !== null ? ` \u00b7 ${counts[entry]}` : ""}
-          </button>
-        ))}
+      <div className="pull-page-tabbar">
+        <div className="pull-page-tabs" role="tablist" aria-label="Pull request" onKeyDown={(event) => tabKeys(event, (at) => setTab(pageOrder[at] ?? "summary"))}>
+          {pageOrder.map((entry) => (
+            <button
+              key={entry}
+              type="button"
+              role="tab"
+              id={`${tabsId}-${entry}`}
+              aria-controls={`${tabsId}-panel`}
+              aria-selected={tab === entry}
+              tabIndex={tab === entry ? 0 : -1}
+              onClick={() => setTab(entry)}
+            >
+              {PAGE_LABELS[entry]}
+              {counts[entry] !== undefined && counts[entry] !== null ? ` \u00b7 ${counts[entry]}` : ""}
+            </button>
+          ))}
+        </div>
+        {additions !== null ? (
+          <span className="pull-tab-diff pull-tab-diff-end" aria-label={`${Number(additions)} additions, ${Number(deletions ?? 0)} deletions`}>
+            <span className="pull-tab-add">+{Number(additions)}</span>
+            <span className="pull-tab-del">−{Number(deletions ?? 0)}</span>
+          </span>
+        ) : null}
       </div>
       <div className="pull-page-body" role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-${tab}`}>
       {tab === "guide" || tab === "code" || tab === "timeline" || tab === "checks" || (tab === "run" && (runTask !== null || runPending)) ? (

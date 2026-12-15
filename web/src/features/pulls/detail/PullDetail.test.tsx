@@ -411,7 +411,7 @@ describe("one pull request as a page", () => {
     await flush();
     // The page's menu chose the method, so the dialog only says which.
     expect(screen.getByText("Rebase and merge #142 into main.")).toBeInTheDocument();
-    expect(screen.queryByRole("combobox", { name: "Merge method" })).toBeNull();
+    expect(screen.queryByLabelText("Merge method")).toBeNull();
   });
 
   it("waits for the project's merge method before the page dialog opens", async () => {

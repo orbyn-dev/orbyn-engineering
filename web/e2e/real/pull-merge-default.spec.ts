@@ -48,7 +48,7 @@ test("the merge dialog starts on the project's merge method, and a project overr
   await article.getByRole("button", { name: "Merge", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Merge pull request" });
   await expect(dialog).toContainText("Rebase and merge #1 into main.");
-  await expect(dialog.getByRole("combobox", { name: "Merge method" })).toHaveCount(0);
+  await expect(dialog.getByLabel("Merge method")).toHaveCount(0);
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toBeHidden();
 

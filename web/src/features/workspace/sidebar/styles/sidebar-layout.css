@@ -97,6 +97,10 @@
   text-align: left;
   cursor: pointer;
 }
+.search-trigger:hover {
+  background: var(--color-hover);
+  color: var(--color-textSoft);
+}
 .search-trigger > svg {
   flex: none;
   color: var(--color-faint);
@@ -112,6 +116,7 @@
   background: transparent;
   color: var(--color-muted);
   font-family: var(--font-mono);
+  font-variant-ligatures: none;
   font-size: var(--text-kbd);
 }
 .search-trigger > span, .undo-notice > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -238,7 +243,8 @@
   cursor: pointer;
 }
 .show-more:hover {
-  color: var(--color-muted);
+  background: var(--color-rowHover);
+  color: var(--color-textSoft);
 }
 .thread-row {
   /* No iOS callout or link preview: a long press is ours (the context menu). */
@@ -295,6 +301,7 @@
   flex: none;
   color: var(--color-muted);
   font-family: var(--font-mono);
+  font-variant-ligatures: none;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
@@ -378,7 +385,7 @@ input.dialog-field {
   min-height: 0;
   height: 36px;
   padding: 0 12px;
-  border: 1px solid var(--color-borderStrong);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-10);
   background: var(--color-background);
   color: var(--color-text);
@@ -386,6 +393,7 @@ input.dialog-field {
 }
 input.dialog-field-mono {
   font-family: var(--font-mono);
+  font-variant-ligatures: none;
   font-size: var(--text-nav);
 }
 .row-trailing {

@@ -115,6 +115,9 @@ impl Core {
             Ok(((), writes))
         })?;
         drop(gate);
+        if project_id.is_none() && values.contains_key("default_theme") {
+            self.notify_environment_theme();
+        }
         self.apply_login_preference()
     }
 

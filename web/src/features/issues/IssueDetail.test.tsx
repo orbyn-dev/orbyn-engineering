@@ -481,7 +481,7 @@ it("shows the framed draft to edit, reads it without a write, then starts the th
   expect(box).not.toHaveAttribute("readonly");
   expect((box as HTMLTextAreaElement).value).toContain("<<<ISSUE TEXT\nAfter sign-in the app opens");
   expect((box as HTMLTextAreaElement).value).toContain("ISSUE TEXT>>>");
-  expect(within(dialog).getByRole("combobox", { name: "Project" })).toHaveValue("p1");
+  expect(within(dialog).getByLabelText("Project")).toHaveTextContent("orbyn-engineering");
   // Reading the draft is not a write.
   expect(mock.writes).toEqual([]);
   await user.type(box, " Start with the redirect.");

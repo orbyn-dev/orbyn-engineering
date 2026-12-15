@@ -1,7 +1,7 @@
 import { Smartphone } from "lucide-react";
 import { useRef, useState } from "react";
 import { canSendPersonKey } from "../../../api/personKey";
-import { Pill } from "../../../ui/controls";
+import { NativeButton, StatusPill, ToggleSwitch } from "../../../ui/native";
 import { plain } from "../model";
 import { agentApi, type AgentDeviceDecision, type AgentDeviceGrant, type AgentDeviceRequest } from "../agentApi";
 import { useAgentAccess } from "./useAgentAccess";
@@ -60,26 +60,24 @@ export function AgentAccessSetting() {
   return (
     <section className="ag-access" aria-label="Agent access">
       <div className="ag-access-head">
-        <div className="ag-access-label">
-          <b>Let agents use devices</b>
-          <p className="ag-note">Agents can open a device, tap, type and take screenshots. They cannot install apps or change device settings without asking.</p>
-        </div>
         {canWrite ? (
-          <button
-            type="button"
-            role="switch"
-            aria-checked={enabled}
-            aria-label="Let agents use devices"
-            className="dev-switch"
+          <ToggleSwitch
+            className="ag-toggle"
+            checked={enabled}
+            onChange={() => void toggle()}
+            label="Let agents use devices"
+            description="Agents can open a device, tap, type and take screenshots. They cannot install apps or change device settings without asking."
             disabled={busy || planned || read.status !== "ready"}
-            onClick={() => void toggle()}
-          >
-            <span className="dev-switch-knob" aria-hidden />
-          </button>
-        ) : null}
+          />
+        ) : (
+          <div className="ag-access-label">
+            <b>Let agents use devices</b>
+            <p className="ag-note">Agents can open a device, tap, type and take screenshots. They cannot install apps or change device settings without asking.</p>
+          </div>
+        )}
       </div>
       <p className="ag-status" role="status">
-        {planned ? <><Pill>Unavailable</Pill> <span>{PLANNED}</span></> : <span>{status}</span>}
+        {planned ? <><StatusPill tone="idle" label="Unavailable" /> <span>{PLANNED}</span></> : <span>{status}</span>}
       </p>
       {notice ? <p className="ag-error" role="alert">{notice}</p> : null}
     </section>
@@ -101,19 +99,19 @@ export function AgentPermissionCard({ request, onAnswer, planned = false, busy =
   const canWrite = canSendPersonKey();
   return (
     <div className="ag-ask" role="group" aria-label="Device permission request">
-      <span className="ag-lab"><span className="ag-dot" aria-hidden />Needs you</span>
+      <StatusPill tone="waiting" label="Needs you" />
       <p className="ag-question">
         Let <b>{plain(request.agent, 60)}</b> use the <b>{plain(request.device, 60)}</b> simulator?
       </p>
       {mirrored ? <p className="ag-mirror">Same request · mirrored in thread</p> : null}
       <p className="ag-why">It can open the device, tap, type and take screenshots. It cannot install apps without asking again.</p>
       <div className="ag-actions">
-        {planned ? <Pill>Unavailable</Pill> : null}
+        {planned ? <StatusPill tone="idle" label="Unavailable" /> : null}
         {canWrite ? (
           <>
-            <button type="button" className="ag-ghost" disabled={planned || busy} onClick={() => onAnswer("deny")}>Deny</button>
-            <button type="button" className="ag-ghost" disabled={planned || busy} onClick={() => onAnswer("once")}>Allow once</button>
-            <button type="button" className="ag-primary" disabled={planned || busy} onClick={() => onAnswer("thread")}>Allow for this thread</button>
+            <NativeButton size="sm" variant="ghost" disabled={planned || busy} onClick={() => onAnswer("deny")}>Deny</NativeButton>
+            <NativeButton size="sm" variant="secondary" disabled={planned || busy} onClick={() => onAnswer("once")}>Allow once</NativeButton>
+            <NativeButton size="sm" variant="primary" disabled={planned || busy} onClick={() => onAnswer("thread")}>Allow for this thread</NativeButton>
           </>
         ) : null}
       </div>
@@ -135,7 +133,7 @@ export function AgentDeviceChip({ grant, onOpen }: { grant: AgentDeviceGrant; on
       title={`${plain(grant.agent, 60)} · ${until}`}
       onClick={onOpen}
     >
-      <Smartphone size={12} aria-hidden />
+      <Smartphone size={12} strokeWidth={1.5} aria-hidden />
       Device
     </button>
   );

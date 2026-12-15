@@ -1,5 +1,5 @@
 import { chooseDraftEngine } from "../../../product/engines/draftEngine";
-import { AlertTriangle, Clock, CloudOff, Plus, RefreshCw, X } from "lucide-react";
+import { AlertTriangle, Check, Clock, CloudOff, Plus, RefreshCw, X } from "lucide-react";
 import "../ScheduledTasks.css";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { NETWORK_ERROR, deleteScheduledTask, listScheduledTasks, saveScheduledTask, setScheduledTaskEnabled } from "../api";
@@ -10,13 +10,14 @@ import { cadence, offsetLabel } from "./scheduleTime";
 import { taskTone, WEEKDAYS } from "../../../product/tasks/taskSchedule";
 import { useConnection } from "../../../product/state/connection";
 import { navigate, redirect, useRoute } from "../../../product/state/route";
-import { TaskView } from "./TaskView";
+import { FieldNativeSelect, TaskView } from "./TaskView";
 import { PreferenceGroups } from "../rows/PreferenceRows";
 import { settingsLabel } from "../settingsSearch";
 import { useUi } from "../../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
-import { Button, Field, IconButton } from "../../../ui/controls";
+import { Field, IconButton } from "../../../ui/controls";
 import { ConfirmDialog, Dialog } from "../../../ui/Dialog";
+import { NativeButton, NativeSelect, ToggleSwitch } from "../../../ui/native";
 import { PageBar } from "../../../product/ui/PageBar";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { Empty, Loading } from "../../../product/ui/states";
@@ -101,10 +102,16 @@ function WebhookFields({
         </Field>
         <Field label="Encoding">
           {(props) => (
-            <select {...props} value={encoding} onChange={(event) => change({ encoding: event.target.value })}>
-              <option value="hex">Hex</option>
-              <option value="base64">Base64</option>
-            </select>
+            <FieldNativeSelect
+              fieldProps={props}
+              ariaLabel="Encoding"
+              value={encoding}
+              options={[
+                { value: "hex", label: "Hex" },
+                { value: "base64", label: "Base64" },
+              ]}
+              onChange={(next) => change({ encoding: next })}
+            />
           )}
         </Field>
         <Field label="Prefix">
@@ -119,13 +126,12 @@ function WebhookFields({
         {filters.map((row, at) => (
           <div className="task-filter" key={at}>
             <input aria-label={`Filter ${at + 1} path`} placeholder="action" value={row.path} onChange={(event) => setRow(at, { path: event.target.value })} />
-            <select aria-label={`Filter ${at + 1} test`} value={row.op} onChange={(event) => setRow(at, { op: event.target.value })}>
-              {FILTER_OPS.map((op) => (
-                <option key={op.value} value={op.value}>
-                  {op.label}
-                </option>
-              ))}
-            </select>
+            <NativeSelect
+              ariaLabel={`Filter ${at + 1} test`}
+              value={row.op}
+              options={FILTER_OPS}
+              onChange={(next) => setRow(at, { op: next })}
+            />
             {row.op === "exists" ? null : (
               <input aria-label={`Filter ${at + 1} value`} placeholder="Value" value={row.value} onChange={(event) => setRow(at, { value: event.target.value })} />
             )}
@@ -134,14 +140,14 @@ function WebhookFields({
             </IconButton>
           </div>
         ))}
-        <Button
-          small
-          icon={<Plus size={14} aria-hidden />}
+        <NativeButton
+          size="sm"
+          icon={<Plus size={14} strokeWidth={1.5} aria-hidden />}
           disabled={filters.length >= MAX_FILTERS}
           onClick={() => change({ filters: [...filters, { path: "", op: "equals", value: "" }] })}
         >
           Add filter
-        </Button>
+        </NativeButton>
       </fieldset>
       <fieldset className="task-group">
         <legend>Repeats and old deliveries</legend>
@@ -271,13 +277,13 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
       onClose={() => onClose()}
       footer={
         <>
-          {task ? <Button tone="quiet" className="task-delete" onClick={() => setDeleting(true)}>Delete task…</Button> : null}
-          <Button tone="quiet" onClick={() => onClose()}>
+          {task ? <NativeButton variant="ghost" className="task-delete" onClick={() => setDeleting(true)}>Delete task…</NativeButton> : null}
+          <NativeButton variant="ghost" onClick={() => onClose()}>
             Cancel
-          </Button>
-          <Button tone="primary" disabled={missing.length > 0} aria-describedby={saveReason ? saveReasonId : undefined} onClick={() => void save()}>
+          </NativeButton>
+          <NativeButton variant="primary" disabled={missing.length > 0} aria-describedby={saveReason ? saveReasonId : undefined} onClick={() => void save()}>
             {task ? "Save changes" : "Save task"}
-          </Button>
+          </NativeButton>
         </>
       }
     >
@@ -290,25 +296,33 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
       </Field>
       <Field label="Project" hint={noProjects ? "No projects yet. Add one in Settings › Projects, then come back." : undefined}>
         {(props) => (
-          <select {...props} required value={projectChosen ? project : ""} onChange={(event) => setProject(event.target.value)}>
-            {projectChosen ? null : <option value="">{projectPlaceholder}</option>}
-            {ownProject ? <option value={project}>This task's project</option> : null}
-            {projects.map((entry) => (
-              <option key={entry.id} value={entry.id}>
-                {entry.name}
-              </option>
-            ))}
-          </select>
+          <FieldNativeSelect
+            fieldProps={props}
+            ariaLabel="Project"
+            value={projectChosen ? project : ""}
+            options={[
+              ...(projectChosen ? [] : [{ value: "", label: projectPlaceholder, disabled: true }]),
+              ...(ownProject ? [{ value: project, label: "This task's project" }] : []),
+              ...projects.map((entry) => ({ value: entry.id, label: entry.name })),
+            ]}
+            onChange={setProject}
+          />
         )}
       </Field>
       <Field label="Schedule">
         {(props) => (
-          <select {...props} value={kind} onChange={(event) => setKind(event.target.value as typeof kind)}>
-            <option value="interval">Every few minutes</option>
-            <option value="fixed_time">At a time</option>
-            <option value="webhook">From a webhook</option>
-            <option value="after_thread">After another thread</option>
-          </select>
+          <FieldNativeSelect
+            fieldProps={props}
+            ariaLabel="Schedule"
+            value={kind}
+            options={[
+              { value: "interval", label: "Every few minutes" },
+              { value: "fixed_time", label: "At a time" },
+              { value: "webhook", label: "From a webhook" },
+              { value: "after_thread", label: "After another thread" },
+            ]}
+            onChange={(next) => setKind(next as typeof kind)}
+          />
         )}
       </Field>
       {kind === "interval" ? (
@@ -333,18 +347,26 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
           <p className="field-hint">Fixed at {offsetLabel(offset)}. This schedule does not adjust for daylight saving.</p>
           <fieldset className="task-days">
             <legend>Days, none for every day</legend>
-            {WEEKDAYS.map((day, at) => (
-              <label key={day}>
-                <input
-                  type="checkbox"
-                  checked={weekdays.includes(at)}
-                  onChange={(event) =>
-                    setWeekdays(event.target.checked ? [...weekdays, at] : weekdays.filter((entry) => entry !== at))
-                  }
-                />
-                {day}
-              </label>
-            ))}
+            {WEEKDAYS.map((day, at) => {
+              const checked = weekdays.includes(at);
+              return (
+                <label key={day}>
+                  <button
+                    type="button"
+                    role="checkbox"
+                    aria-checked={checked}
+                    aria-label={day}
+                    className="task-day-check"
+                    onClick={() =>
+                      setWeekdays(checked ? weekdays.filter((entry) => entry !== at) : [...weekdays, at])
+                    }
+                  >
+                    {checked ? <Check size={11} strokeWidth={2} aria-hidden /> : null}
+                  </button>
+                  {day}
+                </label>
+              );
+            })}
           </fieldset>
         </>
       ) : null}
@@ -355,20 +377,23 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
         <>
           <Field label="Thread">
             {(props) => (
-              <select {...props} value={after} onChange={(event) => setAfter(event.target.value)}>
-                <option value="">Choose a thread</option>
-                {threads.map((thread) => (
-                  <option key={thread.id} value={thread.id}>
-                    {thread.title}
-                  </option>
-                ))}
-              </select>
+              <FieldNativeSelect
+                fieldProps={props}
+                ariaLabel="Thread"
+                value={after}
+                options={[
+                  { value: "", label: "Choose a thread" },
+                  ...threads.map((thread) => ({ value: thread.id, label: thread.title })),
+                ]}
+                onChange={setAfter}
+              />
             )}
           </Field>
-          <label className="check">
-            <input type="checkbox" checked={onlySuccess} onChange={(event) => setOnlySuccess(event.target.checked)} />
-            <span>Only when it succeeds</span>
-          </label>
+          <ToggleSwitch
+            checked={onlySuccess}
+            onChange={setOnlySuccess}
+            label="Only when it succeeds"
+          />
         </>
       ) : null}
       {saveReason ? (
@@ -429,7 +454,12 @@ function TaskDefaults() {
       }] }]} />
       <SettingGroup>
         <SettingRow title={title}>
-          <input type="checkbox" role="switch" aria-label={title} checked={notify} onChange={(event) => setPrefs({ taskRunNotifications: event.target.checked })} />
+          <ToggleSwitch
+            checked={notify}
+            onChange={(checked) => setPrefs({ taskRunNotifications: checked })}
+            label={title}
+            className="setting-toggle-bare"
+          />
         </SettingRow>
       </SettingGroup>
     </>
@@ -459,16 +489,16 @@ function TasksView({ page }: { page: boolean }) {
   const act = (work: Promise<unknown>) =>
     work.then(tasks.reload, (failure: unknown) => pushToast(`Couldn't do that. ${toFailure(failure).message}`));
   const newTask = (
-    <Button small tone="primary" disabled={offline} icon={<Plus size={14} aria-hidden />} onClick={() => setCreating(true)}>
+    <NativeButton size="sm" variant="primary" disabled={offline} icon={<Plus size={14} strokeWidth={1.5} aria-hidden />} onClick={() => setCreating(true)}>
       New task
-    </Button>
+    </NativeButton>
   );
   // The empty state carries its own New task, so the header's waits until there are tasks.
   const empty = tasks.status === "ready" && tasks.data.length === 0;
   const content = linkedId !== undefined && tasks.status === "ready" && !openTask ? (
     <Empty title="Task unavailable">
       <p role="status">This task was removed or is no longer available.</p>
-      <Button onClick={() => select()}>Back to scheduled tasks</Button>
+      <NativeButton onClick={() => select()}>Back to scheduled tasks</NativeButton>
     </Empty>
   ) : openTask ? (
     <TaskView key={openTask.id} task={openTask} onBack={() => select()} onChanged={tasks.reload} onEdit={() => select(openTask.id, true)} />
@@ -496,11 +526,11 @@ function TasksView({ page }: { page: boolean }) {
         ) : tasks.status === "error" ? (
           <p className="banner banner-err" role="alert"><AlertTriangle size={14} aria-hidden />
             {tasks.error.code === NETWORK_ERROR ? "Couldn't load your tasks. orbynd stopped answering. Your tasks are saved." : `Couldn't load your tasks. ${tasks.error.message}`}
-            <Button small className="set-back-end" icon={<RefreshCw size={13} aria-hidden />} onClick={tasks.reload}>Retry</Button></p>
+            <NativeButton size="sm" className="set-back-end" icon={<RefreshCw size={13} strokeWidth={1.5} aria-hidden />} onClick={tasks.reload}>Retry</NativeButton></p>
         ) : tasks.data.length === 0 ? (
           <Empty title="No scheduled tasks">
             <p>Run a prompt on a schedule: dependency updates, issue triage, a weekly audit.</p>
-            <Button tone="primary" small disabled={offline} icon={<Plus size={14} aria-hidden />} onClick={() => setCreating(true)}>New task</Button>
+            <NativeButton variant="primary" size="sm" disabled={offline} icon={<Plus size={14} strokeWidth={1.5} aria-hidden />} onClick={() => setCreating(true)}>New task</NativeButton>
           </Empty>
         ) : (
           <div className="task-table" role="table" aria-label="Tasks">
@@ -529,18 +559,15 @@ function TasksView({ page }: { page: boolean }) {
                     <LastRun task={task} />
                   </span>
                   <span role="cell">
-                    <input
-                      type="checkbox"
-                      role="switch"
-                      aria-label={`Enable ${task.name}`}
+                    <ToggleSwitch
                       checked={task.enabled}
-                      onChange={(event) =>
-                        void act(setScheduledTaskEnabled(task.id, event.target.checked))
-                      }
+                      onChange={(checked) => void act(setScheduledTaskEnabled(task.id, checked))}
+                      label={`Enable ${task.name}`}
+                      className="setting-toggle-bare"
                     />
                   </span>
                   <span role="cell" className="task-actions">
-                    <Button small aria-label={`Edit ${task.name}`} onClick={() => select(task.id, true)}>Edit</Button>
+                    <NativeButton size="sm" aria-label={`Edit ${task.name}`} onClick={() => select(task.id, true)}>Edit</NativeButton>
                   </span>
                 </div>
               );

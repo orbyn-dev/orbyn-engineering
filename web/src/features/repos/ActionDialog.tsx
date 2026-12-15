@@ -1,7 +1,15 @@
 import { useRef, useState, type ReactNode } from "react";
 import { toFailure } from "../../lib/useAsync";
-import { Button, type ButtonTone } from "../../ui/controls";
+import type { ButtonTone } from "../../ui/controls";
 import { Dialog } from "../../ui/Dialog";
+import { NativeButton, type NativeButtonVariant } from "../../ui/native";
+
+const VARIANT: Record<ButtonTone, NativeButtonVariant> = {
+  primary: "primary",
+  secondary: "secondary",
+  quiet: "ghost",
+  danger: "danger",
+};
 
 /**
  * A dialog for one write. One click on the confirm button is one write: the ref refuses a second click before the first
@@ -48,8 +56,8 @@ export function ActionDialog({ title, confirmLabel, cancelLabel = "Cancel", tone
       onClose={onClose}
       className={["repos-dialog", className ?? ""].filter(Boolean).join(" ")}
       footer={<>
-        <Button onClick={onClose} disabled={busy} data-dialog-focus={cancelFocus || undefined}>{cancelLabel}</Button>
-        {confirmHidden ? null : <Button tone={tone} busy={busy} disabled={disabled} onClick={() => void confirm()}>{confirmLabel}</Button>}
+        <NativeButton onClick={onClose} disabled={busy} data-dialog-focus={cancelFocus || undefined}>{cancelLabel}</NativeButton>
+        {confirmHidden ? null : <NativeButton variant={VARIANT[tone]} busy={busy} disabled={disabled} onClick={() => void confirm()}>{confirmLabel}</NativeButton>}
       </>}
     >
       {children}

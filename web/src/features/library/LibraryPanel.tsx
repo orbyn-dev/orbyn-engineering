@@ -1,10 +1,10 @@
-import { Download, Plus, Search, Upload } from "lucide-react";
+import { Download, Plus, Upload } from "lucide-react";
 import { useRef, useState } from "react";
 import { ApiFailure } from "../../api/client";
 import { saveBlob } from "../../lib/download";
 import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
-import { Button } from "../../ui/controls";
+import { NativeButton, SearchPill } from "../../ui/native";
 import { libraryApi, useLibrary, useSuggestions, type LibraryData } from "./api";
 import type { EnvSet, Kind, Prompt, RepoEnvSet, RepoPrompt, RepoWorkflow, Suggestions, SuggestionFile, Workflow } from "./contract";
 import { ImportLibraryDialog } from "./ImportLibraryDialog";
@@ -247,15 +247,28 @@ function LibraryBody({ threadId, projectId, data, reload, typeIntoTerminal, tab,
           }}
         />
         <div className="lib-head-actions">
-          <Button small tone="quiet" icon={<Download size={14} aria-hidden />} busy={busyExport} onClick={(event) => { if (event.detail <= 1) void exportAll(); }}>Export</Button>
-          <Button small tone="quiet" icon={<Upload size={14} aria-hidden />} onClick={() => picker.current?.click()}>Import</Button>
-          <Button small icon={<Plus size={14} aria-hidden />} onClick={() => setOpen({ what: "form", kind: null, item: null })}>New item</Button>
+          <NativeButton size="sm" variant="ghost" icon={<Download size={14} strokeWidth={1.5} aria-hidden />} busy={busyExport} onClick={(event) => { if (event.detail <= 1) void exportAll(); }}>Export</NativeButton>
+          <NativeButton size="sm" variant="ghost" icon={<Upload size={14} strokeWidth={1.5} aria-hidden />} onClick={() => picker.current?.click()}>Import</NativeButton>
+          <NativeButton size="sm" variant="secondary" icon={<Plus size={14} strokeWidth={1.5} aria-hidden />} onClick={() => setOpen({ what: "form", kind: null, item: null })}>New item</NativeButton>
         </div>
       </div>
-      <label className="lib-search">
-        <Search size={14} aria-hidden />
-        <input type="search" className="input" aria-label="Search the Library" placeholder="Search the Library" autoComplete="off" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape" && query !== "") { event.stopPropagation(); setQuery(""); } }} />
-      </label>
+      <div
+        className="lib-search-wrap"
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && query !== "") {
+            event.stopPropagation();
+            setQuery("");
+          }
+        }}
+      >
+        <SearchPill
+          className="lib-search"
+          ariaLabel="Search the Library"
+          placeholder="Search the Library"
+          value={query}
+          onChange={setQuery}
+        />
+      </div>
       {needle ? <p className="lib-count" role="status">{shownTotal} of {total} items match “{plain(query.trim(), 40)}” <button type="button" className="lib-link" onClick={() => setQuery("")}>Clear search</button></p> : null}
       <p className="lib-note">{tab === "repo" ? <>Read from <code>.orbyn/</code> in this project’s committed files · read-only, shared through Git</> : <>Only on this computer · not in the repo</>}</p>
       {notice ? <p className="lib-notice" role="status">{notice}</p> : null}
@@ -270,7 +283,7 @@ function LibraryBody({ threadId, projectId, data, reload, typeIntoTerminal, tab,
         <div className="lib-empty">
           <b>{tab === "repo" ? "No team items in this repo" : "Nothing saved on this computer"}</b>
           <p className="field-hint">{tab === "repo" ? <>Reads workflows, prompts, and env sets from <code>.orbyn/</code> without modifying the repo.</> : "Save reusable commands, prompts, or env sets locally."}</p>
-          <Button onClick={() => setOpen({ what: "form", kind: null, item: null })}>{tab === "repo" ? "New personal item" : "New item"}</Button>
+          <NativeButton variant="secondary" onClick={() => setOpen({ what: "form", kind: null, item: null })}>{tab === "repo" ? "New personal item" : "New item"}</NativeButton>
         </div>
       ) : (
         <div className="lib-body">

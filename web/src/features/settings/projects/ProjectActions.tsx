@@ -3,7 +3,7 @@ import { useId, useLayoutEffect, useRef, useState } from "react";
 import type { ProjectScript } from "../../../generated/ProjectScript";
 import type { PreferenceEdit } from "../../../generated/PreferenceEdit";
 import { ACTION_ICONS, ProjectActionIcon } from "../../../product/ui/ProjectActionIcon";
-import { Button } from "../../../ui/controls";
+import { NativeButton, ToggleSwitch } from "../../../ui/native";
 import { formatShortcut } from "../../../product/shell/shortcuts";
 import { actionCommand } from "../../../product/composer/actionCommand";
 import { readKeybindings } from "../api";
@@ -52,8 +52,8 @@ export function ProjectActions({ value, control }: { value: unknown; control: Pr
     : [...(keys.data?.rules ?? [])].reverse().find((rule) => !rule.remove && rule.command === actionCommand(id))?.key;
   return <div ref={root} className="project-actions">
     <div className="set-bh"><b>Actions</b><span>
-      <Button small icon={<Plus size={13} aria-hidden />} disabled={control.disabled}
-        onClick={(event) => { opener.current = event.currentTarget; setEditing({ original: null, draft: empty() }); }}>Add action</Button>
+      <NativeButton size="sm" icon={<Plus size={13} strokeWidth={1.5} aria-hidden />} disabled={control.disabled}
+        onClick={(event) => { opener.current = event.currentTarget; setEditing({ original: null, draft: empty() }); }}>Add action</NativeButton>
     </span></div>
     {!control.mixed && (actions.length === 0 ? <p className="field-hint">No actions configured.</p> :
       <div className="set-tbl" role="table" aria-label="Actions">{actions.map((action) => {
@@ -128,10 +128,10 @@ function ActionDialog({ initial, original, disabled, commit, onClose }: {
   };
   return <>
     <Dialog title={storedName === null ? "Add Action" : "Edit Action"} busy={busy} onClose={onClose} footer={<>
-      {storedName !== null && <Button tone="danger" disabled={busy || disabled} onClick={() => setDeleting(true)}>Delete</Button>}
-      <Button disabled={busy} onClick={onClose}>Cancel</Button>
-      <Button type="submit" form={id} tone="primary" busy={busy} disabled={disabled || (!binding.ready && !binding.error) || !draft.name.trim() || !draft.command.trim()}>
-        {storedName === null ? "Save action" : "Save changes"}</Button>
+      {storedName !== null && <NativeButton variant="danger" disabled={busy || disabled} onClick={() => setDeleting(true)}>Delete</NativeButton>}
+      <NativeButton disabled={busy} onClick={onClose}>Cancel</NativeButton>
+      <NativeButton type="submit" form={id} variant="primary" busy={busy} disabled={disabled || (!binding.ready && !binding.error) || !draft.name.trim() || !draft.command.trim()}>
+        {storedName === null ? "Save action" : "Save changes"}</NativeButton>
     </>}>
       <form id={id} onSubmit={submit}>
         <fieldset className="form" disabled={busy || disabled}>
@@ -160,10 +160,10 @@ function ActionDialog({ initial, original, disabled, commit, onClose }: {
           <div className="field"><label htmlFor={`${id}-preview`}>Preview URL (optional)</label>
             <input id={`${id}-preview`} value={draft.preview_url ?? ""} placeholder="http://localhost:5173" onChange={(event) => change("preview_url", event.target.value)} />
             <p className="field-hint">Open this URL in the in-app preview when this action runs.</p></div>
-          <label className="check"><input type="checkbox" role="switch" checked={draft.run_on_worktree_create} onChange={(event) => change("run_on_worktree_create", event.target.checked)} />Run automatically on worktree creation</label>
-          <label className="check"><input type="checkbox" role="switch" disabled={!draft.run_on_worktree_create} checked={!draft.async} onChange={(event) => change("async", !event.target.checked)} />Wait for it to finish before the agent starts</label>
-          <label className="check"><input type="checkbox" role="switch" checked={draft.run_on_settle} onChange={(event) => change("run_on_settle", event.target.checked)} />Run in the thread's worktree when the thread settles</label>
-          <label className="check"><input type="checkbox" role="switch" disabled={!draft.preview_url?.trim()} checked={draft.auto_open_preview} onChange={(event) => change("auto_open_preview", event.target.checked)} />Open preview automatically when this action runs</label>
+          <ToggleSwitch checked={draft.run_on_worktree_create} onChange={(checked) => change("run_on_worktree_create", checked)} label="Run automatically on worktree creation" />
+          <ToggleSwitch disabled={!draft.run_on_worktree_create} checked={!draft.async} onChange={(checked) => change("async", !checked)} label="Wait for it to finish before the agent starts" />
+          <ToggleSwitch checked={draft.run_on_settle} onChange={(checked) => change("run_on_settle", checked)} label="Run in the thread's worktree when the thread settles" />
+          <ToggleSwitch disabled={!draft.preview_url?.trim()} checked={draft.auto_open_preview} onChange={(checked) => change("auto_open_preview", checked)} label="Open preview automatically when this action runs" />
           {error && <p className="field-error" role="alert">{error}</p>}
         </fieldset>
       </form>

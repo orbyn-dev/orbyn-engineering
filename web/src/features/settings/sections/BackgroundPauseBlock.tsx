@@ -4,7 +4,7 @@ import { inDesktopApp, readShellStatus } from "../../../api/shell";
 import type { BackgroundPause } from "../../../generated/BackgroundPause";
 import type { BackgroundPauseRule } from "../../../generated/BackgroundPauseRule";
 import type { ShellStatus } from "../../../generated/ShellStatus";
-import { Pill } from "../../../ui/controls";
+import { StatusPill } from "../../../ui/native";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
 
 /** How often General reads the shell again while it is open. */
@@ -30,28 +30,51 @@ export interface BackgroundPauseState {
   attached: boolean;
 }
 
-/** Reads the shell's background state on mount, when the window regains focus, and every 15 seconds. A failed read keeps the last answer. */
+/** Reads the shell's background state on mount, when the window regains focus, and every 15 seconds while visible. A failed read keeps the last answer. */
 export function useBackgroundPause(): BackgroundPauseState {
   const [status, setStatus] = useState<ShellStatus | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     let live = true;
+    let inFlight = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = () => {
+      clearTimeout(timer);
+      if (!live || document.hidden) return;
+      timer = setTimeout(() => { void read(); }, BACKGROUND_PAUSE_POLL_MS);
+    };
     const read = () => {
-      void readShellStatus(controller.signal).then(
-        (next) => {
-          if (live) setStatus(next);
-        },
-        () => undefined,
-      );
+      if (!live || document.hidden || inFlight) return;
+      inFlight = true;
+      void readShellStatus(controller.signal)
+        .then(
+          (next) => {
+            if (live) setStatus(next);
+          },
+          () => undefined,
+        )
+        .finally(() => {
+          inFlight = false;
+          schedule();
+        });
+    };
+    const onVisibility = () => {
+      if (document.hidden) {
+        clearTimeout(timer);
+        timer = undefined;
+      } else {
+        read();
+      }
     };
     read();
-    const timer = setInterval(read, BACKGROUND_PAUSE_POLL_MS);
     window.addEventListener("focus", read);
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       live = false;
       controller.abort();
-      clearInterval(timer);
+      clearTimeout(timer);
       window.removeEventListener("focus", read);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, []);
   return {
@@ -90,7 +113,7 @@ export function BackgroundPauseBlock({ state, macos }: { state: BackgroundPauseS
               key={row.rule}
               title={row.title}
               description={row.saverOnly && !macos ? "macOS only" : undefined}
-              tag={background?.rule === row.rule ? <Pill>Paused now</Pill> : undefined}
+              tag={background?.rule === row.rule ? <StatusPill tone="waiting" label="Paused now" /> : undefined}
             />
           ))
         ) : (

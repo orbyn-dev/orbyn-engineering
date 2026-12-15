@@ -40,7 +40,7 @@ function open() {
   const trigger = screen.getByRole("button", { name: /^Filter threads by project/ });
   trigger.getBoundingClientRect = () => rect(100, 100);
   fireEvent.click(trigger);
-  return { trigger, input: screen.getByRole("textbox", { name: "Search projects" }) };
+  return { trigger, input: screen.getByRole("searchbox", { name: "Search projects" }) };
 }
 
 describe("popupPlace", () => {

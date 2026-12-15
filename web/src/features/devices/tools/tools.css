@@ -30,7 +30,7 @@
   max-height: 72%;
   flex-direction: column;
   overflow: auto;
-  border-top: 1px solid var(--color-borderStrong);
+  border-top: 1px solid var(--color-border);
   border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   background: var(--color-surface);
   box-shadow: 0 -10px 30px var(--color-shadow);
@@ -41,7 +41,7 @@
   left: 50%;
   width: min(420px, calc(100vw - 32px));
   transform: translateX(-50%);
-  border: 1px solid var(--color-borderStrong);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
 }
 .dt-tabs {
@@ -83,6 +83,10 @@
 .dt-body { display: flex; flex-direction: column; gap: 2px; padding: 8px 14px 12px; }
 .dt-verify { display: flex; align-items: center; gap: 8px; margin-bottom: 2px; color: var(--color-muted); font-size: var(--text-label); }
 .dt-row { display: flex; align-items: center; gap: 10px; min-height: 46px; padding: 7px 2px; border-top: 1px solid var(--color-border); }
+.dt-row-access-ios { align-items: center; }
+.dt-toggle { width: 100%; }
+.dt-toggle .native-toggle-label { font-size: var(--text-nav); font-weight: 500; overflow-wrap: anywhere; }
+.dt-toggle .native-toggle-description { font-size: var(--text-label); line-height: 1.4; overflow-wrap: anywhere; }
 .dt-verify + .dt-row, .dt-row:first-child { border-top: 0; }
 .dt-row-label { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 1px; color: var(--color-text); font-size: var(--text-nav); }
 .dt-row-label b { font-weight: 500; overflow-wrap: anywhere; }
@@ -123,7 +127,7 @@
 }
 .dt-seg button[aria-pressed="true"] { background: var(--color-surface); color: var(--color-text); box-shadow: 0 0 0 1px var(--color-border); }
 .dt-seg button:disabled { cursor: default; opacity: 0.6; }
-.dt-select, .dt-input, .dt-textarea {
+.dt-input, .dt-textarea {
   min-width: 0;
   padding: 4px 6px;
   border: 1px solid var(--color-border);
@@ -133,7 +137,7 @@
   font: inherit;
   font-size: var(--text-meta);
 }
-.dt-select { max-width: 170px; }
+.dt-select { min-width: 0; max-width: 170px; }
 .dt-input { width: 128px; }
 .dt-textarea { width: 100%; resize: vertical; font-family: var(--font-mono); font-size: var(--text-caption); line-height: 1.6; }
 .dt-push-row { display: flex; align-items: center; gap: 8px; margin-top: 4px; }

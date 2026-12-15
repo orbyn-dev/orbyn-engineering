@@ -11,7 +11,7 @@
   min-width: 0;
   padding: 0 8px;
   background: var(--color-sidebar);
-  border-bottom: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-divider);
   container-type: inline-size;
 }
 .term-head .terminal-tab-tip {
@@ -125,15 +125,17 @@
   flex: 0 1 128px;
   height: 31px;
   margin-bottom: -1px;
-  background: var(--color-background);
+  background: var(--color-surface);
   box-shadow:
-    inset 1px 0 0 var(--color-border),
-    inset -1px 0 0 var(--color-border),
-    inset 0 1px 0 var(--color-border);
+    inset 1px 0 0 var(--color-divider),
+    inset -1px 0 0 var(--color-divider),
+    inset 0 1px 0 var(--color-divider);
   color: var(--color-text);
+  font-weight: 500;
 }
 .ptab:not([data-selected]):hover {
-  color: var(--color-textSoft);
+  background: var(--color-hover);
+  color: var(--color-text);
 }
 .ptab:not([data-selected]) + .ptab:not([data-selected])::before {
   content: "";
@@ -142,7 +144,7 @@
   bottom: 9px;
   left: 0;
   width: 1px;
-  background: var(--color-borderStrong);
+  background: var(--color-divider);
 }
 .ptab[data-over] {
   background: var(--color-hover);
@@ -186,7 +188,7 @@
   width: 26px;
   height: 26px;
   margin: 0 4px 2px;
-  border-radius: var(--radius-7);
+  border-radius: var(--radius-pill);
   color: var(--color-muted);
   transition:
     background-color var(--m-fast) var(--m-io),
@@ -410,7 +412,7 @@
   min-height: 26px;
   padding: 0 10px;
   border: 0;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-pill);
   background: var(--color-chip);
   color: var(--color-textSoft);
   font-size: var(--text-meta);

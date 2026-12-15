@@ -7,7 +7,7 @@ import { useSidebarDrawer } from "../../../product/shell/sidebarDrawer";
 import { useConnectionKind } from "../../../product/state/connection";
 import { navigate, type Route } from "../../../product/state/route";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
-import { Button } from "../../../ui/controls";
+import { NativeButton } from "../../../ui/native";
 import { Dialog } from "../../../ui/Dialog";
 import { useSharedNeeds } from "../../crew";
 import { useProjectIssueLinks } from "../../issues";
@@ -29,9 +29,9 @@ function Group({ title, rows }: { title: string; rows: OverviewRow[] }) {
   return <section aria-label={title} className="po-group">
     <div className="po-line">
       <h3>{title} <span>{rows.length}</span></h3>
-      {rows.length > 3 && <Button small tone="quiet" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+      {rows.length > 3 && <NativeButton size="sm" variant="ghost" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
         {expanded ? "Show fewer" : `See all ${rows.length}`}
-      </Button>}
+      </NativeButton>}
     </div>
     <div className="po-items">
       {(expanded ? rows : rows.slice(0, 3)).map((row) =>
@@ -43,7 +43,7 @@ function Group({ title, rows }: { title: string; rows: OverviewRow[] }) {
 }
 
 function Unavailable({ label, retry }: { label: string; retry(): void }) {
-  return <div className="po-line" role="alert">{label}<Button small onClick={retry}>Retry</Button></div>;
+  return <div className="po-line" role="alert">{label}<NativeButton size="sm" onClick={retry}>Retry</NativeButton></div>;
 }
 
 function go(route: Route) {
@@ -63,7 +63,7 @@ function SelectedProject({ id, PlanDialog }: { id: string; PlanDialog: PlanReade
   if (!project || !project.trusted || failed) return <Dialog title="Project overview" onClose={closeProjectOverview}>
     {failed ? <Unavailable label="Couldn’t read projects" retry={useWorkspace.getState().refreshProjects} />
       : !project ? <p>This project is no longer available.</p>
-      : <Button onClick={() => go({ name: "trust", projectId: id, threadId: null })}>Review trust for {project.name}</Button>}
+      : <NativeButton onClick={() => go({ name: "trust", projectId: id, threadId: null })}>Review trust for {project.name}</NativeButton>}
   </Dialog>;
   return <Overview project={project} PlanDialog={PlanDialog} />;
 }
@@ -140,8 +140,8 @@ function Overview({ project, PlanDialog }: { project: Project; PlanDialog: PlanR
   }));
   return <Dialog title={`Project overview · ${project.name}`} onClose={closeProjectOverview} className="project-overview">
     <div className="po-line">
-      {latest && <Button small onClick={openThread(latest)}>Resume last session</Button>}
-      <Button small tone="primary" icon={<ArrowUpRight size={14} aria-hidden />} onClick={() => go({ name: "new", projectId: id })}>New session</Button>
+      {latest && <NativeButton size="sm" onClick={openThread(latest)}>Resume last session</NativeButton>}
+      <NativeButton size="sm" variant="primary" icon={<ArrowUpRight size={14} aria-hidden />} onClick={() => go({ name: "new", projectId: id })}>New session</NativeButton>
     </div>
     {connection && <p role="status">{connection === "offline" ? "Offline" : "Disconnected"} · Showing last known activity</p>}
     {catalog?.error ? <Unavailable label="Couldn’t refresh sessions" retry={refreshThreads} /> : !catalog?.data && <p role="status">Reading sessions…</p>}

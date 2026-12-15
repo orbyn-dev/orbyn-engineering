@@ -40,7 +40,7 @@ export function DraftHero({
               onClick={(event) => onOpenPicker(event.currentTarget.getBoundingClientRect())}
             >
               {project.name}
-              <ChevronDown size={14} aria-hidden />
+              <ChevronDown size={14} strokeWidth={1.5} aria-hidden />
             </button>
             ?
           </>

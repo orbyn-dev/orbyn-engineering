@@ -1,7 +1,7 @@
 .palette-search input.add-project-path {
   font-family: var(--font-mono);
-  font-size: var(--text-small);
   font-variant-ligatures: none;
+  font-size: var(--text-small);
 }
 
 .palette:has(.add-project-wrap) {
@@ -89,7 +89,7 @@
   gap: 6px;
   height: 36px;
   padding: 0 11px;
-  border: 1px solid var(--color-borderStrong);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-10);
   background: var(--color-surface);
   color: var(--color-text);
@@ -117,6 +117,7 @@
   background: transparent;
   color: var(--color-muted);
   font-family: var(--font-mono);
+  font-variant-ligatures: none;
   font-size: var(--text-kbd);
 }
 
@@ -165,7 +166,7 @@
   gap: 12px;
   margin: 6px 8px 0;
   padding: 10px 14px;
-  border: 1px solid var(--color-borderStrong);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-10);
   background: var(--color-sunken);
 }
@@ -210,6 +211,7 @@
   white-space: nowrap;
   color: var(--color-muted);
   font-family: var(--font-mono);
+  font-variant-ligatures: none;
   font-size: var(--text-caption);
 }
 .add-project-current-action {
@@ -268,7 +270,7 @@
   min-height: 0;
   padding: 0 10px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--color-borderStrong);
+  border: 1px solid var(--color-border);
   background: var(--color-surface);
   color: var(--color-text);
   font-size: var(--text-meta);
@@ -332,7 +334,7 @@
     align-items: stretch;
   }
   .add-project-current-action,
-  .add-project-current-action .btn {
+  .add-project-current-action :is(.btn, .native-btn) {
     max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -369,12 +371,13 @@
 }
 .add-project-note .mono {
   font-family: var(--font-mono);
+  font-variant-ligatures: none;
   font-size: var(--text-label);
 }
 .add-project-link {
   color: var(--color-text);
   text-decoration: underline;
-  text-decoration-color: var(--color-borderStrong);
+  text-decoration-color: var(--color-border);
   text-underline-offset: 3px;
 }
 
@@ -435,5 +438,6 @@
   white-space: nowrap;
   color: var(--color-muted);
   font-family: var(--font-mono);
+  font-variant-ligatures: none;
   font-size: var(--text-caption);
 }

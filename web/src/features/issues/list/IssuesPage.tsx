@@ -5,7 +5,7 @@ import { relativeTime } from "../../../lib/format";
 import { useQueuePlace, useQueueReturn, type QueueBookmark } from "../../../lib/useQueueReturn";
 import { useWaited } from "../../../lib/motion";
 import { useAsync } from "../../../lib/useAsync";
-import { useLayoutWidth } from "../../../lib/useLayout";
+import { isWide, useLayoutWidth } from "../../../lib/useLayout";
 import { navigate, useRoute } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { PageBar } from "../../../product/ui/PageBar";
@@ -14,6 +14,7 @@ import { issuesApi, markNotOffered, useApiVersion, useTrackers } from "../api";
 import type { IssueList, IssueQuery, IssueSummary, TrackerKind, TrackerRow } from "../contract";
 import { NewIssue, NewIssueNote } from "../detail/IssueCreate";
 import { IssueDetail } from "../detail/IssueDetail";
+import { IssueListRail } from "../rail/IssueListRail";
 import { IssueRows, IssuesHead, IssuesSkeleton, LoadMoreRow } from "./IssueRows";
 import { FailedStrips, FailedTrackers, NoIssues, NoScopeStrips, NoMatch, NotConnected, NotReported, Unreachable } from "./IssueStates";
 import { IssuesToolbar } from "./IssuesToolbar";
@@ -108,7 +109,12 @@ function IssuesList({ trackers, place }: { trackers: TrackerRow[]; place: QueueP
   const [loadedAt, setLoadedAt] = useState<number | null>(null);
   useEffect(() => { if (read.status === "ready" && !read.refreshing) setLoadedAt(Date.now()); }, [read.status, read.refreshing, read.data]);
   const [now, setNow] = useState(() => Date.now());
-  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 30_000); return () => clearInterval(timer); }, []);
+  useEffect(() => {
+    const tick = () => { if (!document.hidden) setNow(Date.now()); };
+    const timer = setInterval(tick, 30_000);
+    document.addEventListener("visibilitychange", tick);
+    return () => { clearInterval(timer); document.removeEventListener("visibilitychange", tick); };
+  }, []);
 
   const picked = query.tracker === null ? null : trackers.find((row) => row.tracker === query.tracker) ?? null;
   const change = (next: IssueQuery) => { if (next.tracker !== query.tracker) remember(next.tracker); setQuery(next); };
@@ -270,10 +276,22 @@ const createIssuePlace = (): QueuePlace => ({ row: { current: null }, pages: 0 }
 export function IssuesPage() {
   const route = useRoute();
   const place = useQueuePlace(createIssuePlace);
+  const layoutWidth = useLayoutWidth();
+  const threeCol = isWide(layoutWidth);
   const { rows, settled } = useTrackers();
   const detail = route.name === "issues" && route.tracker !== undefined && route.scope !== undefined && route.key !== undefined ? { tracker: route.tracker, scope: route.scope, key: route.key } : null;
   // The Facts show the host the service reports for this issue's tracker, from the rows this page already reads.
   const host = detail && rows ? rows.find((row) => row.tracker === detail.tracker)?.host ?? null : null;
+  if (settled && rows !== null && rows.some((row) => row.connected) && detail && threeCol) {
+    return (
+      <div className="iss-page iss-workspace" data-layout="three-column">
+        <IssueListRail active={detail} initialState={place.query?.state} />
+        <div className="iss-workspace-detail">
+          <IssueDetail key={`${detail.tracker}:${detail.scope}:${detail.key}`} tracker={detail.tracker} scope={detail.scope} issueKey={detail.key} host={host} />
+        </div>
+      </div>
+    );
+  }
   const body = !settled ? null : rows === null ? (
     <>
       <PageBar><h1 tabIndex={-1} data-page-title>Issues</h1></PageBar>

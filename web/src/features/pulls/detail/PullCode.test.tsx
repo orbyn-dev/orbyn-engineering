@@ -267,13 +267,12 @@ describe("the commits of a pull request", () => {
     const commitFiles = vi.spyOn(pullsApi, "commitFiles").mockResolvedValue([file({ viewed: false })]);
     const user = userEvent.setup();
     render(<Shared load={async () => files()} />);
-    const select = await screen.findByRole("combobox", { name: "Revision" });
-    expect([...select.querySelectorAll("option")].map((option) => option.textContent)).toEqual([
-      "All changes",
-      "1. Guard the redirect (abc1234)",
-      "2. Add the test (fed5678)",
+    const select = await screen.findByRole("button", { name: "Revision" });
+    await user.click(select);
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "All changes", "1. Guard the redirect (abc1234)", "2. Add the test (fed5678)",
     ]);
-    await user.selectOptions(select, "abc1234def");
+    await user.click(screen.getByRole("option", { name: "1. Guard the redirect (abc1234)" }));
     expect(commitFiles).toHaveBeenCalledWith("p", "abc1234def", expect.anything());
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("1 file in this commit"));
     expect(screen.queryByRole("checkbox", { name: /Viewed/ })).toBeNull();
@@ -284,7 +283,7 @@ describe("the commits of a pull request", () => {
     vi.mocked(pullsApi.revisions).mockResolvedValue([commits[0]!]);
     render(<Shared load={async () => files()} />);
     await screen.findByText("auth/login.ts");
-    expect(screen.queryByRole("combobox", { name: "Revision" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Revision" })).toBeNull();
   });
 });
 

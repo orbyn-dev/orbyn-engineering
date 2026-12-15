@@ -85,8 +85,45 @@ export function useEngineHosts(): { hosts: HostRow[] | null; reload(): void } {
   const { reload, refreshQuietly } = read;
   useEffect(() => {
     if (!moving) return;
-    const timer = setInterval(() => void refreshQuietly(), POLL_MS);
-    return () => clearInterval(timer);
+    let timer: ReturnType<typeof setInterval> | null = null;
+    let inFlight = false;
+    let active = true;
+
+    const poll = () => {
+      if (!active || document.hidden || inFlight) return;
+      inFlight = true;
+      void Promise.resolve(refreshQuietly()).finally(() => {
+        inFlight = false;
+      });
+    };
+
+    const start = () => {
+      if (timer !== null || document.hidden) return;
+      timer = setInterval(poll, POLL_MS);
+    };
+
+    const stop = () => {
+      if (timer === null) return;
+      clearInterval(timer);
+      timer = null;
+    };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        stop();
+      } else {
+        poll();
+        start();
+      }
+    };
+
+    start();
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      active = false;
+      stop();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
   }, [moving, refreshQuietly]);
   return { hosts, reload };
 }

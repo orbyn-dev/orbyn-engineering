@@ -21,18 +21,22 @@ beforeEach(() => {
 const page = () => <SettingsScopeProvider section="threads"><ThreadsSection /></SettingsScopeProvider>;
 /** The row's select once the service's model list has arrived. */
 const titleModel = async () => {
-  const select = await screen.findByRole("combobox", { name: "Title model" });
-  await within(select).findByRole("option", { name: "Haiku 5.5" });
-  return select as HTMLSelectElement;
+  const select = await screen.findByRole("button", { name: "Title model" });
+  await waitFor(() => expect(select).toBeEnabled());
+  return select;
 };
 
 describe("Settings › Threads › Title model", () => {
   it("draws the Title model select above the Text generators heading, starting on Automatic", async () => {
+    const user = userEvent.setup();
     seedPreference(mock, "text_generation_model", "");
     render(page());
     const select = await titleModel();
-    expect(select).toHaveValue("");
-    expect(within(select).getByRole("option", { name: "Automatic" })).toHaveValue("");
+    expect(select).toHaveTextContent("Automatic");
+    await user.click(select);
+    expect(screen.getByRole("option", { name: "Automatic" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("option", { name: "Haiku 5.5" })).toBeInTheDocument();
+    await user.click(select);
 
     const row = select.closest(".setting-line") as HTMLElement;
     const heading = screen.getByRole("heading", { name: "Text generators" });
@@ -40,42 +44,49 @@ describe("Settings › Threads › Title model", () => {
   });
 
   it("lists every enabled engine's models once and shows the stored model by its label", async () => {
+    const user = userEvent.setup();
     seedPreference(mock, "text_generation_model", "haiku-5-5");
     render(page());
     const select = await titleModel();
-    expect(select).toHaveValue("haiku-5-5");
-    expect(select.selectedOptions[0]).toHaveTextContent("Haiku 5.5");
-    expect(within(select).getByRole("option", { name: "GPT-5.2 mini" })).toHaveValue("gpt-5.2-mini");
-    expect(within(select).getByRole("option", { name: "GPT-5.2 Codex" })).toHaveValue("gpt-5.2-codex");
-    expect(within(select).getByRole("option", { name: "GPT-5.2 Codex Max" })).toHaveValue("gpt-5.2-codex-max");
-    expect(within(select).getByRole("option", { name: "team-tuned-mini" })).toHaveValue("team-tuned-mini");
+    expect(select).toHaveTextContent("Haiku 5.5");
+    await user.click(select);
+    const listbox = screen.getByRole("listbox");
+    expect(within(listbox).getByRole("option", { name: "Haiku 5.5" })).toHaveAttribute("aria-selected", "true");
+    expect(within(listbox).getByRole("option", { name: "GPT-5.2 mini" })).toBeInTheDocument();
+    expect(within(listbox).getByRole("option", { name: "GPT-5.2 Codex" })).toBeInTheDocument();
+    expect(within(listbox).getByRole("option", { name: "GPT-5.2 Codex Max" })).toBeInTheDocument();
+    expect(within(listbox).getByRole("option", { name: "team-tuned-mini" })).toBeInTheDocument();
     // Automatic plus Claude's one model and Codex's four; OpenCode lists no models.
-    expect(within(select).getAllByRole("option")).toHaveLength(6);
+    expect(within(listbox).getAllByRole("option")).toHaveLength(6);
   });
 
   it("shows a stored model the service does not list as its own option", async () => {
+    const user = userEvent.setup();
     seedPreference(mock, "text_generation_model", "custom-model");
     render(page());
     const select = await titleModel();
-    expect(select).toHaveValue("custom-model");
-    expect(within(select).getByRole("option", { name: "custom-model" })).toHaveValue("custom-model");
+    expect(select).toHaveTextContent("custom-model");
+    await user.click(select);
+    expect(within(screen.getByRole("listbox")).getByRole("option", { name: "custom-model" })).toHaveAttribute("aria-selected", "true");
   });
 
   it("writes the model id and writes an empty value for Automatic through the ordinary preference save", async () => {
     const user = userEvent.setup();
     render(page());
     const select = await titleModel();
-    await user.selectOptions(select, "haiku-5-5");
+    await user.click(select);
+    await user.click(screen.getByRole("option", { name: "Haiku 5.5" }));
 
     await waitFor(() => expect(preferenceWrites()).toHaveLength(1));
     expect(preferenceWrites()[0]?.edits).toEqual({ text_generation_model: { op: "set", value: "haiku-5-5" } });
-    await waitFor(() => expect(screen.getByRole("combobox", { name: "Title model" })).toBeEnabled());
-    expect(screen.getByRole("combobox", { name: "Title model" })).toHaveValue("haiku-5-5");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Title model" })).toBeEnabled());
+    expect(screen.getByRole("button", { name: "Title model" })).toHaveTextContent("Haiku 5.5");
 
-    await user.selectOptions(screen.getByRole("combobox", { name: "Title model" }), "");
+    await user.click(screen.getByRole("button", { name: "Title model" }));
+    await user.click(screen.getByRole("option", { name: "Automatic" }));
     await waitFor(() => expect(preferenceWrites()).toHaveLength(2));
     expect(preferenceWrites()[1]?.edits).toEqual({ text_generation_model: { op: "set", value: "" } });
-    await waitFor(() => expect(screen.getByRole("combobox", { name: "Title model" })).toHaveValue(""));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Title model" })).toHaveTextContent("Automatic"));
   });
 
   it("reads the project's list and saves the row at the selected checkout", async () => {
@@ -87,13 +98,14 @@ describe("Settings › Threads › Title model", () => {
     const user = userEvent.setup();
     render(page());
 
-    const select = await screen.findByRole("combobox", { name: "Title model" });
-    await within(select).findByRole("option", { name: "Composer 1" });
-    expect(within(select).queryByRole("option", { name: "Haiku 5.5" })).toBeNull();
-    expect(select).toHaveValue("composer-1");
+    const select = await screen.findByRole("button", { name: "Title model" });
+    await waitFor(() => expect(select).toHaveTextContent("Composer 1"));
     await waitFor(() => expect(select).toBeEnabled());
+    await user.click(select);
+    expect(within(screen.getByRole("listbox")).getByRole("option", { name: "Composer 1" })).toBeInTheDocument();
+    expect(within(screen.getByRole("listbox")).queryByRole("option", { name: "Haiku 5.5" })).toBeNull();
 
-    await user.selectOptions(select, "");
+    await user.click(within(screen.getByRole("listbox")).getByRole("option", { name: "Automatic" }));
     await waitFor(() => expect(preferenceWrites()).toHaveLength(1));
     expect(preferenceWrites()[0]).toMatchObject({
       scope: { selection: { kind: "checkout", group_key: PROJECT_GROUP, project_id: PROJECT } },

@@ -216,3 +216,123 @@ it("changes owner from A to B and removes it when the trigger moves outside", ()
   fireEvent.pointerDown(screen.getByRole("button", { name: "Child inside" }));
   expect(closeB).toHaveBeenCalledOnce();
 });
+
+it("keeps dismiss stable and avoids redundant DOM attribute writes on re-renders", () => {
+  const handles: ReturnType<typeof usePopover>[] = [];
+  function StablePop({ tick }: { tick: number }) {
+    const root = useRef<HTMLDivElement>(null);
+    const handle = usePopover({ kind: "fields", root, onClose: () => undefined });
+    handles.push(handle);
+    return (
+      <div ref={root} role="dialog" aria-label="Stable">
+        <span>{tick}</span>
+      </div>
+    );
+  }
+
+  const view = render(<StablePop tick={0} />);
+  const element = screen.getByRole("dialog", { name: "Stable" });
+  const setAttr = vi.spyOn(element, "setAttribute");
+  const removeAttr = vi.spyOn(element, "removeAttribute");
+
+  view.rerender(<StablePop tick={1} />);
+  view.rerender(<StablePop tick={2} />);
+
+  expect(handles[1]).toBe(handles[0]);
+  expect(handles[2]).toBe(handles[0]);
+  expect(handles[1]?.dismiss).toBe(handles[0]?.dismiss);
+  expect(setAttr).not.toHaveBeenCalled();
+  expect(removeAttr).not.toHaveBeenCalled();
+});
+
+it("does not invoke trigger() during render while preserving Escape, Tab, and outside-click focus return", () => {
+  vi.useFakeTimers();
+  let rendering = false;
+  let triggerCallsDuringRender = 0;
+
+  function RenderPurePopover() {
+    rendering = true;
+    try {
+      const [open, setOpen] = useState(false);
+      const root = useRef<HTMLDivElement>(null);
+      const triggerRef = useRef<HTMLButtonElement>(null);
+      usePopover({
+        kind: "readonly",
+        root,
+        active: open,
+        trigger: () => {
+          if (rendering) triggerCallsDuringRender += 1;
+          return triggerRef.current;
+        },
+        onClose: () => setOpen(false),
+      });
+      return (
+        <main>
+          <button ref={triggerRef} type="button" onClick={() => setOpen(true)}>
+            open
+          </button>
+          {open ? (
+            <div ref={root} role="dialog" aria-label="RenderPure">
+              <button type="button">inside</button>
+            </div>
+          ) : null}
+          <button type="button">next</button>
+          <p id="non-focusable">plain</p>
+        </main>
+      );
+    } finally {
+      rendering = false;
+    }
+  }
+
+  try {
+    render(<RenderPurePopover />);
+    const trigger = screen.getByRole("button", { name: "open" });
+
+    // Escape returns focus to trigger.
+    trigger.focus();
+    fireEvent.click(trigger);
+    screen.getByRole("button", { name: "inside" }).focus();
+    fireEvent.keyDown(screen.getByRole("button", { name: "inside" }), { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "RenderPure" })).toBeNull();
+    expect(trigger).toHaveFocus();
+
+    // Tab moves focus to the next element after trigger.
+    fireEvent.click(trigger);
+    screen.getByRole("button", { name: "inside" }).focus();
+    fireEvent.keyDown(screen.getByRole("button", { name: "inside" }), { key: "Tab" });
+    expect(screen.queryByRole("dialog", { name: "RenderPure" })).toBeNull();
+    expect(screen.getByRole("button", { name: "next" })).toHaveFocus();
+
+    // Outside click on a non-focusable element returns focus to trigger.
+    trigger.focus();
+    fireEvent.click(trigger);
+    screen.getByRole("button", { name: "inside" }).focus();
+    fireEvent.pointerDown(document.getElementById("non-focusable")!);
+    vi.advanceTimersByTime(1);
+    expect(screen.queryByRole("dialog", { name: "RenderPure" })).toBeNull();
+    expect(trigger).toHaveFocus();
+
+    expect(triggerCallsDuringRender).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("resolves nested popover ownership without document.querySelector walks", async () => {
+  const closeA = vi.fn();
+  const user = userEvent.setup();
+  render(<NestedPage closeA={closeA} revision={0} />);
+  await user.click(screen.getByRole("button", { name: "open nested" }));
+
+  const querySpy = vi.spyOn(document, "querySelector");
+  try {
+    const insideNested = screen.getByRole("button", { name: "Nested inside" });
+    fireEvent.pointerDown(insideNested);
+    fireEvent.keyDown(insideNested, { key: "a" });
+    expect(closeA).not.toHaveBeenCalled();
+    expect(querySpy).not.toHaveBeenCalled();
+  } finally {
+    querySpy.mockRestore();
+  }
+});

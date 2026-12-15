@@ -1,6 +1,22 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import { useRef, useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { DisclosureRow, PaneSplitter, StatusPill, UsageMeter, type StatusPillTone } from "./index";
+import {
+  ContextMenu,
+  DisclosureRow,
+  NativeButton,
+  NativeSelect,
+  PaneSplitter,
+  SearchPill,
+  StatusPill,
+  ThemePreviewCard,
+  ToggleSwitch,
+  UsageMeter,
+  type ContextMenuSection,
+  type NativeSelectOption,
+  type StatusPillTone,
+  type ThemePreviewMode,
+} from "./index";
 
 describe("DisclosureRow", () => {
   it("toggles uncontrolled visibility and wires aria-expanded / aria-controls", () => {
@@ -210,5 +226,279 @@ describe("PaneSplitter", () => {
     expect(onDelta).toHaveBeenNthCalledWith(1, -10);
     expect(onDelta).toHaveBeenNthCalledWith(2, 30);
     expect(onDelta).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("NativeButton", () => {
+  it("renders variants, sizes, icon, and busy disabled state", () => {
+    const onClick = vi.fn();
+    const { rerender } = render(
+      <NativeButton variant="primary" size="lg" icon={<span data-testid="btn-icon">+</span>} onClick={onClick}>
+        Create
+      </NativeButton>,
+    );
+
+    const btn = screen.getByRole("button", { name: "Create" });
+    expect(btn).toHaveAttribute("data-variant", "primary");
+    expect(btn).toHaveAttribute("data-size", "lg");
+    expect(screen.getByTestId("btn-icon")).toBeInTheDocument();
+    fireEvent.click(btn);
+    expect(onClick).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <NativeButton variant="danger" size="sm" busy onClick={onClick}>
+        Delete
+      </NativeButton>,
+    );
+    const busyBtn = screen.getByRole("button", { name: "Delete" });
+    expect(busyBtn).toBeDisabled();
+    expect(busyBtn).toHaveAttribute("aria-busy", "true");
+    expect(busyBtn).toHaveAttribute("data-variant", "danger");
+    fireEvent.click(busyBtn);
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("ToggleSwitch", () => {
+  it("toggles aria-checked via click and label, and respects disabled", () => {
+    const onChange = vi.fn();
+    const { rerender } = render(
+      <ToggleSwitch
+        checked={false}
+        onChange={onChange}
+        label="Auto-approve reads"
+        description="Allow read-only tools without prompting"
+      />,
+    );
+
+    const sw = screen.getByRole("switch", { name: "Auto-approve reads" });
+    expect(sw).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByText("Allow read-only tools without prompting")).toBeInTheDocument();
+
+    fireEvent.click(sw);
+    expect(onChange).toHaveBeenCalledWith(true);
+
+    rerender(
+      <ToggleSwitch checked onChange={onChange} label="Auto-approve reads" />,
+    );
+    expect(sw).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(screen.getByText("Auto-approve reads"));
+    expect(onChange).toHaveBeenLastCalledWith(false);
+
+    onChange.mockClear();
+    rerender(
+      <ToggleSwitch checked disabled onChange={onChange} label="Auto-approve reads" />,
+    );
+    expect(sw).toBeDisabled();
+    fireEvent.click(sw);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+});
+
+describe("NativeSelect", () => {
+  const OPTIONS: NativeSelectOption[] = [
+    { value: "fast", label: "Fast" },
+    { value: "balanced", label: "Balanced" },
+    { value: "thorough", label: "Thorough", disabled: true },
+    { value: "max", label: "Max" },
+  ];
+
+  it("opens, navigates with arrow keys skipping disabled options, selects on Enter, and returns focus on Escape", () => {
+    function SelectHarness() {
+      const [val, setVal] = useState("fast");
+      return <NativeSelect options={OPTIONS} value={val} onChange={setVal} ariaLabel="Reasoning effort" />;
+    }
+
+    render(<SelectHarness />);
+    const trigger = screen.getByRole("button", { name: "Reasoning effort" });
+    expect(trigger).toHaveTextContent("Fast");
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+
+    fireEvent.click(trigger);
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    const listbox = screen.getByRole("listbox", { name: "Reasoning effort" });
+    expect(screen.getByRole("option", { name: "Fast" })).toHaveAttribute("aria-selected", "true");
+
+    // ArrowDown -> Balanced, ArrowDown -> skips disabled Thorough -> Max, Enter selects Max
+    fireEvent.keyDown(listbox, { key: "ArrowDown" });
+    fireEvent.keyDown(listbox, { key: "ArrowDown" });
+    fireEvent.keyDown(listbox, { key: "Enter" });
+
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    expect(trigger).toHaveTextContent("Max");
+    expect(document.activeElement).toBe(trigger);
+
+    // Reopen and press Escape -> closes and returns focus to trigger
+    fireEvent.click(trigger);
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole("option", { name: "Max" }), { key: "Escape" });
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("portals its listbox into an ancestor open dialog so top-layer modals remain interactive", () => {
+    function DialogSelectHarness() {
+      const [val, setVal] = useState("fast");
+      return (
+        <dialog open data-testid="modal-host">
+          <NativeSelect options={OPTIONS} value={val} onChange={setVal} ariaLabel="Dialog effort" />
+        </dialog>
+      );
+    }
+
+    render(<DialogSelectHarness />);
+    const dialog = screen.getByTestId("modal-host");
+    const trigger = screen.getByRole("button", { name: "Dialog effort" });
+
+    fireEvent.click(trigger);
+
+    const listbox = screen.getByRole("listbox", { name: "Dialog effort" });
+    expect(dialog.contains(listbox)).toBe(true);
+    expect(listbox.parentElement).toBe(dialog);
+    expect(listbox.parentElement).not.toBe(document.body);
+
+    fireEvent.click(screen.getByRole("option", { name: "Balanced" }));
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    expect(trigger).toHaveTextContent("Balanced");
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+  });
+});
+
+describe("ContextMenu", () => {
+  it("renders sections, dividers, shortcuts, destructive styling, and returns focus on Escape", () => {
+    const onRename = vi.fn();
+    const onDelete = vi.fn();
+
+    function MenuHarness() {
+      const anchorRef = useRef<HTMLButtonElement>(null);
+      const [open, setOpen] = useState(false);
+      const sections: ContextMenuSection[] = [
+        {
+          id: "edit",
+          items: [
+            { id: "rename", label: "Rename", shortcut: "R", onSelect: onRename },
+            { id: "pin", label: "Pin", shortcut: "P", onSelect: vi.fn() },
+          ],
+        },
+        {
+          id: "danger",
+          items: [
+            { id: "archive", label: "Archive", shortcut: "A", destructive: true, onSelect: onDelete },
+          ],
+        },
+      ];
+
+      return (
+        <>
+          <button ref={anchorRef} type="button" onClick={() => setOpen(true)}>
+            Thread actions
+          </button>
+          <ContextMenu
+            sections={sections}
+            open={open}
+            onClose={() => setOpen(false)}
+            anchorRef={anchorRef}
+            ariaLabel="Thread actions menu"
+          />
+        </>
+      );
+    }
+
+    render(<MenuHarness />);
+    const anchor = screen.getByRole("button", { name: "Thread actions" });
+    anchor.focus();
+    fireEvent.click(anchor);
+
+    const menu = screen.getByRole("menu", { name: "Thread actions menu" });
+    expect(menu).toBeInTheDocument();
+    expect(screen.getByRole("separator")).toBeInTheDocument();
+    expect(screen.getByText("R")).toBeInTheDocument();
+    expect(screen.getByText("P")).toBeInTheDocument();
+    expect(screen.getByText("A")).toBeInTheDocument();
+
+    const archiveItem = screen.getByRole("menuitem", { name: "Archive" });
+    expect(archiveItem).toHaveAttribute("data-destructive", "true");
+
+    // Escape closes and returns focus to anchor
+    fireEvent.keyDown(archiveItem, { key: "Escape" });
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(anchor);
+
+    // Reopen and click Rename
+    fireEvent.click(anchor);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
+    expect(onRename).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  });
+});
+
+describe("SearchPill", () => {
+  it("handles typing, toggles shortcut vs clear button, and invokes onClear", () => {
+    const onClear = vi.fn();
+
+    function SearchHarness() {
+      const [query, setQuery] = useState("");
+      return (
+        <SearchPill
+          value={query}
+          onChange={setQuery}
+          placeholder="Filter threads"
+          shortcut="⌘K"
+          onClear={onClear}
+        />
+      );
+    }
+
+    render(<SearchHarness />);
+    const input = screen.getByRole("searchbox", { name: "Filter threads" });
+    expect(screen.getByText("⌘K")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Clear search" })).not.toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: "native" } });
+    expect(input).toHaveValue("native");
+    expect(screen.queryByText("⌘K")).not.toBeInTheDocument();
+
+    const clearBtn = screen.getByRole("button", { name: "Clear search" });
+    fireEvent.click(clearBtn);
+    expect(input).toHaveValue("");
+    expect(onClear).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(input);
+    expect(screen.getByText("⌘K")).toBeInTheDocument();
+  });
+});
+
+describe("ThemePreviewCard", () => {
+  it("renders radio cards for Light, Dark, and Dim modes and updates selection", () => {
+    const onSelect = vi.fn();
+    const modes: Array<{ mode: ThemePreviewMode; label: string }> = [
+      { mode: "light", label: "Light" },
+      { mode: "dark", label: "Dark" },
+      { mode: "dim", label: "Dim" },
+    ];
+
+    render(
+      <div role="radiogroup" aria-label="Appearance">
+        {modes.map(({ mode, label }) => (
+          <ThemePreviewCard
+            key={mode}
+            mode={mode}
+            label={label}
+            selected={mode === "dark"}
+            onSelect={onSelect}
+          />
+        ))}
+      </div>,
+    );
+
+    const light = screen.getByRole("radio", { name: "Light" });
+    const dark = screen.getByRole("radio", { name: "Dark" });
+    const dim = screen.getByRole("radio", { name: "Dim" });
+
+    expect(light).toHaveAttribute("aria-checked", "false");
+    expect(dark).toHaveAttribute("aria-checked", "true");
+    expect(dim).toHaveAttribute("aria-checked", "false");
+
+    fireEvent.click(dim);
+    expect(onSelect).toHaveBeenCalledWith("dim");
   });
 });

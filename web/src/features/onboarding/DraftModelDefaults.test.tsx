@@ -114,7 +114,8 @@ it("eng2-draft-missing: requires a real selection before sending an occupied dra
   expect(screen.getByText("Project unavailable")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
   expect(created()).toEqual([]);
-  await user.selectOptions(screen.getByRole("combobox", { name: "Choose a project" }), "p-app");
+  await user.click(screen.getByRole("button", { name: "Choose a project" }));
+  await user.click(screen.getByRole("option", { name: /^Fixture\s*·/ }));
   expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Fixture prompt");
   expect(useUi.getState().draftProject).toBe("p-app");
   expect(created()).toEqual([]);
