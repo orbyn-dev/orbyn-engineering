@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useCrewBrief } from "../../../crew";
 import { Button } from "../../../../ui/controls";
 import { useNow } from "../../../../lib/useNow";
+import { useDocumentVisible } from "../perf/visibility";
 import { blocksApi, type BlockTerminal, type CommandBlock, type CommandBlocksApi } from "./blocksContract";
 import { BlockCard, isRunning } from "./BlockCard";
 import { FullscreenStrip } from "./FullscreenStrip";
@@ -63,7 +64,9 @@ function Live({ api, threadId, terminalId, write, onRunAgainInNewTab, interrupt,
 
   const blocks = [...earlier, ...newest.filter((one) => !earlier.some((old) => old.id === one.id))];
   const running = newest.some(isRunning);
-  const now = useNow(running);
+  const visible = useDocumentVisible();
+  const now = useNow(running && visible);
+  const wasHidden = useRef(false);
 
   // The newest page: at the start, on Try again, and every two seconds while something runs.
   useEffect(() => {
@@ -89,14 +92,21 @@ function Live({ api, threadId, terminalId, write, onRunAgainInNewTab, interrupt,
   // command). Only the production client reads while idle: the preview mock stays still, and a hidden page reads nothing.
   const quietClient = api.quietWhenEmpty === true;
   useEffect(() => {
+    if (!visible) {
+      wasHidden.current = true;
+      return;
+    }
+    const refreshNow = wasHidden.current;
+    wasHidden.current = false;
     if (load.status === "loading") return;
     if (load.status === "error" && !quietClient) return;
     if (!running && !quietClient) return;
+    if (refreshNow) setTick((value) => value + 1);
     const timer = setInterval(() => {
-      if (!document.hidden) setTick((value) => value + 1);
+      setTick((value) => value + 1);
     }, running ? POLL_MS : IDLE_POLL_MS);
     return () => clearInterval(timer);
-  }, [running, load.status, quietClient]);
+  }, [running, load.status, quietClient, visible]);
 
   const showEarlier = useCallback(async () => {
     if (paging.current || before === null) return;

@@ -272,7 +272,11 @@ export function TerminalPanel({
           const hear = search.onDidChangeResults(({ resultIndex, resultCount }) => listener({ index: resultIndex, count: resultCount }));
           return () => hear.dispose();
         },
-        clear: () => terminal.clear(),
+        clear: () => {
+          marks.clear();
+          clearReportedCommands(key);
+          terminal.clear();
+        },
         fit: resize,
         write: (data) => {
           if (!observe && socket.readyState === WebSocket.OPEN) socket.send(encoder.encode(data));
@@ -312,6 +316,7 @@ export function TerminalPanel({
         socket.onclose = null;
         socket.close();
         applyThemeRef.current = () => undefined;
+        marks.dispose();
         terminal.dispose();
       };
     });
