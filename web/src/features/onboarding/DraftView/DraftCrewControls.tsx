@@ -1,25 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { readPreferences } from "../api";
 import { useUi } from "../../../product/state/ui";
-import { BotFace, getCrewSettings, getProjectCrewProfile, postThreadChannel, useCrewFlag, useCrewProfiles } from "../../crew";
+import { BotFace, chiefUnavailable as unavailable, readChief, postThreadChannel, useCrewFlag, useCrewProfiles } from "../../crew";
 import { rememberInitialThreadMode, toolbarEffort, toolbarModel, type ChannelRouteOutcome } from "../../thread";
 
-const unavailable = "Chief of Staff is unavailable. Check your project’s Crew settings.";
 const changed = "Chief of Staff settings changed. Review the updated draft and send again.";
-
-export async function readChief(projectId: string, signal?: AbortSignal) {
-  const profile = await getProjectCrewProfile(projectId, signal);
-  if (profile.project_id !== projectId) throw new Error(unavailable);
-  if (profile.state === "unconfigured") return null;
-  const mode = profile.default_thread_mode ?? (await getCrewSettings(signal)).default_thread_mode;
-  const bot = profile.roster.find((entry) => entry.id.toLowerCase() === "chief" && entry.enabled);
-  if (profile.state !== "ready" || !bot?.provider.trim()) throw new Error(unavailable);
-  return {
-    mode, engine: bot.provider,
-    model: /^(default|antigravity-default)?$/i.test(bot.model.trim()) ? null : bot.model.trim(),
-    effort: bot.effort === "default" ? null : bot.effort,
-  };
-}
 
 type Chief = Awaited<ReturnType<typeof readChief>>;
 export type DraftCrewControls = ReturnType<typeof useDraftCrewControls>;

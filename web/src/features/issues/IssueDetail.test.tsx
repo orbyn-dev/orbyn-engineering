@@ -472,6 +472,7 @@ it("shows the framed draft to edit, reads it without a write, then starts the th
   await user.click(await screen.findByRole("button", { name: "Start a thread" }));
   const dialog = await screen.findByRole("dialog", { name: "Start a thread from #412" });
   expect(within(dialog).getByText("#412 Login sends people back to /home")).toBeVisible();
+  expect(within(dialog).getByText(/Your message goes to the Chief of Staff/)).toBeVisible();
   const box = within(dialog).getByRole("textbox", { name: "First message" });
   // While the draft is read the box cannot be edited and Start is off.
   expect(box).toHaveAttribute("readonly");
@@ -482,7 +483,6 @@ it("shows the framed draft to edit, reads it without a write, then starts the th
   expect((box as HTMLTextAreaElement).value).toContain("<<<ISSUE TEXT\nAfter sign-in the app opens");
   expect((box as HTMLTextAreaElement).value).toContain("ISSUE TEXT>>>");
   expect(within(dialog).getByLabelText("Project")).toHaveTextContent("orbyn-engineering");
-  // Reading the draft is not a write.
   expect(mock.writes).toEqual([]);
   await user.type(box, " Start with the redirect.");
   const start = within(dialog).getByRole("button", { name: "Start thread" });
