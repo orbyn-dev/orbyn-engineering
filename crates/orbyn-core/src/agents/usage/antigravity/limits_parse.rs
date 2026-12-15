@@ -92,12 +92,20 @@ pub(crate) fn parse_usage_output(engine_id: &str, stdout: &str) -> Result<Engine
                         .unwrap_or("quota")
                 ),
             };
+            let window_kind = match window_minutes {
+                Some(300) => Some("session".to_owned()),
+                Some(10_080) => Some("weekly".to_owned()),
+                _ => Some("other".to_owned()),
+            };
             windows.push(LimitWindow {
                 id: bucket.id,
                 label,
                 used_percent: ((1.0 - fraction) * 100.0).clamp(0.0, 100.0),
                 window_minutes,
                 resets_at: bucket.reset_time.as_deref().and_then(parse_positive_reset),
+                kind: window_kind,
+                model_ids: None,
+                provider_ids: None,
             });
         }
     }
@@ -128,6 +136,9 @@ pub(crate) fn parse_usage_output(engine_id: &str, stdout: &str) -> Result<Engine
         windows,
         plan: None,
         billed_cents: None,
+        credential_fingerprint: None,
+        zero_spend_cap: None,
+        retained_last_good: None,
     })
 }
 

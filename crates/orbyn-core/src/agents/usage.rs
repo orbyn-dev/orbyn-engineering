@@ -5,10 +5,14 @@
 //! writes a `session.jsonl` per session, including its subagents.
 
 mod antigravity;
+pub(crate) mod fingerprint;
 mod limits;
 #[cfg(test)]
 #[path = "usage/limits_tests.rs"]
 pub(crate) mod limits_tests;
+#[cfg(test)]
+#[path = "usage/limits_unified_tests.rs"]
+mod limits_unified_tests;
 mod opencode_usage;
 mod profile;
 mod report;

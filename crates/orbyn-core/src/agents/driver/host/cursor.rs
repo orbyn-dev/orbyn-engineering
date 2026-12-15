@@ -76,6 +76,16 @@ pub fn has_saved_browser_auth(auth_dir: &Path, instance_id: Option<&str>) -> boo
     true
 }
 
+/// Resolves `<auth_dir>/instances/<id|default>` without creating directories on disk.
+pub fn instance_state_dir(auth_dir: &Path, instance_id: Option<&str>) -> Option<PathBuf> {
+    let id = validate_instance_id(instance_id).ok()?;
+    Some(
+        auth_dir
+            .join("instances")
+            .join(id.as_deref().unwrap_or("default")),
+    )
+}
+
 /// Ensures the per-instance Cursor auth state directory exists under `data_dir` with `0o700`.
 pub fn ensure_state_dir(data_dir: &Path, instance_id: Option<&str>) -> Result<PathBuf> {
     let id = validate_instance_id(instance_id)?;
@@ -254,6 +264,9 @@ pub fn parse_limits_reply(reply: &Value) -> Result<Option<Value>> {
                 used_percent: used_percent.clamp(0.0, 100.0),
                 window_minutes,
                 resets_at,
+                kind: Some("monthly".into()),
+                model_ids: None,
+                provider_ids: None,
             })
         })
         .collect();
@@ -290,6 +303,14 @@ pub fn parse_limits_reply(reply: &Value) -> Result<Option<Value>> {
     {
         out.insert("checked_at".into(), json!(checked_at));
     }
+    if let Some(fp) = reply
+        .get("credentialFingerprint")
+        .or_else(|| reply.get("credential_fingerprint"))
+        .and_then(Value::as_str)
+        .and_then(|raw| crate::agents::usage::fingerprint::normalize_fingerprint("cursor", raw))
+    {
+        out.insert("credential_fingerprint".into(), json!(fp));
+    }
     Ok(Some(Value::Object(out)))
 }
 
@@ -306,6 +327,17 @@ pub(in crate::agents::driver::host) async fn limits(
         Err(RequestError::Unsupported(_)) => Ok(None),
         Err(error) => Err(map_error(error)),
     }
+}
+
+/// Resolves the per-instance `state_dir` from `driver.cursor_auth_dir` and calls `limits`.
+pub(in crate::agents::driver::host) async fn limits_for(
+    driver: &super::driver::HostDriver,
+) -> Result<Option<Value>> {
+    let dir = driver
+        .cursor_auth_dir
+        .as_deref()
+        .and_then(|base| instance_state_dir(base, driver.instance_id.as_deref()));
+    limits(&driver.pool, driver.instance_id.as_deref(), dir.as_deref()).await
 }
 
 async fn close_session(connection: &Connection, session_id: &str) {

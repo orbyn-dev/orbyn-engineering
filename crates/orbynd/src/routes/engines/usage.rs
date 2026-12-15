@@ -167,5 +167,6 @@ async fn redeem_reset_credit(
     let (_, config_dir, _) = state.core.engines.claude_instance_config(&id)?;
     let resolved = claude_env::resolve_config_dir(config_dir.as_deref());
     let result = credits::consume_reset_credit(resolved.as_deref(), None, &body).await?;
+    state.core.usage.forget();
     Ok(Json(result))
 }

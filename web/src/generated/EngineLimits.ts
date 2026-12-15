@@ -18,4 +18,16 @@ plan: string | null,
 /**
  * Billed amount in cents reported by the engine for the current billing period, when available.
  */
-billed_cents?: bigint, };
+billed_cents?: bigint, 
+/**
+ * Non-secret SHA-256 credential fingerprint for deduplicating pooled accounts.
+ */
+credential_fingerprint?: string, 
+/**
+ * Whether this account has a zero spend cap configured.
+ */
+zero_spend_cap?: boolean, 
+/**
+ * Whether these limits are retained from the last known good fetch after an error.
+ */
+retained_last_good?: boolean, };

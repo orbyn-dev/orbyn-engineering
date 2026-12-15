@@ -25,6 +25,9 @@ fn windows_pool_by_length_and_keep_the_worst_number() {
         windows: limit_windows(&report),
         plan: None,
         billed_cents: None,
+        credential_fingerprint: None,
+        zero_spend_cap: None,
+        retained_last_good: None,
         limits: report,
     };
     let pooled = pool_windows(&[
@@ -54,6 +57,9 @@ fn scoped_windows_keep_one_engine_in_a_shared_pool() {
         windows: limit_windows(&report),
         plan: None,
         billed_cents: None,
+        credential_fingerprint: None,
+        zero_spend_cap: None,
+        retained_last_good: None,
         limits: report,
     }]);
     assert_eq!(pooled.len(), 1);
@@ -69,6 +75,9 @@ fn unknown_lengths_do_not_pool_unrelated_windows() {
         checked_at: String::new(),
         plan: None,
         billed_cents: None,
+        credential_fingerprint: None,
+        zero_spend_cap: None,
+        retained_last_good: None,
         limits: Value::Null,
         windows: labels
             .iter()
@@ -79,6 +88,9 @@ fn unknown_lengths_do_not_pool_unrelated_windows() {
                 used_percent: 20.0,
                 window_minutes: None,
                 resets_at: None,
+                kind: None,
+                model_ids: None,
+                provider_ids: None,
             })
             .collect(),
     };

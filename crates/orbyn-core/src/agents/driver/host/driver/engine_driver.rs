@@ -121,6 +121,9 @@ impl EngineDriver for HostDriver {
         &self,
         instance: &orbyn_contracts::ProviderInstance,
     ) -> Option<Arc<dyn EngineDriver>> {
+        if self.pool.family == "cursor" {
+            return Some(self.cursor_instance(instance));
+        }
         let inner = self.inner.instance(instance)?;
         if self.pool.family == "claude" {
             return Some(self.claude_instance(inner, instance));
@@ -213,7 +216,7 @@ impl EngineDriver for HostDriver {
         };
         let options = match family.as_str() {
             "claude" => self.claude_options(&spec, claude_path.as_deref(), &engine),
-            "cursor" => options::cursor(&spec),
+            "cursor" => self.cursor_open_options(&spec),
             "muse" => options::muse(&spec),
             "opencode" => options::opencode(&spec),
             "pi" => options::pi(&spec, &self.program, &self.args)?,
@@ -336,7 +339,7 @@ impl EngineDriver for HostDriver {
 
     async fn limits(&self) -> Result<Option<Value>> {
         match self.pool.family.as_str() {
-            "cursor" => crate::agents::driver::host::cursor::limits(&self.pool, None, None).await,
+            "cursor" => crate::agents::driver::host::cursor::limits_for(self).await,
             "muse" => muse_opencode::muse_limits(self).await,
             "opencode" => muse_opencode::opencode_limits(self).await,
             _ => self.inner.limits().await,
@@ -400,15 +403,7 @@ impl EngineDriver for HostDriver {
         before_turn: &str,
     ) -> Result<Option<String>> {
         if self.pool.family == "cursor" {
-            return crate::agents::driver::host::cursor::revert_session(
-                &self.pool,
-                cwd,
-                session,
-                before_turn,
-                None,
-                None,
-            )
-            .await;
+            return self.cursor_revert_session(cwd, session, before_turn).await;
         }
         if self.pool.family == "pi" {
             return crate::agents::driver::host::pi_session::revert(
@@ -540,12 +535,7 @@ impl EngineDriver for HostDriver {
 
     async fn one_shot(&self, prompt: &str, model: Option<&str>) -> Result<String> {
         match self.pool.family.as_str() {
-            "cursor" => {
-                crate::agents::driver::host::cursor::one_shot(
-                    &self.pool, prompt, model, None, None, None,
-                )
-                .await
-            }
+            "cursor" => self.cursor_one_shot(prompt, model, None).await,
             "muse" | "opencode" => muse_opencode::host_one_shot(self, prompt, model).await,
             "pi" => {
                 crate::agents::driver::host::pi_one_shot::one_shot(
@@ -567,15 +557,7 @@ impl EngineDriver for HostDriver {
         match self.pool.family.as_str() {
             "cursor" => {
                 let dir = crate::agents::driver::ProbeDir::new()?;
-                crate::agents::driver::host::cursor::one_shot(
-                    &self.pool,
-                    prompt,
-                    model,
-                    Some(dir.path()),
-                    None,
-                    None,
-                )
-                .await
+                self.cursor_one_shot(prompt, model, Some(dir.path())).await
             }
             "muse" | "opencode" => muse_opencode::host_one_shot(self, prompt, model).await,
             "pi" => {

@@ -13,15 +13,10 @@ use crate::agents::driver::{EngineDriver, UpdatePlan};
 use crate::error::{CoreError, Result};
 
 impl EngineManager {
-    /// Limits-only discovery: ids of installed non-Claude engines. It filters by
-    /// family before any probe (Claude and its instances are never started) and
-    /// only checks the CLI path, so it never waits on an update lookup.
+    /// Limits-only discovery: ids of all installed engines (including Claude and its
+    /// instances). Only checks the CLI path, so it never waits on an update lookup.
     pub(crate) async fn limits_engine_ids(&self) -> Result<Vec<String>> {
-        let drivers: Vec<_> = self
-            .all_drivers()?
-            .into_iter()
-            .filter(|driver| driver.family() != "claude")
-            .collect();
+        let drivers = self.all_drivers()?;
         let probes = drivers.iter().map(|driver| driver.probe());
         let probed = futures_util::future::join_all(probes).await;
         Ok(drivers
@@ -30,6 +25,37 @@ impl EngineManager {
             .filter(|(_, probe)| probe.path.is_some())
             .map(|(driver, _)| driver.descriptor().id)
             .collect())
+    }
+
+    /// Resolves `(cursor_auth_dir, claude_instance_config_dir)` for non-secret credential
+    /// fingerprinting without touching or creating files on disk.
+    pub(crate) fn limit_fingerprint_paths(
+        &self,
+        id: &str,
+        family: &str,
+    ) -> (Option<std::path::PathBuf>, Option<std::path::PathBuf>) {
+        let cursor_auth_dir = self.config.cursor_auth_dir.clone();
+        let instance_config_dir = if family == "claude" && id != "claude" {
+            self.instances()
+                .ok()
+                .and_then(|list| list.into_iter().find(|one| one.id == id))
+                .and_then(|one| one.config_dir)
+                .and_then(|raw| {
+                    let trimmed = raw.trim();
+                    if trimmed.is_empty() || trimmed.contains('\0') {
+                        None
+                    } else if let Some(rest) = trimmed.strip_prefix("~/") {
+                        crate::util::home_dir().map(|home| home.join(rest))
+                    } else if trimmed == "~" {
+                        crate::util::home_dir()
+                    } else {
+                        Some(std::path::PathBuf::from(trimmed))
+                    }
+                })
+        } else {
+            None
+        };
+        (cursor_auth_dir, instance_config_dir)
     }
 
     /// The `enable_provider_update_checks` setting: whether engine CLI versions and model

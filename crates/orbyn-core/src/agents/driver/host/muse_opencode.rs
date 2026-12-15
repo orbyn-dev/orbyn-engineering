@@ -3,13 +3,130 @@
 //! Kept outside `driver/engine_driver.rs` so family-specific RPC shapes (`models`, `usage`,
 //! `limits`, `oneShot`, and attachment support) stay modular and easy to test.
 
-use serde_json::{Value, json};
+use orbyn_contracts::LimitWindow;
+use serde_json::{Map, Value, json};
 
 use super::acp;
 use super::connection::RequestError;
 use super::driver::{HostDriver, refused};
 use crate::agents::driver::{ModelCatalog, ProbeDir};
 use crate::error::{CoreError, Result};
+
+fn non_empty_str<'a>(value: &'a Value, keys: &[&str]) -> Option<&'a str> {
+    keys.iter()
+        .find_map(|key| value.get(*key).and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+}
+
+fn string_list(value: Option<&Value>) -> Option<Vec<String>> {
+    let items: Vec<String> = value?
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+        .collect();
+    (!items.is_empty()).then_some(items)
+}
+
+fn infer_window_kind(id: &str, window_minutes: Option<u64>) -> String {
+    if window_minutes.is_some_and(|mins| mins >= 43_200) || id.contains("monthly") {
+        "monthly".to_owned()
+    } else if window_minutes.is_some_and(|mins| mins >= 10_080) || id.contains("weekly") {
+        "weekly".to_owned()
+    } else if window_minutes.is_some() || id.contains("rolling") || id.contains("session") {
+        "session".to_owned()
+    } else {
+        "other".to_owned()
+    }
+}
+
+/// Normalizes camelCase or snake_case host `limits` / `usage` replies into snake_case `LimitWindow` JSON.
+pub(crate) fn normalize_host_limits(family: &str, reply: &Value) -> Result<Option<Value>> {
+    if reply.is_null() {
+        return Ok(None);
+    }
+    if reply.get("unavailable").and_then(Value::as_str) == Some("probeFailed") {
+        let message = non_empty_str(reply, &["message"])
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("{family} could not read usage limits."));
+        return Err(CoreError::EngineUnavailable(message));
+    }
+
+    let windows: Vec<LimitWindow> = reply
+        .get("windows")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            let id = non_empty_str(item, &["id"])?.to_owned();
+            let label = non_empty_str(item, &["label"]).unwrap_or(&id).to_owned();
+            let used_percent = item
+                .get("usedPercent")
+                .or_else(|| item.get("used_percent"))
+                .and_then(Value::as_f64)
+                .filter(|value| value.is_finite())?
+                .clamp(0.0, 100.0);
+            let window_minutes = item
+                .get("windowDurationMins")
+                .or_else(|| item.get("windowMinutes"))
+                .or_else(|| item.get("window_minutes"))
+                .and_then(Value::as_u64);
+            let resets_at = non_empty_str(item, &["resetsAt", "resets_at"]).map(str::to_owned);
+            let kind = non_empty_str(item, &["kind"])
+                .map(str::to_owned)
+                .or_else(|| Some(infer_window_kind(&id, window_minutes)));
+            let model_ids = string_list(item.get("modelIds").or_else(|| item.get("model_ids")));
+            let provider_ids =
+                string_list(item.get("providerIds").or_else(|| item.get("provider_ids")));
+            Some(LimitWindow {
+                id,
+                label,
+                used_percent,
+                window_minutes,
+                resets_at,
+                kind,
+                model_ids,
+                provider_ids,
+            })
+        })
+        .collect();
+
+    if windows.is_empty() {
+        return Ok(None);
+    }
+
+    let mut out = Map::new();
+    out.insert("windows".into(), serde_json::to_value(&windows)?);
+    if let Some(plan) = non_empty_str(reply, &["planType", "plan", "authLabel"]) {
+        out.insert("planType".into(), json!(plan));
+    }
+    if let Some(fp) = non_empty_str(reply, &["credential_fingerprint", "credentialFingerprint"])
+        .and_then(|raw| crate::agents::usage::fingerprint::normalize_fingerprint(family, raw))
+    {
+        out.insert("credential_fingerprint".into(), json!(fp));
+    }
+    if let Some(zero_spend_cap) = reply
+        .get("zero_spend_cap")
+        .or_else(|| reply.get("zeroSpendCap"))
+        .and_then(Value::as_bool)
+    {
+        out.insert("zero_spend_cap".into(), json!(zero_spend_cap));
+    }
+    if let Some(billed_cents) = reply
+        .get("billed_cents")
+        .or_else(|| reply.get("billedCents"))
+        .and_then(Value::as_i64)
+    {
+        out.insert("billed_cents".into(), json!(billed_cents));
+    }
+    if let Some(checked_at) = non_empty_str(reply, &["checkedAt", "checked_at"]) {
+        out.insert("checked_at".into(), json!(checked_at));
+    }
+    Ok(Some(Value::Object(out)))
+}
 
 /// Whether `family` accepts file attachments in its host `send` payload.
 pub(super) fn supports_attachments(family: &str) -> bool {
@@ -43,10 +160,12 @@ pub(super) async fn muse_limits(driver: &HostDriver) -> Result<Option<Value>> {
         .await
         .map_err(|unavailable| CoreError::EngineUnavailable(unavailable.0))?;
     match connection.request("usage", json!({})).await {
-        Ok(reply) => Ok(reply
-            .get("limits")
-            .filter(|limits| !limits.is_null())
-            .cloned()),
+        Ok(reply) => match reply.get("limits") {
+            Some(limits) if !limits.is_null() => normalize_host_limits("muse", limits),
+            Some(_) if reply.get("unavailable").is_some() => normalize_host_limits("muse", &reply),
+            Some(_) => Ok(None),
+            None => normalize_host_limits("muse", &reply),
+        },
         Err(RequestError::Unsupported(_)) => Ok(None),
         Err(error) => Err(refused(error)),
     }
@@ -68,9 +187,15 @@ pub(super) async fn opencode_limits(driver: &HostDriver) -> Result<Option<Value>
             if reply.is_null() {
                 Ok(None)
             } else if let Some(limits) = reply.get("limits") {
-                Ok((!limits.is_null()).then(|| limits.clone()))
+                if !limits.is_null() {
+                    normalize_host_limits("opencode", limits)
+                } else if reply.get("unavailable").is_some() {
+                    normalize_host_limits("opencode", &reply)
+                } else {
+                    Ok(None)
+                }
             } else {
-                Ok(Some(reply))
+                normalize_host_limits("opencode", &reply)
             }
         }
         Err(RequestError::Unsupported(_)) => Ok(None),
@@ -122,5 +247,80 @@ pub(super) async fn host_one_shot(
             "This engine cannot answer a one-off request.".into(),
         )),
         Err(error) => Err(refused(error)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalize_host_limits_handles_opencode_and_muse_shapes() {
+        let opencode = normalize_host_limits(
+            "opencode",
+            &json!({
+                "plan": "go",
+                "credentialFingerprint": "raw-token-marker",
+                "zeroSpendCap": true,
+                "billedCents": 1200,
+                "windows": [{
+                    "id": "go_rolling",
+                    "usedPercent": 42.5,
+                    "windowMinutes": 300,
+                    "resetsAt": "2027-01-15T08:00:00Z",
+                    "modelIds": ["openai/gpt-5"],
+                    "providerIds": ["openai"]
+                }]
+            }),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(opencode["planType"], "go");
+        assert_eq!(opencode["zero_spend_cap"], true);
+        assert_eq!(opencode["billed_cents"], 1200);
+        assert!(
+            opencode["credential_fingerprint"]
+                .as_str()
+                .unwrap()
+                .starts_with("opencode:fp:")
+        );
+        assert!(!opencode.to_string().contains("raw-token-marker"));
+        assert_eq!(opencode["windows"][0]["label"], "go_rolling");
+        assert_eq!(opencode["windows"][0]["used_percent"], 42.5);
+        assert_eq!(opencode["windows"][0]["window_minutes"], 300);
+        assert_eq!(opencode["windows"][0]["kind"], "session");
+        assert_eq!(opencode["windows"][0]["model_ids"], json!(["openai/gpt-5"]));
+        assert_eq!(opencode["windows"][0]["provider_ids"], json!(["openai"]));
+
+        let muse = normalize_host_limits(
+            "muse",
+            &json!({
+                "authLabel": "tier-1",
+                "windows": [
+                    { "id": "session", "kind": "session", "label": "Session", "usedPercent": 15.0, "windowDurationMins": 300, "resetsAt": "2027-01-15T08:00:00Z" },
+                    { "id": "weekly", "kind": "weekly", "label": "Weekly", "usedPercent": 110.0, "windowDurationMins": 10080 }
+                ]
+            }),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(muse["planType"], "tier-1");
+        assert_eq!(muse["windows"][0]["kind"], "session");
+        assert_eq!(muse["windows"][1]["used_percent"], 100.0);
+
+        let err = normalize_host_limits(
+            "opencode",
+            &json!({ "unavailable": "probeFailed", "message": "boom" }),
+        )
+        .unwrap_err();
+        assert!(matches!(err, CoreError::EngineUnavailable(msg) if msg == "boom"));
+        assert!(
+            normalize_host_limits(
+                "opencode",
+                &json!({ "unavailable": "unsupported", "windows": [] })
+            )
+            .unwrap()
+            .is_none()
+        );
     }
 }

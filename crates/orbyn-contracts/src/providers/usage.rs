@@ -142,6 +142,18 @@ pub struct EngineLimits {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub billed_cents: Option<i64>,
+    /// Non-secret SHA-256 credential fingerprint for deduplicating pooled accounts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub credential_fingerprint: Option<String>,
+    /// Whether this account has a zero spend cap configured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub zero_spend_cap: Option<bool>,
+    /// Whether these limits are retained from the last known good fetch after an error.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub retained_last_good: Option<bool>,
 }
 }
 
@@ -153,6 +165,16 @@ pub struct LimitWindow {
     pub used_percent: f64,
     pub window_minutes: Option<u64>,
     pub resets_at: Option<String>,
+    /// `"session" | "weekly" | "monthly" | "other"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub model_ids: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub provider_ids: Option<Vec<String>>,
 }
 }
 
@@ -165,6 +187,9 @@ pub struct PooledWindow {
     /// The soonest reset among the engines counted.
     pub resets_at: Option<String>,
     pub engines: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub account_count: Option<u32>,
 }
 }
 
