@@ -9,7 +9,7 @@ import { useSidebarDrawer } from "../../product/shell/sidebarDrawer";
 import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
 import { installMockFetch, setViewportWidth } from "../../test-support";
-import { useFocusView } from "../focusView";
+import { useFocusView } from "../../product/shell/focusView";
 import { editing, openThread, runShellCommand } from "./commands";
 
 const lifecycle = (patch: Partial<NonNullable<Thread["lifecycle"]>> = {}) => ({
@@ -216,6 +216,9 @@ describe("the sidebar command", () => {
     setViewportWidth(1100);
     useUi.setState({ sidebarCollapsed: false });
     const page = route("#/threads/t1");
+    expect(runShellCommand("focus.toggle", route("#/new"))).toBe(false);
+    expect(runShellCommand("focus.toggle", page)).toBe(false);
+    storeThread(thread("t1"));
     expect(runShellCommand("focus.toggle", page)).toBe(true);
     expect(useFocusView.getState().active).toBe(true);
     expect(runShellCommand("sidebar.toggle", page)).toBe(true);

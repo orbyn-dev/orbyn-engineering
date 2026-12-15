@@ -135,8 +135,8 @@ describe("App against the mock API", () => {
     render(<App />);
     const nav = await screen.findByRole("navigation", { name: "Workspace" });
     await within(nav).findByText("Upgrade tokio and fix the fallout");
-    await user.click(within(nav).getByRole("button", { name: /^Search$/ }));
-    const palette = await screen.findByRole("dialog", { name: "Command palette" });
+    await user.click(within(nav).getByRole("button", { name: /^Search chats$/ }));
+    const palette = await screen.findByRole("dialog", { name: "Search chats" });
     await user.type(within(palette).getByRole("combobox"), "tokio");
     expect(await within(palette).findByText("Upgrade tokio and fix the fallout")).toBeInTheDocument();
   });
@@ -524,7 +524,7 @@ describe("App against the mock API", () => {
     expect(await screen.findByRole("heading", { name: /What should we build in/ })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Projects" })).toBeNull();
     await user.keyboard("{Control>}k{/Control}");
-    const palette = await screen.findByRole("dialog", { name: "Command palette" });
+    const palette = await screen.findByRole("dialog", { name: "Search chats" });
     await user.click(within(palette).getByRole("button", { name: "Welcome" }));
     expect(await screen.findByRole("region", { name: "Projects" })).toBeInTheDocument();
     expect(window.location.hash).toBe("#/welcome");
@@ -770,10 +770,10 @@ describe("App against the mock API", () => {
     render(<App />);
     await screen.findAllByText("Upgrade tokio and fix the fallout");
     await user.keyboard("{Control>}k{/Control}");
-    const palette = await screen.findByRole("dialog", { name: "Command palette" });
+    const palette = await screen.findByRole("dialog", { name: "Search chats" });
     await user.type(within(palette).getByRole("combobox"), "tokio{Enter}");
     await waitFor(() => expect(window.location.hash).toBe("#/threads/t-failed"));
-    expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Search chats" })).toBeNull();
   });
 
   it("opens the file picker while saved keybindings are still loading", async () => {

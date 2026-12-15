@@ -50,7 +50,7 @@ import { quickFocus } from "../pollSchedule";
 import { useGlobalKeys } from "./keys";
 import { BackgroundAnnouncer, useThreadNotifications } from "./notifications";
 import { useRailFocus } from "./navigation/railFocus";
-import { useFocusView } from "../focusView";
+import { useFocusView } from "../../product/shell/focusView";
 import { useRouteFocus, useToastClearance } from "./focus";
 import { RouteView, ScreenPainted, type PageRoute } from "./routes";
 import { ScreenBoundary } from "./ScreenBoundary";
@@ -98,7 +98,12 @@ export function Shell() {
   const ideStatus = useIdeMode((state) => state.status);
   const localMode = useIdeMode((state) => state.localMode);
   const nativeCode = Boolean(ideStatus?.available && ideStatus.mode === "ide");
-  const focused = useFocusView((state) => state.active);
+  const focusThread = useFocusView((state) => state.threadId);
+  const focused = focusThread !== null && route.name === "thread" && route.id === focusThread
+    && layout !== "small" && layout !== "phone" && !nativeCode && localMode !== "ide";
+  useLayoutEffect(() => {
+    if (focusThread !== null && !focused) useFocusView.getState().leave();
+  }, [focused, focusThread]);
   const integratedIde = Boolean(!ideStatus?.available && localMode === "ide");
   useLayoutEffect(() => {
     useUi.getState().setIdeIntegrated(integratedIde);

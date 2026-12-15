@@ -10,7 +10,7 @@ test("eng2-quick-jump: narrow keyboard search distinguishes threads and opens th
     if (path.includes("session-plan")) reads.push(path);
   });
   await page.keyboard.press("ControlOrMeta+k");
-  const palette = page.getByRole("dialog", { name: "Command palette" });
+  const palette = page.getByRole("dialog", { name: "Search chats" });
   const field = palette.getByRole("combobox", { name: "Search" });
   await field.fill("invoice");
   const dates = palette.getByRole("button", { name: /Check invoice dates orbyn-engineering-app · fix\/dates/ });

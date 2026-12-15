@@ -1,3 +1,5 @@
+import { useLayoutWidth } from "../../../lib/useLayout";
+import { canFocusChat, useFocusView } from "../../../product/shell/focusView";
 import { openProjectOverview } from "../overview/overviewState";
 import { Activity, LayoutDashboard, File, FolderPlus, GitPullRequest, Inbox, ListChecks, MessageSquare, RotateCcw, Search, Settings, ShieldCheck, SlidersHorizontal, Sparkles, SquarePen, SunMoon, TextSearch, Users } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -38,6 +40,7 @@ interface Entry {
     | "project-overview"
     | "search-steps"
     | { overview: string }
+    | "toggle-focus"
     | "toggle-theme"
     | "restart-session"
     | "welcome-steps"
@@ -59,6 +62,9 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
   const projects = useVisibleProjects();
   const [query, setQuery] = useState("");
   const route = useRoute();
+  const layout = useLayoutWidth();
+  const focused = useFocusView((state) => state.active);
+  const focusAllowed = start === "root" && canFocusChat(route.name === "thread" ? threads[route.id] : undefined, layout);
   const connection = useConnectionKind();
   const remote = useConnection((state) => state.remote);
   const projectId = useWorkspace((state) => route.name === "thread" ? eligiblePlanThread(state, route.id) : null);
@@ -73,7 +79,7 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
     dialog.showModal();
     return () => {
       if (dialog.open) dialog.close();
-      if (opener?.isConnected) opener.focus();
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
     };
   }, []);
 
@@ -85,6 +91,40 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
   const { pulls, status: pullStatus, retry: retryPulls } = usePullSearch(query, !searchTitle[start] && !pickingProject);
   const plans = usePlanSearch(start === "root" && !adding && !pickingProject && query.trim().length >= 2);
   const [book, setBook] = useState(() => loadFrecency());
+  const chatIndex = useMemo(() => {
+    if (start !== "root") return { recent: [], workers: new Set<string>() };
+    const names = new Map<string, number>();
+    for (const project of allProjects ?? []) names.set(project.name, (names.get(project.name) ?? 0) + 1);
+    const projectLabels = new Map(allProjects?.map((project) => [
+      project.id, (names.get(project.name) ?? 0) > 1 ? project.name + " · " + project.path : project.name,
+    ]));
+    const workers = new Set<string>();
+    const rows = Object.values(threads).filter((thread) => {
+      if (["side", "subagent", "crew"].includes(thread.lifecycle?.relation ?? "")) {
+        workers.add(thread.id);
+        return false;
+      }
+      return !thread.lifecycle?.archived_at;
+    }).sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+    const repeats = new Set<string>();
+    const seen = new Set<string>();
+    const chats = rows.map((thread) => {
+      const project = thread.scratch ? "No project" : projectLabels.get(thread.project_id) ?? "Project unavailable";
+      const context = [project, thread.worktree?.branch].filter(Boolean).join(" · ");
+      const key = JSON.stringify([thread.title, context]);
+      if (seen.has(key)) repeats.add(key);
+      seen.add(key);
+      return { thread, context, key };
+    });
+    return { workers, recent: chats.map(({ thread, context, key }) => ({
+      key: thread.id, track: true, group: "Chats", label: thread.title,
+      meta: compactAge(thread.updated_at),
+      context: repeats.has(key) ? context + " · " + thread.id.slice(-8) : context,
+      search: context,
+      icon: <MessageSquare size={16} aria-hidden />,
+      route: { name: "thread", id: thread.id } as Route,
+    })) };
+  }, [allProjects, threads, start]);
   const entries = useMemo<Entry[]>(() => {
     if (searchTitle[start]) {
       // Every row carries the repository and thread its read named, so picking one opens it there whatever the chip or the
@@ -105,17 +145,22 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
       }));
     }
     const actions: Entry[] = [
-      { key: "theme", group: "Actions", label: "Toggle theme", icon: <SunMoon size={16} aria-hidden />, route: "toggle-theme" },
-      { key: "new", group: "Actions", label: "New chat", icon: <SquarePen size={16} aria-hidden />, route: { name: "new", projectId: null } },
-      { key: "new-in", group: "Actions", label: "New chat in...", icon: <SquarePen size={16} aria-hidden />, route: "new-in" },
-      ...(projects?.length ? [{ key: "project-overview", group: "Actions", label: "Project overview", icon: <LayoutDashboard size={16} aria-hidden />, route: "project-overview" as const }] : []),
-      ...(canSearch ? [{ key: "search-steps", group: "Actions", label: "Search plan steps", icon: <ListChecks size={16} aria-hidden />, route: "search-steps" as const }] : []),
-      { key: "welcome", group: "Actions", label: "Welcome", icon: <Sparkles size={16} aria-hidden />, route: { name: "welcome" } as Route },
-      { key: "welcome-steps", group: "Actions", label: "Welcome steps", icon: <Sparkles size={16} aria-hidden />, route: "welcome-steps" },
-      { key: "add", group: "Actions", label: "Add project", icon: <FolderPlus size={16} aria-hidden />, route: "add-project" },
+      ...(focusAllowed ? [{
+        key: "focus", group: "Commands", label: focused ? "Exit Focus view" : "Focus view",
+        meta: focused ? "Restore chat panes" : "Hide sidebar and side panel",
+        icon: <MessageSquare size={16} aria-hidden />, route: "toggle-focus" as const,
+      }] : []),
+      { key: "theme", group: "Commands", label: "Toggle theme", icon: <SunMoon size={16} aria-hidden />, route: "toggle-theme" },
+      { key: "new", group: "Commands", label: "New chat", icon: <SquarePen size={16} aria-hidden />, route: { name: "new", projectId: null } },
+      { key: "new-in", group: "Commands", label: "New chat in...", icon: <SquarePen size={16} aria-hidden />, route: "new-in" },
+      ...(projects?.length ? [{ key: "project-overview", group: "Commands", label: "Project overview", icon: <LayoutDashboard size={16} aria-hidden />, route: "project-overview" as const }] : []),
+      ...(canSearch ? [{ key: "search-steps", group: "Commands", label: "Search plan steps", icon: <ListChecks size={16} aria-hidden />, route: "search-steps" as const }] : []),
+      { key: "welcome", group: "Commands", label: "Welcome", icon: <Sparkles size={16} aria-hidden />, route: { name: "welcome" } as Route },
+      { key: "welcome-steps", group: "Commands", label: "Welcome steps", icon: <Sparkles size={16} aria-hidden />, route: "welcome-steps" },
+      { key: "add", group: "Commands", label: "Add project", icon: <FolderPlus size={16} aria-hidden />, route: "add-project" },
       ...(parseRoute(window.location.hash).name === "thread"
         ? [
-            { key: "restart", group: "Actions", label: "Restart agent session", icon: <RotateCcw size={16} aria-hidden />, route: "restart-session" as const },
+            { key: "restart", group: "Commands", label: "Restart agent session", icon: <RotateCcw size={16} aria-hidden />, route: "restart-session" as const },
           ]
         : []),
       ...(crewPreview
@@ -178,35 +223,19 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
         route: { name: "settings", section } as Route,
       })),
     ];
-    const projectNames = new Map(allProjects?.map((project) => [project.id, project.name]));
-    const recent = Object.values(threads)
-      .filter((thread) => !thread.lifecycle?.archived_at)
-      .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
-      .map((thread) => {
-        const project = thread.scratch ? "No project" : projectNames.get(thread.project_id) ?? "Project unavailable";
-        const context = [project, thread.worktree?.branch].filter(Boolean).join(" · ");
-        return {
-          key: thread.id,
-          track: true,
-          group: "Threads",
-          label: thread.title,
-          meta: compactAge(thread.updated_at),
-          context,
-          search: context,
-          icon: <MessageSquare size={16} aria-hidden />,
-          route: { name: "thread", id: thread.id } as Route,
-        };
-      });
+    const { recent, workers } = chatIndex;
     const needle = query.trim().toLowerCase();
     const inProjects: Entry[] = (projects ?? []).map((project) => ({
       key: `in:${project.id}`,
       group: picker === "project-overview" ? "Project overview" : "Projects",
       label: project.name,
-      meta: picker === "project-overview" ? project.path : undefined,
+      context: picker === "new-in" ? undefined : project.path,
+      search: project.path,
       icon: <ProjectBadge name={project.name} project={project} />,
-      route: picker === "project-overview" ? { overview: project.id } : { name: "new", projectId: project.id },
+      route: picker === "new-in" ? { name: "new", projectId: project.id }
+        : picker === "project-overview" ? { overview: project.id } : { name: "project", projectId: project.id },
     }));
-    const attached: Entry[] = plans.rows.map(({ plan, project, thread }) => ({
+    const attached: Entry[] = plans.rows.filter(({ thread }) => !workers.has(thread.id)).map(({ plan, project, thread }) => ({
       key: `plan:${thread.id}:${plan.revision}`,
       group: "Attached plans",
       label: plan.title,
@@ -215,13 +244,16 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
       icon: <ListChecks size={16} aria-hidden />,
       route: { name: "thread", id: thread.id },
     }));
-    const all = pickingProject ? inProjects : [...actions, ...recent, ...attached];
+    if (!needle && !pickingProject) {
+      return [...recent.slice(0, 8).map((entry) => ({ ...entry, group: "Recent chats" })), ...inProjects.slice(0, 6), ...actions];
+    }
+    const all = pickingProject ? inProjects : [...recent, ...inProjects, ...actions, ...attached];
     const words = needle.split(/\s+/).filter(Boolean);
     const found = (entry: Entry) => {
       const text = `${entry.label} ${entry.search ?? ""}`.toLowerCase();
       return words.every((word) => text.includes(word));
     };
-    const inMessages: Entry[] = messages.map((hit) => ({
+    const inMessages: Entry[] = messages.filter((hit) => !workers.has(hit.thread_id)).map((hit) => ({
       key: `message:${hit.thread_id}:${hit.message_id}:${hit.seq}`,
       group: "Messages",
       label: hit.snippet,
@@ -243,7 +275,7 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
         }));
     const matching = needle ? [...all, ...inPulls].filter(found) : all;
     return [...rankEntries(matching, query, book, Date.now()).slice(0, 50), ...inMessages];
-  }, [threads, query, picker, pickingProject, projects, allProjects, fileFound, start, messages, accountOn, crewPreview, pulls, book, plans.rows, canSearch]);
+  }, [chatIndex, focusAllowed, focused, query, picker, pickingProject, projects, allProjects, fileFound, start, messages, accountOn, crewPreview, pulls, book, plans.rows, canSearch]);
 
   useLayoutEffect(() => {
     ref.current?.querySelector<HTMLElement>("#palette-list button[data-active]")?.scrollIntoView?.({ block: "nearest" });
@@ -256,6 +288,12 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
       const next = recordUse(book, entry.key, Date.now());
       setBook(next);
       saveFrecency(next);
+    }
+    if (entry.route === "toggle-focus") {
+      if (!focusAllowed || route.name !== "thread") return;
+      onClose();
+      useFocusView.getState().toggle(route.id);
+      return;
     }
     if (entry.route === "search-steps") {
       if (canSearch && route.name === "thread" && projectId) {
@@ -324,7 +362,7 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       const step = event.key === "ArrowDown" ? 1 : -1;
-      setActive((active + step + entries.length) % Math.max(entries.length, 1));
+      setActive((Math.min(active, entries.length - 1) + step + entries.length) % Math.max(entries.length, 1));
     } else if (event.key === "Enter") {
       event.preventDefault();
       choose(entries[Math.min(active, entries.length - 1)]);
@@ -338,7 +376,7 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
       ref={ref}
       className="palette"
       data-subdialog={subdialog || undefined}
-      aria-label="Command palette"
+      aria-label={start === "root" ? "Search chats" : "Command palette"}
       onCancel={(event) => {
         event.preventDefault();
         if (stepSource) setStepSource(null);
@@ -367,7 +405,8 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
           aria-expanded
           aria-controls="palette-list"
           aria-label="Search"
-          placeholder={searchTitle[start] ?? "Search or jump…"}
+          aria-activedescendant={entries.length ? "palette-entry-" + Math.min(active, entries.length - 1) : undefined}
+          placeholder={searchTitle[start] ?? (pickingProject ? "Search projects" : "Search chats, projects and commands")}
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
@@ -396,6 +435,7 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
               {heading ? <div className="palette-group">{heading}</div> : null}
               <button
                 type="button"
+                id={"palette-entry-" + at}
                 aria-label={entry.context ? [entry.label, entry.context, entry.meta].filter(Boolean).join(" ") : undefined}
                 data-active={at === Math.min(active, entries.length - 1) || undefined}
                 onMouseEnter={() => setActive((prev) => (prev === at ? prev : at))}

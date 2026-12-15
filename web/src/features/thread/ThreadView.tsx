@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { Project } from "../../api/types";
 import { useLingering, useSettledAfter } from "../../lib/lingering";
+import { useFocusView } from "../../product/shell/focusView";
 import { panelOverlays, useLayoutWidth } from "../../lib/useLayout";
 import { usePanelMotion } from "../../product/panels/panelAnimations";
 import { useCommand } from "../../product/shell/shortcuts";
@@ -150,7 +151,18 @@ export function ThreadView({ id }: { id: string }) {
   useLayoutEffect(() => {
     useUi.getState().setPanelNarrow(phone);
   }, [phone]);
-  const panelOpen = panelPref;
+  const focused = useFocusView((state) => state.threadId === id);
+  const panelOpen = panelPref && !focused;
+  const wasFocused = useRef(false);
+  useLayoutEffect(() => {
+    if (focused || wasFocused.current) {
+      const target = !focused && panelPref && maximized
+        ? document.querySelector<HTMLElement>(".context button")
+        : composerField.current;
+      target?.focus({ preventScroll: true });
+    }
+    wasFocused.current = focused;
+  }, [focused, panelPref, maximized]);
   const effectivePanelOpen = panelOpen && !ideIntegrated;
   // Over the thread, Escape closes the panel and focus goes back to the header button.
   useEscapeClose(effectivePanelOpen && overlays && !maximized, () => setPanelOpen(false), () =>
@@ -234,8 +246,8 @@ export function ThreadView({ id }: { id: string }) {
           detailsShown={panelOpen && panelTab === "activity"}
           panelShown={panelOpen && !phone}
           ideIntegrated={ideIntegrated}
-          onToggleDetails={() => openActivityDetails(thread.id)}
-          onTogglePanel={() => setPanelOpen(!panelOpen)}
+          onToggleDetails={() => { if (focused) useFocusView.getState().leave(); openActivityDetails(thread.id); }}
+          onTogglePanel={() => { if (focused) useFocusView.getState().leave(); setPanelOpen(!panelOpen); }}
           bots={crewChannel.bots}
         />
         {thread.lifecycle?.relation === "side" ? <SideThreadActions key={id} side={thread} /> : null}
@@ -322,7 +334,7 @@ export function ThreadView({ id }: { id: string }) {
             </div>
           </div>
         </div>
-        {ideIntegrated || (panelOpen && panelTab === "terminal") ? null : <TerminalBar threadId={id} onOpen={() => openPanelTab("terminal")} />}
+        {focused || ideIntegrated || (panelOpen && panelTab === "terminal") ? null : <TerminalBar threadId={id} onOpen={() => openPanelTab("terminal")} />}
       </section>
       {!ideIntegrated && panelPresent ? (
         <PanelHost

@@ -95,7 +95,7 @@ test("the palette finds a thread by project and offers settings", async ({ page 
   await page.goto(service.page);
   await expect(row(page, "Findable tide chart")).toBeVisible();
   await page.keyboard.press("ControlOrMeta+k");
-  const palette = page.getByRole("dialog", { name: "Command palette" });
+  const palette = page.getByRole("dialog", { name: "Search chats" });
   await palette.getByRole("combobox", { name: "Search" }).fill("repo tide");
   await expect(palette.getByText("Findable tide chart")).toBeVisible();
   await page.keyboard.press("Enter");
