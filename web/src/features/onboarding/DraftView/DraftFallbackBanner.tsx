@@ -2,6 +2,7 @@ import { X } from "lucide-react";
 import { IconButton } from "../../../ui/controls";
 import { NativeButton } from "../../../ui/native";
 import { resetText, type DraftModelFallback } from "../../usage";
+import "../styles/draftFallbackBanner.css";
 
 interface DraftFallbackBannerProps {
   engineName: string;
@@ -15,7 +16,7 @@ export function DraftFallbackBanner({ engineName, fallback, onUseDefault, onDism
   const reset = resetText(fallback.resetsAt);
   const resetSuffix = reset ? ` · ${reset.sub.toLowerCase()}` : "";
   return (
-    <div className="welcome-banner composer-error" role="status">
+    <div className="welcome-banner draft-fallback-banner" role="status">
       <span>
         Using {engineName} · {fallback.fromEngineName} is out of usage{resetSuffix}
       </span>

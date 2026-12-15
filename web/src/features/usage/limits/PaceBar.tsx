@@ -4,13 +4,14 @@ import { elapsedShare, paceCopy, paceOfShares, paceRemainingPercent, paceShortLa
 interface PaceBarProps {
   name: string;
   percent: number;
+  usedPercent?: number;
   windowMinutes: number | bigint | null;
   resetsAt: string | null;
   now?: number;
 }
 
 /** Quota usage bar with an elapsed-time pace tick, calm neutral ink, and explanatory tooltip. */
-export function PaceBar({ name, percent, windowMinutes, resetsAt, now = Date.now() }: PaceBarProps) {
+export function PaceBar({ name, percent, usedPercent, windowMinutes, resetsAt, now = Date.now() }: PaceBarProps) {
   const barRef = useRef<HTMLSpanElement | null>(null);
   const [barWidth, setBarWidth] = useState<number | null>(null);
 
@@ -25,8 +26,10 @@ export function PaceBar({ name, percent, windowMinutes, resetsAt, now = Date.now
     return () => observer.disconnect();
   }, []);
 
+  const displayPercent = Math.min(100, Math.max(0, Math.round(percent)));
+  const exactUsed = Math.min(100, Math.max(0, usedPercent ?? percent));
   const elapsed = elapsedShare({ window_minutes: windowMinutes, resets_at: resetsAt }, now);
-  const pace = elapsed === null ? null : paceOfShares(percent, elapsed);
+  const pace = elapsed === null ? null : paceOfShares(exactUsed, elapsed);
   const timeLeft = paceRemainingPercent({ window_minutes: windowMinutes, resets_at: resetsAt }, now);
   const tooNarrow = barWidth !== null && barWidth > 0 && barWidth < 6;
   const showTick = elapsed !== null && pace !== null && !tooNarrow;
@@ -43,7 +46,7 @@ export function PaceBar({ name, percent, windowMinutes, resetsAt, now = Date.now
 
   const tooltip =
     elapsed !== null && pace !== null && timeLeft !== null
-      ? `${percent}% used · ${timeLeft}% of window left\nThe line is where even spending would be.\n${paceCopy(pace)}`
+      ? `${displayPercent}% used · ${timeLeft}% of window left\nThe line is where even spending would be.\n${paceCopy(pace)}`
       : undefined;
 
   return (
@@ -56,11 +59,11 @@ export function PaceBar({ name, percent, windowMinutes, resetsAt, now = Date.now
           aria-label={name}
           aria-valuemin={0}
           aria-valuemax={100}
-          aria-valuenow={percent}
-          aria-valuetext={`${percent}% used`}
+          aria-valuenow={displayPercent}
+          aria-valuetext={`${displayPercent}% used`}
         >
           <span className="limit-bar-track" style={gapStyle}>
-            <i style={{ width: `${percent}%` }} />
+            <i style={{ width: `${displayPercent}%` }} />
           </span>
           {showTick && pace ? (
             <span className="limit-pace-tick" data-pace={pace} style={{ left: leftPos }} aria-hidden />
@@ -72,7 +75,7 @@ export function PaceBar({ name, percent, windowMinutes, resetsAt, now = Date.now
           </span>
         ) : null}
       </div>
-      <span className="limit-pct">{percent}% used</span>
+      <span className="limit-pct">{displayPercent}% used</span>
     </div>
   );
 }

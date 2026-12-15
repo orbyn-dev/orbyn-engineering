@@ -61,7 +61,9 @@ fn cursor_auth_candidates(
     let mut paths = Vec::new();
     if let Some(dir) = cursor_auth_dir {
         paths.push(dir.join("instances").join(instance_key).join("auth.json"));
-        paths.push(dir.join("auth.json"));
+        if engine_id == "cursor" {
+            paths.push(dir.join("auth.json"));
+        }
         return paths;
     }
     paths.push(

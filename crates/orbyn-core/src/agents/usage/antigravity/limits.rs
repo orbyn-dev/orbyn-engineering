@@ -65,6 +65,7 @@ struct CachedLimits {
     at: Instant,
     generation: u64,
     epoch: u64,
+    credential_fingerprint: Option<String>,
     limits: EngineLimits,
 }
 
@@ -141,6 +142,11 @@ impl AntigravityLimitsCache {
             Probe(watch::Sender<Option<CoalescedResult>>),
         }
 
+        let live_fp = if force {
+            None
+        } else {
+            current_fingerprint(id, data_dir)
+        };
         let step = {
             let mut state = self
                 .inner
@@ -150,6 +156,7 @@ impl AntigravityLimitsCache {
                 && let Some(entry) = state.cached.get(id)
                 && entry.generation == generation
                 && entry.epoch == epoch
+                && entry.credential_fingerprint == live_fp
                 && Instant::now().saturating_duration_since(entry.at) < THROTTLE_DURATION
             {
                 NextStep::Cached(entry.limits.clone())
@@ -194,19 +201,35 @@ impl AntigravityLimitsCache {
                     {
                         state.inflight.remove(id);
                     }
-                    if let Ok(limits) = &probe_result
-                        && generation == current_generation()
-                        && epoch == current_epoch()
-                    {
-                        state.cached.insert(
-                            id.to_owned(),
-                            CachedLimits {
-                                at: Instant::now(),
-                                generation,
-                                epoch,
-                                limits: limits.clone(),
-                            },
-                        );
+                    match &probe_result {
+                        Ok(limits)
+                            if generation == current_generation() && epoch == current_epoch() =>
+                        {
+                            state.cached.insert(
+                                id.to_owned(),
+                                CachedLimits {
+                                    at: Instant::now(),
+                                    generation,
+                                    epoch,
+                                    credential_fingerprint: limits.credential_fingerprint.clone(),
+                                    limits: limits.clone(),
+                                },
+                            );
+                        }
+                        Ok(_) => {}
+                        Err(CoreError::Unsupported(_)) => {
+                            state.cached.remove(id);
+                        }
+                        Err(_)
+                            if force
+                                || state
+                                    .cached
+                                    .get(id)
+                                    .is_some_and(|e| e.credential_fingerprint != live_fp) =>
+                        {
+                            state.cached.remove(id);
+                        }
+                        Err(_) => {}
                     }
                 }
                 let _ = tx.send(Some(coalesced));

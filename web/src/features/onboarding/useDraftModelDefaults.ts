@@ -138,21 +138,37 @@ export function useDraftModelDefaults(
             ),
         ) ?? null
       : null;
-  const fallbackChoice: Choice | null =
-    preferredFallback ?? (autoFallbackCandidate ? { engine: autoFallbackCandidate.id, model: null, effort: null } : null);
+  const defaultChoice: Choice | null = baseEngine
+    ? { engine: baseEngine.id, model: baseModel, effort: baseEffort }
+    : null;
+  const autoFallbackChoice: Choice | null = autoFallbackCandidate
+    ? { engine: autoFallbackCandidate.id, model: null, effort: null }
+    : null;
 
-  const resolved =
-    current && baseEngine && limitsOverview
+  let resolved =
+    current && defaultChoice && limitsOverview
       ? resolveNewThreadModelSelection({
           explicit: explicit !== null,
-          defaultSelection: { engine: baseEngine.id, model: baseModel, effort: baseEffort },
-          fallbackSelection: fallbackChoice,
+          defaultSelection: defaultChoice,
+          fallbackSelection: preferredFallback ?? autoFallbackChoice,
           engines: installed,
           limitsOverview,
           now,
           disabledEngines: defaults?.disabled ?? [],
         })
-      : { selection: baseEngine ? { engine: baseEngine.id, model: baseModel, effort: baseEffort } : null, fallback: null };
+      : { selection: defaultChoice, fallback: null };
+
+  if (current && defaultChoice && limitsOverview && !resolved.fallback && preferredFallback && autoFallbackChoice) {
+    resolved = resolveNewThreadModelSelection({
+      explicit: explicit !== null,
+      defaultSelection: defaultChoice,
+      fallbackSelection: autoFallbackChoice,
+      engines: installed,
+      limitsOverview,
+      now,
+      disabledEngines: defaults?.disabled ?? [],
+    });
+  }
 
   const engine = resolved.fallback
     ? installed.find((entry) => entry.id === resolved.selection?.engine) ?? baseEngine

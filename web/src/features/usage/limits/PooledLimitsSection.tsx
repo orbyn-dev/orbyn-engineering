@@ -47,7 +47,7 @@ export function PooledLimitsSection({ pool, now = Date.now() }: PooledLimitsSect
                 >
                   {win.accounts.map((account, index) => (
                     <span
-                      key={account.engineId}
+                      key={`${win.key}:${account.engineId}`}
                       className="limit-pool-seg"
                       data-index={index + 1}
                       data-suppressed={account.suppressedByWeekly || undefined}
@@ -59,7 +59,7 @@ export function PooledLimitsSection({ pool, now = Date.now() }: PooledLimitsSect
                 </div>
                 <div className="limit-pool-legend">
                   {win.accounts.map((account, index) => (
-                    <span key={account.engineId} className="limit-pool-legend-item">
+                    <span key={`${win.key}:${account.engineId}`} className="limit-pool-legend-item">
                       <b>{index + 1}</b> {account.engineName} · {account.usedPercent}%
                     </span>
                   ))}

@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, renderHook, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
@@ -10,6 +10,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { wire } from "../../../wire.test-support";
 import { DraftView } from "../../onboarding/DraftView";
+import { useDraftModelDefaults } from "../../onboarding/useDraftModelDefaults";
 import { exhaustedUsageWindow, resolveNewThreadModelSelection } from "../limits/usageLimitsModel";
 import { engine, limitsOf } from "../support/fakeUsageServer";
 
@@ -290,6 +291,9 @@ describe("resolveNewThreadModelSelection and DraftView fallback banner", () => {
     const banner = await screen.findByText(/Using Claude · Codex is out of usage/);
     expect(banner).toBeVisible();
     expect(banner.textContent).toMatch(/resets in/i);
+    const bannerWrap = banner.closest('[role="status"]');
+    expect(bannerWrap).toHaveClass("welcome-banner", "draft-fallback-banner");
+    expect(bannerWrap).not.toHaveClass("composer-error");
 
     // Passive cache read only: DraftView must not fire GET /api/limits.
     expect(wire().filter((call) => call.path.startsWith("/api/limits"))).toHaveLength(0);
@@ -303,5 +307,54 @@ describe("resolveNewThreadModelSelection and DraftView fallback banner", () => {
     const useCodexBtn = await second.findByRole("button", { name: "Use Codex" });
     await user.click(useCodexBtn);
     await waitFor(() => expect(second.queryByRole("button", { name: "Use Codex" })).toBeNull());
+  });
+
+  it("falls back to a healthy autoFallbackCandidate when configured fallback_engine is exhausted or disabled", async () => {
+    const soon = new Date(Date.now() + 38 * 60_000).toISOString();
+    const overview: LimitsOverview = limitsOf([
+      {
+        engine: "codex",
+        checked_at: new Date().toISOString(),
+        limits: {},
+        plan: "Plus",
+        windows: [{ id: "primary", label: "5 hours", used_percent: 100, window_minutes: 300, resets_at: soon }],
+      },
+      {
+        engine: "claude",
+        checked_at: new Date().toISOString(),
+        limits: {},
+        plan: "Max",
+        windows: [{ id: "five_hour", label: "5 hours", used_percent: 100, window_minutes: 300, resets_at: soon }],
+      },
+      {
+        engine: "cursor",
+        checked_at: new Date().toISOString(),
+        limits: {},
+        plan: "Pro",
+        windows: [{ id: "autoPercentUsed", label: "Auto", used_percent: 15, window_minutes: 43200, resets_at: soon }],
+      },
+    ]);
+    await readLimits("overview", async () => overview);
+
+    mock.handle("PUT", "/api/projects/p-app/preferences", {
+      values: {
+        default_engine: "codex",
+        default_model: "gpt-5",
+        disabled_engines: [],
+        fallback_engine: "claude",
+        fallback_model: "claude-sonnet-4",
+      },
+    });
+
+    const engines = [
+      engine("codex", "Codex"),
+      engine("claude", "Claude"),
+      engine("cursor", "Cursor"),
+    ];
+    const { result } = renderHook(() => useDraftModelDefaults("p-app", engines, null));
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.engine?.id).toBe("cursor");
+    expect(result.current.fallback?.fromEngineName).toBe("Codex");
   });
 });

@@ -11,7 +11,7 @@ import "./support/usageLimitsPace.css";
 import { ClaudeResetCredits } from "./support/ClaudeResetCredits";
 import { PaceBar } from "./limits/PaceBar";
 import { PooledLimitsSection } from "./limits/PooledLimitsSection";
-import { collectLimitPools, resetText, windowName } from "./limits/usageLimitsModel";
+import { collectLimitPools, METERED_FAMILIES, resetText, windowName } from "./limits/usageLimitsModel";
 
 export { resetText };
 
@@ -19,7 +19,7 @@ export { resetText };
 export const LIMITS_WAIT_MS = 8000;
 
 const WINDOW_ENGINE = "codex";
-const ASKING_METERED_FAMILIES = new Set(["codex", "antigravity", "cursor", "opencode", "muse"]);
+const ASKING_METERED_FAMILIES = new Set<string>(METERED_FAMILIES.filter((family) => family !== "claude"));
 
 /** Whether an installed engine should display an Asking placeholder while Limits overview loads. */
 export function isAskingMeteredEngine(engine: EngineStatus): boolean {
@@ -70,7 +70,8 @@ function WindowRow({
       </div>
     );
   }
-  const percent = Math.min(100, Math.max(0, Math.round(used)));
+  const exactUsed = Math.min(100, Math.max(0, used));
+  const percent = Math.round(exactUsed);
   const reset = resetText(resets);
   const state = percent >= 100 ? "Limit reached" : percent >= 90 ? "Near the limit" : null;
   return (
@@ -79,7 +80,7 @@ function WindowRow({
         <b>{name}</b>
         {reset ? <small>{reset.sub}</small> : null}
       </div>
-      <PaceBar name={name} percent={percent} windowMinutes={windowMinutes} resetsAt={resets} />
+      <PaceBar name={name} percent={percent} usedPercent={exactUsed} windowMinutes={windowMinutes} resetsAt={resets} />
       <span className="limit-end">
         {reset ? <span className="limit-at">{reset.at}</span> : null}
         {state ? <StatusPill tone="idle" label={state} /> : null}
@@ -292,7 +293,7 @@ export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsVi
                 <WindowRow
                   onCheck={onCheck}
                   key={win.id}
-                  name={windowName(win.label, win.window_minutes)}
+                  name={windowName(win.label, win.window_minutes, win.id)}
                   used={win.used_percent}
                   windowMinutes={win.window_minutes}
                   resets={win.resets_at}
@@ -443,7 +444,7 @@ export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsVi
 /** Limits while metered engines are asked (usage-claude-windows-loading): Claude stays, and installed metered engines show quiet placeholders. */
 export function LimitsAsking({ nameOf, engines }: { nameOf(engine: string): string; engines: readonly EngineStatus[] }) {
   const claudeEngines = engines.filter(
-    (engine) => engine.installed && (engine.id === "claude" || engine.instance_of === "claude"),
+    (engine) => engine.installed && (engine.instance_of ?? engine.id) === "claude",
   );
   const meteredEngines = engines.filter(isAskingMeteredEngine);
   return (

@@ -27,6 +27,7 @@ export function windowName(
   engineFamily?: string,
 ): string {
   if (id && id in CURSOR_WINDOW_LABELS) return CURSOR_WINDOW_LABELS[id]!;
+  if (id?.startsWith("model:") && label.trim() !== "") return label.trim();
   const family = engineFamily ?? engineId;
   if (engineId && family !== "codex" && family !== "cursor" && label.trim() !== "") return label.trim();
   const m = minutes === null || minutes === undefined ? null : Number(minutes);
@@ -299,6 +300,15 @@ export interface CollectLimitPoolsResult {
   sharedWithByEngine: Record<string, string[]>;
 }
 
+const CANONICAL_SESSION_IDS = new Set(["primary", "five_hour", "session", "go_rolling"]);
+const CANONICAL_WEEKLY_IDS = new Set(["secondary", "seven_day", "weekly", "go_weekly"]);
+
+function poolKey(win: LimitWindow): string {
+  if (CANONICAL_SESSION_IDS.has(win.id)) return "session";
+  if (CANONICAL_WEEKLY_IDS.has(win.id)) return "weekly";
+  return `${win.kind ?? "other"}:${win.id}`;
+}
+
 function isExcludedPoolWindow(window: LimitWindow, family: string): boolean {
   const isSplitBucket =
     (!window.id.startsWith("model:") && window.id.includes(":")) ||
@@ -376,16 +386,13 @@ export function collectLimitPools({
     }
 
     const deduped: EngineLimits[] = [];
-    const seenFp = new Map<string, number>();
+    const seenAccount = new Map<string, number>();
     for (const entry of entries) {
       const fp = entry.credential_fingerprint?.trim();
-      if (!fp) {
-        deduped.push(entry);
-        continue;
-      }
-      const existingIdx = seenFp.get(fp);
+      const acctKey = fp ? `fp:${fp}` : `engine:${entry.engine}`;
+      const existingIdx = seenAccount.get(acctKey);
       if (existingIdx === undefined) {
-        seenFp.set(fp, deduped.length);
+        seenAccount.set(acctKey, deduped.length);
         deduped.push(entry);
       } else {
         deduped[existingIdx] = fresherLimits(deduped[existingIdx]!, entry);
@@ -416,19 +423,24 @@ export function collectLimitPools({
           : undefined;
       const weeklyExhausted = activeWeekly !== undefined;
 
+      const accountSamples = new Map<string, WindowSample>();
       for (const win of account.windows) {
         if (isExcludedPoolWindow(win, family)) continue;
-        const key = win.kind ?? win.id;
+        const key = poolKey(win);
         const suppressed = weeklyExhausted && isSessionWindow(win);
         const effectiveUsed = suppressed ? 100 : Math.min(100, Math.max(0, win.used_percent));
         const effectiveResetsAt = suppressed ? (activeWeekly?.resets_at ?? win.resets_at) : win.resets_at;
-        const sample: WindowSample = {
+        const prev = accountSamples.get(key);
+        if (prev && prev.effectiveUsed >= effectiveUsed) continue;
+        accountSamples.set(key, {
           account,
           window: win,
           effectiveUsed,
           effectiveResetsAt,
           suppressed,
-        };
+        });
+      }
+      for (const [key, sample] of accountSamples) {
         const bucket = byWindowKey.get(key);
         if (bucket) bucket.push(sample);
         else byWindowKey.set(key, [sample]);

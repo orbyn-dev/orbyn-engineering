@@ -289,7 +289,7 @@ fn snapshot_windows(snapshot: &Value, prefix: Option<(&str, &str)>) -> Vec<Limit
         windows.push(LimitWindow {
             id,
             label,
-            used_percent,
+            used_percent: used_percent.clamp(0.0, 100.0),
             window_minutes: minutes,
             resets_at: window
                 .get("resetsAt")

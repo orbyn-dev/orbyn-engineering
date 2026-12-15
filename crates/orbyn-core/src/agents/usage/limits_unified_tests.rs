@@ -414,4 +414,184 @@ fn credential_fingerprinting_never_leaks_secrets_and_pool_deduplicates_accounts(
         limit_windows(&json!({ "windows": engines[0].windows })).len(),
         1
     );
+    let clamped = limit_windows(&json!({
+        "rateLimits": {
+            "primary": { "usedPercent": 125.0, "windowDurationMins": 300 },
+            "secondary": { "usedPercent": -10.0, "windowDurationMins": 10080 }
+        }
+    }));
+    assert_eq!(clamped[0].used_percent, 100.0);
+    assert_eq!(clamped[1].used_percent, 0.0);
+}
+
+#[test]
+fn cursor_fingerprint_only_falls_back_to_root_auth_json_for_default_engine() {
+    let dir = TempDir::new();
+    let data = dir.path().join("data");
+    let cursor_auth = data.join("cursor-auth");
+    std::fs::create_dir_all(&cursor_auth).unwrap();
+    std::fs::write(cursor_auth.join("auth.json"), r#"{"apiKey":"ROOT-ONLY"}"#).unwrap();
+
+    assert!(
+        resolve_engine_fingerprint(
+            "cursor",
+            "cursor",
+            None,
+            &data,
+            None,
+            Some(&cursor_auth),
+            None
+        )
+        .is_some()
+    );
+    assert_eq!(
+        resolve_engine_fingerprint(
+            "cursor",
+            "cursor-work",
+            None,
+            &data,
+            None,
+            Some(&cursor_auth),
+            None
+        ),
+        None
+    );
+
+    assert_eq!(
+        cursor::instance_state_dir(&cursor_auth, Some("cursor-work")),
+        Some(cursor_auth.join("instances/cursor-work"))
+    );
+    let parsed = cursor::parse_limits_reply(&json!({
+        "billedCents": 99,
+        "windows": [{ "id": "totalPercentUsed", "usedPercent": 140.0, "windowDurationMins": 43200 }]
+    }))
+    .unwrap()
+    .unwrap();
+    assert_eq!(parsed["billed_cents"], 99);
+    assert_eq!(parsed["windows"][0]["used_percent"], 100.0);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn named_cursor_instance_routes_through_host_driver_with_instance_id() {
+    use crate::agents::driver::host::HostConfig;
+    use orbyn_contracts::{AuthState, ProviderInstance};
+    use std::os::unix::fs::PermissionsExt;
+
+    if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+        return;
+    }
+    let Some(node) = crate::host::process::resolve("node").map(|c| c.program) else {
+        return;
+    };
+
+    let dir = TempDir::new();
+    let host_dir = dir.path().join("Contents/MacOS");
+    std::fs::create_dir_all(&host_dir).unwrap();
+    std::fs::create_dir_all(host_dir.join("../Resources/sdk/node_modules/@cursor/sdk")).unwrap();
+
+    let log_path = dir.path().join("cursor-host.jsonl");
+    let script_path = dir.path().join("cursor-host.mjs");
+    std::fs::write(
+        &script_path,
+        r#"import readline from "node:readline"; import fs from "node:fs";
+const logPath = process.env.ORBYN_TEST_LOG;
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\n");
+send({ type: "hello", protocol: 1, host: "test", family: "cursor", sdk: { name: "@cursor/sdk", version: "1.5.5" }, capabilities: ["limits"] });
+readline.createInterface({ input: process.stdin }).on("line", (line) => {
+  if (!line.trim()) return;
+  const req = JSON.parse(line);
+  if (logPath) fs.appendFileSync(logPath, JSON.stringify(req) + "\n");
+  if (req.type === "init" || req.type === "ping") return send({ type: "response", id: req.id, ok: true, result: {} });
+  if (req.type === "limits") return send({ type: "response", id: req.id, ok: true, result: { billedCents: 310, windows: [{ id: "totalPercentUsed", label: "Overall", usedPercent: 25.0, windowDurationMins: 43200 }] } });
+  send({ type: "response", id: req.id, ok: false, error: { name: "Unsupported", message: "unsupported", kind: "unsupported" } });
+});"#,
+    )
+    .unwrap();
+    let host_program = host_dir.join("orbyn-engine-host");
+    std::fs::write(
+        &host_program,
+        format!(
+            "#!/bin/sh\nexport ORBYN_TEST_LOG=\"{}\"\nexec \"{}\" \"{}\" \"$@\"\n",
+            log_path.display(),
+            node.display(),
+            script_path.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&host_program, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let data_dir = dir.path().join("data");
+    let mut config = crate::CoreConfig::new(data_dir.clone(), "http://127.0.0.1:1".into());
+    config.engines.lookup_latest = false;
+    config.engines.known_engine_ids = Some(vec!["cursor".into()]);
+    config.engines.claude_program = dir.path().join("no-claude").to_string_lossy().into_owned();
+    config.engines.codex_program = dir.path().join("no-codex").to_string_lossy().into_owned();
+    config.engines.engine_host = Some(
+        HostConfig::from_env(Some(host_program.into_os_string()), Some("0"))
+            .unwrap()
+            .with_cursor(Some("1")),
+    );
+    let core = Arc::new(Core::open(config).unwrap());
+    core.engines.bind_host_core(&core);
+
+    let instance = ProviderInstance {
+        id: "cursor-work".into(),
+        driver: "cursor".into(),
+        name: Some("Cursor Work".into()),
+        ..Default::default()
+    };
+    core.store
+        .set_setting(
+            "pref:provider_instances",
+            &serde_json::to_string(&vec![instance.clone()]).unwrap(),
+        )
+        .unwrap();
+
+    let cursor_auth = data_dir.join("cursor-auth");
+    let default_inst = cursor_auth.join("instances/default");
+    std::fs::create_dir_all(&default_inst).unwrap();
+    std::fs::write(
+        default_inst.join("auth.json"),
+        r#"{"version":1,"apiKey":"DEFAULT-KEY"}"#,
+    )
+    .unwrap();
+
+    let base = core.engines.driver("cursor").unwrap();
+    let direct = base.instance(&instance).expect("cursor instance driver");
+    assert_eq!(direct.descriptor().id, "cursor-work");
+    assert_eq!(direct.probe().await.auth, Some(AuthState::LoggedOut));
+
+    let driver = core.engines.driver("cursor-work").unwrap();
+    assert_eq!(driver.descriptor().id, "cursor-work");
+    assert_eq!(driver.probe().await.auth, Some(AuthState::LoggedOut));
+
+    let work_inst = cursor_auth.join("instances/cursor-work");
+    std::fs::create_dir_all(&work_inst).unwrap();
+    std::fs::write(
+        work_inst.join("auth.json"),
+        r#"{"version":1,"apiKey":"WORK-KEY"}"#,
+    )
+    .unwrap();
+    assert_eq!(driver.probe().await.auth, Some(AuthState::LoggedIn));
+
+    let limits = core.engine_limits("cursor-work", false).await.unwrap();
+    assert_eq!(limits.engine, "cursor-work");
+    assert_eq!(limits.billed_cents, Some(310));
+    assert_eq!(limits.windows[0].used_percent, 25.0);
+    assert!(
+        limits
+            .credential_fingerprint
+            .as_deref()
+            .is_some_and(|fp| fp.starts_with("cursor:fp:"))
+    );
+
+    let logged = std::fs::read_to_string(&log_path).unwrap();
+    let limits_req: Value = logged
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|frame| frame["type"] == "limits")
+        .expect("limits RPC sent");
+    assert_eq!(limits_req["instanceId"], "cursor-work");
+    assert_eq!(limits_req["stateDir"], json!(work_inst));
 }

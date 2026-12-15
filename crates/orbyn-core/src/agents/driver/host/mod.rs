@@ -117,7 +117,12 @@ pub type CoreCell = Arc<OnceLock<Weak<Core>>>;
 
 /// Non-secret presence check for whether `family` has a saved API key in the OS keychain
 /// (or, for Cursor, an unexpired Option B browser auth file under `<data_dir>/cursor-auth`).
-fn saved_key_check(core: CoreCell, family: &'static str) -> SavedKeyCheck {
+fn saved_key_check(
+    core: CoreCell,
+    family: &'static str,
+    check_browser_fallback: bool,
+    instance_id: Option<String>,
+) -> SavedKeyCheck {
     Arc::new(move || {
         let Some(core) = core.get().and_then(Weak::upgrade) else {
             return false;
@@ -127,8 +132,12 @@ fn saved_key_check(core: CoreCell, family: &'static str) -> SavedKeyCheck {
         }) {
             return true;
         }
-        family == "cursor"
-            && cursor::has_saved_browser_auth(&core.config.data_dir.join("cursor-auth"), None)
+        check_browser_fallback
+            && family == "cursor"
+            && cursor::has_saved_browser_auth(
+                &core.config.data_dir.join("cursor-auth"),
+                instance_id.as_deref(),
+            )
     })
 }
 /// The secret source of a family: every spawn asks the core, which honours the person's per-engine
@@ -340,6 +349,23 @@ impl HostHub {
         self.wrap_with_args(family, inner, program, args, driver::always_sdk())
     }
 
+    /// Wraps a Cursor driver or named Cursor instance through the host when Cursor runs on the host.
+    pub fn wrap_cursor(
+        &self,
+        inner: Arc<dyn EngineDriver>,
+        program: String,
+        instance_id: Option<String>,
+    ) -> Arc<dyn EngineDriver> {
+        self.wrap_with_instance(
+            "cursor",
+            inner,
+            program,
+            Vec::new(),
+            driver::always_sdk(),
+            instance_id,
+        )
+    }
+
     fn wrap_with_args(
         &self,
         family: &str,
@@ -347,6 +373,18 @@ impl HostHub {
         program: String,
         args: Vec<String>,
         path: PathSetting,
+    ) -> Arc<dyn EngineDriver> {
+        self.wrap_with_instance(family, inner, program, args, path, None)
+    }
+
+    fn wrap_with_instance(
+        &self,
+        family: &str,
+        inner: Arc<dyn EngineDriver>,
+        program: String,
+        args: Vec<String>,
+        path: PathSetting,
+        instance_id: Option<String>,
     ) -> Arc<dyn EngineDriver> {
         for slot in &self.slots {
             if let Slot::Pool(pool) = slot
@@ -357,7 +395,15 @@ impl HostHub {
                     .with_args(args)
                     .with_path(path);
                 if family == "cursor" {
-                    driver = driver.with_saved_key(saved_key_check(self.core.clone(), "cursor"));
+                    let check_browser_fallback = self.cursor_auth_dir.is_none();
+                    driver = driver.with_instance_id(instance_id.clone()).with_saved_key(
+                        saved_key_check(
+                            self.core.clone(),
+                            "cursor",
+                            check_browser_fallback,
+                            instance_id,
+                        ),
+                    );
                     if let Some(dir) = &self.cursor_auth_dir {
                         driver = driver.with_cursor_auth_dir(dir.clone());
                     }

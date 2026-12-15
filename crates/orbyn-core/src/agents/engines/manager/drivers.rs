@@ -101,12 +101,16 @@ impl EngineManager {
         known: Option<&'static KnownEngine>,
         extra_env: Vec<(String, String)>,
     ) -> Arc<dyn EngineDriver> {
-        if engine.tier != EngineTier::Acp || known.is_some_and(|known| known.id == "cursor") {
+        if engine.tier != EngineTier::Acp {
             return inner;
         }
         let Some(hub) = &self.host else {
             return inner;
         };
+        if known.is_some_and(|known| known.id == "cursor") {
+            let instance_id = (engine.id != "cursor").then(|| engine.id.clone());
+            return hub.wrap_cursor(inner, engine.target.clone(), instance_id);
+        }
         if known.is_some_and(|known| known.id == "muse") {
             return hub.wrap("muse", inner, engine.target.clone());
         }

@@ -493,3 +493,95 @@ fn antigravity_history_dedupes_protobuf_and_normalizes_gemini4_and_38_flash() {
         "gemini-4-argon"
     );
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn antigravity_limits_cache_invalidates_on_token_change_and_evicts_on_forced_error() {
+    let dir = TempDir::new();
+    let data = dir.path().join("data");
+    let mut config = CoreConfig::new(data.clone(), "http://127.0.0.1:1".into());
+    config.engines.lookup_latest = false;
+    config.engines.known_engine_ids = Some(Vec::new());
+    let core = Core::open(config).unwrap();
+    let engine = orbyn_contracts::CustomEngine {
+        id: "antigravity".into(),
+        name: "Antigravity".into(),
+        tier: orbyn_contracts::EngineTier::Acp,
+        target: data
+            .join("tools/antigravity-acp/agy")
+            .to_string_lossy()
+            .into_owned(),
+        args: Vec::new(),
+    };
+    let known = crate::agents::engines::known::known_engine("antigravity").unwrap();
+    core.engines.register(std::sync::Arc::new(
+        crate::agents::driver::acp::AcpDriver::known(engine, known),
+    ));
+    let count_file = dir.path().join("calls");
+    let fail_flag = dir.path().join("fail_usage");
+    let acp_dir = data
+        .join("providers")
+        .join("antigravity")
+        .join(crate::util::sha256_hex(b"antigravity"))
+        .join("antigravity-acp");
+    std::fs::create_dir_all(&acp_dir).unwrap();
+    let token_path = acp_dir.join("antigravity-oauth-token");
+    std::fs::write(&token_path, "tok-account-a").unwrap();
+
+    let json_a = SAMPLE_USAGE_JSON.replace('\n', " ");
+    let json_b = json_a.replace(
+        "\"remaining_fraction\": 0,",
+        "\"remaining_fraction\": 0.75,",
+    );
+    let body = format!(
+        r#"if [ "$1" = "--version" ]; then echo "agy 1.5.22"; exit 0; fi
+echo x >> "{count}"
+if [ -f "{fail}" ]; then echo "transient error" >&2; exit 2; fi
+tok=$(cat "$HOME/.gemini/antigravity-cli/antigravity-oauth-token")
+if [ "$tok" = "tok-account-b" ]; then printf '%s' '{json_b}'; else printf '%s' '{json_a}'; fi"#,
+        count = count_file.display(),
+        fail = fail_flag.display(),
+    );
+    write_fake_agy(&data, &body);
+    let calls = || {
+        std::fs::read_to_string(&count_file)
+            .unwrap()
+            .lines()
+            .count()
+    };
+
+    let first = core.engine_limits("antigravity", false).await.unwrap();
+    assert_eq!(first.windows[0].used_percent, 100.0);
+    let fp_a = first.credential_fingerprint.clone().unwrap();
+
+    // Switching token on disk invalidates throttle cache even when !force.
+    std::fs::write(&token_path, "tok-account-b").unwrap();
+    let switched = core.engine_limits("antigravity", false).await.unwrap();
+    assert!((switched.windows[0].used_percent - 25.0).abs() < 1e-6);
+    assert_ne!(
+        switched.credential_fingerprint.as_deref(),
+        Some(fp_a.as_str())
+    );
+    assert_eq!(calls(), 2);
+
+    // Forced probe failure evicts cached entry so subsequent !force does not resurrect stale limits.
+    std::fs::write(&fail_flag, "1").unwrap();
+    assert!(matches!(
+        core.engine_limits("antigravity", true).await,
+        Err(CoreError::EngineUnavailable(_))
+    ));
+    assert!(matches!(
+        core.engine_limits("antigravity", false).await,
+        Err(CoreError::EngineUnavailable(_))
+    ));
+    assert_eq!(calls(), 4);
+
+    // Removing token on disk invalidates cache even when !force.
+    std::fs::remove_file(&fail_flag).unwrap();
+    assert!(core.engine_limits("antigravity", false).await.is_ok());
+    std::fs::remove_file(&token_path).unwrap();
+    assert!(matches!(
+        core.engine_limits("antigravity", false).await,
+        Err(CoreError::Unsupported(_))
+    ));
+}

@@ -122,6 +122,21 @@ describe("PaceBar component", () => {
     });
     expect(container.querySelector(".limit-pace-tick")).not.toBeNull();
   });
+
+  it("uses exact usedPercent for pace boundary math while displaying rounded percent", () => {
+    const now = Date.parse("2026-12-15T12:00:00Z");
+    const resetsAt = new Date(now + 150 * 60_000).toISOString(); // elapsed = 0.5 -> 50%
+
+    const { container } = render(
+      <PaceBar name="5-hour window" percent={55} usedPercent={55.4} windowMinutes={300} resetsAt={resetsAt} now={now} />,
+    );
+
+    expect(screen.getByRole("meter", { name: "5-hour window" })).toHaveAttribute("aria-valuenow", "55");
+    expect(screen.getByText("55% used")).toBeVisible();
+    const tag = container.querySelector(".limit-pace-tag") as HTMLElement;
+    expect(tag).toHaveTextContent("Ahead of pace");
+    expect(tag.getAttribute("data-pace")).toBe("ahead");
+  });
 });
 
 describe("6-provider unified LimitsView and LimitsAsking", () => {
@@ -383,5 +398,180 @@ describe("Multi-account pooling and credential deduplication", () => {
     expect(screen.queryByText(/Pooled across/)).toBeNull();
     expect(screen.getByText("Shares credentials with Codex · Alt")).toBeVisible();
     expect(screen.getByText("Shares credentials with Codex")).toBeVisible();
+  });
+
+  it("pools multi-account Cursor, Antigravity, Claude model:*, and OpenCode budgets without key collisions or duplicate segments", () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const now = Date.parse("2026-12-15T12:00:00Z");
+      const future = new Date(now + 120 * 60_000).toISOString();
+      const engines = [
+        engine("cursor", "Cursor"),
+        engine("cursor-work", "Cursor · Work", { instance_of: "cursor" }),
+        engine("antigravity", "Antigravity"),
+        engine("antigravity-work", "Antigravity · Work", { instance_of: "antigravity" }),
+        engine("claude", "Claude"),
+        engine("claude-work", "Claude · Work", { instance_of: "claude" }),
+        engine("opencode", "OpenCode"),
+        engine("opencode-work", "OpenCode · Work", { instance_of: "opencode" }),
+      ];
+      const data = limitsOf([
+        {
+          engine: "cursor",
+          checked_at: new Date(now).toISOString(),
+          limits: {},
+          plan: "Pro",
+          credential_fingerprint: "cur-1",
+          windows: [
+            { id: "totalPercentUsed", label: "Overall", used_percent: 40, window_minutes: 43200, resets_at: future, kind: "monthly" },
+            { id: "autoPercentUsed", label: "Auto", used_percent: 20, window_minutes: 43200, resets_at: future, kind: "monthly" },
+            { id: "apiPercentUsed", label: "API", used_percent: 10, window_minutes: 43200, resets_at: future, kind: "monthly" },
+          ],
+        },
+        {
+          engine: "cursor-work",
+          checked_at: new Date(now).toISOString(),
+          limits: {},
+          plan: "Team",
+          credential_fingerprint: "cur-2",
+          windows: [
+            { id: "totalPercentUsed", label: "Overall", used_percent: 60, window_minutes: 43200, resets_at: future, kind: "monthly" },
+            { id: "autoPercentUsed", label: "Auto", used_percent: 50, window_minutes: 43200, resets_at: future, kind: "monthly" },
+            { id: "apiPercentUsed", label: "API", used_percent: 30, window_minutes: 43200, resets_at: future, kind: "monthly" },
+          ],
+        },
+        {
+          engine: "antigravity",
+          checked_at: new Date(now).toISOString(),
+          limits: {},
+          plan: "AI Pro",
+          credential_fingerprint: "ag-1",
+          windows: [
+            { id: "gemini-5h", label: "Gemini Session", used_percent: 10, window_minutes: 300, resets_at: future, kind: "session" },
+            { id: "3p-5h", label: "3P Session", used_percent: 50, window_minutes: 300, resets_at: future, kind: "session" },
+            { id: "gemini-weekly", label: "Gemini Weekly", used_percent: 15, window_minutes: 10080, resets_at: future, kind: "weekly" },
+            { id: "3p-weekly", label: "3P Weekly", used_percent: 45, window_minutes: 10080, resets_at: future, kind: "weekly" },
+          ],
+        },
+        {
+          engine: "antigravity-work",
+          checked_at: new Date(now).toISOString(),
+          limits: {},
+          plan: "AI Pro",
+          credential_fingerprint: "ag-2",
+          windows: [
+            { id: "gemini-5h", label: "Gemini Session", used_percent: 30, window_minutes: 300, resets_at: future, kind: "session" },
+            { id: "3p-5h", label: "3P Session", used_percent: 70, window_minutes: 300, resets_at: future, kind: "session" },
+            { id: "gemini-weekly", label: "Gemini Weekly", used_percent: 25, window_minutes: 10080, resets_at: future, kind: "weekly" },
+            { id: "3p-weekly", label: "3P Weekly", used_percent: 55, window_minutes: 10080, resets_at: future, kind: "weekly" },
+          ],
+        },
+        {
+          engine: "claude",
+          checked_at: new Date(now).toISOString(),
+          limits: {},
+          plan: "Max",
+          credential_fingerprint: "cl-1",
+          windows: [
+            { id: "five_hour", label: "Session", used_percent: 20, window_minutes: 300, resets_at: future, kind: "session" },
+            { id: "seven_day", label: "Weekly", used_percent: 30, window_minutes: 10080, resets_at: future, kind: "weekly" },
+            { id: "model:Opus", label: "Weekly · Opus", used_percent: 80, window_minutes: 10080, resets_at: future, kind: "weekly" },
+            // Duplicate poolKey ("session") on the same account must deduplicate to 1 slice per account.
+            { id: "session", label: "Session alias", used_percent: 10, window_minutes: 300, resets_at: future, kind: "session" },
+          ],
+        },
+        {
+          engine: "claude-work",
+          checked_at: new Date(now).toISOString(),
+          limits: {},
+          plan: "Max",
+          credential_fingerprint: "cl-2",
+          windows: [
+            { id: "five_hour", label: "Session", used_percent: 40, window_minutes: 300, resets_at: future, kind: "session" },
+            { id: "seven_day", label: "Weekly", used_percent: 50, window_minutes: 10080, resets_at: future, kind: "weekly" },
+            { id: "model:Opus", label: "Weekly · Opus", used_percent: 60, window_minutes: 10080, resets_at: future, kind: "weekly" },
+          ],
+        },
+        {
+          engine: "opencode",
+          checked_at: new Date(now).toISOString(),
+          limits: {},
+          plan: "Go",
+          credential_fingerprint: "oc-1",
+          windows: [
+            { id: "budget_1", label: "Budget 1", used_percent: 10, window_minutes: 43200, resets_at: future, kind: "other" },
+            { id: "budget_2", label: "Budget 2", used_percent: 50, window_minutes: 43200, resets_at: future, kind: "other" },
+          ],
+        },
+        {
+          engine: "opencode-work",
+          checked_at: new Date(now).toISOString(),
+          limits: {},
+          plan: "Go",
+          credential_fingerprint: "oc-2",
+          windows: [
+            { id: "budget_1", label: "Budget 1", used_percent: 30, window_minutes: 43200, resets_at: future, kind: "other" },
+            { id: "budget_2", label: "Budget 2", used_percent: 70, window_minutes: 43200, resets_at: future, kind: "other" },
+          ],
+        },
+      ]);
+      const nameOf = (id: string) => engines.find((e) => e.id === id)?.name ?? id;
+
+      const { pools } = collectLimitPools({ engineLimits: data.engines, engines, nameOf, now });
+      expect(pools).toHaveLength(4);
+
+      const byFamily = new Map(pools.map((p) => [p.family, p]));
+      const cursorPool = byFamily.get("cursor")!;
+      expect(cursorPool.accountCount).toBe(2);
+      expect(cursorPool.windows.map((w) => [w.label, w.usedPercent])).toEqual([
+        ["Total", 50],
+        ["Auto", 35],
+        ["API", 20],
+      ]);
+
+      const agPool = byFamily.get("antigravity")!;
+      expect(agPool.accountCount).toBe(2);
+      expect(agPool.windows.map((w) => [w.label, w.usedPercent])).toEqual([
+        ["Gemini Session", 20],
+        ["3P Session", 60],
+        ["Gemini Weekly", 20],
+        ["3P Weekly", 50],
+      ]);
+
+      const claudePool = byFamily.get("claude")!;
+      expect(claudePool.accountCount).toBe(2);
+      expect(claudePool.windows.map((w) => [w.label, w.usedPercent])).toEqual([
+        ["5-hour window", 30],
+        ["Weekly limit", 40],
+        ["Weekly · Opus", 70],
+      ]);
+      for (const win of claudePool.windows) {
+        expect(win.accounts).toHaveLength(2);
+      }
+
+      const ocPool = byFamily.get("opencode")!;
+      expect(ocPool.accountCount).toBe(2);
+      expect(ocPool.windows.map((w) => [w.label, w.usedPercent])).toEqual([
+        ["Budget 1", 20],
+        ["Budget 2", 60],
+      ]);
+
+      for (const pool of pools) {
+        const keys = pool.windows.map((w) => w.key);
+        expect(new Set(keys).size).toBe(keys.length);
+      }
+
+      render(<LimitsView data={data} nameOf={nameOf} engines={engines} />);
+      expect(screen.getByRole("meter", { name: "Auto pooled" })).toBeInTheDocument();
+      expect(screen.getByRole("meter", { name: "API pooled" })).toBeInTheDocument();
+      expect(screen.getByRole("meter", { name: "Gemini Session pooled" })).toBeInTheDocument();
+      expect(screen.getByRole("meter", { name: "3P Session pooled" })).toBeInTheDocument();
+      expect(screen.getByRole("meter", { name: "Weekly · Opus pooled" })).toBeInTheDocument();
+      expect(screen.getByRole("meter", { name: "Budget 1 pooled" })).toBeInTheDocument();
+      expect(screen.getByRole("meter", { name: "Budget 2 pooled" })).toBeInTheDocument();
+      expect(consoleError).not.toHaveBeenCalled();
+    } finally {
+      consoleError.mockRestore();
+    }
   });
 });
