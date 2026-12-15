@@ -64,10 +64,8 @@
   background: var(--color-hover);
   color: var(--color-text);
 }
+/* Selection must keep the slot width used by overflow and drag positioning. */
 .ctx-tab[data-selected] {
-  flex: 0 1 auto;
-  min-width: 108px;
-  max-width: 184px;
   z-index: 1;
   border-color: var(--color-border);
   background: var(--color-surface);

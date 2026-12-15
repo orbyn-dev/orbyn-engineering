@@ -200,7 +200,7 @@ const engine = (id: string, name: string, installed = true, instance_of?: string
   ...(instance_of ? { instance_of } : {}),
 });
 
-it("does not count installed providers as active and keeps account and preferences available", async () => {
+it("does not count installed providers as active and hides a disabled account destination", async () => {
   useWorkspace.setState({
     engines: {
       data: [
@@ -219,7 +219,7 @@ it("does not count installed providers as active and keeps account and preferenc
   await flushMicrotasks();
 
   expect(screen.queryByRole("link", { name: /active engine/ })).toBeNull();
-  expect(screen.getByRole("link", { name: "Account" })).toHaveAttribute("href", "#/settings/account");
+  expect(screen.queryByRole("link", { name: "Account" })).toBeNull();
   expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute("href", "#/settings");
   rerender(<Sidebar route={{ name: "pulls" }} returnTo={{ name: "thread", id: "frame-sb-a" }} />);
   expect(screen.getByRole("link", { name: "Back to Chat" })).toHaveAttribute("href", "#/threads/frame-sb-a");

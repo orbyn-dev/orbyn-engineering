@@ -1,4 +1,4 @@
-import { SyncFooter, useSignedInAccount } from "../../account";
+import { SyncFooter, useAccountAvailable, useSignedInAccount } from "../../account";
 import { useLayoutWidth } from "../../../lib/useLayout";
 import { Activity, Archive, ArrowLeft, BriefcaseBusiness, CircleUserRound, Clock, GitPullRequest, Plus, Search, Settings, SquarePen, Users } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -205,6 +205,7 @@ export function SidebarProjectsHeader({
 
 export function SidebarFoot({ route }: { route: Route }) {
   const account = useSignedInAccount();
+  const accountAvailable = useAccountAvailable();
   const layout = useLayoutWidth();
   // Signed in, the footer shows the avatar, the sync status and the gear. In a narrow window the status
   // is one icon in the title bar and the footer keeps its plain Settings row.
@@ -219,7 +220,7 @@ export function SidebarFoot({ route }: { route: Route }) {
         <SyncFooter view={account.view} reload={account.reload} settingsCurrent={current} />
       ) : (
         <div className="sidebar-foot-row">
-          <NavRow label="Account" icon={<CircleUserRound size={16} aria-hidden />} route={{ name: "settings", section: "account" }} current={route.name === "settings" && route.section === "account"} />
+          {accountAvailable && <NavRow label="Account" icon={<CircleUserRound size={16} aria-hidden />} route={{ name: "settings", section: "account" }} current={route.name === "settings" && route.section === "account"} />}
           <NavRow label="Settings" icon={<Settings size={15} aria-hidden />} route={{ name: "settings", section: null }} current={current} />
         </div>
       )}

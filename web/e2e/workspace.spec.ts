@@ -70,7 +70,8 @@ test("narrow layout is one surface with a way back", async ({ page }) => {
   await expect(page.getByRole("navigation", { name: "Workspace" })).toBeHidden();
   await page.getByRole("button", { name: "Thread menu", exact: true }).click();
   await page.getByRole("menuitem", { name: "Details", exact: true }).click();
-  await page.getByRole("button", { name: /^Changes/ }).click();
+  await expect(page.getByRole("tab", { name: "Activity", exact: true })).toHaveAttribute("aria-selected", "true");
+  await openTabs(page, ["Changes"]);
   await expect(page.getByRole("tablist", { name: "Panel tabs" })).toBeVisible();
   await page.getByRole("button", { name: "Back to thread" }).click();
   await page.getByRole("button", { name: "Show sidebar" }).click();
@@ -138,13 +139,13 @@ test("the Skills page opens from a project, filters by the library's categories 
   // A search that finds nothing in the selected category says which, and Clear search keeps the category.
   await page.getByRole("searchbox", { name: "Search skills" }).fill("migrations");
   await expect(page.getByRole("region", { name: "Skills" }).getByRole("status")).toContainText("No skills match “migrations” in Product design");
-  await page.getByRole("button", { name: "Clear search" }).click();
+  await page.getByRole("region", { name: "Skills" }).getByRole("status").getByRole("button", { name: "Clear search" }).click();
   await expect(filters.getByRole("button", { name: "Product design" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("button", { name: /orbyn-ui-design/ })).toBeVisible();
   await filters.getByRole("button", { name: "All" }).click();
   await page.getByRole("searchbox", { name: "Search skills" }).fill("migrations");
   await expect(page.getByRole("region", { name: "Skills" }).getByRole("status")).toContainText("No skills match “migrations”");
-  await page.getByRole("button", { name: "Clear search" }).click();
+  await page.getByRole("region", { name: "Skills" }).getByRole("status").getByRole("button", { name: "Clear search" }).click();
   await page.getByRole("button", { name: /architect/ }).click();
   await expect(page).toHaveURL(/#\/skills\/architect\?project=.+$/);
   await page.goBack();
@@ -291,7 +292,6 @@ test("settings float over the workspace and close back to it", async ({ page }) 
   await expect(page).toHaveURL(/threads\/t-done/);
   // Closing returns focus to what opened it.
   await expect(opener).toBeFocused();
-  // Escape closes from anywhere on the page, not only from inside it.
   await opener.click();
   await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
   await page.locator(".settings-side").evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
@@ -334,17 +334,18 @@ test("the draft centres its heading and composer together", async ({ page }) => 
   }
 });
 
-test("usage opens from the sidebar as a page", async ({ page }) => {
+test("usage opens through Settings search even when Account is unavailable", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/#/threads/t-done");
-  await page.getByRole("link", { name: "Account", exact: true }).click();
+  await expect(page.getByRole("link", { name: "Account", exact: true })).toHaveCount(0);
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
+  await page.getByRole("searchbox", { name: "Search settings" }).fill("usage");
   await page.getByRole("link", { name: "Usage", exact: true }).click();
   const usage = page.getByRole("region", { name: "Usage" });
   await expect(usage.getByRole("heading", { name: "Daily processed tokens" })).toBeVisible();
   await usage.getByRole("tab", { name: "Usage" }).focus();
   await page.keyboard.press("ArrowRight");
   await expect(usage.getByRole("tab", { name: "Limits" })).toHaveAttribute("aria-selected", "true");
-  // Claude Code reads Not reported and a signed-out Codex says so: no bar, no figure.
   await expect(usage.getByText("Subscription window")).toBeVisible();
   await expect(usage.getByText("Codex is signed out. Sign in with the CLI, then check again.")).toBeVisible();
   await expect(usage.getByRole("meter")).toHaveCount(0);

@@ -348,9 +348,8 @@ describe("the phone's panel button", () => {
     expect(ctxTab).toMatch(/padding:\s*0 4px 0 7px;/);
 
     const ctxSelected = /\.ctx-tab\[data-selected\]\s*\{([^}]*)\}/.exec(stripCss)?.[1] ?? "";
-    expect(ctxSelected).toMatch(/flex:\s*0 1 auto;/);
-    expect(ctxSelected).toMatch(/min-width:\s*108px;/);
-    expect(ctxSelected).toMatch(/max-width:\s*184px;/);
+    expect(ctxSelected).toContain("border-color:");
+    expect(ctxSelected).not.toMatch(/(?:flex(?:-basis)?|(?:min-|max-)?width):/);
 
     expect(/\.ctx-tab-btn\s*\{([^}]*)\}/.exec(stripCss)?.[1] ?? "").toMatch(/gap:\s*4px;/);
     const ctxClose = /\.ctx-tab-close\s*\{([^}]*)\}/.exec(stripCss)?.[1] ?? "";
