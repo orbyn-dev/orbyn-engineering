@@ -108,7 +108,8 @@ test("UI recording options sample static pages and opt in to actual click and ke
     const receipts: unknown[] = [];
     const folders = new Set<string>();
     for (const overlays of [false, true]) {
-      await page.getByRole("combobox", { name: "Recording maximum FPS" }).selectOption(overlays ? "10" : "1");
+      await page.getByRole("button", { name: "Recording maximum FPS" }).click();
+      await page.getByRole("option", { name: overlays ? "10" : "1", exact: true }).click();
       if (overlays) {
         await clicks.check();
         await keys.check();
@@ -122,7 +123,7 @@ test("UI recording options sample static pages and opt in to actual click and ke
       }
       await page.getByRole("button", { name: "Start recording", exact: true }).click();
       await expect(page.getByRole("button", { name: "Stop recording", exact: true })).toBeEnabled();
-      expect(await page.getByRole("combobox", { name: "Recording maximum FPS" }).count()).toBe(0);
+      expect(await page.getByRole("button", { name: "Recording maximum FPS" }).count()).toBe(0);
       const folder = (await readdir(artifacts)).find((name) => name.startsWith(`${tab.id}-`) && !folders.has(name));
       if (!folder) throw new Error("Missing new owned recording folder");
       folders.add(folder);

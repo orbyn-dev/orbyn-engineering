@@ -2,7 +2,7 @@ import { useState } from "react";
 import { pullsApi } from "../../api/pulls";
 import { toFailure, useAsync } from "../../lib/useAsync";
 import { Field } from "../../ui/controls";
-import { NativeButton } from "../../ui/native";
+import { NativeButton, NativeSelect } from "../../ui/native";
 import { allowsPullAction, canRequestChanges, pullHostLink } from "../pulls";
 import { ActionDialog } from "./ActionDialog";
 
@@ -71,10 +71,17 @@ function RepoReview({ projectId, pull, onClose, onDone }: ReviewProps) {
       ) : null}
       {choices.length > 0 && <Field label="Review">
         {(field) => (
-          <select {...field} data-dialog-focus disabled={incomplete} value={event} onChange={(change) => setEvent(change.target.value)}>
-            {!choices.some((one) => one.value === event) && <option value={event} disabled>Choose another review</option>}
-            {choices.map((one) => <option key={one.value} value={one.value}>{one.label}</option>)}
-          </select>
+          <NativeSelect
+            {...field}
+            data-dialog-focus
+            disabled={incomplete}
+            value={event}
+            options={[
+              ...(!choices.some((one) => one.value === event) ? [{ value: event, label: "Choose another review", disabled: true }] : []),
+              ...choices,
+            ]}
+            onChange={setEvent}
+          />
         )}
       </Field>}
       <Field label="Note">{(field) => <textarea {...field} rows={3} readOnly={denied || incomplete} value={note} onChange={(change) => setNote(change.target.value)} />}</Field>
@@ -95,11 +102,17 @@ export function RepoMergeDialog({ pull, onClose, onDone }: { pull: RepoPull; onC
       onConfirm={async () => { await pullsApi.threadMerge(pull.threadId, pull.number, { method, auto: false, delete_branch: deleteBranch, strip_credits: false }, pull.repoId); onDone(); }}>
       <Field label="Merge method">
         {(field) => (
-          <select {...field} data-dialog-focus value={method} onChange={(change) => setMethod(change.target.value)}>
-            <option value="squash">Squash and merge</option>
-            <option value="merge">Create a merge commit</option>
-            <option value="rebase">Rebase and merge</option>
-          </select>
+          <NativeSelect
+            {...field}
+            data-dialog-focus
+            value={method}
+            options={[
+              { value: "squash", label: "Squash and merge" },
+              { value: "merge", label: "Create a merge commit" },
+              { value: "rebase", label: "Rebase and merge" },
+            ]}
+            onChange={setMethod}
+          />
         )}
       </Field>
       <label className="check">

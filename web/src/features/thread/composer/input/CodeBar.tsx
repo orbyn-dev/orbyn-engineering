@@ -1,4 +1,5 @@
 import type { Thread } from "../../../../api/types";
+import { NativeSelect } from "../../../../ui/native";
 import { CODE_LANGUAGES, openFenceAt, setFenceLanguage } from "./composerCodeBlock";
 
 /** The language picker over an open fenced block in the draft. */
@@ -16,20 +17,17 @@ export function CodeBar({
   return (
     <div className="composer-codebar">
       <span>Code block</span>
-      <select
-        aria-label="Code block language"
+      <NativeSelect
+        ariaLabel="Code block language"
         value={fence.language}
-        onChange={(event) => setDraft(thread.id, setFenceLanguage(draft, fence, event.target.value))}
-      >
-        {CODE_LANGUAGES.map((language) => (
-          <option key={language || "plain"} value={language}>
-            {language || "Plain text"}
-          </option>
-        ))}
-        {(CODE_LANGUAGES as readonly string[]).includes(fence.language) ? null : (
-          <option value={fence.language}>{fence.language}</option>
-        )}
-      </select>
+        options={[
+          ...CODE_LANGUAGES.map((language) => ({ value: language, label: language || "Plain text" })),
+          ...((CODE_LANGUAGES as readonly string[]).includes(fence.language)
+            ? []
+            : [{ value: fence.language, label: fence.language }]),
+        ]}
+        onChange={(value) => setDraft(thread.id, setFenceLanguage(draft, fence, value))}
+      />
     </div>
   );
 }

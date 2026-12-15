@@ -163,7 +163,8 @@ describe("SecurityReviewPage", () => {
 
     // Switching to untrusted project blocks preview and shows untrusted banner.
     await user.click(screen.getByRole("button", { name: "New review" }));
-    await user.selectOptions(screen.getByLabelText("Project"), "proj-untrusted");
+    await user.click(screen.getByLabelText("Project"));
+    await user.click(screen.getByRole("option", { name: "untrusted (Untrusted)" }));
     expect(await screen.findByText(/Project is untrusted/i)).toBeInTheDocument();
   });
 
@@ -249,7 +250,8 @@ describe("SecurityReviewPage", () => {
     expect(await screen.findByText(/Changes since review\./i)).toBeInTheDocument();
 
     // Filter to Low severity only.
-    await user.selectOptions(screen.getByLabelText("Filter by severity"), "low");
+    await user.click(screen.getByLabelText("Filter by severity"));
+    await user.click(screen.getByRole("option", { name: "Low" }));
     expect(screen.getByText("Excess diagnostic detail exposed")).toBeInTheDocument();
     expect(screen.queryByText("Dynamic code evaluation")).toBeNull();
 
@@ -263,7 +265,7 @@ describe("SecurityReviewPage", () => {
 
     await user.click(screen.getByRole("button", { name: "Back to report" }));
     // Filter is preserved after Back to report.
-    expect(screen.getByLabelText("Filter by severity")).toHaveValue("low");
+    expect(screen.getByLabelText("Filter by severity")).toHaveTextContent("Low");
     expect(screen.queryByText("Dynamic code evaluation")).toBeNull();
   });
 
@@ -308,7 +310,8 @@ describe("SecurityReviewPage", () => {
     expect(await screen.findByText("No saved reports yet.")).toBeInTheDocument();
 
     // Switch project -> clears previous project's files and state.
-    await user.selectOptions(screen.getByLabelText("Project"), "proj-beta");
+    await user.click(screen.getByLabelText("Project"));
+    await user.click(screen.getByRole("option", { name: "beta" }));
     expect(await screen.findByLabelText("src/beta.ts")).toBeInTheDocument();
     expect(screen.queryByLabelText("src/a.ts")).toBeNull();
   });

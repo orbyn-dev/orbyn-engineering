@@ -8,6 +8,7 @@ import type { PullRequestDetail } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { Button, Field } from "../../../ui/controls";
 import { Dialog } from "../../../ui/Dialog";
+import { NativeSelect } from "../../../ui/native";
 import { rememberDeleteBranch, useMergeOptions } from "../model/mergeOptions";
 import { startMergeMethod, useMergeMethodSetting } from "../model/mergeMethod";
 
@@ -143,11 +144,16 @@ export function MergeDialog({
       {fixedMethod ? null : (
         <Field label="Merge method">
           {(props) => (
-            <select {...props} value={method} onChange={(event) => setMethod(event.target.value)}>
-              <option value="squash">Squash and merge</option>
-              <option value="merge">Create a merge commit</option>
-              <option value="rebase">Rebase and merge</option>
-            </select>
+            <NativeSelect
+              {...props}
+              value={method}
+              options={[
+                { value: "squash", label: "Squash and merge" },
+                { value: "merge", label: "Create a merge commit" },
+                { value: "rebase", label: "Rebase and merge" },
+              ]}
+              onChange={setMethod}
+            />
           )}
         </Field>
       )}

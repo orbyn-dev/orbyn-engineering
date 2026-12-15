@@ -112,7 +112,8 @@ it("blocks tombstones and revisions of unrelated active plans", async () => {
   const user = open();
   await user.click(await button("Compare revisions"));
   expect(await button("Restore revision 2 as draft")).toBeDisabled();
-  await user.selectOptions(screen.getByLabelText("From revision"), "2");
+  await user.click(screen.getByLabelText("From revision"));
+  await user.click(screen.getByRole("option", { name: "Revision 1" }));
   expect(await button("Restore revision 1 as draft")).toBeDisabled();
   expect(screen.getByText(/different plan is attached/)).toBeVisible();
   expect(read().plan?.title).toBe("Other plan");

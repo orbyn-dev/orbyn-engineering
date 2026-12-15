@@ -1,6 +1,6 @@
 import type { JSX } from "react";
 import type { EngineModels, ModelInfo } from "../../../api/types";
-import { NativeButton, ToggleSwitch } from "../../../ui/native";
+import { NativeButton, NativeSelect, ToggleSwitch } from "../../../ui/native";
 import { BotFace } from "../bot-faces";
 import "../settings/crewSettings.css";
 import {
@@ -95,26 +95,22 @@ export function CrewSetupRoleTable({
                       }
                     />
                     {!isCore ? (
-                      <select
+                      <NativeSelect
                         className="ch-role-type-select"
-                        aria-label={`Role type for ${roleLabel}`}
+                        ariaLabel={`Role type for ${roleLabel}`}
+                        options={
+                          role.role === "chief"
+                            ? [{ value: "chief", label: "Chief of Staff" }, ...CUSTOM_BOT_ROLE_OPTIONS]
+                            : CUSTOM_BOT_ROLE_OPTIONS
+                        }
                         value={role.role}
-                        onChange={(event) =>
+                        onChange={(value) =>
                           onUpdateRole(
                             role.id,
-                            roleTypeUpdatePatch(role, event.target.value as CustomBotRole),
+                            roleTypeUpdatePatch(role, value as CustomBotRole),
                           )
                         }
-                      >
-                        {role.role === "chief" ? (
-                          <option value="chief">Chief of Staff</option>
-                        ) : null}
-                        {CUSTOM_BOT_ROLE_OPTIONS.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
+                      />
                     ) : null}
                   </div>
                 </div>
@@ -145,27 +141,17 @@ export function CrewSetupRoleTable({
                 />
               </td>
               <td>
-                <select
-                  aria-label={`${roleLabel} effort`}
+                <NativeSelect
+                  ariaLabel={`${roleLabel} effort`}
                   className="ch-role-select"
+                  options={effortOptions}
                   value={role.effort}
-                  title={
-                    effortOptions.length === 1 && role.effort === "Default"
-                      ? "Uses the model's default reasoning effort"
-                      : undefined
-                  }
-                  onChange={(event) =>
+                  onChange={(value) =>
                     onUpdateRole(role.id, {
-                      effort: event.target.value as CrewEffort,
+                      effort: value as CrewEffort,
                     })
                   }
-                >
-                  {effortOptions.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
+                />
               </td>
               <td data-align="center">
                 {canIsolate ? (

@@ -11,6 +11,7 @@ import { useComposerChips } from "../../../product/state/composerChipStore";
 import { chipId } from "../../../product/composer/composerContext";
 import { Button, IconButton } from "../../../ui/controls";
 import { Menu, type MenuItem } from "../../../ui/Menu";
+import { NativeSelect } from "../../../ui/native";
 import { Presence } from "../../../ui/Presence";
 import { SiteIcon } from "./SiteIcon";
 import { AgentControlBanner } from "./AgentControlBanner";
@@ -473,16 +474,15 @@ export function BrowserView({ threadId, selection, onlyTabId, excludedTabId, onM
       <Presence>{menu && active ? <Menu x={menu.x} y={menu.y} label="Page actions" items={moreItems(active)} onClose={() => setMenu(null)} /> : null}</Presence>
       {toolbar && active ? (
         <div className="browser-devices" role="toolbar" aria-label="Device toolbar">
-          <select aria-label="Device" value={device} onChange={(event) => setDevice(event.target.value)}>
-            {DEVICES.map((entry) => (
-              <option key={entry.id} value={entry.id}>
-                {entry.label}
-              </option>
-            ))}
-            {device === "custom" ? (
-              <option value="custom">Custom</option>
-            ) : null}
-          </select>
+          <NativeSelect
+            ariaLabel="Device"
+            value={device}
+            options={[
+              ...DEVICES.map((entry) => ({ value: entry.id, label: entry.label })),
+              ...(device === "custom" ? [{ value: "custom", label: "Custom" }] : []),
+            ]}
+            onChange={setDevice}
+          />
           <span className="browser-devices-sizes">
             <DeviceSizeFields disabled={device === "fit"} size={shownSize} onCommit={(next) => commitResize(keepRatio(next))} onProblem={setSizeProblem} />
             <IconButton label="Lock aspect ratio" pressed={lock !== null} disabled={device === "fit"} onClick={() => setLock(lock ? null : { ...size })}>

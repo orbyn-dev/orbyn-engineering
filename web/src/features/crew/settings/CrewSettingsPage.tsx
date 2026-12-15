@@ -4,7 +4,7 @@ import { useModelStore } from "../../../product/state/modelStore";
 import { routeHref } from "../../../product/state/route";
 import { useWorkspace } from "../../../product/state/workspace";
 import { LinkButton } from "../../../ui/controls";
-import { NativeButton, StatusPill, ToggleSwitch, type StatusPillTone } from "../../../ui/native";
+import { NativeButton, NativeSelect, StatusPill, ToggleSwitch, type NativeSelectOption, type StatusPillTone } from "../../../ui/native";
 import {
   CUSTOM_BOT_ROLE_OPTIONS,
   isCoreRoleId,
@@ -30,6 +30,11 @@ import { CrewTemplateTable } from "./CrewTemplateTable";
 import "./crewSettings.css";
 
 const TURN_LIMIT_OPTIONS = [12, 24, 40, 60] as const;
+const WORKTREE_CLEANUP_OPTIONS: readonly NativeSelectOption[] = [
+  { value: "on_archive", label: "When thread is archived" },
+  { value: "on_complete", label: "When task finishes" },
+  { value: "manual", label: "Manually" },
+];
 
 function SettingLine({ id, title, description, scope, children }: { id?: string; title: string; description: string; scope?: string; children: ReactNode }) {
   return (
@@ -305,10 +310,17 @@ export function CrewSettingsPage() {
       <section className="crew-scope-bar" role="region" aria-label="Settings scope">
         <div className="crew-scope-left">
           <label htmlFor={scopeSelectId} className="crew-scope-label">Applying settings for</label>
-          <select id={scopeSelectId} className="crew-scope-select" value={isProjectScope ? selectedProject.id : ""} onChange={(event) => setSelectedProjectId(event.target.value)}>
-            <option value="">All projects</option>
-            {projectsList.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
-          </select>
+          <NativeSelect
+            id={scopeSelectId}
+            ariaLabel="Applying settings for"
+            className="crew-scope-select"
+            options={[
+              { value: "", label: "All projects" },
+              ...projectsList.map((project) => ({ value: project.id, label: project.name })),
+            ]}
+            value={isProjectScope ? selectedProject.id : ""}
+            onChange={setSelectedProjectId}
+          />
           <StatusPill tone={scopeBadgeTone} label={scopeBadgeText} />
         </div>
         <div className="crew-scope-right">
@@ -367,18 +379,13 @@ export function CrewSettingsPage() {
             <p className="crew-block-subtitle">{templateSubtitle}</p>
           </div>
           <div className="crew-block-actions">
-            <select
+            <NativeSelect
               className="crew-role-type-add"
-              aria-label="New role type"
+              ariaLabel="New role type"
+              options={CUSTOM_BOT_ROLE_OPTIONS}
               value={newRoleType}
-              onChange={(event) => setNewRoleType(event.target.value as CustomBotRole)}
-            >
-              {CUSTOM_BOT_ROLE_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
+              onChange={(value) => setNewRoleType(value as CustomBotRole)}
+            />
             <NativeButton variant="secondary" size="sm" onClick={() => handleAddRole(newRoleType)}>+ Add custom role</NativeButton>
           </div>
         </div>
@@ -500,33 +507,29 @@ export function CrewSettingsPage() {
           </SettingLine>
 
           <SettingLine id="crew-turn-limit-per-task" title="Turn limit per task" description="Pause and ask you before a bot runs past this limit.">
-            <select
-              aria-label="Turn limit per task"
+            <NativeSelect
+              ariaLabel="Turn limit per task"
+              options={turnLimits.map((turns) => ({ value: String(turns), label: `${turns} turns` }))}
               value={String(activeTurnLimit)}
-              onChange={(event) => {
-                const next = Number(event.target.value);
+              onChange={(value) => {
+                const next = Number(value);
                 if (isProjectScope) patchScopedProject({ turnLimit: next });
                 else setGlobal({ turnLimit: next });
               }}
-            >
-              {turnLimits.map((turns) => <option key={turns} value={String(turns)}>{turns} turns</option>)}
-            </select>
+            />
           </SettingLine>
 
           <SettingLine id="crew-clean-up-bot-worktrees" title="Clean up bot worktrees" description="Remove temporary worktree folders automatically after work finishes.">
-            <select
-              aria-label="Clean up bot worktrees"
+            <NativeSelect
+              ariaLabel="Clean up bot worktrees"
+              options={WORKTREE_CLEANUP_OPTIONS}
               value={activeWorktreeCleanup}
-              onChange={(event) => {
-                const next = event.target.value as WorktreeCleanup;
+              onChange={(value) => {
+                const next = value as WorktreeCleanup;
                 if (isProjectScope) patchScopedProject({ worktreeCleanup: next });
                 else setGlobal({ worktreeCleanup: next });
               }}
-            >
-              <option value="on_archive">When thread is archived</option>
-              <option value="on_complete">When task finishes</option>
-              <option value="manual">Manually</option>
-            </select>
+            />
           </SettingLine>
 
           <SettingLine id="crew-sub-bot-delegation" title="Sub-bot delegation" description="Workers finish their assigned slice and never spawn nested teams.">

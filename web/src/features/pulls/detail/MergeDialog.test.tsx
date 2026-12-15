@@ -31,7 +31,7 @@ const open = async (props: Partial<Parameters<typeof RowMergeDialog>[0]> = {}) =
 describe("the merge dialog from a row", () => {
   it("pr-list-merge-dialog: shows its controls, starts with the delete box off, and does not merge until Merge is pressed", async () => {
     await open();
-    expect(screen.getByRole("combobox", { name: "Merge method" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Merge method")).toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: "Merge when checks pass" })).not.toBeChecked();
     expect(screen.getByRole("checkbox", { name: "Delete the branch" })).not.toBeChecked();
     expect(screen.getByRole("switch", { name: "Remove agent credits" })).toHaveAccessibleDescription("Follows your account setting. Credit lines stay in this merge.");
@@ -40,7 +40,8 @@ describe("the merge dialog from a row", () => {
 
   it("sends what the dialog shows, and remembers the delete choice", async () => {
     const { onMerged } = await open();
-    fireEvent.change(screen.getByRole("combobox", { name: "Merge method" }), { target: { value: "rebase" } });
+    fireEvent.click(screen.getByLabelText("Merge method"));
+    fireEvent.click(screen.getByRole("option", { name: "Rebase and merge" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Delete the branch" }));
     fireEvent.click(screen.getByRole("button", { name: "Merge" }));
     await flush();
@@ -137,15 +138,16 @@ describe("the merge dialog from a row", () => {
 });
 
 describe("the method the dialog starts on", () => {
-  const select = () => screen.getByRole("combobox", { name: "Merge method" }) as HTMLSelectElement;
+  const select = () => screen.getByLabelText("Merge method");
 
   it("keeps Squash and merge, with every method offered, when the project has no setting", async () => {
     await open();
-    expect(select().value).toBe("squash");
-    expect([...select().options].map((option) => [option.value, option.textContent])).toEqual([
-      ["squash", "Squash and merge"],
-      ["merge", "Create a merge commit"],
-      ["rebase", "Rebase and merge"],
+    expect(select()).toHaveTextContent("Squash and merge");
+    fireEvent.click(select());
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "Squash and merge",
+      "Create a merge commit",
+      "Rebase and merge",
     ]);
     expect(screen.getByText("Squash and merge #7 into main.")).toBeInTheDocument();
     expect(pullsApi.mergeMethodSetting).toHaveBeenCalledWith("p", expect.anything());
@@ -154,7 +156,7 @@ describe("the method the dialog starts on", () => {
   it("starts on the global merge method from Settings", async () => {
     vi.mocked(pullsApi.mergeMethodSetting).mockResolvedValue("merge");
     await open();
-    expect(select().value).toBe("merge");
+    expect(select()).toHaveTextContent("Create a merge commit");
     expect(screen.getByText("Create a merge commit #7 into main.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Merge" }));
     await flush();
@@ -164,7 +166,7 @@ describe("the method the dialog starts on", () => {
   it("opens on Squash and merge when the project's method cannot be read", async () => {
     vi.mocked(pullsApi.mergeMethodSetting).mockRejectedValue(new ApiFailure("bad_gateway", "no", 502));
     await open();
-    expect(select().value).toBe("squash");
+    expect(select()).toHaveTextContent("Squash and merge");
     expect(screen.getByText("Squash and merge #7 into main.")).toBeInTheDocument();
   });
 
@@ -172,7 +174,7 @@ describe("the method the dialog starts on", () => {
     vi.mocked(pullsApi.mergeMethodSetting).mockImplementation((projectId) => Promise.resolve(projectId === "repo-b" ? "rebase" : "merge"));
     await open({ projectId: "repo-b" });
     expect(pullsApi.mergeMethodSetting).toHaveBeenCalledWith("repo-b", expect.anything());
-    expect(select().value).toBe("rebase");
+    expect(select()).toHaveTextContent("Rebase and merge");
     expect(screen.getByText("Rebase and merge #7 into main.")).toBeInTheDocument();
   });
 });
@@ -274,7 +276,7 @@ describe("the options shared with the merge menu", () => {
   it("pr-detail-merge-dialog-rebase: hides the message for a rebase, and the method select only where no menu chose the method", async () => {
     render(<MergeDialog projectId="p" detail={detail} initialMethod="rebase" fixedMethod onClose={vi.fn()} onMerged={vi.fn()} onStale={vi.fn()} />);
     expect(screen.queryByRole("textbox", { name: "Commit message" })).toBeNull();
-    expect(screen.queryByRole("combobox", { name: "Merge method" })).toBeNull();
+    expect(screen.queryByLabelText("Merge method")).toBeNull();
     expect(screen.getByText("Rebase and merge #7 into main.")).toBeInTheDocument();
   });
 });

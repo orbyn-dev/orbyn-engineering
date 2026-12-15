@@ -49,7 +49,7 @@ const previews = () => `/api/threads/${threadId}/previews`;
 const profiles = () => service.api<Profile[]>("GET", "/api/browser-profiles");
 const workProfile = async (id: string) => (await profiles()).find((one) => one.id === id);
 const browser = (page: Page) => page.getByRole("region", { name: "Browser panel", exact: true });
-const profileSelect = (page: Page) => browser(page).getByLabel("Profile", { exact: true });
+const profileSelect = (page: Page) => browser(page).getByRole("button", { name: "Profile", exact: true });
 const addressBar = (page: Page) => browser(page).getByRole("combobox", { name: "Search or enter URL" });
 
 test("a named profile is chosen for a tab, held while it is open and released when it closes", async ({ page }) => {
@@ -68,11 +68,12 @@ test("a named profile is chosen for a tab, held while it is open and released wh
   await openPanelTab(page, "Browser");
   const select = profileSelect(page);
   await expect(select).toBeVisible();
-  await expect(select).toHaveValue("");
-  await expect(select.locator("option")).toHaveText(["None, ends with the tab", "Work"]);
+  await expect(select).toHaveText("None, ends with the tab");
+  await select.click();
+  await expect(page.getByRole("option")).toHaveText(["None, ends with the tab", "Work"]);
 
   // 3: choosing Work sends its id on the preview the address bar opens.
-  await select.selectOption({ label: "Work" });
+  await page.getByRole("option", { name: "Work", exact: true }).click();
   await addressBar(page).fill(`${origin}/one`);
   const sent = page.waitForRequest((request) => request.method() === "POST" && /\/previews$/.test(new URL(request.url()).pathname));
   await addressBar(page).press("Enter");
@@ -84,8 +85,10 @@ test("a named profile is chosen for a tab, held while it is open and released wh
   await browser(page).getByRole("button", { name: "New tab", exact: true }).click();
   const second = profileSelect(page);
   await expect(second).toBeVisible();
-  await expect(second.locator("option")).toHaveText(["None, ends with the tab", "Work"]);
-  await expect(second.locator("option", { hasText: "Work" })).toBeDisabled();
+  await second.click();
+  await expect(page.getByRole("option")).toHaveText(["None, ends with the tab", "Work"]);
+  await expect(page.getByRole("option", { name: "Work", exact: true })).toBeDisabled();
+  await page.keyboard.press("Escape");
 
   // 5: closing the tab releases the profile.
   const tab = (await service.api<Tab[]>("GET", previews())).find((one) => one.profile === work.id);

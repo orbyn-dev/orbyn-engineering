@@ -25,6 +25,11 @@ export interface NativeSelectProps {
   onChange(value: string): void;
   placeholder?: string;
   ariaLabel?: string;
+  "aria-label"?: string;
+  "aria-describedby"?: string;
+  "aria-invalid"?: boolean;
+  "aria-labelledby"?: string;
+  "data-dialog-focus"?: boolean;
   disabled?: boolean;
   className?: string;
   id?: string;
@@ -53,6 +58,11 @@ export function NativeSelect({
   onChange,
   placeholder = "Select…",
   ariaLabel,
+  "aria-label": ariaLabelProp,
+  "aria-describedby": ariaDescribedBy,
+  "aria-invalid": ariaInvalid,
+  "aria-labelledby": ariaLabelledBy,
+  "data-dialog-focus": dataDialogFocus,
   disabled = false,
   className,
   id,
@@ -189,7 +199,11 @@ export function NativeSelect({
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? listboxId : undefined}
-        aria-label={ariaLabel}
+        aria-label={ariaLabel ?? ariaLabelProp}
+        aria-describedby={ariaDescribedBy}
+        aria-invalid={ariaInvalid}
+        aria-labelledby={ariaLabelledBy}
+        data-dialog-focus={dataDialogFocus ? "" : undefined}
         data-open={open ? "true" : "false"}
         onClick={() => (open ? dismiss("escape") : openMenu())}
         onKeyDown={handleTriggerKeyDown}
@@ -220,7 +234,7 @@ export function NativeSelect({
               ref={popoverRef}
               id={listboxId}
               role="listbox"
-              aria-label={ariaLabel ?? placeholder}
+              aria-label={ariaLabel ?? ariaLabelProp ?? placeholder}
               className="native-popover-surface native-select-popover"
               style={{ top: coords.top, left: coords.left, minWidth: coords.minWidth }}
               onKeyDown={handleListKeyDown}

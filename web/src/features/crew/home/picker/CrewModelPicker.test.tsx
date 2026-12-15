@@ -355,23 +355,25 @@ describe("CrewModelPicker", () => {
     await pickFromDialog(user, "Chief of Staff model", "Codex", /GPT-5\.3 Codex/);
     expect(screen.getByRole("button", { name: "Chief of Staff model" })).toHaveAttribute("data-provider", "Codex");
     expect(screen.getByRole("button", { name: "Chief of Staff model" })).toHaveAttribute("data-model", "gpt-5.3-codex");
-    await user.selectOptions(screen.getByLabelText("Chief of Staff effort"), "Extra high");
-    expect(screen.getByLabelText("Chief of Staff effort")).toHaveValue("Extra high");
+    await user.click(screen.getByLabelText("Chief of Staff effort"));
+    await user.click(screen.getByRole("option", { name: "Extra high" }));
+    expect(screen.getByLabelText("Chief of Staff effort")).toHaveTextContent("Extra high");
 
     // Switch Chief from Codex (Extra high) to OpenCode (Big Pickle) -> effort resets to Default.
     await pickFromDialog(user, "Chief of Staff model", "OpenCode", "Big Pickle");
     expect(screen.getByRole("button", { name: "Chief of Staff model" })).toHaveAttribute("data-provider", "OpenCode");
-    expect(screen.getByLabelText("Chief of Staff effort")).toHaveValue("Default");
+    expect(screen.getByLabelText("Chief of Staff effort")).toHaveTextContent("Default");
 
     // Switch Chief from OpenCode to Gemini CLI (Gemini 2.5 Pro) -> effort stays Default.
     await pickFromDialog(user, "Chief of Staff model", "Gemini CLI", /Gemini 2\.5 Pro/);
     expect(screen.getByRole("button", { name: "Chief of Staff model" })).toHaveAttribute("data-provider", "Gemini CLI");
     expect(screen.getByRole("button", { name: "Chief of Staff model" })).toHaveAttribute("data-model", "gemini-2.5-pro");
-    expect(screen.getByLabelText("Chief of Staff effort")).toHaveValue("Default");
+    expect(screen.getByLabelText("Chief of Staff effort")).toHaveTextContent("Default");
 
     // Switch Builder from Codex to Claude SDK (Claude Opus 4.6) -> effort stays valid and Max is selectable.
     await pickFromDialog(user, "Builder model", "Claude SDK", /Claude Opus 4\.6/);
-    await user.selectOptions(screen.getByLabelText("Builder effort"), "Max");
+    await user.click(screen.getByLabelText("Builder effort"));
+    await user.click(screen.getByRole("option", { name: "Max" }));
 
     await user.click(screen.getByRole("button", { name: "Save team setup" }));
     await waitFor(() => expect(window.location.hash).toBe("#/crew/team"));

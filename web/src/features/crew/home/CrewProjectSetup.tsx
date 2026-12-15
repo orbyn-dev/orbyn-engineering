@@ -3,7 +3,7 @@ import { useModelStore } from "../../../product/state/modelStore";
 import { navigate, routeHref, useRoute } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
-import { NativeButton } from "../../../ui/native";
+import { NativeButton, NativeSelect } from "../../../ui/native";
 import { BotFace } from "../bot-faces";
 import { CrewGoalSetup } from "./CrewGoalSetup";
 import { SetupRulesCard } from "./CrewProjectSetupRules";
@@ -448,18 +448,14 @@ function CrewProjectSetupForm({
             <div className="ch-section-head">
               <h2>Team roles</h2>
               <div className="ch-role-add">
-                <select
-                  aria-label="New role type"
+                <NativeSelect
+                  ariaLabel="New role type"
                   className="ch-role-type-add"
+                  options={CUSTOM_BOT_ROLE_OPTIONS}
                   value={newRoleType}
-                  onChange={(event) => setNewRoleType(event.target.value as CustomBotRole)}
-                >
-                  {CUSTOM_BOT_ROLE_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
+                  disabled={locked}
+                  onChange={(value) => setNewRoleType(value as CustomBotRole)}
+                />
                 <NativeButton variant="ghost" size="sm" onClick={() => handleAddRole(newRoleType)}>
                   + Add role
                 </NativeButton>
