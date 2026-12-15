@@ -1,3 +1,4 @@
+import { useNow } from "../../../lib/useNow";
 import { AlarmClock, Check, CircleCheck, Clock, GitBranch, Pin, PinOff, X } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -37,6 +38,13 @@ interface RowStatus {
   /** Why the person is needed, for lists that show only that: lower case, or null. */
   reason: "approval" | "question" | "limit" | "terminal" | null;
   running: boolean;
+}
+
+function LimitStatus({ reset }: { reset?: string | null }) {
+  const at = reset ? Date.parse(reset) : Number.NaN;
+  const now = useNow(Number.isFinite(at) && Date.now() <= at + 1000);
+  const label = !Number.isFinite(at) ? "Limited" : at <= now ? "Ready to retry" : `Limited until ${new Date(at).toLocaleString()}`;
+  return <><span className="status-dot" title={label} aria-hidden /><span className="sr-only">{label}</span></>;
 }
 
 function useRowStatus(thread: Thread): RowStatus {
@@ -85,13 +93,8 @@ function useRowStatus(thread: Thread): RowStatus {
   }
   if (thread.lifecycle?.limit) {
     return {
-      text: (
-        <>
-          <span className="status-dot tone-warn" title="Limited" aria-hidden />
-          <span className="sr-only">Limited</span>
-        </>
-      ),
-      reason: "limit",
+      text: <LimitStatus reset={thread.lifecycle.limit.resets_at} />,
+      reason: null,
       running: false,
     };
   }

@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { AWAKE, useRefreshOn } from "../../../lib/dataRefresh";
+import { threadDecisions } from "./decisions/threadDecisions";
 import { ApiFailure } from "../../../api/client";
 import { serviceUrl } from "../../../api/origin";
 import { useAsync, toFailure } from "../../../lib/useAsync";
@@ -70,22 +72,21 @@ function writeDismissed(key: string, ids: ReadonlySet<string>): void {
 export type NeedsState =
   | { status: "loading" }
   | { status: "error"; failure: ApiFailure; retry(): void }
-  | { status: "ready"; items: NeedsItem[]; hold(id: string): HoldControl | null; partial: string[]; noticeFailure: ApiFailure | null; dismissFailure: ApiFailure | null; answering: Record<string, { busy: boolean; error: string | null }>; answer(questionId: string, reply: string): Promise<boolean>; retry(): void; reloadAreas(): void; dismiss(id: string): void; areas: AutopilotAreaRow[] };
+  | { status: "ready"; checkedAt?: number; checking?: boolean; items: NeedsItem[]; hold(id: string): HoldControl | null; partial: string[]; noticeFailure: ApiFailure | null; dismissFailure: ApiFailure | null; answering: Record<string, { busy: boolean; error: string | null }>; answer(questionId: string, reply: string): Promise<boolean>; retry(): void; reloadAreas(): void; dismiss(id: string): void; areas: AutopilotAreaRow[] };
 
 /**
  * The inbox from the routes that exist. Mount it only while Crew Preview is on (`NeedsYouInbox` does): it reads at once. One source failing does not hide the others: the ones that read are listed, and the ones
- * that did not are named in `partial`. All sources failing is an error. The areas are read for `project` when there is one (the same
- * first git project the Background tab reads); the demoted rows of any other repository are not in the inbox until a repo-scoped inbox
- * exists (needsyou-many).
+ * that did not are named in `partial`. Autonomy is scoped to an explicit project. The global inbox
+ * never chooses a repository implicitly or polls every checkout for non-blocking settings changes.
  */
 export function useNeedsYou(project: string | null): NeedsState {
-  // Approving a held command is the Approvals tab's own flow; the inbox only denies (and opens).
+  // Approvals share the native confirmation flow with the command log.
   const [dismissed, setDismissed] = useState(() => readDismissed(DISMISSED_KEY));
   const [dismissedAutonomy, setDismissedAutonomy] = useState(() => readDismissed(DISMISSED_AUTONOMY_KEY));
   /** The service's answer to a shared-row dismissal that was neither a success nor a service without the route. */
   const [dismissFailure, setDismissFailure] = useState<ApiFailure | null>(null);
   const [answering, setAnswering] = useState<Record<string, { busy: boolean; error: string | null }>>({});
-  const held = useHeldCommands(() => undefined);
+  const held = useHeldCommands(() => undefined, true);
   const stops = useAsync("needs-stops", (signal) => crewApi.stops(signal));
   const review = useAsync("needs-review", (signal) => needsApi.reviewQueue(signal));
   const background = useAsync("needs-background", (signal) => needsApi.backgroundWaiting(signal));
@@ -99,6 +100,10 @@ export function useNeedsYou(project: string | null): NeedsState {
   // Engine consoles that wait for the person come from the window's attention store, not from a read of this hook.
   const terminalWaits = useTerminalWaits((state) => state.waits);
   const threads = useWorkspace((state) => state.threads);
+  const approvals = useWorkspace((state) => state.approvals);
+  const [checked, setChecked] = useState<{ at: number; project: string | null }>();
+  const checkedAt = checked?.project === project ? checked.at : undefined;
+  const chatItems = useMemo(() => threadDecisions(threads, approvals.data ?? []), [threads, approvals.data]);
   const [clock, setClock] = useState(() => Date.now());
   const reloadNotices = notices.reload;
   const quietNotices = notices.refreshQuietly;
@@ -150,6 +155,7 @@ export function useNeedsYou(project: string | null): NeedsState {
     setDismissFailure(null);
     invalidateHeldCache();
     invalidateNeedsYouSnapshot();
+    if (useWorkspace.getState().approvals.error) void useWorkspace.getState().refreshApprovals();
     void reloadWatched();
     void reloadHeld();
     void reloadStops();
@@ -161,11 +167,13 @@ export function useNeedsYou(project: string | null): NeedsState {
     void reloadAreas();
   }, [reloadWatched, reloadHeld, reloadStops, reloadReview, reloadBackground, reloadShared, reloadNotices, reloadRefused, reloadAreas]);
 
+  useRefreshOn((what) => what === AWAKE || what === "crew" || what.startsWith("crew:") || what === "approvals", retry);
   const heldRows = held.rows;
   const areaRows = areas.data?.project === gitProject ? areas.data?.rows : undefined;
   const items = useMemo(() => {
     const now = Date.now();
     const refusedCardIds = new Set((refused.data ?? []).map((card) => card.id));
+    const refusedOwners = new Map(shared.data?.couldNotStart.items.map((item) => [item.id, item.project_id]));
     const ranked = rank([
       ...heldItems(heldRows, now),
       ...(!remote && watched.data ? watched.data.filter((watch) => watch.needs_you).map((watch): NeedsItem => ({
@@ -176,7 +184,7 @@ export function useNeedsYou(project: string | null): NeedsState {
       // A trip wire stop is a row of the field; the stops ledger only words it, and is not needed for the row to be there.
       ...(shared.data ? tripwireItems(shared.data.stops, stops.data?.recent, { inARow: stops.data?.in_a_row_limit ?? 0, inARun: stops.data?.in_a_run_limit ?? 0 }) : []),
       ...(shared.data ? workerStoppedTwiceItems(shared.data.twice).filter((one) => !dismissed.has(dismissKey(one.id))) : []),
-      ...(refused.data ? couldNotStartItems(refused.data).filter((one) => !dismissed.has(dismissKey(one.id))) : []),
+      ...(refused.data ? couldNotStartItems(refused.data).filter((one) => !dismissed.has(dismissKey(one.id))).map((one) => ({ ...one, project: refusedOwners.get(one.ref) ?? one.project })) : []),
       ...(shared.data ? lowDiskNeedsItems(shared.data.couldNotStart).filter((one) => !refusedCardIds.has(one.ref) && (!one.dismissible || !dismissed.has(dismissKey(one.id)))) : []),
       ...(shared.data ? couldNotStopItems(shared.data.stopped) : []),
       ...(shared.data ? mergeGateItems(shared.data.gate) : []),
@@ -191,8 +199,10 @@ export function useNeedsYou(project: string | null): NeedsState {
       ...(notices.data ? secondEngineItems(notices.data) : []),
       ...terminalAttentionItems(terminalWaits, (id) => threads[id]?.title ?? "", clock),
     ]);
-    return projectInbox(ranked, project, (id) => threads[id]?.project_id);
-  }, [remote, watched.data, terminalWaits, threads, clock, heldRows, stops.data, review.data, background.data, shared.data, refused.data, notices.data, areaRows, project, dismissed, dismissedAutonomy]);
+    const covered = new Set(ranked.filter((item) => item.kind === "questions").map((item) => item.thread));
+    const additions = chatItems.filter((item) => item.kind !== "questions" || !covered.has(item.thread));
+    return projectInbox(additions.length ? rank([...ranked, ...additions]) : ranked, project, (id) => threads[id]?.project_id);
+  }, [chatItems, remote, watched.data, terminalWaits, threads, clock, heldRows, stops.data, review.data, background.data, shared.data, refused.data, notices.data, areaRows, project, dismissed, dismissedAutonomy]);
   // Keep only the dismissals whose row is still in the service's list, so the stored list cannot grow without end. The twice rows arrive
   // with the shared read: until it answers, its entries stay.
   // A could-not-start row's hide is kept in the same list, so it is pruned only once its own read has answered too.
@@ -291,6 +301,7 @@ export function useNeedsYou(project: string | null): NeedsState {
 
   const reads = [
     ...(!remote ? [{ name: "watched checks", failed: watched.status === "error", error: watched.error }] : []),
+    ...(approvals.error ? [{ name: "Chat approvals", failed: true, error: approvals.error }] : []),
     { name: "held commands", failed: held.failure !== null, error: held.failure },
     // The stops ledger only words a trip wire row of the field, so its failure hides no row; it is still named as unread.
     { name: "stops", failed: stops.status === "error", error: stops.error },
@@ -303,11 +314,13 @@ export function useNeedsYou(project: string | null): NeedsState {
     { name: "second-engine notices", failed: notices.status === "error", error: notices.error },
   ];
   const failed = reads.filter((one) => one.failed);
-  // The held read has no loading flag of its own: the inbox waits for the other sources, and held commands join when they arrive.
-  // Without a repository there is no areas read to wait for. While any source is still reading and nothing is listed yet the inbox is
-  // loading, never empty: a first read that answered "nothing" must not say "Nothing needs you" before the others have answered.
-  const pending = [watched, stops, review, background, shared, refused, notices].some((read) => read.status === "loading") || (project !== null && areas.status === "loading");
-  if (failed.length === reads.length) return { status: "error", failure: failed[0]!.error as ApiFailure, retry };
-  if (pending && items.length === 0) return { status: "loading" };
-  return { status: "ready", items, hold, partial: failed.map((one) => one.name), noticeFailure: notices.failure, dismissFailure, answering, answer, retry, reloadAreas: quietAreas, dismiss, areas: areaRows ?? [] };
+  const checking = held.refreshing || [watched, stops, review, background, shared, refused, notices, areas]
+    .some((read) => read.status === "loading" || read.refreshing);
+  const complete = !checking && !failed.length;
+  useEffect(() => {
+    if (complete) setChecked({ at: Date.now(), project });
+  }, [complete, project]);
+  if (checking && !items.length && !failed.length) return { status: "loading" };
+  if (failed.length === reads.length && !items.length) return { status: "error", failure: failed[0]!.error as ApiFailure, retry };
+  return { status: "ready", checkedAt, checking, items, hold, partial: failed.map((one) => one.name), noticeFailure: notices.failure, dismissFailure, answering, answer, retry, reloadAreas: quietAreas, dismiss, areas: areaRows ?? [] };
 }

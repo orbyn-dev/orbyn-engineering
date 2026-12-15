@@ -148,7 +148,7 @@ describe("the narrow card of a task that could not start", () => {
   it("reads kind, the task's name as the title, then the reason, and never the engine in the name's place", () => {
     const [one] = couldNotStartItems([card({ name: "Rename returnTo to next", reason: REFUSED, engine: "codex" })]);
     const { container } = render(<ul><NeedsCard item={one!} handlers={{ act: () => undefined }} /></ul>);
-    const parts = [...container.querySelectorAll("li .ny-k, li > span")].map((node) => node.textContent);
+    const parts = [...container.querySelectorAll("li .ny-k, li .ny-t, li > span")].map((node) => node.textContent);
     expect(parts).toEqual(["Could not start", "Rename returnTo to next", REFUSED]);
     expect(container.querySelector(".ny-status-pill")).toHaveTextContent("Failed");
     expect(container).not.toHaveTextContent("codex");

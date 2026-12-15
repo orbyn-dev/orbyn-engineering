@@ -70,15 +70,15 @@ function CrewHomeContent({
     initialProjectId ?? null,
   );
   useEffect(() => {
-    if (initialProjectId !== undefined) {
+    if (initialProjectId !== undefined || initialTab === "inbox") {
       setPickedProjectId(initialProjectId || null);
     }
-  }, [initialProjectId]);
+  }, [initialProjectId, initialTab]);
 
   const defaultProject =
     projects.find((project) => project.is_git) ?? projects[0] ?? null;
   const selectedProject =
-    pickedProjectId ? projects.find((project) => project.id === pickedProjectId) ?? null : defaultProject;
+    pickedProjectId ? projects.find((project) => project.id === pickedProjectId) ?? null : tab === "inbox" ? null : defaultProject;
   const missingProject = pickedProjectId && !selectedProject && rawProjects !== null;
   const selectedProjectId = selectedProject?.id ?? null;
 
@@ -87,6 +87,7 @@ function CrewHomeContent({
   const projectIdsKey = useMemo(() => projects.map((project) => project.id).join(","), [projects]);
 
   useEffect(() => {
+    if (tab === "inbox") return;
     const ids = projectIdsKey ? projectIdsKey.split(",") : [];
     const abort = new AbortController();
     void (async () => {
@@ -98,12 +99,12 @@ function CrewHomeContent({
       await Promise.all(ids.map((id) => hydrateProject(id, abort.signal)));
     })();
     return () => abort.abort();
-  }, [projectIdsKey, hydrateGlobal, hydrateProject]);
+  }, [projectIdsKey, hydrateGlobal, hydrateProject, tab]);
 
   const team = useCrewTeamPresence(tab === "team" ? selectedProjectId : null);
   const shared = useSharedNeeds();
   const needs = shared?.state;
-  const inboxCount = needs?.status === "ready" ? needs.items.length : 0;
+  const inboxCount = needs?.status === "ready" ? needs.items.filter((item) => item.kind !== "autonomy").length : 0;
   const requestId = tab === "inbox" ? shared?.requestId : undefined;
   const setRequestId = shared?.setRequestId;
   useEffect(() => {
@@ -184,11 +185,11 @@ function CrewHomeContent({
   );
 
   const handleSelectProject = (repo: string) => {
-    setPickedProjectId(repo);
+    setPickedProjectId(repo || null);
     const filter = new URLSearchParams(window.location.hash.split("?")[1]).get("filter");
     setRequestId?.(undefined);
     redirect({
-      name: "crew", tab, repo,
+      name: "crew", tab, ...(repo ? { repo } : {}),
       ...(tab === "activity" && filter === "reviewer" ? { filter } : {}),
     });
   };
@@ -200,10 +201,10 @@ function CrewHomeContent({
           <h1 className="ch-title" data-page-title tabIndex={-1}>{tab === "inbox" ? "Inbox" : tab === "activity" ? "Project activity" : "Project Crew"}</h1>
           <div className="ch-project-wrap">
             <NativeSelect
-              options={projectOptions}
+              options={tab === "inbox" ? [{ value: "", label: "All projects" }, ...projectOptions] : projectOptions}
               value={selectedProjectId ?? ""}
               onChange={handleSelectProject}
-              placeholder={missingProject ? "Select a project" : "No projects"}
+              placeholder={missingProject ? "Select a project" : tab === "inbox" ? "All projects" : "No projects"}
               ariaLabel="Project"
               disabled={projects.length === 0}
               className="cr-project-select"

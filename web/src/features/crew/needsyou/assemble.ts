@@ -539,6 +539,7 @@ export function autonomyItems(rows: AutopilotAreaRow[], project: string): NeedsI
         { key: "override" as const, label: "Override…" },
         { key: "dismiss" as const, label: "Dismiss" },
       ],
+      project,
       ref: row.area_key,
     }));
 }

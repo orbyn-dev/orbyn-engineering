@@ -488,6 +488,7 @@ function ChatSidebar({ route, inert }: SidebarProps) {
                           collapsed={collapsed}
                           count={summary.count}
                           needs={summary.needs}
+                          inboxProject={summary.inboxProject ?? null}
                           onToggle={() => toggleGroup(key, folder.threads.length > 0)}
                           onMenu={(event) => folderMenu(event, folder)}
                         />,

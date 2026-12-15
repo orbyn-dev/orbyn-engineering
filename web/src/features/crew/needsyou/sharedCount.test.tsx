@@ -58,3 +58,25 @@ describe("the sidebar's Crew count and the Inbox", () => {
     expect(window.localStorage.getItem("orbyn.needsyou.dismissedStops")).toBeNull();
   });
 });
+
+it("rechecks a cached empty Inbox before showing it and keeps one subscriber", async () => {
+  mock.reset("crew-empty");
+  render(<NeedsYouShared><NeedsYouInbox /></NeedsYouShared>);
+  await screen.findByText("Nothing needs you");
+  const before = sharedReads();
+  mock.reset("crew-worker-stopped-twice");
+  const original = vi.mocked(fetch).getMockImplementation()!;
+  let release!: () => void;
+  const deferred = new Promise<void>((done) => { release = done; });
+  vi.mocked(fetch).mockImplementation(async (url, init) => {
+    if (String(url) === "/api/crew/needs-you") await deferred;
+    return original(url, init);
+  });
+  window.location.hash = "#/crew/inbox";
+  await waitFor(() => expect(sharedReads()).toBe(before + 1));
+  expect(screen.queryByText("Nothing needs you")).toBeNull();
+  expect(screen.getByText("Checking for requests…")).toBeInTheDocument();
+  release();
+  expect(await screen.findByRole("list", { name: "Needs you" })).toBeVisible();
+  expect(sharedReads()).toBe(before + 1);
+});
