@@ -24,8 +24,8 @@ export type {
 const q = encodeURIComponent;
 
 /** Reads persisted global Crew defaults (`GET /api/crew/settings`). */
-export function getCrewSettings(signal?: AbortSignal): Promise<CrewGlobalSettings> {
-  return request<CrewGlobalSettings>("GET", "/api/crew/settings", undefined, signal);
+export function getCrewSettings(signal?: AbortSignal, fresh = true): Promise<CrewGlobalSettings> {
+  return request<CrewGlobalSettings>("GET", "/api/crew/settings", undefined, signal, { share: true, fresh });
 }
 
 /** Saves global Crew defaults (`PUT /api/crew/settings`). */
@@ -40,12 +40,14 @@ export function putCrewSettings(
 export function getProjectCrewProfile(
   projectId: string,
   signal?: AbortSignal,
+  fresh = true,
 ): Promise<WireProjectCrewProfile> {
   return request<WireProjectCrewProfile>(
     "GET",
     `/api/crew/projects/${q(projectId)}/profile`,
     undefined,
     signal,
+    { share: true, fresh },
   );
 }
 
@@ -90,15 +92,19 @@ export function probeProjectCrewProfile(
 }
 
 /** Reads delegated bot summaries for a thread (`GET /api/crew/threads/{id}/bots`). */
-export function getThreadBots(
+export async function getThreadBots(
   threadId: string,
   signal?: AbortSignal,
+  fresh = true,
 ): Promise<ThreadBotsResponse> {
+  // Let a discarded mount cancel before starting transport. Explicit refreshes run immediately.
+  if (!fresh) await Promise.resolve();
   return request<ThreadBotsResponse>(
     "GET",
     `/api/crew/threads/${q(threadId)}/bots`,
     undefined,
     signal,
+    { share: true, fresh },
   );
 }
 
@@ -375,7 +381,8 @@ export function subscribeThreadChannel(
             deliverToHandler(handlers, parsed.event, parsed.kind, seq);
           }
         },
-        status: (status) => { if (!stopped && status !== "live") handlers.onReset?.(); },
+        // Joining a topic always announces connecting. Only an interruption loses the snapshot.
+        status: (status) => { if (!stopped && status === "down") handlers.onReset?.(); },
         resync: () => { if (!stopped) handlers.onReset?.(); },
         closed: (reason) => {
           stopActive = undefined;

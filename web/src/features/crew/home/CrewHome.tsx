@@ -1,3 +1,4 @@
+import { readProjects } from "../../../lib/readProjects";
 import { useEffect, useId, useMemo, useState, type JSX } from "react";
 import type { ApiFailure } from "../../../api/client";
 import type { Project } from "../../../api/types";
@@ -96,7 +97,7 @@ function CrewHomeContent({
       // included; asking for it again raced the profile already stored for it.
       await hydrateGlobal(abort.signal);
       if (abort.signal.aborted) return;
-      await Promise.all(ids.map((id) => hydrateProject(id, abort.signal)));
+      await readProjects(ids, (id) => hydrateProject(id, abort.signal), abort.signal);
     })();
     return () => abort.abort();
   }, [projectIdsKey, hydrateGlobal, hydrateProject, tab]);

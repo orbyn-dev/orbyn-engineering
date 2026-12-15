@@ -1,3 +1,4 @@
+import { readProjects } from "../../../lib/readProjects";
 import { ChevronRight, Lock } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useModelStore } from "../../../product/state/modelStore";
@@ -167,11 +168,10 @@ export function CrewSettingsPage() {
     const ids = projectIdsKey ? projectIdsKey.split(",") : [];
     const abort = new AbortController();
     void (async () => {
-      // The global defaults are the fallback every project profile derives from; settling
-      // them first keeps a project from hydrating against stale roles.
+      // Project roles fall back to the global defaults. Load those before starting the queue.
       await hydrateGlobal(abort.signal);
       if (abort.signal.aborted) return;
-      await Promise.all(ids.map((id) => hydrateProject(id, abort.signal)));
+      await readProjects(ids, (id) => hydrateProject(id, abort.signal), abort.signal);
     })();
     return () => abort.abort();
   }, [projectIdsKey, hydrateGlobal, hydrateProject]);

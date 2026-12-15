@@ -285,7 +285,7 @@ describe("CrewHome", () => {
     const user = userEvent.setup();
     render(<CrewHome />);
 
-    const builderCard = screen.getByRole("listitem", { name: "Builder" });
+    expect(within(screen.getByRole("listitem", { name: "Builder" })).queryByRole("button", { name: "New chat" })).toBeNull();
     await user.click(within(screen.getByRole("listitem", { name: "Chief of Staff" })).getByRole("button", { name: "New chat" }));
     expect(window.location.hash).toBe("#/new/p-app");
   });
