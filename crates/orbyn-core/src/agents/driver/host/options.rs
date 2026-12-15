@@ -248,26 +248,32 @@ pub fn pi_launch(program: &str, args: &[String]) -> Result<Value> {
     Ok(Value::Object(options))
 }
 
-/// Pi: the person's own `pi` program, and the model (`provider/model`) and thinking level its session
-/// applies. Pi has no approval mode, so no mode is sent. A run with an MCP endpoint also carries Orbyn's own
-/// extension (`pi_extension`): its path, the hash the host checks before every launch, and the path of the
-/// file that holds the endpoint. Failing to write them fails the run: Pi would otherwise lack the tools the
-/// run's prompt names.
+/// Pi: the person's own `pi` program, runtime approval mode, optional service tier, and the
+/// model (`provider/model`) and thinking level its session applies. A run with an MCP endpoint
+/// also carries Orbyn's own extension (`pi_extension`): its path, the hash the host checks
+/// before every launch, and the path of the file that holds the endpoint. Failing to write them
+/// fails the run: Pi would otherwise lack the tools the run's prompt names.
 pub fn pi(spec: &RunSpec, program: &str, args: &[String]) -> Result<Value> {
     let Value::Object(mut options) = pi_launch(program, args)? else {
         unreachable!("pi_launch always returns an object");
     };
+    options.insert(
+        "runtimeMode".into(),
+        json!(super::pi_one_shot::runtime_mode(spec.mode)),
+    );
+    if let Some(tier) = super::pi_one_shot::service_tier(spec) {
+        options.insert("serviceTier".into(), json!(tier));
+    }
     if let Some(model) = &spec.model {
         options.insert("model".into(), json!(model));
     }
     if let Some(effort) = &spec.effort {
         options.insert("effort".into(), json!(effort));
     }
-    if let Some(url) = &spec.mcp_url {
-        let extension = super::pi_extension::PiExtension::install(&spec.run_dir, url)?;
-        if let Value::Object(fields) = extension.fields() {
-            options.extend(fields);
-        }
+    let extension =
+        super::pi_extension::PiExtension::install(&spec.run_dir, spec.mcp_url.as_deref())?;
+    if let Value::Object(fields) = extension.fields() {
+        options.extend(fields);
     }
     Ok(Value::Object(options))
 }

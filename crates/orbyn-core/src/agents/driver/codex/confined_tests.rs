@@ -107,9 +107,26 @@ fn a_confined_worker_turns_codex_s_own_sandbox_off_and_keeps_the_saved_approval_
     let mut spec = spec(Some(configured), &base);
     for mode in [PermissionMode::Supervised, PermissionMode::Auto] {
         spec.mode = mode;
+        let (expected_policy, expected_reviewer) = if mode == PermissionMode::Auto {
+            (
+                json!({
+                    "granular": {
+                        "mcp_elicitations": true,
+                        "request_permissions": false,
+                        "rules": false,
+                        "sandbox_approval": false,
+                        "skill_approval": false,
+                    }
+                }),
+                "auto_review",
+            )
+        } else {
+            (json!("on-request"), "user")
+        };
         let thread = thread_params(&spec, "workspace-write");
         assert_eq!(thread["sandbox"], "danger-full-access", "{thread}");
-        assert_eq!(thread["approvalPolicy"], "on-request", "{thread}");
+        assert_eq!(thread["approvalPolicy"], expected_policy, "{thread}");
+        assert_eq!(thread["approvalsReviewer"], expected_reviewer, "{thread}");
         let params = turn_params(
             &spec,
             "workspace-write",
@@ -122,7 +139,8 @@ fn a_confined_worker_turns_codex_s_own_sandbox_off_and_keeps_the_saved_approval_
             json!({ "type": "dangerFullAccess" }),
             "{params}"
         );
-        assert_eq!(params["approvalPolicy"], "on-request", "{params}");
+        assert_eq!(params["approvalPolicy"], expected_policy, "{params}");
+        assert_eq!(params["approvalsReviewer"], expected_reviewer, "{params}");
         assert_eq!(params["threadId"], "thread-1");
     }
     // An unconfined run keeps its normal sandbox and workspace root.

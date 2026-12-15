@@ -27,6 +27,8 @@ mod classes;
 mod claude_auth;
 #[path = "threads/code_mode.rs"]
 mod code_mode;
+#[path = "engines/codex/auth.rs"]
+mod codex_auth;
 #[path = "threads/composer.rs"]
 mod composer;
 mod crew;
@@ -152,6 +154,9 @@ mod account_logging_tests;
 #[cfg(test)]
 #[path = "account/account_tests.rs"]
 mod account_tests;
+#[cfg(test)]
+#[path = "engines/codex/auth_tests.rs"]
+mod codex_auth_tests;
 #[cfg(test)]
 #[path = "crew_ops/crew_add_check_tests.rs"]
 mod crew_add_check_tests;
@@ -343,6 +348,7 @@ pub fn router(state: AppState) -> Router {
         .merge(claude_auth::routes(state.clone()))
         .merge(engines::routes(state.clone()))
         .merge(antigravity::routes(state.clone()))
+        .merge(codex_auth::routes(state.clone()))
         .merge(automations::routes())
         .merge(blocks::routes())
         .merge(preview::routes())

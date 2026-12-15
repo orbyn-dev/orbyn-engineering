@@ -7,8 +7,8 @@ use std::time::SystemTime;
 use rusqlite::{Connection, OpenFlags};
 
 use super::super::profile::{HistoryEnv, display_path, history_home};
-use super::super::scan::{EngineProgress, ScanCache, ScanResult};
-use super::super::{FileTotals, STANDARD_TIER, Tokens};
+use super::super::scan::{EngineProgress, ScanCache, ScanOutcome};
+use super::super::{FileCosts, FileTotals, STANDARD_TIER, Tokens};
 use super::history_proto::{
     ParsedMetadata, bytes_at, decode_fields, is_concrete_model, model_id_fallback, parse_metadata,
     proto_timestamp, remember_model,
@@ -398,14 +398,14 @@ pub(crate) fn scan_antigravity(
     cache: &mut ScanCache,
     stop: Option<&tokio_util::sync::CancellationToken>,
     progress: &EngineProgress,
-) -> ScanResult {
+) -> ScanOutcome {
     let existing: Vec<PathBuf> = antigravity_roots(data_dir)
         .into_iter()
         .filter(|r| r.is_dir())
         .collect();
     if existing.is_empty() {
         progress.reset();
-        return ("no_history".to_owned(), 0, 0, FileTotals::new(), None);
+        return ScanOutcome::no_history();
     }
     scan_antigravity_dirs(&existing, cache, stop, progress, &mut || {})
 }
@@ -416,7 +416,7 @@ pub(crate) fn scan_antigravity_dirs(
     stop: Option<&tokio_util::sync::CancellationToken>,
     progress: &EngineProgress,
     on_file: &mut dyn FnMut(),
-) -> ScanResult {
+) -> ScanOutcome {
     progress.reset();
     let shown = dirs
         .first()
@@ -444,13 +444,14 @@ pub(crate) fn scan_antigravity_dirs(
         .iter()
         .filter_map(|p| cache.antigravity.get(p).and_then(|c| c.data.as_ref()))
         .collect();
-    (
-        "scanned".to_owned(),
+    ScanOutcome {
+        status: "scanned".to_owned(),
         scanned,
         skipped,
-        resolve_candidates(pending),
-        shown,
-    )
+        totals: resolve_candidates(pending),
+        reported_costs: FileCosts::new(),
+        history_path: shown,
+    }
 }
 
 fn read_db_cached(path: &Path, cache: &mut ScanCache) -> bool {

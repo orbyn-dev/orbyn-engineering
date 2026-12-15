@@ -23,6 +23,7 @@ impl ApprovalGate {
             waiters: Mutex::new(HashMap::new()),
             waiting_runs: Mutex::new(HashMap::new()),
             feedback: Mutex::new(HashMap::new()),
+            persistence_hints: Mutex::new(HashMap::new()),
             timeout,
         }
     }
@@ -310,6 +311,7 @@ impl ApprovalGate {
             // Timeout, or a waiter dropped by shutdown: the store decides what stands.
             _ => {
                 self.lock().remove(&id);
+                self.take_persistence(&id);
                 self.store.expire_approval(&id, "system:timeout")?.state
             }
         };
@@ -318,32 +320,47 @@ impl ApprovalGate {
             // member, so an allow can outlive the lease that justified it: the same lease is asked again and
             // its refusal wins. This narrows the window to the gap between this answer and the write the engine
             // makes itself, which reaches no Orbyn route and so cannot be fenced from here.
-            ApprovalState::Allowed => match self.lease.get() {
-                Some(lease) => match lease.lease(scope, &after_wait).await {
-                    Review::Deny(words) => {
-                        // This refusal is this request's outcome, so it is recorded like the one asked before the
-                        // wait; the person's approval stays its own decision in the approval row.
-                        self.store.append_audit(&AuditRecord {
-                            actor: format!("engine:{}", scope.engine),
-                            action: "action.deny".into(),
-                            target: after_wait.target.clone(),
-                            decision: Some(PolicyEffect::Deny),
-                            source: "crew_lease".into(),
-                            thread_id: Some(scope.thread_id.clone()),
-                            run_id: Some(scope.run_id.clone()),
-                            detail: json!({ "kind": after_wait.kind }),
-                        })?;
-                        Verdict::Deny(words)
-                    }
-                    _ => Verdict::Allow,
-                },
-                None => Verdict::Allow,
-            },
-            ApprovalState::Denied => Verdict::Deny(
-                self.take_feedback(&id)
-                    .unwrap_or_else(|| "Denied in Orbyn.".to_owned()),
-            ),
-            _ => Verdict::Deny("The approval expired without a decision.".to_owned()),
+            ApprovalState::Allowed => {
+                let allow_verdict = match self.take_persistence(&id) {
+                    Some(
+                        persistence @ (ApprovalPersistence::Session
+                        | ApprovalPersistence::Permanent),
+                    ) => Verdict::AllowWith(persistence),
+                    None | Some(ApprovalPersistence::Once) => Verdict::Allow,
+                };
+                match self.lease.get() {
+                    Some(lease) => match lease.lease(scope, &after_wait).await {
+                        Review::Deny(words) => {
+                            // This refusal is this request's outcome, so it is recorded like the one asked before the
+                            // wait; the person's approval stays its own decision in the approval row.
+                            self.store.append_audit(&AuditRecord {
+                                actor: format!("engine:{}", scope.engine),
+                                action: "action.deny".into(),
+                                target: after_wait.target.clone(),
+                                decision: Some(PolicyEffect::Deny),
+                                source: "crew_lease".into(),
+                                thread_id: Some(scope.thread_id.clone()),
+                                run_id: Some(scope.run_id.clone()),
+                                detail: json!({ "kind": after_wait.kind }),
+                            })?;
+                            Verdict::Deny(words)
+                        }
+                        _ => allow_verdict,
+                    },
+                    None => allow_verdict,
+                }
+            }
+            ApprovalState::Denied => {
+                self.take_persistence(&id);
+                Verdict::Deny(
+                    self.take_feedback(&id)
+                        .unwrap_or_else(|| "Denied in Orbyn.".to_owned()),
+                )
+            }
+            _ => {
+                self.take_persistence(&id);
+                Verdict::Deny("The approval expired without a decision.".to_owned())
+            }
         };
         if verdict.is_allowed() {
             release_guard.allowed = true;
@@ -365,7 +382,28 @@ impl ApprovalGate {
         feedback: Option<String>,
         actor: &str,
     ) -> Result<Approval> {
+        self.decide_with_persistence(id, allow, remember, None, feedback, actor)
+    }
+
+    /// As `decide_with`, carrying an explicit persistence scope when `allow` is true.
+    pub fn decide_with_persistence(
+        &self,
+        id: &str,
+        allow: bool,
+        remember: bool,
+        persistence: Option<ApprovalPersistence>,
+        feedback: Option<String>,
+        actor: &str,
+    ) -> Result<Approval> {
         let approval = self.store.decide_approval(id, allow, remember, actor)?;
+        if allow {
+            let hint = match persistence {
+                Some(p) => p,
+                None if remember => ApprovalPersistence::Permanent,
+                None => ApprovalPersistence::Once,
+            };
+            self.keep_persistence(id, hint);
+        }
         self.keep_feedback(id, allow, feedback);
         self.wake(&approval.id, approval.state);
         Ok(approval)
@@ -482,6 +520,20 @@ impl ApprovalGate {
             gate: self,
             run: run.to_owned(),
         })
+    }
+
+    fn keep_persistence(&self, id: &str, persistence: ApprovalPersistence) {
+        self.persistence_hints
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(id.to_owned(), persistence);
+    }
+
+    pub(super) fn take_persistence(&self, id: &str) -> Option<ApprovalPersistence> {
+        self.persistence_hints
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(id)
     }
 
     pub(super) fn take_feedback(&self, id: &str) -> Option<String> {

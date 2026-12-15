@@ -330,8 +330,13 @@ fn antigravity_history_dedupes_protobuf_and_normalizes_gemini4_and_38_flash() {
 
     let mut cache = ScanCache::default();
     let progress = EngineProgress::default();
-    let (status, scanned, skipped, totals, _) =
-        scan_antigravity_dirs(&[conv_dir], &mut cache, None, &progress, &mut || {});
+    let outcome = scan_antigravity_dirs(&[conv_dir], &mut cache, None, &progress, &mut || {});
+    let (status, scanned, skipped, totals) = (
+        outcome.status,
+        outcome.scanned,
+        outcome.skipped,
+        outcome.totals,
+    );
     assert_eq!(status, "scanned");
     assert_eq!((scanned, skipped), (2, 1));
 

@@ -189,6 +189,11 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/engines/antigravity/auth/logout"),
     ("POST", "/api/engines/antigravity/runtime/install"),
     ("DELETE", "/api/engines/antigravity/runtime"),
+    ("POST", "/api/engines/{id}/codex-auth/start"),
+    ("POST", "/api/engines/{id}/codex-auth/cancel"),
+    ("POST", "/api/engines/{id}/codex-auth/logout"),
+    ("POST", "/api/engines/{id}/codex-auth/mcp-oauth"),
+    ("POST", "/api/engines/{id}/codex-auth/install-managed"),
     (
         "POST",
         "/api/projects/{project_id}/engines/{engine}/notice/acknowledge",
