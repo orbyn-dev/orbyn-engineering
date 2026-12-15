@@ -55,3 +55,16 @@ it("never reuses a cached answer for another scope with the same issue number", 
   fireEvent.click(details().getByRole("button", { name: "Retry" }));
   await details().findByRole("heading", { name: second.title });
 });
+
+it("keeps the first detail mounted when its implicit selection becomes a deep link", async () => {
+  const mock = createIssuesMock();
+  const read = vi.spyOn(mock, "get");
+  setIssuesApi(mock);
+  render(<IssuesPage />);
+  const title = "Login sends people back to /home";
+  const heading = await screen.findByRole("heading", { name: title });
+  fireEvent.click(list().getByRole("button", { name: title }));
+  await waitFor(() => expect(window.location.hash).toMatch(/\/412$/));
+  expect(details().getByRole("heading", { name: title })).toBe(heading);
+  expect(read).toHaveBeenCalledTimes(1);
+});

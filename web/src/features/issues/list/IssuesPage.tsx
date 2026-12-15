@@ -290,7 +290,7 @@ function IssuesList({ trackers, place, wide, detail }: {
     <IssueListRail list={list} selected={JSON.stringify(active)}>
       {shown ? <IssueDetail key={JSON.stringify([version, host, active])} cacheScope={cacheScope} tracker={shown.tracker}
         scope={shown.scope} issueKey={shown.key} host={host} /> : (
-        <p className="iss-rail-empty" role="status">{loading ? "Loading issues…" : "No issue selected"}</p>
+        <p className="iss-rail-empty">{loading ? "Loading issues…" : "No issue selected"}</p>
       )}
     </IssueListRail>
   );

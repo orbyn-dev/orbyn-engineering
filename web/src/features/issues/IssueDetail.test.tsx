@@ -49,7 +49,7 @@ it("lists the linked threads, counts them in the header and offers to start or l
   at("#/issues/github/orbyn-dev%2Forbyn-engineering/412");
   const card = await screen.findByRole("group", { name: "Linked threads" });
   expect(await within(card).findByRole("link", { name: /Fix login redirect/ })).toHaveAttribute("href", "#/threads/thread-1");
-  expect(within(card).getByRole("button", { name: "Start a thread from this issue" })).toBeVisible();
+  expect(screen.getByRole("button", { name: /^Start a thread/ })).toBeVisible();
   expect(within(card).getByRole("button", { name: "Link to a thread…" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Linked threads" })).toHaveTextContent("Linked from 1 thread");
 });
@@ -59,7 +59,7 @@ it("says nothing is linked yet, draws no header chip and offers the two actions"
   at("#/issues/github/orbyn-dev%2Forbyn-engineering/412");
   const card = await screen.findByRole("group", { name: "Linked threads" });
   expect(await within(card).findByText("No thread is linked to this issue yet.")).toBeVisible();
-  expect(within(card).getByRole("button", { name: "Start a thread from this issue" })).toBeVisible();
+  expect(screen.getByRole("button", { name: /^Start a thread/ })).toBeVisible();
   expect(within(card).getByRole("button", { name: "Link to a thread…" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Linked threads" })).toBeNull();
 });

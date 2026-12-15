@@ -1,4 +1,4 @@
-import { ArrowLeft, ExternalLink as ExternalIcon, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, Plus } from "lucide-react";
+import { ArrowLeft, ExternalLink as ExternalIcon, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft } from "lucide-react";
 import { useRef, useState } from "react";
 import { relativeTime, compactAge } from "../../../lib/format";
 import { safeHref } from "../../../lib/links";
@@ -25,7 +25,7 @@ import { LinkThreadDialog } from "../linking/LinkThreadDialog";
 import { reloadIssueLinks, useIssueThreads } from "../model/links";
 import { StartThreadDialog } from "../linking/StartThreadDialog";
 
-function LinkedThreads({ issue, onStart, link, onLinked }: { issue: Detail; onStart?: () => void; link(threadId: string): Promise<boolean>; onLinked(): void }) {
+function LinkedThreads({ issue, link, onLinked }: { issue: Detail; link(threadId: string): Promise<boolean>; onLinked(): void }) {
   const { threadIds, loaded, failed, retry } = useIssueThreads(issue);
   const threads = useWorkspace((state) => state.threads);
   const [linking, setLinking] = useState(false);
@@ -62,7 +62,6 @@ function LinkedThreads({ issue, onStart, link, onLinked }: { issue: Detail; onSt
         </div>
       ) : null}
       <div className="iss-thread-acts">
-        {onStart && <Button icon={<Plus size={14} aria-hidden />} onClick={onStart}>Start a thread from this issue</Button>}
         <Button onClick={() => setLinking(true)}>Link to a thread…</Button>
       </div>
       {linking ? <LinkThreadDialog issue={issue} link={link} onClose={() => setLinking(false)} onLinked={onLinked} /> : null}
@@ -295,7 +294,7 @@ export function IssueDetail({ tracker, scope, issueKey, host, cacheScope }: { ca
       <div className="iss-detail">
         {phone || embedded ? null : back}
         {read.status === "loading" ? (
-          waited || embedded ? <div className="iss-detail-skel" aria-hidden><span className="iss-bar" style={{ width: "50%", height: 16 }} /><span className="iss-bar" style={{ width: "90%", height: 12 }} /><span className="iss-bar" style={{ width: "80%", height: 12 }} /></div> : null
+          waited ? <div className="iss-detail-skel" aria-hidden><span className="iss-bar" style={{ width: "50%", height: 16 }} /><span className="iss-bar" style={{ width: "90%", height: 12 }} /><span className="iss-bar" style={{ width: "80%", height: 12 }} /></div> : null
         ) : read.status === "error" ? (
           <div className="iss-block" role="alert">
             {read.error.status === 404 ? <h2>{`No issue ${display} on ${isTracker(tracker) ? trackerName(tracker) : "that tracker"}.`}</h2> : <><h2>Couldn’t load this issue</h2><p>Nothing changed.</p></>}
@@ -312,7 +311,7 @@ export function IssueDetail({ tracker, scope, issueKey, host, cacheScope }: { ca
             </div>
             <aside className="iss-right">
               <Facts issue={read.data} edit={{ issue: read.data, offered, write, writing }} host={host} />
-              <LinkedThreads issue={read.data} onStart={embedded ? undefined : () => setStarting(true)} link={linkThread} onLinked={() => { void read.refreshQuietly(); }} />
+              <LinkedThreads issue={read.data} link={linkThread} onLinked={() => { void read.refreshQuietly(); }} />
             </aside>
           </div>
         )}
