@@ -445,3 +445,22 @@ async fn the_right_emailed_code_still_signs_in_and_a_wrong_one_answers_invalid_c
     let (_, view) = served.call("GET", "/api/account", json!({})).await;
     assert_eq!(view["session"]["email"], "right@example.com");
 }
+
+#[tokio::test]
+async fn account_tests_compute_requires_a_signed_in_engine_and_keeps_the_local_session() {
+    let served = serve("compute-status", AccountGate::LocalOnly, false).await;
+    let path = "/api/account/compute";
+    let (status, body) = served.call("GET", path, json!({})).await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (403, Some("reauth_required"))
+    );
+
+    // The stand-in has no trusted Engine session. It cannot issue grants or log a user out.
+    served.sign_in().await;
+    let (status, body) = served.call("GET", path, json!({})).await;
+    assert_ne!(status, 401);
+    assert_eq!(body["code"], "account_unavailable");
+    let (_, view) = served.call("GET", "/api/account", json!({})).await;
+    assert!(!view["session"].is_null());
+}

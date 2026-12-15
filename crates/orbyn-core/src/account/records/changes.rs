@@ -42,6 +42,7 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
 pub const READS: &[(&str, &str)] = &[
     ("GET", "/api/account"),
     ("GET", "/api/account/devices"),
+    ("GET", "/api/account/compute"),
     ("GET", "/api/account/approvals"),
 ];
 
