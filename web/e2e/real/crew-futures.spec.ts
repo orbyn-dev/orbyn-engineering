@@ -48,7 +48,7 @@ function watchThread(page: Page, servicePage: string, threadId: string) {
 // Each look gets a new project with no previous settings or experiments.
 // Creating a thread through the API does not send a prompt or start a provider run.
 for (const [look, prefs] of looks) {
-  test(`Crew Futures remembers a Team decision after reload (${look})`, async ({ page }, info) => {
+  test(`Crew Futures remembers a project decision after reload (${look})`, async ({ page }, info) => {
     test.setTimeout(90_000);
     const { service, projectId } = await startProject({ crewPreview: true, fakeEngines: true });
     try {
@@ -63,6 +63,11 @@ for (const [look, prefs] of looks) {
       const { ordinaryThread, errors } = watchThread(page, service.page, thread.id);
       await page.addInitScript((stored) => localStorage.setItem("orbyn.prefs.v1", JSON.stringify(stored)), prefs);
       await page.setViewportSize(wide);
+      // Futures belongs to a project conversation, independent of delegation mode.
+      const explore = page.getByRole("button", { name: "Explore consequences" });
+      await page.goto(`${service.page}#/new/scratch`);
+      await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeVisible();
+      await expect(explore).toHaveCount(0);
       const opening = ordinaryThread();
       await page.goto(`${service.page}#/threads/${thread.id}`);
       expect((await opening).status()).toBe(404);
@@ -70,14 +75,10 @@ for (const [look, prefs] of looks) {
       await expect(root).toHaveAttribute("data-theme", prefs.theme);
       await expect.poll(() => root.getAttribute("data-preset")).toBe(prefs.darkPreset);
 
-      const scope = page.getByRole("tablist", { name: "Reply scope" });
-      const explore = page.getByRole("button", { name: "Explore consequences" });
       const dialog = page.getByRole("dialog", { name: "Explore consequences" });
       const button = (name: string) => dialog.getByRole("button", { name, exact: true });
-      await scope.getByRole("tab", { name: "Solo", exact: true }).click();
-      await expect(explore).toHaveCount(0);
-      await scope.getByRole("tab", { name: "Team", exact: true }).click();
       await expect(explore).toHaveAttribute("aria-haspopup", "dialog");
+      await expect(page.getByRole("tablist", { name: "Reply scope" })).toHaveCount(0);
       await expect(explore).toHaveAttribute("title", "Explore consequences");
       await explore.press("Enter");
       await expect(dialog.getByRole("button", { name: "Example" })).toHaveText("Workspace theme");
@@ -165,7 +166,6 @@ test("Crew Futures compares a custom rule, design alternatives, a conflict and o
     const opening = ordinaryThread();
     await page.goto(`${service.page}#/threads/${thread.id}`);
     expect((await opening).status()).toBe(404);
-    await page.getByRole("tablist", { name: "Reply scope" }).getByRole("tab", { name: "Team", exact: true }).click();
     await page.getByRole("button", { name: "Explore consequences" }).click();
     const dialog = page.getByRole("dialog", { name: "Explore consequences" });
     const button = (name: string) => dialog.getByRole("button", { name, exact: true });
