@@ -7,9 +7,13 @@ use std::sync::LazyLock;
 use crate::error::{CoreError, Result};
 use sha2::{Digest, Sha256};
 
+pub use crate::device_name::{local_device_name, sanitize_text};
 pub mod json;
+pub use crate::link_scan;
+pub use crate::path_patterns;
 pub mod primitives;
 pub mod swr;
+pub use crate::text_models;
 
 /// The current user's home folder: `HOME`, else `USERPROFILE` (checked on every OS).
 /// An empty `HOME` is still returned.

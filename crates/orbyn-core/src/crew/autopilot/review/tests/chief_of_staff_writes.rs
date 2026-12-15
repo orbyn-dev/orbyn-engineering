@@ -322,7 +322,8 @@ async fn approval_gate_holds_env_and_ci_under_full_access_and_releases_denied_co
         .unwrap();
     {
         let mut reg = core
-            .crew_channel_runs
+            .crew
+            .channel_runs
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         reg.active_by_child.insert(

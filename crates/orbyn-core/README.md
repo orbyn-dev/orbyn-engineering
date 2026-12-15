@@ -41,15 +41,18 @@ group; a new group adds its own `README.md` and a row here.
 | `profiles` | Workspace and thread profiles |
 | `repos` | Multi-repository membership and views (behind `CoreConfig::multi_repo`) |
 
-Shared by every group, at the crate root: `app` (assembly) and `memory` (persistent
-cross-session memory entries), plus re-exports from sibling workspace crates: `error`,
-`util` (including `util::swr`, the stale-while-revalidate cache that slow reads answer
-from; see [Instant reads](../../docs/architecture.md#instant-reads)) and `testing` from
-`orbyn-util`, `host` (child processes, inherited environment, confinement, terminals and
-the desktop shell bridge; see [orbyn-host](../orbyn-host/src/README.md)) from `orbyn-host`,
-and `store` (durable SQLite state) from `orbyn-store`. The crate also builds the
-`orbyn-confine` binary (`src/bin/orbyn_confine.rs`) for Linux Landlock/`bwrap` worker
-confinement.
+Shared by every group, at the crate root: `app` (assembly, including
+`Core::crew: CrewRuntime` for Crew subsystems) and `memory` (persistent cross-session
+memory entries), plus re-exports and thin `Core` facades over sibling workspace crates:
+`error`, `util` (including `util::swr`, the stale-while-revalidate cache that slow reads
+answer from; see [Instant reads](../../docs/architecture.md#instant-reads)) and `testing`
+from `orbyn-util`, `host` (child processes, inherited environment, confinement, terminals
+and the desktop shell bridge; see [orbyn-host](../orbyn-host/src/README.md)) from
+`orbyn-host`, `store` (durable SQLite state) from `orbyn-store`, and the extracted domain
+crates `orbyn-redaction`, `orbyn-devices`, `orbyn-scm`, `orbyn-issues`, and `orbyn-crew`
+(re-exported through `redaction`, `devices`, `source_control`, `vcs`, `issues`, and `crew`).
+The crate also builds the `orbyn-confine` binary (`src/bin/orbyn_confine.rs`) for Linux
+Landlock/`bwrap` worker confinement.
 
 Before a group calls into another, check that the decision belongs to the group
 being called, not the caller.
@@ -65,12 +68,15 @@ Three shared capabilities keep their current decision owners:
 
 ## Known limitations
 
-- Groups are an ownership map, not layers. Today they call each other in both
-  directions (`agents` and `conversation`, for example), and only the crate-level
-  direction `orbynd -> orbyn-core -> {orbyn-store, orbyn-host, orbyn-util, orbyn-code-sandbox, orbyn-contracts}` is enforced.
-- Groups are folders, not crates. Rust visibility does not stop one group from
-  using another's `pub` items.
-- `app` and `store` are used by nearly every group. They are the crate's
-  assembly and persistence owners, not groups of their own.
+- Extracted domains (`orbyn-redaction`, `orbyn-devices`, `orbyn-scm`, `orbyn-issues`,
+  `orbyn-crew`) enforce one-way crate boundaries at compile time via Cargo, and inside
+  `orbyn-core`, `scripts/check_rust_arch.py` (`FORBIDDEN_GROUP_IMPORTS`) blocks `redaction`
+  from importing other domain groups and blocks `source_control`, `issues`, `devices`, and
+  `vcs` from importing `crew`, `conversation`, `agents`, or `account`. Remaining groups
+  inside `orbyn-core` (`agents` and `conversation`, for example) are still folders and can
+  call each other's `pub` items.
+- `app` and `store` are used by nearly every group. They are the crate's assembly and
+  persistence owners, not groups of their own. `Core::crew` (`CrewRuntime`) groups Crew's
+  runtime fields behind one handle.
 - Unit tests stay inside their modules (`mod tests` or a `tests.rs` beside them),
   as Rust expects. Cross-crate behaviour is tested from `crates/orbynd/tests`.

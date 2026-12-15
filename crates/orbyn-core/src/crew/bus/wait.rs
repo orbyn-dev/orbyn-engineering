@@ -65,7 +65,7 @@ impl Core {
         let deadline = Instant::now() + ASK_SECOND * wait;
         let crew = asker.crew_id.as_str().to_owned();
         let outcome = loop {
-            let notified = self.crew_bus.wake.notified();
+            let notified = self.crew.bus.wake.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
             if let Some(answer) = self.answer_for(&crew, &question, &address)? {
@@ -81,7 +81,7 @@ impl Core {
         };
         // Stop waiting under the lock, then look once more: an answer posted just now was
         // counted as returned here, so it must not be lost.
-        let _bus = self.crew_bus.lock.lock().await;
+        let _bus = self.crew.bus.lock.lock().await;
         self.stop_waiting(&question);
         let answer = match outcome {
             Some(answer) => Some(answer),
@@ -132,7 +132,7 @@ impl Core {
     }
 
     fn stop_waiting(&self, question: &str) {
-        if let Ok(mut waiting) = self.crew_bus.waiting.lock() {
+        if let Ok(mut waiting) = self.crew.bus.waiting.lock() {
             waiting.remove(question);
         }
     }

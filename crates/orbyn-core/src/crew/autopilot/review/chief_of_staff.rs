@@ -91,7 +91,8 @@ impl Core {
             ))),
             CosWriteCheck::Files(paths) => {
                 let mut reg = self
-                    .crew_channel_runs
+                    .crew
+                    .channel_runs
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let mut distinct: std::collections::BTreeSet<String> = reg
@@ -139,7 +140,8 @@ impl Core {
             return;
         };
         let mut reg = self
-            .crew_channel_runs
+            .crew
+            .channel_runs
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(entry) = reg.cos_edited_files.get_mut(&scope.run_id) else {

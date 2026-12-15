@@ -50,7 +50,7 @@ impl DirectCaller {
         {
             return None;
         }
-        let registry = core.crew_channel_runs.lock().ok()?;
+        let registry = core.crew.channel_runs.lock().ok()?;
         let active = registry.active_by_child.get(&scope.thread_id)?;
         if active.parent_thread_id != channel
             || active.project_id != scope.project_id

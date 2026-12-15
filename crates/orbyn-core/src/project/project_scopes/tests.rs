@@ -1,9 +1,19 @@
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use super::catalog::{catalog_read_key, checkout};
+use super::git_facts::ScopeGitFacts;
+use super::git_probe::{Answer, metadata};
+use super::remote::{MAX_REMOTE_BYTES, remote_repository, repository_from_config};
 use super::*;
 use crate::{
     CoreConfig,
     testing::{TempDir, library, run_git},
 };
-use orbyn_contracts::{ProjectGroupingOverride, WorkspaceSetup};
+use orbyn_contracts::{
+    ProjectGroupingOverride, ProjectScopeGroup, ProjectScopeUnavailableReason,
+    ProjectSettingsSelection, ResolvedProjectSettingsScope, WorkspaceSetup,
+};
 use serde_json::json;
 
 pub(super) async fn core(dir: &TempDir) -> Core {
@@ -788,7 +798,7 @@ fn space_ending_folder(path: &Path) -> PathBuf {
 fn a_work_tree_root_ending_in_a_space_is_read_whole() {
     let dir = TempDir::new();
     let root = space_ending_folder(&dir.path().join("checkout "));
-    let answer = super::Answer::read(format!("{}\n\n", root.display()).as_bytes()).unwrap();
+    let answer = Answer::read(format!("{}\n\n", root.display()).as_bytes()).unwrap();
     assert_eq!(
         answer.root,
         crate::util::canonicalize(&root).unwrap(),
@@ -813,14 +823,13 @@ fn a_separate_git_directory_ending_in_a_space_is_watched_where_git_names_it() {
         std::fs::create_dir_all(git_dir.join(name)).unwrap();
     }
     let answer =
-        super::Answer::read(format!("{}\n{}\n", checkout.display(), git_dir.display()).as_bytes())
+        Answer::read(format!("{}\n{}\n", checkout.display(), git_dir.display()).as_bytes())
             .unwrap();
     // The discovery asked again after the watch is taken answers with the same directory, which is
     // what keeps the observation: a trimmed name names no folder, so `names` cannot canonicalize it
     // and `observe` gives up, leaving a valid checkout incomplete on every catalog read.
-    let again =
-        super::Answer::read(format!("{}\n{}\n", checkout.display(), git_dir.display()).as_bytes())
-            .unwrap();
+    let again = Answer::read(format!("{}\n{}\n", checkout.display(), git_dir.display()).as_bytes())
+        .unwrap();
     assert!(
         again.names(&answer),
         "the second discovery names the same checkout"

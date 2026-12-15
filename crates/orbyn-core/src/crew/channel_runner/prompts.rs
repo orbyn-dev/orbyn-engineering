@@ -148,7 +148,8 @@ impl Core {
         if self.is_channel_bot_thread(thread_id) {
             let can_delegate_helper = {
                 let reg = self
-                    .crew_channel_runs
+                    .crew
+                    .channel_runs
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 reg.active_by_child.get(thread_id).is_some_and(|run| {
@@ -275,7 +276,7 @@ impl Core {
 
         append_writer_guidance(&mut text, &profile, self.config.crew_writer_worktrees);
 
-        let channel = self.crew_channels.thread_bots(&thread.id);
+        let channel = self.crew.channels.thread_bots(&thread.id);
         if channel.state == ThreadChannelState::Reviewing {
             let reviewer_hint = profile
                 .roster
@@ -290,7 +291,7 @@ impl Core {
             ));
         }
 
-        if let Some((review_id, _)) = self.crew_channels.review_scope(&thread.id)
+        if let Some((review_id, _)) = self.crew.channels.review_scope(&thread.id)
             && self.store.crew_goal(&thread.id).is_ok_and(|goal| {
                 !goal.is_some_and(|g| matches!(g.state.as_str(), "planning" | "active" | "paused"))
             })
@@ -307,7 +308,7 @@ impl Core {
                  cannot be obtained, report the work as unverified and stop.\n"
             ));
         }
-        let active = self.crew_channels.active_bots(&thread.id);
+        let active = self.crew.channels.active_bots(&thread.id);
         if !active.is_empty() {
             text.push_str("\nActive delegated bots (do NOT duplicate their active work inline):\n");
             for bot in active {
