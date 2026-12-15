@@ -291,9 +291,10 @@ async fn a_cancel_that_finds_the_sign_in_finished_does_not_sign_this_computer_ou
     core.account.stand_in().answer(Answer::Allow);
     core.account.poll_approval().await.unwrap();
     let right = shown(&core);
-    let (cancel, done) = tokio::join!(
-        core.account.cancel_second_factor(),
-        core.account.submit_digits(typed(&right))
+    let (done, cancel) = tokio::join!(
+        biased;
+        core.account.submit_digits(typed(&right)),
+        core.account.cancel_second_factor()
     );
     cancel.unwrap();
     done.unwrap();
@@ -303,6 +304,25 @@ async fn a_cancel_that_finds_the_sign_in_finished_does_not_sign_this_computer_ou
         SyncState::SignedOut { .. }
     ));
     core.account.pause_sync().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_cancel_that_started_first_prevents_a_late_approval_from_establishing_a_session() {
+    let dir = TempDir::new();
+    let core = dev(&dir, "cancelling");
+    asking(&core, "late@example.com").await;
+    let serial = core.account.approval_serial().await.unwrap();
+    // The stand-in yields during cancellation while the request still looks open.
+    let (cancel, accepted) = tokio::join!(
+        biased;
+        core.account.cancel_second_factor(),
+        core.account.finish_approval("req-mine", serial, late_session())
+    );
+    cancel.unwrap();
+    assert!(accepted.unwrap().is_none());
+    let view = core.account.view("macos").await;
+    assert!(view.session.is_none() && view.approval.is_none());
+    assert!(!core.account.stand_in().signed_in());
 }
 
 fn late_session() -> crate::account::SessionInfo {

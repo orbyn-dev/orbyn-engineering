@@ -272,7 +272,15 @@ where
         }
         let result = self.shared.client.sync_all(engine).await;
         self.shared.save(engine);
-        result.map_err(map)?;
+        result.map_err(|error| match error {
+            dc::DeviceError::DeviceNotTrusted => DeviceError::Unauthorized,
+            other => map(other),
+        })?;
+        // Account trust cannot decrypt a record. Wait for the SDK to verify its envelope
+        // and replay quarantine before reporting a successful settings pass.
+        if engine.quarantine(ZONE).any(|(id, _)| id == RECORD_ID) {
+            return Err(DeviceError::Server { retryable: true });
+        }
         Ok(to_app(engine.record(ZONE, RECORD_ID)))
     }
 

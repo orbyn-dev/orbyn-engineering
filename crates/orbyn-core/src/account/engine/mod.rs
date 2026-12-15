@@ -24,6 +24,7 @@ use super::device_api::DeviceError;
 mod account;
 mod approval;
 mod compute;
+mod current;
 mod errors;
 mod keychain;
 mod keystore;
