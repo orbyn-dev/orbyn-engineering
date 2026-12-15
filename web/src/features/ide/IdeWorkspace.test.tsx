@@ -68,6 +68,31 @@ async function open() {
 }
 
 describe("Code", () => {
+  it("explains missing service support and waits for a revision before opening Code", async () => {
+    api.codeRoots.mockResolvedValueOnce({ git: true, worktrees: [{ ...main, checkout_revision: undefined }] });
+    render(<IdeWorkspace />);
+    fireEvent.click(screen.getByRole("button", { name: /Atlas/ }));
+    expect(await screen.findByText(/Code needs a service that provides checkout revisions/)).toBeVisible();
+    expect(api.tree).not.toHaveBeenCalled();
+    expect(followVcsBranch).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Terminal" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh checkout" }));
+    expect(await screen.findByRole("button", { name: "a.ts" })).toBeVisible();
+  });
+
+  it.each([
+    { reason: "empty list", worktrees: [] },
+    { reason: "missing folder", worktrees: [{ ...main, checkout_revision: undefined, read_only: true, read_only_reason: "missing" }] },
+    { reason: "another checkout has a revision", worktrees: [{ ...main, checkout_revision: undefined }, linked] },
+  ])("keeps the ordinary unavailable state for $reason", async ({ worktrees }) => {
+    api.codeRoots.mockResolvedValueOnce({ git: true, worktrees });
+    render(<IdeWorkspace />);
+    fireEvent.click(screen.getByRole("button", { name: /Atlas/ }));
+    expect(await screen.findByRole("heading", { name: "Checkout unavailable" })).toBeVisible();
+    expect(screen.queryByText(/update the Orbyn service/i)).not.toBeInTheDocument();
+    expect(api.tree).not.toHaveBeenCalled();
+  });
+
   it("follows only the active checkout branch and releases the watch when Code closes", async () => {
     const stop = vi.fn();
     vi.mocked(followVcsBranch).mockReturnValue(stop);

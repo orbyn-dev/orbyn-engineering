@@ -99,6 +99,8 @@ function ProjectRoot({ project, choice, remember, switchFolder, request }: {
   const located = rows && request ? locate(rows.worktrees, request) : null;
   const active = request ? located?.row : rows?.worktrees.find(row => choice.worktree ? row.id === choice.worktree : row.is_main);
   const revision = active?.checkout_revision;
+  const noRevisions = active && active.read_only_reason !== "missing" &&
+    rows?.worktrees.every(row => !row.checkout_revision);
   const stale = !request && !!choice.revision && choice.revision !== revision;
   const root = useMemo(() => active && revision
     ? { projectId: project.id, repoId: repo, worktreeId: active.id, revision }
@@ -172,6 +174,7 @@ function ProjectRoot({ project, choice, remember, switchFolder, request }: {
       {message && <p role="alert">{message}</p>}<Button onClick={() => void trust()}>Trust folder</Button></div>
     : message || (rows && (!root || stale)) ? <div className="code-center">
       <h2>{message || "Checkout unavailable"}</h2>
+      {!message && noRevisions && <p>Code needs a service that provides checkout revisions. Refresh the checkout. If this continues, update the Orbyn service.</p>}
       <p>Editing paused. Unsaved changes stay in this window.</p>
       <Button onClick={switchFolder}>Choose folder</Button>
       {root && stale && <Button onClick={() => choose({ project: project.id, repo, worktree: root.worktreeId })}>Open replacement folder</Button>}

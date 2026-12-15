@@ -149,11 +149,11 @@ afterEach(() => {
 });
 
 describe("Transcript windowing", () => {
-  it("mounts only the rows near the view and keeps the full scroll height", () => {
-    const items = turns(500); // 1,000 rows
+  it("keeps the full scroll height with fewer than 40 mounted rows across 10,000 messages", () => {
+    const items = turns(5_000);
     load("t-window", items);
     render(<Transcript threadId="t-window" active={false} />);
-    expect(mountedRows()).toBeGreaterThan(0);
+    expect(mountedKeys()).toContain("msg:a4999");
     expect(mountedRows()).toBeLessThan(40);
     // The page is as tall as if every row were mounted: each row at its measured height, or at its
     // estimate until it has been on screen, with the 16px gaps and the column's 24px padding.
