@@ -20,3 +20,23 @@ it("keeps selection indexes for text deltas and invalidates them for replaced hi
   const done = build([prompt, { ...tail, done: true }], runs, null, false);
   expect(done.entries).toEqual(arrangeTimeline(done.items, runs, null));
 });
+
+it("reopens 10,000 messages with the same immutable projection and resumes the live tail", () => {
+  const items = Array.from({ length: 10_000 }, (_, i): MessageItem => ({
+    kind: "message", key: String(i), seq: i, ts: "a", role: i % 2 ? "assistant" : "user",
+    text: "Message " + i, runId: String(i >> 1), done: i !== 9999,
+  }));
+  const runs = {};
+  const initial = createTranscriptRows()(items, runs, "4999", true);
+  const reopen = createTranscriptRows();
+  expect(reopen(items, runs, "4999", true)).toBe(initial);
+  const next = items.slice();
+  next[9999] = { ...items[9999]!, text: "Complete", done: true };
+  const updated = reopen(next, runs, "4999", true);
+  expect(updated.indexes).toBe(initial.indexes);
+  expect(updated.entries.at(-1)).toBe(next[9999]);
+  expect(createTranscriptRows()(next, runs, "4999", true)).toBe(updated);
+  expect(createTranscriptRows()(next, runs, "4999", false)).not.toBe(updated);
+  expect(createTranscriptRows()(items, {}, "4999", true)).not.toBe(initial);
+  expect(createTranscriptRows()(next, runs, null, false).entries).toEqual(arrangeTimeline(next, runs, null));
+});

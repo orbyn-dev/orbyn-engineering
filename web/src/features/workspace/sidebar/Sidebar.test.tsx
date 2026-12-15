@@ -340,3 +340,30 @@ it("keeps search keyboard-accessible while the expanded tree is inert", async ()
   expect(screen.getByRole("link", { name: "Back to Chat" })).toHaveAttribute("href", "#/threads/frame-sb-a");
   await flushMicrotasks();
 });
+
+it("reuses project headers on an Inbox round trip while updating selection and project data", async () => {
+  const drops = await import("./projectFileDrop");
+  const renders = vi.spyOn(drops, "useProjectFileDrop");
+  const projects = Array.from({ length: 100 }, (_, index) => project(`frame-sb-p${index + 1}`, `Project ${index + 1}`));
+  useWorkspace.setState({ projects: { data: projects, error: null, loading: false } });
+  try {
+    const view = render(<Sidebar route={{ name: "thread", id: "frame-sb-a" }} />);
+    await flushMicrotasks();
+    expect(view.container.querySelectorAll(".folder-head")).toHaveLength(100);
+    const row = view.container.querySelector('a[href="#/threads/frame-sb-a"]')!;
+    renders.mockClear();
+    view.rerender(<Sidebar route={{ name: "crew", tab: "inbox" }} />);
+    expect(row).not.toHaveAttribute("aria-current");
+    view.rerender(<Sidebar route={{ name: "thread", id: "frame-sb-a" }} />);
+    expect(row).toHaveAttribute("aria-current", "page");
+    expect(renders).not.toHaveBeenCalled();
+    act(() => useWorkspace.setState({ projects: {
+      data: [project("frame-sb-p1", "Renamed"), ...projects.slice(1)], error: null, loading: false,
+    } }));
+    await flushMicrotasks();
+    expect(view.container.querySelector('a[aria-label="New chat in Renamed"]')).not.toBeNull();
+    view.unmount();
+  } finally {
+    renders.mockRestore();
+  }
+});
