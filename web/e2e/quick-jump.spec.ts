@@ -42,3 +42,21 @@ test("eng2-quick-jump: narrow keyboard search distinguishes threads and opens th
   await field.press("Enter");
   await expect(page).toHaveURL(/#\/threads\/t-empty$/);
 });
+
+test("project names and paths align with chat titles beside their icons", async ({ page }) => {
+  await page.goto("/__mock/scenario/invoice-jump?to=/%23/threads/t-tools");
+  await expect(page.locator(".transcript")).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+k");
+  const palette = page.getByRole("dialog", { name: "Search chats" });
+  const project = palette.locator(".palette-context").filter({ has: page.locator(".palette-title", { hasText: /^marketing-site$/ }) });
+  const chat = palette.locator(".palette-context").filter({ has: page.getByText("Check invoice dates", { exact: true }) }).first();
+  await expect(project).toBeVisible();
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: 800 });
+    const left = await chat.locator(".palette-title").evaluate((el) => el.getBoundingClientRect().left);
+    for (const selector of [".palette-title", "small"]) {
+      const x = await project.locator(selector).evaluate((el) => el.getBoundingClientRect().left);
+      expect(Math.abs(x - left)).toBeLessThanOrEqual(1);
+    }
+  }
+});

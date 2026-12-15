@@ -86,8 +86,17 @@ function MenuList({
     const element = ref.current;
     if (!element) return;
     placed(element);
-    element.querySelector<HTMLElement>(":scope > button:not(:disabled)")?.focus();
+    (element.querySelector<HTMLElement>(":scope > button:not(:disabled)") ?? element).focus();
   }, []);
+
+  // A menu may open before its actions are available. Keep Escape and Tab
+  // inside it while waiting, then hand focus over only if it is still ours.
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (closing || !element || document.activeElement !== element) return;
+    placed(element);
+    element.querySelector<HTMLElement>(":scope > button:not(:disabled)")?.focus();
+  }, [items, closing]);
 
   const openSubmenu = (item: MenuItem, button: HTMLElement) => {
     const rect = button.getBoundingClientRect();
@@ -131,6 +140,7 @@ function MenuList({
         ref={ref}
         className="popup-menu"
         role="menu"
+        tabIndex={-1}
         aria-label={label}
         data-menu-root
         style={{ left: x, top: y, transformOrigin: origin, ...(minWidth ? { minWidth } : {}) }}
