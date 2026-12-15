@@ -242,7 +242,7 @@ async fn the_way_back_is_shown_in_progress_then_met_and_queuing_never_waits_for_
         r.merge(&["src/a"], NOW + d * DAY).await;
     }
     // The lock is held (a long check or a bisect): queuing skips the check instead of waiting.
-    let guard = r.w.core.crew_merges.lock().await;
+    let guard = r.w.core.crew.merges.lock().await;
     assert!(!r.w.core.area_restore_if_free(&any, NOW + 10 * DAY).unwrap());
     assert_eq!(r.mode("src/a").unwrap().state, "demoted");
     drop(guard);

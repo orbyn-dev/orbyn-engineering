@@ -378,7 +378,7 @@ async fn live_channel_bots_are_listed_and_cancelled_when_closing_a_lead() {
         .unwrap();
 
     {
-        let mut reg = w.core.crew_channel_runs.lock().unwrap();
+        let mut reg = w.core.crew.channel_runs.lock().unwrap();
         reg.active_by_child.insert(
             child.id.clone(),
             crate::crew::channel_runner::ActiveChannelBotRun {

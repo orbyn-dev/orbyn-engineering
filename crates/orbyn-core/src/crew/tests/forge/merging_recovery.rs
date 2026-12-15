@@ -157,7 +157,7 @@ async fn a_merge_that_is_live_in_this_process_is_not_touched() {
     let (m, id) = queued().await;
     crash(&m.w, &id);
     // The lane's lock is held for the whole of a live merge.
-    let lane = m.w.core.crew_merges.lock().await;
+    let lane = m.w.core.crew.merges.lock().await;
     let waiting = tokio::time::timeout(
         std::time::Duration::from_millis(200),
         m.w.core.recover_crew_merging(NOW + 5),

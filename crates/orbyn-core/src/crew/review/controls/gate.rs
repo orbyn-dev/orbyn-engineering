@@ -84,7 +84,7 @@ impl Core {
             .crew_task(subject)?
             .ok_or_else(|| CoreError::NotFound("crew task".into()))?;
 
-        let _held = self.crew_starts.lock().await;
+        let _held = self.crew.starts.lock().await;
         let added = self.store.crew_added_lanes(subject)?;
         let entry = if let Some(id) = id.as_deref() {
             added

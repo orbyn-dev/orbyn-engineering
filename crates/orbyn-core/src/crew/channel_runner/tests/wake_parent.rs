@@ -81,7 +81,7 @@ async fn channel_run_ended_records_wake_even_when_drain_settle_errors_and_rolls_
     // Register a 2-bot batch, parent completed. Bot A is in `active_by_child`, but its
     // `BotDrainScheduler` session is NOT active (so `settle_interrupted_turn` returns Err!).
     {
-        let mut reg = core.crew_channel_runs.lock().unwrap();
+        let mut reg = core.crew.channel_runs.lock().unwrap();
         reg.wake.register_delegation(&parent.id, "run-p", "task-a");
         reg.wake.register_delegation(&parent.id, "run-p", "task-b");
         reg.wake
@@ -119,7 +119,7 @@ async fn channel_run_ended_records_wake_even_when_drain_settle_errors_and_rolls_
 
     // Settling sibling task-b must now flush the 2-bot batch.
     let wake = {
-        let mut reg = core.crew_channel_runs.lock().unwrap();
+        let mut reg = core.crew.channel_runs.lock().unwrap();
         reg.wake
             .on_bot_settled(
                 &parent.id,
@@ -168,7 +168,7 @@ async fn channel_run_ended_records_wake_even_when_drain_settle_errors_and_rolls_
         )
         .unwrap();
     let transition = {
-        let mut reg = core.crew_channel_runs.lock().unwrap();
+        let mut reg = core.crew.channel_runs.lock().unwrap();
         reg.wake
             .register_delegation(&archived.id, "run-arch", "task-arch");
         reg.wake
@@ -190,7 +190,8 @@ async fn channel_run_ended_records_wake_even_when_drain_settle_errors_and_rolls_
     assert!(transition.ready.is_some());
     core.enqueue_cos_wake_if_ready(&archived.id, transition);
     assert_eq!(
-        core.crew_channel_runs
+        core.crew
+            .channel_runs
             .lock()
             .unwrap()
             .wake

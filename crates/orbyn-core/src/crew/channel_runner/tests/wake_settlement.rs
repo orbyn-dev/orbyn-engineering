@@ -67,7 +67,8 @@ async fn cos_delegation_wakes_parent_on_settlement_while_human_mention_does_not(
     // 1. Register a Chief-of-Staff delegation for parent run `run-cos-1`, let the bot fail
     //    in `fail_acquiring`, then finish the parent run Completed -> wakes parent with `<crew-bot-results>`.
     let (cos_task_id, _, _) = core
-        .crew_channels
+        .crew
+        .channels
         .dispatch_bot_delegation_with_origin(
             &parent.id,
             &profile,
@@ -81,7 +82,8 @@ async fn cos_delegation_wakes_parent_on_settlement_while_human_mention_does_not(
         .unwrap();
     {
         let mut reg = core
-            .crew_channel_runs
+            .crew
+            .channel_runs
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         reg.wake
@@ -102,7 +104,8 @@ async fn cos_delegation_wakes_parent_on_settlement_while_human_mention_does_not(
     // Parent turn completes: wake prompt is enqueued via `enqueue_crew_note`.
     let transition = {
         let mut reg = core
-            .crew_channel_runs
+            .crew
+            .channel_runs
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         reg.wake
@@ -167,7 +170,8 @@ async fn cos_delegation_wakes_parent_on_settlement_while_human_mention_does_not(
         reply_to_task_id: None,
         target_bot_id: None,
     };
-    core.crew_channels
+    core.crew
+        .channels
         .post(
             &human_thread.id,
             &req,
@@ -390,7 +394,8 @@ async fn bot_result_and_wake_use_run_scoped_assistant_reply_across_reused_child_
 
     // Turn 1 delegation + wake.
     let (t1_id, _, _) = core
-        .crew_channels
+        .crew
+        .channels
         .dispatch_bot_delegation_with_origin(
             &parent.id,
             &profile,
@@ -403,7 +408,7 @@ async fn bot_result_and_wake_use_run_scoped_assistant_reply_across_reused_child_
         )
         .unwrap();
     {
-        let mut reg = core.crew_channel_runs.lock().unwrap();
+        let mut reg = core.crew.channel_runs.lock().unwrap();
         reg.wake.register_delegation(&parent.id, "run-p1", &t1_id);
     }
     core.drain_project_queues(&project.id).await;
@@ -428,7 +433,7 @@ async fn bot_result_and_wake_use_run_scoped_assistant_reply_across_reused_child_
     .expect("turn 1 child thread id");
 
     let t1_wake = {
-        let mut reg = core.crew_channel_runs.lock().unwrap();
+        let mut reg = core.crew.channel_runs.lock().unwrap();
         reg.wake
             .on_parent_run_ended(&parent.id, "run-p1", RunState::Completed, 20)
             .ready
@@ -443,7 +448,8 @@ async fn bot_result_and_wake_use_run_scoped_assistant_reply_across_reused_child_
 
     // Turn 2 on the SAME reused persistent child thread.
     let (t2_id, _, _) = core
-        .crew_channels
+        .crew
+        .channels
         .dispatch_bot_delegation_with_origin(
             &parent.id,
             &profile,
@@ -456,7 +462,7 @@ async fn bot_result_and_wake_use_run_scoped_assistant_reply_across_reused_child_
         )
         .unwrap();
     {
-        let mut reg = core.crew_channel_runs.lock().unwrap();
+        let mut reg = core.crew.channel_runs.lock().unwrap();
         reg.wake.register_delegation(&parent.id, "run-p2", &t2_id);
     }
     core.drain_project_queues(&project.id).await;
@@ -504,7 +510,7 @@ async fn bot_result_and_wake_use_run_scoped_assistant_reply_across_reused_child_
     );
 
     let t2_wake = {
-        let mut reg = core.crew_channel_runs.lock().unwrap();
+        let mut reg = core.crew.channel_runs.lock().unwrap();
         reg.wake
             .on_parent_run_ended(&parent.id, "run-p2", RunState::Completed, 20)
             .ready

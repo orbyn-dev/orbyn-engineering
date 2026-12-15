@@ -90,7 +90,7 @@ impl Core {
                 "the person must configure the forge's required CI names before queueing".into(),
             ));
         }
-        let _serial = self.crew_merges.lock().await;
+        let _serial = self.crew.merges.lock().await;
         if grant.is_none() && self.store.crew_goal_subject(task_id)?.is_some() {
             return Err(CoreError::Invalid(
                 "A goal task must be delivered from its live goal.".into(),
@@ -257,7 +257,7 @@ impl Core {
         let actor = actor.as_str();
         let mut outcomes = Vec::new();
         {
-            let _serial = self.crew_merges.lock().await;
+            let _serial = self.crew.merges.lock().await;
             let entries = self.store.merge_entries(
                 &target.repo.to_string_lossy(),
                 &target.branch,
@@ -356,7 +356,7 @@ impl Core {
     ) -> Result<MergeOutcome> {
         let head = grant.head;
         self.crew_preview_only()?;
-        let _serial = self.crew_merges.lock().await;
+        let _serial = self.crew.merges.lock().await;
         for entry in self.store.merge_entries(
             &target.repo.to_string_lossy(),
             &target.branch,

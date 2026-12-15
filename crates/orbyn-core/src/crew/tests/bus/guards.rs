@@ -274,7 +274,7 @@ async fn the_post_limit_is_per_worker_and_the_lead_is_not_counted() {
         (30, 3)
     );
     let d = duo().await;
-    d.w.core.crew_bus.lower(None, Some(4));
+    d.w.core.crew.bus.lower(None, Some(4));
     for n in 0..4 {
         let (sent, error) = d
             .call(&d.ta, "crew_post", Duo::fact("lead", &format!("note {n}")))
@@ -314,8 +314,8 @@ async fn the_post_limit_is_per_worker_and_the_lead_is_not_counted() {
         assert!(!error, "{n}: {sent}");
     }
     // The hop limit can be lowered the same way, and never raised.
-    d.w.core.crew_bus.lower(Some(1), Some(100));
-    assert_eq!(d.w.core.crew_bus.limits().posts, 4);
+    d.w.core.crew.bus.lower(Some(1), Some(100));
+    assert_eq!(d.w.core.crew.bus.limits().posts, 4);
     let (first, error) = d.call(&d.tb, "crew_post", Duo::fact(&d.ma, "first")).await;
     assert!(!error, "{first}");
     assert_eq!(

@@ -102,7 +102,8 @@ async fn channel_bot_auto_approved_permissions_never_enter_waiting_approval() {
 
         let parent_id = "parent-1".to_owned();
         let bot_id = "review".to_owned();
-        core.crew_bot_drain
+        core.crew
+            .bot_drain
             .enqueue(BotQueueItem {
                 task_id: "task-1".into(),
                 thread_id: parent_id.clone(),
@@ -122,15 +123,17 @@ async fn channel_bot_auto_approved_permissions_never_enter_waiting_approval() {
                 enqueued_at: "2026-12-11T00:00:00Z".into(),
             })
             .unwrap();
-        core.crew_bot_drain
+        core.crew
+            .bot_drain
             .try_acquire(&parent_id, &bot_id, 2)
             .unwrap();
         let exec = core
-            .crew_bot_drain
+            .crew
+            .bot_drain
             .grant_execution(&parent_id, &bot_id)
             .unwrap();
         {
-            let mut reg = core.crew_channel_runs.lock().unwrap();
+            let mut reg = core.crew.channel_runs.lock().unwrap();
             reg.persistent_child
                 .insert((parent_id.clone(), bot_id.clone()), bot_thread.id.clone());
             reg.active_by_child.insert(
@@ -160,7 +163,7 @@ async fn channel_bot_auto_approved_permissions_never_enter_waiting_approval() {
                 },
             );
         }
-        core.crew_channels.sync_bot_executing(
+        core.crew.channels.sync_bot_executing(
             &parent_id,
             &bot_id,
             &exec,
@@ -169,14 +172,14 @@ async fn channel_bot_auto_approved_permissions_never_enter_waiting_approval() {
             Vec::new(),
             None,
         );
-        let mut channel_rx = core.crew_channels.subscribe();
+        let mut channel_rx = core.crew.channels.subscribe();
 
         let run = core.runs.admit(&bot_thread.id, "inspect", "t").unwrap();
         tokio::time::timeout(Duration::from_secs(5), allowed_gate.notified())
             .await
             .unwrap_or_else(|_| panic!("{label}: permission should auto-approve quickly"));
 
-        let drain_snap = core.crew_bot_drain.snapshot(&parent_id, &bot_id).unwrap();
+        let drain_snap = core.crew.bot_drain.snapshot(&parent_id, &bot_id).unwrap();
         assert_eq!(
             drain_snap.state,
             BotSessionState::Executing,
@@ -189,7 +192,8 @@ async fn channel_bot_auto_approved_permissions_never_enter_waiting_approval() {
         );
         assert!(
             !core
-                .crew_channel_runs
+                .crew
+                .channel_runs
                 .lock()
                 .unwrap()
                 .active_by_child
@@ -335,7 +339,8 @@ async fn channel_bot_held_human_approval_and_question_enter_and_exit_waiting_app
 
     let parent_id = "parent-human-wait".to_owned();
     let bot_id = "build".to_owned();
-    core.crew_bot_drain
+    core.crew
+        .bot_drain
         .enqueue(BotQueueItem {
             task_id: "task-1".into(),
             thread_id: parent_id.clone(),
@@ -355,15 +360,17 @@ async fn channel_bot_held_human_approval_and_question_enter_and_exit_waiting_app
             enqueued_at: "2026-12-11T00:00:00Z".into(),
         })
         .unwrap();
-    core.crew_bot_drain
+    core.crew
+        .bot_drain
         .try_acquire(&parent_id, &bot_id, 2)
         .unwrap();
     let exec = core
-        .crew_bot_drain
+        .crew
+        .bot_drain
         .grant_execution(&parent_id, &bot_id)
         .unwrap();
     {
-        let mut reg = core.crew_channel_runs.lock().unwrap();
+        let mut reg = core.crew.channel_runs.lock().unwrap();
         reg.persistent_child
             .insert((parent_id.clone(), bot_id.clone()), bot_thread.id.clone());
         reg.active_by_child.insert(
@@ -393,7 +400,7 @@ async fn channel_bot_held_human_approval_and_question_enter_and_exit_waiting_app
             },
         );
     }
-    core.crew_channels.sync_bot_executing(
+    core.crew.channels.sync_bot_executing(
         &parent_id,
         &bot_id,
         &exec,
@@ -417,7 +424,8 @@ async fn channel_bot_held_human_approval_and_question_enter_and_exit_waiting_app
     .expect("approval row never appeared");
     poll_until(Duration::from_secs(5), || {
         (core
-            .crew_bot_drain
+            .crew
+            .bot_drain
             .snapshot(&parent_id, &bot_id)
             .unwrap()
             .active_task_state
@@ -426,7 +434,8 @@ async fn channel_bot_held_human_approval_and_question_enter_and_exit_waiting_app
     })
     .await;
     assert_eq!(
-        core.crew_bot_drain
+        core.crew
+            .bot_drain
             .snapshot(&parent_id, &bot_id)
             .unwrap()
             .active_task_state,
@@ -441,14 +450,16 @@ async fn channel_bot_held_human_approval_and_question_enter_and_exit_waiting_app
         .await
         .unwrap();
     assert_eq!(
-        core.crew_bot_drain
+        core.crew
+            .bot_drain
             .snapshot(&parent_id, &bot_id)
             .unwrap()
             .active_task_state,
         Some(DelegatedTaskState::Running)
     );
     assert_eq!(
-        core.crew_bot_drain
+        core.crew
+            .bot_drain
             .snapshot(&parent_id, &bot_id)
             .unwrap()
             .state,
@@ -471,7 +482,8 @@ async fn channel_bot_held_human_approval_and_question_enter_and_exit_waiting_app
     .expect("question never appeared");
     poll_until(Duration::from_secs(5), || {
         (core
-            .crew_bot_drain
+            .crew
+            .bot_drain
             .snapshot(&parent_id, &bot_id)
             .unwrap()
             .active_task_state
@@ -480,7 +492,8 @@ async fn channel_bot_held_human_approval_and_question_enter_and_exit_waiting_app
     })
     .await;
     assert_eq!(
-        core.crew_bot_drain
+        core.crew
+            .bot_drain
             .snapshot(&parent_id, &bot_id)
             .unwrap()
             .active_task_state,
@@ -496,7 +509,8 @@ async fn channel_bot_held_human_approval_and_question_enter_and_exit_waiting_app
         .await
         .unwrap();
     assert_eq!(
-        core.crew_bot_drain
+        core.crew
+            .bot_drain
             .snapshot(&parent_id, &bot_id)
             .unwrap()
             .active_task_state,

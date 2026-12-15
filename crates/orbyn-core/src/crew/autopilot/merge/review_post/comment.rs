@@ -57,7 +57,7 @@ impl Core {
         thread: &Thread,
         task_id: &str,
     ) -> Result<Value, orbyn_contracts::CrewError> {
-        let _serial = self.crew_merges.lock().await;
+        let _serial = self.crew.merges.lock().await;
         let (subject, _) = self.review_subject(thread, task_id)?;
         let record = self
             .store

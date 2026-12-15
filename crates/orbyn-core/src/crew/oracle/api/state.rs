@@ -24,7 +24,7 @@ impl Core {
     /// Installs or clears a test hook for independent oracle probing and execution.
     #[cfg(any(test, feature = "test-support"))]
     pub fn crew_oracle_use(&self, hook: Option<Arc<dyn OracleRunnerHook>>) {
-        self.crew_oracle.set(hook);
+        self.crew.oracle.set(hook);
     }
 
     pub(super) async fn probe_oracle_program(
@@ -33,7 +33,7 @@ impl Core {
         project_root: &Path,
         trusted: bool,
     ) -> Option<String> {
-        if let Some(hook) = self.crew_oracle.get()
+        if let Some(hook) = self.crew.oracle.get()
             && let Some(override_result) = hook.probe_tool(program, project_root)
         {
             return override_result;

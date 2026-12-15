@@ -5,12 +5,12 @@
 mod autopilot;
 mod background;
 pub mod backtest;
-pub mod bot_drain;
+pub use orbyn_crew::bot_drain;
 mod bus;
 pub(crate) mod capacity;
 pub mod channel_router;
 pub(crate) mod channel_runner;
-pub(crate) mod channel_wake;
+pub(crate) use orbyn_crew::channel_wake;
 mod check_kinds;
 mod classes;
 pub mod decisions;
@@ -37,6 +37,7 @@ pub use background::triggers;
 pub(in crate::crew) use background::{
     daily as background_daily, listeners as background_listeners, start as background_start, watch,
 };
+#[allow(unused_imports)]
 pub(in crate::crew) use check_kinds::{
     accessibility, browser, budget, http_probe, licence, page_detail, preview, visual,
 };

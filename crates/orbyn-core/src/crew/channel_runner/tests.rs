@@ -150,7 +150,7 @@ pub(super) async fn wait_for_drained_failures(
         let bots = core.crew_thread_bots(thread_id).unwrap();
         let events = core.store.events_after(thread_id, 0, 100).unwrap();
         let active = {
-            let reg = core.crew_channel_runs.lock().unwrap();
+            let reg = core.crew.channel_runs.lock().unwrap();
             reg.active_by_child.keys().cloned().collect::<Vec<_>>()
         };
         let children: Vec<_> = active

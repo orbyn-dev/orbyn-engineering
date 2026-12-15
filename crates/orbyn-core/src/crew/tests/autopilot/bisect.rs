@@ -99,11 +99,11 @@ async fn the_watch_read_serves_the_progress_and_ends_with_none() {
             },
         ],
     };
-    *h.w.core.crew_bisect.lock().unwrap() = Some(sample.clone());
+    *h.w.core.crew.bisect.lock().unwrap() = Some(sample.clone());
     assert_eq!(
         h.w.core.autopilot_watch(page()).unwrap().bisect,
         Some(sample)
     );
-    *h.w.core.crew_bisect.lock().unwrap() = None;
+    *h.w.core.crew.bisect.lock().unwrap() = None;
     assert!(h.w.core.autopilot_watch(page()).unwrap().bisect.is_none());
 }

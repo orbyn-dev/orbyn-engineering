@@ -100,7 +100,7 @@ impl Core {
         require_non_empty_id("thread_id", thread_id)?;
         require_non_empty_id("project_id", project_id)?;
         require_non_empty_id("failed_bot_id", failed_bot_id)?;
-        if let Some(task_id) = self.crew_bot_drain.failed_task_id(thread_id, failed_bot_id)
+        if let Some(task_id) = self.crew.bot_drain.failed_task_id(thread_id, failed_bot_id)
             && self
                 .store
                 .crew_goal(thread_id)?
@@ -135,7 +135,7 @@ impl Core {
                 ))
             })?;
         self.runs.ensure_crew_bound(self);
-        self.crew_channels.retry_or_reassign_failed_task(
+        self.crew.channels.retry_or_reassign_failed_task(
             thread_id,
             failed_bot_id,
             target_bot,
@@ -143,7 +143,7 @@ impl Core {
             override_cfg,
         )?;
         self.kick_channel_drain(project_id.to_owned());
-        Ok(self.crew_channels.thread_bots(thread_id))
+        Ok(self.crew.channels.thread_bots(thread_id))
     }
 
     pub async fn crew_post_thread_channel(
@@ -157,7 +157,8 @@ impl Core {
         let project = self.store.project(&request.project_id)?;
         self.runs.ensure_crew_bound(self);
         let persisted = self.persisted_channel_bots(thread_id);
-        self.crew_channels
+        self.crew
+            .channels
             .merge_persisted_bots(thread_id, persisted);
         let global = self.project_crew_store().global_settings()?;
         let statuses = self.engines.statuses(false).await?;
@@ -214,7 +215,7 @@ impl Core {
             })
             && let Some(bot_id) = self.try_steer_channel_bot(thread_id, target, &request.text)?
         {
-            let current = self.crew_channels.thread_bots(thread_id);
+            let current = self.crew.channels.thread_bots(thread_id);
             let route_target = match request
                 .reply_to_task_id
                 .as_deref()
@@ -237,7 +238,8 @@ impl Core {
             });
         }
         let decision = self
-            .crew_channels
+            .crew
+            .channels
             .post(thread_id, request, &profile, &global)?;
         let recorded_mode = if request.run_solo_once {
             CrewThreadMode::Solo

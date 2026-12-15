@@ -194,7 +194,8 @@ impl Core {
             recent,
             // In memory and written only while a watch runs, so a restart shows no stale bisect.
             bisect: self
-                .crew_bisect
+                .crew
+                .bisect
                 .lock()
                 .ok()
                 .and_then(|progress| progress.clone()),
@@ -276,7 +277,8 @@ impl Core {
     pub fn autopilot_guards(&self) -> Result<wire::AutopilotGuards> {
         self.crew_preview_only()?;
         let approvers = self
-            .crew_autopilot
+            .crew
+            .autopilot
             .approvers
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

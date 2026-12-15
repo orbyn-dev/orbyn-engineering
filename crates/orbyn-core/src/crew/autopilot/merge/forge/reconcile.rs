@@ -18,7 +18,7 @@ use crate::store::{ForgeMerge, ForgePhase, MergeEntry};
 impl Core {
     /// Reads existing effects only. Safe for startup even when scheduled work and CI policy are disabled.
     pub(super) async fn recover_crew_forge_merges(self: &Arc<Self>, now: i64) -> Result<()> {
-        let _serial = self.crew_merges.lock().await;
+        let _serial = self.crew.merges.lock().await;
         let mut first_error = None;
         for mut intent in self.store.crew_forge_unfinished()? {
             let recovered: Result<()> = async {

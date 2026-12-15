@@ -133,7 +133,7 @@ impl Core {
         self.exit_sweep(now);
         let command = ask.target.trim().to_owned();
         let overflow = {
-            let mut items = self.crew_autopilot.exits.lock();
+            let mut items = self.crew.autopilot.exits.lock();
             items.push(Watch {
                 task_id: task.id.clone(),
                 crew_id: task.crew_id.clone(),
@@ -155,7 +155,8 @@ impl Core {
         }
         // The ten minutes end by themselves: a command whose exit never arrives still gets its `unknown` row. One task reaps them all.
         if !self
-            .crew_autopilot
+            .crew
+            .autopilot
             .exits
             .reaper
             .swap(true, Ordering::SeqCst)
@@ -167,13 +168,14 @@ impl Core {
                         tokio::time::sleep(std::time::Duration::from_secs(30)).await;
                         let Some(core) = weak.upgrade() else { break };
                         core.exit_sweep(unix_now());
-                        if core.crew_autopilot.exits.reaper_done_if_empty() {
+                        if core.crew.autopilot.exits.reaper_done_if_empty() {
                             break;
                         }
                     }
                 });
             } else {
-                self.crew_autopilot
+                self.crew
+                    .autopilot
                     .exits
                     .reaper
                     .store(false, Ordering::SeqCst);
@@ -190,7 +192,7 @@ impl Core {
             return;
         };
         let found = {
-            let mut items = self.crew_autopilot.exits.lock();
+            let mut items = self.crew.autopilot.exits.lock();
             items
                 .iter()
                 .position(|w| w.thread_id == thread_id && same_command(&engine, &w.command))
@@ -204,7 +206,7 @@ impl Core {
     /// Ends every watch whose ten minutes ran out, with the status `unknown`.
     pub(crate) fn exit_sweep(&self, now: i64) {
         let ended: Vec<Watch> = {
-            let mut items = self.crew_autopilot.exits.lock();
+            let mut items = self.crew.autopilot.exits.lock();
             let mut ended = Vec::new();
             let mut at = 0;
             while at < items.len() {

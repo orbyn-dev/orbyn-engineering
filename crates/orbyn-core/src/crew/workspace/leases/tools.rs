@@ -111,7 +111,7 @@ impl Core {
         let run_id = CrewId::new(task.run_id.clone()).map_err(invalid)?;
         // H10: the live read, the conflict check and the insert are one step. A start and a
         // correction take the same lock for their check and grants, so no two grants can both pass.
-        let _granting = self.crew_lease_grants.lock().await;
+        let _granting = self.crew.lease_grants.lock().await;
         // H10: the request can wait here for a grant in flight, so the clock is read again: the
         // grant is stamped and its expiry checked after the wait, never before it, and a request
         // whose expiry passed meanwhile is refused rather than stored already lapsed.
@@ -197,7 +197,7 @@ impl Core {
             .ok_or_else(|| invalid("no such brief"))?;
         // H10: the live read and the terminal objects it writes are one step with every grant, so a
         // release cannot read past a grant that lands before its write and then hide that grant.
-        let _granting = self.crew_lease_grants.lock().await;
+        let _granting = self.crew.lease_grants.lock().await;
         let live = self.live_crew_leases(who.crew_id.as_str(), now)?;
         let mine: Vec<(String, Lease)> = live
             .into_iter()

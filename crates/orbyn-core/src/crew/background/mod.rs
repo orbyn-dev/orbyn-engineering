@@ -26,9 +26,9 @@ use crate::store::{BackgroundRow, BackgroundRunRow, NewBackground, RunEnd};
 pub(in crate::crew) mod daily;
 pub(in crate::crew) mod listeners;
 pub(in crate::crew) mod start;
-pub mod triggers;
+pub use orbyn_crew::background::triggers;
 pub(in crate::crew) mod watch;
-mod wire_helpers;
+pub(in crate::crew) use orbyn_crew::background::wire_helpers;
 
 pub use wire_helpers::{
     BackgroundEnd, EVERY_HOURS_MAX, MINUTES_MAX, NAME_MAX, SETTING_MAX, TURNS_MAX,

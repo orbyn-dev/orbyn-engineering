@@ -1,4 +1,4 @@
-pub(in crate::crew) mod checks;
+pub(in crate::crew) use orbyn_crew::checks;
 pub(in crate::crew) mod person_check;
 pub(in crate::crew) mod prove_head;
 pub(in crate::crew) mod settle;

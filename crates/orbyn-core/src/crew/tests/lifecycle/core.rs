@@ -1024,7 +1024,8 @@ async fn ready_team_profile_hides_crew_route_and_routes_via_profile_without_tier
     let global = crew_store.global_settings().unwrap();
     let profile = crew_store.profile(&f.project).unwrap();
     f.core
-        .crew_channels
+        .crew
+        .channels
         .post(
             &lead_thread_id,
             &ThreadPostRequest {

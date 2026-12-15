@@ -288,7 +288,7 @@ async fn a_grant_waits_for_the_one_in_flight() {
     let first_id = first["task"].as_str().unwrap().to_owned();
     let token = worker_token(&w, &first_id);
 
-    let held = w.core.crew_lease_grants.lock().await;
+    let held = w.core.crew.lease_grants.lock().await;
     // Neither reaches a live lease: the read names no write lease, and the start writes a path no
     // other brief holds.
     let mut request = Box::pin(w.call(
@@ -354,7 +354,7 @@ async fn a_request_rechecks_its_expiry_after_the_wait() {
         let now = unix_now();
         poll_until(Duration::from_secs(1), || (unix_now() > now).then_some(())).await;
     }
-    let held = w.core.crew_lease_grants.lock().await;
+    let held = w.core.crew.lease_grants.lock().await;
     let expires_unix = unix_now() + 1;
     let args = json!({ "paths": [DOCS], "mode": "read", "expires_at": utc_at(expires_unix) });
     let mut request = Box::pin(w.call(&token, LEASE_REQUEST_TOOL, args));
@@ -390,7 +390,7 @@ async fn a_release_waits_for_the_grant_in_flight() {
         .await;
     assert!(!refused, "{answer}");
 
-    let held = w.core.crew_lease_grants.lock().await;
+    let held = w.core.crew.lease_grants.lock().await;
     let mut release = Box::pin(w.call(&token, LEASE_RELEASE_TOOL, json!({ "paths": [DOCS] })));
     assert_pending(&mut release, "release ran while locked").await;
     drop(held);
@@ -424,7 +424,7 @@ async fn a_request_and_a_start_race_for_the_same_path() {
     let crew = w.task(&first_id).crew_id;
     let token = worker_token(&w, &first_id);
 
-    let held = w.core.crew_lease_grants.lock().await;
+    let held = w.core.crew.lease_grants.lock().await;
     let mut request = Box::pin(w.call(
         &token,
         LEASE_REQUEST_TOOL,
@@ -478,7 +478,7 @@ async fn a_request_waiting_for_a_grant_stores_nothing_after_the_run_end() {
     let token = worker_token(&w, &id);
 
     // The request passes the run's live check, then waits here for a grant in flight.
-    let held = w.core.crew_lease_grants.lock().await;
+    let held = w.core.crew.lease_grants.lock().await;
     let mut request = Box::pin(w.call(
         &token,
         LEASE_REQUEST_TOOL,

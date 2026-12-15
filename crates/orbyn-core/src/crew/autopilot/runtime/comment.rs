@@ -87,7 +87,8 @@ impl Core {
             effects:vec!["same_repository_advisory_review_comment".into()],tier:"two_keys".into(),
             reasons:vec!["Export the exact saved lane summary to its pinned same-repository PR; never a vote, merge or cross-repository message.".into()]};
         let approvers = self
-            .crew_autopilot
+            .crew
+            .autopilot
             .approvers
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

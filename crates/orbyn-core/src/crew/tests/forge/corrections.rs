@@ -378,7 +378,7 @@ async fn a_core_correction_earns_its_review_gate_and_reconciles_one_published_pr
             .unwrap();
 
         }
-        let merge_owner=s.w.core.crew_merges.lock().await;
+        let merge_owner=s.w.core.crew.merges.lock().await;
         let mut recovery=Box::pin(s.w.core.resume_forge_corrections(NOW+5));
         tokio::select! {
             biased;
@@ -1235,7 +1235,7 @@ async fn cleanup_waits_for_an_unfinished_review_of_the_checkout() {
             )
             .unwrap();
         // A review start holds the start lock: cleanup waits for it instead of removing the checkout under it.
-        let starting = s.w.core.crew_starts.lock().await;
+        let starting = s.w.core.crew.starts.lock().await;
         let mut cleanup = Box::pin(s.w.core.resume_forge_corrections(NOW + 3));
         for _ in 0..8 {
             assert!(

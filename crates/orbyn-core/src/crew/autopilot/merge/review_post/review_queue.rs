@@ -217,7 +217,7 @@ impl Core {
     ) -> Result<Option<String>> {
         // One answer at a time, and the merge is read inside the lock: two reverts, or a "looks good" during a revert, cannot both
         // act on a record that was true when they started.
-        let _one_at_a_time = self.crew_merges.lock().await;
+        let _one_at_a_time = self.crew.merges.lock().await;
         let record = self
             .store
             .crew_merge(task_id)?

@@ -712,12 +712,13 @@ impl Core {
             failed: false,
             calls: HashMap::new(),
         };
-        self.crew_channel_runs
+        self.crew
+            .channel_runs
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .goal_proofs
             .insert(active.task_id.clone(), proof);
-        self.crew_channels.notify_goal(&parent.id);
+        self.crew.channels.notify_goal(&parent.id);
         Ok(())
     }
 
@@ -759,7 +760,7 @@ impl Core {
                     &tip,
                     &receipt.report,
                 )?;
-                self.crew_channels.notify_goal(&active.parent_thread_id);
+                self.crew.channels.notify_goal(&active.parent_thread_id);
                 return Ok(());
             }
             receipt.report
@@ -772,7 +773,7 @@ impl Core {
             "succeeded",
             Some(&evidence),
         )?;
-        self.crew_channels.notify_goal(&active.parent_thread_id);
+        self.crew.channels.notify_goal(&active.parent_thread_id);
         Ok(())
     }
 }

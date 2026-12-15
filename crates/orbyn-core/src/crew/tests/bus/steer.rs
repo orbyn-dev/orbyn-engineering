@@ -504,7 +504,7 @@ async fn a_person_steer_with_the_same_text_never_consumes_a_crew_hand_over() {
     // The exact text the engine was handed for the crew message, now sent by the person.
     let text = one(&steered_to(&w, &worker), "crew steer handed to the turn").clone();
     assert_eq!(
-        w.core.crew_bus.live_steers.waiting().len(),
+        w.core.crew.bus.live_steers.waiting().len(),
         1,
         "the crew hand-over is not waiting"
     );
@@ -524,7 +524,7 @@ async fn a_person_steer_with_the_same_text_never_consumes_a_crew_hand_over() {
         .map(|row| row.mode.as_str())
         .collect();
     assert_eq!(modes, ["live"], "{rows:?}");
-    let waiting = w.core.crew_bus.live_steers.waiting();
+    let waiting = w.core.crew.bus.live_steers.waiting();
     let refused = one(&waiting, "crew hand-over waiting for its own refusal").clone();
 
     // The crew message's own refusal still matches and is the one that corrects its record.

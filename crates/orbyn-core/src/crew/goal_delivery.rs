@@ -366,7 +366,7 @@ impl Core {
             self.deliver_goal_merge(&target, &thread.id, task, &grant)
                 .await
         } else {
-            let _serial = self.crew_merges.lock().await;
+            let _serial = self.crew.merges.lock().await;
             dest.publish_draft(&grant).await
         }
     }

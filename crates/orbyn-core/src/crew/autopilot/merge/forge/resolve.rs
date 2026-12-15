@@ -37,7 +37,7 @@ impl Core {
     ) -> Result<wire::CrewForgeResolved> {
         self.crew_preview_only()?;
         crate::crew::autopilot::merge::valid_id(task_id)?;
-        let _serial = self.crew_merges.lock().await;
+        let _serial = self.crew.merges.lock().await;
         let entry = self
             .store
             .merge_entry(task_id)?

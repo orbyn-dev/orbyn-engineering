@@ -41,7 +41,7 @@ impl Core {
         now: i64,
     ) -> Result<()> {
         self.crew_preview_only()?;
-        let serial = self.crew_merges.lock().await;
+        let serial = self.crew.merges.lock().await;
         let records = self
             .store
             .crew_merges(&target.repo.to_string_lossy(), &target.branch)?;
