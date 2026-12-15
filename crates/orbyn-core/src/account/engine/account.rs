@@ -289,6 +289,13 @@ where
             .map_err(map)
     }
 
+    async fn compute(
+        &self,
+        session: &SessionInfo,
+    ) -> Result<orbyn_contracts::AccountCompute, DeviceError> {
+        super::compute::snapshot(&self.shared.client, session).await
+    }
+
     async fn devices(&self) -> Result<Vec<AccountDevice>, DeviceError> {
         let list = self.shared.client.devices().await.map_err(map)?;
         Ok(list

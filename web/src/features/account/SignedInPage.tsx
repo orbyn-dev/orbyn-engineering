@@ -4,6 +4,7 @@ import type { AccountView } from "../../generated/AccountView";
 import { navigate } from "../../product/state/route";
 import type { AccountDevice } from "../../generated/AccountDevice";
 import { accountApi } from "./api";
+import { ComputeStatus } from "./ComputeStatus";
 import { DeviceRows, DevicesNote } from "./DeviceRows";
 import { pauseInfo } from "./pauseCopy";
 import { deviceSyncedAt, isSyncing, syncRowText } from "./syncCopy";
@@ -62,6 +63,9 @@ export function SignedInPage({
           <span>Signed in on this device · {session.device_name}</span>
         </div>
       </div>
+      {view.available && !stale && !view.approval && !view.needs_second_factor ? (
+        <ComputeStatus key={JSON.stringify([session.email, session.device_name])} />
+      ) : null}
       <h2 className="ac-grp">Sync</h2>
       <div className="ac-row">
         <div>
