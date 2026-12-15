@@ -243,17 +243,19 @@ async fn antigravity_custom_driver_uses_engine_manager_credentials_and_bypasses_
     )
     .unwrap();
 
-    let mut config = EngineConfig::default();
-    config.lookup_latest = false;
-    config.cache_dir = Some(data.join("model-cache"));
-    config.engine_host = Some(crate::agents::driver::host::HostConfig {
-        program: std::path::PathBuf::from("nonexistent-engine-host"),
-        claude: true,
-        cursor: true,
-        acp: true,
-        pi: true,
-        timings: crate::agents::driver::host::Timings::default(),
-    });
+    let config = EngineConfig {
+        lookup_latest: false,
+        cache_dir: Some(data.join("model-cache")),
+        engine_host: Some(crate::agents::driver::host::HostConfig {
+            program: std::path::PathBuf::from("nonexistent-engine-host"),
+            claude: true,
+            cursor: true,
+            acp: true,
+            pi: true,
+            timings: crate::agents::driver::host::Timings::default(),
+        }),
+        ..EngineConfig::default()
+    };
     let engines = EngineManager::new(
         store,
         Arc::new(TerminalManager::default()),
