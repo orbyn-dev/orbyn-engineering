@@ -43,6 +43,7 @@ struct Zone {
 struct State {
     devices: Vec<Dev>,
     deletion_scheduled: bool,
+    corrupt_approval_signature: bool,
     /// Session token to device id.
     tokens: BTreeMap<String, String>,
     approval: Option<Value>,
@@ -150,6 +151,10 @@ impl Server {
 
     pub fn approval_open(&self) -> bool {
         self.lock().approval.is_some()
+    }
+
+    pub fn corrupt_approval_signature(&self, corrupt: bool) {
+        self.lock().corrupt_approval_signature = corrupt;
     }
 
     pub fn schedule_deletion(&self) {
@@ -263,7 +268,13 @@ impl Server {
                 let list: Vec<Value> = state
                     .devices
                     .iter()
-                    .map(|d| Self::device_json(d, d.id == me))
+                    .map(|d| {
+                        let mut row = Self::device_json(d, d.id == me);
+                        if state.corrupt_approval_signature && d.approval.is_some() {
+                            row["approval_signature"] = json!(B64.encode([0u8; 64]));
+                        }
+                        row
+                    })
                     .collect();
                 answer(200, &json!({ "devices": list, "removals": [] }))
             }

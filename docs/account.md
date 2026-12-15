@@ -20,7 +20,7 @@ precise) or **Corrected** (the decision as written does not hold against the cod
 | D3 | Corrected | The device is **one data folder of `orbynd`**, not one machine. The D11 test runs two data folders on one computer, and `ORBYN_DATA_DIR` already lets a person run several, so each data folder registers as its own device with its own keychain items (see [The device and its keys](#the-device-and-its-keys)). Clarified: the password does leave the web page once, as a field in a request to `orbynd` on loopback (behind the per-launch service token); it never reaches the Engine (OPAQUE) and `orbynd` never stores it. The web UI holds no account key, token or zone key at any time |
 | D4 | Corrected | "Project defaults" means the **person-level value** of a key a project may override. Per-project overrides are not synced: project ids and paths are local to a computer. The project file's own layer is never read for sync. Execution profiles, workflows and the rest stay "Next", as planned |
 | D5 | Confirmed, extended | The never-sync list also holds what is machine-specific or names a program, path or endpoint, and 29 more keys are held back from v1 (60 non-allowlisted keys total: 28 `ENGINE_NEVER_SYNC` + 32 `APP_ONLY` in `account/tests/never_sync.rs`). See [Never synced](#never-synced) and [Not in v1](#not-in-v1-may-sync-later) |
-| D6 | Clarified | Two crates are called `orbyn-contracts`: the Engine's (wire for the Engine's HTTP API) and this repository's (wire between the web UI and `orbynd`). The app depends only on `orbyn-device-client` (pinned by tag in `crates/orbyn-core/Cargo.toml`), which re-exports every Engine type its public API exposes (including `orbyn-sync`'s merge and settings record types), so the app never names the Engine's `orbyn-contracts`, `orbyn-sync`, `orbyn-client` or `orbyn-engineering` directly. Nothing about a record is copied into this repository's contracts |
+| D6 | Clarified | Two crates are called `orbyn-contracts`: the Engine's (wire for the Engine's HTTP API) and this repository's (wire between the web UI and `orbynd`). The app depends only on `orbyn-device-client` (pinned by full commit ID in `crates/orbyn-core/Cargo.toml`), which re-exports every Engine type its public API exposes (including `orbyn-sync`'s merge and settings record types), so the app never names the Engine's `orbyn-contracts`, `orbyn-sync`, `orbyn-client` or `orbyn-engineering` directly. Nothing about a record is copied into this repository's contracts |
 | D7 | Confirmed | Connected apps stay after the beta. The L52 to L55 screens stay `preview-only`, behind `__ORBYN_PREVIEWS__` ([design.md](design.md#planned-with-the-orbyn-platform)) |
 | D8 | Confirmed | Crew proof signing uses a local keychain key until after the beta. That key is another asset for the threat model when it lands; it is not part of Phase 1 |
 | D9 | Confirmed | The Engine is MIT or Apache-2.0, so the app may depend on it. The wiring pull request adds the dependency to [UPSTREAM.md](../UPSTREAM.md) with its notices. The Engine never depends on app code |
@@ -32,7 +32,7 @@ precise) or **Corrected** (the decision as written does not hold against the cod
 `orbyn-core` depends on the Engine's device client:
 
 ```toml
-orbyn-device-client = { git = "https://github.com/orbyn-dev/orbyn-engine", tag = "engine-v0.2.4" }
+orbyn-device-client = { git = "https://github.com/orbyn-dev/orbyn-engine", rev = "194ddb75f1169c424ab40087dda370ce3aa3dfe3" }
 ```
 
 It is the only Engine crate the app names (D6). `orbyn-device-client` re-exports every Engine type its public API
@@ -40,12 +40,8 @@ exposes (`Engine`, `Fields`, `Stamp`, `Device`, `DeviceApp` and the rest), so th
 `orbyn-client`, `orbyn-contracts` of the Engine or `orbyn-engineering`. A test (`account::tests::engine_scan`) fails
 when a manifest or a source file names another one, or when the lock holds more than one Engine revision.
 
-- **Pin.** Cargo allows only one of `tag` or `rev` per dependency (it rejects both). The manifest names the tag and the
-  committed `Cargo.lock` records the exact revision, so the build is reproducible and a moved tag changes nothing
-  until `cargo update` is run on purpose. A small script in the wiring pull request fails CI when the tag no longer
-  resolves to the locked revision. CI builds with `--locked`.
-- **Order.** The Engine pull request merges and is tagged first. The app pull request bumps the tag, and the two link
-  to each other.
+- **Pin.** The manifest and lockfile use the same full Engine commit ID. The account scan checks every Engine source against that exact revision.
+- **Release.** The Compute compatibility pin is a merged commit. The release conditions below still require separate sign-off and a tagged release.
 - **What it provides** (from the agreed contract; the Engine owns its definition):
   - `DeviceApi`, an object-safe `Send + Sync` trait. The app and its tests hold `Arc<dyn DeviceApi>`.
   - `DeviceClient`, the real implementation over `reqwest` (rustls with ring and webpki roots, an optional platform
@@ -73,25 +69,19 @@ when a manifest or a source file names another one, or when the lock holds more 
   - Errors: `Offline`, `Unauthorized`, `InviteRequired`, `WrongPassword`, `RateLimited { retry_after }`, `Conflict`,
     `TooLarge`, `InvalidKey`, `Server { retryable }`, `InvalidCode`, `DeletionScheduled`, `ProtectionAdvanced` and
     `AccountGone`.
-- **Engine pin.** See [Engine pin](#engine-pin). The app depends on the real client at `engine-v0.2.4` and
+- **Engine pin.** See [Engine pin](#engine-pin). The app depends on the real client at `194ddb75` and
   `account::engine` adapts it; real sign-in stays off.
 
 ### Engine pin
 
-The Engine release the app pins is tag `engine-v0.2.4`, commit `db006e3bdf4e5dc411af1464665f63c8679172ce` (its main CI
-is green). It has the `orbyn-device-client` crate (start, confirm and deny an approval; the new device's join, digits,
-finish and deny; `remove_device`; `devices`), the v3 approval message that binds the device's name, platform and `app`
-label, and the re-exports that let the app depend on that one crate. `engine-v0.1.0`, `engine-v0.2.0` and `engine-v0.2.3` are
-superseded. `engine-v0.2.4` adds one change over `engine-v0.2.3`: `.no_proxy()` on the device client, so
-the client never uses HTTP_PROXY, HTTPS_PROXY or ALL_PROXY; a machine that reaches the engine only through a proxy cannot use the account until an explicit proxy option exists.
-The explicit proxy option will be an Engine setting plus an app control, never read from the environment, and comes
-after the beta and before open sign-up.
+Engineering pins Engine commit `194ddb75f1169c424ab40087dda370ce3aa3dfe3`. Its device client recognizes the signed
+`compute` app label. The previous release `engine-v0.2.4` rejected an entire device list when it included Compute.
+Engineering keeps the label intact during comparison. An enrolled peer can appear in the list before it has keys.
+The sender waits for the matching signed approval and the SDK verifies it before sealing zone keys.
 
-**Where the pin lives.** The `tag =` in `crates/orbyn-core/Cargo.toml` and the revision in `Cargo.lock`. The scan test
-reads both, so a moved lock or a second Engine crate fails the build. CI builds with `--locked`; that the tag still
-resolves to the locked revision is checked against the Engine repository when the pin is bumped, not offline. Sign-in
-condition 2 below names `engine-v0.1.0`; `engine-v0.2.4` contains that tag's work, and the condition is not marked
-satisfied by this note.
+The manifest, lockfile and account scan pin one revision. The local stack workflow also checks the previous
+release at `db006e3bdf4e5dc411af1464665f63c8679172ce` for pending-device compatibility. No release tag or
+sign-in approval is implied by this integration pin. Condition 2 remains open.
 
 ### The plan for the adapter
 
@@ -341,9 +331,11 @@ provider keys, join tokens and any secret (D5).
   cargo feature `engine-client`. It runs against the Engine's `scripts/local.sh` stack at `http://127.0.0.1:8080`;
   `ORBYN_E2E_ENGINE_URL` overrides the address and `ORBYN_E2E_ENGINE_REPO` names the Engine checkout.
 - **CI job.** `.github/workflows/account-e2e.yml` runs it with `ORBYN_E2E_REQUIRE_ENGINE=1` on an `ubuntu-24.04` runner: it
-  checks out the public `orbyn-dev/orbyn-engine` at the tag `crates/orbyn-core/Cargo.toml` pins (`engine-v0.2.4`), runs
+  checks out the public `orbyn-dev/orbyn-engine` at the manifest revision for Compute and the legacy revision for pending devices, runs
   `scripts/local.sh setup` and `up` (Docker only, no secrets), then
-  `cargo test -p orbyn-core --features engine-client account::tests::e2e_engine`. It runs only on a pull request that
+  the pending-device tests on the legacy fixture with `-- --skip account::tests::e2e_engine::compute` and
+  `cargo test -p orbyn-core --features engine-client --lib account::tests::e2e_engine::compute` on the current one.
+  It runs only on a pull request that
   changes `crates/orbyn-core/src/account/**`, that manifest (the pin) or the workflow, and by hand. The workflow
   is disabled on GitHub at the moment (#2186), so none of those triggers fires; this describes it once it is
   enabled again. It is not a required
@@ -489,7 +481,7 @@ Follow-ups before the gate can be turned on (tracked, not built in the wiring pu
     `approvals/:id/approve`, `approvals/:id/deny`, `sign-in/approval`, `connect`, `connect/use-device`,
     `connect/use-account`, `connect/later` and `connect/seen`. A later "Refused on this computer" activity item for
     them is out of scope.
-12. Approval on the trusted side, at `engine-v0.2.4`. The real client has no `approve(id)`, `deny(id)` or request list, so
+12. Approval on the trusted side, at `194ddb75`. The real client has no `approve(id)`, `deny(id)` or request list, so
     the app maps its screens onto the Engine's own calls (below). What the Engine guarantees and the app relies on: an
     approval that expired (ten minutes), was answered, was cancelled by either device or was used is gone, and
     `approval_state`, `confirm_approval` and `deny_approval` answer `ApprovalExpired` (a 410), which the adapter shows as
@@ -587,7 +579,7 @@ invite, the device check, the emailed code), the signed-in page with Sync now, P
 line and popover with the title-bar icon, and the "Confirm it's you" dialog. The next pull request (designs v93)
 adds the device list and Remove device, Sign out and Sign out everywhere through that dialog, the paused-cause
 popovers, and the code-age hint. **New-device approval and "Connect this computer's settings"** are built behind the account module against the
-stand-in and have their screens (the Devices page lists the requests; the first sync asks how to join the settings); the real device client (engine-v0.2.4) sits behind the same traits (`account::engine`), unselected while sign-in is off. **Not in it:** renaming a device (the Engine's agreed device client has no rename call); a removed-device notice that names a removal (the Engine answers a removed device and an ended session with the same
+stand-in and have their screens (the Devices page lists the requests; the first sync asks how to join the settings); the real device client (194ddb75) sits behind the same traits (`account::engine`), unselected while sign-in is off. **Not in it:** renaming a device (the Engine's agreed device client has no rename call); a removed-device notice that names a removal (the Engine answers a removed device and an ended session with the same
 401, so `signout-other-device-removed` says neutrally "This device may have been removed, or your sessions ended", once, and
 not after the person's own sign out everywhere: the service keeps that in memory, `ended_notice` and `POST /api/account/ended/seen`);
 the "Too new for some actions" rule (Planned); and the deletion date in the blocked dialog (the view carries no date).
@@ -719,7 +711,7 @@ Where the Engine's API differs from the traits the screens and the worker were w
   sits in the transport the client offers a host to wrap (`DeviceClient::api`), in `account/engine/retry.rs`. Sending a
   cancel twice is safe because the Engine's cancel is terminal and repeatable: the route calls `cancel_approval`, which
   reads the approval by id without looking at its state, and `close` writes `state = 'closed'` unconditionally (pinned
-  `engine-v0.2.4`, `orbyn-core/src/accounts/devices.rs`), and nothing in the Engine writes a closed approval back to
+  `194ddb75`, `orbyn-core/src/accounts/devices/approvals.rs`), and nothing in the Engine writes a closed approval back to
   `open`. The first cancel that arrives closes it, a later one writes the same state again and answers 200, so a cancel
   that was taken before its answer was lost is never applied twice. Only a cancel is sent again, only after `Transport`
   (the one error that means no answer came back), and only three attempts are made: an answer the Engine did give is

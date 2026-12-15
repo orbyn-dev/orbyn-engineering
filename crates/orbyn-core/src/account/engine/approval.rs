@@ -422,6 +422,7 @@ where
         // digits, and its Engine refuses anything else; it needs this signature to do that.
         // Display only: the Engine's count, kept for the answer, never used to decide.
         let left = client.time_left(&approval);
+        let approval_id = approval.id().to_owned();
         client
             .confirm_approval(engine, approval)
             .await
@@ -442,10 +443,8 @@ where
                 None => trusted.left.remove(id),
             };
         }
-        // The new device can read nothing until it holds the zone keys, and the Engine seals them
-        // only to a device it lists as trusted, which is after the digits are typed: they go on
-        // the next pass.
-        self.shared.owe_keys(id);
+        // Enrollment alone does not complete this signed comparison.
+        self.shared.owe_keys(id, approval_id);
         self.shared.save(engine);
         Ok(ApprovalDigits::new(digits))
     }

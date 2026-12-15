@@ -1,12 +1,11 @@
-//! The app names one Engine crate, `orbyn-device-client`, by tag (rule D6), and its lock holds
+//! The app names one Engine crate, `orbyn-device-client`, by immutable revision (rule D6), and its lock holds
 //! one revision. The scan reads the manifests, the lock and every Rust file; names are built from
 //! pieces so this file does not match itself. The app's own crates named like Engine ones
 //! (`orbyn-contracts`, `orbyn-core`, etc.) are fine and are checked as path dependencies.
 
 use std::path::{Path, PathBuf};
 
-const TAG: &str = "engine-v0.2.4";
-const REVISION: &str = "db006e3bdf4e5dc411af1464665f63c8679172ce";
+const REVISION: &str = "194ddb75f1169c424ab40087dda370ce3aa3dfe3";
 
 const LOCAL_WORKSPACE_CRATES: &[&str] = &[
     "orbyn-contracts",
@@ -101,7 +100,7 @@ fn no_source_file_names_another_engine_crate() {
 }
 
 #[test]
-fn the_manifests_depend_on_the_device_client_by_tag_and_on_no_other_engine_crate() {
+fn the_manifests_depend_on_the_device_client_by_revision_and_on_no_other_engine_crate() {
     let mut manifests = Vec::new();
     files(&root(), "Cargo.toml", &mut manifests);
     let mut seen = 0;
@@ -111,7 +110,7 @@ fn the_manifests_depend_on_the_device_client_by_tag_and_on_no_other_engine_crate
             let name = line.split('=').next().unwrap_or_default().trim();
             if line.contains("orbyn-engine") && line.contains("git") {
                 assert!(name == "orbyn-device-client", "{}: {line}", path.display());
-                assert!(line.contains(&format!("tag = \"{TAG}\"")), "{line}");
+                assert!(line.contains(&format!("rev = \"{REVISION}\"")), "{line}");
                 seen += 1;
             }
             if LOCAL_WORKSPACE_CRATES.contains(&name) && line.contains('=') {
@@ -134,7 +133,7 @@ fn the_manifests_depend_on_the_device_client_by_tag_and_on_no_other_engine_crate
 }
 
 #[test]
-fn the_lock_holds_one_engine_revision_and_the_pinned_tag_points_at_it() {
+fn the_lock_holds_one_engine_revision_matching_the_manifest_pin() {
     let lock = std::fs::read_to_string(root().join("Cargo.lock")).unwrap();
     let engine: Vec<&str> = lock
         .lines()
@@ -147,6 +146,6 @@ fn the_lock_holds_one_engine_revision_and_the_pinned_tag_points_at_it() {
     assert!(
         engine
             .iter()
-            .any(|l| l.contains(&format!("?tag={TAG}#{REVISION}")))
+            .all(|l| l.contains(&format!("?rev={REVISION}#{REVISION}")))
     );
 }

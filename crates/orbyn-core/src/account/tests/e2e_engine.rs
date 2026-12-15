@@ -588,3 +588,5 @@ async fn three_pcs_sync_encrypted_usage_snapshots_across_all_providers() {
     c.account.sign_out(true).await.unwrap();
     assert!(a.store.list_peer_usage_snapshots().unwrap().is_empty());
 }
+
+mod compute;

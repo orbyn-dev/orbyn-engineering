@@ -224,13 +224,8 @@ where
         if self.shared.owes_keys()
             && let Ok(devices) = self.shared.client.devices().await
         {
-            let trusted: Vec<String> = devices
-                .devices
-                .iter()
-                .filter(|d| d.state == dc::DeviceState::Trusted)
-                .map(|d| d.id.clone())
-                .collect();
-            let ready = self.shared.settle(&trusted);
+            let verified = engine.verify_devices(&devices);
+            let ready = self.shared.settle(&devices, &verified);
             if !ready.is_empty() {
                 let zones: Vec<String> = engine.zones().map(str::to_owned).collect();
                 let mut all = true;
@@ -272,13 +267,18 @@ where
         }
         let result = self.shared.client.sync_all(engine).await;
         self.shared.save(engine);
-        result.map_err(|error| match error {
+        let report = result.map_err(|error| match error {
             dc::DeviceError::DeviceNotTrusted => DeviceError::Unauthorized,
             other => map(other),
         })?;
         // Account trust cannot decrypt a record. Wait for the SDK to verify its envelope
         // and replay quarantine before reporting a successful settings pass.
-        if engine.quarantine(ZONE).any(|(id, _)| id == RECORD_ID) {
+        if report
+            .zones
+            .iter()
+            .any(|zone| zone.zone == ZONE && zone.waiting_for_key)
+            || engine.quarantine(ZONE).any(|(id, _)| id == RECORD_ID)
+        {
             return Err(DeviceError::Server { retryable: true });
         }
         Ok(to_app(engine.record(ZONE, RECORD_ID)))
