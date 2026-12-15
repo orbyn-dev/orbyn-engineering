@@ -159,6 +159,10 @@ function createSession(root: CodeRoot) {
   let restoreTask: Promise<void> | null = null;
   let restored = false;
   const unread = new Map<string, SavedTab>();
+  // Until a read settles, the recovered text exists only in this window's saved tabs.
+  // Expose it to the quit and reconnect dialogs without mounting an editable placeholder.
+  const restoringDrafts = () => Array.from(unread.values(), tab => recover(tab))
+    .filter((doc): doc is Document => doc !== null);
   const opening = new Map<string, Promise<void>>();
   let savedOrder: string[] = [];
   let pending: ReturnType<typeof setTimeout> | undefined;
@@ -228,7 +232,7 @@ function createSession(root: CodeRoot) {
       if (restored) pending = setTimeout(persist, 180);
     }
   });
-  return { api, root, store, find, select, update, open, close, save, refresh, positions, persist, restore };
+  return { api, root, store, find, select, update, open, close, save, refresh, positions, persist, restore, restoringDrafts };
 }
 export type CodeSession = ReturnType<typeof createSession>;
 const sessions = new Map<string, CodeSession>();
@@ -244,7 +248,7 @@ export function sessionFor(root: CodeRoot) {
 }
 
 export function hasUnsavedCode() {
-  return [...sessions.values()].some(({ store }) => store.getState().docs.some(dirty));
+  return pendingCodeChanges().length > 0;
 }
 
 if (typeof window !== "undefined") {
@@ -257,14 +261,18 @@ if (typeof window !== "undefined") {
 
 /** Keep snapshots in this window. The native process only receives a decision. */
 export function pendingCodeChanges() {
-  return Array.from(sessions.values()).flatMap(session =>
-    session.store.getState().docs.filter(doc => dirty(doc) || doc.saving).map(doc => ({ session, doc })),
-  );
+  return Array.from(sessions.values()).flatMap(session => [
+    ...session.store.getState().docs.filter(doc => dirty(doc) || doc.saving).map(doc => ({ session, doc, restoring: false })),
+    ...session.restoringDrafts().map(doc => ({ session, doc, restoring: true })),
+  ]);
 }
 type PendingChanges = ReturnType<typeof pendingCodeChanges>;
 
 export async function prepareCodeExit(pending: PendingChanges, discard: boolean) {
   const live = pendingCodeChanges();
+  if (live.some(change => change.restoring)) {
+    throw new Error("Code is still restoring unsaved edits. Wait for recovery to finish and try again.");
+  }
   if (live.some(({ doc }) => doc.saving)) throw new Error("A file is being saved. Wait for it to finish, then try again.");
   if (live.length !== pending.length || live.some(({ doc }, i) => pending[i]?.doc !== doc)) {
     throw new Error("The edited files changed. Review the list and try again.");

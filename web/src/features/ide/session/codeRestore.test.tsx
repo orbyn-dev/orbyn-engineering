@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { FileContent } from "../../../api/types";
 import { CodeEditor } from "../CodeEditor";
 import { previousView, saveView } from "./codeRecovery";
-import { rootKey, sessionFor } from "./codeSession";
+import { hasUnsavedCode, pendingCodeChanges, prepareCodeExit, rootKey, sessionFor } from "./codeSession";
 
 const api = vi.hoisted(() => ({ read: vi.fn(), save: vi.fn() }));
 vi.mock("../api", () => ({ checkoutApi: () => api }));
@@ -32,6 +32,15 @@ it("renders the active editor before slow inactive reads, preserving dirty text,
   await vi.waitFor(() => expect(finish).toBeDefined());
   expect(api.read.mock.calls.map(([path]) => path)).toEqual([active, slow]);
   expect(session.store.getState()).toMatchObject({ active, terminal: true, tool: "Search" });
+  const pending = pendingCodeChanges();
+  expect(hasUnsavedCode()).toBe(true);
+  expect(pending.map(({ doc }) => [doc.file.path, doc.text])).toEqual([[slow, "unsaved draft"]]);
+  const event = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(event);
+  expect(event.defaultPrevented).toBe(true);
+  await expect(prepareCodeExit(pending, false)).rejects.toThrow(/restoring/);
+  await expect(prepareCodeExit(pending, true)).rejects.toThrow(/restoring/);
+  expect(api.save).not.toHaveBeenCalled();
   const mount = () => render(<CodeEditor session={session} doc={session.find(active)!} locked={false} onFocus={vi.fn()} />);
   const view = mount();
   const editor = EditorView.findFromDOM(view.container.querySelector(".cm-content")!)!;
@@ -49,6 +58,8 @@ it("renders the active editor before slow inactive reads, preserving dirty text,
   expect(session.store.getState().docs.map(doc => doc.file.path)).toEqual(docs.map(doc => doc.file.path));
   expect(session.store.getState()).toMatchObject({ active, terminal: false });
   expect(session.find(slow)?.text).toBe("unsaved draft");
+  expect(pendingCodeChanges().filter(({ doc }) => doc.file.path === slow)).toHaveLength(1);
+  await expect(prepareCodeExit(pending, true)).rejects.toThrow(/changed/);
   const reopened = mount();
   const next = EditorView.findFromDOM(reopened.container.querySelector(".cm-content")!)!;
   act(() => { expect(undo(next)).toBe(true); });

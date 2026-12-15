@@ -45,7 +45,7 @@ function protectedPath(path: string) {
 
 export function safeDraft(path: string, text: string) {
   return text.length <= MAX_DRAFT && !protectedPath(path) &&
-    !/(?:-----BEGIN [^-]*PRIVATE KEY|\b(?:API[_-]?KEY|TOKEN|SECRET|PASS(?:WORD|WD)?|AUTHORIZATION)\b["']?\s*[:=]|\b(?:gh[opusr]_|xox[baprs]-|sk-[A-Za-z0-9_-]{16}|AKIA[A-Z0-9]{16})|:\/\/[^\s/]+:[^\s/]+@)/i.test(text);
+    !/(?:-----BEGIN [^-]*PRIVATE KEY|(?:API[_-]?KEY|ACCESS[_-]?KEY(?:[_-]?ID)?|TOKEN|SECRET|PASSWORD|PASSWD|AUTHORIZATION|(?:\b|_)PASS)\b["']?\s*[:=]|\b(?:gh[opusr]_|xox[baprs]-|sk-[A-Za-z0-9_-]{16}|AKIA[A-Z0-9]{16})|:\/\/[^\s/]+:[^\s/]+@)/i.test(text);
 }
 
 // A missing disk revision marks a recovered draft with no readable baseline.
