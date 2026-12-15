@@ -5,7 +5,7 @@ import { useThreadLogs } from "../../product/state/threadLogs";
 import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
 import { Field } from "../../ui/controls";
-import { NativeButton, StatusPill } from "../../ui/native";
+import { NativeButton, NativeSelect, StatusPill } from "../../ui/native";
 import { ActionDialog } from "./ActionDialog";
 import { reposApi, useRepos } from "./api";
 import type { RepoRow, StartThreadInput } from "./contract";
@@ -44,17 +44,14 @@ function Choice({ row, ticked, branch, disabled, limitReached, onTick, onBranch 
         <span className="repos-name">{plain(row.name)}</span>
         <code className="repos-path">{plain(row.path)}</code>
       </label>
-      <select
-        aria-label={`Branch in ${plain(row.name)}`}
+      <NativeSelect
+        ariaLabel={`Branch in ${plain(row.name)}`}
         className="repos-branch-pick"
         value={branch}
         disabled={disabled || !joinable || row.branches.length === 0}
-        onChange={(event) => onBranch(event.target.value)}
-      >
-        {(row.branches.length === 0 ? [row.branch ?? ""] : row.branches).map((name) => (
-          <option key={name} value={name}>{plain(name)}</option>
-        ))}
-      </select>
+        options={(row.branches.length === 0 ? [row.branch ?? ""] : row.branches).map((name) => ({ value: name, label: plain(name) }))}
+        onChange={onBranch}
+      />
       <StatusPill tone={state === "trusted" ? "done" : "waiting"} label={STATE_LABEL[state]} />
     </li>
   );

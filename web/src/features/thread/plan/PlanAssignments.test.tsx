@@ -48,12 +48,14 @@ it.each([
   expect(rows.getByText(/doesn’t confirm worker acceptance/)).toBeVisible();
   expect(rows.getByText("Worker acceptance unconfirmed")).toBeVisible();
   expect(screen.getByText("0 of 2 complete")).toBeVisible();
-  const picker = within(screen.getByLabelText("Open step for Crew"));
-  expect(Boolean(picker.queryByText("Verify exports"))).toBe(state === "passed");
-  expect(picker.getByText("Check dates")).toBeInTheDocument();
+  const user = userEvent.setup();
+  await user.click(screen.getByLabelText("Open step for Crew"));
+  expect(Boolean(screen.queryByRole("option", { name: "Verify exports" }))).toBe(state === "passed");
+  expect(screen.getByRole("option", { name: "Check dates" })).toBeInTheDocument();
+  await user.keyboard("{Escape}");
   const link = rows.getByRole("link", { name: "View Crew task task-123" });
   expect(link).toHaveAttribute("href", "#/crew/activity?task=task-123&project=p-app");
-  await userEvent.setup().click(link);
+  await user.click(link);
   expect(close).toHaveBeenCalledOnce();
   expect(wireWrites()).toEqual([]);
 });

@@ -8,6 +8,7 @@ import { saveTextFile } from "../../../lib/download";
 import { sessionPlanMarkdown } from "./sessionPlanMarkdown";
 import { useAsync } from "../../../lib/useAsync";
 import { Button } from "../../../ui/controls";
+import { NativeSelect } from "../../../ui/native";
 import { readPlanHistory } from "../api";
 
 function Snapshot({ plan, other, hideEvidence }: { plan: SessionPlan | null; other: SessionPlan | null; hideEvidence?: boolean }) {
@@ -78,10 +79,14 @@ function HistoryPicker({ states, current, onRestore }: { states: SessionPlanStat
     : current.plan && current.plan.id !== source.id ? "A different plan is attached. Detach it before restoring this plan."
     : left.revision >= current.revision || right.revision !== current.revision
       ? "Compare an earlier revision with the current revision to restore it." : "";
-  const select = (label: string, value: number, change: (index: number) => void) =>
-    <select aria-label={label} value={value} onChange={(e) => change(Number(e.target.value))}>
-      {states.map((state, index) => <option key={state.revision} value={index}>Revision {state.revision}</option>)}
-    </select>;
+  const select = (label: string, value: number, change: (index: number) => void) => (
+    <NativeSelect
+      ariaLabel={label}
+      value={String(value)}
+      options={states.map((state, index) => ({ value: String(index), label: `Revision ${state.revision}` }))}
+      onChange={(next) => change(Number(next))}
+    />
+  );
   return <>
     <div className="sp-line">{select("From revision", from, setFrom)}{select("To revision", to, setTo)}</div>
     <SessionPlanComparison leftLabel={`Revision ${left.revision}`} rightLabel={`Revision ${right.revision}`} left={left.plan} right={right.plan} />

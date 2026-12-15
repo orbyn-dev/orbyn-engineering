@@ -71,17 +71,18 @@ describe("the Browser start view's profiles, servers and recent pages", () => {
     await waitFor(() => expect(calls.some((call) => call.path.includes("/browser-profiles"))).toBe(true));
     await screen.findByText(/Browser-ready localhost servers/);
     expect(screen.queryByText(/This tab is private/)).not.toBeInTheDocument();
-    expect(screen.queryByRole("combobox", { name: "Profile" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Profile" })).not.toBeInTheDocument();
   });
 
   it("offers the saved profiles, disables one in use, and reports the one chosen", async () => {
     serveAll({ profiles: [{ id: "w", name: "Work", in_use: false }, { id: "h", name: "Home", in_use: true }] });
     const { setProfile } = open({ profile: "" });
-    const select = await screen.findByRole("combobox", { name: "Profile" });
+    const select = await screen.findByRole("button", { name: "Profile" });
+    await userEvent.click(select);
     expect(screen.getByRole("option", { name: "None, ends with the tab" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "Home" })).toBeDisabled();
     expect(screen.getByRole("option", { name: "Work" })).toBeEnabled();
-    await userEvent.selectOptions(select, "Work");
+    await userEvent.click(screen.getByRole("option", { name: "Work" }));
     expect(setProfile).toHaveBeenCalledWith("w");
   });
 
@@ -154,7 +155,7 @@ describe("the Browser panel with no page open", () => {
     ).toBeVisible();
     expect(screen.queryByRole("list")).not.toBeInTheDocument();
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
-    expect(screen.queryByRole("combobox", { name: "Profile" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Profile" })).not.toBeInTheDocument();
     expect(container.querySelector(".browser-start")?.children).toHaveLength(2);
   });
 });

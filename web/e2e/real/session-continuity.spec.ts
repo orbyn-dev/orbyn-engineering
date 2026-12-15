@@ -496,9 +496,10 @@ test("a user message revises only the selected saved check without starting anot
     await expect(opener).toHaveCount(1);
     await opener.press("Enter");
     const correction = page.getByRole("dialog", { name: action, exact: true });
-    const choice = correction.getByRole("combobox", { name: "Plan step" });
-    await expect(choice).toHaveValue("");
-    await choice.selectOption("dates");
+    const choice = correction.getByLabel("Plan step");
+    await expect(choice).toHaveText("Choose a step");
+    await choice.click();
+    await page.getByRole("option", { name: "2. Check invoice dates", exact: true }).click();
     await expect(correction).toContainText("Both dates appear.");
     const check = correction.getByRole("textbox", { name: "Proposed acceptance check" });
     await expect(check).toHaveValue(message);
@@ -516,7 +517,8 @@ test("a user message revises only the selected saved check without starting anot
     await expect(page.getByText("Revision 2 saved", { exact: true })).toBeVisible();
     await page.reload();
     await opener.press("Enter");
-    await choice.selectOption("dates");
+    await choice.click();
+    await page.getByRole("option", { name: "2. Check invoice dates", exact: true }).click();
     await expect(correction).toContainText(replacement);
     await expect(check).toHaveValue(message);
     const saved = await read();

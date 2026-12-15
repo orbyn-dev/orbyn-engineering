@@ -35,19 +35,21 @@ for (const width of [375, 1280]) {
     await expect(opener).toHaveCount(1);
     await expect(page.locator(".msg-assistant").getByRole("button", { name: action })).toHaveCount(0);
     const correction = page.getByRole("dialog", { name: action, exact: true });
-    const step = correction.getByRole("combobox", { name: "Plan step" });
+    const step = correction.getByLabel("Plan step");
     const proposed = correction.getByRole("textbox", { name: "Proposed acceptance check" });
     const review = correction.getByRole("button", { name: "Review revision" });
     for (const cancel of [true, false]) {
       await opener.focus();
       await expect(opener).toBeFocused();
       await page.keyboard.press("Enter");
-      await expect(step).toHaveValue("");
+      await expect(step).toHaveText("Choose a step");
       await expect(review).toBeDisabled();
       await step.focus();
-      await step.press("End");
-      await step.press("ArrowUp");
-      await expect(step).toHaveValue("dates");
+      await page.keyboard.press("ArrowDown");
+      await page.keyboard.press("End");
+      await page.keyboard.press("ArrowUp");
+      await page.keyboard.press("Enter");
+      await expect(step).toHaveText("2. Resolve two failed date edits");
       await expect(proposed).toHaveValue(source);
       await proposed.fill(proposal);
       await expect(review).toBeEnabled();
@@ -75,7 +77,8 @@ for (const width of [375, 1280]) {
     await page.reload();
     await expect(composer).toHaveValue(draft);
     await opener.press("Enter");
-    await step.selectOption("dates");
+    await step.click();
+    await page.getByRole("option", { name: "2. Resolve two failed date edits", exact: true }).click();
     await expect(correction).toContainText(proposal);
     await expect(proposed).toHaveValue(source);
     await correction.getByRole("button", { name: "Cancel" }).press("Enter");

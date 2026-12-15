@@ -1,5 +1,5 @@
 import type { EngineModels, ModelInfo } from "../../../api/types";
-import { NativeButton, ToggleSwitch } from "../../../ui/native";
+import { NativeButton, NativeSelect, ToggleSwitch } from "../../../ui/native";
 import { BotFace } from "../bot-faces";
 import {
   CUSTOM_BOT_ROLE_OPTIONS,
@@ -86,26 +86,22 @@ export function CrewTemplateTable({
                     onChange={(event) => onUpdateRole(roleEntry.id, { name: event.target.value })}
                   />
                   {!isCore ? (
-                    <select
+                    <NativeSelect
                       className="crew-role-type-select"
-                      aria-label={`Role type for ${roleLabel}`}
+                      ariaLabel={`Role type for ${roleLabel}`}
+                      options={
+                        roleEntry.role === "chief"
+                          ? [{ value: "chief", label: "Chief of Staff" }, ...CUSTOM_BOT_ROLE_OPTIONS]
+                          : CUSTOM_BOT_ROLE_OPTIONS
+                      }
                       value={roleEntry.role}
-                      onChange={(event) =>
+                      onChange={(value) =>
                         onUpdateRole(
                           roleEntry.id,
-                          roleTypeUpdatePatch(roleEntry, event.target.value as CustomBotRole),
+                          roleTypeUpdatePatch(roleEntry, value as CustomBotRole),
                         )
                       }
-                    >
-                      {roleEntry.role === "chief" ? (
-                        <option value="chief">Chief of Staff</option>
-                      ) : null}
-                      {CUSTOM_BOT_ROLE_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
+                    />
                   ) : null}
                 </div>
               </div>
@@ -138,25 +134,15 @@ export function CrewTemplateTable({
             </div>
 
             <div className="crew-template-cell" role="cell" data-label="Effort">
-              <select
+              <NativeSelect
                 className="crew-table-select"
-                aria-label={`Effort for ${roleLabel}`}
+                ariaLabel={`Effort for ${roleLabel}`}
+                options={effortOptions}
                 value={roleEntry.effort}
-                title={
-                  effortOptions.length === 1 && roleEntry.effort === "Default"
-                    ? "Uses the model's default reasoning effort"
-                    : undefined
+                onChange={(value) =>
+                  onUpdateRole(roleEntry.id, { effort: value as CrewEffort })
                 }
-                onChange={(event) =>
-                  onUpdateRole(roleEntry.id, { effort: event.target.value as CrewEffort })
-                }
-              >
-                {effortOptions.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
+              />
             </div>
 
             <div className="crew-template-cell" role="cell" data-align="center" data-label="Isolated worktree">

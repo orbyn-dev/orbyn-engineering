@@ -52,7 +52,8 @@ describe("Add check on closed task report (orbyn-designs#894)", () => {
     ).toBeInTheDocument();
 
     await user.type(within(dialog).getByLabelText("What should it prove?"), "Redirect rejects protocol-relative host");
-    await user.selectOptions(within(dialog).getByLabelText("Check kind"), "test");
+    await user.click(within(dialog).getByLabelText("Check kind"));
+    await user.click(screen.getByRole("option", { name: "Test" }));
     await user.type(within(dialog).getByLabelText("Command"), "pnpm test redirect-regression");
     await user.type(within(dialog).getByLabelText("What does it not prove? (optional)"), "External SSO providers");
 
@@ -101,7 +102,8 @@ describe("Add check on closed task report (orbyn-designs#894)", () => {
     const dialog = screen.getByRole("dialog", { name: "Add check" });
 
     await user.type(within(dialog).getByLabelText("What should it prove?"), "Health endpoint answers 200");
-    await user.selectOptions(within(dialog).getByLabelText("Check kind"), "http_probe");
+    await user.click(within(dialog).getByLabelText("Check kind"));
+    await user.click(screen.getByRole("option", { name: "HTTP probe" }));
     const urlInput = within(dialog).getByLabelText("Loopback URL");
     await user.clear(urlInput);
     await user.type(urlInput, "http://127.0.0.1:4100/health");

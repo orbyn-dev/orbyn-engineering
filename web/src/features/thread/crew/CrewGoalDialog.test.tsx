@@ -16,7 +16,8 @@ it("submits a four-line, local-only goal by default and preserves the form after
   rerender(<CrewGoalDialog {...props} error="Full Autopilot is required." />);
   expect(screen.getByRole("alert")).toHaveTextContent("Full Autopilot");
   expect(screen.getByLabelText("Objective")).toHaveValue("Fix export");
-  await user.selectOptions(screen.getByLabelText("Delivery"), "pr");
+  await user.click(screen.getByLabelText("Delivery"));
+  await user.click(screen.getByRole("option", { name: "Open a pull request" }));
   await user.click(submit);
   expect(props.onStart).toHaveBeenLastCalledWith(expect.stringMatching(/Delivery: pr$/));
   rerender(<CrewGoalDialog {...props} blocked="The thread is busy." />);

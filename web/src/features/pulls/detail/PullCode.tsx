@@ -11,7 +11,7 @@ import { parseRoute } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Button, IconButton } from "../../../ui/controls";
-import { DisclosureRow } from "../../../ui/native";
+import { DisclosureRow, NativeSelect } from "../../../ui/native";
 import { Segmented } from "../../../ui/Segmented";
 import { ErrorState, Loading } from "../../../product/ui/states";
 import { pullsApi, pullsIn } from "../api";
@@ -399,14 +399,18 @@ export function PullCode({
   return (
     <div className="pull-files" ref={root}>
       {revisions.data && revisions.data.length > 1 ? (
-        <select aria-label="Revision" value={revision} onChange={(event) => setRevision(event.target.value)}>
-          <option value="">All changes</option>
-          {revisions.data.map((commit, at) => (
-            <option key={commit.sha} value={commit.sha}>
-              {at + 1}. {commit.message} ({commit.sha.slice(0, 7)})
-            </option>
-          ))}
-        </select>
+        <NativeSelect
+          ariaLabel="Revision"
+          value={revision}
+          options={[
+            { value: "", label: "All changes" },
+            ...revisions.data.map((commit, at) => ({
+              value: commit.sha,
+              label: `${at + 1}. ${commit.message} (${commit.sha.slice(0, 7)})`,
+            })),
+          ]}
+          onChange={setRevision}
+        />
       ) : null}
       <div className="pull-filter">
         <label className="pull-filter-field">

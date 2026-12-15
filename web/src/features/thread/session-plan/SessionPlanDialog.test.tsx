@@ -48,8 +48,8 @@ it("eng2-plan-attach: reviews a proposal, saves explicitly and keeps step IDs th
   expect(await screen.findByText("1 of 1 complete")).toBeVisible();
   expect(state()).toMatchObject({ revision: 2, plan: { id: first.plan!.id, steps: [{ id: first.plan!.steps[0]!.id, completed: true }] } });
   await user.click(await button("Compare revisions"));
-  expect(await screen.findByLabelText("From revision")).toHaveValue("1");
-  expect(screen.getByLabelText("To revision")).toHaveValue("0");
+  expect(await screen.findByLabelText("From revision")).toHaveTextContent("Revision 1");
+  expect(screen.getByLabelText("To revision")).toHaveTextContent("Revision 2");
   expect(screen.getAllByText(/Changed/)).toHaveLength(2);
   expect(writes()).toHaveLength(2);
 });

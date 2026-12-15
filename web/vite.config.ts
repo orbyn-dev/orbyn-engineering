@@ -37,6 +37,10 @@ const chunkGroups = [
     test: (id: string) =>
       /[\\/]src[\\/](?:api|generated|lib|product|styles|ui)[\\/]/.test(id) || /node_modules[\\/]zustand[\\/]/.test(id),
   },
+  // Shell-resident feature modules statically reachable from the entry (sidebar, nav badges,
+  // notifications, floating chrome): isolated from lazy route feature chunks below so React.lazy
+  // screens (Settings, Crew, Pages, Panels, Thread) are never eagerly preloaded on initial boot.
+  { name: "app-shell", test: /[\\/]src[\\/]features[\\/]/, tags: ["$initial" as const] },
   // Features the rest build on: none of these imports another feature.
   { name: "app-foundation", test: /[\\/]src[\\/]features[\\/](?:account|codemode|content|cursorthread|devices|enginehost|library|platform|profiles|snapshot|usage)[\\/]/ },
   { name: "app-crew", test: /[\\/]src[\\/]features[\\/]crew[\\/]/ },
@@ -69,6 +73,8 @@ const fontAsset = /\.(?:woff2?|ttf|otf|eot)$/i;
 export default defineConfig(({ command, mode }) => ({
   // The platform design screens (src/features/platform) exist only outside production builds.
   define: { __ORBYN_PREVIEWS__: JSON.stringify(mode !== "production") },
+  // Mermaid ships a nested katex copy; dedupe so Tex.tsx and mermaid share a single katex chunk.
+  resolve: { dedupe: ["katex"] },
   plugins: [react(), ...(command === "serve" && !realApi ? [mockApi()] : [])],
   server: {
     port: 5273,

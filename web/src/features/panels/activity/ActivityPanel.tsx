@@ -8,6 +8,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { emptyLog } from "../../../product/timeline/projection";
 import { Empty } from "../../../product/ui/states";
 import { Button } from "../../../ui/controls";
+import { NativeSelect } from "../../../ui/native";
 import { BackgroundTasks } from "./BackgroundTasks";
 import { CallEvidence } from "./FailedCall";
 import { hasThreadLedger, RedactionLedgerView, useRedactionLedger } from "./RedactionLedger";
@@ -299,13 +300,18 @@ export function ActivityPanel({ threadId, initialRunId, initialSeq }: { threadId
             <span>Newest first</span>
           </div> : <div className="activity-controls">
             <div className="activity-scope">
-              <select aria-label="Activity scope" value={run ? "run" : "thread"} onChange={(event) => {
-                setRun(event.target.value === "run" ? latestRun ?? undefined : undefined);
-                setLimit(BATCH);
-              }}>
-                <option value="thread">Entire thread</option>
-                {latestRun ? <option value="run">This run</option> : null}
-              </select>
+              <NativeSelect
+                ariaLabel="Activity scope"
+                value={run ? "run" : "thread"}
+                options={[
+                  { value: "thread", label: "Entire thread" },
+                  ...(latestRun ? [{ value: "run", label: "This run" }] : []),
+                ]}
+                onChange={(value) => {
+                  setRun(value === "run" ? latestRun ?? undefined : undefined);
+                  setLimit(BATCH);
+                }}
+              />
               <div className="segment" aria-label="Activity view" role="group">
               <button type="button" aria-pressed={overview} onClick={() => { setOverview(true); setLimit(BATCH); }}>Overview</button>
               <button type="button" aria-pressed={!overview} onClick={() => { setOverview(false); setLimit(BATCH); }}>All events</button>

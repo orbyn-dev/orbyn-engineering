@@ -300,7 +300,7 @@ test("the timeline filters by kind", async ({ page }) => {
   const article = await openPull(page, "First layer");
   await article.getByRole("tab", { name: /^Conversation/ }).click();
   await expect(article.locator(".pull-timeline li")).toHaveCount(2);
-  await article.getByLabel("Filter activity").selectOption("labeled");
+  await article.getByRole("button", { name: "Filter activity" }).click(); await page.getByRole("option", { name: "labeled", exact: true }).click();
   await expect(article.locator(".pull-timeline li")).toHaveCount(1);
   await expect(article.locator(".pull-timeline li")).toContainText("ada");
 });
@@ -370,13 +370,13 @@ test("the code tab shows one commit at a time, then every change again", async (
   service.ghEdit(1, { viewed: ["src/b.ts"] });
   const article = await openPull(page, "First layer");
   await article.getByRole("tab", { name: /^Files changed/ }).click();
-  const revision = article.getByRole("combobox", { name: "Revision" });
-  await revision.selectOption({ label: "2. Add the second file (f6e5d4c)" });
+  const revision = article.getByRole("button", { name: "Revision" });
+  await revision.click(); await page.getByRole("option", { name: "2. Add the second file (f6e5d4c)", exact: true }).click();
   await expect(article.getByRole("status")).toHaveText("1 file in this commit");
   await expect(article.getByText("src/b.ts")).toBeVisible();
   await expect(article.getByText("src/a.ts")).toBeHidden();
   await expect(article.getByRole("button", { name: /^Comment on line/ })).toHaveCount(0);
-  await article.getByRole("combobox", { name: "Revision" }).selectOption({ label: "All changes" });
+  await revision.click(); await page.getByRole("option", { name: "All changes", exact: true }).click();
   await expect(article.getByRole("status")).toHaveText("1 of 2 files viewed");
 });
 

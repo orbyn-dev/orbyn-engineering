@@ -758,7 +758,7 @@ describe("App against the mock API", () => {
     const context = await screen.findByRole("complementary", { name: "Thread context" });
     expect(screen.queryByRole("dialog", { name: "Thread details" })).toBeNull();
     expect(within(context).getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
-    expect(await within(context).findByRole("combobox", { name: "Activity scope" })).toBeInTheDocument();
+    expect(await within(context).findByRole("button", { name: "Activity scope" })).toBeInTheDocument();
     expect(within(context).getByText("Latest run · Awaiting approval")).toBeInTheDocument();
     expect(within(context).queryByText("Commit")).toBeNull();
     expect(within(document.querySelector<HTMLElement>(".topbar")!).getByText("approval-timeout")).toBeInTheDocument();

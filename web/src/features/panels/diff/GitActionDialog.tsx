@@ -7,6 +7,7 @@ import { useThreadLogs } from "../../../product/state/threadLogs";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Button, Field } from "../../../ui/controls";
 import { Dialog } from "../../../ui/Dialog";
+import { NativeSelect } from "../../../ui/native";
 import type { Plan } from "../../../product/git/plans";
 /** False when the checkout can't answer Git questions, where the header menu hides too. */
 export function useGitAvailable(threadId: string): boolean {
@@ -113,14 +114,15 @@ export function GitActionDialog({ thread, plan, repo, initialTitle = "", onClose
           </Field>
           <Field label="Base branch">
             {(props) => (
-              <select {...props} value={base} onChange={(event) => setBase(event.target.value)}>
-                <option value="">Repository default</option>
-                {bases.map((branch) => (
-                  <option key={branch.name} value={branch.name}>
-                    {branch.name}
-                  </option>
-                ))}
-              </select>
+              <NativeSelect
+                {...props}
+                value={base}
+                options={[
+                  { value: "", label: "Repository default" },
+                  ...bases.map((branch) => ({ value: branch.name, label: branch.name })),
+                ]}
+                onChange={setBase}
+              />
             )}
           </Field>
         </>

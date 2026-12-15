@@ -2,6 +2,7 @@ import { Circle, Square } from "lucide-react";
 import { useLayoutEffect, useState, useSyncExternalStore } from "react";
 import type { PreviewTab } from "../../../api/types";
 import { Button } from "../../../ui/controls";
+import { NativeSelect } from "../../../ui/native";
 import { PreviewRecordings, type RecordingStatus } from "./previewRecording";
 
 export function BrowserRecording({ tab, endpoint, actions, refresh }: {
@@ -28,10 +29,13 @@ export function BrowserRecording({ tab, endpoint, actions, refresh }: {
           onClick={() => void actions.run(endpoint, finishing ? null : { fps, showMousePresses, showKeyPresses }, refresh)}>
           {finishing ? (active ? "Stop recording" : "Finish recording") : "Start recording"}
         </Button>
-        {!finishing ? <><label>Max FPS <select aria-label="Recording maximum FPS" value={fps} disabled={locked}
-          onChange={(event) => setFps(Number(event.target.value))}>
-          {[1, 2, 5, 10].map((value) => <option key={value} value={value}>{value}</option>)}
-        </select></label>
+        {!finishing ? <><label>Max FPS <NativeSelect
+          ariaLabel="Recording maximum FPS"
+          value={String(fps)}
+          disabled={locked}
+          options={[1, 2, 5, 10].map((value) => ({ value: String(value), label: String(value) }))}
+          onChange={(value) => setFps(Number(value))}
+        /></label>
         <label><input type="checkbox" checked={showMousePresses} disabled={locked}
           onChange={(event) => setShowMousePresses(event.target.checked)} /> Show clicks</label>
         <label title="Navigation keys only, on focused buttons and links."><input type="checkbox" checked={showKeyPresses} disabled={locked}

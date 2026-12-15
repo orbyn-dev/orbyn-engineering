@@ -15,6 +15,7 @@ import type { SupersedeDecisionRequest } from "../../../generated/SupersedeDecis
 import { useConnection } from "../../../product/state/connection";
 import { Button, Field, IconButton, Pill } from "../../../ui/controls";
 import { Dialog } from "../../../ui/Dialog";
+import { NativeSelect, type NativeSelectOption } from "../../../ui/native";
 import { futuresApi } from "./api";
 import { behaviors, choices, events, explanations, fixtures, modes, statuses } from "./labels";
 import { CopyBrief } from "./CopyBrief";
@@ -33,6 +34,8 @@ import "./futures.css";
 type Scope = { projectId: string; threadId: string };
 type Pending = "load" | "preview" | "inspect" | "start" | "cancel" | "decide" | "delete" | "supersede" | "deleteDecision";
 type Kind = FuturesOperation["kind"];
+const fixtureOptions: readonly NativeSelectOption[] = Object.entries(fixtures).map(([value, label]) => ({ value, label }));
+const modeOptions: readonly NativeSelectOption[] = Object.entries(modes).map(([value, label]) => ({ value, label }));
 
 export function FuturesAction({ projectId, threadId }: Scope) {
   const [open, setOpen] = useState(false);
@@ -62,14 +65,10 @@ function Setup({ busy, initial, initialModel, firstRequirement, onPreview }: {
   return <>
     <div className="futures-fields">
       <Field label="Example">{(props) =>
-        <select {...props} value={fixture} disabled={busy} onChange={(event) => setFixture(event.target.value as FuturesFixture)}>
-          {Object.entries(fixtures).map(([id, title]) => <option key={id} value={id}>{title}</option>)}
-        </select>}
+        <NativeSelect {...props} ariaLabel="Example" options={fixtureOptions} value={fixture} disabled={busy} onChange={(value) => setFixture(value as FuturesFixture)} />}
       </Field>
       <Field label="Experiment">{(props) =>
-        <select {...props} value={kind} disabled={busy} onChange={(event) => setKind(event.target.value as Kind)}>
-          {Object.entries(modes).map(([id, title]) => <option key={id} value={id}>{title}</option>)}
-        </select>}
+        <NativeSelect {...props} ariaLabel="Experiment" options={modeOptions} value={kind} disabled={busy} onChange={(value) => setKind(value as Kind)} />}
       </Field>
     </div>
     <section className="futures-note">
@@ -120,10 +119,17 @@ function Decision({ record, busy, decide }: {
   return (
     <section className="futures-decision">
       <Field label="Your decision">{(props) =>
-        <select {...props} disabled={busy} value={selected} onChange={(event) => setSelected(event.target.value as FuturesChoice)}>
-          <option value="">Choose a rule or defer</option>
-          {options.map((option) => <option key={option} value={option}>{choices[option]}</option>)}
-        </select>}
+        <NativeSelect
+          {...props}
+          ariaLabel="Your decision"
+          disabled={busy}
+          options={[
+            { value: "", label: "Choose a rule or defer" },
+            ...options.map((option) => ({ value: option, label: choices[option] })),
+          ]}
+          value={selected}
+          onChange={(value) => setSelected(value as FuturesChoice | "")}
+        />}
       </Field>
       {selected === "custom" && <Field label="Your rule" hint="Use one line without secrets. Custom rules are recorded without replay.">
         {(props) => <input {...props} value={rule} maxLength={300} disabled={busy} onChange={(event) => setRule(event.target.value)} />}

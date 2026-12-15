@@ -1,8 +1,8 @@
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense, useEffect, type ReactNode } from "react";
+import { useLayoutWidth } from "../../lib/useLayout";
 import { QueueScope } from "../../lib/useQueueReturn";
-import { WithFilePanel } from "../../features/panels";
 import { useConnection } from "../../product/state/connection";
-import { useUi } from "../../product/state/ui";
+import { isFileTab, useUi } from "../../product/state/ui";
 import { Empty, Loading } from "../../product/ui/states";
 import { LinkButton } from "../../ui/controls";
 import { redirect, routeHref, type Route } from "../../product/state/route";
@@ -22,17 +22,49 @@ const EmptyProject = lazy(() => import("../../features/onboarding").then((module
 const TrustFolder = lazy(() => import("../../features/onboarding").then((module) => ({ default: module.TrustFolder })));
 const WelcomeHost = lazy(() => import("../../features/onboarding").then((module) => ({ default: module.WelcomeHost })));
 const WelcomePage = lazy(() => import("../../features/onboarding").then((module) => ({ default: module.WelcomePage })));
-const CrewSurface = lazy(() => import("../../features/crew").then((module) => ({ default: module.CrewSurface })));
-const IssuesPage = lazy(() => import("../../features/issues").then((module) => ({ default: module.IssuesPage })));
-const PullsPage = lazy(() => import("../../features/pulls").then((module) => ({ default: module.PullsPage })));
+// eslint-disable-next-line architecture/boundaries -- direct lazy subpath prevents static barrel imports in workspace from pulling CrewSurface into initial boot
+const CrewSurface = lazy(() => import("../../features/crew/autopilot/approvals/CrewSurface").then((module) => ({ default: module.CrewSurface })));
+// eslint-disable-next-line architecture/boundaries -- direct lazy subpath prevents static barrel imports in workspace from pulling IssuesPage into initial boot
+const IssuesPage = lazy(() => import("../../features/issues/list/IssuesPage").then((module) => ({ default: module.IssuesPage })));
+// eslint-disable-next-line architecture/boundaries -- direct lazy subpath prevents static barrel imports in workspace/dataRefresh from pulling PullsPage into initial boot
+const PullsPage = lazy(() => import("../../features/pulls/list/PullsPage").then((module) => ({ default: module.PullsPage })));
 const ScheduledTasksPage = lazy(() => import("../../features/settings").then((module) => ({ default: module.ScheduledTasksPage })));
-const SkillsPage = lazy(() => import("../../features/skills").then((module) => ({ default: module.SkillsPage })));
+// eslint-disable-next-line architecture/boundaries -- direct lazy subpath prevents static barrel imports in workspace from pulling SkillsPage into initial boot
+const SkillsPage = lazy(() => import("../../features/skills/SkillsPage").then((module) => ({ default: module.SkillsPage })));
 const ThreadView = lazy(() => import("../../features/thread").then((module) => ({ default: module.ThreadView })));
 const UsagePage = lazy(() => import("../../features/usage").then((module) => ({ default: module.UsagePage })));
 const MemoryPage = lazy(() => import("../../features/memory").then((module) => ({ default: module.MemoryPage })));
-const GateHistoryPage = lazy(() => import("../../features/panels").then((module) => ({ default: module.GateHistoryPage })));
-const InspectArtifactPage = lazy(() => import("../../features/tools").then((module) => ({ default: module.InspectArtifactPage })));
-const SecurityReviewPage = lazy(() => import("../../features/tools").then((module) => ({ default: module.SecurityReviewPage })));
+// eslint-disable-next-line architecture/boundaries -- direct lazy subpath prevents static barrel imports in ide from pulling GateHistoryPage into initial boot
+const GateHistoryPage = lazy(() => import("../../features/panels/gate/GateHistoryPage").then((module) => ({ default: module.GateHistoryPage })));
+// eslint-disable-next-line architecture/boundaries -- direct lazy subpath keeps InspectArtifactPage in its lazy chunk
+const InspectArtifactPage = lazy(() => import("../../features/tools/inspect/InspectArtifactPage").then((module) => ({ default: module.InspectArtifactPage })));
+// eslint-disable-next-line architecture/boundaries -- direct lazy subpath keeps SecurityReviewPage in its lazy chunk
+const SecurityReviewPage = lazy(() => import("../../features/tools/security/SecurityReviewPage").then((module) => ({ default: module.SecurityReviewPage })));
+const LazyFilePanelAside = lazy(() =>
+  // eslint-disable-next-line architecture/boundaries -- lazy subpath avoids pulling the full panels barrel
+  import("../../features/panels/FilePanel").then((module) => ({ default: module.FilePanelAside })),
+);
+
+function FilePanelGate({ children }: { children: ReactNode }) {
+  const ideIntegrated = useUi((state) => state.ideIntegrated);
+  const open = useUi((state) => state.panelOpen);
+  const hasFileTab = useUi((state) => state.panelTabOrder.some(isFileTab));
+  const layout = useLayoutWidth();
+  const shown = !ideIntegrated && open && hasFileTab;
+  const sheet = shown && layout === "phone";
+  return (
+    <div className={shown ? "thread-layout" : undefined} style={shown ? undefined : { display: "contents" }}>
+      <div className={shown ? "thread-main" : undefined} style={shown ? undefined : { display: "contents" }} hidden={sheet}>
+        {children}
+      </div>
+      {shown ? (
+        <Suspense fallback={null}>
+          <LazyFilePanelAside />
+        </Suspense>
+      ) : null}
+    </div>
+  );
+}
 
 function GateRouteScreen() {
   const crewPreview = useConnection((state) => state.crewPreview);
@@ -89,9 +121,9 @@ export function RouteView({
     </ScreenBoundary>
   );
   if (route.name === "issues") return <QueueScope key="issues">{page}</QueueScope>;
-  if (route.name === "pulls") return <WithFilePanel><QueueScope key="pulls">{page}</QueueScope></WithFilePanel>;
+  if (route.name === "pulls") return <FilePanelGate><QueueScope key="pulls">{page}</QueueScope></FilePanelGate>;
   return route.name === "home" || route.name === "new" || route.name === "project" ? (
-    <WithFilePanel>{page}</WithFilePanel>
+    <FilePanelGate>{page}</FilePanelGate>
   ) : (
     page
   );
