@@ -1,6 +1,7 @@
 import { Loader2 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { EngineLimits, EngineStatus, LimitsOverview } from "../../api/types";
+type LimitWindow = EngineLimits["windows"][number];
 import { NativeButton, StatusPill } from "../../ui/native";
 import { ProviderLogo } from "../../product/ui/ProviderLogo";
 import { routeHref } from "../../product/state/route";
@@ -134,12 +135,53 @@ interface LimitsViewProps {
   onRetry?(engine: string): void;
 }
 
+interface CodexWindowBucket {
+  id: string;
+  title: string;
+  windows: Array<{ window: LimitWindow; rowName: string }>;
+}
+
+/** Splits non-prefixed Codex windows from `{limit_id}:{slot}` bucket windows. */
+function groupCodexWindows(windows: readonly LimitWindow[]): {
+  main: LimitWindow[];
+  buckets: CodexWindowBucket[];
+} {
+  const main: LimitWindow[] = [];
+  const buckets = new Map<string, CodexWindowBucket>();
+  for (const entry of windows) {
+    const colonAt = entry.id.indexOf(":");
+    if (colonAt === -1) {
+      main.push(entry);
+      continue;
+    }
+    const limitId = entry.id.slice(0, colonAt);
+    const sep = " · ";
+    const sepAt = entry.label.indexOf(sep);
+    const parsedPrefix = sepAt === -1 ? "" : entry.label.slice(0, sepAt).trim();
+    const bucketTitle = parsedPrefix || limitId;
+    const suffixLabel = sepAt === -1 ? entry.label : entry.label.slice(sepAt + sep.length);
+    const rowName = windowName(suffixLabel, entry.window_minutes);
+    const existing = buckets.get(limitId);
+    if (existing) {
+      existing.windows.push({ window: entry, rowName });
+    } else {
+      buckets.set(limitId, {
+        id: limitId,
+        title: bucketTitle,
+        windows: [{ window: entry, rowName }],
+      });
+    }
+  }
+  return { main, buckets: [...buckets.values()] };
+}
+
 /** The Limits tab: a group per engine that reports one, and a row for each provider that does not (usage-claude-windows*, usage-providers*). */
 export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsViewProps) {
   const known = new Map((engines ?? []).map((engine) => [engine.id, engine]));
   const reported = new Map<string, EngineLimits>(data.engines.map((entry) => [entry.engine, entry]));
   const failed = new Set(data.unavailable.map((entry) => entry.engine));
   const present = (id: string) => known.get(id)?.installed === true || reported.has(id) || failed.has(id);
+  const isCodexId = (id: string) => id === WINDOW_ENGINE || known.get(id)?.instance_of === WINDOW_ENGINE;
 
   const claude = present("claude");
   const claudeInstances = [
@@ -151,30 +193,35 @@ export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsVi
   ].filter((id) => id !== "claude");
   const claudeIds = [...(claude ? ["claude"] : []), ...claudeInstances];
   const claudeIdSet = new Set(claudeIds);
-  const codex = present(WINDOW_ENGINE);
-  const codexWindows = reported.get(WINDOW_ENGINE)?.windows ?? [];
-  const cursorLimits = reported.get("cursor");
-  const cursorHasReport =
-    cursorLimits !== undefined &&
-    (cursorLimits.windows.length > 0 || formatBilledCents(cursorLimits.billed_cents) !== null);
-  const cursorFailed = !cursorHasReport && failed.has("cursor");
-  // A status sign-out can arrive after the last fresh limits response.
-  const signedOut = codex && known.get(WINDOW_ENGINE)?.auth === "logged_out";
-  const codexFailed = codex && !signedOut && failed.has(WINDOW_ENGINE);
-  // The short line only where Codex has no window to show (signed out or unreadable); the full line everywhere else.
-  const claudeNote = (id: string) =>
-    signedOut || codexFailed
-      ? `${nameOf(id)} doesn\u2019t report one.`
-      : `${nameOf(id)} doesn\u2019t report one. Usage is on the Usage tab.`;
-  const others = [
+  const allIds = [
     ...new Set([
       ...(engines ?? []).filter((engine) => engine.installed).map((engine) => engine.id),
       ...data.engines.map((entry) => entry.engine),
       ...data.unavailable.map((entry) => entry.engine),
     ]),
-  ].filter((id) => !claudeIdSet.has(id) && id !== WINDOW_ENGINE && !(id === "cursor" && (cursorHasReport || cursorFailed)));
-  const listed = others.length > 0 || codexFailed || cursorFailed;
-  const empty = claudeIds.length === 0 && !codex && !cursorHasReport && !listed;
+  ];
+  const codexIds = allIds.filter(isCodexId);
+  const isSignedOut = (id: string) => known.get(id)?.auth === "logged_out";
+  // A status sign-out can arrive after the last fresh limits response.
+  const isFailed = (id: string) => !isSignedOut(id) && failed.has(id);
+  const activeCodexIds = codexIds.filter((id) => !isFailed(id));
+  const failedCodexIds = codexIds.filter(isFailed);
+  const hasReadableCodex = codexIds.some((id) => !isSignedOut(id) && !isFailed(id));
+  const cursorLimits = reported.get("cursor");
+  const cursorHasReport =
+    cursorLimits !== undefined &&
+    (cursorLimits.windows.length > 0 || formatBilledCents(cursorLimits.billed_cents) !== null);
+  const cursorFailed = !cursorHasReport && failed.has("cursor");
+  // The short line only where Codex has no window to show (signed out or unreadable); the full line everywhere else.
+  const claudeNote = (id: string) =>
+    codexIds.length > 0 && !hasReadableCodex
+      ? `${nameOf(id)} doesn\u2019t report one.`
+      : `${nameOf(id)} doesn\u2019t report one. Usage is on the Usage tab.`;
+  const others = allIds.filter(
+    (id) => !claudeIdSet.has(id) && !isCodexId(id) && !(id === "cursor" && (cursorHasReport || cursorFailed)),
+  );
+  const listed = others.length > 0 || failedCodexIds.length > 0 || cursorFailed;
+  const empty = claudeIds.length === 0 && codexIds.length === 0 && !cursorHasReport && !listed;
   const plan = (id: string) => reported.get(id)?.plan;
   const title = (id: string) => (plan(id) ? `${nameOf(id)} · ${plan(id)}` : nameOf(id));
   const cursorBilled = formatBilledCents(cursorLimits?.billed_cents);
@@ -198,35 +245,72 @@ export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsVi
           </section>
         );
       })}
-      {codex && !codexFailed ? (
-        <section className="limit-group" aria-label={title(WINDOW_ENGINE)}>
-          <h2>{title(WINDOW_ENGINE)}</h2>
-          {signedOut ? (
-            <div className="limit-win limit-win-plain">
-              <div>
-                <b>Weekly limit</b>
-                <small>{nameOf(WINDOW_ENGINE)} is signed out. Sign in with the CLI, then check again.</small>
+      {activeCodexIds.map((id) => {
+        const signedOut = isSignedOut(id);
+        const windows = reported.get(id)?.windows ?? [];
+        const grouped = groupCodexWindows(windows);
+        return (
+          <section className="limit-group" key={id} aria-label={title(id)}>
+            <h2>{title(id)}</h2>
+            {signedOut ? (
+              <div className="limit-win limit-win-plain">
+                <div>
+                  <b>Weekly limit</b>
+                  <small>{nameOf(id)} is signed out. Sign in with the CLI, then check again.</small>
+                </div>
+                <span className="limit-end">
+                  <a className="native-btn native-btn-secondary native-btn-sm usage-link-btn" href={routeHref({ name: "settings", section: "providers" })}>
+                    Open Providers
+                  </a>
+                  {onCheck ? (
+                    <NativeButton size="sm" variant="secondary" onClick={onCheck}>
+                      Check again
+                    </NativeButton>
+                  ) : null}
+                </span>
               </div>
-              <span className="limit-end">
-                <a className="native-btn native-btn-secondary native-btn-sm usage-link-btn" href={routeHref({ name: "settings", section: "providers" })}>
-                  Open Providers
-                </a>
-                {onCheck ? (
-                  <NativeButton size="sm" variant="secondary" onClick={onCheck}>
-                    Check again
-                  </NativeButton>
-                ) : null}
-              </span>
-            </div>
-          ) : codexWindows.length > 0 ? (
-            codexWindows.map((entry) => (
-              <WindowRow onCheck={onCheck} key={entry.id} name={windowName(entry.label, entry.window_minutes, entry.id)} used={entry.used_percent} resets={entry.resets_at} />
-            ))
-          ) : (
-            <NotReportedRow label="Subscription window" />
-          )}
-        </section>
-      ) : null}
+            ) : windows.length > 0 ? (
+              <>
+                {grouped.main.map((entry) => (
+                  <WindowRow
+                    onCheck={onCheck}
+                    key={entry.id}
+                    name={windowName(entry.label, entry.window_minutes, entry.id)}
+                    used={entry.used_percent}
+                    resets={entry.resets_at}
+                  />
+                ))}
+                {grouped.buckets.map((bucket) => (
+                  <div className="limit-bucket" key={bucket.id}>
+                    <h3
+                      style={{
+                        margin: 0,
+                        padding: "12px 0 4px",
+                        color: "var(--color-textSoft)",
+                        fontSize: "var(--text-meta)",
+                        fontWeight: 500,
+                      }}
+                    >
+                      {bucket.title}
+                    </h3>
+                    {bucket.windows.map(({ window: entry, rowName }) => (
+                      <WindowRow
+                        onCheck={onCheck}
+                        key={entry.id}
+                        name={rowName}
+                        used={entry.used_percent}
+                        resets={entry.resets_at}
+                      />
+                    ))}
+                  </div>
+                ))}
+              </>
+            ) : (
+              <NotReportedRow label="Subscription window" />
+            )}
+          </section>
+        );
+      })}
       {cursorHasReport && cursorLimits ? (
         <section className="limit-group" aria-label={title("cursor")}>
           <div className="limit-group-head">
@@ -255,15 +339,15 @@ export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsVi
             Orbyn reads a limit through the engine{"’"}s own CLI or a supported session protocol, not from token files or a provider{"’"}s quota
             endpoint, so a provider with no such route says so.
           </p>
-          {codexFailed ? (
-            <ProviderRow id={WINDOW_ENGINE} name={nameOf(WINDOW_ENGINE)} tone="failed" note={"Couldn\u2019t read the limit."}>
+          {failedCodexIds.map((id) => (
+            <ProviderRow key={id} id={id} name={nameOf(id)} tone="failed" note={"Couldn\u2019t read the limit."}>
               {onRetry ? (
-                <NativeButton size="sm" variant="secondary" onClick={() => onRetry(WINDOW_ENGINE)}>
+                <NativeButton size="sm" variant="secondary" onClick={() => onRetry(id)}>
                   Try again
                 </NativeButton>
               ) : null}
             </ProviderRow>
-          ) : null}
+          ))}
           {cursorFailed ? (
             <ProviderRow id="cursor" name={nameOf("cursor")} tone="failed" note={"Couldn\u2019t read the limit."}>
               {onRetry ? (
@@ -287,6 +371,9 @@ export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsVi
 /** Limits while an engine is asked (usage-claude-windows-loading): the rows that need no answer stay, and Codex shows a quiet placeholder. */
 export function LimitsAsking({ nameOf, engines }: { nameOf(engine: string): string; engines: readonly EngineStatus[] }) {
   const installed = (id: string) => engines.some((engine) => engine.id === id && engine.installed);
+  const codexEngines = engines.filter(
+    (engine) => engine.installed && (engine.id === WINDOW_ENGINE || engine.instance_of === WINDOW_ENGINE),
+  );
   return (
     <div className="usage-body limits" data-limits role="status">
       {installed("claude") ? (
@@ -295,25 +382,25 @@ export function LimitsAsking({ nameOf, engines }: { nameOf(engine: string): stri
           <NotReportedRow label="Subscription window" note={`${nameOf("claude")} doesn’t report one. Usage is on the Usage tab.`} />
         </section>
       ) : null}
-      {installed(WINDOW_ENGINE) ? (
-      <section className="limit-group" aria-label={nameOf(WINDOW_ENGINE)}>
-        <h2>{nameOf(WINDOW_ENGINE)}</h2>
-        <p className="limit-intro">Asking {nameOf(WINDOW_ENGINE)}{"…"}</p>
-        <div className="limit-win" aria-hidden>
-          <div>
-            <b>Weekly limit</b>
-          </div>
-          <div className="limit-used">
-            <span className="limit-bar">
-              <i style={{ width: 0 }} />
+      {codexEngines.map((entry) => (
+        <section className="limit-group" key={entry.id} aria-label={nameOf(entry.id)}>
+          <h2>{nameOf(entry.id)}</h2>
+          <p className="limit-intro">Asking {nameOf(entry.id)}{"…"}</p>
+          <div className="limit-win" aria-hidden>
+            <div>
+              <b>Weekly limit</b>
+            </div>
+            <div className="limit-used">
+              <span className="limit-bar">
+                <i style={{ width: 0 }} />
+              </span>
+            </div>
+            <span className="limit-end">
+              <Loader2 size={11} strokeWidth={1.5} className="spin" aria-label="Loading" />
             </span>
           </div>
-          <span className="limit-end">
-            <Loader2 size={11} strokeWidth={1.5} className="spin" aria-label="Loading" />
-          </span>
-        </div>
-      </section>
-      ) : null}
+        </section>
+      ))}
     </div>
   );
 }

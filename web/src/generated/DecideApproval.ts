@@ -8,4 +8,8 @@ remember: boolean,
 /**
  * Sent back with a denial, on engines that can hear it.
  */
-feedback?: string, };
+feedback?: string, 
+/**
+ * Optional persistence scope (`once`, `session`, `permanent`).
+ */
+persistence?: string, };

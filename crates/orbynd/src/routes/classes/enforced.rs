@@ -182,6 +182,11 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/engines/{id}/install-recommended"),
     ("POST", "/api/engines/{id}/native-sessions/delete"),
     ("POST", "/api/engines/{id}/update"),
+    ("POST", "/api/engines/{id}/codex-auth/start"),
+    ("POST", "/api/engines/{id}/codex-auth/cancel"),
+    ("POST", "/api/engines/{id}/codex-auth/logout"),
+    ("POST", "/api/engines/{id}/codex-auth/mcp-oauth"),
+    ("POST", "/api/engines/{id}/codex-auth/install-managed"),
     (
         "POST",
         "/api/projects/{project_id}/engines/{engine}/notice/acknowledge",
