@@ -1,9 +1,9 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it } from "vitest";
-import { installMockFetch } from "../../../test-support";
-import { wireWrites } from "../../../wire.test-support";
-import { SettingsScopeProvider, useSettingsScope } from "../rows/SettingsScopeContext";
+import { installMockFetch } from "../../../../test-support";
+import { wireWrites } from "../../../../wire.test-support";
+import { SettingsScopeProvider, useSettingsScope } from "../../rows/SettingsScopeContext";
 import { CrewDiskGuard } from "./CrewDiskGuard";
 
 const name = "Free disk space Crew needs";

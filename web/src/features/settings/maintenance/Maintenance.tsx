@@ -1,4 +1,4 @@
-import { CrewDiskGuard } from "./CrewDiskGuard";
+import { CrewDiskGuard } from "./storage/CrewDiskGuard";
 import { useCleanupSafety } from "./CleanupSafety";
 import { settingsLabel } from "../settingsSearch";
 import { Copy, RefreshCw } from "lucide-react";

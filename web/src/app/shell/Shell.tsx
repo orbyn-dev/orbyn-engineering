@@ -170,7 +170,18 @@ export function Shell() {
   }, [nativeCode]);
   const navDrawer = layout === "small";
   const closeDrawer = useSidebarDrawer((state) => state.close);
-  const ownsNavigation = !(overlay || integratedIde || nativeCode || focused);
+  // The theme picker reveals the workspace behind Settings, including its docked navigation.
+  const [inspecting, setInspecting] = useState(false);
+  useEffect(() => {
+    if (!overlay) return;
+    const root = document.documentElement;
+    const sync = () => setInspecting(root.hasAttribute("data-inspecting"));
+    const observer = new MutationObserver(sync);
+    observer.observe(root, { attributes: true, attributeFilter: ["data-inspecting"] });
+    sync();
+    return () => observer.disconnect();
+  }, [overlay]);
+  const ownsNavigation = !((overlay && !inspecting) || integratedIde || nativeCode || focused);
   const docked = !navDrawer && !phone;
   const showNav = ownsNavigation && (docked ? !collapsed : drawerOpen);
   const navMounted = ownsNavigation && (showNav || docked);

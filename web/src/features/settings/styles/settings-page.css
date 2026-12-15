@@ -448,6 +448,12 @@ p.settings-scope {
 .settings-page :is(.settings-head, .settings-body, .preferences-details, .settings-crumbs) {
   max-width: 760px;
 }
+/* Give the provider table enough room for Version on wide displays. */
+@media (min-width: 1440px) {
+  .settings-page:has(.set-tbl.prov) :is(.settings-head, .settings-body, .preferences-details, .settings-crumbs) {
+    max-width: 920px;
+  }
+}
 .preferences-details {
   width: 100%;
   margin-inline: auto;

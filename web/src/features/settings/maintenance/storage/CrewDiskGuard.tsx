@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { NativeButton } from "../../../ui/native";
-import { ScopedRows } from "../rows/ScopedPreferenceRows";
-import { useSettingsScope } from "../rows/SettingsScopeContext";
-import { settingsLabel } from "../settingsSearch";
+import { NativeButton } from "../../../../ui/native";
+import { ScopedRows } from "../../rows/ScopedPreferenceRows";
+import { useSettingsScope } from "../../rows/SettingsScopeContext";
+import { settingsLabel } from "../../settingsSearch";
 
 const title = settingsLabel("maintenance-crew-free-disk-space");
 
