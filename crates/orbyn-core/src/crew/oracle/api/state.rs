@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+#[cfg(any(test, feature = "test-support"))]
 use std::sync::Arc;
 
 use orbyn_contracts as wire;
@@ -9,7 +10,9 @@ use super::super::tools::{
     NOT_INSTALLED_MESSAGE, binary_for, detect_languages, language_name, parse_tool_command,
     probe_binary_version, setup_hint_for, tool_for,
 };
-use super::{OracleRunnerHook, run_wire, runner_kind_core, runner_kind_wire};
+#[cfg(any(test, feature = "test-support"))]
+use super::OracleRunnerHook;
+use super::{run_wire, runner_kind_core, runner_kind_wire};
 use crate::agents::provider_facts::ProviderFacts;
 use crate::app::Core;
 use crate::crew::guard::refuse_secret;
