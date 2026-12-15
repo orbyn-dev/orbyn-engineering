@@ -16,6 +16,12 @@ final-status-level = "flaky"
 filter = 'package(orbynd) & binary(devices_preview) & (test(/^preview::/) | test(/^web_links::/))'
 test-group = "browser-tests"
 
+# These Crew fixtures exceeded two minutes on hosted Windows runners.
+[[profile.default.overrides]]
+platform = 'cfg(windows)'
+filter = 'package(orbyn-core) & test(/^crew::tests::(areas::breaker|areas::promotions|autopilot::tool_scope|flow::board)::/)'
+slow-timeout = { period = "30s", terminate-after = 12 }
+
 [profile.ci]
 fail-fast = false
 retries = 1
