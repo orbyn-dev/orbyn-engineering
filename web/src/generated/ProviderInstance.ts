@@ -54,4 +54,12 @@ gcp_location?: string,
 /**
  * Optional extra launch arguments (same bounds and validation as `args`).
  */
-launch_args?: Array<string>, };
+launch_args?: Array<string>, 
+/**
+ * Claude only: custom configuration directory (`CLAUDE_CONFIG_DIR`).
+ */
+config_dir?: string, 
+/**
+ * Claude only: custom Anthropic-compatible API base URL (`ANTHROPIC_BASE_URL`).
+ */
+base_url?: string, };

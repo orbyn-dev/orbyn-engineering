@@ -218,6 +218,40 @@ impl EngineManager {
         })
     }
 
+    /// Resolves `"claude"` or a Claude `ProviderInstance` to `(binary, config_dir, base_url)`.
+    pub fn claude_instance_config(
+        &self,
+        engine_id: &str,
+    ) -> Result<(String, Option<String>, Option<String>)> {
+        if engine_id == "claude" {
+            return Ok((self.config.claude_program.clone(), None, None));
+        }
+        if let Some(instance) = self
+            .instances()?
+            .into_iter()
+            .find(|instance| instance.id == engine_id)
+        {
+            if instance.driver != "claude" {
+                return Err(CoreError::Invalid(format!(
+                    "{engine_id} is not a Claude engine."
+                )));
+            }
+            return Ok((
+                instance
+                    .program
+                    .unwrap_or_else(|| self.config.claude_program.clone()),
+                instance.config_dir,
+                instance.base_url,
+            ));
+        }
+        if self.base_driver(engine_id)?.is_some() {
+            return Err(CoreError::Invalid(format!(
+                "{engine_id} is not a Claude engine."
+            )));
+        }
+        Err(CoreError::NotFound(format!("engine {engine_id}")))
+    }
+
     /// The name the status list shows for an engine, or its id when none is known.
     pub(crate) fn display_name(&self, id: &str) -> String {
         self.driver(id)

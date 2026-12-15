@@ -76,4 +76,69 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "/api/engines/{id}/code-mode",
         "the person turns Code Mode on or off for an engine, which changes what the engine may call",
     ),
+    (
+        "POST",
+        "/api/engines/{id}/auth/login",
+        "starts an interactive Claude Code sign-in flow for the person",
+    ),
+    (
+        "POST",
+        "/api/engines/{id}/auth/code",
+        "submits the person's one-time Claude Code sign-in code",
+    ),
+    (
+        "GET",
+        "/api/engines/{id}/auth/status",
+        "reads the person's active Claude Code sign-in flow status",
+    ),
+    (
+        "POST",
+        "/api/engines/{id}/auth/cancel",
+        "cancels the person's active Claude Code sign-in flow",
+    ),
+    (
+        "POST",
+        "/api/engines/{id}/auth/logout",
+        "signs the person out of Claude Code",
+    ),
+    (
+        "GET",
+        "/api/engines/{id}/router-token",
+        "checks whether a Claude router auth token is saved in the person's keychain",
+    ),
+    (
+        "PUT",
+        "/api/engines/{id}/router-token",
+        "saves a Claude router auth token into the person's keychain",
+    ),
+    (
+        "DELETE",
+        "/api/engines/{id}/router-token",
+        "removes a Claude router auth token from the person's keychain",
+    ),
+    (
+        "POST",
+        "/api/engines/{id}/mcp/{server}/auth/start",
+        "starts an MCP server OAuth sign-in flow for the person",
+    ),
+    (
+        "POST",
+        "/api/engines/{id}/mcp/{server}/auth/callback",
+        "submits an MCP server OAuth callback URL for the person",
+    ),
+    (
+        "POST",
+        "/api/engines/{id}/mcp/{server}/reconnect",
+        "reconnects an MCP server on the person's Claude session",
+    ),
+    (
+        "GET",
+        "/api/engines/{id}/reset-credits",
+        "reads available Claude rate-limit reset credits for the person",
+    ),
+    (
+        "POST",
+        "/api/engines/{id}/reset-credits/redeem",
+        "redeems one of the person's Claude rate-limit reset credits",
+    ),
 ];

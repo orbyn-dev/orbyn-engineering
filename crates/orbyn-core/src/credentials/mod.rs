@@ -99,6 +99,18 @@ fn tracker_account(tracker: &str) -> Result<String, CredentialError> {
     }
 }
 
+fn claude_router_account(instance_id: &str) -> Result<String, CredentialError> {
+    let mut chars = instance_id.chars();
+    let valid = chars.next().is_some_and(|c| c.is_ascii_alphanumeric())
+        && instance_id.len() <= 64
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if valid {
+        Ok(format!("claude-router:{instance_id}"))
+    } else {
+        Err(CredentialError::UnknownEngine)
+    }
+}
+
 /// What the person may be told. Never the key, not even its length or last characters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -317,6 +329,68 @@ impl Credentials {
             Some(bytes) if !bytes.is_empty() => String::from_utf8(bytes.to_vec())
                 .map(|value| Some(Zeroizing::new(value)))
                 .map_err(|_| CredentialError::Failed),
+            _ => Ok(None),
+        }
+    }
+}
+
+impl Credentials {
+    /// Whether a Claude router auth token is saved for this instance. Never the token.
+    pub fn claude_router_token_saved(&self, instance_id: &str) -> Result<bool, CredentialError> {
+        let account = claude_router_account(instance_id)?;
+        match self.backend.get(&self.service, &account) {
+            Ok(Some(bytes)) => Ok(!bytes.is_empty()),
+            Ok(None) => Ok(false),
+            Err(failure) => Err(Self::map(failure)),
+        }
+    }
+
+    /// Saves or replaces a Claude router auth token for this instance.
+    pub fn claude_router_token_save(
+        &self,
+        instance_id: &str,
+        token: &str,
+    ) -> Result<(), CredentialError> {
+        let account = claude_router_account(instance_id)?;
+        let token = token.trim();
+        if token.is_empty()
+            || token.len() > MAX_KEY_LEN
+            || token.chars().any(|c| c.is_whitespace() || c.is_control())
+        {
+            return Err(CredentialError::InvalidKey);
+        }
+        self.backend
+            .set(&self.service, &account, token.as_bytes())
+            .map_err(Self::map)
+    }
+
+    /// Deletes the saved Claude router auth token. Fine when there is none.
+    pub fn claude_router_token_remove(&self, instance_id: &str) -> Result<(), CredentialError> {
+        let account = claude_router_account(instance_id)?;
+        self.backend
+            .delete(&self.service, &account)
+            .map_err(Self::map)
+    }
+
+    /// The Claude router auth token for a child's `ANTHROPIC_AUTH_TOKEN` environment variable.
+    pub fn claude_router_token_for_spawn(
+        &self,
+        instance_id: &str,
+    ) -> Result<Option<SpawnSecret>, CredentialError> {
+        let account = claude_router_account(instance_id)?;
+        match self
+            .backend
+            .get(&self.service, &account)
+            .map_err(Self::map)?
+        {
+            Some(bytes) if !bytes.is_empty() => {
+                let value =
+                    String::from_utf8(bytes.to_vec()).map_err(|_| CredentialError::Failed)?;
+                Ok(Some(SpawnSecret {
+                    env: "ANTHROPIC_AUTH_TOKEN",
+                    value: Zeroizing::new(value),
+                }))
+            }
             _ => Ok(None),
         }
     }

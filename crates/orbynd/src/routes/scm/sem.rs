@@ -127,6 +127,9 @@ mod tests {
         let core = Arc::new(Core::open(config).unwrap());
         let app = router(AppState {
             core: Arc::clone(&core),
+            claude_auth: Arc::new(
+                orbyn_core::agents::driver::claude::account::auth::ClaudeAuthManager::new(),
+            ),
             access: Arc::new(Access::new("token", vec![], None)),
             remote: false,
             ui_dir: None,

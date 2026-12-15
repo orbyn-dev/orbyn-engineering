@@ -232,6 +232,14 @@ pub struct ProviderInstance {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<String>>")]
     pub launch_args: Vec<String>,
+    /// Claude only: custom configuration directory (`CLAUDE_CONFIG_DIR`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub config_dir: Option<String>,
+    /// Claude only: custom Anthropic-compatible API base URL (`ANTHROPIC_BASE_URL`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub base_url: Option<String>,
 }
 }
 
@@ -253,6 +261,8 @@ impl Default for ProviderInstance {
             gcp_project: None,
             gcp_location: None,
             launch_args: Vec::new(),
+            config_dir: None,
+            base_url: None,
         }
     }
 }

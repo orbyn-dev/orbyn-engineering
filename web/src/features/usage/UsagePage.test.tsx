@@ -342,14 +342,13 @@ it("moves between the Usage and Limits tabs with the arrow keys and reads a mete
   expect(usage).toHaveAttribute("aria-selected", "true");
 });
 
-it("usage-claude-windows: reads Not reported for Claude Code even when its driver sends a window, with no bar and no figure", async () => {
+it("usage-claude-windows: renders Claude Code reported windows when available and falls back to Not reported otherwise", async () => {
   server.setLimits(limitsOf([{ engine: "claude", checked_at: "", limits: {}, plan: "Personal", windows: [codexWindow({ used_percent: 41 })] }]));
   await openLimits();
   expect(await screen.findByRole("heading", { name: "Claude \u00b7 Personal" })).toBeVisible();
-  expect(screen.getByText("Not reported")).toBeVisible();
-  expect(screen.getByText(/Claude doesn\u2019t report one\. Usage is on the Usage tab\./)).toBeVisible();
-  expect(screen.queryByRole("meter")).toBeNull();
-  expect(screen.queryByText(/% used/)).toBeNull();
+  expect(screen.getByRole("meter", { name: "5-hour window" })).toHaveAttribute("aria-valuenow", "41");
+  expect(screen.getByText("41% used")).toBeVisible();
+  expect(screen.queryByText("Not reported")).toBeNull();
 });
 
 it("usage-claude-windows-near, usage-claude-windows-reached: shows a Codex window with its percentage and reset time, neutral at the cap and never amber", async () => {

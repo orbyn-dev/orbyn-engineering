@@ -183,3 +183,52 @@ pub struct LimitsUnavailable {
     pub reason: String,
 }
 }
+
+wire! {
+/// One redeemable Claude reset credit option (`cedar_ember`).
+pub struct ResetCreditOption {
+    pub credit_id: String,
+    pub label: String,
+    pub description: String,
+    pub available_count: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub expires_at: Option<String>,
+}
+}
+
+wire! {
+/// Available Claude reset credits (`cedar_ember`).
+#[derive(Default)]
+pub struct ResetCredits {
+    pub available_count: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub next_expires_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub next_credit_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<ResetCreditOption>>")]
+    pub options: Vec<ResetCreditOption>,
+}
+}
+
+wire! {
+/// Request to redeem one Claude reset credit.
+pub struct ConsumeResetCreditRequest {
+    pub credit_id: String,
+    pub request_id: String,
+}
+}
+
+wire! {
+/// Outcome of redeeming one Claude reset credit.
+pub struct ConsumeResetCreditResponse {
+    pub outcome: String,
+    pub retryable: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub message: Option<String>,
+}
+}
