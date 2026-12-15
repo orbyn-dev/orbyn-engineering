@@ -1,4 +1,4 @@
-// @vitest-environment node
+// @vitest-environment jsdom
 import { beforeEach, expect, it } from "vitest";
 import { parseRoute } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";

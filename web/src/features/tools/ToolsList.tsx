@@ -2,7 +2,7 @@ import { Check, ChevronDown, ChevronRight, ExternalLink, Link2, LoaderCircle, Pl
 import { useState } from "react";
 import type { EngineTools, ToolEntry, ToolGroup } from "../../api/types";
 import { Button } from "../../ui/controls";
-import { navigate } from "../../product/state/route";
+import { navigate, routeHref } from "../../product/state/route";
 import { GROUP_LABEL, notReportedNotes } from "./toolsModel";
 
 /** Groups that start open: the ones a person set up. The rest are always there. */
@@ -75,7 +75,7 @@ function ToolRow({ entry, group, mode }: { entry: ToolEntry; group: string; mode
   );
 }
 
-function GroupBlock({ group, mode }: { group: ToolGroup; mode: "thread" | "settings" }) {
+function GroupBlock({ group, mode, projectId }: { projectId?: string; group: ToolGroup; mode: "thread" | "settings" }) {
   const [open, setOpen] = useState(OPEN_AT_FIRST.has(group.id));
   const expandable = group.items.length > 0;
   const label = GROUP_LABEL[group.id] ?? group.id;
@@ -94,7 +94,7 @@ function GroupBlock({ group, mode }: { group: ToolGroup; mode: "thread" | "setti
           <span className="tg-count">{group.count}</span>
         </button>
         {group.id === "skills" ? (
-          <a className="tg-open-skills" href="#/skills" onClick={(event) => { event.preventDefault(); navigate({ name: "skills" }); }}>
+          <a className="tg-open-skills" href={routeHref({ name: "skills", projectId })} onClick={(event) => { event.preventDefault(); navigate({ name: "skills", projectId }); }}>
             Open Skills
           </a>
         ) : null}
@@ -111,11 +111,11 @@ function GroupBlock({ group, mode }: { group: ToolGroup; mode: "thread" | "setti
 }
 
 /** The groups an engine reported, then one quiet line for each it did not. Read-only: no switches. */
-export function ToolsList({ tools, engineName, mode }: { tools: EngineTools; engineName: string; mode: "thread" | "settings" }) {
+export function ToolsList({ tools, engineName, mode, projectId }: { projectId?: string; tools: EngineTools; engineName: string; mode: "thread" | "settings" }) {
   return (
     <div className="tg-list">
       {tools.groups.map((group) => (
-        <GroupBlock key={group.id} group={group} mode={mode} />
+        <GroupBlock projectId={projectId} key={group.id} group={group} mode={mode} />
       ))}
       {tools.incomplete ? <p className="tg-note">The list may be incomplete.</p> : null}
       {notReportedNotes(engineName, tools).map((line) => (

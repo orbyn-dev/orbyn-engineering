@@ -1,4 +1,5 @@
 // Front door: the only module other features import from panels.
+import "./inspection.css";
 import "./diff/styles/changes-diff.css";
 import "./diff/styles/changes-actions.css";
 export { GitActionDialog, PublishDialog, useGitAvailable } from "./diff/GitActionDialog";

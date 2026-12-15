@@ -119,6 +119,10 @@ export function useComposerSend({
       void openSideChat(thread, sideChat[1]?.trim() || null);
       return false;
     }
+    if (pendingHere.length > 1) {
+      setError("Review the pending requests individually before sending. Your message is kept.");
+      return false;
+    }
     const queued = followUpBehavior === "queue";
     const steering = busy && canSteer && (followUp === "default" ? !queued : queued);
     setSending(true);

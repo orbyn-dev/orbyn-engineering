@@ -1,3 +1,4 @@
+import { Logo } from "../../../product/ui/Logo";
 import { ChevronDown } from "lucide-react";
 import type { Project } from "../../../api/types";
 import { SkillsNotice } from "../SkillsNotice";
@@ -27,22 +28,23 @@ export function DraftHero({
 }) {
   return (
     <div className="hero">
-      <h1 className="hero-title" tabIndex={-1} data-page-title>
+      <Logo size={64} />
+      <h1 className="hero-title" aria-label={project ? `What should we build in ${project.name}?` : undefined} tabIndex={-1} data-page-title>
         {project ? (
           <>
             What should we build in{" "}
             <button
               type="button"
+              aria-label={project.name}
               disabled={projectLocked}
               className="hero-project"
               aria-haspopup="listbox"
               aria-expanded={pickerOpen}
               onClick={(event) => onOpenPicker(event.currentTarget.getBoundingClientRect())}
             >
-              {project.name}
+              <span>{project.name}?</span>
               <ChevronDown size={14} strokeWidth={1.5} aria-hidden />
             </button>
-            ?
           </>
         ) : (
           "What should we work on?"
@@ -68,7 +70,12 @@ export function DraftHero({
         )}
       </p>
       <SkillsNotice />
-      {(project || pending) && !prompt && !naming ? <StarterPrompts onSelect={onSuggestion} /> : null}
+      {(project || pending) && !prompt && !naming ? (
+        <details className="draft-ideas">
+          <summary>Suggestions</summary>
+          <StarterPrompts onSelect={onSuggestion} />
+        </details>
+      ) : null}
     </div>
   );
 }

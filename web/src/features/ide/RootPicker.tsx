@@ -1,0 +1,103 @@
+import { useEffect, useState } from "react";
+import { FolderOpen, GitFork } from "lucide-react";
+import { api } from "../../api/client";
+import type { Project } from "../../api/types";
+import type { CloneJob } from "../../generated/CloneJob";
+import { useWorkspace } from "../../product/state/workspace";
+import { Dialog } from "../../ui/Dialog";
+import { Button } from "../../ui/controls";
+import { canPickFolder, pickFolder } from "../repos";
+import { errorText } from "./codeSession";
+
+type Choice = "folder" | "clone";
+export function AddRoot({ onAdded, initial, onClose }: {
+  onAdded(project: Project): void;
+  initial: Choice;
+  onClose(): void;
+}) {
+  const [value, setValue] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [job, setJob] = useState<CloneJob | null>(null);
+  const clone = initial === "clone";
+  const label = clone ? "Clone repository" : "Open folder";
+  useEffect(() => {
+    if (!job) return;
+    const abort = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function check() {
+      try {
+        const state = (await api.clones(abort.signal)).find(row => row.id === job?.id);
+        if (abort.signal.aborted) return;
+        if (state?.state === "running") timer = setTimeout(check, 1500);
+        else if (state?.project) onAdded(state.project);
+        else {
+          setError(state?.error || "Clone stopped.");
+          setJob(null);
+        }
+      } catch (failure) {
+        if (!abort.signal.aborted) { setError(errorText(failure)); setJob(null); }
+      }
+    }
+    void check();
+    return () => { abort.abort(); clearTimeout(timer); };
+  }, [job, onAdded]);
+
+  async function submit() {
+    setBusy(true);
+    setError("");
+    try {
+      if (job) {
+        await api.cancelClone(job.id);
+        setJob(null);
+      } else if (clone) setJob(await api.startClone(value.trim()));
+      else onAdded(await api.addProject(value.trim()));
+    } catch (failure) { setError(errorText(failure)); }
+    finally { setBusy(false); }
+  }
+
+  return <Dialog title={label} onClose={onClose} busy={busy} footer={<>
+    <Button disabled={busy} onClick={onClose}>{job ? "Continue in background" : "Cancel"}</Button>
+    <Button tone="primary" form="code-add-root" type="submit" busy={busy} disabled={!value.trim()}>{job ? "Cancel clone" : label}</Button>
+  </>}>
+    <form id="code-add-root" onSubmit={e => { e.preventDefault(); void submit(); }}>
+      <label>{clone ? "Repository URL" : "Folder path"}
+        <input className="code-input" data-dialog-focus value={value} disabled={busy || !!job} onChange={e => setValue(e.target.value)} />
+      </label>
+      {!clone && canPickFolder() && <Button small onClick={() => {
+        void pickFolder().then(path => { if (path) setValue(path); }).catch(failure => setError(errorText(failure)));
+      }}>Browse folders</Button>}
+      {job && <p role="status">Cloning repository…</p>}
+      {error && <p role="alert">{error}</p>}
+    </form>
+  </Dialog>;
+}
+
+export function RootPicker({ projects, select, onClose }: {
+  projects: Project[];
+  select(id: string): void;
+  onClose?(): void;
+}) {
+  const [add, setAdd] = useState<Choice | null>(null);
+  const loading = useWorkspace(state => state.projects.loading);
+  const failure = useWorkspace(state => state.projects.error);
+  const content = <div className="code-roots">
+    <div className="code-actions">
+      <Button tone="primary" icon={<FolderOpen size={16} />} onClick={() => setAdd("folder")}>Open folder</Button>
+      <Button icon={<GitFork size={16} />} onClick={() => setAdd("clone")}>Clone repository</Button>
+    </div>
+    {loading && <p role="status">Loading folders…</p>}
+    {failure && <p role="alert">{failure.message}</p>}
+    {projects.length > 0 && <h3>Recent folders</h3>}
+    {projects.map(project => <button type="button" className="code-row" key={project.id} onClick={() => select(project.id)}>
+      <FolderOpen size={15} />{project.name}<span className="code-muted">{project.path}</span>
+    </button>)}
+  </div>;
+  if (add) return <AddRoot initial={add} onClose={() => setAdd(null)} onAdded={project => {
+    useWorkspace.getState().putProject(project);
+    select(project.id);
+    setAdd(null);
+  }} />;
+  return onClose ? <Dialog title="Switch folder" onClose={onClose}>{content}</Dialog>
+    : <div className="code-center"><FolderOpen size={32} strokeWidth={1.4} /><h2>Open a folder</h2>{content}</div>;
+}

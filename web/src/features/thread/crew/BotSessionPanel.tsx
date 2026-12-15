@@ -107,7 +107,8 @@ export function BotSessionPanel({
     <div className="crew-bpanel" role="region" aria-label={`${bot.bot_name} bot session`}>
       <div className="crew-dhd">
         <div className="crew-dhd-main">
-          <BotFace role={role} state={state} size={24} halo animated={animated} />
+          <BotFace role={role} state={state} size={28} halo animated={animated} phaseSeed={bot.bot_id}
+            activity={bot.active_tool_calls?.find((tool) => tool.running)?.kind} />
           <span className="crew-dhd-name">{bot.bot_name}</span>
           <span className={pillClass}>
             <i className={botDotClassOf(role, bot)} aria-hidden="true" />

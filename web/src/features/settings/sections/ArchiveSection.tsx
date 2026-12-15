@@ -2,10 +2,9 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import type { Thread } from "../../../api/types";
 import { toFailure } from "../../../lib/useAsync";
-import { useVisibleProjects } from "../../../product/state/workspace";
+import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
 import { NativeButton, StatusPill } from "../../../ui/native";
 import { Empty, Loading } from "../../../product/ui/states";
-import { unarchiveThread } from "../../workspace";
 import { ConfirmDialog } from "../../../ui/Dialog";
 
 /** The project's name over its archived threads. A project that was removed keeps its group, with a neutral Removed tag. */
@@ -17,6 +16,7 @@ export function ArchiveSection() {
   const projects = useVisibleProjects();
   const [threads, setThreads] = useState<Thread[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [restoring, setRestoring] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<Thread | null>(null);
   useEffect(() => {
     const abort = new AbortController();
@@ -29,8 +29,22 @@ export function ArchiveSection() {
     return () => abort.abort();
   }, []);
   const remove = async (thread: Thread) => {
-    setThreads((threads ?? []).filter((entry) => entry.id !== thread.id));
-    await api.deleteThread(thread.id).catch((failure: unknown) => setError(toFailure(failure).message));
+    await api.deleteThread(thread.id);
+    setThreads(current => current?.filter(entry => entry.id !== thread.id) ?? null);
+  };
+  const restore = async (thread: Thread) => {
+    if (restoring || thread.project_removed) return;
+    setRestoring(thread.id);
+    setError(null);
+    try {
+      const restored = await api.patchThread(thread.id, { archived: false });
+      useWorkspace.getState().putThread(restored);
+      setThreads(current => current?.filter(entry => entry.id !== thread.id) ?? null);
+    } catch (failure) {
+      setError(toFailure(failure).message);
+    } finally {
+      setRestoring(null);
+    }
   };
   // The sidebar's order first, then the projects that were removed, each under the name it had.
   const groups = threads === null || !projects ? [] : [
@@ -47,7 +61,7 @@ export function ArchiveSection() {
           {error}
         </p>
       ) : null}
-      {!threads || !projects ? (
+      {error && !threads ? null : !threads || !projects ? (
         <Loading label="Loading archived threads" rows={3} />
       ) : groups.length === 0 ? (
         <Empty title="No archived threads" />
@@ -70,15 +84,14 @@ export function ArchiveSection() {
                         ) : (
                           <NativeButton
                             size="sm"
-                            onClick={() => {
-                              void unarchiveThread(thread);
-                              setThreads(threads.filter((entry) => entry.id !== thread.id));
-                            }}
+                            disabled={!!restoring}
+                            busy={restoring === thread.id}
+                            onClick={() => void restore(thread)}
                           >
                             Unarchive
                           </NativeButton>
                         )}
-                        <NativeButton size="sm" variant="danger" onClick={() => setDeleting(thread)}>
+                        <NativeButton size="sm" variant="danger" disabled={restoring === thread.id} onClick={() => setDeleting(thread)}>
                           Delete
                         </NativeButton>
                       </span>

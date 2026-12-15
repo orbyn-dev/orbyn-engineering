@@ -288,7 +288,7 @@ describe("buildQuickLauncherModel", () => {
       now: NOW,
     });
     expect(emptyQuery.groups.map((g) => g.label)).toEqual(["New", "Running", "Needs you"]);
-    expect(emptyQuery.flatRows[0]).toMatchObject({ kind: "new", label: "New thread in orbyn-engineering" });
+    expect(emptyQuery.flatRows[0]).toMatchObject({ kind: "new", label: "New chat in orbyn-engineering" });
 
     const typed = buildQuickLauncherModel({
       query: "login",
@@ -298,11 +298,11 @@ describe("buildQuickLauncherModel", () => {
       draftProject: "p1",
       now: NOW,
     });
-    expect(typed.groups.map((g) => g.label)).toEqual(["Threads", "New"]);
+    expect(typed.groups.map((g) => g.label)).toEqual(["Chats", "New"]);
     expect(typed.flatRows[0]).toMatchObject({ kind: "thread", thread: { id: "t1" } });
     expect(typed.flatRows[1]).toMatchObject({
       kind: "new",
-      label: "Start a thread: “login” in orbyn-engineering",
+      label: "New chat · “login” in orbyn-engineering",
       draft: "login",
       projectId: "p1",
     });

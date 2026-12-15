@@ -56,10 +56,10 @@
   pointer-events: none;
 }
 .shell:has(> .titlebar[data-nav="hidden"][data-bar="float"]) {
-  --bar-lead: calc(16px + 3 * 28px + 2 * 2px + 12px);
+  --bar-lead: calc(16px + 4 * 28px + 3 * 2px + 12px);
 }
 .shell:has(> .titlebar[data-nav="hidden"][data-bar="float"][data-lights]) {
-  --bar-lead: calc(16px + var(--lights-w) + 3 * 28px + 2 * 2px + 12px);
+  --bar-lead: calc(16px + var(--lights-w) + 4 * 28px + 3 * 2px + 12px);
 }
 .shell[data-nav="hidden"]:has(> .titlebar[data-bar="float"]) {
   grid-template-rows: minmax(0, 1fr);
@@ -107,6 +107,7 @@
   cursor: pointer;
   transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
 }
+.tbi[aria-pressed="true"],
 .tbi:hover:not([data-dim]) {
   background: var(--color-rowHover);
   color: var(--color-text);
@@ -172,3 +173,32 @@
 .main:focus {
   outline: none;
 }
+
+.titlebar .code-project-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: calc(100% - var(--bar-end-w, 0px) - 28px);
+  pointer-events: none;
+  color: var(--color-text);
+  font-weight: 550;
+}
+.code-project-title > span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+@media (max-width: 500px) {
+  .titlebar[data-frame="windows"] .code-project-title { display: none; }
+}
+
+.archive-history {
+  box-sizing: border-box;
+  overflow: auto;
+  width: min(100%, 840px);
+  margin-inline: auto;
+  padding: 60px clamp(16px, 4vw, 40px) 40px;
+}
+.archive-history h1 { font-size: 20px; margin: 0 0 24px; }

@@ -7,33 +7,7 @@ import { api } from "./api";
 import { onShellChange } from "./api";
 import { useAsync } from "../../lib/useAsync";
 import { navigate, useRoute } from "../../product/state/route";
-import {
-  Archive,
-  ChevronRight,
-  Clock,
-  Cpu,
-  Folder,
-  GitBranch,
-  GitCompareArrows,
-  GitFork,
-  Globe,
-  Info,
-  Keyboard,
-  Lock,
-  MessageSquare,
-  MessagesSquare,
-  Palette,
-  Plug,
-  Search,
-  ShieldCheck,
-  SlidersHorizontal,
-  Sparkles,
-  User,
-  Users,
-  Wrench,
-  X,
-  type LucideIcon,
-} from "lucide-react";
+import { ArrowLeft, ArrowUpRight, ChevronRight, Folder, Info, MessageSquare, Plug, Search, SlidersHorizontal, User, Users, X, type LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNarrowPage } from "./useNarrowPage";
 import { SettingsCrumbs } from "./SettingsCrumbs";
@@ -49,7 +23,6 @@ import { MaintenanceSection } from "./maintenance/Maintenance";
 import { ProjectsSection } from "./projects/Projects";
 import { ProvidersSection } from "./providers/Providers";
 import { AboutSection } from "./sections/AboutSection";
-import { ArchiveSection } from "./sections/ArchiveSection";
 import { ChatSection } from "./sections/ChatSection";
 import { DiffsSection } from "./sections/DiffsSection";
 import { GeneralSection } from "./sections/GeneralSection";
@@ -57,7 +30,7 @@ import { LabsSection } from "./sections/LabsSection";
 import { SourceControlSection } from "./sections/SourceControlSection";
 import { WorktreesSection } from "./sections/WorktreesSection";
 import { SecretsSection } from "./secrets/SecretsSection";
-import { ScheduledTasksSection } from "./scheduled-tasks/ScheduledTasks";
+import { ScheduledTaskDefaults } from "./scheduled-tasks/ScheduledTasks";
 import { ThreadsSection } from "./pages/Threads";
 import { ToolsConnectorsSection } from "./tools-connectors/ToolsConnectors";
 import { ConnectionsSection } from "./connections/ConnectionsSection";
@@ -73,7 +46,7 @@ export const labels: Record<SettingsSection, string> = {
   providers: "Providers",
   tools: "Tools and connectors",
   threads: "Threads",
-  tasks: "Scheduled tasks",
+  tasks: "Schedule defaults",
   projects: "Projects",
   "source-control": "Source control",
   worktrees: "Worktrees",
@@ -86,38 +59,23 @@ export const labels: Record<SettingsSection, string> = {
   archive: "Archive",
 };
 
-const sectionIcons: Record<SettingsSection, LucideIcon> = {
-  general: SlidersHorizontal,
-  account: User,
-  appearance: Palette,
-  keybindings: Keyboard,
-  about: Info,
-  chat: MessageSquare,
-  threads: MessagesSquare,
-  archive: Archive,
-  projects: Folder,
-  "source-control": GitBranch,
-  diffs: GitCompareArrows,
-  worktrees: GitFork,
-  providers: Cpu,
-  crew: Users,
-  tasks: Clock,
-  connections: Plug,
-  tools: Wrench,
-  browser: Globe,
-  secrets: Lock,
-  maintenance: ShieldCheck,
-  labs: Sparkles,
-};
-
-const groups: { label: string; sections: SettingsSection[] }[] = [
-  { label: "App & account", sections: ["general", "account", "appearance", "keybindings", "about"] },
-  { label: "Chat & history", sections: ["chat", "threads", "archive"] },
-  { label: "Projects & code review", sections: ["projects", "source-control", "diffs", "worktrees"] },
-  { label: "Agents & automation", sections: ["providers", "crew", "tasks"] },
-  { label: "Connections & access", sections: ["connections", "tools", "browser", "secrets"] },
-  { label: "Maintenance & experiments", sections: ["maintenance", "labs"] },
+type Group = { label: string; icon: LucideIcon; sections: SettingsSection[] };
+const groups: Group[] = [
+  { label: "General", icon: SlidersHorizontal, sections: ["general", "appearance", "keybindings", "about"] },
+  { label: "Chat & Code", icon: MessageSquare, sections: ["chat", "threads", "diffs"] },
+  { label: "Projects", icon: Folder, sections: ["projects", "source-control", "worktrees"] },
+  { label: "Crew & automation", icon: Users, sections: ["crew", "tasks"] },
+  { label: "Connections & access", icon: Plug, sections: ["connections", "providers", "tools", "browser", "secrets"] },
+  { label: "Account & usage", icon: User, sections: ["account", "maintenance", "labs"] },
 ];
+
+const destinations = [
+  { name: "skills", label: "Skills", group: "Projects", keywords: "library commands" },
+  { name: "memory", label: "Memory", group: "Projects", keywords: "notes saved context" },
+  { name: "usage", label: "Usage", group: "Account & usage", keywords: "limits quota costs" },
+  { name: "tasks", label: "Scheduled tasks", group: "Crew & automation", keywords: "schedule work tasks jobs" },
+  { name: "archive", label: "Archive", group: "Chat & Code", keywords: "history restore archived conversations" },
+] as const;
 
 const groupOf = new Map(groups.flatMap(({ label, sections }) => sections.map((section) => [section, label] as const)));
 const aliases: Partial<Record<SettingsSection, readonly string[]>> = {
@@ -131,7 +89,7 @@ const views: Record<SettingsSection, () => React.JSX.Element | null> = {
   appearance: AppearanceSection,
   chat: ChatSection,
   diffs: DiffsSection,
-  tasks: ScheduledTasksSection,
+  tasks: ScheduledTaskDefaults,
   "source-control": SourceControlSection,
   worktrees: WorktreesSection,
   browser: BrowserProfilesSection,
@@ -139,7 +97,7 @@ const views: Record<SettingsSection, () => React.JSX.Element | null> = {
   secrets: SecretsSection,
   labs: LabsSection,
   about: AboutSection,
-  archive: ArchiveSection,
+  archive: () => <a href={routeHref({ name: "archive" })}>Open archive</a>,
   keybindings: KeybindingsSection,
   providers: ProvidersSection,
   tools: ToolsConnectorsSection,
@@ -188,6 +146,7 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
   // A page that is off on this device opens General with a note that says so (a page that does not exist has its own note).
   const off = (section === "account" && !accountOn) || (section === "crew" && !crewOn);
   const current = off ? "general" : (section ?? "general");
+  const selectedGroup = groupOf.get(current) ?? "General";
   // Neither flag is off until its read has answered, so the note waits for that answer rather than flashing a page that is on.
   const offKnown = section === "crew" ? crewOffKnown : section === "account" ? accountOffKnown : false;
   const unavailableRow = !off && section && addressRow && !ADDRESS_ROWS.has(`${section}/${addressRow}`);
@@ -203,7 +162,15 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
   // Escape closes settings from anywhere, unless a dialog, menu or field is handling its own.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.isComposing || event.defaultPrevented) return;
+      if (event.key.toLowerCase() === "f" && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey &&
+        !document.querySelector('dialog[open], [role="dialog"]')) {
+        event.preventDefault();
+        searchInput.current?.focus();
+        searchInput.current?.select();
+        return;
+      }
+      if (event.key !== "Escape") return;
       // A dialog or an open shell sidebar drawer owns Escape before the Settings page behind it.
       if (document.querySelector('dialog[open], .shell[data-drawer="open"]')) return;
       const target = event.target;
@@ -221,8 +188,12 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
 
   const term = query.normalize("NFKC").trim().toLocaleLowerCase();
   const visible = (entry: SettingsSection) => (entry !== "account" || accountOn) && (entry !== "crew" || crewOn);
+  const activeSections = groups.find(group => group.label === selectedGroup)?.sections.filter(visible) ?? [];
+  const related = destinations.filter(item => item.group === selectedGroup);
+  const destinationResults = destinations.filter(item =>
+    [item.label, item.keywords].some(label => label.toLocaleLowerCase().includes(term)));
   const sectionResults = groups.flatMap((group) => group.sections).filter((entry) =>
-    visible(entry) && (aliases[entry]?.includes(term) || (!/^prs?$/.test(term) && labels[entry].toLocaleLowerCase().includes(term))));
+    visible(entry) && (groupOf.get(entry)?.toLocaleLowerCase() === term || aliases[entry]?.includes(term) || (!/^prs?$/.test(term) && labels[entry].toLocaleLowerCase().includes(term))));
   // A shell-changed event reads past any read in flight: that answer may hold the older facts.
   const reloadShell = shell.reloadNow;
   useEffect(() => onShellChange(reloadShell), [reloadShell]);
@@ -309,6 +280,13 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
     return () => cancelAnimationFrame(frame);
   }, [current, searching, narrow, accountOn, crewOn]);
 
+  useEffect(() => {
+    const scroller = ref.current?.querySelector<HTMLElement>(".settings-scroll");
+    if (scroller) scroller.scrollTop = 0;
+    ref.current?.querySelector<HTMLElement>('.preferences-details [aria-current="page"]')
+      ?.scrollIntoView?.({ inline: "nearest", block: "nearest" });
+  }, [current, open]);
+
   return (
     <section
       ref={setRef}
@@ -317,6 +295,8 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
       aria-label="Settings"
     >
       <div className="settings-side">
+        <NativeButton className="preferences-back" size="sm" variant="ghost" onClick={onClose}
+          icon={<ArrowLeft size={15} aria-hidden />}>Back</NativeButton>
         <div className="settings-search">
           <Search size={14} strokeWidth={1.5} aria-hidden />
           <input
@@ -327,7 +307,11 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === "Escape" && searching) { event.preventDefault(); setQuery(""); }
+              if (event.key === "Escape") {
+                event.preventDefault();
+                if (searching) setQuery("");
+                else onClose();
+              }
               if (event.key === "Enter" && !event.nativeEvent.isComposing) ref.current?.querySelector<HTMLElement>(".settings-search-menu a")?.click();
             }}
           />
@@ -336,7 +320,7 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
         </div>
         {searching ? (
           <div className="settings-search-menu" aria-label="Search results">
-            {results.length || sectionResults.length ? <>
+            {results.length || sectionResults.length || destinationResults.length ? <>
               {results.length ? <p className="mh">Settings</p> : null}
               {results.map((item) => (
                 <a className="settings-search-result" key={item.id} aria-label={`${item.title} · ${labels[item.section]}`} href={routeHref(sectionRoute(item.section, item.id))}
@@ -358,6 +342,11 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
                 <span>{labels[section]}</span><small>{groupOf.get(section)}</small>
                 <ChevronRight size={14} aria-hidden />
               </a>)}
+              {destinationResults.length ? <p className="mh">Open</p> : null}
+              {destinationResults.map(item => <a key={item.name} href={routeHref({ name: item.name })}
+                aria-label={item.label} onClick={() => setQuery("")}>
+                <span>{item.label}</span><small>{item.group}</small><ArrowUpRight size={14} aria-hidden />
+              </a>)}
             </> : <p role="status">No settings found</p>}
           </div>
         ) : null}
@@ -370,29 +359,15 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
             if (event.target instanceof HTMLElement) event.target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
           }}
         >
-          {groups.map((group) => {
-            const links = group.sections
-              .filter(visible)
-              .map((entry) => {
-                const Icon = sectionIcons[entry];
-                return (
-                  <a
-                    key={entry}
-                    onClick={() => { setQuery(""); setTarget(null); }}
-                    href={routeHref(sectionRoute(entry))}
-                    aria-current={entry === current ? "page" : undefined}
-                  >
-                    <Icon size={14} strokeWidth={1.5} aria-hidden />
-                    {labels[entry]}
-                  </a>
-                );
-              });
-            return (
-              <div key={group.label} className="settings-group-list" role="group" aria-label={group.label}>
-                <p className="settings-group">{group.label}</p>
-                {links}
-              </div>
-            );
+          {groups.map(group => {
+            const entry = group.sections.find(visible);
+            if (!entry) return null;
+            const Icon = group.icon;
+            return <a key={group.label} href={routeHref(sectionRoute(entry))}
+              onClick={() => { setQuery(""); setTarget(null); }}
+              aria-current={group.label === selectedGroup ? "page" : undefined}>
+              <Icon size={16} strokeWidth={1.6} aria-hidden />{group.label}
+            </a>;
           })}
         </nav>
       </div>
@@ -403,6 +378,15 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
         <header className="settings-head">
           <span className="settings-title" aria-hidden>{open ? SUBPAGES[open].label : labels[current]}</span>
         </header>
+        {!open && <nav className="preferences-details" aria-label="Settings pages">
+          {activeSections.map(entry => <a key={entry} href={routeHref(sectionRoute(entry))}
+            onClick={() => { setTarget(null); setQuery(""); }} aria-current={entry === current ? "page" : undefined}>
+            {labels[entry] === selectedGroup ? "Overview" : labels[entry]}
+          </a>)}
+          {related.map(item => <a key={item.name} href={routeHref({ name: item.name })}>
+            {item.label}<ArrowUpRight size={12} aria-hidden />
+          </a>)}
+        </nav>}
         <div className="settings-scroll">
           <div className="settings-body">
             {note && dismissed !== note.key ? (

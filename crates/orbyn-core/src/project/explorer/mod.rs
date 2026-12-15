@@ -6,6 +6,8 @@
 
 mod branch;
 mod branch_files;
+mod checkout;
+pub use checkout::CodeCheckout;
 mod guard;
 mod member;
 mod remove;
@@ -244,11 +246,8 @@ impl Target {
     }
 }
 
-/// The id of a worktree: a digest of where it is, so a client cannot name another place.
-fn worktree_id(path: &std::path::Path) -> String {
-    let text = path.to_string_lossy();
-    format!("wt-{}", &sha256_hex(text.as_bytes())[..16])
-}
+mod identity;
+use identity::worktree_id;
 
 /// The explorer worktree id of `path` after canonicalising it the same way `Target::new` does.
 pub(crate) fn worktree_id_of(path: &std::path::Path) -> String {
@@ -516,6 +515,7 @@ impl Core {
                 None
             };
             worktrees.push(ExplorerWorktree {
+                checkout_revision: checkout::revision(&target.path).ok(),
                 name: target
                     .path
                     .file_name()

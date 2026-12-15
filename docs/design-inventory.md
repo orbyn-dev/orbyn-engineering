@@ -1,9 +1,22 @@
 # Design inventory
 
-Every screen and motion in [orbyn-designs](https://github.com/orbyn-dev/orbyn-designs), mapped to this app. Phase 0 built it
-from the design HTML and the code on `main`. A phase fills the Proof column for each row
-it finishes: the design section and the app at the same 1160x700 frame in Light, Dark and
-Dim, and for motion rows a timing check and a filmed reduced-motion fallback.
+## Engineering workspaces · Pass 617
+
+The current source is the Engineering gallery in
+[Orbyn Designs](https://github.com/orbyn-dev/orbyn-designs/blob/main/artifacts/engineer-designs.html). The [Engineering brief](https://github.com/orbyn-dev/orbyn-designs/blob/main/kit/engineering/brief.md) explains the migration and motion rules. The five gallery URLs share a single generator.
+Previous passes below document historical coverage and do not define the new UI.
+
+| Journey | Frames | Implementation and verification |
+| --- | --- | --- |
+| Start and resume | `launch`, `launch-slow`, `launch-error`, `first-run`, `trust`, `sign-in`, `warm`, `project-picker` | Desktop loader, web first paint, onboarding and loaderPage tests |
+| Chat | `chat-empty`, `chat-focus`, `chat-solo`, `chat-live`, `chat-queued`, `chat-approval`, `chat-history`, `chat-recovery`, `narrow-chat` | DraftView, ThreadView, bot faces and `web/e2e/real/chat-motion.spec.ts` |
+| Code | `code-empty`, `code-editor`, `code-search`, `code-git`, `code-terminal`, `code-conflict`, `code-split`, `code-dirty`, `code-quit`, `code-quit-failed`, `narrow-code` | Checkout API, CodeMirror and `web/e2e/real/code-workspace.spec.ts` |
+| Crew | `crew-team`, `crew-setup`, `crew-bots`, `crew-activity`, `crew-handoff`, `crew-futures-entry`, `crew-futures-review`, `inbox`, `inbox-empty` | Project roster, current run, Futures, shared decisions and Crew tests |
+| Work and preferences | `work-reviews`, `work-diff`, `work-issues`, `work-scheduled`, `preferences`, `preferences-unsaved`, `archive`, `account` | Shell destinations, grouped preferences and `web/e2e/real/workspace-layouts.spec.ts` |
+| Specialist surfaces | `launcher`, `tray`, `preview-devices`, `preview`, `project-settings`, `skills`, `memory` | Open from the relevant command or project. Preserve device permissions and the originating selection. |
+
+The browser specifications cover representative transitions and layouts.
+They do not establish native platform parity or approval for every frame.
 
 ## Watch this step · Pass 613
 
@@ -168,7 +181,7 @@ exists: 98, partial: 68, missing: 60, preview-only: 5.)
 | 58 | `tc-phone-sheet` | Tool calls, every state | Phone: output in a sheet | `missing` | missing | P2 | |
 | 59 | `tc-phone-needs-you` | Tool calls, every state | Phone: needs you | `missing` | missing | P2 | |
 | 60 | `panel-diff` | Side panel and terminal | Diff | `features/panels/diff/DiffPanel.tsx` | built | P2 | |
-| 61 | `panel-files` | Side panel and terminal | Files | `features/panels/FilePanel.tsx; features/workspace/explorer/Explorer.tsx` | built | P2 | |
+| 61 | `panel-files` | Side panel and terminal | Files | `features/panels/FilePanel.tsx; features/ide/CodeTools.tsx` | built | P2 | |
 | 62 | `panel-browser` | Side panel and terminal | Browser | `features/panels/browser/BrowserPanel.tsx` | built | P2 | Engineer Designs v98, shell PR 1a |
 | 63 | `panel-activity` | Side panel and terminal | Activity | `features/panels/activity/ActivityPanel.tsx:13` | built | P2 | Engineer Designs v98, shell PR 1a |
 | 64 | `panel-side` | Side panel and terminal | Side chat | `features/thread/SideChatPanel.tsx` | built | P2 | Engineer Designs v98, shell PR 1a |
@@ -262,11 +275,11 @@ exists: 98, partial: 68, missing: 60, preview-only: 5.)
 | 152 | `x-files-empty` | Side panel, every state | Files: nothing selected | `features/panels/files/FileTab.tsx:149` | built | P2 | |
 | 153 | `x-files-loading` | Side panel, every state | Files: loading | `features/panels/files/FileTab.tsx:133` | built | P2 | |
 | 154 | `x-files-error` | Side panel, every state | Files: folder can't be read | `features/panels/files/FileTab.tsx:113` | built | P2 | |
-| 155 | `x-files-search` | Side panel, every state | Files: search in the tree | `features/workspace/explorer/Explorer.tsx; features/panels/files/FileTab.tsx` | built | P2 | |
+| 155 | `x-files-search` | Side panel, every state | Files: search in the tree | `features/ide/CodeTools.tsx; features/panels/files/FileTab.tsx` | built | P2 | |
 | 156 | `x-files-edit` | Side panel, every state | Files: unsaved edit | `features/panels/editor/EditorShell.tsx; features/panels/files/FileTab.tsx:119` | built | P2 | |
 | 157 | `x-files-readonly` | Side panel, every state | Files: read-only file | `features/panels/files/FileTab.tsx:105` | built | P2 | |
 | 158 | `x-files-large` | Side panel, every state | Files: large tree | `features/panels/files/FileTab.tsx:114` | built | P2 | |
-| 159 | `x-files-menu` | Side panel, every state | Files: file menu open | `features/workspace/explorer/Explorer.tsx:16` | built | P2 | |
+| 159 | `x-files-menu` | Side panel, every state | Files: file menu open | `features/ide/CodeTools.tsx` | built | P2 | |
 | 160 | `x-browser-empty` | Side panel, every state | Browser: no page open | `features/panels/browser/BrowserPanel.tsx:480` | built | P2 | |
 | 161 | `x-browser-loading` | Side panel, every state | Browser: loading a page | `unverified: no loading state found; the panel draws the streamed page` | unverified | P2 | |
 | 162 | `x-browser-error` | Side panel, every state | Browser: page error | `features/panels/browser/BrowserPanel.tsx:893` | built | P2 | |
@@ -361,7 +374,7 @@ Rows with status `n/a` belong to another Orbyn app and have no Engineering scree
 | 11 | `menu` | Menu open and close | opacity, transform translateY -4px and scale .98 from the trigger corner | base 200ms, exit 140ms | cubic-bezier(.2,.8,.2,1), exit cubic-bezier(.4,0,.2,1) | opacity only, 150ms | `web/src/ui/Menu.tsx; web/src/styles/base.css:772 .popup-menu` | differs | P1 | |
 | 12 | `palette` | Launcher search | scrim opacity; panel opacity and translateY -8px; results opacity, translateY to the next slot | base 200ms, exit 140ms, fast 150ms | cubic-bezier(.2,.8,.2,1), exit cubic-bezier(.4,0,.2,1) | panel and scrim fade; rows fade out and close up | `web/src/features/workspace/palette/CommandPalette.tsx:222 (bare <dialog class=palette>); web/src/styles/base.css:988 .palette` | missing | P1 | |
 | 13 | `tooltip` | Tooltip delay | opacity, translateY -2px to 0 | fast 150ms, exit 105ms | cubic-bezier(.2,.8,.2,1), exit cubic-bezier(.4,0,.2,1) | opacity only, same delay | `web/src/styles/base.css:845 .hover-card (ThreadRow.tsx:116, features/content/markdown/PullLinkPreview.tsx:112); native title= elsewhere (ui/controls.tsx:74)` | differs | P1 | |
-| 14 | `context` | Context menu | opacity, translateY -4px and scale .98 from the pointer position | base 200ms, exit 140ms | cubic-bezier(.2,.8,.2,1), exit cubic-bezier(.4,0,.2,1) | opacity only | `web/src/features/workspace/explorer/ExplorerRow.tsx:142; features/workspace/palette/ProjectFilter.tsx:126 (via ui/Menu.tsx)` | differs | P1 | |
+| 14 | `context` | Context menu | opacity, translateY -4px and scale .98 from the pointer position | base 200ms, exit 140ms | cubic-bezier(.2,.8,.2,1), exit cubic-bezier(.4,0,.2,1) | opacity only | `web/src/ui/Menu.tsx; features/workspace/palette/ProjectFilter.tsx:126 (via ui/Menu.tsx)` | differs | P1 | |
 | 15 | `modal` | Modal and scrim | scrim opacity; dialog opacity, translateY 8px to 0, scale .98 to 1 | base 200ms, exit 140ms | cubic-bezier(.2,.8,.2,1), exit cubic-bezier(.4,0,.2,1) | scrim and dialog fade only | `web/src/ui/Dialog.tsx; web/src/styles/base.css:547-562 .dialog` | differs | P1 | |
 | 16 | `confirm` | Confirm a destructive action | dialog and scrim as the modal; row opacity, siblings translateY one slot; toast translateY 12px | base 200ms, exit 140ms | cubic-bezier(.2,.8,.2,1), exit cubic-bezier(.4,0,.2,1) | dialog fades; row fades out and the list closes up at once | `web/src/ui/Dialog.tsx; web/src/styles/base.css:547-562 .dialog; web/src/product/ui/Toasts.tsx; web/src/styles/base.css:925 .toast` | differs | P1 | |
 | 17 | `sheet` | Phone bottom sheet | sheet translateY 100% to 0; scrim opacity; drag follows the pointer 1:1 | slow 300ms, exit 210ms | cubic-bezier(.2,.8,.2,1), exit cubic-bezier(.4,0,.2,1) | sheet and scrim fade; drag still works | `missing (no bottom sheet; dialogs are centred)` | missing | P1 | |

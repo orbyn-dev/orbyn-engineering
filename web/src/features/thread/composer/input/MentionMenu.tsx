@@ -1,3 +1,4 @@
+import "./mentionMenu.css";
 import { Users } from "lucide-react";
 import type { ReactNode } from "react";
 import { closingProps, Presence } from "../../../../ui/Presence";

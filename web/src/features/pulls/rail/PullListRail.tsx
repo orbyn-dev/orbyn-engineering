@@ -11,6 +11,7 @@ export interface PullListRailProps {
   openCount: number;
   draftCount: number;
   loading: boolean;
+  onRetry?(): void;
   projectName(id: string): string;
   onSelect(entry: PullRowEntry): void;
 }
@@ -43,6 +44,7 @@ export function PullListRail({
   openCount,
   draftCount,
   loading,
+  onRetry,
   projectName,
   onSelect,
 }: PullListRailProps) {
@@ -129,6 +131,9 @@ export function PullListRail({
           })}
         </div>
       </div>
+      {onRetry && <div className="pulls-rail-empty" role="alert">
+        Couldn’t load pull requests. <button type="button" className="btn btn-small" onClick={onRetry}>Retry</button>
+      </div>}
       <ul
         ref={listRef}
         className="pulls-rail-list"
@@ -136,7 +141,7 @@ export function PullListRail({
         aria-label="Pull requests"
         onKeyDown={onListKeyDown}
       >
-        {visible.length === 0 ? (
+        {visible.length === 0 && !onRetry ? (
           <li className="pulls-rail-empty" role="presentation">
             {loading ? "Loading pull requests…" : "No matching pull requests"}
           </li>

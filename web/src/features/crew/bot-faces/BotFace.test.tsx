@@ -132,6 +132,35 @@ describe("BotFace", () => {
     }
   });
 
+  it("keeps same-role identities distinct and only carries a live tool into working motion", () => {
+    const { container, rerender } = render(<BotFace role="builder" state="working" phaseSeed="a" activity="edit" />);
+    const face = container.querySelector(".bf-root");
+    const eyes = () => container.querySelector(".bf-eyes")?.innerHTML;
+    const first = eyes();
+    expect(face).toHaveAttribute("data-activity", "edit");
+    rerender(<BotFace role="builder" state="working" phaseSeed="b" activity="read" />);
+    expect(eyes()).not.toEqual(first);
+    rerender(<BotFace role="builder" state="working" phaseSeed="a" activity="run" />);
+    expect(eyes()).toEqual(first);
+    rerender(<BotFace role="builder" state="waiting" phaseSeed="a" activity="edit" />);
+    expect(face).not.toHaveAttribute("data-activity");
+  });
+
+  it("pauses live motion in a background window and resumes without a new reaction", () => {
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    try {
+      const { container } = render(<BotFace role="builder" state="working" animated />);
+      const face = container.querySelector(".bf-root");
+      expect(face).toHaveAttribute("data-background");
+      visibility.mockReturnValue("visible");
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(face).not.toHaveAttribute("data-background");
+      expect(face).not.toHaveAttribute("data-reaction");
+    } finally {
+      visibility.mockRestore();
+    }
+  });
+
   it("does not react to hydration, repeats, interruption, or a tiny icon", () => {
     const { container, rerender } = render(<BotFace role="builder" state="waiting" />);
     const face = container.querySelector(".bf-root");
@@ -278,9 +307,9 @@ describe("botFaces.css animation and token rules", () => {
     const keyframeBlocks = [...cssText.matchAll(/@keyframes\s+([a-z0-9-]+)\s*\{([\s\S]*?\})\s*\}/gi)];
     // Check the exact motion inventory, including the replacement for the old waiting loops.
     const expected = [
-      "blink", "look", "halo-think", "bob", "halo-work", "dot-pulse", "compact", "spin",
-      "breathe", "float", "tilt", "sheen", "crown", "visor", "accent", "eye-focus", "halo-compact",
-      "attend", "focus", "nod", "smile", "send", "glance",
+      "type", "look", "halo-think", "bob", "halo-work", "dot-pulse", "compact", "spin",
+      "scan", "tilt", "sheen", "crown", "visor", "accent", "eye-focus", "halo-compact",
+      "focus", "nod", "smile", "send",
     ];
     expect(keyframeBlocks.map((match) => match[1]).sort()).toEqual(expected.map((name) => `bf-${name}`).sort());
     for (const [, name, body = ""] of keyframeBlocks) {

@@ -6,6 +6,9 @@ import type { SentAttachment } from "../../../product/timeline/types";
 import { fileTabId, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { TimelineThread } from "../timeline/timelineThread";
+import { Markdown } from "../../content";
+import { useIdeMode } from "../../ide";
+import { ChatSourceLinks } from "./ChatSourceLinks";
 import { SentFiles, sentPaths } from "./SentFiles";
 
 const thread: Thread = { id: "t", project_id: "p", title: "Thread", engine: "codex", model: null,
@@ -36,6 +39,7 @@ it("reads typed mentions as paths, not email addresses", () => {
 
 it("x-chat-attach: shows what the message carried with file-type icons and reveals a typed path", async () => {
   const user = userEvent.setup();
+  const open = vi.spyOn(useIdeMode.getState(), "openInIde").mockResolvedValue(undefined);
   view("see @src/lib/a.ts");
   const chip = screen.getByRole("button", { name: "Open notes.txt" });
   expect(chip).toBeInTheDocument();
@@ -43,7 +47,29 @@ it("x-chat-attach: shows what the message carried with file-type icons and revea
   const pathChip = screen.getByRole("button", { name: "Show src/lib/a.ts" });
   expect(pathChip.querySelector("svg[data-file-kind='script']")).not.toBeNull();
   await user.click(pathChip);
-  expect(useUi.getState().fileReveal).toMatchObject({ path: "src/lib/a.ts", line: null, threadId: "t", cwd: "/repo" });
+  expect(open).toHaveBeenCalledExactlyOnceWith({
+    project_id: "p", path: "src/lib/a.ts", line: null, column: null, switch_to_ide: true, worktreePath: "/repo",
+  });
+});
+
+it("opens Markdown from the worker checkout with the requested line and column", async () => {
+  const open = vi.spyOn(useIdeMode.getState(), "openInIde").mockResolvedValue(undefined);
+  useWorkspace.setState({ threads: { t: thread, worker: { ...thread, id: "worker", cwd: "/feature",
+    worktree: { path: "/feature", branch: "feature", base: "main" } } } });
+  render(<ChatSourceLinks threadId="worker"><Markdown text="[View source](/feature/src/lib.ts#L28C4)" /></ChatSourceLinks>);
+  await userEvent.click(screen.getByRole("button", { name: "View source" }));
+  expect(open).toHaveBeenCalledExactlyOnceWith({
+    project_id: "p", path: "src/lib.ts", line: 28, column: 4, switch_to_ide: true, worktreePath: "/feature",
+  });
+});
+
+it("neither guesses a missing checkout nor opens an absolute path outside it", async () => {
+  const open = vi.spyOn(useIdeMode.getState(), "openInIde").mockResolvedValue(undefined);
+  view("see @/other/src/lib.ts and @src/main.ts:2:4");
+  await userEvent.click(screen.getByRole("button", { name: "Show /other/src/lib.ts" }));
+  useWorkspace.setState({ threads: {} });
+  await userEvent.click(screen.getByRole("button", { name: "Show src/main.ts:2:4" }));
+  expect(open).not.toHaveBeenCalled();
 });
 
 it("opens a non-image attachment in the right-side viewer tab", async () => {

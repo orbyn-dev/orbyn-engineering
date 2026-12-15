@@ -367,3 +367,15 @@ button.snapshot-thumb:focus-visible {
 .snapshot-works {
   border: none;
 }
+
+.snapshot-review { display: grid; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
+.snapshot-review > p { margin: 0; color: var(--color-muted); }
+.snapshot-review > p b { color: var(--color-text); }
+.snapshot-review > img {
+  display: block;
+  width: 100%;
+  max-height: 46dvh;
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+  background: var(--color-rowHover);
+}

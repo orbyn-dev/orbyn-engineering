@@ -116,6 +116,14 @@ pub struct SearchHit {
 }
 
 wire! {
+pub struct CheckoutSearchResults {
+    pub hits: Vec<SearchHit>,
+    /// The walk was incomplete or a limit was reached, even if no hits were found.
+    pub truncated: bool,
+}
+}
+
+wire! {
 pub struct EditorInfo {
     pub id: String,
     pub name: String,

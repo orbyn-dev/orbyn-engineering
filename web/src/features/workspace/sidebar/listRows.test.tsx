@@ -219,7 +219,7 @@ describe("FolderHeader", () => {
     expect(view.container.querySelector(".project-icon-visual")).toBeNull();
     expect(view.container.querySelector(".group-count")).toHaveTextContent("0");
     expect(view.container.querySelector(".folder-needs")).toBeNull();
-    const plus = screen.getByRole("link", { name: "New thread in Alpha" });
+    const plus = screen.getByRole("link", { name: "New chat in Alpha" });
     expect(plus).toHaveAttribute("href", "#/new/p1");
 
     fireEvent.click(toggle);

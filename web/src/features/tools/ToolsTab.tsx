@@ -1,11 +1,11 @@
-import { BookOpen, FileSearch, Plug, RefreshCw, Settings, ShieldCheck } from "lucide-react";
+import { BookOpen, Brain, FileSearch, Plug, RefreshCw, Settings, ShieldCheck } from "lucide-react";
 import { useState } from "react";
 import { api } from "./api";
 import { topics } from "../../lib/dataRefresh";
 import { useAsync } from "../../lib/useAsync";
 import { useWaited } from "../../lib/motion";
 import { navigate } from "../../product/state/route";
-import { engineById, useWorkspace } from "../../product/state/workspace";
+import { engineById, useVisibleProjects, useWorkspace } from "../../product/state/workspace";
 import { Button, IconButton } from "../../ui/controls";
 import { Empty } from "../../product/ui/states";
 import { CodeRunsList } from "../codemode";
@@ -41,13 +41,13 @@ function Header({ engineName, source, checkedAt, onRefresh, busy }: { engineName
 }
 
 /** Orbyn's own skills library, with the way into it. */
-function SkillsLine({ count }: { count: number }) {
+function SkillsLine({ count, projectId }: { count: number; projectId?: string }) {
   return (
     <div className="tg-skills-line">
       <BookOpen size={14} aria-hidden />
       <span>Skills</span>
       <span className="t3">{count}</span>
-      <Button small tone="quiet" onClick={() => navigate({ name: "skills" })}>
+      <Button small tone="quiet" onClick={() => navigate({ name: "skills", projectId })}>
         Open Skills
       </Button>
     </div>
@@ -55,17 +55,22 @@ function SkillsLine({ count }: { count: number }) {
 }
 
 /** Orbyn's own library is known without asking the engine; it is read only when this line is on screen. */
-function OrbynSkills() {
+function OrbynSkills({ projectId }: { projectId?: string }) {
   const skills = useAsync("tools-skills-count", (signal) => api.skills(signal));
-  return skills.data ? <SkillsLine count={skills.data.skills.length} /> : null;
+  return skills.data ? <SkillsLine projectId={projectId} count={skills.data.skills.length} /> : null;
 }
 
 /** Quiet entry points to project-scoped inspection and private security review tools. */
-function ProjectToolsSection() {
+function ProjectToolsSection({ project }: { project?: { id: string; name: string } }) {
   return (
     <section className="tg-project-tools" aria-label="Project tools">
-      <div className="tg-project-tools-head">Project tools</div>
+      <div className="tg-project-tools-head">Project tools{project ? ` · ${project.name}` : ""}</div>
       <div className="tg-project-tools-actions">
+        {project ? (
+          <Button small tone="quiet" icon={<Brain size={13} aria-hidden />} onClick={() => navigate({ name: "memory", projectId: project.id })}>
+            Memory
+          </Button>
+        ) : null}
         <Button small tone="quiet" icon={<FileSearch size={13} aria-hidden />} onClick={() => navigate({ name: "inspect" })}>
           Inspect artifact
         </Button>
@@ -99,18 +104,26 @@ function LastRead({ data }: { data: EngineTools }) {
 
 /** The side panel's Tools tab: what the thread's engine has, grouped, read-only. */
 export function ToolsTab({ threadId, engine }: { threadId: string; engine: string }) {
+  return <ThreadTools key={threadId} threadId={threadId} engine={engine} />;
+}
+
+function ThreadTools({ threadId, engine }: { threadId: string; engine: string }) {
+  const projectId = useWorkspace((state) => state.threads[threadId]?.project_id);
+  const project = useVisibleProjects()?.find((item) => item.id === projectId);
   const engines = useWorkspace((state) => state.engines.data);
   const engineName = engineById(engines, engine)?.name ?? engine;
   const tools = useAsync(`thread-tools:${threadId}`, (signal) => api.threadTools(threadId, false, signal), { refreshOn: topics(`tools:${threadId}`) });
   const waited = useWaited(tools.status === "loading");
+  const [refreshFailed, setRefreshFailed] = useState(false);
   const [checking, setChecking] = useState(false);
   // Check again asks the engine itself; a plain reload could be answered from what is kept.
   const checkAgain = async () => {
     setChecking(true);
+    setRefreshFailed(false);
     try {
       tools.setData(await api.threadTools(threadId, true));
     } catch {
-      await tools.reload();
+      setRefreshFailed(true);
     } finally {
       setChecking(false);
     }
@@ -139,9 +152,9 @@ export function ToolsTab({ threadId, engine }: { threadId: string; engine: strin
           <Plug size={22} aria-hidden className="tg-empty-icon" />
           <h4>Not reported by {engineName}</h4>
           <span>{engineName} doesn’t list its tools to Orbyn, so there is nothing to show here. Orbyn’s own skills are still available.</span>
-          <OrbynSkills />
+          <OrbynSkills projectId={project?.id} />
         </div>
-        <ProjectToolsSection />
+        <ProjectToolsSection project={project} />
       </div>
     );
   }
@@ -162,6 +175,7 @@ export function ToolsTab({ threadId, engine }: { threadId: string; engine: strin
           </Button>
         </div>
         {data && data.groups.length > 0 ? <LastRead data={data} /> : null}
+        <ProjectToolsSection project={project} />
       </div>
     );
   }
@@ -173,17 +187,18 @@ export function ToolsTab({ threadId, engine }: { threadId: string; engine: strin
         <Empty title="No tools reported for this run">
           <p className="t3">{engineName} reports its tools when a run starts. They appear here after the next message.</p>
         </Empty>
-        {skills ? <ToolsList tools={{ ...data, groups: [skills], not_reported: [] }} engineName={engineName} mode="thread" /> : null}
-        <ProjectToolsSection />
+        {skills ? <ToolsList projectId={project?.id} tools={{ ...data, groups: [skills], not_reported: [] }} engineName={engineName} mode="thread" /> : null}
+        <ProjectToolsSection project={project} />
       </div>
     );
   }
   return (
     <div className="tg-tools">
       <Header engineName={engineName} source={data.source} checkedAt={data.checked_at} busy={checking || tools.refreshing} onRefresh={data.source === "run" ? undefined : () => void checkAgain()} />
-      <ToolsList tools={data} engineName={engineName} mode="thread" />
+      {refreshFailed ? <p className="tg-note" role="alert">Couldn’t refresh tools. Showing the last report.</p> : null}
+      <ToolsList projectId={project?.id} tools={data} engineName={engineName} mode="thread" />
       <CodeRunsList threadId={threadId} />
-      <ProjectToolsSection />
+      <ProjectToolsSection project={project} />
       <button type="button" className="tg-footlink" onClick={() => navigate({ name: "settings", section: "tools" })}>
         Tools and connectors settings
       </button>

@@ -78,7 +78,7 @@ export function CrewSetupRoleTable({
               <td>
                 <div className="ch-role-cell">
                   <BotFace
-                    role={toCanonicalBotRole(role.role)}
+                    role={toCanonicalBotRole(role.role)} phaseSeed={role.id}
                     state="idle"
                     size={28}
                     halo

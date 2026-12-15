@@ -202,7 +202,7 @@
   transform: translateY(-54%);
   font-size: 12px;
   line-height: 1;
-  color: var(--color-faint);
+  color: var(--color-muted);
 }
 
 @keyframes cr-handoff-flow {
@@ -272,7 +272,7 @@
   width: 16px;
   height: 16px;
   flex: 0 0 auto;
-  color: var(--color-faint);
+  color: var(--color-muted);
 }
 
 .cr-plan-item[data-status="done"] .cr-plan-check { color: var(--color-green, #046c4e); }
@@ -365,7 +365,7 @@
   font-size: 12.5px;
 }
 
-.cr-steer-input::placeholder { color: var(--color-faint); }
+.cr-steer-input::placeholder { color: var(--color-muted); }
 .cr-steer-input:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 1px; }
 
 @media (max-width: 1120px) {

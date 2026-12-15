@@ -16,7 +16,7 @@ import {
   type PopoverThreadItem,
 } from "./model";
 import { useQuickLauncher } from "./runtime";
-import type { LauncherPlatform } from "./types";
+import { DEFAULT_QUICK_LAUNCHER_SHORTCUT, quickLauncherShortcutText, type LauncherPlatform } from "./types";
 import "./launcher.css";
 
 export interface MenubarPopoverProps {
@@ -184,7 +184,8 @@ export function MenubarPopover({
     ?? launcherState?.platform
     ?? (/mac/i.test(navigator.platform || navigator.userAgent) ? "macos" : "windows");
 
-  const shortcutRegistered = registeredOverride ?? launcherState?.shortcut_registered ?? true;
+  const shortcutRegistered = registeredOverride ?? launcherState?.shortcut_registered ?? false;
+  const shortcut = quickLauncherShortcutText(launcherState?.shortcut ?? DEFAULT_QUICK_LAUNCHER_SHORTCUT, platform);
   const groups = buildPopoverGroups({
     threads: Object.values(threadsMap),
     projects,
@@ -240,7 +241,7 @@ export function MenubarPopover({
 
       <div className="menubar-scroll">
         {noneActive ? (
-          <div className="menubar-empty">No thread is running or waiting for you.</div>
+          <div className="menubar-empty">No chats need attention.</div>
         ) : null}
 
         <MenubarThreadSection label="Needs you" items={groups.needsYou} onSelect={focusThread} />
@@ -275,13 +276,13 @@ export function MenubarPopover({
         </button>
 
         <button type="button" className="menubar-action" onClick={newThread}>
-          <span>New thread</span>
+          <span>New chat</span>
           <span className="menubar-shortcut">{mod}N</span>
         </button>
 
         <button type="button" className="menubar-action" onClick={openQuickLauncher}>
           <span>Quick jump</span>
-          <span className="menubar-shortcut">{shortcutRegistered ? `${mod}K` : "no shortcut"}</span>
+          <span className="menubar-shortcut">{shortcutRegistered ? shortcut : "no shortcut"}</span>
         </button>
 
         <button type="button" className="menubar-action" onClick={openSettings}>

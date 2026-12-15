@@ -2381,6 +2381,36 @@ in a `sandbox=""` frame (no scripts, no same origin, no forms or top navigation)
 document starts with a `default-src 'none'` CSP, so it cannot reach the app, its token,
 the API or the network.
 
+### Code checkout
+
+Code resolves a registered project, an optional trusted repository and one worktree.
+It requires no thread and never creates one. The explorer list returns an opaque
+`checkout_revision` derived from the directory identity. Clients key open documents,
+recovery and terminal tabs by project, repository, worktree and revision. They echo
+`checkout_revision` and optional `repo_id` in the query of every Code route below,
+including the socket. A missing revision disables Code for that row. A replacement
+at the same path yields a new revision. Reopen the checkout before applying an old
+draft. File content has its own independent revision for conflict detection.
+
+Core rechecks membership, trust and root identity on each request. A write, index
+change or shell launch checks again after waiting for the explorer writer and runs
+inside the workspace admission fence. Overlapping active runs, engine consoles and
+read-only roots block these operations. Saves use a temporary sibling, reject links
+and binary files, check the base revision and preserve permissions when replacing
+an existing file. A null base requires an absent file. Searches respect ignore rules,
+skip links and stop at 200 hits. Git actions require a whole Git checkout. They
+address one literal path and never commit or push. A plain folder still supports
+editing, search and the terminal.
+
+Code uses a separate in-memory terminal manager. Its owner key includes the checkout
+revision and is opaque to the client, including in the legacy `TerminalInfo.thread_id`
+field. No thread command history is written. Named shells survive disconnects and
+mode changes until closed, project or worktree removal, or service shutdown.
+The socket rechecks write access before forwarding input. Mutations and all Code
+terminal routes require the desktop person key. The socket uses the same subprotocol
+as other terminal sockets. An interactive shell is a real shell with the person's
+OS permissions, starting in the chosen checkout.
+
 ### Explorer
 
 The left explorer reads a project's worktrees and their files without a thread. It is a
@@ -4869,6 +4899,14 @@ every method, path and which routes need a credential.
 | `POST /api/projects/:id/git/init` | `Project`: start Git in a trusted project folder added without one; `403 folder_untrusted`, `400 invalid_input` when it is already a repository or the folder is gone; only `.git` is written and no commit is made |
 | `POST /api/projects/add` | `AddProject`: register a folder in place; `403 workspace_refused`, `409 project_exists` |
 | `GET /api/projects/:id/worktrees?thread=&refresh=` | `ExplorerWorktrees`: the project's worktrees with branch, read-only state, threads and a dirty summary; `403 folder_untrusted`, `404` |
+| `GET, PUT /api/projects/:id/worktrees/:worktree/files/content` | Code reads `?path=&full=` or saves a `WriteFile` and returns `FileContent`. A stale base yields `409 file_conflict`. The per-file caps are 4 MiB and 32 MiB with full reads. |
+| `GET /api/projects/:id/worktrees/:worktree/files/search` | Code `?q=&content=` returns `CheckoutSearchResults { hits, truncated }` for names or matching lines. Searches stop on disconnect or after 3 seconds, 50,000 entries, 64 MiB of content or 200 hits. Oversized and unreadable files also mark the result incomplete. |
+| `GET /api/projects/:id/worktrees/:worktree/diff` | Code `?scope=worktree` returns unstaged and untracked files. `scope=staged` returns index changes. Both return `FileDiff[]`. |
+| `POST /api/projects/:id/worktrees/:worktree/stage` | Code `SetCheckoutStage` stages or unstages one file and returns 204. |
+| `GET, POST /api/projects/:id/worktrees/:worktree/terminals` | Code lists `TerminalInfo[]` or starts an `OpenTerminal` and returns 201 with `TerminalInfo`. |
+| `PATCH, DELETE /api/projects/:id/worktrees/:worktree/terminals/:terminal` | Code renames a terminal with `RenameTerminal` or closes it with 204. |
+| `GET /api/projects/:id/worktrees/:worktree/terminals/:terminal/scrollback` | Code returns retained `TerminalScrollback`. |
+| `GET /ws/projects/:id/worktrees/:worktree/terminals/:terminal` | Code attaches to a PTY with binary input/output and JSON resize. `observe=true` suppresses input. |
 | `GET /api/projects/:id/worktrees/:worktree/tree?path=&filter=&refresh=` | `ExplorerTree`: one folder level with change letters, cut at 1,000 entries with `truncated`, the `total` the folder holds (a floor, `total_at_least`, past a 20,000-entry scan); `400 invalid_input` for a refused path, `404` |
 | `GET /api/projects/:id/worktrees/:worktree/file?path=` | `ExplorerFile`: text, binary or too large; read-only content |
 | `POST /api/projects/:id/worktrees/:worktree/file-actions` | `ExplorerFileAction`: create, move or nonrecursive delete; `204`, `403` read-only/untrusted, `404` unknown member, `400` invalid path/destination |
@@ -5109,10 +5147,26 @@ the schema with no network loader (so nothing is ever fetched) and records one r
 any other and reads back from the thread history. Log lines carry the run id and sizes only. **Planned**: each engine's own structured
 output; today every engine gets the instruction. Not verified on a real engine.
 
-## IDE mode and workspace-context sync
+## Chat and Code workspaces
+
+The desktop shell exposes Chat and Code. Chat owns conversation routes, drafts,
+run activity and the session list. Inbox and Work replace that list while open.
+Preferences returns to the workspace that opened it. Switching into Code removes
+the conversation view and its controls from the document. Switching workspaces
+does not end a run or a terminal.
+
+The built-in Code editor is available independently of the optional IDE bridge.
+Its file, Git and PTY operations use the selected project, repository, worktree
+and checkout revision. An open document also carries its file revision for
+conflict detection. Switching projects cannot retarget a pending write. Code
+does not create or select a thread to provide a shell. Only an explicit handoff
+can put a selection in a Chat draft. The wire values `ade` and `ide` remain for
+compatibility with earlier desktop hosts.
+
+### IDE bridge and workspace-context sync
 
 ADE ↔ IDE mode (`#3335`, `orbyn-core` `host::ide`) coordinates surface switching (`ade` ↔ `ide`), dock visibility, file-open requests and code/diagnostic selection handoffs between the ADE workbench and the desktop IDE shell over `ShellEvent` (`ide_mode_changed`, `ide_open_file`, `ide_selection_handoff`). Availability is opted in at daemon start via `ORBYN_IDE_MODE=1` (with optional `ORBYN_IDE_HOST`, defaulting to `rscode-gpui`); without the desktop IDE shell, `GET /api/ide/status` reports `available: false` and `POST /api/ide/mode` / `POST /api/ide/open` refuse IDE activation while keeping ADE ready. All four `/api/ide/*` routes stay `Local` because they coordinate in-memory UI mode and bounded selection/path handoffs only, with no external side effects or credential writes; the desktop launch `person_key` (`x-orbyn-person`) remains strictly isolated to the trusted Orbyn desktop shell and is never passed to IDE extensions or third-party editor hosts.
 
 ### Opt-in GPUI desktop host (`desktop/src-gpui`)
 
-`desktop/src-gpui` (`orbyn-gpui-host`) sits beside `desktop/src-tauri` as an independent excluded crate so Tauri builds remain unchanged. It owns the zero-reload `OrbynWebview` layout state machine (`HostLayoutState`, docking into RSCode's `Part::AuxiliaryBar` with one persistent `webview_id`), canonical Light/Dark/Dim themes generated from `web/src/styles/tokens.css`, a loopback-only `OrbyndIdeClient` (`Authorization: Bearer <token>`, never `x-orbyn-person`), and a strict WebView bridge: `OrbynOriginGuard` admits only exact loopback `http` origins (`127.0.0.1`, `localhost`, `[::1]`) matching `orbynd`'s port (blocking external and `vscode-webview://` origins), and `BridgeDispatcher` enforces a 2-command allowlist (`person_key` and `crew_presence` only).
+`desktop/src-gpui` (`orbyn-gpui-host`) sits beside `desktop/src-tauri` as an independent excluded crate so Tauri builds remain unchanged. It owns the zero-reload `OrbynWebview` layout state machine (`HostLayoutState`, parking Chat at zero size in Code with one persistent `webview_id`), canonical Light/Dark/Dim themes generated from `web/src/styles/tokens.css`, a loopback-only `OrbyndIdeClient` (`Authorization: Bearer <token>`, never `x-orbyn-person`), and a strict WebView bridge: `OrbynOriginGuard` admits only exact loopback `http` origins (`127.0.0.1`, `localhost`, `[::1]`) matching `orbynd`'s port (blocking external and `vscode-webview://` origins), and `BridgeDispatcher` enforces a 2-command allowlist (`person_key` and `crew_presence` only).

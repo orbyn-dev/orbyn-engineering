@@ -148,7 +148,7 @@ it("menubar-popover: draws Needs you, Running, today's Finished (capped at 3), p
   await waitFor(() => expect(within(dialog).getByText("Pro · 38% of weekly limit")).toBeVisible());
 
   const quickJump = within(dialog).getByRole("button", { name: /Quick jump/ });
-  expect(quickJump).toHaveTextContent("⌘K");
+  expect(quickJump).toHaveTextContent("⌥ Space");
   await user.click(quickJump);
   expect(onOpenQuickLauncher).toHaveBeenCalledTimes(1);
 
@@ -157,7 +157,7 @@ it("menubar-popover: draws Needs you, Running, today's Finished (capped at 3), p
 
   await user.click(within(dialog).getByRole("button", { name: /Open Orbyn/ }));
   expect(onOpenOrbyn).toHaveBeenCalledTimes(1);
-  await user.click(within(dialog).getByRole("button", { name: /New thread/ }));
+  await user.click(within(dialog).getByRole("button", { name: /New chat/ }));
   expect(onNewThread).toHaveBeenCalledTimes(1);
   await user.click(within(dialog).getByRole("button", { name: /Quit Orbyn/ }));
   expect(onQuit).toHaveBeenCalledTimes(1);
@@ -181,13 +181,13 @@ it("menubar-popover-empty: shows muted empty line, Free / local engines when loc
 
   const dialog = screen.getByRole("dialog", { name: "Orbyn menu" });
   expect(within(dialog).getByText("Nothing is running").closest("[data-tone]")).toHaveAttribute("data-tone", "idle");
-  expect(within(dialog).getByText("No thread is running or waiting for you.")).toBeVisible();
+  expect(within(dialog).getByText("No chats need attention.")).toBeVisible();
   expect(within(dialog).getByText("Finished")).toBeVisible();
   expect(within(dialog).getByText("Usage cost filters")).toBeVisible();
   await waitFor(() => expect(within(dialog).getByText("Free / local engines")).toBeVisible());
   expect(within(dialog).getByText("Ctrl+O")).toBeVisible();
   expect(within(dialog).getByText("Ctrl+N")).toBeVisible();
-  expect(within(dialog).getByText("Ctrl+K")).toBeVisible();
+  expect(within(dialog).getByText("Alt+Space")).toBeVisible();
   expect(within(dialog).getByText("Ctrl+,")).toBeVisible();
   expect(within(dialog).getByText("Ctrl+Q")).toBeVisible();
 });

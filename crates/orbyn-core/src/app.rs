@@ -44,6 +44,8 @@ pub struct Core {
     pub mcp: Arc<McpService>,
     pub runs: Arc<RunManager>,
     pub terminals: Arc<TerminalManager>,
+    /// Code shells never share a namespace or command history with a thread.
+    pub(crate) code_terminals: Arc<TerminalManager>,
     pub(crate) setups: Arc<SetupManager>,
     pub updates: Arc<UpdateCenter>,
     pub shell: Arc<ShellBridge>,
@@ -313,6 +315,7 @@ impl Core {
             mcp,
             runs,
             terminals,
+            code_terminals: Arc::default(),
             setups,
             updates,
             shell: Arc::new(ShellBridge::default()),

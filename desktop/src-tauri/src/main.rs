@@ -69,10 +69,7 @@ pub(crate) fn reveal(app: &AppHandle) {
     }
 }
 
-/// Replaces the window's document. The page's own cleanup does not run for that: React never
-/// unmounts, so the Maximize button's overlay window is cleared here rather than from the page. The
-/// next document may draw no button where the last one drew, and an overlay left over that place
-/// would offer the Snap Layouts flyout and maximize on a click over nothing.
+/// Clear the native maximize overlay before replacing a document without React cleanup.
 fn navigate(window: &WebviewWindow, url: url::Url) {
     snap_overlay::clear(window);
     let _ = window.navigate(url);
@@ -367,8 +364,7 @@ fn open_preview_window(app: &AppHandle, thread_id: &str, tab_id: &str) -> Result
     Ok(())
 }
 
-/// The startup document is the only caller of the three commands below. Each takes no
-/// argument from the page, and each checks the address its window shows now.
+/// Check the current document before handling any of the three startup-only commands.
 fn require_startup(window: &WebviewWindow) -> Result<(), String> {
     desktop_origin::require_startup(&window.url().map_err(|error| error.to_string())?)
 }
@@ -403,10 +399,7 @@ pub(crate) fn tell_core(app: &AppHandle, message: serde_json::Value) {
     }
 }
 
-/// A link is for the service, which decides where it goes. Until the service runs it
-/// waits here, as when the link is what started the app. This runs on the main
-/// thread, so it never waits on a service that is still starting: the queue's lock,
-/// taken first, keeps the start from emptying the queue before the link is in it.
+/// Queue links before service startup, taking the queue lock first so launch cannot miss them.
 fn open_link(app: &AppHandle, url: String) {
     reveal(app);
     let waiting = app.state::<WaitingLinks>();
@@ -431,6 +424,7 @@ fn open_window(app: &AppHandle) -> tauri::Result<()> {
     let navigating = app.clone();
     let opening = app.clone();
     let builder = WebviewWindowBuilder::from_config(app, &config)?
+        .on_page_load(window_actions::quit::page_load)
         .on_navigation(move |url| links::on_navigation(&navigating, url))
         .on_new_window(move |url, _| {
             links::open_outside(&opening, &url);
@@ -597,9 +591,10 @@ fn main() {
         .manage(Zoom::default())
         .manage(activity::KeepAwake::default())
         .manage(menu::QuitItem::default())
+        .manage(window_actions::quit::Guard::default())
         .menu(menu::build)
         .on_menu_event(menu::on_event)
-        .invoke_handler(tauri::generate_handler![restart_core, show_core_log, quit_core, presence::crew_presence, person_key::person_key, folder_picker::pick_folder, run_page_save::save_run_page, run_page_save::reveal_saved_run_page, snapshot::snapshot_state, snapshot::snapshot_configure, snapshot::snapshot_capture, snapshot::snapshot_take, snapshot::snapshot_discard, snapshot::snapshot_setup, quick_launcher::quick_launcher_state, quick_launcher::quick_launcher_configure, quick_launcher::quick_launcher_setup, quick_launcher::quick_launcher_open, quick_launcher::quick_launcher_hide, quick_launcher::menubar_action, window_frame::window_menu_run, window_frame::window_set_maximize_rect, chrome::window_set_theme])
+        .invoke_handler(tauri::generate_handler![restart_core, show_core_log, quit_core, window_actions::quit::code_quit_guard, presence::crew_presence, person_key::person_key, folder_picker::pick_folder, run_page_save::save_run_page, run_page_save::reveal_saved_run_page, snapshot::snapshot_state, snapshot::snapshot_configure, snapshot::snapshot_capture, snapshot::snapshot_take, snapshot::snapshot_discard, snapshot::snapshot_setup, quick_launcher::quick_launcher_state, quick_launcher::quick_launcher_configure, quick_launcher::quick_launcher_setup, quick_launcher::quick_launcher_open, quick_launcher::quick_launcher_hide, quick_launcher::menubar_action, window_frame::window_menu_run, window_frame::window_set_maximize_rect, chrome::window_set_theme])
         .setup(|app| {
             core_process::startup_phase("setup-started");
             let handle = app.handle().clone();
@@ -669,6 +664,11 @@ fn main() {
         .expect("build Tauri application");
 
     app.run(|app, event| match event {
+        RunEvent::ExitRequested {
+            code: None | Some(0),
+            api,
+            ..
+        } => window_actions::quit::intercept(app, api),
         RunEvent::Exit => {
             app_update::shutdown(app);
             browser::shutdown();

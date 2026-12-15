@@ -106,8 +106,8 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
     }
     const actions: Entry[] = [
       { key: "theme", group: "Actions", label: "Toggle theme", icon: <SunMoon size={16} aria-hidden />, route: "toggle-theme" },
-      { key: "new", group: "Actions", label: "New thread", icon: <SquarePen size={16} aria-hidden />, route: { name: "new", projectId: null } },
-      { key: "new-in", group: "Actions", label: "New thread in...", icon: <SquarePen size={16} aria-hidden />, route: "new-in" },
+      { key: "new", group: "Actions", label: "New chat", icon: <SquarePen size={16} aria-hidden />, route: { name: "new", projectId: null } },
+      { key: "new-in", group: "Actions", label: "New chat in...", icon: <SquarePen size={16} aria-hidden />, route: "new-in" },
       ...(projects?.length ? [{ key: "project-overview", group: "Actions", label: "Project overview", icon: <LayoutDashboard size={16} aria-hidden />, route: "project-overview" as const }] : []),
       ...(canSearch ? [{ key: "search-steps", group: "Actions", label: "Search plan steps", icon: <ListChecks size={16} aria-hidden />, route: "search-steps" as const }] : []),
       { key: "welcome", group: "Actions", label: "Welcome", icon: <Sparkles size={16} aria-hidden />, route: { name: "welcome" } as Route },

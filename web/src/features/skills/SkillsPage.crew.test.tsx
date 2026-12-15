@@ -207,7 +207,7 @@ it("draws one skill added from lessons on its own page with approval time, sourc
   const code = files.querySelector("pre > code") as HTMLElement;
   expect(code).not.toBeNull();
   expect(code.textContent).toBe(SKILL_TEXT);
-  expect(screen.getByRole("button", { name: "Use in a new thread" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Use in a new chat" })).toBeInTheDocument();
 });
 
 it("falls back to Added by you. when approved_at is absent and renders skill text safely as plain text", async () => {

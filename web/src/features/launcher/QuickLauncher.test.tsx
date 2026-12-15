@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Approval, Project, RunState, Thread } from "../../api/types";
@@ -111,10 +111,10 @@ it("quick-launcher: draws New (last used first, selected), Running, Needs you, k
     const dialog = screen.getByRole("dialog", { name: "Quick launcher" });
     const input = within(dialog).getByRole("combobox");
     const listbox = within(dialog).getByRole("listbox", { name: "Quick launcher options" });
-    expect(input).toHaveAttribute("placeholder", "Start a thread, or find one");
+    expect(input).toHaveAttribute("placeholder", "Find a chat or start a new one");
     expect(input).toHaveAttribute("aria-controls", listbox.id);
 
-    const firstNew = within(listbox).getByRole("option", { name: /New thread in orbyn-engineering/ });
+    const firstNew = within(listbox).getByRole("option", { name: /New chat in orbyn-engineering/ });
     expect(firstNew).toHaveAttribute("data-active", "true");
     expect(firstNew).toHaveAttribute("aria-selected", "true");
     expect(input).toHaveAttribute("aria-activedescendant", firstNew.id);
@@ -155,13 +155,13 @@ it("quick-launcher-results: typing filters on title and project name, selects fi
   const input = within(dialog).getByRole("combobox");
 
   await user.type(input, "login");
-  expect(within(dialog).getByText("Threads")).toBeVisible();
+  expect(within(dialog).getByText("Chats")).toBeVisible();
   const match = within(dialog).getByRole("option", { name: /Fix login redirect/ });
   expect(match).toHaveAttribute("data-active", "true");
   expect(match).toHaveAttribute("aria-selected", "true");
   expect(within(dialog).queryByRole("option", { name: /Crew: usage report/ })).toBeNull();
 
-  const newRow = within(dialog).getByRole("option", { name: /Start a thread: “login” in orbyn-engineering/ });
+  const newRow = within(dialog).getByRole("option", { name: /New chat · “login” in orbyn-engineering/ });
   expect(newRow).toBeVisible();
 
   await user.keyboard("{ArrowDown}{Enter}");
@@ -177,9 +177,9 @@ it("quick-launcher-empty: omits Running and Needs you and shows muted line while
   const dialog = screen.getByRole("dialog", { name: "Quick launcher" });
   expect(within(dialog).queryByText("Running")).toBeNull();
   expect(within(dialog).queryByText("Needs you")).toBeNull();
-  expect(within(dialog).getByText("No thread is running or waiting for you.")).toBeVisible();
-  expect(within(dialog).getByRole("option", { name: /New thread in orbyn-engineering/ })).toBeVisible();
-  expect(within(dialog).getByRole("option", { name: /New thread in orbyn-planner/ })).toBeVisible();
+  expect(within(dialog).getByText("No chats need attention.")).toBeVisible();
+  expect(within(dialog).getByRole("option", { name: /New chat in orbyn-engineering/ })).toBeVisible();
+  expect(within(dialog).getByRole("option", { name: /New chat in orbyn-planner/ })).toBeVisible();
 });
 
 it("resets query, resets active selection, and refocuses input on quick_launcher://opened and window focus", async () => {
@@ -217,14 +217,14 @@ it("resets query, resets active selection, and refocuses input on quick_launcher
   await user.type(input, "login");
   await user.keyboard("{ArrowDown}");
   expect(input).toHaveValue("login");
-  expect(within(dialog).getByRole("option", { name: /Start a thread: “login”/ })).toHaveAttribute("aria-selected", "true");
+  expect(within(dialog).getByRole("option", { name: /New chat · “login”/ })).toHaveAttribute("aria-selected", "true");
 
   // Reopening clears the stale query, restores row 0 selection, and focuses the input.
   input.blur();
   listeners.get("quick_launcher://opened")?.(null);
   await waitFor(() => expect(input).toHaveValue(""));
   expect(input).toHaveFocus();
-  expect(within(dialog).getByRole("option", { name: /New thread in orbyn-engineering/ })).toHaveAttribute("aria-selected", "true");
+  expect(within(dialog).getByRole("option", { name: /New chat in orbyn-engineering/ })).toHaveAttribute("aria-selected", "true");
 
   // Focusing the window also resets stale filter/selection state.
   await user.type(input, "login");
@@ -233,5 +233,20 @@ it("resets query, resets active selection, and refocuses input on quick_launcher
   window.dispatchEvent(new Event("focus"));
   await waitFor(() => expect(input).toHaveValue(""));
   expect(input).toHaveFocus();
-  expect(within(dialog).getByRole("option", { name: /New thread in orbyn-engineering/ })).toHaveAttribute("aria-selected", "true");
+  expect(within(dialog).getByRole("option", { name: /New chat in orbyn-engineering/ })).toHaveAttribute("aria-selected", "true");
+});
+
+
+it("keeps IME confirmation local and allows closing without launching a chat", async () => {
+  const onClose = vi.fn();
+  const onNewThread = vi.fn();
+  const user = userEvent.setup();
+  render(<QuickLauncher now={NOW} onClose={onClose} onNewThread={onNewThread} />);
+  const input = screen.getByRole("combobox");
+  fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+  fireEvent.keyDown(input, { key: "Escape", isComposing: true });
+  expect(onNewThread).not.toHaveBeenCalled();
+  expect(onClose).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Close quick launcher" }));
+  expect(onClose).toHaveBeenCalledOnce();
 });

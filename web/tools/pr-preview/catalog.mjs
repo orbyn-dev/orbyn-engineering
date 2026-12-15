@@ -1,5 +1,5 @@
 // DEVELOPMENT ONLY. The screens a pull request can name in its "Frames built" line, and how the mock app is driven to each one.
-//
+import { workspaceFrames } from "./workspace.mjs";
 // An id is the name of a screen (the design's frame id where the screen has one). Each entry says where to go and what to do there:
 //   route     the hash route to open ("#/pulls")
 //   scenario  the mock API's scenario (web/mock/api.ts); "default" when omitted
@@ -19,7 +19,6 @@
 //   sidebarWidth  saved sidebar width in px
 //   width     the window width in px when the screen is drawn narrow (default 1400)
 //   wait      ms to wait after load, for states that show only after a delay (default 1500)
-// Only data and a few verbs: nothing here imports the app. Add a screen by adding an entry, and its id to docs/match-kit.md.
 
 /** Settings › Crew › Autopilot by area, for the mock's first repository. */
 const AREAS = "#/settings/crew/areas?repo=p-app";
@@ -231,6 +230,7 @@ const reviewWatch = click("button", "Review fix with Crew", { exact: true });
 const chooseCsv = { do: "select", label: "Plan step", value: "verify" };
 
 export const FRAMES = {
+  ...workspaceFrames,
   "crew-step-watch-setup": stepWatchFrame("setup", undefined, [chooseWatch, chooseCsv]),
   "crew-step-watch-checks-only": stepWatchFrame("checks-only", undefined, [chooseWatch]),
   "crew-step-watch-error": stepWatchFrame("error", undefined, [chooseWatch, chooseCsv, chooseWatch]),

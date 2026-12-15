@@ -263,7 +263,7 @@ it("links Edit to the task", async () => {
   render(<ThreadAutomations threadId="t-approval" />);
   await openRow(user);
   await user.click(within(screen.getByRole("group", { name: "Daily review" })).getByRole("button", { name: "Edit" }));
-  expect(window.location.hash).toBe("#/settings/tasks?task=task-review&edit=1");
+  expect(window.location.hash).toBe("#/tasks?task=task-review&edit=1");
 });
 
 it("thread-details-automations-error: keeps the section and offers Retry when the list fails", async () => {

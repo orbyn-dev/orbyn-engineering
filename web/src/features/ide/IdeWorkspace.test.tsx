@@ -1,187 +1,189 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Route } from "../../product/state/route";
-import { fileTabId, useUi } from "../../product/state/ui";
-import { IdeModeSwitch } from "./IdeModeSwitch";
+import type { FileContent, Project } from "../../api/types";
+import type { ExplorerWorktree } from "../../generated/ExplorerWorktree";
+import { useWorkspace } from "../../product/state/workspace";
+import { IdeWorkspace, locate } from "./IdeWorkspace";
 import { useIdeMode } from "./ideModeStore";
-import { IdeWorkspace } from "./IdeWorkspace";
+import { sessionFor, type CodeSession } from "./codeSession";
+import { type CodeRoot } from "./api";
 
-const layoutState = { current: "wide" as "phone" | "small" | "medium" | "wide" | "xwide" };
-
-vi.mock("../../lib/useLayout", () => ({
-  useLayoutWidth: () => layoutState.current,
+const api = vi.hoisted(() => ({
+  codeRoots: vi.fn(), tree: vi.fn(), read: vi.fn(), save: vi.fn(), search: vi.fn(),
+  diff: vi.fn(), stage: vi.fn(), fileAction: vi.fn(),
+}));
+vi.mock("./api", () => ({ checkoutApi: () => api, codeRoots: api.codeRoots }));
+vi.mock("../repos", () => ({ useRepos: () => ({ view: null }), canPickFolder: () => false }));
+vi.mock("../../lib/useLayout", () => ({ useLayoutWidth: () => "wide" }));
+vi.mock("./CodeEditor", () => ({
+  CodeEditor: ({ session, doc, locked }: { session: CodeSession; doc: { file: FileContent; text: string }; locked: boolean }) =>
+    <textarea aria-label={doc.file.path} readOnly={locked} value={doc.text}
+      onChange={event => session.update(doc.file.path, { text: event.target.value, pinned: true })} />,
+}));
+vi.mock("./CodeTerminal", () => ({
+  CodeTerminal: ({ root, onClose }: { root: CodeRoot; onClose(): void }) =>
+    <button type="button" onClick={onClose}>Close shell {root.worktreeId}</button>,
 }));
 
-vi.mock("../workspace", () => ({
-  Explorer: ({ embedded }: { embedded?: boolean }) => (
-    <div data-testid="mock-explorer" data-embedded={embedded ? "true" : "false"}>
-      Explorer content
-    </div>
-  ),
-}));
+const main: ExplorerWorktree = {
+  id: "wt-main", path: "/app", branch: "main", name: "app", checkout_revision: "rev",
+  is_main: true, detached: false, head: "abc", is_subfolder: false, read_only: false,
+  read_only_reason: null, dirty: null, threads: [],
+};
+const linked = { ...main, id: "wt-other", path: "/app-wt/feature", is_main: false };
+const file = (path: string, content = "original", revision = "one"): FileContent =>
+  ({ path, content, revision, read_only: false, size: 8, max_bytes: 1024, binary: false, truncated: false });
+let sequence = 0;
+let project: Project;
+let root: CodeRoot;
 
-vi.mock("../panels", () => ({
-  FileTab: ({ id, threadId }: { id: string; threadId: string | null }) => (
-    <div data-testid="mock-file-tab" data-id={id} data-thread={threadId ?? ""}>
-      File body {id}
-    </div>
-  ),
-  TerminalDrawerBody: ({ threadId, embedded, onClose }: { threadId: string; embedded?: boolean; onClose(): void }) => (
-    <div data-testid="mock-terminal" data-thread={threadId} data-embedded={embedded ? "true" : "false"}>
-      <button type="button" onClick={onClose}>
-        Close terminal
-      </button>
-    </div>
-  ),
-}));
+beforeEach(() => {
+  vi.resetAllMocks();
+  project = { id: "code-" + ++sequence, name: "Atlas", path: "/app", trusted: true,
+    is_git: true, created_at: "", managed: false, scratch: false };
+  root = { projectId: project.id, worktreeId: main.id, revision: "rev" };
+  useWorkspace.setState({ projects: { data: [project], loading: false, error: null } });
+  useIdeMode.setState({ location: null, localMode: "ide", status: null });
+  api.codeRoots.mockResolvedValue({ project_id: project.id, git: true, worktrees: [main] });
+  api.tree.mockResolvedValue({ entries: [{ path: "a.ts", name: "a.ts", kind: "file" }] });
+  api.read.mockImplementation(async (path: string) => file(path));
+  api.save.mockImplementation(async ({ path, content }) => file(path, content, "two"));
+  api.diff.mockResolvedValue([]);
+});
 
-function Harness({ route }: { route: Route }) {
-  const ideStatus = useIdeMode((state) => state.status);
-  const localMode = useIdeMode((state) => state.localMode);
-  const localDock = useIdeMode((state) => state.localDock);
-  const toggleDock = useIdeMode((state) => state.toggleDock);
-  const integratedIde = Boolean(!ideStatus?.available && localMode === "ide");
+afterEach(() => {
+  cleanup();
+  useIdeMode.setState({ location: null, localMode: "ade" });
+  useWorkspace.setState({ projects: { data: null, loading: false, error: null } });
+});
 
-  return (
-    <div>
-      <IdeModeSwitch />
-      <IdeWorkspace active={integratedIde} route={route} dock={localDock} onToggleDock={toggleDock}>
-        <main id="main" data-testid="live-main">
-          Live thread content
-        </main>
-      </IdeWorkspace>
-    </div>
-  );
+async function open() {
+  const view = render(<IdeWorkspace />);
+  fireEvent.click(screen.getByRole("button", { name: /Atlas/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "a.ts" }));
+  await screen.findByRole("textbox", { name: "a.ts" });
+  return view;
 }
 
-describe("IdeWorkspace", () => {
-  beforeEach(() => {
-    layoutState.current = "wide";
-    useIdeMode.setState({
-      status: {
-        available: false,
-        mode: "ade",
-        dock: "docked",
-        host: null,
-        project_id: null,
-        worktree_path: null,
-        active_file: null,
-        reason: "IDE mode needs the Orbyn desktop IDE shell.",
-      },
-      localMode: "ade",
-      localDock: "docked",
-      busy: false,
-    });
-    useUi.setState({ panelTabOrder: ["diff", "terminal"], panelTab: "diff", panelOpen: false });
+describe("Code", () => {
+  it("uses no thread UI, guards dirty tabs and restores edits after returning", async () => {
+    const view = await open();
+    expect(screen.queryByText(/thread|assistant|chat/i)).not.toBeInTheDocument();
+    const input = screen.getByRole("textbox", { name: "a.ts" });
+    fireEvent.change(input, { target: { value: "keep this" } });
+    fireEvent.click(screen.getByRole("button", { name: /Close a.ts, unsaved/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    view.unmount();
+    render(<IdeWorkspace />);
+    expect(await screen.findByRole("textbox", { name: "a.ts" })).toHaveValue("keep this");
+    fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+    await waitFor(() => expect(api.save).toHaveBeenCalledWith({ path: "a.ts", content: "keep this", base_revision: "one" }));
+    expect(api.read).toHaveBeenCalledTimes(1);
   });
 
-  afterEach(() => {
-    cleanup();
+  it("compares a stale save and retries only against the reviewed revision", async () => {
+    await open();
+    api.save.mockRejectedValueOnce({ code: "file_conflict" });
+    api.read.mockResolvedValueOnce(file("a.ts", "disk edit", "external"));
+    fireEvent.change(screen.getByRole("textbox", { name: "a.ts" }), { target: { value: "local edit" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save file" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Compare files" }));
+    expect(screen.getByText("disk edit")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save my version" }));
+    await waitFor(() => expect(api.save).toHaveBeenLastCalledWith({ path: "a.ts", content: "local edit", base_revision: "external" }));
   });
 
-  it("opens integrated IDE workspace immediately without unavailable banner and preserves <main> DOM identity across ADE -> IDE -> ADE", () => {
-    const { container } = render(<Harness route={{ name: "thread", id: "t-1" }} />);
-
-    const mainInitial = screen.getByTestId("live-main");
-    expect(container.querySelector(".ide-stage")).toHaveAttribute("data-ide-active", "false");
-
-    fireEvent.click(screen.getByRole("button", { name: "IDE" }));
-
-    expect(screen.queryByRole("status")).toBeNull();
-    expect(container.querySelector(".ide-stage")).toHaveAttribute("data-ide-active", "true");
-    expect(screen.getByTestId("mock-explorer")).toHaveAttribute("data-embedded", "true");
-    expect(screen.getByText("Select a file from Explorer to open it here.")).toBeInTheDocument();
-    expect(screen.getByTestId("mock-terminal")).toHaveAttribute("data-thread", "t-1");
-    expect(screen.getByTestId("live-main")).toBe(mainInitial);
-
-    // Zero inline shortcut badges inside buttons.
-    for (const button of container.querySelectorAll("button")) {
-      expect(button.textContent).not.toContain("⌘");
-      expect(button.textContent).not.toContain("Ctrl");
-      expect(button.querySelector("kbd")).toBeNull();
-    }
-
-    // Toggling Thread dock hides via CSS without unmounting <main>.
-    fireEvent.click(screen.getByRole("button", { name: "Thread" }));
-    expect(container.querySelector(".ide-thread-pane")).toHaveAttribute("data-ide-thread-hidden", "true");
-    expect(screen.getByTestId("live-main")).toBe(mainInitial);
-
-    // Returning to ADE preserves the exact same <main> DOM node.
-    fireEvent.click(screen.getByRole("button", { name: "ADE" }));
-    expect(container.querySelector(".ide-stage")).toHaveAttribute("data-ide-active", "false");
-    expect(screen.getByTestId("live-main")).toBe(mainInitial);
+  it("opens the checkout terminal on demand and resizes it by keyboard", async () => {
+    window.localStorage.removeItem("orbyn.ide.terminalHeight");
+    await open();
+    expect(screen.queryByRole("separator", { name: "Resize terminal" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Terminal" }));
+    const shell = await screen.findByRole("button", { name: "Close shell wt-main" });
+    const separator = screen.getByRole("separator", { name: "Resize terminal" });
+    fireEvent.keyDown(separator, { key: "ArrowUp", shiftKey: true });
+    expect(shell.parentElement).toHaveStyle({ height: "288px" });
+    fireEvent.click(shell);
+    expect(shell).not.toBeInTheDocument();
   });
 
-  it("renders multi-file tabs from useUi, switches active tab, and closes tabs", () => {
-    const readmeTab = fileTabId({ kind: "thread", path: "README.md" });
-    const appTab = fileTabId({ kind: "thread", path: "src/App.tsx" });
-    useIdeMode.setState({ localMode: "ide" });
-    useUi.setState({ panelTabOrder: ["diff", readmeTab, appTab], panelTab: readmeTab, panelOpen: true });
-
-    render(<Harness route={{ name: "thread", id: "t-1" }} />);
-
-    expect(screen.getByRole("tab", { name: "README.md" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByTestId("mock-file-tab")).toHaveAttribute("data-id", readmeTab);
-
-    fireEvent.click(screen.getByRole("tab", { name: "App.tsx" }));
-    expect(screen.getByRole("tab", { name: "App.tsx" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByTestId("mock-file-tab")).toHaveAttribute("data-id", appTab);
-
-    fireEvent.click(screen.getByRole("button", { name: "Close App.tsx" }));
-    expect(screen.queryByRole("tab", { name: "App.tsx" })).toBeNull();
-    expect(screen.getByRole("tab", { name: "README.md" })).toHaveAttribute("aria-selected", "true");
+  it("only opens the requested checkout and preserves the source line and column", async () => {
+    const request = { project_id: project.id, path: "a.ts", line: 7, column: 9, switch_to_ide: true, worktreePath: linked.path };
+    expect(locate([main], request)).toBeNull();
+    expect(locate([main, linked], { ...request, path: "../outside" })).toBeNull();
+    api.codeRoots.mockResolvedValue({ git: true, worktrees: [main, linked] });
+    await useIdeMode.getState().openInIde(request);
+    render(<IdeWorkspace />);
+    await screen.findByRole("textbox", { name: "a.ts" });
+    expect(sessionFor({ ...root, worktreeId: linked.id }).find("a.ts")?.jump).toEqual({ line: 7, column: 9 });
+    expect(sessionFor(root).find("a.ts")).toBeUndefined();
   });
 
-  it("returns cleanly to the empty editor state after closing the last file tab", () => {
-    const readmeTab = fileTabId({ kind: "thread", path: "README.md" });
-    useIdeMode.setState({ localMode: "ide" });
-    useUi.setState({ panelTabOrder: ["diff", readmeTab], panelTab: readmeTab, panelOpen: true });
-
-    render(<Harness route={{ name: "thread", id: "t-1" }} />);
-
-    expect(screen.getByRole("tab", { name: "README.md" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByTestId("mock-file-tab")).toHaveAttribute("data-id", readmeTab);
-
-    fireEvent.click(screen.getByRole("button", { name: "Close README.md" }));
-    expect(screen.queryByRole("tab", { name: "README.md" })).toBeNull();
-    expect(screen.queryByTestId("mock-file-tab")).toBeNull();
-    expect(screen.getByText("Select a file from Explorer to open it here.")).toBeInTheDocument();
+  it("retains edits made during a save, without changing another checkout", async () => {
+    const session = sessionFor(root);
+    await session.open("a.ts");
+    session.update("a.ts", { text: "first" });
+    let complete!: (value: FileContent) => void;
+    api.save.mockImplementationOnce(() => new Promise<FileContent>(resolve => { complete = resolve; }));
+    const pending = session.save("a.ts");
+    session.update("a.ts", { text: "second" });
+    await act(async () => { complete(file("a.ts", "first", "saved")); await pending; });
+    expect(session.find("a.ts")).toMatchObject({ text: "second", file: { revision: "saved", content: "first" } });
+    expect(sessionFor({ ...root, revision: "new" }).find("a.ts")).toBeUndefined();
   });
 
-  it("shows integrated terminal prompt when no thread is open", () => {
-    useIdeMode.setState({ localMode: "ide" });
-    render(<Harness route={{ name: "home" }} />);
-
-    expect(screen.getByText("Open a thread to start an integrated terminal.")).toBeInTheDocument();
+  it("blocks edit and stage controls when a worker owns the checkout", async () => {
+    api.codeRoots.mockResolvedValue({ git: true, worktrees: [{ ...main, threads: [{ running: true }] }] });
+    await open();
+    expect(screen.getByRole("textbox", { name: "a.ts" })).toHaveAttribute("readonly");
+    expect(screen.getByRole("button", { name: "New file" })).toBeDisabled();
+    api.diff.mockResolvedValueOnce([]).mockResolvedValueOnce([{ path: "a.ts", status: "modified" }]);
+    fireEvent.click(screen.getByRole("button", { name: "Source Control" }));
+    expect(await screen.findByRole("button", { name: "Stage a.ts" })).toBeDisabled();
   });
+});
 
-  it("renders 4-tab switcher in narrow layout while keeping <main> mounted", () => {
-    layoutState.current = "small";
-    const { container } = render(<Harness route={{ name: "thread", id: "t-1" }} />);
-    const mainInitial = screen.getByTestId("live-main");
+it("refreshes checkout ownership and restores editing after a run without dropping the draft or its base", async () => {
+  await open();
+  const editor = screen.getByRole("textbox", { name: "a.ts" });
+  fireEvent.change(editor, { target: { value: "local edit" } });
+  api.codeRoots.mockResolvedValueOnce({ git: true, worktrees: [{ ...main, threads: [{ running: true }] }] });
+  fireEvent.click(screen.getByRole("button", { name: "Refresh files" }));
+  await waitFor(() => expect(editor).toHaveAttribute("readonly"));
+  expect(screen.getByRole("button", { name: "New file" })).toBeDisabled();
+  api.read.mockResolvedValueOnce({ ...file("a.ts", "another edit", "disk"), read_only: true });
+  fireEvent.click(screen.getByRole("button", { name: "Refresh checkout" }));
+  await waitFor(() => expect(sessionFor(root).find("a.ts")?.file.read_only).toBe(true));
+  expect(screen.getByRole("button", { name: "New file" })).toBeEnabled();
+  expect(editor).toHaveValue("local edit");
+  api.read.mockResolvedValueOnce(file("a.ts", "worker edit", "worker-revision"));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh files" }));
+  await waitFor(() => expect(editor).not.toHaveAttribute("readonly"));
+  expect(editor).toHaveValue("local edit");
+  expect(sessionFor(root).find("a.ts")?.file.revision).toBe("one");
+  fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+  await waitFor(() => expect(api.save).toHaveBeenCalledWith({ path: "a.ts", content: "local edit", base_revision: "one" }));
+});
 
-    fireEvent.click(screen.getByRole("button", { name: "IDE" }));
+it("unlocks an open file originally read while a worker owned the checkout", async () => {
+  api.codeRoots.mockResolvedValueOnce({ git: true, worktrees: [{ ...main, threads: [{ running: true }] }] });
+  api.read.mockResolvedValueOnce({ ...file("a.ts"), read_only: true });
+  await open();
+  const editor = screen.getByRole("textbox", { name: "a.ts" });
+  expect(editor).toHaveAttribute("readonly");
+  fireEvent.click(screen.getByRole("button", { name: "Source Control" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Refresh changes" }));
+  await waitFor(() => expect(editor).not.toHaveAttribute("readonly"));
+  expect(api.codeRoots).toHaveBeenCalledTimes(2);
+});
 
-    expect(container.querySelector(".ide-stage")).toHaveAttribute("data-ide-narrow", "true");
-    expect(screen.getByRole("tab", { name: "Explorer" })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Editor" })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Terminal" })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Thread" })).toBeInTheDocument();
-    expect(screen.getByTestId("live-main")).toBe(mainInitial);
-
-    fireEvent.click(screen.getByRole("tab", { name: "Explorer" }));
-    expect(screen.getByTestId("mock-explorer")).toBeInTheDocument();
-    expect(screen.getByTestId("live-main")).toBe(mainInitial);
-
-    // Opening a file while in narrow Explorer switches to Editor automatically.
-    act(() => {
-      useUi.getState().openFileTab({ kind: "thread", path: "README.md" });
-    });
-    expect(screen.getByRole("tab", { name: "Editor" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByTestId("mock-file-tab")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("tab", { name: "Thread" }));
-    expect(container.querySelector(".ide-thread-pane")).not.toHaveAttribute("data-ide-thread-hidden");
-    expect(screen.getByTestId("live-main")).toBe(mainInitial);
-  });
+it("does not save the previous editor behind a diff on either platform", async () => {
+  await open();
+  fireEvent.change(screen.getByRole("textbox", { name: "a.ts" }), { target: { value: "hidden edit" } });
+  act(() => sessionFor(root).store.setState({ diff: { path: "b.ts", patch: "+diff", additions: 1, deletions: 0, status: "modified" } }));
+  expect(screen.queryByRole("button", { name: "Save file" })).toBeNull();
+  fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+  fireEvent.keyDown(window, { key: "s", metaKey: true });
+  expect(api.save).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Close diff" }));
+  expect(await screen.findByRole("textbox", { name: "a.ts" })).toHaveValue("hidden edit");
 });

@@ -5,7 +5,7 @@ import { navigate } from "../../../product/state/route";
 import { isMacClient } from "../../../lib/platform";
 import { SettingsSubPageContext } from "../subPage";
 import { MAX_PANEL_ANIMATION_MS } from "../../../product/panels/panelAnimations";
-import { applyTheme, useUi, type LayoutChoice, type ThemeChoice, type Typography } from "../../../product/state/ui";
+import { applyTheme, useUi, type ThemeChoice, type Typography } from "../../../product/state/ui";
 import {
   NativeButton,
   NativeSelect,
@@ -57,85 +57,21 @@ function EnvironmentGroup() {
   );
 }
 
-type LayoutOption = { value: LayoutChoice; label: string; description: string; columns: string; rows?: string; cells: { span?: boolean; lead?: boolean; inset?: boolean }[] };
-
-const CONSOLE: LayoutOption = {
-  value: "console",
-  label: "Console",
-  description: "Sidebar, thread, side panel",
-  columns: "22% 1fr 30%",
-  cells: [{}, {}, {}],
-};
-
-const LAYOUTS: LayoutOption[] = [
-  CONSOLE,
-  {
-    value: "ledger",
-    label: "Ledger",
-    description: "What needs you at the top",
-    columns: "24% 1fr 22%",
-    rows: "14px 1fr",
-    cells: [{ span: true, lead: true }, { lead: true }, { span: true }, {}],
-  },
-  { value: "reading", label: "Reading", description: "One calm column", columns: "8% 1fr", cells: [{}, { inset: true }] },
-];
-
-/** A layout preset: it sets the arrangement and the few panel defaults that go with it. */
-function LayoutRow() {
-  const layout = useUi((state) => state.workspaceLayout);
-  const theme = useUi((state) => state.theme);
-  const setPrefs = useUi((state) => state.setPrefs);
-  const frameRef = useRef<number | null>(null);
-  useEffect(() => () => {
-    if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
-  }, []);
-  const current = LAYOUTS.find((choice) => choice.value === layout) ?? CONSOLE;
-  const choose = (value: LayoutChoice) => {
-    if (value === "ledger") setPrefs({ workspaceLayout: value, sidebarCollapsed: false });
-    else if (value === "reading") setPrefs({ workspaceLayout: value, sidebarCollapsed: true, chatWidth: "comfortable" });
-    else setPrefs({ workspaceLayout: value, sidebarCollapsed: false });
-    applyTheme(theme);
-  };
-  return (
-    <SettingRow title={settingsLabel("appearance-layout")} stacked>
-      <div
-        className="layout-cards"
-        role="radiogroup"
-        aria-label="Layout"
-        onKeyDown={(event) => {
-          const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
-          if (!step) return;
-          event.preventDefault();
-          const next = LAYOUTS[(LAYOUTS.indexOf(current) + step + LAYOUTS.length) % LAYOUTS.length];
-          if (!next) return;
-          choose(next.value);
-          const group = event.currentTarget;
-          if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
-          frameRef.current = requestAnimationFrame(() => group.querySelector<HTMLElement>('[aria-checked="true"]')?.focus());
-        }}
-      >
-        {LAYOUTS.map((choice) => (
-          <button
-            key={choice.value}
-            type="button"
-            role="radio"
-            className="layout-card"
-            aria-checked={choice.value === current.value}
-            tabIndex={choice.value === current.value ? 0 : -1}
-            onClick={() => choose(choice.value)}
-          >
-            <span className="layout-mini" aria-hidden style={{ gridTemplateColumns: choice.columns, gridTemplateRows: choice.rows }}>
-              {choice.cells.map((cell, at) => (
-                <i key={at} className={cell.lead ? "lead" : undefined} data-span={cell.span || undefined} data-inset={cell.inset || undefined} />
-              ))}
-            </span>
-            <b>{choice.label}</b>
-            <span>{choice.description}</span>
-          </button>
-        ))}
-      </div>
+/** Each change leaves the other effective layout settings, including custom widths, untouched. */
+function SidebarRows() {
+  const collapsed = useUi(state => state.sidebarCollapsed);
+  const multiline = useUi(state => state.multilineRows);
+  const setPrefs = useUi(state => state.setPrefs);
+  const title = settingsLabel("appearance-layout");
+  const wrap = settingsLabel("appearance-wrap-titles");
+  return <>
+    <SettingRow title={title}>
+      <ToggleSwitch className="setting-toggle-bare" label={title} checked={!collapsed} onChange={shown => setPrefs({ sidebarCollapsed: !shown })} />
     </SettingRow>
-  );
+    <SettingRow title={wrap}>
+      <ToggleSwitch className="setting-toggle-bare" label={wrap} checked={multiline} onChange={checked => setPrefs({ multilineRows: checked })} />
+    </SettingRow>
+  </>;
 }
 
 const choices: { value: ThemeChoice; label: string }[] = [
@@ -437,7 +373,7 @@ function FontRows() {
   );
 }
 
-const SIZE_DEFAULTS: Record<keyof Typography & string, number> = { uiSize: 16, chatSize: 14, codeSize: 13, terminalSize: 12 } as never;
+const SIZE_DEFAULTS: Record<keyof Typography & string, number> = { uiSize: 16, chatSize: 16, codeSize: 13, terminalSize: 12 } as never;
 const SIZE_NOTES: Record<string, string> = {
   uiSize: "Sidebar, settings and menus. Applied as page zoom: 16 = 100%.",
   chatSize: "Messages and tool calls",
@@ -512,7 +448,7 @@ export function AppearanceSection() {
         <ThemeChoiceRow />
       </SettingGroup>
       <SettingGroup>
-        <LayoutRow />
+        <SidebarRows />
       </SettingGroup>
       <FontRows />
       <TypographyGroup />

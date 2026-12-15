@@ -1,8 +1,11 @@
 use super::*;
+use crate::http::ApiFailure;
+use crate::http::access::Access;
 use axum::Router;
 use axum::http::StatusCode;
 use axum::middleware::from_fn_with_state;
 use axum::routing::any;
+use std::sync::Arc;
 
 /// Every enforced route behind a stub handler that does nothing: the layer refuses a request with no key or a wrong one and
 /// lets the right key through, for routes that must never be called for real in a test (updates, workspace, engines).

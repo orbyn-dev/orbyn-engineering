@@ -53,7 +53,7 @@ fn available_state_switches_mode_and_publishes_shell_event() {
             &shell,
             SetIdeMode {
                 mode: IdeMode::Ide,
-                dock: Some(IdeDockState::Hidden),
+                dock: Some(IdeDockState::Docked),
             },
         )
         .unwrap();

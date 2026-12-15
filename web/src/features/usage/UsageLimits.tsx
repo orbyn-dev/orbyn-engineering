@@ -1,5 +1,5 @@
 import { Loader2 } from "lucide-react";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { EngineLimits, EngineStatus, LimitsOverview } from "../../api/types";
 import { NativeButton, StatusPill } from "../../ui/native";
 import { ProviderLogo } from "../../product/ui/ProviderLogo";
@@ -49,7 +49,25 @@ function NotReportedRow({ label, note }: { label: string; note?: string }) {
 }
 
 /** A quota window: bar, percentage and reset time. Near the cap and at it stay in neutral ink (usage-claude-windows-near). */
-function WindowRow({ name, used, resets }: { name: string; used: number; resets: string | null }) {
+function WindowRow({ name, used, resets, onCheck }: { name: string; used: number; resets: string | null; onCheck?(): void }) {
+  const [, tick] = useState(0);
+  const remaining = resets ? Date.parse(resets) - Date.now() : Number.NaN;
+  useEffect(() => {
+    if (!(remaining > 0)) return;
+    const timer = window.setTimeout(() => tick((n) => n + 1), Math.min(60_000, remaining));
+    return () => window.clearTimeout(timer);
+  }, [remaining]);
+  if (remaining <= 0 || !Number.isFinite(used) || used < 0) {
+    return (
+      <div className="limit-win limit-win-plain" role="group" aria-label={name}>
+        <div>
+          <b>{name}</b>
+          <small>{remaining <= 0 ? "This window ended. Check again for the current limit." : "Usage not reported."}</small>
+        </div>
+        {onCheck ? <NativeButton size="sm" variant="secondary" onClick={onCheck}>Check again</NativeButton> : null}
+      </div>
+    );
+  }
   const percent = Math.min(100, Math.max(0, Math.round(used)));
   const reset = resetText(resets);
   const state = percent >= 100 ? "Limit reached" : percent >= 90 ? "Near the limit" : null;
@@ -165,7 +183,7 @@ export function LimitsView({ data, nameOf, engines, onCheck, onRetry }: LimitsVi
             </div>
           ) : codexWindows.length > 0 ? (
             codexWindows.map((entry) => (
-              <WindowRow key={entry.id} name={windowName(entry.label, entry.window_minutes)} used={entry.used_percent} resets={entry.resets_at} />
+              <WindowRow onCheck={onCheck} key={entry.id} name={windowName(entry.label, entry.window_minutes)} used={entry.used_percent} resets={entry.resets_at} />
             ))
           ) : (
             <NotReportedRow label="Subscription window" />

@@ -37,12 +37,27 @@ pub fn routes() -> Router<AppState> {
 async fn file_action(
     State(state): State<AppState>,
     Path((id, worktree)): Path<(String, String)>,
+    Query(query): Params,
     ApiJson(action): ApiJson<ExplorerFileAction>,
 ) -> ApiResult<impl IntoResponse> {
-    state
-        .core
-        .explorer_file_action(&id, &worktree, &action, LOCAL_USER)
-        .await?;
+    if let Some(revision) = query.get("checkout_revision") {
+        state
+            .core
+            .code_checkout(&id, &worktree, repo_id_of(&query), revision)
+            .await?
+            .file_action(action, LOCAL_USER)
+            .await?;
+    } else {
+        if repo_id_of(&query).is_some() {
+            return Err(
+                CoreError::Invalid("Reopen the checkout before changing files.".into()).into(),
+            );
+        }
+        state
+            .core
+            .explorer_file_action(&id, &worktree, &action, LOCAL_USER)
+            .await?;
+    }
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 

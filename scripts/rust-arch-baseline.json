@@ -25,10 +25,10 @@
     "crates/orbyn-core/src/project/workspace.rs": 2147,
     "crates/orbyn-core/src/repos/tests.rs": 1995,
     "crates/orbyn-core/src/source_control/forge/tests.rs": 1621,
-    "crates/orbyn-core/src/source_control/git.rs": 1636,
+    "crates/orbyn-core/src/source_control/git.rs": 1618,
     "crates/orbyn-core/src/tools/mcp/tools/tests.rs": 3327,
     "crates/orbyn-host/src/child_env.rs": 1570,
-    "crates/orbynd/src/routes/classes.rs": 1506,
+    "crates/orbynd/src/routes/classes.rs": 1504,
     "crates/orbynd/src/routes/crew/crew.rs": 1661,
     "crates/orbynd/tests/crew/crew_live_delegation.rs": 2794,
     "crates/orbynd/tests/engines/drivers.rs": 1502

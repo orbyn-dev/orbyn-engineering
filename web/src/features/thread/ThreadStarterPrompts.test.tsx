@@ -230,7 +230,7 @@ describe("x-chat-suggest empty-thread starter prompts", () => {
     expect(composerCss).toMatch(/\.hero\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s);
   });
 
-  it("exits DraftHero and shows ThreadDelegationCard and RunStatusLine when crewChannel has bots (direct @Bot from DraftView)", async () => {
+  it("exits DraftHero and shows a single delegated run when crewChannel has bots (direct @Bot from DraftView)", async () => {
     useConnection.setState({ crewPreview: true });
     vi.spyOn(crewFeature, "getThreadBots").mockResolvedValue({
       thread_id: "t-direct-bot",
@@ -264,6 +264,8 @@ describe("x-chat-suggest empty-thread starter prompts", () => {
     const card = await screen.findByRole("region", { name: "Delegated bots" });
     expect(within(card).getByText("Builder")).toBeVisible();
     expect(screen.queryByRole("group", { name: "Suggestions" })).toBeNull();
-    expect(screen.getByText("1 bot waiting")).toBeVisible();
+    expect(screen.getByText("1 needs you")).toBeVisible();
+    expect(within(card).getByRole("button", { name: "Review Builder" })).toBeVisible();
+    expect(card.querySelector(".spin")).toBeNull();
   });
 });

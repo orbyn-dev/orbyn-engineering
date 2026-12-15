@@ -226,7 +226,8 @@ describe("the catalog", () => {
   );
 
   it("only uses mock scenarios that exist", () => {
-    const api = readFileSync(join(web, "mock/api.ts"), "utf8");
+    const api = ["api/types.ts", "api/reset.ts", "flow.ts"]
+      .map((file) => readFileSync(join(web, "mock", file), "utf8")).join("\n");
     for (const [id, frame] of Object.entries(catalog)) {
       if (frame.scenario) expect(api, id).toContain(`"${frame.scenario}"`);
     }

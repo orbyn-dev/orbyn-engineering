@@ -52,7 +52,7 @@ it("opens the Menu popup with the four groups, closes with Escape and returns fo
   expect(within(menu).getByText("Edit")).toBeInTheDocument();
   expect(within(menu).getByText("View")).toBeInTheDocument();
   expect(within(menu).getByText("Window")).toBeInTheDocument();
-  expect(within(menu).getByRole("menuitem", { name: /^New Thread$/ })).toHaveFocus();
+  expect(within(menu).getByRole("menuitem", { name: /^New chat$/ })).toHaveFocus();
 
   await user.keyboard("{ArrowDown}");
   expect(within(menu).getByRole("menuitem", { name: named("Settings...") })).toHaveFocus();
@@ -71,7 +71,7 @@ it("closes when the person presses outside it", async () => {
 
 it("sends every shell item's id", async () => {
   const items = [
-    ["New Thread", "new-thread"],
+    ["New chat", "new-thread"],
     ["Settings...", "settings"],
     ["Check for Updates...", "check-updates"],
     ["Close Window", "close-window"],
@@ -125,4 +125,13 @@ it("runs the Edit items in the page and keeps their shortcuts", async () => {
   expect(within(menu).getByText("Ctrl+=")).toBeInTheDocument();
   expect(within(menu).getByText("Ctrl+-")).toBeInTheDocument();
   expect(within(menu).getByText("Ctrl+M")).toBeInTheDocument();
+});
+
+it("does not show Chat actions over the Code workspace", async () => {
+  render(<WindowMenu code />);
+  const { menu } = await openMenu();
+  for (const label of ["New chat", "Toggle Sidebar", "Command Palette"]) {
+    expect(within(menu).queryByRole("menuitem", { name: named(label) })).toBeNull();
+  }
+  expect(within(menu).getByRole("menuitem", { name: named("Settings...") })).toBeVisible();
 });

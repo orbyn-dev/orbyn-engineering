@@ -211,7 +211,7 @@ describe("the tasklist frames", () => {
     const first = renderEvents(promptEvents("Fix the login redirect."));
     expect(screen.getByText("Fix the login redirect.")).toBeInTheDocument();
     // Stage draws "Working… no task list."; app renders the Working status row with no Plan row.
-    expect(screen.getByRole("status")).toHaveTextContent(/^Working for /);
+    expect(screen.getByRole("status")).toHaveTextContent("Thinking");
     expect(screen.queryByRole("region", { name: "Plan" })).toBeNull();
     expect(screen.queryByText("Updated plan")).toBeNull();
     first.unmount();

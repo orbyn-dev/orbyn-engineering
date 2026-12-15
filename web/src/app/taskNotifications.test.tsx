@@ -111,7 +111,7 @@ it("s-x-task-notify: offers View, which opens the task, and sends a system notic
   expect(toast?.action?.label).toBe("View");
   expect(sent).toEqual([]);
   toast?.action?.run();
-  expect(window.location.hash).toBe(`#/settings/tasks?task=${base.id}`);
+  expect(window.location.hash).toBe(`#/tasks?task=${base.id}`);
 
   focus.mockReturnValue(false);
   history.mockResolvedValue([run("r3", "failed")]);

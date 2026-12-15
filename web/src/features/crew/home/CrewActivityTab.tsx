@@ -150,6 +150,7 @@ function BotReports({ bots, error }: { bots: ActivityBot[]; error: string | null
     <div className="ch-assignment-bots">
       {bots.map((bot) => (
         <div key={JSON.stringify([bot.threadId, bot.id])} className="ch-assignment-bot">
+          <BotFace role={bot.botRole} phaseSeed={bot.id} state={botStateForPlainStatus(bot.status)} size={24} animated={false} />
           <span>
             <strong>{bot.name}</strong> · {PLAIN_STATUS[bot.status].label}
             {bot.summary && bot.summary !== error ? <span className="ch-bot-result">{bot.summary}</span> : null}
@@ -289,7 +290,7 @@ function CrewActivityContent({
 
       <section className="ch-reviewer-ledger" aria-label="Reviewer ledger">
         <div className="ch-ledger-head">
-          <BotFace role="reviewer" state={attentionCount > 0 ? "waiting" : "idle"} size={24} halo animated={animated} />
+          <BotFace role="reviewer" phaseSeed="reviewer" state={attentionCount > 0 ? "waiting" : "idle"} size={24} halo animated={animated} />
           <strong>Reviewer ledger</strong>
         </div>
         <div className="ch-ledger-counts">
@@ -303,7 +304,7 @@ function CrewActivityContent({
         <SemReviewCertificate
           projectId={project.id}
           animated={animated}
-          icon={<BotFace role="reviewer" size={24} halo animated={animated} />}
+          icon={<BotFace role="reviewer" phaseSeed="reviewer" size={24} halo animated={animated} />}
         />
       ) : null}
 
@@ -332,7 +333,7 @@ function CrewActivityContent({
             const canOpen = Boolean(item.threadId || item.taskId);
             return (
               <article key={item.id} className="ch-pv-row" role="listitem">
-                <BotFace role={item.botRole} state={botStateForPlainStatus(item.plainStatus)} size={28} halo animated={animated} />
+                <BotFace role={item.botRole} phaseSeed={item.bots?.[0]?.id ?? item.botName} state={item.botState} size={28} halo animated={animated && item.active} />
                 <div className="ch-pv-main">
                   <div className="ch-pv-title">
                     {canOpen ? (

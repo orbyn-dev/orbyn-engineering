@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useUi } from "../../product/state/ui";
 import { useSnapshot } from "./runtime";
 import { SnapshotButton } from "./SnapshotButton";
@@ -20,12 +20,14 @@ export interface SnapshotDraftFlow {
 export function useSnapshotDraftFlow({
   kind,
   threadId,
+  scopeKey = threadId,
   label,
   disabled = false,
   receive,
 }: {
   kind: "thread" | "draft";
   threadId: string | null;
+  scopeKey?: string | null;
   label: string;
   disabled?: boolean;
   receive(draft: SnapShotDraft): Promise<void>;
@@ -38,7 +40,6 @@ export function useSnapshotDraftFlow({
   const register = useSnapshot((store) => store.registerTarget);
   const shortcut = useUi((user) => user.snapshotShortcut);
   const [capturing, setCapturing] = useState(false);
-  const targetRef = useRef<SnapShotTarget | null>(null);
   const receiveRef = useRef(receive);
   receiveRef.current = receive;
   const labelRef = useRef(label);
@@ -46,18 +47,18 @@ export function useSnapshotDraftFlow({
 
   const target = useMemo<SnapShotTarget>(() => ({
     kind,
+    scopeKey,
     get label() {
       return labelRef.current;
     },
     receive: (draft) => receiveRef.current(draft),
     phase: (phase) => setCapturing(phase === "capturing"),
-  }), [kind]);
-  targetRef.current = target;
+  }), [kind, scopeKey]);
 
-  useEffect(() => {
-    if (disabled || status !== "ready") return;
+  useLayoutEffect(() => {
+    if (disabled || status !== "ready" || !state?.enabled) return;
     return register(target);
-  }, [disabled, register, status, target]);
+  }, [disabled, register, status, target, state?.enabled]);
 
   useEffect(() => {
     if (capture === null) setCapturing(false);

@@ -1,0 +1,17 @@
+.code-quit-files {
+  max-height: min(32dvh, 240px);
+  overflow: auto;
+  padding: 0;
+  margin-block: 12px;
+  list-style: none;
+}
+.code-quit-files li {
+  display: grid;
+  gap: 3px;
+  padding-block: 6px;
+  overflow-wrap: anywhere;
+}
+.code-quit-files span {
+  font-size: var(--text-meta);
+  color: var(--color-muted);
+}

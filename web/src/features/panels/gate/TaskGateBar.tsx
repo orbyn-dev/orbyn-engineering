@@ -45,7 +45,7 @@ export function TaskGateBar({ threadId }: { threadId: string }) {
       <section className="gate-bar" data-state="running" aria-label="Task gate">
         <div className="gate-bar-row" role="status">
           <span className="gate-bar-main">
-            <BotFace role="reviewer" state="working" size={16} animated={animated} />
+            <BotFace role="reviewer" phaseSeed="reviewer" state="working" size={16} animated={animated} />
             <Loader2 size={14} className="spin" aria-hidden />
             {gate.title}
           </span>
@@ -75,7 +75,7 @@ export function TaskGateBar({ threadId }: { threadId: string }) {
       <section className="gate-bar" data-state="passed" aria-label="Task gate">
         <div className="gate-bar-row" role="status">
           <span className="gate-bar-main">
-            <BotFace role="reviewer" state="idle" size={16} animated={animated} />
+            <BotFace role="reviewer" phaseSeed="reviewer" state="idle" size={16} animated={animated} />
             <Check size={14} aria-hidden />
             {gate.title}
           </span>
@@ -106,7 +106,7 @@ export function TaskGateBar({ threadId }: { threadId: string }) {
     return (
       <section className="gate-bar" data-state="selected" aria-label="Task gate">
         <div className="gate-bar-row" role="status">
-          <BotFace role="reviewer" state="idle" size={16} animated={animated} />
+          <BotFace role="reviewer" phaseSeed="reviewer" state="idle" size={16} animated={animated} />
           <span className="pill">{gate.statusLabel}</span>
           <span className="gate-bar-detail">{gate.countLabel}</span>
           {selected ? <span className="gate-bar-main">{selected.title}</span> : null}
@@ -141,7 +141,7 @@ export function TaskGateBar({ threadId }: { threadId: string }) {
     <section className="gate-bar" data-state="error" aria-label="Task gate">
       <div className="gate-bar-row" role="alert">
         <span className="gate-bar-main">
-          <BotFace role="reviewer" state="failed" size={16} animated={animated} />
+          <BotFace role="reviewer" phaseSeed="reviewer" state="failed" size={16} animated={animated} />
           <X size={14} aria-hidden />
           {gate.title}
         </span>

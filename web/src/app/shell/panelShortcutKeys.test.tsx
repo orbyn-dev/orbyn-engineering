@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { KeybindingRule } from "../../api/types";
 import { useUi } from "../../product/state/ui";
 import { installMockFetch, setViewportWidth } from "../../test-support";
+import "../routeScreens.test-support";
 import { App } from "../App";
 
 /**
@@ -20,6 +21,7 @@ let keymapRequested = false;
 
 beforeEach(() => {
   installMockFetch();
+  useUi.getState().setPrefs({ welcomeDone: true });
   keymapRequested = false;
   const inner = globalThis.fetch;
   vi.stubGlobal("fetch", (input: string, init?: RequestInit) => {
@@ -44,13 +46,13 @@ const waitForKeymap = async () => {
 };
 
 async function openPanel(user: UserEvent) {
-  window.location.hash = "#/threads/t-approval";
+  window.location.hash = "#/threads/t-done";
   render(<App />);
   await screen.findByRole("button", { name: "Show side panel" }, { timeout: 8000 });
   // The dispatcher needs the keymap, which loads asynchronously.
   await waitForKeymap();
   await user.click(screen.getByRole("button", { name: "Show side panel" }));
-  return screen.getByRole("complementary", { name: "Thread context" });
+  return screen.findByRole("complementary", { name: "Thread context" });
 }
 
 describe("right panel shortcut keys (K42)", () => {
@@ -73,7 +75,7 @@ describe("right panel shortcut keys (K42)", () => {
 
   it("keeps both chords to the open panel", async () => {
     const user = userEvent.setup();
-    window.location.hash = "#/threads/t-approval";
+    window.location.hash = "#/threads/t-done";
     render(<App />);
     await screen.findByRole("button", { name: "Show side panel" }, { timeout: 8000 });
     await waitForKeymap();

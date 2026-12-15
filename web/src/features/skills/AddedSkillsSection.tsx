@@ -72,7 +72,7 @@ export function ProposedGroup({ items }: { items: ProposedSkill[] }) {
  * The skills a person approved from Crew proposals: Personal, and above Built in (KC9, Added from lessons).
  * Expanded on wide desktop; grouped into an accessible collapsible list on narrow widths (<= 640 px).
  */
-export function AddedGroup({ items }: { items: AddedSkill[] }) {
+export function AddedGroup({ items, projectId }: { items: AddedSkill[]; projectId?: string }) {
   const narrow = useNarrowAddedGroup();
   const [expanded, setExpanded] = useState(false);
   const listId = useId();
@@ -108,7 +108,7 @@ export function AddedGroup({ items }: { items: AddedSkill[] }) {
               <div className="skills-card skills-card-static" key={`${skill.repo.id}:${skill.name}`}>
                 <span className="skills-row-main">
                   <strong>
-                    <a className="skills-added-link" href={routeHref({ name: "skills", skill: skill.name })}>
+                    <a className="skills-added-link" href={routeHref({ name: "skills", projectId, skill: skill.name })}>
                       {skill.name}
                     </a>
                   </strong>

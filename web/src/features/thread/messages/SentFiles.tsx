@@ -4,6 +4,7 @@ import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { TimelineThread } from "../timeline/timelineThread";
 import { FileTypeIcon } from "../../content";
+import { openChatSource } from "./ChatSourceLinks";
 import { fileLinkTarget } from "../../../lib/links";
 import type { SentAttachment } from "../../../product/timeline/types";
 
@@ -83,8 +84,8 @@ export function SentFiles({
   const reveal = (path: string) => {
     const thread = threadId ? useWorkspace.getState().threads[threadId] : null;
     const target = fileLinkTarget(path, thread?.cwd);
-    if (!target || !thread) return;
-    useUi.getState().revealFile(target.path, target.line, { threadId: thread.id, cwd: thread.cwd });
+    if (!target) return useUi.getState().pushToast("This path cannot be opened in Code.");
+    openChatSource(threadId, target.path, target.line, path);
   };
 
   const paths = sentPaths(text);

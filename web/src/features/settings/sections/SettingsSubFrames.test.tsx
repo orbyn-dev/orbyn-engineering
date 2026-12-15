@@ -111,11 +111,11 @@ it("s-x-appearance-display: Light and Dark theme, Contrast, Font smoothing, Effo
 });
 
 it("s-x-appearance-sizes: each size says its range and default, has a px field and Reset, and a Preview card shows the chat and code sizes", () => {
-  useUi.getState().setPrefs({ typography: { ...useUi.getState().typography, uiSize: 16, chatSize: 14, codeSize: 13, terminalSize: 12 } });
+  useUi.getState().setPrefs({ typography: { ...useUi.getState().typography, uiSize: 16, chatSize: 16, codeSize: 13, terminalSize: 12 } });
   render(<AppearanceSection />);
   const expected: [string, string, string][] = [
     ["Interface size", "Sidebar, settings and menus. Applied as page zoom: 16 = 100%.", "12–22 · default 16"],
-    ["Chat size", "Messages and tool calls", "11–22 · default 14"],
+    ["Chat size", "Messages and tool calls", "11–22 · default 16"],
     ["Code size", "Diffs, code blocks and files", "10–22 · default 13"],
     ["Terminal size", "The terminal tab", "8–24 · default 12"],
   ];
@@ -129,7 +129,7 @@ it("s-x-appearance-sizes: each size says its range and default, has a px field a
   expect(screen.getByText("The redirect ignores the next parameter.")).toBeVisible();
   expect(screen.getByText('const next = params.get("next");')).toBeVisible();
   const chat = screen.getByRole("spinbutton", { name: "Chat size" });
-  fireEvent.change(chat, { target: { value: "16" } });
+  fireEvent.change(chat, { target: { value: "18" } });
   expect(screen.getByRole("button", { name: "Reset Chat size" })).toBeEnabled();
 });
 

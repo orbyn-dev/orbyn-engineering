@@ -1,13 +1,11 @@
-import { useMemo, useState, type JSX } from "react";
+import { useMemo, type JSX } from "react";
 import type { Project } from "../../../api/types";
 import { useModelStore } from "../../../product/state/modelStore";
 import { useUi } from "../../../product/state/ui";
 import { ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { NativeButton, StatusPill } from "../../../ui/native";
 import { BotFace } from "../bot-faces";
-import { CrewHubPlanPeek } from "../redesign/CrewHubPlanPeek";
-import { LivingCollabStrip } from "../redesign/LivingCollabStrip";
-import { isActiveBotState, resolveCrewRoleCard } from "../redesign/crewRedesignModel";
+import { resolveCrewRoleCard } from "../redesign/crewRedesignModel";
 import { BOT_ROLE_LABELS } from "./botRole";
 import type { NeedsState } from "../needsyou/useNeedsYou";
 import { TeamRequests, TeamResults, TeamWork } from "./TeamOverview";
@@ -67,10 +65,7 @@ export function CrewTeamTab({
   const bannerKey = useCrewProfiles((state) => {
     const statusOf = (id: string): ProjectSetupStatus =>
       state.projects[id]?.status ?? "unconfigured";
-    const target =
-      selectedProject && needsSetup(statusOf(selectedProject.id))
-        ? selectedProject
-        : projects.find((project) => needsSetup(statusOf(project.id)));
+    const target = selectedProject && needsSetup(statusOf(selectedProject.id)) ? selectedProject : null;
     return target ? `${target.id}::${statusOf(target.id)}` : "";
   });
 
@@ -98,23 +93,14 @@ export function CrewTeamTab({
     [roles, team],
   );
 
-  const [pickedPeekRoleId, setPickedPeekRoleId] = useState<string | null>(null);
-  const defaultPeekRoleId =
-    resolvedCards.find((card) => isActiveBotState(card.state))?.role.id ??
-    resolvedCards[0]?.role.id ??
-    null;
-  const selectedPeekRoleId =
-    pickedPeekRoleId && resolvedCards.some((card) => card.role.id === pickedPeekRoleId)
-      ? pickedPeekRoleId
-      : defaultPeekRoleId;
-
   return (
     <div className="ch-body cr-hub-body">
       <TeamRequests needs={needs} onReview={onReviewRequest} />
       <TeamWork team={team} />
 
-      <section className="ch-overview">
+      <section className="ch-overview ch-roster">
         <h2>Your crew</h2>
+        {roles.length === 0 ? <p>No roles are enabled. Choose Add bot to set up this project.</p> : null}
         <div
           className="ch-team-grid cr-team-grid"
           role="list"
@@ -123,7 +109,6 @@ export function CrewTeamTab({
           {resolvedCards.map((card) => {
             const { role, canonical, state, pillLabel, tone, taskLine, sessions, unavailable } =
               card;
-            const isPeeked = role.id === selectedPeekRoleId;
             return (
               <article
                 key={role.id}
@@ -131,7 +116,6 @@ export function CrewTeamTab({
                 role="listitem"
                 aria-label={role.name}
                 data-presence={unavailable ? "unknown" : state}
-                data-peeked={isPeeked ? "true" : "false"}
               >
                 <div className="ch-bot-head">
                   <div className="ch-bot-identity">
@@ -142,13 +126,13 @@ export function CrewTeamTab({
                       reaction={team.reactions[canonical]}
                       halo
                       animated={animated && !unavailable}
-                      phaseSeed={role.id}
+                      phaseSeed={sessions[0]?.botId ?? role.id}
                     />
                     <div className="ch-bot-titles">
                       <h3 className="ch-card-title">{role.name}</h3>
-                      <span className="ch-card-role">
-                        {BOT_ROLE_LABELS[role.role]}
-                      </span>
+                      {role.name !== BOT_ROLE_LABELS[role.role] && (
+                        <span className="ch-card-role">{BOT_ROLE_LABELS[role.role]}</span>
+                      )}
                     </div>
                   </div>
                   <StatusPill tone={tone} label={pillLabel} />
@@ -185,36 +169,12 @@ export function CrewTeamTab({
                       />
                     ) : null}
                   </div>
-                  <NativeButton
-                    variant="primary"
-                    size="sm"
-                    className="cr-pill-btn"
-                    aria-pressed={isPeeked}
-                    onClick={() => setPickedPeekRoleId(role.id)}
-                  >
-                    Peek
-                  </NativeButton>
                 </div>
               </article>
             );
           })}
         </div>
       </section>
-
-      <LivingCollabStrip
-        cards={resolvedCards}
-        selectedRoleId={selectedPeekRoleId}
-        animated={animated}
-        onSelectRole={setPickedPeekRoleId}
-      />
-
-      <CrewHubPlanPeek
-        cards={resolvedCards}
-        selectedRoleId={selectedPeekRoleId}
-        team={team}
-        needs={needs}
-        animated={animated}
-      />
 
       <TeamResults team={team} />
 
@@ -225,7 +185,8 @@ export function CrewTeamTab({
         >
           <BotFace
             role="chief_of_staff"
-            state="thinking"
+            phaseSeed="chief"
+            state={bannerStatus === "probing" ? "thinking" : "idle"}
             size={28}
             halo
             animated={animated}

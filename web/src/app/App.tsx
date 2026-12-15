@@ -1,3 +1,4 @@
+import { CodeQuitGuard } from "./shell/quit/CodeQuitGuard";
 import { Suspense, lazy, useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { ApiFailure, api, setUnauthorizedHandler } from "../api/client";
 import { followEnvironmentTheme } from "../api/environmentEvents";
@@ -203,6 +204,7 @@ function BootedApp() {
           ) : (
             <>
               <LauncherRuntime />
+              <CodeQuitGuard />
               <Shell />
             </>
           )}

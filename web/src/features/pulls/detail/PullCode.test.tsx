@@ -9,6 +9,7 @@ import type { PullFile, PullRequestDetail } from "../../../api/types";
 import { useAsync } from "../../../lib/useAsync";
 import { fileTabId, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
+import * as codeNavigation from "../../../product/state/codeNavigation";
 import { numberedPatch, PullCode } from "./PullCode";
 import { useReviewRevision } from "./reviewRevision";
 import { PullRepoScope } from "./pullRepo";
@@ -348,7 +349,8 @@ describe("reading the files", () => {
 });
 
 describe("opening a file from the pull request", () => {
-  it("opens the file in an explorer tab from the pulls page without toggling the diff details", async () => {
+  it("opens the file in Code from the pulls page without toggling the diff details", async () => {
+    const open = vi.spyOn(codeNavigation, "openCodeLocation").mockResolvedValue(undefined);
     const user = userEvent.setup();
     render(<Shared load={async () => [file()]} />);
     await screen.findByText("auth/login.ts");
@@ -357,8 +359,7 @@ describe("opening a file from the pull request", () => {
     await user.click(screen.getByRole("button", { name: "Open the file auth/login.ts" }));
     expect(pullsApi.projectWorktrees).toHaveBeenCalledWith("p", undefined);
     await waitFor(() => {
-      expect(useUi.getState().panelOpen).toBe(true);
-      expect(useUi.getState().panelTab).toBe(fileTabId({ kind: "explorer", projectId: "p", worktreeId: "wt-main", path: "auth/login.ts" }));
+      expect(open).toHaveBeenCalledWith({ project_id: "p", worktreeId: "wt-main", path: "auth/login.ts", line: null, column: null, switch_to_ide: true });
     });
     expect(disclosure).toHaveAttribute("data-open", "true");
   });
@@ -380,7 +381,8 @@ describe("opening a file from the pull request", () => {
     expect(useUi.getState().panelTab).toBe(fileTabId({ kind: "thread", path: "auth/login.ts", repoId: "r2" }));
   });
 
-  it("passes repo_id to worktrees and the explorer file tab for a multi-repo pull request page", async () => {
+  it("passes repo_id to worktrees and Code for a multi-repo pull request page", async () => {
+    const open = vi.spyOn(codeNavigation, "openCodeLocation").mockResolvedValue(undefined);
     const user = userEvent.setup();
     render(
       <PullRepoScope repoId="r2">
@@ -391,9 +393,7 @@ describe("opening a file from the pull request", () => {
     await user.click(screen.getByRole("button", { name: "Open the file auth/login.ts" }));
     expect(pullsApi.projectWorktrees).toHaveBeenCalledWith("p", "r2");
     await waitFor(() =>
-      expect(useUi.getState().panelTab).toBe(
-        fileTabId({ kind: "explorer", projectId: "p", worktreeId: "wt-main", path: "auth/login.ts", repoId: "r2" }),
-      ),
+      expect(open).toHaveBeenCalledWith({ project_id: "p", worktreeId: "wt-main", path: "auth/login.ts", repoId: "r2", line: null, column: null, switch_to_ide: true }),
     );
   });
 

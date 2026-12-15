@@ -61,7 +61,9 @@ beforeEach(() => {
 describe("the Browser start view's profiles, servers and recent pages", () => {
   it("says a private tab keeps its pages out of history, and says nothing otherwise", async () => {
     serveAll();
+    useUi.setState({ recentUrls: ["https://example.com/last-page"] });
     open({ isPrivate: true });
+    expect(screen.queryByRole("list", { name: "Recent pages" })).toBeNull();
     expect(await screen.findByText("This tab is private: its pages stay out of your history.")).toBeInTheDocument();
   });
 

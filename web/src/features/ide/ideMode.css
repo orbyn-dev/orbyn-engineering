@@ -1,4 +1,4 @@
-/* ADE ↔ IDE mode switch and native docked expand button. */
+/* Chat and Code share a compact workspace switch. */
 .ide-mode-switch {
   display: inline-flex;
   align-items: center;
@@ -35,8 +35,7 @@
   background: var(--color-rowHover);
 }
 
-.ide-mode-switch .ide-mode-btn:active:not(:disabled),
-.native-btn.ide-expand-btn:active:not(:disabled) {
+.ide-mode-switch .ide-mode-btn:active:not(:disabled) {
   transform: scale(0.98);
 }
 
@@ -46,56 +45,16 @@
   box-shadow: 0 1px 2px var(--color-shadow);
 }
 
-.ide-mode-switch .ide-mode-btn:focus-visible,
-.native-btn.ide-expand-btn:focus-visible {
+.ide-mode-switch .ide-mode-btn:focus-visible {
   outline: 2px solid var(--color-focus);
   outline-offset: 1px;
 }
 
-.ide-mode-switch .ide-mode-btn:disabled,
-.native-btn.ide-expand-btn:disabled {
+.ide-mode-switch .ide-mode-btn:disabled {
   opacity: 0.6;
   cursor: default;
 }
 
-.native-btn.ide-expand-btn {
-  display: inline-flex;
-  align-items: center;
-  flex: none;
-  gap: 5px;
-  height: 26px;
-  padding: 0 8px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-7);
-  background: var(--color-surface);
-  color: var(--color-textSoft);
-  font-family: var(--font-sans);
-  font-size: var(--text-caption);
-  font-weight: 500;
-  line-height: 1;
-  cursor: pointer;
-  transition: transform var(--m-fast) var(--m-out), opacity var(--m-fast) var(--m-out), background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io), border-color var(--m-fast) var(--m-io);
-}
-
-.native-btn.ide-expand-btn:hover:not(:disabled) {
-  background: var(--color-rowHover);
-  border-color: var(--color-borderHover);
-  color: var(--color-text);
-}
-
 @media (max-width: 420px) {
-  .ide-mode-switch .ide-mode-btn {
-    padding: 0 6px;
-  }
-  .ide-expand-btn span {
-    max-width: 96px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-}
-
-/* Docked IDE live thread mode: hide the outer ADE navigation rail without unmounting <main>. */
-.shell[data-ide-dock="true"] > .sidebar,
-.shell[data-ide-dock="true"] [data-sidebar-toggle] {
-  display: none;
+  .ide-mode-switch .ide-mode-btn { padding-inline: 6px; }
 }

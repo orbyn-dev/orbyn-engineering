@@ -14,6 +14,7 @@ Projects and the files inside them, and the one managed workspace that holds the
 | `project_image_import` | A project image chosen outside the project |
 | `project_image_picker` | Searching a project for candidate images |
 | `explorer` | A project's worktrees and their removal, lazy file reads, guarded user file actions (also for a thread's file `mutate`), and focus-scoped native watches |
+| `explorer::checkout` | Code checkout identity, revision-checked saves, search, Git index operations and person-owned terminals |
 | `files` | Reading and editing a thread's checkout inside its write scope |
 | `file_bytes` | Raw bytes of a checkout file for media and binary views |
 | `outside_files` | Read-only files outside a thread's checkout |

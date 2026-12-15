@@ -7,7 +7,7 @@ import type { Project } from "../../../api/types";
 import { useWorkspace } from "../../../product/state/workspace";
 import { wireWrites } from "../../../wire.test-support";
 import { installMockFetch } from "../../../test-support";
-import { ScheduledTasksPage, ScheduledTasksSection } from "./ScheduledTasks";
+import { ScheduledTaskDefaults, ScheduledTasksPage, ScheduledTasksSection } from "./ScheduledTasks";
 import { cadence, nextFiring } from "./scheduleTime";
 
 afterEach(() => { vi.restoreAllMocks(); });
@@ -41,22 +41,23 @@ it("opens the editor straight away from an Edit link", async () => {
   expect(await screen.findByRole("dialog", { name: "Edit scheduled task" })).toBeVisible();
 });
 
-it.each(["#/settings/tasks", "#/tasks"])("keeps detail in %s after Cancel, reload and a same-ID edit link", async (base) => {
+it.each(["#/settings/tasks", "#/tasks"])("keeps the linked task from %s in Work after Edit, Cancel and reload", async (base) => {
   ready();
   const detail = `${base}?task=task-review`;
   window.location.hash = detail;
   installMockFetch();
   const user = userEvent.setup();
-  const Page = base === "#/tasks" ? ScheduledTasksPage : ScheduledTasksSection;
+  const Page = ScheduledTasksPage;
+  const canonical = "#/tasks?task=task-review";
   const view = render(<Page />);
   expect(await screen.findByRole("heading", { name: "Daily review" })).toBeVisible();
   expect(window.location.hash).toBe(detail);
   await user.click(screen.getByRole("button", { name: "Edit" }));
   const dialog = await screen.findByRole("dialog", { name: "Edit scheduled task" });
-  expect(window.location.hash).toBe(`${detail}&edit=1`);
+  expect(window.location.hash).toBe(`${canonical}&edit=1`);
   await user.type(within(dialog).getByLabelText("Name"), " draft");
   await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
-  expect(window.location.hash).toBe(detail);
+  expect(window.location.hash).toBe(canonical);
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.getByRole("heading", { name: "Daily review" })).toBeVisible();
   view.unmount();
@@ -64,15 +65,8 @@ it.each(["#/settings/tasks", "#/tasks"])("keeps detail in %s after Cancel, reloa
   expect(await screen.findByRole("heading", { name: "Daily review" })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Scheduled tasks" }));
   expect(await screen.findByRole("table", { name: "Tasks" })).toBeVisible();
-  expect(window.location.hash).toBe(base);
-  // Remounting Settings may repeat the defaults query. Every request must be read-only.
-  const requests = wireWrites();
-  if (base === "#/settings/tasks") {
-    expect(requests.length).toBeGreaterThan(0);
-    for (const request of requests) expect(request).toEqual({
-      method: "POST", path: "/api/settings/preferences/query", body: { scope: {}, keys: ["task_skip_near_limit"] },
-    });
-  } else expect(requests).toEqual([]);
+  expect(window.location.hash).toBe("#/tasks");
+  expect(wireWrites()).toEqual([]);
 });
 
 it.each(["", "&edit=1"])("explains unavailable tasks without silently changing the link (%s)", async (suffix) => {
@@ -106,7 +100,7 @@ it("keeps the saved UTC offset when editing a fixed schedule on a different devi
     expect(JSON.parse(String(call?.[1]?.body)).schedule).toMatchObject({ kind: "fixed_time", time: "09:00", utc_offset_minutes: 0 });
   });
   await waitFor(() => expect(dialog).not.toBeInTheDocument());
-  expect(window.location.hash).toBe("#/settings/tasks?task=task-elsewhere");
+  expect(window.location.hash).toBe("#/tasks?task=task-elsewhere");
   expect(await screen.findByRole("heading", { name: "Explain the event log updated" })).toBeVisible();
   view.unmount();
   render(<ScheduledTasksSection />);
@@ -303,7 +297,9 @@ it("s-tasks: shows the two task defaults on the settings page, with Run while cl
   ready();
   window.location.hash = "#/settings/tasks";
   installMockFetch();
-  render(<ScheduledTasksSection />);
+  render(<ScheduledTaskDefaults />);
+  expect(screen.queryByRole("button", { name: "New task" })).toBeNull();
+  expect(screen.queryByRole("table", { name: "Tasks" })).toBeNull();
   expect(await screen.findByRole("switch", { name: "Skip a run when a limit is near" })).toBeVisible();
   expect(screen.getByText("Waits when Codex’s usage window reaches 90%+. Applies to scheduled and follow-up runs.")).toBeVisible();
   expect(screen.getByRole("switch", { name: "Notify when a run finishes or fails" })).toBeChecked();

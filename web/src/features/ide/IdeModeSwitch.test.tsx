@@ -45,13 +45,13 @@ describe("IdeModeSwitch", () => {
     cleanup();
   });
 
-  it("renders a clean ADE | IDE segmented toggle without any keyboard shortcut badges", () => {
+  it("renders a clean Chat | Code segmented toggle without any keyboard shortcut badges", () => {
     useIdeMode.setState({ status: UNAVAILABLE_STATUS });
     const { container } = render(<IdeModeSwitch />);
 
     const group = screen.getByRole("group", { name: "Workspace mode" });
-    const ade = screen.getByRole("button", { name: "ADE" });
-    const ide = screen.getByRole("button", { name: "IDE" });
+    const ade = screen.getByRole("button", { name: "Chat" });
+    const ide = screen.getByRole("button", { name: "Code" });
 
     expect(group).toContainElement(ade);
     expect(group).toContainElement(ide);
@@ -67,21 +67,19 @@ describe("IdeModeSwitch", () => {
     useIdeMode.setState({ status: UNAVAILABLE_STATUS });
     render(<IdeModeSwitch />);
 
-    fireEvent.click(screen.getByRole("button", { name: "IDE" }));
+    fireEvent.click(screen.getByRole("button", { name: "Code" }));
 
     expect(setModeSpy).not.toHaveBeenCalled();
     expect(screen.queryByRole("status")).toBeNull();
-    expect(screen.getByRole("button", { name: "IDE" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("button", { name: "ADE" })).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("button", { name: "Code" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Chat" })).toHaveAttribute("aria-pressed", "false");
     expect(effectiveMode(useIdeMode.getState())).toBe("ide");
 
-    expect(useIdeMode.getState().toggleDock()).toBe(true);
-    expect(effectiveDock(useIdeMode.getState())).toBe("hidden");
-    expect(useIdeMode.getState().toggleDock()).toBe(true);
+    expect(useIdeMode.getState().toggleDock()).toBe(false);
     expect(effectiveDock(useIdeMode.getState())).toBe("docked");
 
-    fireEvent.click(screen.getByRole("button", { name: "ADE" }));
-    expect(screen.getByRole("button", { name: "ADE" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Chat" }));
+    expect(screen.getByRole("button", { name: "Chat" })).toHaveAttribute("aria-pressed", "true");
     expect(effectiveMode(useIdeMode.getState())).toBe("ade");
   });
 
@@ -98,10 +96,11 @@ describe("IdeModeSwitch", () => {
     });
 
     expect(openFileSpy).not.toHaveBeenCalled();
+    expect(useIdeMode.getState().location).toMatchObject({ path: "src/lib.rs", line: 10, project_id: "p1" });
     expect(effectiveMode(useIdeMode.getState())).toBe("ide");
   });
 
-  it("switches to native IDE mode when available and returns via Expand to ADE", async () => {
+  it("switches to native IDE mode when available and returns via Chat", async () => {
     const setModeSpy = vi
       .spyOn(ideApi, "setMode")
       .mockResolvedValueOnce(AVAILABLE_IDE)
@@ -109,20 +108,20 @@ describe("IdeModeSwitch", () => {
     useIdeMode.setState({ status: AVAILABLE_ADE });
     render(<IdeModeSwitch />);
 
-    fireEvent.click(screen.getByRole("button", { name: "IDE" }));
+    fireEvent.click(screen.getByRole("button", { name: "Code" }));
 
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "IDE" })).toHaveAttribute("aria-pressed", "true");
+      expect(screen.getByRole("button", { name: "Code" })).toHaveAttribute("aria-pressed", "true");
     });
-    expect(setModeSpy).toHaveBeenCalledWith({ mode: "ide", dock: null });
+    expect(setModeSpy).toHaveBeenCalledWith({ mode: "ide", dock: "hidden" });
 
-    const expand = screen.getByRole("button", { name: "Expand to ADE" });
+    const expand = screen.getByRole("button", { name: "Chat" });
     expect(expand.textContent).not.toContain("⌘");
     expect(expand.textContent).not.toContain("Ctrl");
 
     fireEvent.click(expand);
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "ADE" })).toHaveAttribute("aria-pressed", "true");
+      expect(screen.getByRole("button", { name: "Chat" })).toHaveAttribute("aria-pressed", "true");
     });
     expect(setModeSpy).toHaveBeenLastCalledWith({ mode: "ade", dock: null });
   });

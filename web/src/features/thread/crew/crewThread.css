@@ -1,117 +1,74 @@
-/* Chief-of-Staff thread: Bot Face Strip, Delegation Card, Bot Session Drawer, Team|Solo toggle, and Setup Team banner. */
-
-.crew-strip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: auto;
-  margin-right: 6px;
-  flex: none;
-  overflow: visible;
-}
-
-.crew-sbot {
-  position: relative;
-  border-radius: 999px;
-  padding: 2px;
-  display: inline-grid;
-  place-items: center;
-  border: 1.5px solid transparent;
-  background: transparent;
-  cursor: pointer;
-  overflow: visible;
-  transition: border-color 140ms ease, background-color 140ms ease;
-}
-
-.crew-sbot:hover {
-  background: var(--color-hover);
-}
-
-.crew-sbot:focus-visible {
-  outline: 2px solid var(--color-focus);
-  outline-offset: 2px;
-}
-
-.crew-sbot.is-selected {
-  border-color: var(--color-text);
-  background: var(--color-selected);
-}
-
-.crew-sbadge {
-  position: absolute;
-  top: 0;
-  right: 0;
-  width: 10px;
-  height: 10px;
-  box-sizing: border-box;
-  border-radius: 999px;
-  border: 1.5px solid var(--color-surface);
-  background: var(--bot-chief);
-  z-index: 2;
-}
-
-.crew-sbadge-build {
-  background: var(--bot-build);
-}
-
-.crew-sbadge-review {
-  background: var(--bot-review);
-}
-
-.crew-sbadge-research {
-  background: var(--bot-research);
-}
-
-.crew-sbadge-waiting {
-  background: var(--color-warn);
-}
-
-.crew-sbadge-err {
-  background: var(--color-danger);
-}
-
-.crew-sbadge-idle {
-  background: var(--color-borderStrong);
-}
-
+/* Pass 617. The transcript owns the only worker disclosure. */
 .crew-delcard {
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-14);
-  background: var(--color-surface);
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  margin: 8px 0 12px;
+  min-width: 0;
+  font-size: var(--text-small);
+  color: var(--color-muted);
 }
-
-.crew-delhead {
+.crew-delhead, .crew-disclosure {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
-  padding: 8px 14px;
-  background: transparent;
-  border-bottom: 1px solid var(--color-border);
+  min-width: 0;
 }
-
-.crew-delhead-title {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--color-muted);
+.crew-delhead {
+  flex-wrap: wrap;
+  padding-block: 4px;
+}
+.crew-disclosure {
+  flex: 1 1 220px;
+  min-height: 40px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  padding: 3px 6px 3px 0;
+  cursor: pointer;
+}
+.crew-disclosure:hover, .crew-delrow[aria-current] { background: var(--color-rowHover); }
+.crew-disclosure > svg { flex: none; transition: transform var(--m-fast) var(--m-out); }
+.crew-disclosure[aria-expanded=true] > svg { transform: rotate(90deg); }
+.crew-delhead-title, .crew-delrow-name, .crew-delrow .crew-worktree-pill {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.crew-delhead-title { color: var(--color-text); font-weight: 500; }
+.crew-run-counts { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.crew-delhead .text-action { color: var(--color-warnText); min-height: 32px; }
+.crew-delrow .crew-worktree-pill { max-width: 25%; display: block; line-height: 20px; }
+.crew-delrow .crew-fpill { max-width: 45%; height: auto; min-height: 22px; white-space: normal; overflow-wrap: anywhere; }
+@container (max-width: 560px) {
+  .crew-disclosure {
+    display: grid;
+    grid-template-columns: auto minmax(0,1fr) auto;
+    gap: 2px 8px;
+    flex-basis: 100%;
+  }
+  .crew-disclosure .bf-root { grid-row: 1 / 3; }
+  .crew-disclosure > svg { grid-area: 1 / 3 / 3 / 4; }
+  .crew-run-counts { grid-column: 2; }
+  .crew-delrow { flex-wrap: wrap; }
+  .crew-delrow .crew-delrow-name { max-width: 55%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .crew-disclosure > svg { transition: none; }
 }
 
 .crew-stop-all {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 24px;
+  height: 30px;
   padding: 0 9px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--color-border);
   background: transparent;
   color: var(--color-danger);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--text-meta);
   font-weight: 500;
   cursor: pointer;
   transition: background-color var(--m-fast) var(--m-io), border-color var(--m-fast) var(--m-io);
@@ -942,14 +899,6 @@
   font-size: 12.5px;
   font-weight: 600;
   color: var(--color-text);
-  white-space: nowrap;
-}
-
-.crew-rtask {
-  font-family: var(--font-mono);
-  font-variant-ligatures: none;
-  font-size: 11px;
-  color: var(--color-muted);
   white-space: nowrap;
 }
 

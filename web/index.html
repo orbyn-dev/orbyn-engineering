@@ -9,9 +9,28 @@
     <link rel="icon" href="/favicon.ico" sizes="32x32" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon-180.png" />
+    <style>
+      .first-paint { position: fixed; inset: 0; display: grid; place-items: center; background: #fff; color: #707070; --dot: #3b82f6; }
+      .first-paint .mark { width: 64px; height: 64px; }
+      .first-paint .stage { font: 13px/1.5 system-ui, sans-serif; margin: 0; }
+      @media (prefers-color-scheme: dark) {
+        .first-paint { background: #0a0a0a; color: #939393; --dot: #60a5fa; }
+      }
+      @keyframes orbyn-arrive { from { opacity: 0; } to { opacity: 1; } }
+      .first-paint.starting .mark { animation: orbyn-arrive 140ms ease-out 400ms both; }
+      .first-paint.starting .stage { position: absolute; inset-block-start: calc(50% + 42px); animation: orbyn-arrive 140ms ease-out 2s both; }
+      @media (prefers-reduced-motion: reduce) {
+        .first-paint.starting .mark, .first-paint.starting .stage { animation-duration: 0s; }
+      }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="first-paint starting" role="status">
+        <svg id="mark" class="mark" viewBox="0 0 512 512" aria-hidden="true"><circle cx="256" cy="256" r="124.5" fill="none" stroke="currentColor" stroke-width="29"/><polyline points="202,204 262,254 202,304" fill="none" stroke="currentColor" stroke-width="29" stroke-linecap="round" stroke-linejoin="round"/><line x1="286" y1="304" x2="322" y2="304" stroke="currentColor" stroke-width="29" stroke-linecap="round"/><circle cx="344.03" cy="167.97" r="31" fill="var(--dot)"/></svg>
+        <p class="stage">Opening Orbyn Engineering…</p>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

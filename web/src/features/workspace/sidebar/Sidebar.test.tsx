@@ -64,35 +64,35 @@ it("shell-thread-row-actions: every thread row carries Snooze and Settle after i
   }
 });
 
-it("shell-project-controls: Projects get filter and add buttons, a chosen-icon or swatch per project, a New thread in project plus, and Quick jump", async () => {
+it("shell-project-controls: Projects get filter and add buttons, a chosen-icon or swatch per project, a New chat in project plus, and Quick jump", async () => {
   render(<Sidebar route={{ name: "thread", id: "frame-sb-a" }} />);
   await flushMicrotasks();
-  expect(screen.getByRole("button", { name: /Quick jump/ })).toBeVisible();
+  expect(screen.getByRole("button", { name: /^Search$/ })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Search threads" })).toBeNull();
-  const tools = screen.getByRole("button", { name: "Filter threads by project" }).closest<HTMLElement>(".side-label-tools")!;
+  const tools = screen.getByRole("button", { name: "Filter threads by project" }).closest<HTMLElement>(".sidebar-proj-hd")!;
   expect(within(tools).getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual([
-    "Toggle project files", "Filter threads by project", "Add project",
+    "Filter threads by project", "Active chats only", "Add project",
   ]);
   const first = screen.getByRole("button", { name: /orbyn-engineering/ }).closest("li")!;
   expect(first.querySelector(".project-swatch")).not.toBeNull();
-  expect(within(first).getByRole("link", { name: "New thread in orbyn-engineering" })).toHaveAttribute("title", "New thread in orbyn-engineering");
+  expect(within(first).getByRole("link", { name: "New chat in orbyn-engineering" })).toHaveAttribute("title", "New chat in orbyn-engineering");
   const plannerToggle = screen.getByRole("button", { name: /orbyn-planner/ });
   expect(plannerToggle).toHaveAttribute("aria-expanded", "false");
   expect(plannerToggle.querySelector(".group-count")).toHaveTextContent("0");
   expect(screen.queryByText("No threads yet")).toBeNull();
   const plannerHead = plannerToggle.closest("li")!;
-  expect(within(plannerHead).getByRole("link", { name: "New thread in orbyn-planner" })).toHaveAttribute("title", "New thread in orbyn-planner");
+  expect(within(plannerHead).getByRole("link", { name: "New chat in orbyn-planner" })).toHaveAttribute("title", "New chat in orbyn-planner");
   fireEvent.click(plannerToggle);
   expect(plannerToggle).toHaveAttribute("aria-expanded", "true");
   const emptyItem = plannerHead.nextElementSibling as HTMLElement;
   expect(emptyItem).toHaveClass("folder-empty");
   expect(emptyItem).toHaveTextContent("No threads");
-  expect(screen.getByRole("separator", { name: "Resize sidebar" })).toHaveAttribute("aria-valuenow", "224");
+  expect(screen.getByRole("separator", { name: "Resize sidebar" })).toHaveAttribute("aria-valuenow", "248");
   expect(screen.getByRole("separator", { name: "Resize sidebar" })).toHaveAttribute("aria-valuemin", "180");
   expect(screen.getByRole("separator", { name: "Resize sidebar" })).toHaveAttribute("aria-valuemax", "420");
 });
 
-it("shell-sidebar-dragging: drags the rail with live preview clamped to 180–420 px, commits on pointer release, double-clicks back to 224 px", () => {
+it("shell-sidebar-dragging: drags the rail with live preview clamped to 180–420 px, commits on pointer release, double-clicks back to 248 px", () => {
   const { container } = render(
     <div className="shell" style={{ "--sidebar-w": `${DEFAULT_SIDEBAR_WIDTH}px` } as CSSProperties}>
       <SidebarRail />
@@ -103,7 +103,7 @@ it("shell-sidebar-dragging: drags the rail with live preview clamped to 180–42
   rail.setPointerCapture = vi.fn();
 
   expect(rail).not.toHaveAttribute("data-dragging");
-  fireEvent.pointerDown(rail, { pointerId: 1, clientX: 224 });
+  fireEvent.pointerDown(rail, { pointerId: 1, clientX: 248 });
   expect(rail.setPointerCapture).toHaveBeenCalledExactlyOnceWith(1);
   expect(rail).toHaveAttribute("data-dragging", "true");
 
@@ -122,25 +122,25 @@ it("shell-sidebar-dragging: drags the rail with live preview clamped to 180–42
   expect(rail).toHaveAttribute("aria-valuenow", "272");
 
   fireEvent.dblClick(rail);
-  expect(useUi.getState().sidebarWidth).toBe(224);
-  expect(rail).toHaveAttribute("aria-valuenow", "224");
+  expect(useUi.getState().sidebarWidth).toBe(248);
+  expect(rail).toHaveAttribute("aria-valuenow", "248");
 });
 
-it("keeps an explicit 224px sidebar width on Windows and resets to the Windows default on double-click", () => {
+it("keeps an explicit 248px sidebar width on Windows and resets to the Windows default on double-click", () => {
   document.documentElement.dataset.windowFrame = "windows";
   render(<SidebarRail />);
   const rail = screen.getByRole("separator", { name: "Resize sidebar" });
   expect(rail).toHaveAttribute("aria-valuenow", String(WINDOWS_SIDEBAR_WIDTH));
 
-  // Stepping down from 240px with ArrowLeft lands on 224px and stays there instead of snapping back to 252px.
-  act(() => useUi.getState().setSidebarWidth(240));
-  expect(rail).toHaveAttribute("aria-valuenow", "240");
+  // Stepping down from 264px with ArrowLeft lands on 248px and stays there instead of snapping back to 252px.
+  act(() => useUi.getState().setSidebarWidth(264));
+  expect(rail).toHaveAttribute("aria-valuenow", "264");
   fireEvent.keyDown(rail, { key: "ArrowLeft" });
   expect(useUi.getState().sidebarWidth).toBe(DEFAULT_SIDEBAR_WIDTH);
   expect(useUi.getState().sidebarWidthCustom).toBe(true);
   expect(rail).toHaveAttribute("aria-valuenow", String(DEFAULT_SIDEBAR_WIDTH));
 
-  // Double-click resets back to the Windows frame default (252px) while keeping stored width at 224px.
+  // Double-click resets back to the Windows frame default (252px) while keeping stored width at 248px.
   fireEvent.dblClick(rail);
   expect(useUi.getState().sidebarWidth).toBe(DEFAULT_SIDEBAR_WIDTH);
   expect(useUi.getState().sidebarWidthCustom).toBe(false);
@@ -200,7 +200,7 @@ const engine = (id: string, name: string, installed = true, instance_of?: string
   ...(instance_of ? { instance_of } : {}),
 });
 
-it("renders the sidebar footer Engines pill with 13px ProviderLogo marks when active engines exist, and omits it when none are active", async () => {
+it("does not count installed providers as active and keeps account and preferences available", async () => {
   useWorkspace.setState({
     engines: {
       data: [
@@ -218,33 +218,15 @@ it("renders the sidebar footer Engines pill with 13px ProviderLogo marks when ac
   const { rerender } = render(<Sidebar route={{ name: "home" }} />);
   await flushMicrotasks();
 
-  const pill = screen.getByRole("link", { name: "5 active engines: Claude, Claude · Work, Codex, Gemini, Cursor" });
-  expect(pill).toHaveAttribute("href", "#/settings/providers");
-  expect(pill).toHaveAttribute("title", "Claude, Claude · Work, Codex, Gemini, Cursor active");
-  expect(pill.querySelector(".sidebar-engines-count")).toHaveTextContent("5");
-  expect(pill.querySelector(".sidebar-engines-label")).toHaveTextContent("Engines");
-  const logos = [...pill.querySelectorAll<SVGElement>("svg.provider-logo")];
-  expect(logos).toHaveLength(3);
-  expect(logos.map((svg) => svg.getAttribute("data-provider"))).toEqual(["claude", "codex", "gemini"]);
-  for (const svg of logos) {
-    expect(svg).toHaveAttribute("width", "13");
-    expect(svg).toHaveAttribute("height", "13");
-    expect(svg).toHaveAttribute("aria-hidden", "true");
-  }
-
-  rerender(<Sidebar route={{ name: "settings", section: "providers" }} />);
-  expect(screen.getByRole("link", { name: /5 active engines/ })).toHaveAttribute("aria-current", "page");
-
-  act(() => {
-    useWorkspace.setState({
-      engines: { data: [engine("aider", "Aider", false)], error: null, loading: false },
-    });
-  });
-  rerender(<Sidebar route={{ name: "home" }} />);
   expect(screen.queryByRole("link", { name: /active engine/ })).toBeNull();
+  expect(screen.getByRole("link", { name: "Account" })).toHaveAttribute("href", "#/settings/account");
+  expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute("href", "#/settings");
+  rerender(<Sidebar route={{ name: "pulls" }} returnTo={{ name: "thread", id: "frame-sb-a" }} />);
+  expect(screen.getByRole("link", { name: "Back to Chat" })).toHaveAttribute("href", "#/threads/frame-sb-a");
+  expect(screen.queryByText("Fix login redirect")).toBeNull();
 });
 
-it("filters threads inline under their project folder when Active is selected and toggles Workspace open/closed", async () => {
+it("filters chats in place and replaces the chat list when Reviews opens", async () => {
   const running: Thread = {
     ...thread("frame-sb-run", "Running deploy", "frame-sb-p1"),
     active_run: { id: "r1", thread_id: "frame-sb-run", state: "running", error: null, started_at: new Date().toISOString(), ended_at: null },
@@ -270,30 +252,23 @@ it("filters threads inline under their project folder when Active is selected an
   expect(screen.getByRole("link", { name: /Running deploy/ })).toBeVisible();
   expect(screen.getByRole("link", { name: /Broken migration/ })).toBeVisible();
 
-  fireEvent.click(screen.getByRole("tab", { name: "Active" }));
-  expect(screen.getByRole("tab", { name: "Active" })).toHaveAttribute("aria-selected", "true");
+  fireEvent.click(screen.getByRole("button", { name: "Active chats only" }));
+  expect(screen.getByRole("button", { name: "Active chats only" })).toHaveAttribute("aria-pressed", "true");
   expect(screen.queryByRole("link", { name: /Finished cleanup/ })).toBeNull();
   expect(screen.getByRole("link", { name: /Running deploy/ })).toBeVisible();
   expect(screen.getByRole("link", { name: /Broken migration/ })).toBeVisible();
   expect(screen.queryByRole("button", { name: /Working/ })).toBeNull();
 
-  const wsBtn = screen.getByRole("button", { name: "Workspace" });
-  expect(wsBtn).toHaveAttribute("aria-expanded", "false");
-  fireEvent.click(wsBtn);
-  expect(wsBtn).toHaveAttribute("aria-expanded", "true");
-  expect(screen.getByRole("link", { name: /Skills/ })).toBeVisible();
-  fireEvent.click(wsBtn);
-  expect(wsBtn).toHaveAttribute("aria-expanded", "false");
-  expect(screen.queryByRole("link", { name: /Skills/ })).toBeNull();
-
-  rerender(<Sidebar route={{ name: "skills" }} />);
-  const wsOnSkills = screen.getByRole("button", { name: "Workspace" });
-  expect(wsOnSkills).toHaveAttribute("aria-expanded", "true");
-  expect(screen.getByRole("link", { name: /Skills/ })).toBeVisible();
-  // Clicking Workspace while on a workspace route collapses it cleanly without drift.
-  fireEvent.click(wsOnSkills);
-  expect(wsOnSkills).toHaveAttribute("aria-expanded", "false");
-  expect(screen.queryByRole("link", { name: /Skills/ })).toBeNull();
+  const work = screen.getByRole("button", { name: "Work" });
+  expect(work).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(work);
+  expect(work).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByRole("link", { name: /^Reviews/ })).toHaveAttribute("href", "#/pulls");
+  rerender(<Sidebar route={{ name: "pulls" }} returnTo={{ name: "thread", id: running.id }} />);
+  expect(screen.getByRole("link", { name: /^Reviews/ })).toHaveAttribute("aria-current", "page");
+  expect(screen.getByRole("link", { name: "Back to Chat" })).toHaveAttribute("href", "#/threads/frame-sb-run");
+  for (const name of ["Skills", "Memory", "Usage"]) expect(screen.queryByRole("link", { name })).toBeNull();
+  expect(screen.queryByText("Running deploy")).toBeNull();
 });
 
 it("Active filter omits empty project folders, keeps an idle parent with an active Crew bot, and preserves roving tabIndex when the selected thread is hidden", async () => {
@@ -325,7 +300,7 @@ it("Active filter omits empty project folders, keeps an idle parent with an acti
   expect(screen.getByRole("button", { name: /orbyn-planner/ })).toBeVisible();
   expect(screen.getByRole("link", { name: /Selected idle thread/ })).toHaveAttribute("tabindex", "0");
 
-  fireEvent.click(screen.getByRole("tab", { name: "Active" }));
+  fireEvent.click(screen.getByRole("button", { name: "Active chats only" }));
   // Empty project folder is omitted, idle selected thread is hidden, idle parent with active Crew bot remains and gets tabIndex 0.
   expect(screen.queryByRole("button", { name: /orbyn-planner/ })).toBeNull();
   expect(screen.queryByRole("link", { name: /Selected idle thread/ })).toBeNull();
@@ -334,26 +309,15 @@ it("Active filter omits empty project folders, keeps an idle parent with an acti
   expect(visibleParent).toHaveAttribute("tabindex", "0");
 });
 
-it("All | Active tablist responds to ArrowRight and ArrowLeft with roving tabIndex", async () => {
+it("keeps focus on the active filter when showing all conversations again", async () => {
   render(<Sidebar route={{ name: "home" }} />);
   await flushMicrotasks();
-
-  const allTab = screen.getByRole("tab", { name: "All" });
-  const activeTab = screen.getByRole("tab", { name: "Active" });
-  expect(allTab).toHaveAttribute("aria-selected", "true");
-  expect(allTab).toHaveAttribute("tabindex", "0");
-  expect(activeTab).toHaveAttribute("tabindex", "-1");
-
-  allTab.focus();
-  fireEvent.keyDown(allTab, { key: "ArrowRight" });
-  expect(activeTab).toHaveAttribute("aria-selected", "true");
-  expect(activeTab).toHaveAttribute("tabindex", "0");
-  expect(activeTab).toHaveFocus();
-  expect(allTab).toHaveAttribute("tabindex", "-1");
-
-  fireEvent.keyDown(activeTab, { key: "ArrowLeft" });
-  expect(allTab).toHaveAttribute("aria-selected", "true");
-  expect(allTab).toHaveAttribute("tabindex", "0");
-  expect(allTab).toHaveFocus();
-  expect(activeTab).toHaveAttribute("tabindex", "-1");
+  const filter = screen.getByRole("button", { name: "Active chats only" });
+  filter.focus();
+  fireEvent.click(filter);
+  expect(filter).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(filter);
+  expect(filter).toHaveAttribute("aria-pressed", "false");
+  expect(filter).toHaveFocus();
+  expect(screen.getByText("Fix login redirect")).toBeVisible();
 });

@@ -81,7 +81,7 @@ for (const [look, prefs] of looks) {
       await expect(explore).toHaveAttribute("title", "Explore consequences");
       await explore.press("Enter");
       await expect(dialog.getByRole("button", { name: "Example" })).toHaveText("Workspace theme");
-      await expect(dialog.getByRole("button", { name: "Experiment" })).toHaveText("Find a missing decision");
+      await expect(dialog.getByRole("button", { name: "Experiment", exact: true })).toHaveText("Find a missing decision");
       await expect(button("Preview experiment")).toBeEnabled();
       await expect(dialog.getByRole("button", { name: /enable|disable/i })).toHaveCount(0);
       await expect(dialog.getByText("Replays and decisions stay on this device.")).toBeVisible();

@@ -28,7 +28,7 @@ export function botStatusLabelOf(
   bot: Pick<DelegatedBotSummary, "state" | "status_label"> & { last_error?: string | null },
 ): string {
   if (bot.status_label && bot.status_label.trim().length > 0) return bot.status_label;
-  if (bot.last_error && bot.last_error.trim().length > 0) return "Failed";
+  if (isBotFailed(bot)) return "Failed";
   switch (bot.state) {
     case "executing":
       return "Building";
@@ -41,7 +41,7 @@ export function botStatusLabelOf(
     case "compacting":
       return "Compacting";
     case "retired":
-      return "Done";
+      return "Retired";
     default:
       return "Idle";
   }
@@ -78,20 +78,6 @@ export function botPillToneOf(
   if (isBotFailed(bot)) return "err";
   if (bot.state === "dormant" || bot.state === "queued" || bot.state === "retired") return "idle";
   return "default";
-}
-
-export function botBadgeClassOf(
-  role: BotRole,
-  stateOrBot: BotStatusInput | BotSessionState,
-): string {
-  const bot = toStatusInput(stateOrBot);
-  if (isBotWaitingApproval(bot)) return "crew-sbadge crew-sbadge-waiting";
-  if (isBotFailed(bot)) return "crew-sbadge crew-sbadge-err";
-  if (bot.state === "dormant" || bot.state === "retired") return "crew-sbadge crew-sbadge-idle";
-  if (role === "builder") return "crew-sbadge crew-sbadge-build";
-  if (role === "reviewer") return "crew-sbadge crew-sbadge-review";
-  if (role === "researcher") return "crew-sbadge crew-sbadge-research";
-  return "crew-sbadge";
 }
 
 export function botDotClassOf(

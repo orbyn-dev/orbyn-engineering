@@ -71,21 +71,6 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   const setReused = useDraftStore((state) => state.setReuseWorktree);
   const currentCheckout = useDraftStore((state) => state.currentCheckout);
   const fileInput = useRef<HTMLInputElement>(null);
-  const snapshot = useSnapshotDraftFlow({
-    kind: "draft",
-    threadId: null,
-    label: "new-thread composer",
-    receive: async (draft) => {
-      setSnapShots([...useDraftStore.getState().snapShots, {
-        key: draft.captureId,
-        file: draft.file,
-        name: draft.name,
-        preview: draft.preview,
-        source: draft.source,
-        captureId: draft.captureId,
-      }]);
-    },
-  });
   const removeSnapshotText = (key: string) => {
     setSnapShots(useDraftStore.getState().snapShots.map((entry) => entry.key === key
       ? { ...entry, source: isSnapShotSource(entry.source) ? withoutAccessibleText(entry.source) : entry.source }
@@ -109,6 +94,22 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   const extras = optionDraft?.owner === optionOwner ? optionDraft.values : {};
   const setExtras = (values: Record<string, string>) => setOptionDraft({ owner: optionOwner, values });
   const { worktree, setWorktree, loading: checkoutLoading, error: checkoutError, reload: reloadCheckout } = useDraftCheckout(project, reused, currentCheckout);
+  const snapshot = useSnapshotDraftFlow({
+    kind: "draft",
+    scopeKey: JSON.stringify([chosenProject ?? project?.id, worktree]),
+    threadId: null,
+    label: "new-thread composer",
+    receive: async (draft) => {
+      setSnapShots([...useDraftStore.getState().snapShots, {
+        key: draft.captureId,
+        file: draft.file,
+        name: draft.name,
+        preview: draft.preview,
+        source: draft.source,
+        captureId: draft.captureId,
+      }]);
+    },
+  });
   useEffect(() => {
     if (currentCheckout) useDraftStore.getState().setCurrentCheckout(false);
   }, [currentCheckout]);
@@ -131,7 +132,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   const [error, setError] = useState<string | null>(null);
   const naming = useNamingWait(project?.id ?? null, busy && worktree !== null && worktree !== reused);
   const unmanaged = isUnmanaged(engine);
-  const draftCrew = useDraftCrewControls(project?.id ?? null, busy);
+  const draftCrew = useDraftCrewControls(project?.id ?? null, busy, prompt);
   useEffect(() => {
     const abort = new AbortController();
     queryPreferences({ scope: {}, keys: ["default_permission_mode"] }, abort.signal).then(
@@ -331,12 +332,12 @@ export function DraftView({ projectId }: { projectId: string | null }) {
           <Loading label="Loading" rows={3} />
         </div>
       ) : null}
-      <section className="draft-main thread-main" aria-label="New thread">
+      <section className="draft-main thread-main" aria-label="New chat">
         <header className="topbar">
           <NarrowBack />
           <div className="crumbs">
             <span className="crumb-title">
-              New thread
+              New chat
             </span>
             <span className="page-sub">
               <span className="page-sub-item">{project?.name ?? "No project"}</span>
@@ -412,7 +413,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                     value={prompt}
                     data-autofocus
                     aria-label="Message"
-                    placeholder="Ask anything. @ files, $ skills, / commands"
+                    placeholder="Ask Orbyn…"
                     onChange={(event) => setPrompt(event.target.value)}
                     onKeyDown={(event) => {
                       if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;

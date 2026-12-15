@@ -442,7 +442,7 @@ button.context-meter:hover:not(:disabled) {
   flex-wrap: wrap;
   gap: 6px;
 }
-.browser-recording-controls { gap: 8px; }
+.browser-recording-controls { gap: 6px; }
 /* Beside its label, not under it: controls are full width by default. */
 .browser-recording-controls select { width: auto; }
 .browser-recording-controls [role="status"] { color: var(--color-muted); }

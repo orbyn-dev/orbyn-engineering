@@ -18,9 +18,9 @@ export function PhoneView({ threads, approval }: { threads: PhoneThread[]; appro
   const ordered = [...waiting, ...threads.filter((thread) => !needsYou(thread))];
   return (
     <div className="platform-phones">
-      <section className="platform-phone" aria-label="Threads on a phone">
+      <section className="platform-phone" aria-label="Chats on a phone">
         <SampleNotice />
-        <h2>Threads</h2>
+        <h2>Chats</h2>
         <p className="platform-hint">{waiting.length} need you</p>
         <ul className="platform-threads">
           {ordered.map((thread) => (
@@ -32,7 +32,7 @@ export function PhoneView({ threads, approval }: { threads: PhoneThread[]; appro
           ))}
         </ul>
       </section>
-      <section className="platform-phone" aria-label="A thread on a phone">
+      <section className="platform-phone" aria-label="A chat on a phone">
         <SampleNotice />
         <h2>{approval.title}</h2>
         <p className="platform-hint">

@@ -176,6 +176,7 @@ impl Core {
         self.runs.shutdown().await;
         self.setups.shutdown();
         self.terminals.close_all();
+        self.code_terminals.close_all();
         self.previews.close_all();
         self.computer.shutdown().await;
         crate::operations::telemetry_export::finish().await;

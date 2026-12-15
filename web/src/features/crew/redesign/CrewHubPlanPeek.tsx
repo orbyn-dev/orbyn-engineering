@@ -226,7 +226,7 @@ export function CrewHubPlanPeek({
               size={28}
               halo
               animated={animated && !isPaused && !selectedCard.unavailable}
-              phaseSeed={`peek-${selectedCard.role.id}`}
+              phaseSeed={selectedCard.role.id}
             />
             <div className="cr-peek-titles">
               <h2 className="cr-panel-title">{selectedCard.role.name}</h2>

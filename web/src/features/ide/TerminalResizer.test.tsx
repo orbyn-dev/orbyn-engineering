@@ -2,9 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../mock/api";
-import type { Route } from "../../product/state/route";
 import { useConnection } from "../../product/state/connection";
-import { useUi } from "../../product/state/ui";
 import { installMockFetch } from "../../test-support";
 import {
   clampTerminalHeight,
@@ -15,8 +13,6 @@ import {
   TerminalResizer,
   writeStoredTerminalHeight,
 } from "./TerminalResizer";
-import { useIdeMode } from "./ideModeStore";
-import { IdeWorkspace } from "./IdeWorkspace";
 import { controlsOf, fitAllTerminals, registerTerminal, terminalKey } from "../panels/terminal/terminalControls";
 import { TerminalDrawerBody } from "../panels/terminal/TerminalDrawerBody";
 
@@ -197,56 +193,6 @@ describe("TerminalResizer", () => {
     expect(fitB).toHaveBeenCalledTimes(1);
     stopA();
     stopB();
-  });
-
-  it("resizes and persists terminal height inside IdeWorkspace and triggers terminal fit", () => {
-    const mock: MockApi = installMockFetch();
-    mock.terminals.seed("t-1", []);
-    vi.stubGlobal("WebSocket", FakeSocket);
-    const fit = vi.fn();
-    const stop = registerTerminal(terminalKey("t-1", undefined), {
-      clear: vi.fn(),
-      fit,
-      write: vi.fn(),
-      interrupt: vi.fn(),
-      output: () => "",
-      find: vi.fn(),
-      onResults: () => () => undefined,
-    });
-    const frames: FrameRequestCallback[] = [];
-    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
-      frames.push(cb);
-      return frames.length;
-    });
-    vi.stubGlobal("cancelAnimationFrame", () => undefined);
-
-    useIdeMode.setState({ localMode: "ide", localDock: "docked" });
-    useUi.setState({ panelTabOrder: ["diff"], panelTab: "diff", panelOpen: false });
-    const route: Route = { name: "thread", id: "t-1" };
-
-    render(
-      <IdeWorkspace active route={route} dock="docked" onToggleDock={() => undefined}>
-        <main id="main">Thread</main>
-      </IdeWorkspace>,
-    );
-
-    const sep = screen.getByRole("separator", { name: "Resize terminal" });
-    const pane = screen.getByRole("region", { name: "Terminal" });
-    expect(pane).toHaveStyle({ height: "240px", flexBasis: "240px" });
-
-    fireEvent.keyDown(sep, { key: "ArrowUp", shiftKey: true });
-    expect(pane).toHaveStyle({ height: "288px", flexBasis: "288px" });
-    expect(window.localStorage.getItem(TERMINAL_HEIGHT_KEY)).toBe("288");
-
-    act(() => {
-      for (const cb of frames.splice(0)) cb(0);
-    });
-    expect(fit).toHaveBeenCalled();
-
-    fireEvent.doubleClick(sep);
-    expect(pane).toHaveStyle({ height: "240px", flexBasis: "240px" });
-    expect(window.localStorage.getItem(TERMINAL_HEIGHT_KEY)).toBe("240");
-    stop();
   });
 
   it("portals connection status into the single 36px header bar in embedded mode, clears and splits via Terminal menu, and restores .panel-bar on split", async () => {

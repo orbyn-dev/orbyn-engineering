@@ -135,7 +135,7 @@ it("matches PR as an initialism, shows the full path and highlights the selected
   const results = within(screen.getByLabelText("Search results"));
   expect(results.queryByText("Project grouping")).toBeNull();
   const link = results.getByRole("link", { name: "Open pull request links here · Diffs & pull requests" });
-  expect(link).toHaveTextContent("Projects & code review › Diffs & pull requests");
+  expect(link).toHaveTextContent("Chat & Code › Diffs & pull requests");
   const row = document.getElementById("diffs-open-pull-request-links-here")!;
   const original = row.querySelector('[aria-checked="true"]');
   await user.keyboard("{Enter}");
@@ -248,4 +248,26 @@ it("keeps Crew usable while explaining an unknown nested path", async () => {
   render(<SettingsPage section="crew" onClose={() => undefined} />);
   expect(await screen.findByText(/This Crew page is unavailable/)).toBeVisible();
   expect(screen.getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent("Crew");
+});
+
+it.each([
+  ["skills", "Skills", "#/skills"],
+  ["memory", "Memory", "#/memory"],
+  ["usage", "Usage", "#/usage"],
+  ["scheduled tasks", "Scheduled tasks", "#/tasks"],
+  ["archive", "Archive", "#/archive"],
+])("finds the management destination for %s", async (query, label, href) => {
+  installMockFetch();
+  const user = userEvent.setup();
+  const { container } = render(<SettingsPage section="general" onClose={() => undefined} />);
+  await user.type(screen.getByRole("searchbox", { name: "Search settings" }), query);
+  expect(container.querySelector(`.settings-search-menu a[aria-label="${label}"]`)).toHaveAttribute("href", href);
+});
+
+it("keeps only the run defaults in Preferences and links to the Work list", async () => {
+  installMockFetch();
+  render(<SettingsPage section="tasks" onClose={() => undefined} />);
+  expect(await screen.findByRole("switch", { name: "Notify when a run finishes or fails" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "Scheduled tasks" })).toHaveAttribute("href", "#/tasks");
+  expect(screen.queryByRole("button", { name: "New task" })).toBeNull();
 });

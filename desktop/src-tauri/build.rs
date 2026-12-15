@@ -13,6 +13,7 @@ fn main() {
         "restart_core",
         "show_core_log",
         "quit_core",
+        "code_quit_guard",
         "crew_presence",
         "person_key",
         "pick_folder",

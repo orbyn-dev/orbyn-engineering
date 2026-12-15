@@ -1,4 +1,4 @@
-/* Phase 5: 3-column native master-detail code review workspace (Left PR Rail | Center Detail | Right Metadata Rail) */
+/* Work reviews. The file and discussion share a single reading column. */
 .pull-page-tabbar {
   display: flex;
   flex-wrap: wrap;
@@ -109,7 +109,7 @@
 }
 .pulls-page.pulls-workspace {
   display: grid;
-  grid-template-columns: 300px minmax(0, 1fr);
+  grid-template-columns: clamp(228px, 23vw, 292px) minmax(0, 1fr);
   flex: 1;
   height: 100%;
   min-height: 0;
@@ -121,7 +121,7 @@
   overflow-y: auto;
   container-type: inline-size;
 }
-@container (max-width: 720px) {
+@container (max-width: 1080px) {
   .pulls-workspace-detail .pull-cols {
     grid-template-columns: minmax(0, 1fr);
     gap: 16px;
@@ -381,3 +381,19 @@
   background: var(--color-chip);
   color: var(--color-textSoft);
 }
+
+/* Keep files at full width and secondary information after the diff. */
+.pull-page-body[data-tab="code"] .pull-cols { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+.pull-page-body[data-tab="code"] .pull-main { padding-right: 0; }
+.pull-page-body[data-tab="code"] .pull-side {
+  border: 0;
+  border-top: 1px solid var(--color-divider);
+  padding: 16px 0 0;
+}
+.pull-page-body:not([data-tab="code"]) .pull-main { max-width: 760px; }
+.pull-page-body .pull-summary { font-size: var(--text-body); line-height: 1.6; }
+.pulls-workspace .pulls-rail { background: transparent; }
+.pulls-workspace .pulls-rail-list { padding-inline: 8px; }
+.pulls-workspace .pulls-rail-item { padding: 12px 10px; border-radius: 8px; }
+.pulls-workspace .pulls-rail-item[aria-selected="true"] { background: var(--color-selected); }
+.pulls-workspace .pulls-rail-head { padding: 14px 12px 10px; }

@@ -84,7 +84,7 @@ export function LivingCollabStrip({
                   size={24}
                   halo={false}
                   animated={animated && !card.unavailable}
-                  phaseSeed={`strip-${card.role.id}`}
+                  phaseSeed={card.role.id}
                   className="cr-collab-face"
                 />
                 <span className="cr-collab-name">{shortName}</span>

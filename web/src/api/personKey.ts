@@ -241,6 +241,14 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   // Field-level routes (`FIELD_LEVEL` in classes.rs): `Local` as a whole, and the service reads the key for part of the body only.
   // File actions: the key is read for every action except a plain read.
   ["POST", "/api/projects/{id}/worktrees/{worktree}/file-actions"],
+  ["PUT", "/api/projects/{id}/worktrees/{worktree}/files/content"],
+  ["POST", "/api/projects/{id}/worktrees/{worktree}/stage"],
+  ["GET", "/api/projects/{id}/worktrees/{worktree}/terminals"],
+  ["POST", "/api/projects/{id}/worktrees/{worktree}/terminals"],
+  ["PATCH", "/api/projects/{id}/worktrees/{worktree}/terminals/{terminal}"],
+  ["DELETE", "/api/projects/{id}/worktrees/{worktree}/terminals/{terminal}"],
+  ["GET", "/api/projects/{id}/worktrees/{worktree}/terminals/{terminal}/scrollback"],
+  ["GET", "/ws/projects/{id}/worktrees/{worktree}/terminals/{terminal}"],
   // Pull checkout: only when the body has `worktree: false`, which switches the project's own checkout. The web sends the key for both.
   ["POST", "/api/projects/{id}/pulls/{number}/checkout"],
   // Runs and AG-UI resume: only when the body raises `permission_mode` (or has a non-empty `resume`).

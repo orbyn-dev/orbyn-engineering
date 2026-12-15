@@ -386,7 +386,8 @@ function CrewProjectSetupForm({
         >
           <BotFace
             role="chief_of_staff"
-            state="thinking"
+            phaseSeed="chief"
+            state={probing ? "thinking" : "idle"}
             size={28}
             halo
             animated={animated}

@@ -2,6 +2,9 @@
 //! root, never inside the repository. Repository config can name helpers that
 //! run code, so every read disables them.
 
+mod checkout;
+pub(crate) use checkout::{checkout_changes, set_checkout_stage};
+
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
@@ -1516,29 +1519,8 @@ fn synthesized_untracked_patch(cwd: &Path, path: &str) -> Option<String> {
     Some(String::from_utf8_lossy(&patch).into_owned())
 }
 
-fn count_file_lines(content: &[u8]) -> usize {
-    if content.is_empty() {
-        return 0;
-    }
-    let newlines = content.iter().filter(|byte| **byte == b'\n').count();
-    newlines + usize::from(!content.ends_with(b"\n"))
-}
-
-/// The file mode Git records for a new file: only the owner's execute bit changes it.
-#[cfg(unix)]
-fn untracked_file_mode(metadata: &std::fs::Metadata) -> &'static str {
-    use std::os::unix::fs::PermissionsExt;
-    if metadata.permissions().mode() & 0o100 != 0 {
-        "100755"
-    } else {
-        "100644"
-    }
-}
-
-#[cfg(not(unix))]
-fn untracked_file_mode(_metadata: &std::fs::Metadata) -> &'static str {
-    "100644"
-}
+mod untracked;
+use untracked::{count_file_lines, untracked_file_mode};
 
 /// One new file through Git, for the cases the synthesis cannot reproduce byte for byte.
 async fn git_untracked_diff(cwd: &Path, path: &str) -> Result<FileDiff> {

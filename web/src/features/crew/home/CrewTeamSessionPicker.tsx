@@ -126,7 +126,7 @@ export function CrewTeamSessionPicker({
         className="cr-pill-btn"
         onClick={() => onOpenSession()}
       >
-        New thread
+        New chat
       </NativeButton>
     );
   }

@@ -247,64 +247,6 @@ p.settings-scope {
 .settings-main textarea::-webkit-scrollbar-track {
   margin-block: 8px;
 }
-.layout-cards {
-  display: flex;
-  gap: 12px;
-  padding: 6px 0 8px;
-}
-.layout-card {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px;
-  border: 0;
-  border-radius: var(--radius-lg);
-  background: var(--color-sunken);
-  color: var(--color-text);
-  text-align: left;
-  cursor: pointer;
-  transition:
-    background-color var(--m-fast) var(--m-io),
-    color var(--m-fast) var(--m-io),
-    box-shadow var(--m-fast) var(--m-io);
-}
-.layout-card[aria-checked="true"] {
-  box-shadow: inset 0 0 0 2px var(--color-primary);
-}
-.layout-card b {
-  font-size: var(--text-nav);
-  font-weight: 500;
-}
-.layout-card > span:last-child {
-  color: var(--color-muted);
-  font-size: var(--text-label);
-}
-.layout-mini {
-  display: grid;
-  gap: 3px;
-  height: 74px;
-  padding: 4px;
-  border-radius: var(--radius-md);
-  background: var(--color-background);
-  box-shadow: 0 0 0 1px var(--color-border);
-}
-.layout-mini i {
-  display: block;
-  border-radius: var(--radius-xs);
-  background: var(--color-sunken);
-}
-.layout-mini i.lead {
-  background: var(--color-warnSoft);
-  box-shadow: inset 0 0 0 1px var(--color-warnBorder);
-}
-.layout-mini i[data-span] {
-  grid-row: span 2;
-}
-.layout-mini i[data-inset] {
-  margin: 0 18%;
-}
 .section-bar {
   display: flex;
   align-items: center;
@@ -481,4 +423,59 @@ p.settings-scope {
 .setting-inheritance-value svg {
   flex: none;
   color: var(--color-accentText);
+}
+
+/* Pass 617. A single navigation rail and one focused section. */
+.settings-page {
+  --settings-side-w: clamp(216px, 22vw, 260px);
+  position: relative;
+}
+.settings-page .preferences-back {
+  align-self: flex-start;
+  margin-bottom: 10px;
+  min-height: 30px;
+  color: var(--color-textSoft);
+}
+.settings-page .settings-search { border-radius: var(--radius-7); }
+.settings-nav a {
+  flex-shrink: 0;
+  height: auto;
+  min-height: 36px;
+  gap: 10px;
+  padding-block: 5px;
+  line-height: 1.35;
+}
+.settings-page :is(.settings-head, .settings-body, .preferences-details, .settings-crumbs) {
+  max-width: 760px;
+}
+.preferences-details {
+  width: 100%;
+  margin-inline: auto;
+  padding: 5px 24px 10px;
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scroll-padding-inline: 24px;
+}
+.preferences-details a {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 5px 10px;
+  font-size: var(--text-small);
+  border-radius: var(--radius-sm);
+  color: var(--color-muted);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.preferences-details a:hover { color: var(--color-text); background: var(--color-rowHover); }
+.preferences-details a[aria-current] { color: var(--color-text); background: var(--color-selected); }
+.preferences-details a:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+@media (min-width: 641px) {
+  .settings-page .settings-search-menu { top: calc(var(--titlebar-h) + 48px); }
 }

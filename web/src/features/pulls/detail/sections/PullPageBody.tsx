@@ -106,7 +106,7 @@ export function PullPageBody({
           </span>
         ) : null}
       </div>
-      <div className="pull-page-body" role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-${tab}`}>
+      <div className="pull-page-body" data-tab={tab} role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-${tab}`}>
       {tab === "guide" || tab === "code" || tab === "timeline" || tab === "checks" || (tab === "run" && (runTask !== null || runPending)) ? (
         <div className="pull-cols">
           <div className="pull-main">

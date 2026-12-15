@@ -137,7 +137,7 @@ export function ThreadView({ id }: { id: string }) {
     thread.imported_at === undefined &&
     thread.active_run === null &&
     thread.last_run_state === null;
-  const { mover, anchor, recordStart } = useComposerDock(hero, motion.enabled, motion.durationMs);
+  const { mover, anchor, recordStart } = useComposerDock(hero, motion.enabled, Math.min(200, motion.durationMs));
 
   // Open only when asked or triggered; a wider window gives the panel more room, not an opening.
   // A phone-width window shows the panel instead of the chat, so it does not take the
@@ -231,9 +231,7 @@ export function ThreadView({ id }: { id: string }) {
           ideIntegrated={ideIntegrated}
           onToggleDetails={() => togglePanel("activity")}
           onTogglePanel={() => setPanelOpen(!panelOpen)}
-          bots={crewChannel.bots} handoff={crewChannel.handoff}
-          selectedBotId={botPanelTabs.activeBotId}
-          onSelectBot={botPanelTabs.selectStripBot}
+          bots={crewChannel.bots}
         />
         {finding ? <ThreadFind threadId={id} onClose={() => setFinding(false)} /> : null}
         <div className="thread-stage" data-hero={hero || undefined} data-connection={connection ?? undefined}>
@@ -248,6 +246,7 @@ export function ThreadView({ id }: { id: string }) {
             <CrewSummaryCard key={thread.id} thread={thread} staged />
           ) : (
             <Transcript
+              statusInFooter
               activeRunId={thread.active_run?.id ?? null}
               threadId={id}
               active={thread.active_run !== null || crewChannel.bots.some(isDelegatedBotLive)}
@@ -263,12 +262,15 @@ export function ThreadView({ id }: { id: string }) {
                 <>
                   {crewChannel.goal && <CrewGoalLink thread={thread} state={crewChannel.goal.state} />}
                   <ThreadDelegationCard
+                    key={id}
                     bots={crewChannel.bots}
+                    handoff={crewChannel.handoff}
+                    selectedBotId={botPanelTabs.activeBotId}
                     onSelectBot={botPanelTabs.openBotTab}
                     onStopAll={crewChannel.stopAll}
                   />
                   <GoalLine thread={thread} canPause={engine?.capabilities.goal_control === true} />
-                  <RunStatusLine thread={thread} activeBots={crewChannel.bots.filter(isDelegatedBotLive)} />
+                  {!crewChannel.bots.some(isDelegatedBotLive) ? <RunStatusLine thread={thread} /> : null}
                 </>
               }
             />
@@ -296,6 +298,7 @@ export function ThreadView({ id }: { id: string }) {
                     <ArchivedBanner thread={thread} />
                   ) : (
                     <Composer
+                      keepSession
                       thread={thread}
                       engine={engine}
                       beforeSend={beforeSend}

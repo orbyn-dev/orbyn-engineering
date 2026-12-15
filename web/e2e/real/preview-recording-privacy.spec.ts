@@ -99,6 +99,7 @@ test("UI recording options sample static pages and opt in to actual click and ke
     await expect(picture).toBeVisible();
     await page.getByRole("button", { name: "Take control", exact: true }).click();
     await expect(picture).toHaveAttribute("data-human", "true");
+    await page.getByRole("button", { name: "Recording options", exact: true }).click();
     const clicks = page.getByRole("checkbox", { name: "Show clicks" });
     const keys = page.getByRole("checkbox", { name: "Show navigation keys" });
     await expect(clicks).not.toBeChecked();

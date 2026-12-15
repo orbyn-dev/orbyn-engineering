@@ -1,0 +1,18 @@
+export const workspaceFrames = {
+  // Engineering workspace, pass 617.
+  "chat-empty": { route: "#/new/p-app" },
+  "chat-history": { route: "#/threads/t-done" },
+  "chat-approval": { route: "#/threads/t-approval" },
+  "narrow-chat": { route: "#/new/p-app", width: 390 },
+  "preferences": { route: "#/settings/appearance" },
+  "preferences-chat": { route: "#/settings/chat" },
+  "inbox": { route: "#/crew/inbox?project=p-app", scenario: "crew" },
+  "crew-team": { route: "#/crew/team", scenario: "crew" },
+  "work-reviews": { route: "#/pulls" },
+  "work-issues": { route: "#/issues" },
+  "work-scheduled": { route: "#/tasks" },
+  "code-empty": { route: "#/new/p-app", steps: [{ do: "click", role: "button", name: "Code", exact: true }] },
+  "account": { route: "#/settings/account" },
+  "first-run": { route: "#/", scenario: "first-run" },
+  "archive": { route: "#/archive" },
+};

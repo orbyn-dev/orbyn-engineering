@@ -22,6 +22,8 @@ it("starts with click and navigation key overlays off", async () => {
     return undefined as T;
   });
   render(<BrowserRecording tab={tab()} endpoint="/first/recording" actions={actions} refresh={vi.fn(async () => {})} />);
+  expect(screen.queryByRole("checkbox", { name: "Show clicks" })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Recording options" }));
   expect(screen.getByRole("button", { name: "Recording maximum FPS" })).toHaveTextContent("5");
   expect(screen.getByRole("checkbox", { name: "Show clicks" })).not.toBeChecked();
   expect(screen.getByRole("checkbox", { name: "Show navigation keys" })).not.toBeChecked();
