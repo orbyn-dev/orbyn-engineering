@@ -190,7 +190,7 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
     <section ref={ref} className="ny-root" aria-label="Needs you">
       {items.length === 0 && state.partial.length === 0 ? (
         <NeedsEmpty title={project ? "No decisions waiting in this project" : "Nothing needs you"} action={<Button small onClick={() => navigate(activity)}>View activity</Button>}>
-          {project ? "Choose All projects to check other projects." : "When something needs you, it appears here."}
+          {project ? "You’re caught up on this project." : "When something needs you, it appears here."}
         </NeedsEmpty>
       ) : (
         <>
@@ -207,7 +207,6 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
         </>
       )}
       <PausedThreads project={project} />
-      {!project && projects?.some((one) => one.is_git) ? <p className="ny-note">Select a project to review autonomy changes.</p> : null}
       {asking && !disconnected && items.some((item) => item.ref === asking.id) ? (
         <ConfirmWrite
           kind={asking.kind}

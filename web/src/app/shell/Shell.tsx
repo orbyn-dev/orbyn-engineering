@@ -294,7 +294,7 @@ export function Shell() {
         lead={
           <>
             <CloneJobs />
-            <FoldersNotice />
+            {!integratedIde && !overlay && ["new", "home", "thread", "project"].includes(route.name) ? <FoldersNotice /> : null}
             {!integratedIde ? <GitHubStarPrompt /> : null}
           </>
         }

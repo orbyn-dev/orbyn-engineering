@@ -1,6 +1,6 @@
 import type { PullFixture } from "../service";
 
-export const PATCH = "@@ -1,2 +1,3 @@\n keep\n-old\n+new\n+more";
+const PATCH = "@@ -1,2 +1,3 @@\n keep\n-old\n+new\n+more";
 export const fixtures: PullFixture[] = [
   {
     number: 1,

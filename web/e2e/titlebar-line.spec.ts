@@ -159,7 +159,7 @@ test.describe("a narrow touch sidebar", () => {
     const scroll = sidebar.locator(".sidebar-scroll");
     expect(await scroll.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
     const updates = sidebar.getByRole("button", { name: /^Updates available/ });
-    await expect(updates).toHaveCSS("height", "28px");
+    await expect(updates).toHaveCSS("height", "44px");
     expect(await updates.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
   });
 });
@@ -328,4 +328,39 @@ test("after a click the strip goes away with the pointer and the row's status te
   await expect(row.locator(".row-action").first()).toBeVisible();
   await page.keyboard.press("Tab");
   await expect(row.locator(".row-action").first()).toBeVisible();
+});
+
+test("Reviews keeps history inside a minimum Mac sidebar and leaves the filter usable", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ sidebarWidth: 180, projectFolders: false })));
+  await page.setViewportSize({ width: 1280, height: 800 });
+  for (const [endpoint, patch] of [["shell", { attached: true }], ["info", { platform: "macos" }]] as const) {
+    await page.route(`**/api/${endpoint}`, async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...(await response.json()), ...patch } });
+    });
+  }
+  await page.goto("/__mock/scenario/default?to=/%23/pulls");
+  await expect(page.locator(".titlebar-lights")).toHaveCSS("width", "64px");
+  const forward = await page.locator(".titlebar [aria-label=Forward]").boundingBox();
+  const side = await page.locator(".sidebar").boundingBox();
+  expect(forward!.x + forward!.width).toBeLessThan(side!.x + side!.width);
+  await expect(page.getByRole("group", { name: "Threads grouped by project" })).toHaveCount(0);
+  const search = page.getByLabel("Filter pull requests", { exact: true });
+  await search.click();
+  await page.getByRole("button", { name: "Hide sidebar" }).click();
+  await search.click();
+  await expect(search).toBeFocused();
+});
+
+test("compact Reviews keeps its filter when returning from a single detail", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 800 });
+  await page.goto("/__mock/scenario/default?to=/%23/pulls");
+  const search = page.getByLabel("Filter pull requests", { exact: true });
+  await search.fill("approval");
+  const row = page.getByRole("option", { name: /Add approval timeouts/ });
+  await row.press("Enter");
+  await expect(search).toBeHidden();
+  await page.getByRole("link", { name: "Back to pull requests" }).click();
+  await expect(search).toHaveValue("approval");
+  await expect(row).toBeFocused();
 });

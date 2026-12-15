@@ -327,6 +327,13 @@ test(`the review coverage facts box stacks its keys above their values at ${NARR
 test("keyboard navigation reaches Crew activity, Inbox and the team", async ({ page }) => {
   await openCrew(page, "#/crew/team", "crew");
   const nav = page.getByRole("navigation", { name: "Workspace" });
+  await expect(nav.getByRole("link", { name: "Crew", exact: true })).not.toHaveAttribute("aria-current");
+  await expect(nav.getByRole("link", { name: "Team", exact: true })).toHaveAttribute("aria-current", "page");
+  const inbox = await nav.getByRole("link", { name: /^Inbox/ }).boundingBox();
+  const work = await nav.getByRole("button", { name: "Work", exact: true }).boundingBox();
+  const gap = work!.y - inbox!.y - inbox!.height;
+  expect(gap).toBeGreaterThanOrEqual(8);
+  expect(gap).toBeLessThanOrEqual(12);
   await nav.getByRole("link", { name: "Team", exact: true }).focus();
   await page.keyboard.press("Tab");
   await expect(nav.getByRole("link", { name: "Activity", exact: true })).toBeFocused();

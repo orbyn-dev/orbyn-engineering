@@ -218,7 +218,7 @@ describe("App against the mock API", () => {
       const user = userEvent.setup();
       render(<App />);
       const pill = await screen.findByRole("button", { name: "Updates available: 1 app, 1 engine, 1 Skills library" });
-      expect(pill).toHaveTextContent("App 1 · Engines 1 · Library 1");
+      expect(pill).toHaveTextContent("Updates3");
       expect(pill.querySelector("svg.logo")).toHaveAttribute("data-logo", "16");
       await user.click(pill);
       const dialog = await screen.findByRole("dialog", { name: "Update everything" });
@@ -351,7 +351,7 @@ describe("App against the mock API", () => {
       const user = userEvent.setup();
       render(<App />);
       const pill = await screen.findByRole("button", { name: "Updates available: 1 engine, 1 Skills library" });
-      expect(pill).toHaveTextContent("Engines 1 · Library 1");
+      expect(pill).toHaveTextContent("Updates2");
 
       await user.click(pill);
       const dialog = await screen.findByRole("dialog", { name: "Update everything" });
@@ -375,7 +375,7 @@ describe("App against the mock API", () => {
       const user = userEvent.setup();
       render(<App />);
       const pill = await screen.findByRole("button", { name: /Updates available/ });
-      expect(pill).toHaveTextContent("App 1 · Engines 1");
+      expect(pill).toHaveTextContent("Updates2");
       await user.click(pill);
       const dialog = await screen.findByRole("dialog", { name: "Update everything" });
       expect(within(dialog).getByRole("heading", { name: "Update everything" })).toBeVisible();

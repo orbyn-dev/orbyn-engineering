@@ -127,8 +127,7 @@ describe("the Crew run marker on a row", () => {
     expect(screen.getByText("Pull 143").closest("li")).not.toHaveTextContent("Crew run");
   });
 
-  // The app's own route shell: it keys the screen by the address, so moving to another screen remounts it. Rendering it
-  // is what lets these tests see the remount the page's own state does not survive.
+  // Exercise the actual queue boundary and its detail route transitions.
   function Shell() {
     const route = useRoute();
     return <RouteView route={route as PageRoute} needsProject={false} onScreen={() => {}} />;
@@ -151,6 +150,10 @@ describe("the Crew run marker on a row", () => {
     vi.stubGlobal("fetch", linkRead(142));
     useConnection.setState({ crewPreview: true });
     await opened();
+    fireEvent.click(screen.getByRole("button", { name: "More review options" }));
+    expect(screen.queryByRole("button", { name: /^Crew run/ })).toBeNull();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Table view" }));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
     fireEvent.click(screen.getByRole("button", { name: /^Crew run/ }));
     await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
     await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
@@ -181,7 +184,7 @@ describe("the Crew run marker on a row", () => {
     vi.stubGlobal("fetch", linkRead(142));
     useConnection.setState({ crewPreview: true });
     await opened();
-    fireEvent.click(document.querySelector<HTMLButtonElement>(".pull-open")!);
+    fireEvent.click(screen.getByRole("option", { name: /Pull 142/ }));
     await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
     await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
     // Every other way in names no tab, so the page opens on the Summary.

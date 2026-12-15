@@ -129,7 +129,7 @@ function WorkLinks({ route }: { route: Route }) {
   const inCrew = (route.name === "crew" && route.tab !== "inbox") || route.name === "gate";
   return (
     <>
-      {crew ? <NavRow label="Crew" icon={<Users size={16} aria-hidden />} route={{ name: "crew", tab: "team", ...scope }} current={inCrew} /> : null}
+      {crew ? <NavRow label="Crew" icon={<Users size={16} aria-hidden />} route={{ name: "crew", tab: "team", ...scope }} current={false} /> : null}
       {crew && inCrew ? (
         <div className="sidebar-ws-list">
           <NavRow label="Team" icon={null} route={{ name: "crew", tab: "team", ...scope }} current={route.name === "crew" && route.tab === "team"} />
@@ -218,7 +218,7 @@ export function SidebarFoot({ route }: { route: Route }) {
       ) : (
         <div className="sidebar-foot-row">
           {accountAvailable && <NavRow label="Account" icon={<CircleUserRound size={16} aria-hidden />} route={{ name: "settings", section: "account" }} current={route.name === "settings" && route.section === "account"} />}
-          <NavRow label="Settings" icon={<Settings size={15} aria-hidden />} route={{ name: "settings", section: null }} current={current} />
+          <NavRow label="Settings" icon={<Settings size={16} aria-hidden />} route={{ name: "settings", section: null }} current={current} />
         </div>
       )}
     </div>

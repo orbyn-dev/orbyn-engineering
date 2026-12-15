@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { FIVE, openPanel, openTabs, resize, slots } from "./support/workspacePanel";
+import { FIVE, openHero, send, openPanel, openTabs, resize, slots } from "./support/workspacePanel";
 
 test.beforeEach(async ({ page }) => {
   await page.goto("/__mock/scenario/default");
@@ -151,21 +151,6 @@ test("the Skills page opens from a project, filters by the library's categories 
   await page.goBack();
   await expect(page.getByRole("button", { name: /architect/ })).toBeFocused();
 });
-
-const openHero = async (page: Page, animationMs: number) => {
-  await page.addInitScript(
-    (ms) => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ panelAnimationMs: ms })),
-    animationMs,
-  );
-  await page.goto("/__mock/scenario/default?to=/%23/threads/t-empty");
-  await expect(page.getByRole("heading", { name: /What should we build/ })).toBeVisible();
-};
-
-const send = async (page: Page, text: string) => {
-  const box = page.getByRole("textbox", { name: /^Message/ });
-  await box.fill(text);
-  await box.press("Enter");
-};
 
 test("the composer caps travel at 200 ms and holds the send until it lands", async ({ page }) => {
   await openHero(page, 240);
@@ -423,6 +408,9 @@ test("the pull requests page lists and filters", async ({ page }) => {
   await page.goto("/#/threads/t-done");
   await page.getByRole("button", { name: "Work", exact: true }).click();
   await page.getByRole("link", { name: /^Reviews/ }).click();
+  await expect(page.getByRole("option", { name: /Add approval timeouts/ })).toBeVisible();
+  await page.getByRole("button", { name: "More review options" }).click();
+  await page.getByRole("menuitem", { name: "Table view" }).click();
   await expect(page.getByRole("heading", { name: "Pull requests", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: /Add approval timeouts/ })).toBeVisible();
   await page.getByLabel("Search pull requests").fill("label:nothing ");

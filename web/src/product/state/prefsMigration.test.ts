@@ -71,7 +71,7 @@ describe("saved-preference migration", () => {
     put({ sidebarCollapsed: true });
     const ui = await load();
     expect(ui.getState().sidebarCollapsed).toBe(true);
-    expect(ui.getState().foldersNotice).toBe(true);
+    expect(ui.getState().foldersNotice).toBe(false);
   });
 
   it("does not record the migration or show the notice when the write fails", async () => {

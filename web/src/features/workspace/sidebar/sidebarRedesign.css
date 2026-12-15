@@ -36,7 +36,17 @@
   overscroll-behavior: contain;
 }
 .sidebar-nav > * { flex-shrink: 0; }
-.sidebar-foot-row { display: flex; flex-direction: column; }
+.sidebar-foot-row { display: flex; flex-direction: column; gap: 1px; }
+.sidebar-nav > .nav-row + .sidebar-ws-disclosure { margin-block-start: 6px; }
+.sidebar-foot button.nav-row {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  text-align: start;
+}
+.sidebar-foot button.nav-row:hover { background: var(--color-rowHover); }
+.sidebar-foot .nav-row[data-failed] { color: var(--color-danger); }
 
 li[data-thread-item] { position: relative; }
 .sb-bot-face {

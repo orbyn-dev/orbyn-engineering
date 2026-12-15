@@ -1,18 +1,18 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { fileTabId, useUi } from "../../product/state/ui";
-import { useDraftPreviewScope, previewFiles } from "../../product/state/navigation/filePreview";
-import { useExplorer } from "../../features/workspace";
-import { useEditorSessions } from "../../features/panels/editor/editorSessions";
-import { useWorkspace } from "../../product/state/workspace";
-import { projects } from "../../../mock/fixtures";
-import { setViewportWidth } from "../../test-support";
-import { FilePanelGate } from "./routes";
+import { fileTabId, useUi } from "../../../product/state/ui";
+import { useDraftPreviewScope, previewFiles } from "../../../product/state/navigation/filePreview";
+import { useExplorer } from "../../../features/workspace";
+import { useEditorSessions } from "../../../features/panels/editor/editorSessions";
+import { useWorkspace } from "../../../product/state/workspace";
+import { projects } from "../../../../mock/fixtures";
+import { setViewportWidth } from "../../../test-support";
+import { FilePanelGate } from "../routes";
 
 const open = vi.hoisted(() => vi.fn(async () => undefined));
-vi.mock("../../product/state/navigation/codeNavigation", async (original) => ({
-  ...await original<typeof import("../../product/state/navigation/codeNavigation")>(), openCodeLocation: open,
+vi.mock("../../../product/state/navigation/codeNavigation", async (original) => ({
+  ...await original<typeof import("../../../product/state/navigation/codeNavigation")>(), openCodeLocation: open,
 }));
 const path = "src/index.ts";
 const tab = (projectId: string, worktreeId: string) => fileTabId({ kind: "explorer", projectId, worktreeId, path });

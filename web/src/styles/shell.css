@@ -89,6 +89,10 @@
   pointer-events: auto;
 }
 /* Room for the macOS traffic lights, in the desktop app only. */
+/* At the 180px minimum, keep the full native traffic-light inset and a gutter after Forward. */
+.titlebar[data-nav="shown"][data-bar="float"][data-lights] > .tbi {
+  width: clamp(24px, calc((var(--sidebar-w) - var(--lights-w) - 34px) / 3), 28px);
+}
 .titlebar-lights {
   flex: none;
   width: var(--lights-w);

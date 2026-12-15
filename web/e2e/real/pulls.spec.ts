@@ -1,5 +1,5 @@
 import { reviewSwitch } from "./workspace/reviewSwitch";
-import { fixtures, PATCH } from "./workspace/reviewFixtures";
+import { fixtures } from "./workspace/reviewFixtures";
 import { expect, test, type Locator, type Page, type Response } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -58,6 +58,20 @@ test("the GitHub fixture keeps unselected ambient forge CLIs out of discovery", 
 
 test("Reviews opens inline and keeps the same filter and list through delayed switches", async ({ page }) => {
   await reviewSwitch(page, `${service.page}#/pulls`);
+});
+
+test("a compact review keeps the title, repository and forge action readable", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 800 });
+  await page.goto(`${service.page}#/pulls`);
+  await page.getByRole("option", { name: /First layer/ }).click();
+  const article = detail(page, "First layer");
+  await expect(article.getByRole("link", { name: "Open on GitHub" })).toBeVisible();
+  for (const target of [article.locator("h1"), article.locator(".pull-sub-meta"), article.locator(".page-bar")]) {
+    expect(await target.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+  }
+  await expect(article.locator(".pull-forge svg")).toBeVisible();
+  await expect(article.locator(".pull-side")).toBeVisible();
+  expect(await article.locator(".pull-main").evaluate((node) => node.clientWidth)).toBeGreaterThan(320);
 });
 
 test("the list filters by author, label, checks and draft, and by a label typed in the search", async ({ page }) => {

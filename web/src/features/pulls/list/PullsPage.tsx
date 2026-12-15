@@ -55,6 +55,7 @@ interface PullPlace {
   query?: { text: string; tokens: string[]; submitted: string; sort: PullSort; filters: PullFilters; repoByProject: Record<string, string | null> };
 }
 
+const noRunRows: readonly PullRowEntry[] = [];
 const createPullPlace = (): PullPlace => ({ row: { current: null } });
 
 export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews" | "table" }) {
@@ -112,8 +113,8 @@ export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews"
     [repoPulls.active, repoPulls.pulls, list.data],
   );
   const details = usePullDetails(all);
-  // Which rows a crew run made, from the run link read: no marker for a pull request no local ledger names.
-  const runs = usePullRuns(all);
+  // Only the table draws run markers. The split opens a single run link for the selected detail.
+  const runs = usePullRuns(table && !addressed ? all : noRunRows);
   const signedIn = (forges.data ?? []).filter((forge) => forge.signed_in);
   const viewers = useMemo(() => (forges.data ?? []).flatMap((forge) => (forge.signed_in && forge.viewer ? [forge.viewer] : [])), [forges.data]);
   const forgeLabel = signedIn[0]?.name ?? (forges.data ?? []).find((forge) => forge.installed)?.name ?? "GitHub";
