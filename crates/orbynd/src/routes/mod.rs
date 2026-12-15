@@ -25,7 +25,7 @@ mod classes;
 mod claude_auth;
 #[path = "threads/code_mode.rs"]
 mod code_mode;
-#[path = "engines/codex_auth.rs"]
+#[path = "engines/codex/auth.rs"]
 mod codex_auth;
 #[path = "threads/composer.rs"]
 mod composer;
@@ -153,7 +153,7 @@ mod account_logging_tests;
 #[path = "account/account_tests.rs"]
 mod account_tests;
 #[cfg(test)]
-#[path = "engines/codex_auth_tests.rs"]
+#[path = "engines/codex/auth_tests.rs"]
 mod codex_auth_tests;
 #[cfg(test)]
 #[path = "crew_ops/crew_add_check_tests.rs"]
