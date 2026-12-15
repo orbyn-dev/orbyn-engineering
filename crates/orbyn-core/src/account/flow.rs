@@ -1,7 +1,6 @@
 //! The account's actions: sign-up, sign-in, "Confirm it's you", devices, sync control
 //! and sign-out. Every call goes to the [`Backend`]; under the `Off` gate, or with no
-//! backend, each answers `account_disabled` before anything else happens. A password
-//! passes through here once and is never stored.
+//! backend, each answers `account_disabled` before anything else happens.
 
 use std::time::{Duration, Instant};
 
@@ -18,6 +17,7 @@ use super::sync::{SyncHandle, SyncTiming};
 use super::{AccountCenter, AccountGate, FirstSync, settings_record};
 
 mod approval;
+mod compute;
 mod confirm;
 use crate::error::{CoreError, Result};
 pub use approval::APPROVAL_LIFETIME;

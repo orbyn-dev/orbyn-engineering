@@ -39,6 +39,7 @@
     ["DELETE","/api/threads/{id}/terminals/{terminal}/scrollback","local"],
     ["GET","/api/account","local"],
     ["GET","/api/account/approvals","local"],
+    ["GET","/api/account/compute","local"],
     ["GET","/api/account/devices","local"],
     ["GET","/api/acp/registry","local"],
     ["GET","/api/approvals","local"],

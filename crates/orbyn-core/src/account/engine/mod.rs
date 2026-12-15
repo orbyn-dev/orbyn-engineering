@@ -5,9 +5,8 @@
 //! names only that one crate (tag `engine-v0.2.4`, docs/account.md "Engine pin"; a test fails
 //! when anything else is named).
 //!
-//! Nothing here is reachable yet: real sign-in stays off. The gate must be `LocalOnly`, which
-//! only debug and test builds have, and [`connect`] refuses any address that is not a loopback
-//! IP literal. Under `Off` nothing in this module is constructed or called.
+//! Release builds with `engine-client` use `On`. The debug-only `LocalOnly` gate and
+//! [`connect`] restrict development to a loopback IP literal. Under `Off` no backend runs.
 //!
 //! What the Engine's API makes different from the traits is listed in docs/account.md, "The
 //! adapter as built". Secrets: a password goes in as `Password::new(text)` and is wiped by the
@@ -24,6 +23,7 @@ use super::device_api::DeviceError;
 
 mod account;
 mod approval;
+mod compute;
 mod errors;
 mod keychain;
 mod keystore;

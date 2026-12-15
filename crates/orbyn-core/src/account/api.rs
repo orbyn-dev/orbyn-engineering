@@ -170,6 +170,14 @@ pub trait AccountApi: Send + Sync {
     ) -> Result<SessionInfo, DeviceError>;
     /// Checks the password again for "Confirm it's you".
     async fn verify_password(&self, password: &Password) -> Result<(), DeviceError>;
+    /// Only the real Engine adapter can exchange an approved session for Compute access.
+    async fn compute(
+        &self,
+        _session: &SessionInfo,
+    ) -> Result<orbyn_contracts::AccountCompute, DeviceError> {
+        Err(DeviceError::Server { retryable: false })
+    }
+
     async fn devices(&self) -> Result<Vec<AccountDevice>, DeviceError>;
     async fn remove_device(&self, id: &str) -> Result<(), DeviceError>;
     async fn sign_out_everywhere(&self) -> Result<(), DeviceError>;
